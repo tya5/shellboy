@@ -1,16 +1,16 @@
 //! Inventory and explicit removal of artifacts named by the maintenance writers.
+use super::directory::Dir;
 use crate::{
     config::{PathEnvironment, resolve_cli_data_dir, resolve_config_path},
     protocol::{ApiError, ErrorCode},
 };
 use serde_json::{Value, json};
-mod vacuum_tree;
+use std::sync::Arc;
 use std::{
-    fs::{self, Metadata},
-    io,
+    ffi::OsStr,
+    fs, io,
     path::{Path, PathBuf},
 };
-use vacuum_tree::VacuumTree;
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub enum ScratchGroup {
@@ -20,8 +20,8 @@ pub enum ScratchGroup {
     Rollbacks,
 }
 
-#[derive(Debug)]
 struct Item {
+    root: Arc<Dir>,
     path: PathBuf,
     pid: u32,
     directory: bool,
@@ -91,18 +91,6 @@ fn rollback_name(name: &str) -> Option<u32> {
     }
 }
 
-fn link(meta: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes()
-            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
-            != 0
-    }
-    #[cfg(not(windows))]
-    meta.file_type().is_symlink()
-}
-
 fn label(path: &Path) -> Value {
     // A non-Unicode path is never a selectable string in a removal report.
     path.to_str().map_or_else(
@@ -111,19 +99,11 @@ fn label(path: &Path) -> Value {
     )
 }
 
-fn directory_entries(path: &Path) -> io::Result<Option<fs::ReadDir>> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() && !link(&meta) => fs::read_dir(path).map(Some),
-        Ok(_) => Err(io::Error::other("not a real directory")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
 #[derive(Default)]
 struct Scan {
     items: Vec<Item>,
     failures: Vec<Value>,
+    roots: std::collections::BTreeMap<PathBuf, Arc<Dir>>,
 }
 
 impl Scan {
@@ -132,25 +112,67 @@ impl Scan {
             .push(json!({"path":label(path), "reason":reason.to_string()}));
     }
 
-    fn read(&mut self, root: &Path, directory: bool, identify: impl Fn(&str) -> Option<u32>) {
-        let entries = match directory_entries(root) {
-            Ok(Some(entries)) => entries,
-            Ok(None) => return,
-            Err(error) => return self.fail(root, error),
-        };
-        for entry in entries {
-            match entry {
-                Ok(entry) => {
-                    if let Some(pid) = entry.file_name().to_str().and_then(&identify) {
+    fn optional_root(&mut self, path: &Path) -> Option<Arc<Dir>> {
+        if let Some(dir) = self.roots.get(path) {
+            return Some(dir.clone());
+        }
+        match Dir::open(path) {
+            Ok(dir) => {
+                let dir = Arc::new(dir);
+                self.roots.insert(path.to_path_buf(), dir.clone());
+                Some(dir)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => {
+                self.fail(path, error);
+                None
+            }
+        }
+    }
+
+    fn read(&mut self, path: &Path, directory: bool, identify: impl Fn(&str) -> Option<u32>) {
+        if let Some(dir) = self.optional_root(path) {
+            self.read_open(path, dir, directory, identify);
+        }
+    }
+
+    fn read_open(
+        &mut self,
+        path: &Path,
+        root: Arc<Dir>,
+        directory: bool,
+        identify: impl Fn(&str) -> Option<u32>,
+    ) {
+        match root.names() {
+            Ok(names) => {
+                for name in names {
+                    if let Some(pid) = name.to_str().and_then(&identify) {
                         self.items.push(Item {
-                            path: entry.path(),
+                            root: root.clone(),
+                            path: path.join(name),
                             pid,
                             directory,
                         });
                     }
                 }
-                Err(error) => self.fail(root, error),
             }
+            Err(error) => self.fail(path, error),
+        }
+    }
+
+    fn read_child(
+        &mut self,
+        parent: &Dir,
+        path: &Path,
+        name: &str,
+        directory: bool,
+        identify: impl Fn(&str) -> Option<u32>,
+    ) {
+        let path = path.join(name);
+        match parent.child(name.as_ref()) {
+            Ok(dir) => self.read_open(&path, Arc::new(dir), directory, identify),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => self.fail(&path, error),
         }
     }
 
@@ -177,32 +199,12 @@ impl Scan {
         self.items.dedup_by(|a, b| a.path == b.path);
     }
 
-    fn inventory(self, detail_bytes: usize) -> Value {
-        self.inventory_with(detail_bytes, Item::bytes)
-    }
-
-    fn inventory_with(
-        mut self,
-        mut detail_bytes: usize,
-        measure: impl Fn(&Item) -> io::Result<u64>,
-    ) -> Value {
+    fn inventory(mut self) -> Value {
         self.sort();
         let mut total = 0u64;
         let mut items = Vec::new();
-        let mut omitted_items = 0_u64;
-        let mut omitted_failures = 0_u64;
-        let mut failures = Vec::new();
-        let mut include = |entry: &Value| {
-            // A comma can precede each detail; the caller reserves envelope space.
-            let bytes = entry.to_string().len().saturating_add(1);
-            if bytes > detail_bytes {
-                return false;
-            }
-            detail_bytes -= bytes;
-            true
-        };
         for item in std::mem::take(&mut self.items) {
-            let bytes = match measure(&item) {
+            let bytes = match item.bytes() {
                 Ok(bytes) => {
                     total = total.saturating_add(bytes);
                     Some(bytes)
@@ -212,74 +214,32 @@ impl Scan {
                     None
                 }
             };
-            let entry = json!({"path":label(&item.path),"bytes":bytes});
-            if include(&entry) {
-                items.push(entry);
-            } else {
-                omitted_items += 1;
-            }
+            items.push(json!({"path":label(&item.path),"bytes":bytes}));
         }
-        for failure in self.failures {
-            if include(&failure) {
-                failures.push(failure);
-            } else {
-                omitted_failures += 1;
-            }
-        }
-        json!({"bytes":total,"items":items,"failures":failures,"omitted_items":omitted_items,"omitted_failures":omitted_failures})
+        json!({"bytes":total,"items":items,"failures":self.failures})
     }
 }
 
 impl Item {
-    fn validate(&self) -> io::Result<Metadata> {
-        let meta = fs::symlink_metadata(&self.path)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if meta.uid() != unsafe { libc::geteuid() } {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "not owned by the current user",
-                ));
-            }
-        }
-        if !link(&meta)
-            && if self.directory {
-                meta.is_dir()
-            } else {
-                meta.is_file()
-            }
-        {
-            Ok(meta)
-        } else {
-            Err(io::Error::other(
-                "not the expected regular file or directory",
-            ))
-        }
+    fn name(&self) -> &OsStr {
+        self.path.file_name().expect("directory entry has a name")
     }
 
     fn bytes(&self) -> io::Result<u64> {
-        let meta = self.validate()?;
-        if !self.directory {
-            return Ok(meta.len());
+        if self.directory {
+            self.root.scratch(self.name(), false)
+        } else {
+            self.root.regular_len(self.name())
         }
-        let mut bytes = 0u64;
-        let mut pending = vec![self.path.clone()];
-        while let Some(dir) = pending.pop() {
-            for entry in directory_entries(&dir)?.into_iter().flatten() {
-                let path = entry?.path();
-                let meta = fs::symlink_metadata(&path)?;
-                if !link(&meta) {
-                    if meta.is_dir() {
-                        pending.push(path);
-                    }
-                    if meta.is_file() {
-                        bytes = bytes.saturating_add(meta.len());
-                    }
-                }
-            }
+    }
+
+    fn remove(&self) -> io::Result<()> {
+        if self.directory {
+            self.root.scratch(self.name(), true).map(|_| ())
+        } else {
+            self.root.regular_len(self.name())?;
+            self.root.unlink(self.name(), false)
         }
-        Ok(bytes)
     }
 }
 
@@ -337,8 +297,8 @@ impl<'a> Roots<'a> {
                     scan.stage_target(&crate::credential_store::path_beside(path));
                 }
                 let export = self.data.join("docs-export");
-                match directory_entries(&export) {
-                    Ok(Some(_)) => scan.read(&export.join("shellboy"), false, |name| {
+                if let Some(parent) = scan.optional_root(&export) {
+                    scan.read_child(&parent, &export, "shellboy", false, |name| {
                         stage_name(name, |target| {
                             target
                                 .strip_prefix("guide-")
@@ -350,9 +310,7 @@ impl<'a> Roots<'a> {
                                         })
                                 })
                         })
-                    }),
-                    Ok(None) => {}
-                    Err(error) => scan.fail(&export, error),
+                    });
                 }
             }
             ScratchGroup::Installer => {
@@ -375,36 +333,25 @@ impl<'a> Roots<'a> {
     }
 }
 
-fn inventory_vacuum(data: &Path, detail_bytes: usize) -> Value {
-    match VacuumTree::open(data) {
-        Ok(tree) => {
-            let (scan, tmp) = tree.scan_tmp(data);
-            scan.inventory_with(detail_bytes, |item| {
-                tmp.as_ref()
-                    .expect("items require tmp")
-                    .scratch(item.path.file_name().unwrap(), false)
-            })
-        }
-        Err(error) => {
-            let mut scan = Scan::default();
-            scan.fail(data, error);
-            scan.inventory(detail_bytes)
-        }
-    }
+fn scan_vacuum(scan: &mut Scan, dir: &Dir, data: &Path) {
+    scan.read_child(dir, data, "tmp", true, vacuum_name);
 }
 
-pub(crate) fn inventory(
-    data: &Path,
-    config: Option<&Path>,
-    cwd: &Path,
-    detail_bytes: usize,
-) -> Value {
+fn inventory_vacuum(data: &Path) -> Value {
+    let mut scan = Scan::default();
+    if let Some(root) = scan.optional_root(data) {
+        scan_vacuum(&mut scan, &root, data);
+    }
+    scan.inventory()
+}
+
+pub(crate) fn inventory(data: &Path, config: Option<&Path>, cwd: &Path) -> Value {
     let roots = Roots::current(data, config, cwd, &PathEnvironment::current());
     json!({
-        "vacuum": inventory_vacuum(data, detail_bytes / 4),
-        "staging": roots.scan(ScratchGroup::Staging).inventory(detail_bytes / 4),
-        "installer": roots.scan(ScratchGroup::Installer).inventory(detail_bytes / 4),
-        "rollbacks": roots.scan(ScratchGroup::Rollbacks).inventory(detail_bytes / 4),
+        "vacuum": inventory_vacuum(data),
+        "staging": roots.scan(ScratchGroup::Staging).inventory(),
+        "installer": roots.scan(ScratchGroup::Installer).inventory(),
+        "rollbacks": roots.scan(ScratchGroup::Rollbacks).inventory(),
     })
 }
 
@@ -449,52 +396,46 @@ fn writer_dead(pid: u32) -> io::Result<bool> {
     }
 }
 
-#[cfg(windows)]
-fn delete_rollback(path: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::DeleteFileW;
-    // Do not request POSIX disposition semantics on a potentially mapped image.
-    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    if unsafe { DeleteFileW(path.as_ptr()) } == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(not(windows))]
-fn delete_rollback(path: &Path) -> io::Result<()> {
-    fs::remove_file(path)
-}
-
 fn clear(
     roots: &Roots<'_>,
     group: ScratchGroup,
     file: Option<&Path>,
     confirm: bool,
 ) -> Result<Value, ApiError> {
-    let tree = if matches!(group, ScratchGroup::Vacuum) {
-        Some(
-            VacuumTree::open(roots.data)
-                .map_err(|e| ApiError::new(ErrorCode::IoFailed, e.to_string()))?,
-        )
-    } else {
-        None
-    };
-    let _lock = tree
+    #[cfg(windows)]
+    let authority = matches!(group, ScratchGroup::Vacuum)
+        .then(|| Dir::open(roots.data))
+        .transpose()
+        .map_err(|e| ApiError::new(ErrorCode::IoFailed, e.to_string()))?;
+    #[cfg(windows)]
+    let lock = authority
         .as_ref()
-        .map(|tree| tree.lock(roots.data))
+        .map(crate::app::OwnerLock::lock_directory)
         .transpose()?;
-    let (mut scan, tmp) = match &tree {
-        Some(tree) => tree.scan_tmp(roots.data),
-        None => (roots.scan(group), None),
+    #[cfg(unix)]
+    let lock = matches!(group, ScratchGroup::Vacuum)
+        .then(|| crate::app::OwnerLock::acquire_existing(roots.data))
+        .transpose()?;
+    #[cfg(unix)]
+    let authority = lock.as_ref().map(|lock| lock.directory());
+    #[cfg(windows)]
+    let authority = authority.as_ref();
+    let mut scan = if let Some(root) = authority {
+        let mut scan = Scan::default();
+        scan_vacuum(&mut scan, root, roots.data);
+        scan
+    } else {
+        roots.scan(group)
     };
     scan.sort();
     if let Some(path) = file {
         scan.items
             .retain(|item| item.path.as_os_str() == path.as_os_str());
         if scan.items.is_empty() {
-            scan.fail(path, "not an exact path in the selected staging inventory");
+            scan.fail(
+                path,
+                "not an exact staging path under the selected writer roots",
+            );
         }
     }
     let mut removed = Vec::new();
@@ -503,12 +444,9 @@ fn clear(
             if item.path.to_str().is_none() {
                 return Err(io::Error::other("cannot report an exact non-Unicode path"));
             }
-            if let Some(tmp) = &tmp {
-                return tmp
-                    .scratch(item.path.file_name().unwrap(), true)
-                    .map(|_| ());
+            if matches!(group, ScratchGroup::Vacuum) {
+                return item.remove();
             }
-            item.validate()?;
             if !writer_dead(item.pid)? {
                 return Err(io::Error::other(
                     "writer PID is still alive (or has been reused)",
@@ -519,19 +457,14 @@ fn clear(
                     "cannot prove no installer child is still using this path; inspect it and pass --confirm-no-install only if no install is running",
                 ));
             }
-            if item.directory {
-                fs::remove_dir_all(&item.path)
-            } else if matches!(group, ScratchGroup::Rollbacks) {
-                delete_rollback(&item.path)
-            } else {
-                fs::remove_file(&item.path)
-            }
+            item.remove()
         })();
         match result {
             Ok(()) => removed.push(label(&item.path)),
             Err(error) => scan.fail(&item.path, error),
         }
     }
+    drop(lock);
     let report = json!({"removed":removed,"failures":scan.failures});
     if scan.failures.is_empty() {
         Ok(report)
@@ -624,7 +557,7 @@ mod tests {
         let unrelated = root.path().join("tmp/vacuum-pid-111-not-a-uuid");
         fs::create_dir(&unrelated).unwrap();
         let held = crate::app::OwnerLock::acquire(root.path()).unwrap();
-        let status = inventory_vacuum(roots.data, usize::MAX);
+        let status = inventory_vacuum(roots.data);
         assert_eq!(status["bytes"], 3);
         assert_eq!(status["items"][0]["path"], label(&candidate));
         assert!(clear(&roots, ScratchGroup::Vacuum, None, false).is_err());
@@ -656,10 +589,7 @@ mod tests {
         fs::write(&dead, b"abcd").unwrap();
         let other = stage("other.toml", dead_writer());
         fs::write(&other, b"ignored").unwrap();
-        assert_eq!(
-            roots.scan(ScratchGroup::Staging).inventory(usize::MAX)["bytes"],
-            7
-        );
+        assert_eq!(roots.scan(ScratchGroup::Staging).inventory()["bytes"], 7);
         for path in [&live, &other] {
             assert!(clear(&roots, ScratchGroup::Staging, Some(path), false).is_err());
             assert!(path.exists());
@@ -695,10 +625,7 @@ mod tests {
         fs::create_dir(&dead).unwrap();
         fs::write(dead.join("SHA256SUMS"), b"a").unwrap();
         fs::write(&live, b"b").unwrap();
-        assert_eq!(
-            roots.scan(ScratchGroup::Installer).inventory(usize::MAX)["bytes"],
-            2
-        );
+        assert_eq!(roots.scan(ScratchGroup::Installer).inventory()["bytes"], 2);
         let report = clear(&roots, ScratchGroup::Installer, None, false)
             .unwrap_err()
             .details
@@ -739,10 +666,7 @@ mod tests {
         let old = install.join(backup);
         fs::write(&old, b"old").unwrap();
         fs::write(install.join(binary), b"current").unwrap();
-        assert_eq!(
-            roots.scan(ScratchGroup::Rollbacks).inventory(usize::MAX)["bytes"],
-            3
-        );
+        assert_eq!(roots.scan(ScratchGroup::Rollbacks).inventory()["bytes"], 3);
         assert_eq!(
             clear(&roots, ScratchGroup::Rollbacks, None, false).unwrap()["removed"],
             json!([label(&old)])
@@ -762,35 +686,12 @@ mod tests {
         fs::create_dir(&tmp).unwrap();
         let path = tmp.join(format!("vacuum-pid-1-{}", uuid::Uuid::new_v4()));
         std::os::unix::fs::symlink(&target, &path).unwrap();
-        let status = inventory_vacuum(roots.data, usize::MAX);
+        let status = inventory_vacuum(roots.data);
         assert_eq!(status["bytes"], 0);
         assert_eq!(status["failures"][0]["path"], label(&path));
         assert!(clear(&roots, ScratchGroup::Vacuum, None, false).is_err());
         assert_eq!(fs::read(target.join("keep")).unwrap(), b"keep");
     }
-    #[test]
-    fn omitted_details_do_not_reduce_group_bytes() {
-        let root = tempfile::tempdir().unwrap();
-        let mut scan = Scan::default();
-        for i in 0..16 {
-            let path = root.path().join(format!("long-{}-{i}", "x".repeat(96)));
-            fs::write(&path, b"data").unwrap();
-            scan.items.push(Item {
-                path,
-                pid: 1,
-                directory: false,
-            });
-        }
-        scan.fail(root.path(), "x".repeat(256));
-        let inventory = scan.inventory(512);
-        assert_eq!(inventory["bytes"], 64);
-        let shown = inventory["items"].as_array().unwrap().len() as u64;
-        assert!(shown > 0);
-        assert_eq!(shown + inventory["omitted_items"].as_u64().unwrap(), 16);
-        assert_eq!(inventory["omitted_failures"], 1);
-        assert!(inventory.to_string().len() <= 512 + 128);
-    }
-
     #[cfg(unix)]
     #[test]
     fn dangling_config_link_reports_missing_destination_not_its_sibling() {
@@ -807,7 +708,7 @@ mod tests {
             config: Some(&config),
             ..roots(root.path())
         };
-        let status = roots.scan(ScratchGroup::Staging).inventory(usize::MAX);
+        let status = roots.scan(ScratchGroup::Staging).inventory();
         assert!(status["items"].as_array().unwrap().is_empty());
         assert_eq!(status["failures"][0]["path"], label(&config));
         assert!(clear(&roots, ScratchGroup::Staging, Some(&sibling), false).is_err());
@@ -828,15 +729,16 @@ mod tests {
             fs::create_dir_all(&scratch).unwrap();
             fs::write(scratch.join("contents"), b"xyz").unwrap();
         }
-        let tree = VacuumTree::open(&selected).unwrap();
+        let root_dir = Dir::open(&selected).unwrap();
         fs::rename(&parent, &moved).unwrap();
         std::os::unix::fs::symlink(&foreign, &parent).unwrap();
         let other_lock = crate::app::OwnerLock::acquire(&foreign.join("data")).unwrap();
-        let _lock = tree.lock(&selected).unwrap();
+        let lock = crate::app::OwnerLock::lock_directory(&selected, root_dir).unwrap();
         assert!(crate::app::OwnerLock::acquire(&moved.join("data")).is_err());
-        let (_, tmp) = tree.scan_tmp(&selected);
-        let tmp = tmp.unwrap();
-        assert_eq!(tmp.scratch(name.as_ref(), true).unwrap(), 3);
+        let mut scan = Scan::default();
+        scan_vacuum(&mut scan, lock.directory(), &selected);
+        assert_eq!(scan.items[0].bytes().unwrap(), 3);
+        scan.items[0].remove().unwrap();
         assert!(!moved.join("data/tmp").join(&name).exists());
         assert!(
             foreign
@@ -886,7 +788,7 @@ mod tests {
         fs::rename(&image, &backup).unwrap();
         assert!(running.0.try_wait().unwrap().is_none());
         assert!(writer_dead(writer).unwrap());
-        let status = roots.scan(ScratchGroup::Rollbacks).inventory(usize::MAX);
+        let status = roots.scan(ScratchGroup::Rollbacks).inventory();
         assert_eq!(status["items"][0]["path"], label(&backup));
         let report = clear(&roots, ScratchGroup::Rollbacks, None, false)
             .unwrap_err()

@@ -1207,7 +1207,7 @@ pub struct ScratchClearOptions {
     pub logs: bool,
     #[arg(value_enum, required_unless_present = "logs")]
     pub group: Option<crate::storage::ScratchGroup>,
-    /// Exact path previously listed by storage status (required for staging).
+    /// Exact staging path (required for staging; need not appear in storage status).
     #[arg(long, value_name = "PATH")]
     pub file: Option<PathBuf>,
     /// Confirm independently that no installer or surviving child uses the scratch.
