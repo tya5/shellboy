@@ -210,7 +210,7 @@ A typed reset, content filter or transport cause can carry more specific guidanc
 
 | Command | Behavior |
 |---|---|
-| `config get` | Read what the running owner loaded and the current file: `loaded`, `file` (`content_hash`, `valid`, `error`, `values`, `redacted_fields`), `differs`, `differing_fields`. No credential value is returned, only names. No receipt |
+| `config get` | Read what the running owner loaded and the current file: `loaded`, `file` (`content_hash`, `valid`, `error`, `values`, `redacted_fields`), `differs`, `differing_fields`. No credential value is returned; environment references appear as declarations only. No receipt |
 | `config set [--expected-hash HASH] [--set FIELD=VALUE]... [--unset FIELD]...` | Change named fields. With `--expected-hash`, refused with `operation_conflict` and `expected_hash_changed` if the file changed since the read; refused with `config_invalid` if the whole result fails validation, and `invalid_argument` if a name field is given what looks like a credential; each leaves the file untouched. Result: `written`, `content_hash`, `applied_to_running_owner`, `restart_required`, an optional `hint` when a restart is required, and `changes[]` with `field`, `previous`, `value`, `sensitive`, `restart_required`, and `startup_consumer` per field (`owner` or `tui` for startup settings). Follow the receipt hint. A row can name a `startup_consumer` without needing action; use it to choose a restart or reopen only if that row has `restart_required: true`. Same `--operation-id` replays the saved outcome |
 | `config adopt --expected-hash HASH` | Apply reviewed live settings from the owner's TOML without rewriting it. Use `config get` → `file.content_hash`; a stale hash is `operation_conflict`. Check `field_state` for pending changes and when they apply. Uses the same receipt fields as `config set`, including the hint and the same per-row restart and consumer fields. `config set` applies only its named edits. |
 
@@ -257,6 +257,11 @@ and, when available, `transport_cause` and `hint`. A configured extra body
 above the probe limit returns `failure: "probe_body_too_large"` without a POST.
 
 All three need a running owner of the selected `--data-dir`, act on the file it loaded and refuse `--config`.
+`config check` validates `{ env = "NAME" }` declarations without requiring the
+variable. `config get` shows the declaration, never the resolved secret. See
+[environment-backed values](configuration.md#environment-backed-values) for
+supported settings and errors at use time.
+
 `config get` adds `credential_source` (`env`, `stored` or `none` per connection) and `credentials_file`. The key is plain
 text in `credentials.toml`: see [configuration](configuration.md#store-a-key-and-check-a-connection).
 

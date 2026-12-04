@@ -213,12 +213,16 @@ async fn conversation_probe(name: &str, mut connection: Connection, model: &str)
     connection
         .extra_body
         .remove(crate::model::dialect::output_limit_key(connection.api));
+    connection
+        .extra_body_env
+        .remove(crate::model::dialect::output_limit_key(connection.api));
     if serde_json::to_vec(&connection.extra_body).is_ok_and(|bytes| bytes.len() > 4096) {
         return json!({"sent":false,"ok":false,"failure":"probe_body_too_large","http_status":null});
     }
-    let Ok(client) = HttpModelClient::for_connection(name, connection) else {
+    let Ok(mut client) = HttpModelClient::for_connection(name, connection) else {
         return json!({"sent":false,"ok":false,"failure":"invalid_configuration","http_status":null});
     };
+    client.limit_probe_extra_body(4096);
     let mut request = crate::model::response_request(
         model,
         vec![json!({"role":"user","content":"Reply OK."})],
@@ -432,7 +436,7 @@ fn prepare_test(
             Some(header) => (header, key.clone()),
             None => ("Authorization".to_owned(), format!("Bearer {key}")),
         };
-        connection.headers.insert(header, value);
+        connection.headers.insert(header, value.into());
         "inline"
     } else {
         source_name(connection.key_source(env_value, false))

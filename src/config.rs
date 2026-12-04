@@ -29,6 +29,10 @@ pub enum ConfigError {
     MissingPath(&'static str),
     #[error("connection credential environment variable {0} is missing or empty")]
     MissingCredential(String),
+    #[error("{field}: environment variable {variable} is missing, not UTF-8, or blank")]
+    MissingEnv { field: String, variable: String },
+    #[error("{field}: invalid resolved environment value")]
+    InvalidEnv { field: String },
     #[error(
         "connection sends its key in api_key_header, and neither an api_key_env variable nor a stored key supplies one"
     )]
@@ -137,6 +141,71 @@ impl SpillPolicy {
     }
 }
 
+/// An explicit declaration, never a resolved value.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvReference {
+    pub env: String,
+}
+
+impl EnvReference {
+    fn validate(&self, field: &str) -> Result<(), ConfigError> {
+        if !valid_env_name(&self.env) {
+            return Err(invalid(field, "env must name an environment variable"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn resolve(
+        &self,
+        field: &str,
+        read: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<String, ConfigError> {
+        read(&self.env)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| ConfigError::MissingEnv {
+                field: field.to_owned(),
+                variable: if crate::config_edit::looks_like_credential(&self.env) {
+                    "[redacted]".into()
+                } else {
+                    format!("{:?}", self.env)
+                },
+            })
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ConfigValue {
+    Literal(String),
+    Env(EnvReference),
+}
+
+impl From<String> for ConfigValue {
+    fn from(value: String) -> Self {
+        Self::Literal(value)
+    }
+}
+
+impl From<&str> for ConfigValue {
+    fn from(value: &str) -> Self {
+        Self::Literal(value.to_owned())
+    }
+}
+
+impl ConfigValue {
+    pub(crate) fn resolve(
+        &self,
+        field: &str,
+        read: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<String, ConfigError> {
+        match self {
+            Self::Literal(value) => Ok(value.clone()),
+            Self::Env(reference) => reference.resolve(field, read),
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Connection {
@@ -150,12 +219,13 @@ pub struct Connection {
     pub context_role: ContextRole,
     /// Output limit in each API's native field; only Messages defaults when unset.
     pub max_tokens: Option<u64>,
-    pub headers: BTreeMap<String, String>,
+    pub headers: BTreeMap<String, ConfigValue>,
     /// Provider-specific optional request fields, merged into conversation
     /// request bodies without interpretation. See `validate`.
     pub extra_body: serde_json::Map<String, serde_json::Value>,
+    pub extra_body_env: BTreeMap<String, EnvReference>,
     /// Provider-specific optional headers for conversation requests only.
-    pub extra_headers: BTreeMap<String, String>,
+    pub extra_headers: BTreeMap<String, ConfigValue>,
     pub ssl_verify: bool,
     pub session_header: bool,
     /// Header names that each carry the Thread UUID when `session_header` is on.
@@ -205,6 +275,7 @@ impl Default for Connection {
             max_tokens: None,
             headers: BTreeMap::new(),
             extra_body: serde_json::Map::new(),
+            extra_body_env: BTreeMap::new(),
             extra_headers: BTreeMap::new(),
             ssl_verify: true,
             session_header: true,
@@ -243,6 +314,7 @@ impl fmt::Debug for Connection {
             .field("spill", &self.spill)
             .field("headers", &"[redacted]")
             .field("extra_body", &"[redacted]")
+            .field("extra_body_env", &"[redacted]")
             .field("extra_headers", &"[redacted]")
             .field("ssl_verify", &self.ssl_verify)
             .field("session_header", &self.session_header)
@@ -303,16 +375,22 @@ impl Connection {
     }
     /// Resolve credentials only immediately before beginning this connection.
     /// No environment values are included in errors or Debug output.
-    /// SHA-256 over the canonical JSON of the extra fields actually sent, or
+    /// SHA-256 over the canonical JSON of extra field declarations, or
     /// `None` when neither is configured. Contents stay in the config file.
     pub fn extra_digest(&self) -> Option<String> {
-        if self.extra_body.is_empty() && self.extra_headers.is_empty() {
+        if self.extra_body.is_empty()
+            && self.extra_body_env.is_empty()
+            && self.extra_headers.is_empty()
+        {
             return None;
         }
-        let canonical = serde_json::json!({
+        let mut canonical = serde_json::json!({
             "extra_body": self.extra_body,
             "extra_headers": self.extra_headers,
         });
+        if !self.extra_body_env.is_empty() {
+            canonical["extra_body_env"] = serde_json::json!(self.extra_body_env);
+        }
         Some(crate::digest::sha256_hex(canonical.to_string()))
     }
     pub fn credentials(
@@ -327,7 +405,28 @@ impl Connection {
         env: impl Fn(&str) -> Option<String>,
         stored: Option<&str>,
     ) -> Result<ConnectionCredentials, ConfigError> {
-        let mut headers = self.headers.clone();
+        self.credentials_for_request(env, stored, |_| false)
+    }
+
+    pub(crate) fn credentials_for_request(
+        &self,
+        env: impl Fn(&str) -> Option<String>,
+        stored: Option<&str>,
+        mut shadowed: impl FnMut(&str) -> bool,
+    ) -> Result<ConnectionCredentials, ConfigError> {
+        let mut headers = BTreeMap::new();
+        for (name, value) in &self.headers {
+            // Keep literal validation and behavior; unused references need not resolve.
+            if matches!(value, ConfigValue::Env(_)) && shadowed(name) {
+                continue;
+            }
+            let field = format!("headers.{name}");
+            let resolved = value.resolve(&field, &env)?;
+            if matches!(value, ConfigValue::Env(_)) && !valid_header_text(&resolved) {
+                return Err(ConfigError::InvalidEnv { field });
+            }
+            headers.insert(name.clone(), resolved);
+        }
         let from_env = self
             .api_key_env
             .as_deref()
@@ -503,7 +602,7 @@ pub struct Shell {
     pub describe_calls: bool,
     pub kind: ShellKind,
     pub executable: Option<PathBuf>,
-    pub env: BTreeMap<String, String>,
+    pub env: BTreeMap<String, ConfigValue>,
 }
 impl Default for Shell {
     fn default() -> Self {
@@ -642,6 +741,9 @@ section!(positive "logging", Logging {
 });
 
 mod validation;
+pub(crate) use validation::{
+    MAX_EXTRA_BODY_BYTES, MAX_EXTRA_HEADER_VALUE_BYTES, valid_header_text,
+};
 
 /// Shared with the owner's HTTP registry; never loaded from TOML or serialized.
 #[derive(Clone, Default)]

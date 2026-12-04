@@ -358,8 +358,8 @@ fn a_connection_can_be_added_and_removed() {
     }));
     assert!(!result.contains("new-header-secret"), "{result}");
     assert_eq!(
-        config.connections["proxy"].headers["X-Org"],
-        "header-secret-value"
+        serde_json::to_value(&config.connections["proxy"].headers["X-Org"]).unwrap(),
+        json!("header-secret-value")
     );
 
     // A referenced connection stays; the validation names the reference.

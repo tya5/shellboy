@@ -1777,3 +1777,100 @@ async fn zero_length_embedding_is_rejected_not_silently_fixed() {
         .unwrap_err();
     assert_eq!(error.kind, "protocol");
 }
+
+#[tokio::test]
+async fn environment_backed_fields_send_only_at_use_and_scrub_provider_echoes() {
+    const FIXTURE: &str = "SB_TEST_554_CHILD";
+    const HEADER: &str = "synthetic-header-secret";
+    const BODY: &str = "synthetic-body-secret";
+    if std::env::var_os(FIXTURE).is_none() {
+        let output = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "model_http::environment_backed_fields_send_only_at_use_and_scrub_provider_echoes",
+            ])
+            .env(FIXTURE, "1")
+            .env("SB_TEST_554_HEADER", HEADER)
+            .env("SB_TEST_554_BODY", BODY)
+            .env_remove("SB_TEST_554_MISSING")
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("config.toml");
+    std::fs::write(
+        &path,
+        r#"
+[connections.fixture]
+base_url = "http://127.0.0.1:1/v1"
+headers = { X-Proxy-Token = { env = "SB_TEST_554_HEADER" } }
+extra_headers = { X-Tenant = { env = "SB_TEST_554_HEADER" } }
+extra_body = { example = { env = "LITERAL_JSON" } }
+extra_body_env = { provider_context = { env = "SB_TEST_554_BODY" } }
+"#,
+    )
+    .unwrap();
+    let mut config =
+        shellboy::config::Config::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut connection = config.connections.remove("fixture").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    connection.base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let request = read_request(&mut stream).await;
+        let payload = json!({"error":{"message":format!("{HEADER} {BODY}")}}).to_string();
+        stream.write_all(format!("HTTP/1.1 400 Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len()).as_bytes()).await.unwrap();
+        request
+    });
+    let client = HttpModelClient::new(connection.clone()).unwrap();
+    let failure = client
+        .response(session_request(), CancellationToken::new(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.error.status, Some(400));
+    let report = format!("{failure:?}");
+    assert!(!report.contains(HEADER));
+    assert!(!report.contains(BODY));
+    let captured = server.await.unwrap();
+    assert_eq!(header_values(&captured, "x-proxy-token"), [HEADER]);
+    assert_eq!(header_values(&captured, "x-tenant"), [HEADER]);
+    assert_eq!(captured.body["provider_context"], BODY);
+    assert_eq!(captured.body["example"], json!({"env":"LITERAL_JSON"}));
+
+    connection
+        .extra_body_env
+        .get_mut("provider_context")
+        .unwrap()
+        .env = "SB_TEST_554_MISSING".into();
+    let mut fixture = session_fixture(connection).await;
+    let failure = fixture
+        .client
+        .response(session_request(), CancellationToken::new(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.error.kind, "config_missing");
+    assert!(
+        failure
+            .error
+            .message
+            .contains("extra_body_env.provider_context")
+    );
+    assert!(failure.error.message.contains("SB_TEST_554_MISSING"));
+    assert!(fixture.requests.try_recv().is_err());
+    fixture
+        .client
+        .models(CancellationToken::new())
+        .await
+        .unwrap();
+    let catalog = fixture.requests.recv().await.unwrap();
+    assert_eq!(header_values(&catalog, "x-proxy-token"), [HEADER]);
+    assert!(header_values(&catalog, "x-tenant").is_empty());
+}
