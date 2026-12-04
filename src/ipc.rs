@@ -2,6 +2,7 @@
 use crate::protocol::{CommandPolicy, Validate};
 use crate::{
     app::Endpoint,
+    cli::PreparedCommand,
     protocol::{
         ApiError, Command, ErrorCode, Origin, PROTOCOL_VERSION, Request, Response, encode_frame,
         read_frame, read_frame_bytes, write_encoded_frame, write_frame,
@@ -454,7 +455,7 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
 
 pub async fn call(
     data_dir: &Path,
-    command: Command,
+    command: impl Into<PreparedCommand>,
     operation_id: Option<String>,
     origin: Option<Origin>,
 ) -> Result<Response<Value>, ApiError> {
@@ -463,40 +464,10 @@ pub async fn call(
         .map(|(_, response)| response)
 }
 
-/// Dispatch the CLI's typed JSON without converting its numbers before owner admission.
-pub async fn call_prepared_cli(
-    data_dir: &Path,
-    prepared: crate::cli::PreparedCommand,
-    operation_id: Option<String>,
-    origin: Option<Origin>,
-) -> Result<Response<Value>, ApiError> {
-    let Some(raw) = prepared.typed_json else {
-        return call(data_dir, prepared.command, operation_id, origin).await;
-    };
-    let endpoint = match environment_endpoint(data_dir)? {
-        Some(endpoint) => endpoint,
-        None => read_endpoint(data_dir).await?,
-    };
-    let stream = open_transport(&endpoint, true)
-        .await?
-        .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
-    call_stream_requiring_capability(
-        stream,
-        endpoint,
-        (prepared.command, Some(raw)),
-        operation_id,
-        origin,
-        None,
-        None,
-    )
-    .await
-    .map(|(_, response)| response)
-}
-
 /// Return the validated Welcome and response from the same request connection.
 pub async fn call_with_welcome(
     data_dir: &Path,
-    command: Command,
+    command: impl Into<PreparedCommand>,
     operation_id: Option<String>,
     origin: Option<Origin>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
@@ -504,7 +475,7 @@ pub async fn call_with_welcome(
         Some(endpoint) => endpoint,
         None => read_endpoint(data_dir).await?,
     };
-    connect_with_capability(endpoint, command, operation_id, origin, None, None).await
+    connect_with_capability(endpoint, command.into(), operation_id, origin, None, None).await
 }
 
 /// A connected composer never addresses a replacement owner implicitly.
@@ -535,7 +506,7 @@ pub async fn call_selected(
     if endpoint.instance_id != instance {
         return Err(endpoint_mismatch());
     }
-    connect_with_capability(endpoint, command, operation_id, None, None, announce)
+    connect_with_capability(endpoint, command.into(), operation_id, None, None, announce)
         .await
         .map(|(_, response)| response)
 }
@@ -640,7 +611,7 @@ pub async fn call_announcing(
         Some(endpoint) => endpoint,
         None => read_endpoint(data_dir).await?,
     };
-    connect_with_capability(endpoint, command, None, origin, None, Some(announce))
+    connect_with_capability(endpoint, command.into(), None, origin, None, Some(announce))
         .await
         .map(|(_, response)| response)
 }
@@ -659,7 +630,7 @@ pub async fn call_requiring_capability(
     };
     connect_with_capability(
         endpoint,
-        command,
+        command.into(),
         operation_id,
         origin,
         Some(capability),
@@ -753,14 +724,14 @@ async fn connect(
     operation_id: Option<String>,
     origin: Option<Origin>,
 ) -> Result<Response<Value>, ApiError> {
-    connect_with_capability(endpoint, command, operation_id, origin, None, None)
+    connect_with_capability(endpoint, command.into(), operation_id, origin, None, None)
         .await
         .map(|(_, response)| response)
 }
 
 async fn connect_with_capability(
     endpoint: Endpoint,
-    command: Command,
+    command: PreparedCommand,
     operation_id: Option<String>,
     origin: Option<Origin>,
     required_capability: Option<&str>,
@@ -772,7 +743,7 @@ async fn connect_with_capability(
     call_stream_requiring_capability(
         stream,
         endpoint,
-        (command, None),
+        command,
         operation_id,
         origin,
         required_capability,
@@ -913,7 +884,7 @@ async fn call_stream<S: AsyncRead + AsyncWrite + Unpin>(
     call_stream_requiring_capability(
         stream,
         endpoint,
-        (command, None),
+        command.into(),
         operation_id,
         origin,
         None,
@@ -982,7 +953,10 @@ fn encode_request(
 async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     endpoint: Endpoint,
-    (command, typed_json): (Command, Option<Box<serde_json::value::RawValue>>),
+    PreparedCommand {
+        command,
+        typed_json,
+    }: PreparedCommand,
     operation_id: Option<String>,
     origin: Option<Origin>,
     required_capability: Option<&str>,
@@ -2340,14 +2314,12 @@ mod frame_delivery_tests {
         let error = call_stream_requiring_capability(
             client,
             endpoint(),
-            (
-                Command::IdResolve(IdResolveArgs {
-                    kind: IdKind::Thread,
-                    prefix: "12345678".into(),
-                    include_pending_duties: false,
-                }),
-                None,
-            ),
+            Command::IdResolve(IdResolveArgs {
+                kind: IdKind::Thread,
+                prefix: "12345678".into(),
+                include_pending_duties: false,
+            })
+            .into(),
             None,
             None,
             Some("id.resolve"),
