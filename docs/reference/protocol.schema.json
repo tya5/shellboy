@@ -8592,6 +8592,10 @@
     "MessageAskArgs": {
       "additionalProperties": false,
       "properties": {
+        "answer_schema": {
+          "additionalProperties": true,
+          "type": "object"
+        },
         "deliver": {
           "$ref": "#/definitions/NewDelivery"
         },
@@ -8707,6 +8711,13 @@
     "MessageDetails": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "answer_schema": {
+          "additionalProperties": true,
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "assignment": {
           "$ref": "#/definitions/Assignment"
         },
@@ -9027,6 +9038,13 @@
     },
     "MessageProvenance": {
       "properties": {
+        "answer_schema": {
+          "additionalProperties": true,
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "expect_reply": {
           "type": "boolean"
         },
@@ -9062,27 +9080,33 @@
       "type": "object"
     },
     "MessageReplyArgs": {
-      "additionalProperties": false,
-      "properties": {
-        "message_id": {
-          "type": "string"
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "message_id": {
+              "type": "string"
+            },
+            "sender_label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message_id",
+            "text"
+          ],
+          "type": "object"
         },
-        "sender_label": {
-          "description": "Accepted for existing callers; does not override the saved addressee.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "text": {
-          "type": "string"
+        {
+          "$ref": "#/definitions/TypedMessageReply"
         }
-      },
-      "required": [
-        "message_id",
-        "text"
-      ],
-      "type": "object"
+      ]
     },
     "MessageSendArgs": {
       "additionalProperties": false,
@@ -18155,6 +18179,61 @@
         "turn_id"
       ],
       "type": "object"
+    },
+    "TypedMessageReply": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "accept",
+              "type": "string"
+            },
+            "answer": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "message_id": {
+              "type": "string"
+            },
+            "sender_label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "action",
+            "message_id",
+            "answer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "const": "decline",
+              "type": "string"
+            },
+            "message_id": {
+              "type": "string"
+            },
+            "sender_label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "action",
+            "message_id"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "UiAttachment": {
       "properties": {
