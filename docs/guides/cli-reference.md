@@ -905,8 +905,8 @@ successful measured usage, start/end time and next_request_pending after an edit
 
 Send with `shellboy message ask --thread THREAD --text 'Task'`;
 the receipt's `message_id` identifies the duty, independently of assignment or
-`--deliver complete`. The recipient replies after application with
-`shellboy message reply --message MESSAGE_ID --text 'Result'`. A model cannot
+`--deliver complete`. After application, the recipient checks `message get --message MESSAGE_ID`. Use
+`message reply --message MESSAGE_ID --text 'Result'` only for an untyped request. If `answer_schema` is present, use `--json`, `--json-stdin`, or `--decline` instead. A model cannot
 ask its own Thread. To ask a person, omit `--thread`. Ordinary progress messages
 create no reply duty.
 

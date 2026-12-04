@@ -463,6 +463,36 @@ pub async fn call(
         .map(|(_, response)| response)
 }
 
+/// Dispatch the CLI's typed JSON without converting its numbers before owner admission.
+pub async fn call_prepared_cli(
+    data_dir: &Path,
+    prepared: crate::cli::PreparedCommand,
+    operation_id: Option<String>,
+    origin: Option<Origin>,
+) -> Result<Response<Value>, ApiError> {
+    let Some(raw) = prepared.typed_json else {
+        return call(data_dir, prepared.command, operation_id, origin).await;
+    };
+    let endpoint = match environment_endpoint(data_dir)? {
+        Some(endpoint) => endpoint,
+        None => read_endpoint(data_dir).await?,
+    };
+    let stream = open_transport(&endpoint, true)
+        .await?
+        .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
+    call_stream_requiring_capability(
+        stream,
+        endpoint,
+        (prepared.command, Some(raw)),
+        operation_id,
+        origin,
+        None,
+        None,
+    )
+    .await
+    .map(|(_, response)| response)
+}
+
 /// Return the validated Welcome and response from the same request connection.
 pub async fn call_with_welcome(
     data_dir: &Path,
@@ -742,7 +772,7 @@ async fn connect_with_capability(
     call_stream_requiring_capability(
         stream,
         endpoint,
-        command,
+        (command, None),
         operation_id,
         origin,
         required_capability,
@@ -880,9 +910,17 @@ async fn call_stream<S: AsyncRead + AsyncWrite + Unpin>(
     operation_id: Option<String>,
     origin: Option<Origin>,
 ) -> Result<Response<Value>, ApiError> {
-    call_stream_requiring_capability(stream, endpoint, command, operation_id, origin, None, None)
-        .await
-        .map(|(_, response)| response)
+    call_stream_requiring_capability(
+        stream,
+        endpoint,
+        (command, None),
+        operation_id,
+        origin,
+        None,
+        None,
+    )
+    .await
+    .map(|(_, response)| response)
 }
 
 async fn exchange_hello<S: AsyncRead + AsyncWrite + Unpin>(
@@ -913,10 +951,38 @@ async fn exchange_hello<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(welcome)
 }
 
+fn encode_request(
+    request: &Request,
+    typed_json: Option<Box<serde_json::value::RawValue>>,
+) -> Result<Vec<u8>, ApiError> {
+    use serde_json::value::{RawValue, to_raw_value};
+    use std::collections::BTreeMap;
+    let Some(raw) = typed_json else {
+        return encode_frame(request);
+    };
+    let invalid = || ApiError::new(ErrorCode::InvalidState, "Cannot encode typed CLI request");
+    let field = match &request.command {
+        Command::MessageAsk(_) => "answer_schema",
+        Command::MessageReply(crate::protocol::MessageReplyArgs::Typed(
+            crate::protocol::TypedMessageReply::Accept { .. },
+        )) => "answer",
+        _ => return Err(invalid()),
+    };
+    let frame = to_raw_value(request).map_err(|_| invalid())?;
+    let mut envelope: BTreeMap<String, Box<RawValue>> =
+        serde_json::from_str(frame.get()).map_err(|_| invalid())?;
+    let mut args: BTreeMap<String, Box<RawValue>> =
+        serde_json::from_str(envelope.get("args").ok_or_else(invalid)?.get())
+            .map_err(|_| invalid())?;
+    args.insert(field.into(), raw);
+    envelope.insert("args".into(), to_raw_value(&args).map_err(|_| invalid())?);
+    encode_frame(&envelope)
+}
+
 async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     endpoint: Endpoint,
-    command: Command,
+    (command, typed_json): (Command, Option<Box<serde_json::value::RawValue>>),
     operation_id: Option<String>,
     origin: Option<Origin>,
     required_capability: Option<&str>,
@@ -962,7 +1028,7 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     if let Some(announce) = announce {
         announce(&expected);
     }
-    let encoded = encode_frame(&request).map_err(|mut error| {
+    let encoded = encode_request(&request, typed_json).map_err(|mut error| {
         if matches!(request.command, Command::ThreadImport(_)) && error.code == ErrorCode::InputLimit {
             error = crate::thread_import::too_large();
         }
@@ -2274,11 +2340,14 @@ mod frame_delivery_tests {
         let error = call_stream_requiring_capability(
             client,
             endpoint(),
-            Command::IdResolve(IdResolveArgs {
-                kind: IdKind::Thread,
-                prefix: "12345678".into(),
-                include_pending_duties: false,
-            }),
+            (
+                Command::IdResolve(IdResolveArgs {
+                    kind: IdKind::Thread,
+                    prefix: "12345678".into(),
+                    include_pending_duties: false,
+                }),
+                None,
+            ),
             None,
             None,
             Some("id.resolve"),
@@ -2389,8 +2458,13 @@ mod typed_ask_wire_tests {
             assert_eq!(id.as_deref(), Some("fixture"));
             assert_eq!(error.code, ErrorCode::InvalidArgument);
         }
-        let repeated_args = br#"{"protocol_version":87,"operation_id":"fixture","command":"message.reply","args":{"action":"decline","message_id":"ask"},"args":{"text":"legacy","message_id":"ask"}}"#;
-        let (_, error) = decode_request_bytes(repeated_args).unwrap().unwrap_err();
+        let repeated_args = request(
+            "message.reply",
+            r#"{"action":"decline","message_id":"ask"},"args":{"text":"legacy","message_id":"ask"}"#,
+        );
+        let (_, error) = decode_request_bytes(repeated_args.as_bytes())
+            .unwrap()
+            .unwrap_err();
         assert_eq!(error.details.unwrap()["reason"], "duplicate_key");
         let fractional = request(
             "message.reply",

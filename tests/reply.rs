@@ -1825,3 +1825,135 @@ async fn typed_ask_saved_form_validates_and_settles_only_a_typed_outcome() {
     assert_eq!(declined["reply"]["action"], "decline");
     assert!(declined["reply"].get("answer").is_none());
 }
+
+#[tokio::test]
+async fn typed_ask_cli_preserves_numeric_tokens_through_owner_admission() {
+    use serde_json::{Value, json};
+    let (root, store) = fixture().await;
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let owner = shellboy::app::DataOwner::start(
+        Some(config),
+        Some(root.path().join("ipc")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    let (send, mut receive) = tokio::sync::mpsc::channel::<shellboy::ipc::Invocation>(4);
+    let server = shellboy::ipc::LocalServer::bind(&owner, send)
+        .await
+        .unwrap();
+    let request = |name: &str, args: Value| {
+        Request::new(
+            format!(
+                "{}:{}",
+                owner.operation_epoch.current(),
+                uuid::Uuid::new_v4()
+            ),
+            serde_json::from_value(json!({"command":name,"args":args})).unwrap(),
+        )
+    };
+    let origin = Origin {
+        instance_id: "fixture".into(),
+        thread_id: "sender".into(),
+        run_id: "run".into(),
+        turn_id: "turn".into(),
+        execution_id: "shell".into(),
+        token: "synthetic".into(),
+    };
+    let schema = json!({"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]});
+    let ask = store
+        .execute(
+            request(
+                "message.ask",
+                json!({"to":"human","text":"Choose a number","answer_schema":schema}),
+            ),
+            Some(origin),
+        )
+        .await
+        .unwrap()
+        .result;
+    let id = ask["message_id"].as_str().unwrap();
+    let worker = tokio::spawn(async move {
+        while let Some(call) = receive.recv().await {
+            let operation = call.request.operation_id.clone();
+            let caller = call.request.origin.clone();
+            let response = match store.execute(call.request, caller).await {
+                Ok(result) => Response::success(operation, result.result),
+                Err(error) => Response::<Value>::failure(operation, error),
+            };
+            let _ = call.reply.send(response);
+        }
+    });
+    async fn cli(dir: &std::path::Path, args: &[&str]) -> (bool, Value) {
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .arg("--data-dir")
+            .arg(dir)
+            .args(args)
+            .env_remove("SHELLBOY_DATA_DIR")
+            .env_remove("SHELLBOY_SOCKET")
+            .output()
+            .await
+            .unwrap();
+        (
+            output.status.success(),
+            serde_json::from_slice(&output.stdout).unwrap(),
+        )
+    }
+    let dir = &owner.loaded.data_dir;
+    let (ok, refused) = cli(
+        dir,
+        &[
+            "message",
+            "reply",
+            "--message",
+            id,
+            "--json",
+            r#"{"n":1.00000000000000001}"#,
+        ],
+    )
+    .await;
+    assert!(!ok);
+    assert_eq!(refused["error"]["details"]["field"], "/n");
+    let (ok, pending) = cli(dir, &["message", "get", "--message", id]).await;
+    assert!(ok, "{pending}");
+    assert_eq!(pending["result"]["reply"]["state"], "pending");
+    let (ok, accepted) = cli(
+        dir,
+        &[
+            "message",
+            "reply",
+            "--message",
+            id,
+            "--json",
+            r#"{"n":1.0}"#,
+        ],
+    )
+    .await;
+    assert!(ok, "{accepted}");
+    let schema_path = root.path().join("schema.json");
+    std::fs::write(
+        &schema_path,
+        r#"{"type":"object","properties":{"n":{"type":"integer","minimum":1.00000000000000001}}}"#,
+    )
+    .unwrap();
+    let (ok, refused) = cli(
+        dir,
+        &[
+            "message",
+            "ask",
+            "--thread",
+            "00000000-0000-0000-0000-000000000000",
+            "--text",
+            "Choose",
+            "--schema",
+            schema_path.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(!ok);
+    assert_eq!(refused["error"]["details"]["field"], "/n");
+    assert_eq!(refused["error"]["details"]["keyword"], "minimum");
+    server.shutdown().await.unwrap();
+    worker.await.unwrap();
+}

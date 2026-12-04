@@ -1765,8 +1765,8 @@ mod typed_ask_page_tests {
     use super::*;
     use crate::protocol::{MAX_FRAME_BYTES, MAX_LIST_LIMIT, Response};
 
-    #[test]
-    fn typed_ask_full_page_encodes_maximum_schema_and_answer_bytes() {
+    #[tokio::test]
+    async fn typed_ask_full_page_encodes_maximum_schema_and_answer_bytes() {
         let schema = |description| json!({"type":"object","description":description,"properties":{"n":{"type":"string"}}});
         let answer = |value| json!({"n":value});
         // JSON escapes each unit; size against the encoded body, not the source string.
@@ -1786,12 +1786,76 @@ mod typed_ask_page_tests {
         );
         crate::typed_ask::validate_answer(schema.as_object().unwrap(), answer.as_object().unwrap())
             .unwrap();
-        let row = json!({"message_id":uuid::Uuid::nil(),"created_at":"2026-01-01T00:00:00Z","asked_by":uuid::Uuid::nil(),"sender":{"kind":"model","thread_id":uuid::Uuid::nil()},"recipient":{"kind":"name","name":"human"},"excerpt":"x".repeat(512),"answer_schema":schema,"reply":{"state":"replied","action":"accept","answer":answer,"node_id":uuid::Uuid::nil()}});
-        let response = Response::success(
-            "full-page",
-            json!({"items":vec![row; MAX_LIST_LIMIT as usize]}),
+        use crate::protocol::{Command, Origin, Request};
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::storage::DbWorker::open(root.path().join("asks.db"))
+            .await
+            .unwrap();
+        db.call(|db| {
+            db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('sender','/','/a','p','m','0')", [])?;
+            Ok(())
+        }).await.unwrap();
+        let store = crate::control::db::Store::new(
+            db,
+            std::sync::Arc::new(crate::config::Config::default()),
+            root.path().into(),
+            "fixture".into(),
         );
-        assert!(serde_json::to_vec(&response).unwrap().len() < MAX_FRAME_BYTES);
-        assert!(crate::protocol::encode_frame(&response).is_ok());
+        let origin = Origin {
+            instance_id: "fixture".into(),
+            thread_id: "sender".into(),
+            run_id: "run".into(),
+            turn_id: "turn".into(),
+            execution_id: "shell".into(),
+            token: "synthetic".into(),
+        };
+        let request = |command: &str, args: Value| {
+            Request::new(
+                format!("fixture.0:{}", uuid::Uuid::new_v4()),
+                serde_json::from_value::<Command>(json!({"command":command,"args":args})).unwrap(),
+            )
+        };
+        for _ in 0..=MAX_LIST_LIMIT {
+            let ask = store
+                .execute(
+                    request(
+                        "message.ask",
+                        json!({"to":"human","text":"x".repeat(512),"answer_schema":schema}),
+                    ),
+                    Some(origin.clone()),
+                )
+                .await
+                .unwrap()
+                .result;
+            store
+                .execute(
+                    request(
+                        "message.reply",
+                        json!({"message_id":ask["message_id"],"action":"accept","answer":answer}),
+                    ),
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        let list = request(
+            "message.list",
+            json!({"to":"human","reply_state":"replied","limit":MAX_LIST_LIMIT}),
+        );
+        let operation = list.operation_id.clone();
+        let page = store.execute(list, None).await.unwrap().result;
+        assert!(
+            page["next_cursor"]
+                .as_str()
+                .is_some_and(|cursor| !cursor.is_empty())
+        );
+        let rows = page["items"].as_array().unwrap();
+        assert_eq!(rows.len(), MAX_LIST_LIMIT as usize);
+        assert!(
+            rows.iter()
+                .all(|row| row["answer_schema"] == schema && row["reply"]["answer"] == answer)
+        );
+        let encoded = crate::protocol::encode_frame(&Response::success(operation, page)).unwrap();
+        assert!(encoded.len() <= MAX_FRAME_BYTES);
     }
 }
