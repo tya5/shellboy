@@ -1829,7 +1829,7 @@ async fn typed_ask_saved_form_validates_and_settles_only_a_typed_outcome() {
 #[tokio::test]
 async fn typed_ask_cli_preserves_numeric_tokens_through_owner_admission() {
     use serde_json::{Value, json};
-    let (root, store) = fixture().await;
+    let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
     std::fs::write(&config, "").unwrap();
     let owner = shellboy::app::DataOwner::start(
@@ -1839,6 +1839,17 @@ async fn typed_ask_cli_preserves_numeric_tokens_through_owner_admission() {
     )
     .await
     .unwrap();
+    owner.db.call(|db| {
+        db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('sender','/','/a','p','m','0')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let mut store = Store::new(
+        owner.db.clone(),
+        Arc::new(owner.loaded.config.clone()),
+        root.path().into(),
+        owner.instance_id.clone(),
+    );
+    store.operation_epoch = owner.operation_epoch.clone();
     let (send, mut receive) = tokio::sync::mpsc::channel::<shellboy::ipc::Invocation>(4);
     let server = shellboy::ipc::LocalServer::bind(&owner, send)
         .await
@@ -1854,7 +1865,7 @@ async fn typed_ask_cli_preserves_numeric_tokens_through_owner_admission() {
         )
     };
     let origin = Origin {
-        instance_id: "fixture".into(),
+        instance_id: owner.instance_id.clone(),
         thread_id: "sender".into(),
         run_id: "run".into(),
         turn_id: "turn".into(),
