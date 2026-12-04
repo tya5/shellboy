@@ -44,7 +44,22 @@ pub(crate) fn summary(data: &Path) -> Value {
     }
 }
 
-pub(super) fn clear(data: &Path) -> Result<Value, ApiError> {
+pub fn clear_endpoint_temps(
+    config: Option<&Path>,
+    data: Option<&Path>,
+    cwd: &Path,
+) -> Result<Value, ApiError> {
+    let profile = crate::config::Config::load_with_overrides(
+        config,
+        data,
+        cwd,
+        &crate::config::PathEnvironment::current(),
+    )
+    .map_err(|error| ApiError::new(ErrorCode::ConfigInvalid, error.to_string()))?;
+    clear(&profile.data_dir)
+}
+
+pub(crate) fn clear(data: &Path) -> Result<Value, ApiError> {
     let dir = Dir::open(data).map_err(io_error)?;
     #[cfg(unix)]
     let lock = OwnerLock::lock_existing_directory(data, dir)?;
