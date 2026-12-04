@@ -749,25 +749,9 @@ if unsafe {  libc::kill(-native, 0) } == 0 {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn term_followed_by_hup_finishes_configured_native_grace() {
     let mut fixture = Fixture::running_with(None, true, true, 5500).await;
-    let hold = rusqlite::Connection::open(fixture.database()).unwrap();
-    hold.execute_batch("BEGIN IMMEDIATE").unwrap();
     fixture.owner.signal(libc::SIGTERM);
     fixture.wait_listener_closed().await;
     fixture.owner.signal(libc::SIGHUP);
-    crate::test_watchdog::wait_for_condition("owner observes SIGHUP", async || {
-        fixture
-            .log()
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .any(|record| {
-                record["shutdown"]["scope"] == "signal"
-                    && record["shutdown"]["stage"] == "signal_hup"
-            })
-            .then_some(())
-    })
-    .await
-    .unwrap();
-    hold.execute_batch("ROLLBACK").unwrap();
     let status = fixture.owner.exited().await;
     assert!(
         status.success(),
@@ -783,7 +767,7 @@ async fn term_followed_by_hup_finishes_configured_native_grace() {
     fixture.owner.native_group = None;
 }
 #[test]
-#[ignore = "isolated production observer deadline subprocess"]
+#[ignore = "isolated production signal observer subprocess"]
 fn termination_budget_child() {
     let root = PathBuf::from(
         std::env::var_os("SHELLBOY_SIGNAL_BUDGET_ROOT").expect("isolated signal fixture"),
@@ -799,44 +783,97 @@ fn termination_budget_child() {
         shellboy::config::Config::default().logging,
     ));
     std::fs::write(root.join("observer-ready"), b"ready").unwrap();
-    // The production observer must enforce its bound independently of a UI
-    // main thread that cannot make progress or complete cleanup.
-    loop {
-        std::thread::park();
+    if std::env::var_os("SHELLBOY_SIGNAL_COMPLETION_GATE").is_some() {
+        let mut release = [0];
+        std::io::stdin().read_exact(&mut release).unwrap();
+        assert_eq!(release, [1]);
+        termination.complete();
+    } else {
+        // The production observer must enforce its bound even if the UI stalls.
+        loop {
+            std::thread::park();
+        }
     }
 }
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn one_signal_deadline_is_enforced_even_when_the_main_thread_is_stalled() {
-    let root = tempfile::tempdir().unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
+
+async fn signal_observer(root: &Path, completion_gate: bool) -> Owner {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
         .args([
             "--exact",
             "termination_budget_child",
             "--ignored",
             "--nocapture",
         ])
-        .env("SHELLBOY_SIGNAL_BUDGET_ROOT", root.path())
-        .stdin(Stdio::null())
+        .env("SHELLBOY_SIGNAL_BUDGET_ROOT", root)
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
-        .process_group(0)
-        .spawn()
-        .unwrap();
+        .process_group(0);
+    if completion_gate {
+        command
+            .env("SHELLBOY_SIGNAL_COMPLETION_GATE", "1")
+            .stdin(Stdio::piped());
+    } else {
+        command
+            .env_remove("SHELLBOY_SIGNAL_COMPLETION_GATE")
+            .stdin(Stdio::null());
+    }
     let mut owner = Owner {
-        child,
+        child: command.spawn().unwrap(),
         terminal: None,
         native_group: None,
         wrapped_owner: None,
         terminal_tail: Vec::new(),
         finished: false,
     };
-    crate::test_watchdog::wait_for_condition("tests/termination_signals.rs: one_signal_deadline_is_enforced_even_when_the_main_thread_is_stalled", async || {
-if !root.path().join("observer-ready").exists() {
-            assert!(owner.child.try_wait().unwrap().is_none());
-             None } else { Some(()) }
-})
+    crate::test_watchdog::wait_for_condition("isolated signal observer installed", async || {
+        assert!(owner.child.try_wait().unwrap().is_none());
+        root.join("observer-ready").exists().then_some(())
+    })
     .await
     .expect("observer subprocess startup");
+    owner
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn isolated_observer_records_one_native_hup_before_graceful_exit() {
+    use std::io::Write;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut owner = signal_observer(root.path(), true).await;
+    let log_path = root.path().join("logs/shellboy.log");
+    owner.signal(libc::SIGHUP);
+    crate::test_watchdog::wait_for_condition("isolated observer records native HUP", async || {
+        assert!(
+            owner.child.try_wait().unwrap().is_none(),
+            "observer exited before completion gate"
+        );
+        std::fs::read_to_string(&log_path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|record| {
+                record["shutdown"]["scope"] == "signal"
+                    && record["shutdown"]["stage"] == "signal_hup"
+                    && record["shutdown"]["boundary"] == "begin"
+            })
+            .then_some(())
+    })
+    .await
+    .expect("native HUP was not observed");
+    owner.child.stdin.take().unwrap().write_all(&[1]).unwrap();
+    assert!(owner.exited().await.success());
+    let log = std::fs::read_to_string(log_path).unwrap();
+    assert!(
+        !log.contains("signal_force") && !log.contains("signal_deadline"),
+        "{log}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_signal_deadline_is_enforced_even_when_the_main_thread_is_stalled() {
+    let root = tempfile::tempdir().unwrap();
+    let mut owner = signal_observer(root.path(), false).await;
     owner.signal(libc::SIGTERM);
     let status = owner.exited().await;
     assert_eq!(status.code(), Some(1));
