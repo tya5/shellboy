@@ -179,12 +179,11 @@ fn optional_nonempty(value: Option<&str>, field: &str) -> Result<(), ApiError> {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
-#[schemars(rename = "Request")]
-pub struct Request<C = Command> {
+pub struct Request {
     pub protocol_version: u32,
     pub operation_id: String,
     #[serde(flatten)]
-    pub command: C,
+    pub command: Command,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
 }
@@ -237,8 +236,8 @@ impl<'de> Deserialize<'de> for Request {
         })
     }
 }
-impl<C> Request<C> {
-    pub fn new(operation_id: impl Into<String>, command: C) -> Self {
+impl Request {
+    pub fn new(operation_id: impl Into<String>, command: Command) -> Self {
         Self {
             protocol_version: PROTOCOL_VERSION,
             operation_id: operation_id.into(),
@@ -246,9 +245,6 @@ impl<C> Request<C> {
             origin: None,
         }
     }
-}
-
-impl Request {
     /// Decode a request frame that was already parsed as JSON. On failure the
     /// caller gets the request's own non-empty `operation_id` (when it has one)
     /// and a typed `invalid_argument` naming the unknown command or field, so
@@ -343,7 +339,7 @@ impl Request {
     }
 }
 
-impl<C: Validate> Validate for Request<C> {
+impl Validate for Request {
     fn validate(&self) -> Result<(), ApiError> {
         if self.protocol_version != PROTOCOL_VERSION {
             return Err(ApiError::new(

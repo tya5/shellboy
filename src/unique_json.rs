@@ -2,14 +2,10 @@ use serde_json::{Value, value::RawValue};
 use std::collections::BTreeMap;
 
 pub(crate) fn parse(bytes: &[u8]) -> serde_json::Result<Value> {
-    materialize(serde_json::from_slice(bytes)?, 127, &|_| None)
+    materialize(serde_json::from_slice(bytes)?, 127)
 }
 
-pub(crate) fn materialize(
-    raw: &RawValue,
-    depth: usize,
-    number: &impl Fn(&str) -> Option<serde_json::Number>,
-) -> serde_json::Result<Value> {
+pub(crate) fn materialize(raw: &RawValue, depth: usize) -> serde_json::Result<Value> {
     let invalid = |msg| <serde_json::Error as serde::de::Error>::custom(msg);
     let text = raw.get();
     match text.as_bytes()[0] {
@@ -18,18 +14,14 @@ pub(crate) fn materialize(
             .unique()
             .map_err(|_| invalid("duplicate object key"))?
             .into_iter()
-            .map(|(key, child)| Ok((key, materialize(child, depth - 1, number)?)))
+            .map(|(key, child)| Ok((key, materialize(child, depth - 1)?)))
             .collect::<serde_json::Result<serde_json::Map<_, _>>>()
             .map(Value::Object),
         b'[' => serde_json::from_str::<Vec<&RawValue>>(text)?
             .into_iter()
-            .map(|child| materialize(child, depth - 1, number))
+            .map(|child| materialize(child, depth - 1))
             .collect::<serde_json::Result<Vec<_>>>()
             .map(Value::Array),
-        b'-' | b'0'..=b'9' => {
-            let value: Value = serde_json::from_str(text)?;
-            Ok(number(text).map(Value::Number).unwrap_or(value))
-        }
         _ => serde_json::from_str(text),
     }
 }

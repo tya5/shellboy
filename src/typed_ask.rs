@@ -89,46 +89,14 @@ fn represented_int(n: &Number) -> Option<i128> {
         .map(i128::from)
         .or_else(|| n.as_u64().map(i128::from))
 }
-// Only wire integers and exact integral decimal tokens normalized at ingress qualify.
+// Check the parsed JSON number: machine integers are exact; decimals use binary64.
 fn integer(n: &Number) -> bool {
-    represented_int(n).is_some_and(|value| value.abs() <= 9_007_199_254_740_991)
-}
-
-#[cfg(test)]
-fn parse_json(bytes: &[u8]) -> serde_json::Result<Value> {
-    crate::unique_json::materialize(serde_json::from_slice(bytes)?, 9, &exact_wire_integer)
-}
-
-pub(crate) fn exact_wire_integer(raw: &str) -> Option<Number> {
-    let (negative, digits) = raw.strip_prefix('-').map_or((false, raw), |s| (true, s));
-    let (mantissa, exp) = digits.split_once(['e', 'E']).unwrap_or((digits, "0"));
-    let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let digits = format!("{whole}{frac}");
-    let significant = digits.trim_start_matches('0');
-    if significant.is_empty() {
-        return Some(0.into());
-    }
-    let scale = exp.parse::<i64>().ok()?.checked_sub(frac.len() as i64)?;
-    let (digits, zeros) = if scale < 0 {
-        let cut = significant
-            .len()
-            .checked_sub(usize::try_from(scale.unsigned_abs()).ok()?)?;
-        let (digits, tail) = significant.split_at(cut);
-        if tail.bytes().any(|b| b != b'0') {
-            return None;
-        }
-        (digits, 0)
-    } else {
-        (significant, usize::try_from(scale).ok()?)
-    };
-    if digits.len().checked_add(zeros)? > 20 {
-        return None;
-    }
-    let integer = digits.parse::<i128>().ok()? * 10_i128.pow(zeros as u32);
-    if negative {
-        i64::try_from(-integer).ok().map(Number::from)
-    } else {
-        u64::try_from(integer).ok().map(Number::from)
+    const MAX: i128 = 9_007_199_254_740_991;
+    match represented_int(n) {
+        Some(value) => value.abs() <= MAX,
+        None => n
+            .as_f64()
+            .is_some_and(|value| value.fract() == 0.0 && value.abs() <= MAX as f64),
     }
 }
 
@@ -520,11 +488,11 @@ mod tests {
     }
 
     #[test]
-    fn typed_ask_integer_checks_original_fraction_and_exponent() {
+    fn typed_ask_integer_checks_integrality_and_safe_range() {
         let schema =
             json!({"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]});
         for (raw, expected) in [
-            (br#"{"n":1.00000000000000001}"#.as_slice(), false),
+            (br#"{"n":1.5}"#.as_slice(), false),
             (br#"{"n":9007199254740991.0}"#, true),
             (br#"{"n":9007199254740992.0}"#, false),
             (br#"{"n":-9007199254740992}"#, false),
@@ -532,7 +500,7 @@ mod tests {
             (br#"{"n":1001e-3}"#, false),
             (br#"{"n":18446744073709551616.0}"#, false),
         ] {
-            let answer = parse_json(raw).unwrap();
+            let answer: Value = serde_json::from_slice(raw).unwrap();
             assert_eq!(
                 validate_answer(schema.as_object().unwrap(), answer.as_object().unwrap()).is_ok(),
                 expected,
@@ -543,14 +511,10 @@ mod tests {
             let raw = format!(
                 r#"{{"type":"object","properties":{{"n":{{"type":"integer","{key}":9007199254740992}}}}}}"#
             );
-            let schema = parse_json(raw.as_bytes()).unwrap();
+            let schema: Value = serde_json::from_str(&raw).unwrap();
             let error = validate_schema(schema.as_object().unwrap()).unwrap_err();
             assert_eq!(error.details.unwrap()["field"], "/n");
         }
-        assert_eq!(
-            parse_json(br#"{"n":9007199254740991.0}"#).unwrap()["n"].as_u64(),
-            Some(9007199254740991)
-        );
     }
 
     #[test]
