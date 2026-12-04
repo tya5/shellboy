@@ -209,6 +209,7 @@ pub trait Host: Sized {
     -> String;
     fn error_details(error: &Self::Error) -> String;
     fn error_message(error: &Self::Error) -> &str;
+    fn error_fields(error: &Self::Error) -> Option<&serde_json::Value>;
     fn error_code(error: &Self::Error) -> ErrorCode;
     fn stored_recovery_message(reason: &str) -> Option<String>;
     fn unknown_archive(error: &Self::Error) -> Option<Option<&str>>;

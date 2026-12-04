@@ -471,6 +471,10 @@ impl Host for Native {
         crate::config_setup::tui_error_details(error)
     }
 
+    fn error_fields(error: &Self::Error) -> Option<&Value> {
+        error.details.as_ref()
+    }
+
     fn error_message(error: &Self::Error) -> &str {
         &error.message
     }

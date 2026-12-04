@@ -89,6 +89,7 @@ pub(crate) struct TestError {
     message: String,
     detail: Option<String>,
     unknown_receipt: Option<String>,
+    fields: Option<serde_json::Value>,
 }
 
 impl TestError {
@@ -98,11 +99,17 @@ impl TestError {
             message: message.into(),
             detail: None,
             unknown_receipt: None,
+            fields: None,
         }
     }
 
     pub(super) fn with_unknown_receipt(mut self, id: &str) -> Self {
         self.unknown_receipt = Some(id.to_owned());
+        self
+    }
+
+    pub(super) fn with_fields(mut self, fields: serde_json::Value) -> Self {
+        self.fields = Some(fields);
         self
     }
 
@@ -666,6 +673,10 @@ impl<C: FixtureClient> Host for TestHost<C> {
             .detail
             .clone()
             .unwrap_or_else(|| error.message.clone())
+    }
+
+    fn error_fields(error: &Self::Error) -> Option<&serde_json::Value> {
+        error.fields.as_ref()
     }
 
     fn error_message(error: &Self::Error) -> &str {

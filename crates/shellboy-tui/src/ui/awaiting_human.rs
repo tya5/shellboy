@@ -168,7 +168,7 @@ impl<H: Host> UiState<H> {
                     .cloned()
                 {
                     self.active_view_mut().awaiting_human.active = false;
-                    self.begin_reply(target);
+                    return Some(self.begin_reply(target));
                 }
             }
             KeyCode::Char('d') => {

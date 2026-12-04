@@ -285,7 +285,7 @@ Replace `ID` and connection names below with real values. `/attach` and `/cwd`, 
 | `/threads descendants` | Watch descendants of the selected conversation |
 | `/switch THREAD_ID` | Switch by ID |
 | `/model` | Current connection, model, and effort |
-| `/replies` | Pending reply requests for this conversation; Enter selects an applied request for a text-only reply |
+| `/replies` | Pending reply requests for this conversation; Enter opens the answer form for a typed request or the text composer for an untyped request |
 | `/queue` | Saved pending/held input; fixed-ID cancellation and original/delivery inspection |
 | `/restore list` / `/restore draft ID` | Durable archived input and frozen submission recovery |
 | `/models [CONNECTION]` | Live model list: type to filter, Up/Down select, Enter changes, Ctrl+R refreshes, Ctrl+Y copies selected ID, Esc returns |
@@ -716,8 +716,9 @@ without discarding the draft. A failed or raced reply preserves the draft for
 inspection; a successful acknowledgement clears only its submitted revision,
 not newer edits or another selected reply target.
 
-When a request has an answer schema, Enter opens a form with the question's
-excerpt and the saved fields. Move with Up/Down or Tab, type text or numbers,
+When a request has an answer schema, Enter opens the saved question. Scroll or
+page through it, then press Enter at the end to open the form. F3 reopens the
+question from the form without changing your inputs. Move with Up/Down or Tab, type text or numbers,
 and press Enter to choose an option or toggle a value. Delete unsets the
 focused field. Select **Send answer** or **Decline** and press Enter; Esc closes
 without sending. Core validates the submitted answer. A rejection leaves the

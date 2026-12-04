@@ -1557,6 +1557,9 @@ impl<H: Host> UiState<H> {
                 unreachable!("scoped result handled before normal updates")
             }
             UiUpdate::CommandOutcome { .. } => unreachable!("handled before normal UI updates"),
+            UiUpdate::TypedQuestionPage { request_id, result } => {
+                self.typed_question_page(request_id, result)
+            }
             UiUpdate::TypedReplyOutcome { request_id, result } => {
                 self.typed_reply_outcome(request_id, result)
             }
@@ -4883,8 +4886,8 @@ cursor: None,
             .map_or("", |view| view.status.as_str());
         self.management
             .draw(frame, area, status, H::language(&self.config), budget);
-        if let Some(form) = &self.typed_ask {
-            form.draw(frame, area, H::language(&self.config));
+        if let Some(form) = &mut self.typed_ask {
+            form.draw(frame, area, H::language(&self.config), budget);
         }
         if let Some(details) = &self.details {
             link_regions = details.draw(

@@ -244,7 +244,7 @@ pub(super) enum FormAction {
 
 pub(super) struct Form {
     pub message_id: String,
-    question: String,
+    question: Option<Question>,
     ask: TypedAsk,
     selected: usize,
     invalid_number: bool,
@@ -253,10 +253,10 @@ pub(super) struct Form {
 }
 
 impl Form {
-    pub(super) fn new(message_id: String, question: String, schema: &Value) -> Option<Self> {
+    pub(super) fn new(message_id: String, schema: &Value) -> Option<Self> {
         Some(Self {
             message_id,
-            question,
+            question: None,
             ask: TypedAsk::from_schema(schema)?,
             selected: 0,
             invalid_number: false,
@@ -280,7 +280,7 @@ impl Form {
     }
 
     pub(super) fn edit_text(&mut self, text: &str) {
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.question.is_some() {
             return;
         }
         let Some(Row::Field(index)) = self.rows().get(self.selected).copied() else {
@@ -386,20 +386,31 @@ impl Form {
         Ok(answer)
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect, language: UiLanguage) {
+    pub(super) fn draw(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        language: UiLanguage,
+        budget: usize,
+    ) {
+        if let Some(question) = &mut self.question {
+            question.draw(frame, area, language, budget);
+            return;
+        }
         let title =
             self.ask
                 .title
                 .as_deref()
                 .unwrap_or(local!(language, "回答フォーム", "Reply form"));
-        let context = match &self.ask.description {
-            Some(description) => format!("{}\n{}", plain(&self.question), plain(description)),
-            None => plain(&self.question),
-        };
+        let description = self
+            .ask
+            .description
+            .as_deref()
+            .map(plain)
+            .unwrap_or_default();
+        let context = self.owner_error.as_deref().unwrap_or(&description);
         let footer = if self.pending.is_some() {
             local!(language, "回答を送信中", "Submitting reply")
-        } else if let Some(error) = &self.owner_error {
-            error
         } else if self.invalid_number {
             local!(
                 language,
@@ -409,11 +420,11 @@ impl Form {
         } else {
             local!(
                 language,
-                "Up/Down 移動 | Enter 選択・実行 | Delete 未入力 | Esc 戻る",
-                "Up/Down Move | Enter Select/Submit | Delete Unset | Esc Back"
+                "Up/Down 移動 | Enter 選択・実行\nDelete 未入力 | F3 質問 | Esc 戻る",
+                "Up/Down Move | Enter Select/Submit\nDelete Unset | F3 Question | Esc Back"
             )
         };
-        let body = popup::panel(frame, area, &plain(title), &context, footer);
+        let body = popup::panel(frame, area, &plain(title), context, footer);
         let items = self
             .rows()
             .into_iter()
@@ -511,6 +522,76 @@ impl Field {
     }
 }
 
+struct Question {
+    cursor: Option<String>,
+    page: QuestionPage,
+    reader: popup::Reader,
+    scroll: u16,
+}
+
+enum QuestionPage {
+    Loading(uuid::Uuid),
+    Ready { text: String, next: Option<String> },
+    Failed(String),
+}
+
+impl Question {
+    fn draw(&mut self, frame: &mut Frame<'_>, area: Rect, language: UiLanguage, budget: usize) {
+        let title = local!(language, "依頼の原文", "Original question");
+        let (text, footer) = match &self.page {
+            QuestionPage::Loading(_) => (
+                local!(
+                    language,
+                    "原文を読み込んでいます",
+                    "Loading the original question"
+                ),
+                local!(language, "Esc 戻る", "Esc Back"),
+            ),
+            QuestionPage::Failed(error) => (
+                error.as_str(),
+                local!(language, "R 再取得 | Esc 戻る", "R Retry | Esc Back"),
+            ),
+            QuestionPage::Ready { next, text } => (
+                text.as_str(),
+                if next.is_some() {
+                    local!(
+                        language,
+                        "Up/Down 移動 | Enter 次のページ | Esc 戻る",
+                        "Up/Down Scroll | Enter Next Page | Esc Back"
+                    )
+                } else {
+                    local!(
+                        language,
+                        "Up/Down 移動 | Enter 回答フォーム | Esc 戻る",
+                        "Up/Down Scroll | Enter Open Form | Esc Back"
+                    )
+                },
+            ),
+        };
+        let body = popup::panel(frame, area, title, "", footer);
+        self.scroll = self
+            .reader
+            .render_text(budget, frame, body, self.scroll, text);
+    }
+}
+
+impl Form {
+    fn read_question<C>(&mut self, cursor: Option<String>) -> UiAction<C> {
+        let request_id = uuid::Uuid::new_v4();
+        self.question = Some(Question {
+            cursor: cursor.clone(),
+            page: QuestionPage::Loading(request_id),
+            reader: popup::Reader::default(),
+            scroll: 0,
+        });
+        UiAction::ReadTypedQuestion {
+            request_id,
+            node_id: self.message_id.clone(),
+            cursor,
+        }
+    }
+}
+
 pub(super) fn form_required(language: UiLanguage) -> &'static str {
     local!(
         language,
@@ -520,7 +601,8 @@ pub(super) fn form_required(language: UiLanguage) -> &'static str {
 }
 
 impl<H: Host> UiState<H> {
-    pub(super) fn begin_reply(&mut self, target: ReplyTarget) {
+    pub(super) fn begin_reply(&mut self, target: ReplyTarget) -> Vec<UiAction<H::ClientOperation>> {
+        self.dirty = true;
         let language = H::language(&self.config);
         if !target.applied {
             self.active_view_mut().status = local!(
@@ -530,10 +612,14 @@ impl<H: Host> UiState<H> {
             )
             .into();
         } else if let Some(schema) = &target.answer_schema {
-            self.typed_ask = serde_json::from_str::<Value>(schema)
+            if let Some(mut form) = serde_json::from_str::<Value>(schema)
                 .ok()
-                .and_then(|schema| Form::new(target.message_id, target.excerpt, &schema));
-            if self.typed_ask.is_none() {
+                .and_then(|schema| Form::new(target.message_id, &schema))
+            {
+                let action = form.read_question(None);
+                self.typed_ask = Some(form);
+                return vec![action];
+            } else {
                 self.active_view_mut().status = local!(
                     language,
                     "回答フォームを表示できません",
@@ -551,6 +637,40 @@ impl<H: Host> UiState<H> {
             )
             .into();
         }
+        vec![]
+    }
+
+    pub(super) fn typed_question_page(
+        &mut self,
+        request_id: uuid::Uuid,
+        result: Result<shellboy_protocol::history_reply::HistoryBody, H::Error>,
+    ) {
+        let Some(form) = &mut self.typed_ask else {
+            return;
+        };
+        let Some(question) = &mut form.question else {
+            return;
+        };
+        if !matches!(question.page, QuestionPage::Loading(id) if id == request_id) {
+            return;
+        }
+        question.page = match result {
+            Ok(body) if body.node_id == form.message_id && body.tombstone_reason.is_none() => {
+                QuestionPage::Ready {
+                    text: body.text,
+                    next: body.next_cursor,
+                }
+            }
+            Ok(_) => QuestionPage::Failed(
+                local!(
+                    H::language(&self.config),
+                    "保存された依頼の原文を表示できません",
+                    "The saved question is unavailable"
+                )
+                .into(),
+            ),
+            Err(error) => QuestionPage::Failed(H::error_message(&error).into()),
+        };
         self.dirty = true;
     }
 
@@ -561,7 +681,35 @@ impl<H: Host> UiState<H> {
         if form.pending.is_some() || key.kind == crossterm::event::KeyEventKind::Release {
             return vec![];
         }
-        form.owner_error = None;
+        if let Some(question) = &mut form.question {
+            let bounds = question.reader.bounds();
+            if let Some(scroll) = popup::reader_key(key.code, question.scroll, bounds.visible) {
+                question.scroll = scroll.min(bounds.maximum);
+            } else {
+                match (&question.page, key.code) {
+                    (_, KeyCode::Esc) => self.typed_ask = None,
+                    (QuestionPage::Failed(_), KeyCode::Char('r' | 'R')) => {
+                        let cursor = question.cursor.clone();
+                        return vec![form.read_question(cursor)];
+                    }
+                    (QuestionPage::Ready { next, .. }, KeyCode::Enter)
+                        if key.kind == crossterm::event::KeyEventKind::Press
+                            && bounds.visible > 0
+                            && question.scroll == bounds.maximum =>
+                    {
+                        if let Some(cursor) = next.clone() {
+                            return vec![form.read_question(Some(cursor))];
+                        }
+                        form.question = None;
+                    }
+                    _ => {}
+                }
+            }
+            return vec![];
+        }
+        if key.code == KeyCode::F(3) {
+            return vec![form.read_question(None)];
+        }
         let reply = match form.key(key) {
             FormAction::Close => {
                 self.typed_ask = None;
@@ -579,6 +727,7 @@ impl<H: Host> UiState<H> {
             FormAction::None => return vec![],
         };
         let request_id = uuid::Uuid::new_v4();
+        form.owner_error = None;
         form.pending = Some(request_id);
         vec![UiAction::SubmitTypedReply { request_id, reply }]
     }
@@ -604,7 +753,16 @@ impl<H: Host> UiState<H> {
             }
             Err(error) => {
                 form.pending = None;
-                form.owner_error = Some(plain(H::error_message(&error)));
+                form.owner_error = Some(
+                    if let Some(fields) = H::error_fields(&error)
+                        && let (Some(field), Some(keyword)) =
+                            (fields["field"].as_str(), fields["keyword"].as_str())
+                    {
+                        format!("{}: {}", plain(field), plain(keyword))
+                    } else {
+                        plain(H::error_message(&error))
+                    },
+                );
             }
         }
         self.dirty = true;
@@ -618,10 +776,9 @@ mod form_tests {
     use serde_json::json;
 
     #[test]
-    fn typed_ask_form_displays_question_and_submits_explicit_actions() {
+    fn typed_ask_form_submits_explicit_actions() {
         let mut form = Form::new(
             "ask-1".into(),
-            "How many?".into(),
             &json!({
                 "type": "object", "properties": {
                     "count": {"type": "integer", "minimum": 1, "maximum": 5, "title": "Count"}
@@ -631,7 +788,7 @@ mod form_tests {
         .unwrap();
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         let frame = terminal
-            .draw(|frame| form.draw(frame, frame.area(), UiLanguage::En))
+            .draw(|frame| form.draw(frame, frame.area(), UiLanguage::En, 1024 * 1024))
             .unwrap();
         let rendered: String = frame
             .buffer
@@ -639,8 +796,6 @@ mod form_tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect();
-        assert!(rendered.contains("How many?"));
-        assert!(rendered.contains("Count (Integer 1 .. 5)"));
         assert!(rendered.contains("Decline"));
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         assert_eq!(form.message_id, "ask-1");

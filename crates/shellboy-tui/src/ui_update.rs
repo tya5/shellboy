@@ -60,6 +60,10 @@ pub enum ThreadDeletionReply {
 }
 #[derive(Clone, Debug)]
 pub enum UiUpdate<E, F> {
+    TypedQuestionPage {
+        request_id: uuid::Uuid,
+        result: Result<shellboy_protocol::history_reply::HistoryBody, E>,
+    },
     TypedReplyOutcome {
         request_id: uuid::Uuid,
         result: Result<(), E>,
@@ -587,6 +591,7 @@ impl<E, F> UiUpdate<E, F> {
             | Self::RecoveryBell
             | Self::CommandOutcome { .. }
             | Self::TypedReplyOutcome { .. }
+            | Self::TypedQuestionPage { .. }
             | Self::DraftIndexPause { .. }
             | Self::Activity { .. }
             | Self::ActivityUnavailable { .. }
