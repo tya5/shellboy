@@ -79,7 +79,7 @@ mod shutdown_delivery_tests {
         assert!(matches!(rx.try_recv().unwrap(), UiUpdate::RecoveryBell));
         let mut count = 0;
         let deadline = Deadline::new("terminal marker follows all older results");
-        'drain: loop {
+        loop {
             deadline.check();
             // The first resumed transfer must be made by shutdown itself.
             // Thereafter release the synthetic one-slot channel explicitly;
@@ -87,7 +87,7 @@ mod shutdown_delivery_tests {
             if count > 0 {
                 out.flush();
             }
-            while let Ok(value) = rx.try_recv() {
+            if let Ok(value) = rx.try_recv() {
                 match value {
                     UiUpdate::ThreadDeletion { request_id, .. } => {
                         assert_eq!(request_id, count);
@@ -95,7 +95,7 @@ mod shutdown_delivery_tests {
                     }
                     UiUpdate::Shutdown => {
                         assert_eq!(count, CRITICAL_LIMIT as u64);
-                        break 'drain;
+                        break;
                     }
                     _ => panic!("unexpected terminal update"),
                 }

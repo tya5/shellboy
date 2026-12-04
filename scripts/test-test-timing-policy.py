@@ -81,6 +81,30 @@ class TimingPolicy(TestCase):
             }
         '''), ['exec-after-write; use an interpreter or checked-in fixture (fixture)'])
 
+    def test_direct_builder_binding_and_nested_loop(self):
+        self.assertEqual(self.check_source('''
+            #[cfg(test)] mod tests {
+                fn bound() {
+                    fs::write(&fresh, SCRIPT).unwrap();
+                    let mut child = Command::new(&fresh);
+                    child.arg("flag");
+                    child.status();
+                }
+                fn rebound() {
+                    fs::write(&fresh, SCRIPT).unwrap();
+                    let mut child = Command::new(&fresh);
+                    child = Command::new(&checked_in);
+                    child.spawn();
+                }
+                async fn outer() {
+                    loop { loop { if ready() { break; } } yield_now().await; }
+                }
+            }
+        '''), [
+            'exec-after-write; use an interpreter or checked-in fixture (bound)',
+            'polling without an observable condition (outer)',
+        ])
+
 
 if __name__ == '__main__':
     main()

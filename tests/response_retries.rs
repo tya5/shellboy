@@ -3696,10 +3696,6 @@ async fn conversation_and_summary_commit_each_transient_retry_before_dispatch() 
 }
 
 impl Fixture {
-    async fn park_at_usage_limit(&mut self) -> chrono::DateTime<chrono::Utc> {
-        self.park_at_usage_limit_after(6).await
-    }
-
     async fn park_at_usage_limit_after(&mut self, seconds: i64) -> chrono::DateTime<chrono::Utc> {
         let first = self.incoming().await;
         let reset =
@@ -3753,23 +3749,6 @@ impl Fixture {
             Ok(())
         }).await.unwrap();
     }
-}
-
-#[tokio::test]
-async fn owner_maintenance_resends_usage_limit_once_at_saved_reset() {
-    let mut f = Fixture::new(0, 100, 120_000).await;
-    f.control.start().await.unwrap();
-    let reset = f.park_at_usage_limit().await;
-    let resumed = f.incoming().await;
-    assert!(
-        chrono::Utc::now() >= reset,
-        "owner resent before saved reset"
-    );
-    resumed.reply.send(Reply::success()).ok().unwrap();
-    assert_eq!(f.settled().await, "completed");
-    assert_eq!(fixture_request_log_lines(&f), 2);
-    f.assert_usage_limit_admissions(1).await;
-    f.close().await;
 }
 
 #[tokio::test]

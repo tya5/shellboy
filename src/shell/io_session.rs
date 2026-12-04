@@ -251,3 +251,82 @@ impl IoSession {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        future::poll_fn,
+        sync::atomic::{AtomicBool, AtomicU64, Ordering},
+        task::Poll,
+    };
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_finishes_with_pump_waiting_for_full_output_budget() {
+        crate::test_watchdog::watchdog("stopped I/O settles with output permits held", async {
+            let stop = CancellationToken::new();
+            let failure = Arc::new(StdMutex::new(ShellFailures::default()));
+            let progress = Arc::new(AtomicU64::new(0));
+            let waiting = Arc::new(AtomicBool::new(false));
+            let budget = Arc::new(Semaphore::new(4));
+            let retained = budget.clone().acquire_many_owned(4).await.unwrap();
+            let (tx, mut events) = mpsc::channel(1);
+            let sink = Arc::new(OutputSink {
+                publisher: Mutex::new(Publisher {
+                    tx,
+                    sequence: 0,
+                    total: 0,
+                    raw_limit: None,
+                }),
+                budget: budget.clone(),
+                chunk_size: 4,
+                stop: stop.clone(),
+                failure: failure.clone(),
+            });
+            let (mut writer, reader) = tokio::io::duplex(4);
+            writer.write_all(b"data").await.unwrap();
+            drop(writer);
+            let mut pump = Box::pin(pump(
+                reader,
+                OutputStream::Stdout,
+                sink,
+                waiting.clone(),
+                progress.clone(),
+            ));
+            poll_fn(|cx| {
+                assert!(pump.as_mut().poll(cx).is_pending());
+                // The read completed and the next operation is acquiring four
+                // permits; no publisher or channel operation has occurred yet.
+                assert_eq!(progress.load(Ordering::Relaxed), 1);
+                assert_eq!(budget.available_permits(), 0);
+                assert!(matches!(
+                    events.try_recv(),
+                    Err(mpsc::error::TryRecvError::Empty)
+                ));
+                Poll::Ready(())
+            })
+            .await;
+            let owner = IoSession {
+                stop: stop.clone(),
+                finished: CancellationToken::new(),
+                failure,
+                stdout_task: tokio::spawn(pump),
+                stderr_task: tokio::spawn(async { true }),
+                initial_task: tokio::spawn(async {}),
+                stdout_waiting: waiting,
+                stderr_waiting: Arc::new(AtomicBool::new(false)),
+                progress,
+            };
+            stop.cancel();
+            let (state, _, complete) = owner.finish(Duration::from_millis(20), true).await;
+            assert_eq!(state, ShellState::Stopped);
+            assert!(!complete);
+            assert_eq!(budget.available_permits(), 0);
+            assert!(events.recv().await.is_none());
+            drop(retained);
+        })
+        .await
+        .unwrap();
+    }
+}
