@@ -452,6 +452,7 @@ async fn cli_message_get_reports_exact_named_recipient_with_reply_state() {
                         uuid::Uuid::new_v4()
                     ),
                     Command::MessageAsk(MessageAskArgs {
+                        answer_schema: None,
                         thread_id: None,
                         to: to.map(str::to_owned),
                         text: "synthetic named ask".into(),

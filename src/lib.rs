@@ -107,6 +107,8 @@ mod tui_standalone_forms;
 pub mod tui_terminal;
 pub mod tui_termination;
 mod tui_watch_read;
+mod typed_ask;
+mod unique_json;
 
 pub(crate) mod tool_description;
 #[doc(hidden)]

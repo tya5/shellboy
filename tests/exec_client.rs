@@ -1200,7 +1200,7 @@ async fn reply_mode_returns_explicit_reply_not_end_message() {
                 fixture.owner.operation_epoch.current(),
                 uuid::Uuid::new_v4()
             ),
-            Command::MessageReply(MessageReplyArgs {
+            Command::MessageReply(MessageReplyArgs::Text {
                 message_id: id,
                 text: "{\"value\":\"reply\"}".into(),
                 sender_label: None,
@@ -1413,7 +1413,7 @@ async fn reply_mode_waits_while_the_recipient_awaits_its_own_ask() {
                 fixture.owner.operation_epoch.current(),
                 uuid::Uuid::new_v4()
             ),
-            Command::MessageReply(MessageReplyArgs {
+            Command::MessageReply(MessageReplyArgs::Text {
                 message_id: question,
                 text: "Option A".into(),
                 sender_label: None,
@@ -1639,7 +1639,7 @@ async fn reply_mode_interruption_after_a_reopen_leaves_the_duty_open() {
                 fixture.owner.operation_epoch.current(),
                 uuid::Uuid::new_v4()
             ),
-            Command::MessageReply(MessageReplyArgs {
+            Command::MessageReply(MessageReplyArgs::Text {
                 message_id: question,
                 text: "Option A".into(),
                 sender_label: None,

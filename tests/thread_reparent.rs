@@ -441,6 +441,7 @@ async fn a_pending_reply_is_delivered_to_its_sender_after_the_recipient_moves() 
     let asked = store
         .execute(
             request(Command::MessageAsk(shellboy::protocol::MessageAskArgs {
+                answer_schema: None,
                 to: None,
                 human: false,
                 sender_label: None,
@@ -487,7 +488,7 @@ async fn a_pending_reply_is_delivered_to_its_sender_after_the_recipient_moves() 
         .unwrap();
     let reply = run(
         &store,
-        Command::MessageReply(MessageReplyArgs {
+        Command::MessageReply(MessageReplyArgs::Text {
             message_id: message_id.clone(),
             text: "the answer".into(),
             sender_label: None,

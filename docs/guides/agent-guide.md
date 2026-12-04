@@ -306,6 +306,32 @@ gets `invalid_argument` (`cannot reply to a request you sent`).
 
 To withdraw a pending question, use `shellboy message cancel --message MESSAGE_ID`.
 
+### Ask for structured answers
+
+Use `shellboy message ask --text 'Choose what to do' --schema form.json` for a
+human, or add `--thread CHILD_THREAD_ID` to ask a model. The schema must be one
+flat JSON Schema 2020-12 object with `properties`, optional `required`, `title`
+and `description`. It supports strings (length and `email`, `uri`, `date`, or
+`date-time` formats), numbers and integers (`minimum`/`maximum`), booleans,
+string choices (`oneOf` of `const`/`title`), and multiple choices (an array with
+`items.anyOf` of `const`/`title`, and `minItems`/`maxItems`). Properties may have
+display annotations and valid defaults. Defaults do not fill missing answers.
+Nested objects, references, `pattern`, `multipleOf`, extra keywords, and
+undeclared answer fields are refused. Limits: 3 KiB schema, 8 KiB answer,
+32 properties and 64 choices per field, also subject to the draft limit.
+
+```sh
+shellboy message get --message ASK_ID
+shellboy message reply --message ASK_ID --json '{"choice":"review"}'
+```
+
+Use `--json-stdin` to pipe an answer, or `--decline` to answer without a value.
+Use the exact stored schema from `message get`; if a History row omits it, that
+alone does not mean the Ask is free text. A typed Ask cannot be answered with
+`--text`. Core reports which field failed and leaves the duty open for correction.
+Read `reply.action` and `reply.answer` on the original Ask, not the rendered
+reply text. An Ask without a schema still uses the existing free-text path.
+
 ### Ask another Thread for work
 
 Create or select a child Thread, then send its scope, permitted files, completion

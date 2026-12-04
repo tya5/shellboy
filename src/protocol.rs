@@ -757,6 +757,16 @@ impl PageCursor {
 pub async fn read_frame<R: AsyncRead + Unpin, T: DeserializeOwned>(
     reader: &mut R,
 ) -> Result<Option<T>, ApiError> {
+    let Some(bytes) = read_frame_bytes(reader).await? else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| invalid("invalid frame JSON"))
+}
+pub(crate) async fn read_frame_bytes<R: AsyncRead + Unpin>(
+    reader: &mut R,
+) -> Result<Option<Vec<u8>>, ApiError> {
     let mut prefix = [0; 4];
     let n = reader.read(&mut prefix[..1]).await.map_err(frame_io)?;
     if n == 0 {
@@ -787,9 +797,7 @@ pub async fn read_frame<R: AsyncRead + Unpin, T: DeserializeOwned>(
             "incomplete frame payload",
         )));
     }
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| invalid("invalid frame JSON"))
+    Ok(Some(bytes))
 }
 pub async fn write_frame<W: AsyncWrite + Unpin, T: Serialize>(
     writer: &mut W,
@@ -837,7 +845,7 @@ pub enum MessageGetResult {
     Details(Box<MessageDetails>),
     Source(MessageSource),
 }
-record!(MessageDetails { #[serde(default, skip_serializing_if = "Option::is_none")] held_by: Option<MessageHeldBy>, #[serde(default, skip_serializing_if = "is_false")] to_human: bool, #[serde(default, skip_serializing_if = "Option::is_none")] named_recipient: Option<String>, sender: MessageSender, context: crate::context::ExecutionContext, message_id: String, thread_id: String, delivery_status: DeliveryStatus, #[serde(default, skip_serializing_if = "Option::is_none")] hint: Option<String>, assignment: Assignment, #[serde(default, skip_serializing_if = "Option::is_none")] run_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] turn_id: Option<String>, #[serde(default, skip_serializing_if = "is_false")] expect_reply: bool, #[serde(default, skip_serializing_if = "Option::is_none")] reply: Option<Value>, #[serde(default, skip_serializing_if = "Option::is_none")] reply_to: Option<String> });
+record!(MessageDetails { #[serde(default, skip_serializing_if = "Option::is_none")] held_by: Option<MessageHeldBy>, #[serde(default, skip_serializing_if = "is_false")] to_human: bool, #[serde(default, skip_serializing_if = "Option::is_none")] named_recipient: Option<String>, sender: MessageSender, context: crate::context::ExecutionContext, message_id: String, thread_id: String, delivery_status: DeliveryStatus, #[serde(default, skip_serializing_if = "Option::is_none")] hint: Option<String>, assignment: Assignment, #[serde(default, skip_serializing_if = "Option::is_none")] run_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] turn_id: Option<String>, #[serde(default, skip_serializing_if = "is_false")] expect_reply: bool, #[serde(default, skip_serializing_if = "Option::is_none")] reply: Option<Value>, #[serde(default, skip_serializing_if = "Option::is_none")] answer_schema: Option<serde_json::Map<String, Value>>, #[serde(default, skip_serializing_if = "Option::is_none")] reply_to: Option<String> });
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[derive(PartialEq, Eq)]
@@ -1566,6 +1574,7 @@ mod message_acknowledgement_tests {
     #[test]
     fn human_ask_and_acknowledgement_use_backward_compatible_wire_fields() {
         let ask = Command::MessageAsk(MessageAskArgs {
+            answer_schema: None,
             human: false,
             sender_label: None,
             thread_id: None,

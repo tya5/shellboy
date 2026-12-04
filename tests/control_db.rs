@@ -1129,6 +1129,7 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
     let human_receipt = store
         .execute(
             request(Command::MessageAsk(shellboy::protocol::MessageAskArgs {
+                answer_schema: None,
                 to: None,
                 human: false,
                 sender_label: None,
@@ -1147,6 +1148,7 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
     let second_receipt = store
         .execute(
             request(Command::MessageAsk(shellboy::protocol::MessageAskArgs {
+                answer_schema: None,
                 to: None,
                 human: false,
                 sender_label: None,
@@ -1165,6 +1167,7 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
     store
         .execute(
             request(Command::MessageAsk(shellboy::protocol::MessageAskArgs {
+                answer_schema: None,
                 to: None,
                 human: false,
                 sender_label: None,
@@ -1297,6 +1300,7 @@ async fn thread_list_combines_awaiting_with_filters_and_pages_by_creation() {
             store
                 .execute(
                     request(Command::MessageAsk(MessageAskArgs {
+                        answer_schema: None,
                         to: None,
                         human: false,
                         sender_label: None,
@@ -1419,6 +1423,7 @@ async fn thread_list_awaiting_continues_sparse_search_with_live_membership() {
         let result = store
             .execute(
                 request(Command::MessageAsk(MessageAskArgs {
+                    answer_schema: None,
                     to: None,
                     human: false,
                     sender_label: None,
@@ -1479,7 +1484,7 @@ async fn thread_list_awaiting_continues_sparse_search_with_live_membership() {
     ask(late.clone()).await;
     execute(
         &store,
-        Command::MessageReply(MessageReplyArgs {
+        Command::MessageReply(MessageReplyArgs::Text {
             message_id: leaving,
             text: "Answered".into(),
             sender_label: None,

@@ -37,8 +37,8 @@ use shellboy_protocol::thread_reply::ThreadDetails;
 
 pub(super) enum ReplyIntent<'a> {
     None,
-    Thread,
-    Named(&'a str),
+    Thread(Option<&'a serde_json::Map<String, Value>>),
+    Named(&'a str, Option<&'a serde_json::Map<String, Value>>),
 }
 
 enum SendOperation<'a> {
@@ -2261,10 +2261,14 @@ impl Store {
                 "named questions require the current model Thread",
             ));
         }
+        let schema = args.answer_schema.as_ref();
+        if let Some(schema) = schema {
+            crate::typed_ask::validate_schema(schema)?;
+        }
         let reply = if named {
-            ReplyIntent::Named(args.to.as_deref().unwrap_or("human"))
+            ReplyIntent::Named(args.to.as_deref().unwrap_or("human"), schema)
         } else {
-            ReplyIntent::Thread
+            ReplyIntent::Thread(schema)
         };
         self.send_content(
             tx,
@@ -2353,7 +2357,7 @@ impl Store {
             SendOperation::Owner(id) => (id, None),
         };
         crate::protocol::validate_new_delivery(args.deliver)?;
-        let named = matches!(content.reply, ReplyIntent::Named(_));
+        let named = matches!(content.reply, ReplyIntent::Named(..));
         let expects_reply = !matches!(content.reply, ReplyIntent::None);
         let id = target(args.thread_id.as_deref(), caller)?;
         if named {
@@ -2441,8 +2445,16 @@ impl Store {
         if expects_reply {
             saved_acceptance["reply"] = json!({"state":"pending"});
         }
-        if let ReplyIntent::Named(name) = content.reply {
-            saved_acceptance["ask_name"] = json!(name);
+        let schema = match content.reply {
+            ReplyIntent::Named(name, schema) => {
+                saved_acceptance["ask_name"] = json!(name);
+                schema
+            }
+            ReplyIntent::Thread(schema) => schema,
+            ReplyIntent::None => None,
+        };
+        if let Some(schema) = schema {
+            saved_acceptance["answer_schema"] = json!(schema);
         }
         tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,updated_at,hold_reason,result_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?11)",params![receipt_id,operation_id,serde_json::to_string(&content.sender).unwrap(),id,message_id,accepted.run_id,accepted.turn_id,state,now,reason,saved_acceptance.to_string()]).map_err(sql_error)?;
         if named {
@@ -3165,6 +3177,10 @@ pub fn message_details(connection: &Connection, id: &str) -> Result<MessageDetai
         turn_id: row.3,
         expect_reply: metadata["expect_reply"] == true,
         reply: metadata.get("reply").cloned(),
+        answer_schema: metadata
+            .get("answer_schema")
+            .and_then(Value::as_object)
+            .cloned(),
         reply_to: metadata["reply_to"].as_str().map(str::to_owned),
     })
 }
@@ -5125,6 +5141,7 @@ mod agents_reference_tests {
             .to_owned();
         let send = |text: String| {
             Command::MessageAsk(crate::protocol::MessageAskArgs {
+                answer_schema: None,
                 to: None,
                 human: false,
                 sender_label: None,
@@ -5193,7 +5210,7 @@ mod agents_reference_tests {
                 reply_store
                     .reply(
                         &tx,
-                        &MessageReplyArgs {
+                        &MessageReplyArgs::Text {
                             message_id: message,
                             text: "done".into(),
                             sender_label: None,
@@ -6189,6 +6206,7 @@ mod message_acknowledgement_state_tests {
                 Request::new(
                     "fixture.0:question-admission",
                     Command::MessageAsk(MessageAskArgs {
+                        answer_schema: None,
                         human: false,
                         sender_label: None,
                         thread_id: None,

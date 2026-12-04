@@ -22,6 +22,7 @@ fn request(command: Command) -> Request {
 fn send(expected: bool) -> Command {
     if expected {
         return Command::MessageAsk(MessageAskArgs {
+            answer_schema: None,
             thread_id: Some("recipient".into()),
             text: "synthetic request".into(),
             deliver: Deliver::Next,
@@ -252,7 +253,7 @@ async fn human_reply_only_reverse_relation_is_exact_across_unrelated_send() {
     store.database.call(move|db|{db.execute("UPDATE receipt SET state='applied',path_admission='admitted' WHERE message_node_id=?1",[admitted])?;Ok(())}).await.unwrap();
     let result = store
         .execute(
-            request(Command::MessageReply(MessageReplyArgs {
+            request(Command::MessageReply(MessageReplyArgs::Text {
                 message_id: node.clone(),
                 text: "synthetic human reply".into(),
                 sender_label: Some("claimed unrelated title".into()),

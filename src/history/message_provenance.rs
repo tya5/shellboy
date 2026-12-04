@@ -46,6 +46,14 @@ fn saved_relation(raw: &str, body: &str, thread: &str) -> Option<MessageProvenan
     Some(MessageProvenance {
         expect_reply: accepted.expect_reply,
         reply_to,
+        answer_schema: if accepted.expect_reply {
+            value
+                .get("answer_schema")
+                .and_then(Value::as_object)
+                .cloned()
+        } else {
+            None
+        },
     })
 }
 
@@ -177,6 +185,7 @@ pub(super) fn project(
     Ok(Some(MessageProvenance {
         expect_reply: false,
         reply_to: Some(request),
+        answer_schema: None,
     }))
 }
 

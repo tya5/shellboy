@@ -4,7 +4,7 @@ use crate::{
     app::Endpoint,
     protocol::{
         ApiError, Command, ErrorCode, Origin, PROTOCOL_VERSION, Request, Response, encode_frame,
-        read_frame, write_encoded_frame, write_frame,
+        read_frame, read_frame_bytes, write_encoded_frame, write_frame,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -170,6 +170,39 @@ fn peer_read_outcome(read: std::io::Result<usize>, operation_id: &str) -> Connec
     ))
 }
 
+fn decode_request_bytes(
+    bytes: &[u8],
+) -> Result<Result<Request, (Option<String>, ApiError)>, ApiError> {
+    let frame: Value = serde_json::from_slice(bytes)
+        .map_err(|_| ApiError::new(ErrorCode::InvalidArgument, "invalid frame JSON"))?;
+    let typed = match frame["command"].as_str() {
+        Some("message.ask") => frame["args"].get("answer_schema").is_some(),
+        Some("message.reply") => {
+            frame["args"].get("action").is_some() || frame["args"].get("answer").is_some()
+        }
+        _ => false,
+    };
+    // The ordinary Value decode discards duplicate keys. Keep that behavior for legacy commands,
+    // but reject ambiguity in a typed Ask or answer before dispatching the command.
+    if typed && crate::unique_json::parse(bytes).is_err() {
+        let id = frame["operation_id"]
+            .as_str()
+            .filter(|id| !id.trim().is_empty())
+            .map(str::to_owned);
+        return Ok(Err((
+            id,
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                "Typed Ask JSON must not contain duplicate keys",
+            )
+            .details(
+                serde_json::json!({"reason":"duplicate_key","request_may_have_been_applied":false}),
+            ),
+        )));
+    }
+    Ok(Request::decode_frame(frame))
+}
+
 async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     epoch: std::sync::Arc<crate::control::OperationEpoch>,
@@ -199,7 +232,7 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
             },
         )
         .await?;
-        let frame: Value = tokio::time::timeout(FRAME_READ_TIMEOUT, read_frame(&mut stream))
+        let frame = tokio::time::timeout(FRAME_READ_TIMEOUT, read_frame_bytes(&mut stream))
             .await
             .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Request frame read timed out"))??
             .ok_or_else(endpoint_mismatch)?;
@@ -210,7 +243,7 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
         result = read_request => result?,
         _ = stop.cancelled() => return Ok(()),
     };
-    let request = Request::decode_frame(frame);
+    let request = decode_request_bytes(&frame)?;
     let operation_id = match &request {
         Ok(request) if !request.operation_id.trim().is_empty() => request.operation_id.clone(),
         Err((Some(id), _)) => id.clone(),
@@ -2249,6 +2282,56 @@ mod frame_delivery_tests {
         }
         while let Some(result) = cases.join_next().await {
             result.unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
+mod typed_ask_wire_tests {
+    use super::*;
+
+    #[test]
+    fn typed_ask_wire_rejects_mixed_arms_and_duplicate_members() {
+        let request = |command, args| {
+            format!(
+                r#"{{"protocol_version":{PROTOCOL_VERSION},"operation_id":"fixture","command":"{command}","args":{args}}}"#
+            )
+        };
+        for (command, args) in [
+            ("message.ask", r#"{"text":"choose","answer_schema":null}"#),
+            (
+                "message.ask",
+                r#"{"text":"choose","answer_schema":{"type":"object","type":"string"}}"#,
+            ),
+            (
+                "message.reply",
+                r#"{"message_id":"ask","action":"decline","answer":null}"#,
+            ),
+            (
+                "message.reply",
+                r#"{"message_id":"ask","action":"accept","text":"mixed","answer":{}}"#,
+            ),
+            (
+                "message.reply",
+                r#"{"message_id":"ask","action":"accept","answer":{"n":1,"n":2}}"#,
+            ),
+        ] {
+            let (id, error) = decode_request_bytes(request(command, args).as_bytes())
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(id.as_deref(), Some("fixture"));
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+        }
+        for args in [
+            r#"{"message_id":"ask","text":"legacy"}"#,
+            r#"{"message_id":"ask","action":"decline"}"#,
+            r#"{"message_id":"ask","action":"accept","answer":{}}"#,
+        ] {
+            assert!(
+                decode_request_bytes(request("message.reply", args).as_bytes())
+                    .unwrap()
+                    .is_ok()
+            );
         }
     }
 }

@@ -846,6 +846,7 @@ async fn reply_settlement_is_announced() {
     let sent = command(
         &control,
         Command::MessageAsk(shellboy::protocol::MessageAskArgs {
+            answer_schema: None,
             to: None,
             human: false,
             sender_label: None,
@@ -875,7 +876,7 @@ async fn reply_settlement_is_announced() {
     let at = quiet(&control).await;
     command(
         &control,
-        Command::MessageReply(MessageReplyArgs {
+        Command::MessageReply(MessageReplyArgs::Text {
             message_id: id.clone(),
             text: "the reply".into(),
             sender_label: None,
