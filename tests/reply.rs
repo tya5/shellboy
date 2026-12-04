@@ -1744,7 +1744,17 @@ async fn typed_ask_saved_form_validates_and_settles_only_a_typed_outcome() {
     let pending = store.execute(get(), None).await.unwrap().result;
     assert_eq!(pending["answer_schema"], schema);
     assert_eq!(pending["reply"]["state"], "pending");
-    let history = store.execute(get_history(id), None).await.unwrap().result;
+    // A named Ask gets a History origin at path admission, not when its receipt opens.
+    // This Store fixture has no owner loop; an external Thread Ask saves its origin immediately.
+    let thread_ask = store.execute(command("message.ask", json!({"text":"Choose a next step", "thread_id":"recipient", "answer_schema":schema})), None).await.unwrap().result;
+    let history = store
+        .execute(
+            get_history(thread_ask["message_id"].as_str().unwrap()),
+            None,
+        )
+        .await
+        .unwrap()
+        .result;
     assert_eq!(history["provenance"]["message"]["answer_schema"], schema);
     for args in [
         json!({"message_id":id,"text":"{\"choice\":\"review\"}"}),
@@ -1782,7 +1792,7 @@ async fn typed_ask_saved_form_validates_and_settles_only_a_typed_outcome() {
         .unwrap()
         .result;
     let relation = &reply_history["provenance"]["message"];
-    assert_eq!(relation["reply_to"], id);
+    assert_eq!(accepted["reply_to"], id);
     assert!(relation.get("answer_schema").is_none());
     let second = store.execute(ask(), Some(origin)).await.unwrap().result;
     let second_id = second["message_id"].as_str().unwrap();
