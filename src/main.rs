@@ -353,7 +353,11 @@ fn main() -> ExitCode {
             }
         }
         Some(CliCommand::Storage {
-            command: shellboy::cli::StorageCommand::Clear(shellboy::cli::ScratchClearOptions { logs: true, .. }),
+            command:
+                shellboy::cli::StorageCommand::Clear(shellboy::cli::ScratchClearOptions {
+                    logs: true,
+                    ..
+                }),
         }) => {
             match shellboy::storage::clear_rotated_logs(
                 cli.config.as_deref(),
@@ -367,7 +371,13 @@ fn main() -> ExitCode {
             }
         }
         Some(CliCommand::Storage {
-            command: shellboy::cli::StorageCommand::Clear(shellboy::cli::ScratchClearOptions { group: Some(group), file, confirm_no_install, .. }),
+            command:
+                shellboy::cli::StorageCommand::Clear(shellboy::cli::ScratchClearOptions {
+                    group: Some(group),
+                    file,
+                    confirm_no_install,
+                    ..
+                }),
         }) => match shellboy::storage::clear_scratch(
             cli.data_dir.as_deref(),
             cli.config.as_deref(),

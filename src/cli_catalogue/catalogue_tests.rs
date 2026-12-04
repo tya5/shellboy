@@ -179,11 +179,35 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
     let clear = leaves
         .remove("storage clear")
         .expect("standalone scratch cleanup");
-    let group = clear
-        .get_arguments()
-        .find(|arg| arg.get_id() == "group")
+    for args in [
+        &["--logs"][..],
+        &["vacuum"][..],
+        &["staging", "--file", "stage.tmp"][..],
+        &["installer", "--confirm-no-install"][..],
+        &["rollbacks"][..],
+    ] {
+        Cli::try_parse_from(
+            ["shellboy", "storage", "clear"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
         .unwrap();
-    assert!(group.is_required_set());
+    }
+    for args in [
+        &[][..],
+        &["--logs", "vacuum"][..],
+        &["--logs", "--file", "stage.tmp"][..],
+        &["--logs", "--confirm-no-install"][..],
+    ] {
+        assert!(
+            Cli::try_parse_from(
+                ["shellboy", "storage", "clear"]
+                    .into_iter()
+                    .chain(args.iter().copied())
+            )
+            .is_err()
+        );
+    }
     for flag in ["logs", "file", "confirm-no-install"] {
         assert!(
             clear
