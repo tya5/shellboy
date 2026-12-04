@@ -2408,10 +2408,39 @@ impl PreparedCommand {
         }
     }
 
+    /// The canonical command for metadata queries, never for serialization or dispatch.
+    /// Raw application JSON remains in its outbound arm and is decoded only by the owner.
+    pub(crate) fn metadata_command(&self) -> std::borrow::Cow<'_, wire::Command> {
+        use std::borrow::Cow;
+        match self {
+            Self::Plain(command) => Cow::Borrowed(command),
+            Self::Typed(TypedCommand::Ask { args, .. }) => {
+                Cow::Owned(wire::Command::MessageAsk(wire::MessageAskArgs {
+                    human: false,
+                    sender_label: args.sender_label.clone(),
+                    thread_id: args.thread_id.clone(),
+                    to: args.to.clone(),
+                    deliver: args.deliver,
+                    answer_schema: None,
+                    text: args.text.clone(),
+                }))
+            }
+            Self::Typed(TypedCommand::Accept { recipient, .. }) => {
+                Cow::Owned(wire::Command::MessageReply(wire::MessageReplyArgs::Typed(
+                    wire::TypedMessageReply::Accept {
+                        message_id: recipient.message_id.clone(),
+                        sender_label: recipient.sender_label.clone(),
+                        answer: Default::default(),
+                    },
+                )))
+            }
+        }
+    }
+
     pub fn is_reply(&self) -> bool {
         matches!(
-            self,
-            Self::Plain(wire::Command::MessageReply(_)) | Self::Typed(TypedCommand::Accept { .. })
+            self.metadata_command().as_ref(),
+            wire::Command::MessageReply(_)
         )
     }
 
