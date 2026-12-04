@@ -799,7 +799,10 @@ impl DataOwner {
         let dir = self.loaded.data_dir.clone();
         endpoint.owner_version = crate::ipc::current_owner_version();
         let published = endpoint.clone();
+        let lock = self._lock.clone();
         tokio::task::spawn_blocking(move || {
+            // The writer, not just the caller awaiting it, holds cleanup exclusion.
+            let _lock = lock;
             let temporary = dir.join(format!("endpoint-{}.tmp", endpoint.instance_id));
             let data = serde_json::to_vec(&endpoint)
                 .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Cannot serialize endpoint"))?;
