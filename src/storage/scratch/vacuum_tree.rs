@@ -132,14 +132,14 @@ mod unix {
             &self,
             entry: &CStr,
             flags: libc::c_int,
-            mode: libc::mode_t,
+            mode: libc::c_uint,
         ) -> io::Result<File> {
             let fd = unsafe {
                 libc::openat(
                     self.file.as_raw_fd(),
                     entry.as_ptr(),
                     flags | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-                    libc::c_uint::from(mode),
+                    mode,
                 )
             };
             if fd < 0 {
@@ -194,8 +194,10 @@ mod unix {
             }
             let meta = unsafe { meta.assume_init() };
             // st_dev is signed on macOS and unsigned on Linux.
-            #[allow(clippy::unnecessary_cast)]
+            #[cfg(target_os = "macos")]
             let device = meta.st_dev as u64;
+            #[cfg(not(target_os = "macos"))]
+            let device = meta.st_dev;
             own(meta.st_uid, device, self.device)?;
             match meta.st_mode & libc::S_IFMT {
                 libc::S_IFDIR => Ok(Entry::Directory),
