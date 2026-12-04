@@ -99,17 +99,46 @@ fn label(path: &Path) -> Value {
     )
 }
 
+pub(crate) enum Detail {
+    Item { path: Value, bytes: Option<u64> },
+    Failure(Value),
+}
+
 #[derive(Default)]
-struct Scan {
+struct Scan<'a> {
+    observe: Option<&'a mut dyn FnMut(Detail)>,
+    targets: std::collections::BTreeSet<PathBuf>,
     items: Vec<Item>,
     failures: Vec<Value>,
     roots: std::collections::BTreeMap<PathBuf, Arc<Dir>>,
 }
 
-impl Scan {
+impl Scan<'_> {
     fn fail(&mut self, path: &Path, reason: impl std::fmt::Display) {
-        self.failures
-            .push(json!({"path":label(path), "reason":reason.to_string()}));
+        let detail = json!({"path":label(path), "reason":reason.to_string()});
+        if let Some(observe) = &mut self.observe {
+            observe(Detail::Failure(detail));
+        } else {
+            self.failures.push(detail);
+        }
+    }
+
+    fn found(&mut self, item: Item) {
+        if self.observe.is_none() {
+            self.items.push(item);
+            return;
+        }
+        let bytes = match item.bytes() {
+            Ok(bytes) => Some(bytes),
+            Err(error) => {
+                self.fail(&item.path, error);
+                None
+            }
+        };
+        self.observe.as_mut().unwrap()(Detail::Item {
+            path: label(&item.path),
+            bytes,
+        });
     }
 
     fn optional_root(&mut self, path: &Path) -> Option<Arc<Dir>> {
@@ -147,7 +176,7 @@ impl Scan {
             Ok(names) => {
                 for name in names {
                     if let Some(pid) = name.to_str().and_then(&identify) {
-                        self.items.push(Item {
+                        self.found(Item {
                             root: root.clone(),
                             path: path.join(name),
                             pid,
@@ -187,7 +216,9 @@ impl Scan {
             },
             Err(error) => return self.fail(path, error),
         };
-        if let (Some(parent), Some(name)) = (target.parent(), target.file_name()) {
+        if let (Some(parent), Some(name)) = (target.parent(), target.file_name())
+            && self.targets.insert(target.clone())
+        {
             self.read(parent, false, |entry| {
                 stage_name(entry, |target| target == name.to_string_lossy())
             });
@@ -199,6 +230,7 @@ impl Scan {
         self.items.dedup_by(|a, b| a.path == b.path);
     }
 
+    #[cfg(test)]
     fn inventory(mut self) -> Value {
         self.sort();
         let mut total = 0u64;
@@ -287,17 +319,36 @@ impl<'a> Roots<'a> {
         }
     }
 
-    fn scan(&self, group: ScratchGroup) -> Scan {
+    fn scan(&self, group: ScratchGroup) -> Scan<'static> {
         let mut scan = Scan::default();
+        self.scan_into(group, &mut scan);
+        scan
+    }
+
+    fn scan_into(&self, group: ScratchGroup, scan: &mut Scan<'_>) {
         match group {
-            ScratchGroup::Vacuum => unreachable!("VACUUM requires directory authority"),
+            ScratchGroup::Vacuum => {
+                if let Some(root) = scan.optional_root(self.data) {
+                    scan_vacuum(scan, &root, self.data);
+                }
+            }
             ScratchGroup::Staging => {
                 if let Some(path) = self.config {
                     scan.stage_target(path);
                     scan.stage_target(&crate::credential_store::path_beside(path));
                 }
                 let export = self.data.join("docs-export");
-                if let Some(parent) = scan.optional_root(&export) {
+                let export_dir = scan.optional_root(self.data).and_then(|root| {
+                    match root.child(OsStr::new("docs-export")) {
+                        Ok(dir) => Some(dir),
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                        Err(error) => {
+                            scan.fail(&export, error);
+                            None
+                        }
+                    }
+                });
+                if let Some(parent) = export_dir {
                     scan.read_child(&parent, &export, "shellboy", false, |name| {
                         stage_name(name, |target| {
                             target
@@ -329,30 +380,36 @@ impl<'a> Roots<'a> {
                 }
             }
         }
-        scan
     }
 }
 
-fn scan_vacuum(scan: &mut Scan, dir: &Dir, data: &Path) {
+fn scan_vacuum(scan: &mut Scan<'_>, dir: &Dir, data: &Path) {
     scan.read_child(dir, data, "tmp", true, vacuum_name);
 }
 
-fn inventory_vacuum(data: &Path) -> Value {
-    let mut scan = Scan::default();
-    if let Some(root) = scan.optional_root(data) {
-        scan_vacuum(&mut scan, &root, data);
-    }
-    scan.inventory()
-}
+pub(crate) const GROUPS: [(ScratchGroup, &str); 4] = [
+    (ScratchGroup::Vacuum, "vacuum"),
+    (ScratchGroup::Staging, "staging"),
+    (ScratchGroup::Installer, "installer"),
+    (ScratchGroup::Rollbacks, "rollbacks"),
+];
 
-pub(crate) fn inventory(data: &Path, config: Option<&Path>, cwd: &Path) -> Value {
+pub(crate) fn inventory(
+    data: &Path,
+    config: Option<&Path>,
+    cwd: &Path,
+    mut observe: impl FnMut(&str, Detail),
+) {
     let roots = Roots::current(data, config, cwd, &PathEnvironment::current());
-    json!({
-        "vacuum": inventory_vacuum(data),
-        "staging": roots.scan(ScratchGroup::Staging).inventory(),
-        "installer": roots.scan(ScratchGroup::Installer).inventory(),
-        "rollbacks": roots.scan(ScratchGroup::Rollbacks).inventory(),
-    })
+    for (group, key) in GROUPS {
+        roots.scan_into(
+            group,
+            &mut Scan {
+                observe: Some(&mut |detail| observe(key, detail)),
+                ..Scan::default()
+            },
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -557,7 +614,7 @@ mod tests {
         let unrelated = root.path().join("tmp/vacuum-pid-111-not-a-uuid");
         fs::create_dir(&unrelated).unwrap();
         let held = crate::app::OwnerLock::acquire(root.path()).unwrap();
-        let status = inventory_vacuum(roots.data);
+        let status = roots.scan(ScratchGroup::Vacuum).inventory();
         assert_eq!(status["bytes"], 3);
         assert_eq!(status["items"][0]["path"], label(&candidate));
         assert!(clear(&roots, ScratchGroup::Vacuum, None, false).is_err());
@@ -686,7 +743,7 @@ mod tests {
         fs::create_dir(&tmp).unwrap();
         let path = tmp.join(format!("vacuum-pid-1-{}", uuid::Uuid::new_v4()));
         std::os::unix::fs::symlink(&target, &path).unwrap();
-        let status = inventory_vacuum(roots.data);
+        let status = roots.scan(ScratchGroup::Vacuum).inventory();
         assert_eq!(status["bytes"], 0);
         assert_eq!(status["failures"][0]["path"], label(&path));
         assert!(clear(&roots, ScratchGroup::Vacuum, None, false).is_err());

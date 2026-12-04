@@ -88,79 +88,94 @@ pub(super) enum ObservationCancel {
     Ended,
 }
 
-// Size the complete success envelope, including the operation ID and the
-// worst-case omission counters. Every detail draws from the same remaining space.
+// Reserve the encoded width of each mandatory numeric summary before walking
+// the filesystem. No group gets a private quota or retains omitted details.
 fn fit_storage_status(
     mut status: Value,
-    mut scratch: Value,
     operation_id: &str,
     frame_bytes: usize,
+    observe: impl FnOnce(&mut dyn FnMut(&str, crate::storage::scratch::Detail)),
 ) -> Result<Value, ApiError> {
-    let mut details = Vec::new();
-    if let Some(groups) = scratch.as_object_mut() {
-        for (group, report) in groups {
-            for (field, omitted) in [("items", "omitted_items"), ("failures", "omitted_failures")] {
-                let entries =
-                    std::mem::take(report[field].as_array_mut().expect("scratch detail array"));
-                report[omitted] = json!(entries.len());
-                details.push((group.clone(), field, omitted, entries));
-            }
-        }
+    use crate::storage::scratch::{Detail, GROUPS};
+    let mut scratch = serde_json::Map::new();
+    for (_, group) in GROUPS {
+        scratch.insert(group.to_owned(), json!({"bytes":u64::MAX,"items":[],"failures":[],"omitted_items":u64::MAX,"omitted_failures":u64::MAX}));
     }
-    status["scratch"] = scratch;
+    status["scratch"] = Value::Object(scratch);
     let base = serde_json::to_vec(&crate::protocol::Response::success(operation_id, &status))
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "Cannot encode storage status"))?
         .len();
-    if base > frame_bytes {
+    let Some(mut budget) = frame_bytes.checked_sub(base) else {
         return Err(ApiError::new(
             ErrorCode::InputLimit,
             "Base storage status exceeds the frame limit",
         ));
-    }
-    let mut budget = frame_bytes - base;
-    for (group, field, omitted, entries) in details {
-        let report = &mut status["scratch"][group];
-        let mut skipped = 0;
-        let output = report[field].as_array_mut().expect("scratch detail array");
-        for entry in entries {
-            let bytes = entry.to_string().len() + usize::from(!output.is_empty());
-            if bytes <= budget {
-                budget -= bytes;
-                output.push(entry);
-            } else {
-                skipped += 1;
-            }
+    };
+    for (_, group) in GROUPS {
+        let summary = &mut status["scratch"][group];
+        for field in ["bytes", "omitted_items", "omitted_failures"] {
+            summary[field] = json!(0);
         }
-        report[omitted] = json!(skipped);
     }
+    observe(&mut |group, detail| {
+        let summary = &mut status["scratch"][group];
+        let (field, omitted, entry) = match detail {
+            Detail::Item { path, bytes } => {
+                let total = summary["bytes"]
+                    .as_u64()
+                    .unwrap()
+                    .saturating_add(bytes.unwrap_or_default());
+                summary["bytes"] = json!(total);
+                ("items", "omitted_items", json!({"path":path,"bytes":bytes}))
+            }
+            Detail::Failure(entry) => ("failures", "omitted_failures", entry),
+        };
+        let output = summary[field].as_array_mut().expect("scratch detail array");
+        let bytes = entry.to_string().len() + usize::from(!output.is_empty());
+        if bytes <= budget {
+            budget -= bytes;
+            output.push(entry);
+        } else {
+            summary[omitted] = json!(summary[omitted].as_u64().unwrap().saturating_add(1));
+        }
+    });
     Ok(status)
 }
 
 #[cfg(test)]
 #[test]
 fn storage_status_shares_the_exact_envelope_budget_and_keeps_totals() {
-    let base = json!({"available": 31});
-    let scratch = json!({
-        "installer": {"bytes": 9, "items": [], "failures": []},
-        "staging": {"bytes": 50, "items": [
-            {"path": "escaped\t\"path", "bytes": 2},
-            {"path": "x".repeat(300), "bytes": 48}
-        ], "failures": [{"path": "unknown", "reason": "y".repeat(400)}]}
-    });
+    use crate::storage::scratch::Detail;
     let operation_id = "quoted\"id";
-    let expected = json!({"available":31,"scratch":{
-        "installer":{"bytes":9,"items":[],"failures":[],"omitted_items":0,"omitted_failures":0},
-        "staging":{"bytes":50,"items":[{"path":"escaped\t\"path","bytes":2}],"failures":[],"omitted_items":1,"omitted_failures":1}
-    }});
-    let length = |value| {
-        serde_json::to_vec(&crate::protocol::Response::success(operation_id, value))
-            .unwrap()
-            .len()
-    };
-    let budget = length(&expected);
-    let actual = fit_storage_status(base, scratch, operation_id, budget).unwrap();
-    assert_eq!(actual, expected);
-    assert_eq!(length(&actual), budget);
+    let cap = 1024;
+    let status = fit_storage_status(json!({"available":31}), operation_id, cap, |emit| {
+        emit(
+            "staging",
+            Detail::Item {
+                path: json!("x".repeat(cap)),
+                bytes: Some(48),
+            },
+        );
+        emit(
+            "staging",
+            Detail::Item {
+                path: json!("escaped\t\"path"),
+                bytes: Some(2),
+            },
+        );
+        emit(
+            "staging",
+            Detail::Failure(json!({"path":"unknown", "reason":"y".repeat(cap)})),
+        );
+    })
+    .unwrap();
+    let response = crate::protocol::Response::success(operation_id, &status);
+    assert!(crate::protocol::encode_frame(&response).unwrap().len() <= cap);
+    assert_eq!(status["available"], 31);
+    assert_eq!(
+        status["scratch"]["staging"],
+        json!({"bytes":50,"items":[{"path":"escaped\t\"path","bytes":2}],"failures":[],"omitted_items":1,"omitted_failures":1})
+    );
 }
 
 impl Control {
@@ -634,13 +649,18 @@ impl Control {
                 let cwd = self.store.startup_cwd.clone();
                 let operation_id = request.operation_id;
                 crate::presentation::work(move || {
-                    let scratch =
-                        crate::storage::scratch::inventory(&data, config.as_deref(), &cwd);
                     fit_storage_status(
                         status,
-                        scratch,
                         &operation_id,
                         crate::protocol::MAX_FRAME_BYTES,
+                        |observe| {
+                            crate::storage::scratch::inventory(
+                                &data,
+                                config.as_deref(),
+                                &cwd,
+                                observe,
+                            );
+                        },
                     )
                 })
                 .await?
