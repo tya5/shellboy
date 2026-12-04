@@ -50,24 +50,25 @@ pub fn command_line(executable: &[u16], args: &[Vec<u16>]) -> Result<Vec<u16>, A
 }
 /// Last override wins under the OS's case-insensitive ordinal key comparison.
 /// A fallible comparator lets native CompareStringOrdinal errors remain explicit.
-pub fn merge_environment<F>(
-    mut inherited: Environment,
-    overrides: Environment,
+pub fn merge_environment<T, F>(
+    mut inherited: Vec<(Vec<u16>, T)>,
+    overrides: Vec<(Vec<u16>, T)>,
     mut compare: F,
-) -> Result<Environment, ApiError>
+) -> Result<Vec<(Vec<u16>, T)>, ApiError>
 where
     F: FnMut(&[u16], &[u16]) -> Result<Ordering, ApiError>,
 {
     for entry in overrides {
-        let mut replaced = false;
-        for current in &mut inherited {
-            if compare(&current.0, &entry.0)? == Ordering::Equal {
-                *current = entry.clone();
-                replaced = true;
+        let mut index = None;
+        for (i, (key, _)) in inherited.iter().enumerate() {
+            if compare(key, &entry.0)? == Ordering::Equal {
+                index = Some(i);
                 break;
             }
         }
-        if !replaced {
+        if let Some(i) = index {
+            inherited[i] = entry;
+        } else {
             inherited.push(entry);
         }
     }

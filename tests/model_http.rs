@@ -1781,6 +1781,7 @@ async fn zero_length_embedding_is_rejected_not_silently_fixed() {
 #[tokio::test]
 async fn environment_backed_fields_send_only_at_use_and_scrub_provider_echoes() {
     const FIXTURE: &str = "SB_TEST_554_CHILD";
+    const COMPLETE: &str = "ENV_HTTP_WITNESS_COMPLETE";
     const HEADER: &str = "synthetic-header-secret";
     const BODY: &str = "synthetic-body-secret";
     if std::env::var_os(FIXTURE).is_none() {
@@ -1788,6 +1789,7 @@ async fn environment_backed_fields_send_only_at_use_and_scrub_provider_echoes() 
             .args([
                 "--exact",
                 "model_http::environment_backed_fields_send_only_at_use_and_scrub_provider_echoes",
+                "--nocapture",
             ])
             .env(FIXTURE, "1")
             .env("SB_TEST_554_HEADER", HEADER)
@@ -1801,7 +1803,7 @@ async fn environment_backed_fields_send_only_at_use_and_scrub_provider_echoes() 
             "{}",
             String::from_utf8_lossy(&output.stdout)
         );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        assert!(String::from_utf8_lossy(&output.stdout).contains(COMPLETE));
         return;
     }
     let temp = tempfile::tempdir().unwrap();
@@ -1873,4 +1875,5 @@ extra_body_env = { provider_context = { env = "SB_TEST_554_BODY" } }
     let catalog = fixture.requests.recv().await.unwrap();
     assert_eq!(header_values(&catalog, "x-proxy-token"), [HEADER]);
     assert!(header_values(&catalog, "x-tenant").is_empty());
+    println!("{COMPLETE}");
 }

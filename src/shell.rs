@@ -309,22 +309,17 @@ pub struct ShellSupervisor {
     descriptor_fixture: Arc<StdMutex<Option<descriptor_budget::DescriptorUse>>>,
 }
 fn resolve_configured_shell_env(
-    config: &crate::config::Shell,
-    mut shadowed: impl FnMut(&str) -> Result<bool, ApiError>,
-) -> Result<BTreeMap<String, String>, ApiError> {
-    let mut values = BTreeMap::new();
-    for (name, value) in &config.env {
-        if shadowed(name)? {
-            continue;
-        }
-        let field = format!("shell.env.{name}");
-        let value = value.resolve(&field, |name| std::env::var(name).ok()).map_err(|error| {
-            ApiError::new(ErrorCode::ConfigInvalid, error.to_string())
-                .hint("Set the variable in the running owner's environment before starting the shell.")
-        })?;
-        values.insert(name.clone(), value);
-    }
-    Ok(values)
+    name: &str,
+    value: &crate::config::ConfigValue,
+) -> Result<String, ApiError> {
+    let field = format!("shell.env.{name}");
+    value
+        .resolve(&field, |name| std::env::var(name).ok())
+        .map_err(|error| {
+            ApiError::new(ErrorCode::ConfigInvalid, error.to_string()).hint(
+                "Set the variable in the running owner's environment before starting the shell.",
+            )
+        })
 }
 
 #[derive(Debug)]
@@ -606,8 +601,14 @@ impl ShellSupervisor {
         owner: SpawnOwner,
     ) -> Result<ShellExecution, SpawnRefusal> {
         use std::process::Stdio;
-        let configured =
-            resolve_configured_shell_env(&self.config.shell, |name| Ok(env.contains_key(name)))?;
+        let configured = self
+            .config
+            .shell
+            .env
+            .iter()
+            .filter(|(name, _)| !env.contains_key(*name))
+            .map(|(name, value)| Ok((name.clone(), resolve_configured_shell_env(name, value)?)))
+            .collect::<Result<BTreeMap<_, _>, ApiError>>()?;
         let mut command = launch_command(&self.config, &args.command);
         let path = env
             .get("PATH")

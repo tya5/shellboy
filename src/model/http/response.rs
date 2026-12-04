@@ -12,6 +12,13 @@ pub(crate) struct PreparedResponse {
     pub(crate) output_limit: ResolvedOutputLimit,
 }
 
+#[derive(Clone, Copy)]
+enum BodyExtras {
+    Inspect,
+    Inference,
+    Probe,
+}
+
 const TERMINAL_DRAIN_BYTES: usize = 64 * 1024;
 const TERMINAL_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -82,8 +89,15 @@ impl HttpModelClient {
         events: Option<mpsc::Sender<Value>>,
     ) -> Result<ModelResponse, AttemptFailure> {
         let admission = self.public_rate_admission(&cancel).await?;
-        self.response_with_admission(request, cancel, events.map(Events::Plain), None, admission)
-            .await
+        self.response_with_admission(
+            request,
+            cancel,
+            events.map(Events::Plain),
+            None,
+            admission,
+            BodyExtras::Inference,
+        )
+        .await
     }
     /// Attach the continuing Thread identity only to this Responses request.
     /// A shared client never owns the identity of a particular conversation.
@@ -102,6 +116,26 @@ impl HttpModelClient {
             events.map(Events::Plain),
             Some(thread),
             admission,
+            BodyExtras::Inference,
+        )
+        .await
+    }
+
+    #[allow(clippy::result_large_err)]
+    pub(crate) async fn response_probe(
+        &self,
+        thread: &str,
+        request: Value,
+        cancel: CancellationToken,
+    ) -> Result<ModelResponse, AttemptFailure> {
+        let admission = self.public_rate_admission(&cancel).await?;
+        self.response_with_admission(
+            request,
+            cancel,
+            None,
+            Some(thread),
+            admission,
+            BodyExtras::Probe,
         )
         .await
     }
@@ -134,6 +168,7 @@ impl HttpModelClient {
         events: Option<Events>,
         thread: Option<&str>,
         (admission, elapsed): (RateAdmission, u64),
+        extras: BodyExtras,
     ) -> Result<ModelResponse, AttemptFailure> {
         let mut result = match &admission {
             _ if cancel.is_cancelled() => Err(cancelled().into()),
@@ -146,6 +181,7 @@ impl HttpModelClient {
                     cancel,
                     events,
                     None,
+                    extras,
                 )
                 .await
             }
@@ -185,6 +221,7 @@ impl HttpModelClient {
             cancel,
             events.map(Events::Observed),
             bypass_usage_limit,
+            BodyExtras::Inference,
         )
         .await
     }
@@ -195,6 +232,7 @@ impl HttpModelClient {
         cancel: CancellationToken,
         events: Option<Events>,
         bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
+        extras: BodyExtras,
     ) -> Result<ModelResponse, AttemptFailure> {
         if cancel.is_cancelled() {
             return Err(cancelled().into());
@@ -217,11 +255,12 @@ impl HttpModelClient {
         )?;
         let mut facts = ResponseFacts::default();
         let PreparedResponse {
-            body,
+            mut body,
             session_header,
             tools_enabled,
             ..
         } = prepare()?;
+        let secrets = self.apply_body_extras(&mut body, extras)?;
         let result = self
             .response_attempt(
                 body,
@@ -230,7 +269,7 @@ impl HttpModelClient {
                     cancel: &cancel,
                     deadline: &mut deadline,
                     events: events.as_ref(),
-                    secrets: &[],
+                    secrets: &secrets,
                 },
                 &mut facts,
                 session_header,
@@ -324,14 +363,15 @@ impl HttpModelClient {
     /// The exact conversation request body this client sends for a canonical
     /// request, and the session header value. Pure: no I/O, no credentials.
     /// `shellboy thread request` uses the same function, so an inspected body
-    /// is byte-identical to the one `send` serializes.
+    /// includes literal extras only; environment values are never read by inspection.
     pub(crate) fn wire_request(
         &self,
         request: Value,
         thread: Option<&str>,
     ) -> Result<(Value, Option<HeaderValue>), ModelError> {
-        self.wire_request_tagged(request, thread, None)
-            .map(|(prepared, _)| (prepared.body, prepared.session_header))
+        let (mut prepared, _) = self.wire_request_tagged(request, thread, None)?;
+        self.apply_body_extras(&mut prepared.body, BodyExtras::Inspect)?;
+        Ok((prepared.body, prepared.session_header))
     }
     pub(crate) fn prepare_response(
         &self,
@@ -354,7 +394,8 @@ impl HttpModelClient {
         if request["input"].as_array().map(Vec::len) != Some(tags.len()) {
             return Ok(None);
         }
-        let (prepared, labels) = self.wire_request_tagged(request, thread, Some(tags))?;
+        let (mut prepared, labels) = self.wire_request_tagged(request, thread, Some(tags))?;
+        self.apply_body_extras(&mut prepared.body, BodyExtras::Inspect)?;
         Ok(crate::model::wire_bytes::measure(&prepared.body, &labels))
     }
     fn wire_request_tagged(
@@ -404,16 +445,13 @@ impl HttpModelClient {
             .prompt_caching
             .then(|| dialect::CacheHint::of(&request));
         crate::model::apply_context_role(&mut request, self.connection.context_role);
-        let (mut request, labels) =
+        let (request, labels) =
             dialect::encode_tagged(self.connection.api, request, limit, cache, tags)?;
-        // Shellboy never interprets these. Config validation rejects any key
-        // Shellboy owns, so a plain insert can neither override nor reorder.
-        if let Some(object) = request.as_object_mut() {
-            for (key, value) in &self.connection.extra_body {
-                object.entry(key.clone()).or_insert_with(|| value.clone());
-            }
-        }
-        let max_tokens = request[dialect::output_limit_key(self.connection.api)].as_u64();
+        let key = dialect::output_limit_key(self.connection.api);
+        let max_tokens = request
+            .get(key)
+            .or_else(|| self.connection.extra_body.get(key))
+            .and_then(Value::as_u64);
         let output_limit = ResolvedOutputLimit {
             max_tokens,
             source: max_tokens.map(|_| {
@@ -432,6 +470,62 @@ impl HttpModelClient {
             labels,
         ))
     }
+    fn apply_body_extras(
+        &self,
+        request: &mut Value,
+        policy: BodyExtras,
+    ) -> Result<Vec<String>, ModelError> {
+        let object = request
+            .as_object_mut()
+            .ok_or_else(|| ModelError::new("protocol", "Responses request must be an object"))?;
+        let mut actual = serde_json::Map::new();
+        for (key, value) in &self.connection.extra_body {
+            if !object.contains_key(key) {
+                actual.insert(key.clone(), value.clone());
+            }
+        }
+        let mut secrets = Vec::new();
+        if !matches!(policy, BodyExtras::Inspect) {
+            let limit = match policy {
+                BodyExtras::Probe => 4096,
+                _ => crate::config::MAX_EXTRA_BODY_BYTES,
+            };
+            let too_large = || {
+                ModelError::new(
+                    if matches!(policy, BodyExtras::Probe) {
+                        "probe_body_too_large"
+                    } else {
+                        "config_invalid"
+                    },
+                    "Effective extra body exceeds its size limit",
+                )
+            };
+            let mut raw_bytes = 0_usize;
+            for (key, reference) in &self.connection.extra_body_env {
+                if object.contains_key(key) {
+                    continue;
+                }
+                let field = format!("extra_body_env.{key}");
+                let value = reference
+                    .resolve(&field, |name| std::env::var(name).ok())
+                    .map_err(|error| ModelError::new("config_missing", error.to_string()))?;
+                raw_bytes = raw_bytes.saturating_add(value.len());
+                if raw_bytes > limit {
+                    return Err(too_large());
+                }
+                body::register_secret(&mut secrets, &value);
+                actual.insert(key.clone(), Value::String(value));
+            }
+            if !actual.is_empty()
+                && serde_json::to_vec(&actual).is_ok_and(|bytes| bytes.len() > limit)
+            {
+                return Err(too_large());
+            }
+        }
+        object.extend(actual);
+        Ok(secrets)
+    }
+
     // Keep the existing bounded recovery payload intact across body parsing.
     #[allow(clippy::result_large_err)]
     async fn response_attempt(
@@ -442,7 +536,7 @@ impl HttpModelClient {
         facts: &mut ResponseFacts,
         session_header: Option<HeaderValue>,
     ) -> Result<ModelResponse, AttemptFailure> {
-        let (response, secrets, observation) = self
+        let (response, mut secrets, observation) = self
             .send(
                 ApiEndpoint::Responses,
                 reqwest::Method::POST,
@@ -452,6 +546,7 @@ impl HttpModelClient {
                 session_header.as_ref(),
             )
             .await?;
+        secrets.extend_from_slice(context.secrets);
         facts.http_observation = Some(observation);
         let mut context = RequestContext {
             cancel: context.cancel,
@@ -824,6 +919,7 @@ mod admission_tests {
                 None,
                 None,
                 (RateAdmission::QuotaBlocked(fact), 0),
+                BodyExtras::Inference,
             )
             .await
             .unwrap_err();
