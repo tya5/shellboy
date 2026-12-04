@@ -768,12 +768,7 @@ current `shellboy.log`, and reports any file it could not remove. This command
 does not remove config or credential staging files, VACUUM temp files, installer
 scratch, or installer rollback copies.
 
-`storage status` also reports `endpoint_temps`, the byte and file count for
-unfinished Ready endpoint publications. An `unavailable` result is not an empty
-directory. After the owner has fully stopped, run
-`shellboy storage clear endpoint-temps` for that same data directory to remove
-only its publication temporaries. The command refuses while the owner lock is
-held and reports any files it could not remove. It keeps `endpoint.json`.
+For unfinished Ready endpoint publications, see the [storage command reference](cli-reference.md#storage-2-operations-plus-standalone-check-vacuum-and-clear).
 
 For RAM, `[cache]` budgets are `body_bytes` (32MiB), `layout_bytes` (16MiB),
 `history_bytes` (32MiB), and `attachment_base64_bytes` (64MiB) by default.

@@ -404,7 +404,7 @@ impl EndpointFiles {
             remove_if_present(
                 &self
                     .metadata
-                    .with_file_name(format!("endpoint-{}.tmp", self.instance)),
+                    .with_file_name(crate::storage::endpoint_temps::name(&self.instance)),
             )?;
             #[cfg(unix)]
             if let Some(socket) = self.socket {
