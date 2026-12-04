@@ -253,21 +253,6 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
         updates,
     )
     .await;
-    async fn selected(
-        incoming: &mut tokio::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-        title: &str,
-    ) {
-        watchdog("current conversation remains viewer", async {
-                while let Some(update) = incoming.recv().await {
-                    if let UiUpdate::CurrentView { generation, details, history, .. } = update {
-                        assert_eq!((details.thread_id.as_str(), generation), ("viewer", 17));
-                        assert!(matches!(*history, UiUpdate::History { thread_id, .. } if thread_id == "viewer"));
-                        if details.title == title { return; }
-                    }
-                }
-                panic!("frontend closed before reporting {title}");
-            }).await.unwrap();
-    }
     actions
         .send(UiAction::SelectThread {
             thread_id: "viewer".into(),
@@ -277,7 +262,37 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
         })
         .await
         .unwrap();
-    selected(&mut incoming, "viewer").await;
+    watchdog("initial viewer header and History", async {
+        let mut saw_header = false;
+        while let Some(update) = incoming.recv().await {
+            match update {
+                UiUpdate::Thread {
+                    generation,
+                    details,
+                    ..
+                } => {
+                    assert_eq!((details.thread_id.as_str(), generation), ("viewer", 17));
+                    assert_eq!(details.title, "viewer");
+                    saw_header = true;
+                }
+                UiUpdate::History {
+                    thread_id,
+                    generation,
+                    ..
+                } => {
+                    assert_eq!((thread_id.as_str(), generation), ("viewer", 17));
+                    assert!(saw_header, "selection reports the header before History");
+                    return;
+                }
+                UiUpdate::LoadFailed { message, .. } => panic!("selection failed: {message}"),
+                UiUpdate::OwnerDisconnected(error) => panic!("owner disconnected: {error}"),
+                _ => {}
+            }
+        }
+        panic!("frontend closed before reporting initial viewer History");
+    })
+    .await
+    .unwrap();
     actions
         .send(UiAction::Manage(Command::ThreadGet(ThreadGetArgs {
             thread_id: Some("foreign".into()),
@@ -330,7 +345,25 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
     .await
     .unwrap();
     assert!(changed.ok, "{:?}", changed.error);
-    selected(&mut incoming, "viewer changed after inspection").await;
+    watchdog("viewer refresh after foreign inspection", async {
+        while let Some(update) = incoming.recv().await {
+            match update {
+                UiUpdate::CurrentView { generation, details, history, .. } => {
+                    assert_eq!((details.thread_id.as_str(), generation), ("viewer", 17));
+                    assert!(matches!(*history, UiUpdate::History { thread_id, generation: 17, .. } if thread_id == "viewer"));
+                    if details.title == "viewer changed after inspection" {
+                        return;
+                    }
+                }
+                UiUpdate::LoadFailed { message, .. } => panic!("refresh failed: {message}"),
+                UiUpdate::OwnerDisconnected(error) => panic!("owner disconnected: {error}"),
+                _ => {}
+            }
+        }
+        panic!("frontend closed before refreshing the renamed viewer");
+    })
+    .await
+    .unwrap();
     actions.send(UiAction::Quit).await.unwrap();
     watchdog("foreign observation frontend shutdown", bridge)
         .await
