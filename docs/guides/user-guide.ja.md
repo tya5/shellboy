@@ -688,7 +688,6 @@ RAMの `[cache]` の上限は既定で `body_bytes` 32MiB、`layout_bytes` 16MiB
 `events wait` でカーソルが owner の現在位置より先にあるため拒否された場合は、
 `--change-cursor` を省略して新しい基準位置を取得してください。
 
-
 #### メンテナンス用の一時ファイルを確認・削除する
 
 `storage status` の `scratch` にグループ別のサイズとパスが表示されます。一覧は読み取り専用で、
