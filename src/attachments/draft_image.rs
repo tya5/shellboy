@@ -291,7 +291,7 @@ mod tests {
                 None,
             )
         };
-        let upload = |base64: String, len: u64| async {
+        let upload = |base64: String, len: u64| async move {
             let begin = call(DraftImageAction::Begin { encoded_bytes: len })
                 .await
                 .unwrap();
@@ -334,11 +334,11 @@ mod tests {
             ),
             (
                 "gif",
-                concat!("R0lGODdhAQABAIEAAAoUHgAAAAAAAAAAACwAAAAAAQABAAAIBAABBAQAOw==",),
+                "R0lGODdhAQABAIEAAAoUHgAAAAAAAAAAACwAAAAAAQABAAAIBAABBAQAOw==",
             ),
             (
                 "webp",
-                concat!("UklGRi4AAABXRUJQVlA4ICIAAABwAQCdASoBAAEAAUAmJZQCdAFAAAD+/DeBV/fU6D4r4AAA",),
+                "UklGRi4AAABXRUJQVlA4ICIAAABwAQCdASoBAAEAAUAmJZQCdAFAAAD+/DeBV/fU6D4r4AAA",
             ),
         ];
         let mut attachments = Vec::new();
@@ -357,15 +357,6 @@ mod tests {
             assert_eq!(std::fs::read(path).unwrap(), bytes);
             attachments.push(attachment);
         }
-        for bytes in [
-            b"%PDF-1.7".as_slice(),
-            b"RIFF\x00\x00\x00\x00WAVE",
-            b"\x89PNG\r\n\x1a\n",
-        ] {
-            let result = upload(STANDARD.encode(bytes), bytes.len() as u64).await;
-            assert_eq!(result.error.unwrap().code, ErrorCode::InvalidArgument);
-        }
-
         // A pass far beyond the retention window must still respect the upload pins.
         let after_retention = chrono::Utc::now() + chrono::Duration::days(365);
         let retained = control
@@ -405,6 +396,15 @@ mod tests {
             assert!(reclaimed.deleted.contains(&attachment.id));
             assert!(!std::path::Path::new(&attachment.path).exists());
         }
+        for bytes in [
+            b"%PDF-1.7".as_slice(),
+            b"RIFF\x00\x00\x00\x00WAVE",
+            b"\x89PNG\r\n\x1a\n",
+        ] {
+            let result = upload(STANDARD.encode(bytes), bytes.len() as u64).await;
+            assert_eq!(result.error.unwrap().code, ErrorCode::InvalidArgument);
+        }
+        assert_eq!(std::fs::read_dir(managed).unwrap().count(), 0);
         server.shutdown().await.unwrap();
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
