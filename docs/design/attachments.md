@@ -72,7 +72,7 @@ file_prepare_timeout_msは、DBから選択内容を取得した後、一回のp
 
 Request preparation observes each distinct path in selection order with one deadline-bound file job. It keeps raw bytes only for a possible send and applies the aggregate budget in memory to the observed sizes of those slots. Changed and permanently omitted slots do not reserve space. Only admitted bytes are encoded, without reopening a path or acquiring another worker permit.
 
-managed PNGはtemp本文のsync→rename→Unixの両親directoryのsyncを有限file worker内で行い、その成功後にDBのreadyを保存する。親dir同期失敗も既存failed経路へ返す。Windowsのstd rename経路は維持し、Unixのdirectory fsyncと同じ電源断保証は表明しない。実機の電源断耐久性はこの機能試験で検証済みと扱わない。
+managed画像はtemp本文のsync→rename→Unixの両親directoryのsyncを有限file worker内で行い、その成功後にDBのreadyを保存する。親dir同期失敗も既存failed経路へ返す。Windowsのstd rename経路は維持し、Unixのdirectory fsyncと同じ電源断保証は表明しない。実機の電源断耐久性はこの機能試験で検証済みと扱わない。
 
 ## Draft image transfer formats (#571)
 

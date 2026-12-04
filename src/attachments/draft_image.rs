@@ -274,79 +274,229 @@ mod tests {
         assert!(state.lock().await.transfer.is_none());
     }
 
+    // Synthetic one-pixel files in each format, encoded as for a native upload.
+    const IMAGES: [(&str, &str, &str); 4] = [
+        (
+            "png",
+            "image/png",
+            concat!(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mPgEpEDAABoAD1q9XBbAAAA",
+                "AElFTkSuQmCC",
+            ),
+        ),
+        (
+            "jpg",
+            "image/jpeg",
+            concat!(
+                "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwg",
+                "JC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIy",
+                "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QA",
+                "FQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAA",
+                "AAAAA//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AIiAYT//2Q==",
+            ),
+        ),
+        (
+            "gif",
+            "image/gif",
+            "R0lGODdhAQABAIEAAAoUHgAAAAAAAAAAACwAAAAAAQABAAAIBAABBAQAOw==",
+        ),
+        (
+            "webp",
+            "image/webp",
+            "UklGRi4AAABXRUJQVlA4ICIAAABwAQCdASoBAAEAAUAmJZQCdAFAAAD+/DeBV/fU6D4r4AAA",
+        ),
+    ];
+
+    async fn image_call(
+        data: &std::path::Path,
+        instance: &str,
+        action: DraftImageAction,
+    ) -> crate::protocol::Response<serde_json::Value> {
+        crate::ipc::call(
+            data,
+            Command::DraftImage(DraftImageArgs {
+                instance_id: instance.into(),
+                draft_id: "formats".into(),
+                action,
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn upload(
+        data: &std::path::Path,
+        instance: &str,
+        base64: String,
+        bytes: usize,
+    ) -> crate::protocol::Response<serde_json::Value> {
+        let begin = image_call(
+            data,
+            instance,
+            DraftImageAction::Begin {
+                encoded_bytes: bytes as u64,
+            },
+        )
+        .await;
+        let DraftImageResult::Begun { upload_id } =
+            serde_json::from_value(begin.result.unwrap()).unwrap()
+        else {
+            panic!("expected upload ID");
+        };
+        let appended = image_call(
+            data,
+            instance,
+            DraftImageAction::Append {
+                upload_id: upload_id.clone(),
+                offset: 0,
+                base64,
+            },
+        )
+        .await;
+        assert!(appended.ok, "{:?}", appended.error);
+        image_call(data, instance, DraftImageAction::Commit { upload_id }).await
+    }
+
+    async fn model_request(listener: tokio::net::TcpListener) -> serde_json::Value {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).await.unwrap() == 0 {
+                // The client may close an unused connection before issuing a request.
+                continue;
+            }
+            assert!(line.starts_with("POST /v1/responses "), "{line}");
+            let mut length = None;
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = Some(value.trim().parse::<usize>().unwrap());
+                }
+            }
+            let mut body = vec![0; length.unwrap()];
+            reader.read_exact(&mut body).await.unwrap();
+            let reply = r#"{"id":"image-fixture","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"received"}]}]}"#;
+            reader.get_mut().write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).as_bytes()).await.unwrap();
+            return serde_json::from_slice(&body).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn native_draft_image_formats_reach_model_with_original_bytes() {
+        use crate::protocol::{Deliver, DraftSubmitArgs, ThreadCreateArgs};
+        use crate::shared::draft::{DraftSnapshot, UiAttachment};
+
+        crate::test_watchdog::watchdog("native draft images reach the model request", async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let (root, owner, control) = crate::tui_attached_fixture::fixture_at(
+                "en",
+                &format!("http://{}/v1", listener.local_addr().unwrap()),
+            )
+            .await;
+            let (rpc, receive) = tokio::sync::mpsc::channel(16);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatcher = tokio::spawn(control.clone().serve(receive));
+            let data = root.path().join("data");
+            let instance = &control.store.instance_id;
+            let mut draft = DraftSnapshot {
+                draft_id: "formats".into(),
+                revision: 1,
+                text: "Inspect these image fixtures: ".into(),
+                ..Default::default()
+            };
+            for (_, _, encoded) in IMAGES {
+                let bytes = STANDARD.decode(encoded).unwrap();
+                let committed = upload(&data, instance, encoded.into(), bytes.len()).await;
+                assert!(committed.ok, "{:?}", committed.error);
+                let DraftImageResult::Committed { attachment } =
+                    serde_json::from_value(committed.result.unwrap()).unwrap()
+                else {
+                    panic!("expected committed image");
+                };
+                draft.attachments.push(UiAttachment {
+                    id: attachment.id,
+                    path: attachment.path,
+                    kind: "image".into(),
+                    state: "ready".into(),
+                    position: Some(draft.text.len()),
+                });
+                draft.text.push_str(shellboy_tui::draft_editor::MARKER);
+            }
+            draft.cursor = draft.text.len();
+            let submit = Command::DraftSubmit(Box::new(DraftSubmitArgs {
+                thread_id: None,
+                expected_thread_revision: None,
+                expected_source_message: None,
+                create: ThreadCreateArgs {
+                    agents: None,
+                    connection: None,
+                    model: None,
+                    effort: None,
+                    cwd: None,
+                    parent_thread_id: None,
+                },
+                draft: Box::new(draft),
+                deliver: Deliver::Next,
+            }));
+            let (submitted, body) = tokio::join!(
+                crate::ipc::call(&data, submit, None, None),
+                model_request(listener)
+            );
+            let submitted = submitted.unwrap();
+            assert!(submitted.ok, "{:?}", submitted.error);
+            let images: Vec<_> = body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|message| message["role"] == "user")
+                .filter_map(|message| message["content"].as_array())
+                .flatten()
+                .filter(|part| part["type"] == "input_image")
+                .collect();
+            assert_eq!(images.len(), IMAGES.len());
+            for (image, (_, mime, encoded)) in images.into_iter().zip(IMAGES) {
+                let url = image["image_url"].as_str().unwrap();
+                let (actual_mime, payload) = url
+                    .strip_prefix("data:")
+                    .unwrap()
+                    .split_once(";base64,")
+                    .unwrap();
+                assert_eq!(actual_mime, mime);
+                assert_eq!(
+                    STANDARD.decode(payload).unwrap(),
+                    STANDARD.decode(encoded).unwrap()
+                );
+            }
+            server.shutdown().await.unwrap();
+            control.shutdown().await.unwrap();
+            dispatcher.await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn native_draft_image_formats_share_managed_retention() {
         let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         control.keep_maintenance_signals_for_test();
         let data = root.path().join("data");
-        let call = |action| {
-            crate::ipc::call(
-                &data,
-                Command::DraftImage(DraftImageArgs {
-                    instance_id: control.store.instance_id.clone(),
-                    draft_id: "formats".into(),
-                    action,
-                }),
-                None,
-                None,
-            )
-        };
-        let upload = |base64: String, len: u64| async move {
-            let begin = call(DraftImageAction::Begin { encoded_bytes: len })
-                .await
-                .unwrap();
-            let DraftImageResult::Begun { upload_id } =
-                serde_json::from_value(begin.result.unwrap()).unwrap()
-            else {
-                panic!("expected upload ID");
-            };
-            assert!(
-                call(DraftImageAction::Append {
-                    upload_id: upload_id.clone(),
-                    offset: 0,
-                    base64
-                })
-                .await
-                .unwrap()
-                .ok
-            );
-            call(DraftImageAction::Commit { upload_id }).await.unwrap()
-        };
+        let instance = &control.store.instance_id;
         let managed = data.join("managed").join("clipboard");
-        // Synthetic one-pixel files in each format, encoded as for a native upload.
-        let fixtures = [
-            (
-                "png",
-                concat!(
-                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mPgEpEDAABoAD1q9XBbAAAA",
-                    "AElFTkSuQmCC",
-                ),
-            ),
-            (
-                "jpg",
-                concat!(
-                    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwg",
-                    "JC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIy",
-                    "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QA",
-                    "FQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAA",
-                    "AAAAA//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AIiAYT//2Q==",
-                ),
-            ),
-            (
-                "gif",
-                "R0lGODdhAQABAIEAAAoUHgAAAAAAAAAAACwAAAAAAQABAAAIBAABBAQAOw==",
-            ),
-            (
-                "webp",
-                "UklGRi4AAABXRUJQVlA4ICIAAABwAQCdASoBAAEAAUAmJZQCdAFAAAD+/DeBV/fU6D4r4AAA",
-            ),
-        ];
         let mut attachments = Vec::new();
         let mut total = 0;
-        for (extension, encoded) in fixtures {
+        for (extension, _, encoded) in IMAGES {
             let bytes = STANDARD.decode(encoded).unwrap();
             total += bytes.len() as u64;
-            let result = upload(encoded.into(), bytes.len() as u64).await;
+            let result = upload(&data, instance, encoded.into(), bytes.len()).await;
             let DraftImageResult::Committed { attachment } =
                 serde_json::from_value(result.result.unwrap()).unwrap()
             else {
@@ -368,14 +518,15 @@ mod tests {
         assert_eq!(retained.remaining_bytes, total);
         assert!(retained.deleted.is_empty());
         for attachment in &attachments {
-            assert!(
-                call(DraftImageAction::Release {
-                    attachment_id: attachment.id.clone()
-                })
-                .await
-                .unwrap()
-                .ok
-            );
+            let released = image_call(
+                &data,
+                instance,
+                DraftImageAction::Release {
+                    attachment_id: attachment.id.clone(),
+                },
+            )
+            .await;
+            assert!(released.ok, "{:?}", released.error);
         }
         let mut pins = crate::maintenance::WorkSet::default();
         pins.insert(crate::maintenance::Work::Pins);
@@ -401,7 +552,7 @@ mod tests {
             b"RIFF\x00\x00\x00\x00WAVE",
             b"\x89PNG\r\n\x1a\n",
         ] {
-            let result = upload(STANDARD.encode(bytes), bytes.len() as u64).await;
+            let result = upload(&data, instance, STANDARD.encode(bytes), bytes.len()).await;
             assert_eq!(result.error.unwrap().code, ErrorCode::InvalidArgument);
         }
         assert_eq!(std::fs::read_dir(managed).unwrap().count(), 0);

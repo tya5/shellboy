@@ -1412,14 +1412,15 @@ client's `draft_id`. `begin` declares `encoded_bytes` and returns an opaque
 `upload_id`. `append` carries that ID, the zero-based byte `offset`, and
 standard `base64`. Only contiguous, nonempty chunks up to 1 MiB decoded are
 accepted. `commit` names the upload ID and returns an attachment `id` and
-owner-local `path`. Clients encode static PNG before transfer and do not need
-access to an owner staging directory.
+owner-local `path`. Clients send the original PNG, JPEG, GIF, or WebP bytes,
+without needing access to an owner staging directory.
 
 One unfinished transfer per owner is held in memory, bounded by the lesser of
 128 MiB and the configured single-attachment limit. After 60 seconds without
 an accepted chunk, the owner discards its buffer. Commit requires the declared
-length and validates the complete PNG and its 128 MiB decoded RGBA limit before
-writing via the managed attachment service. An uploaded image stays pinned for
+length and recognizes the image signature before writing the original bytes
+via the managed attachment service. PNG retains static PNG decode validation
+and its 128 MiB decoded RGBA limit. An uploaded image stays pinned for
 up to 60 seconds while unbound. Native IPC uses one connection per command, so
 closing the commit connection cannot distinguish paste from abandonment. Once
 a committed draft row names an image, that row owns its pin. An accepted save

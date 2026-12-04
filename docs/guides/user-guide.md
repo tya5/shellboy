@@ -751,7 +751,7 @@ without automatic expiry. Raw shell output and managed clipboard images are sepa
 
 Live shells, pins, selected images and saved drafts protect content from collection.
 Collection leaves history references and unavailability reasons, not recoverable raw content.
-Managed PNGs live under `<data_dir>/managed/clipboard/`; their absolute `path` is not permanent storage. GC never deletes external originals.
+Managed images live under `<data_dir>/managed/clipboard/`; their absolute `path` is not permanent storage. GC never deletes external originals.
 
 While the owner runs, GC starts automatically and repeats about one minute after each pass;
 raw/history DB work uses batches of up to 128 records, not a 128-per-minute quota.
