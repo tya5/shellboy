@@ -564,7 +564,8 @@ pub enum DraftImageResult {
 
 record!(DraftImageAttachment {
     id: String,
-    path: std::path::PathBuf
+    path: std::path::PathBuf,
+    kind: AttachmentKind
 });
 
 use shellboy_protocol::draft::DraftAnchorRefusal;

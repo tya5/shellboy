@@ -1,11 +1,11 @@
 # Validation record
 
-## Draft image transfer (#571)
+## Native draft attachment transfer (#571, #573)
 
 | Check | Evidence |
 | --- | --- |
-| Native upload and retention | `native_draft_image_formats_share_managed_retention` uses a temporary owner, all four formats, and refusal cases. It checks original bytes and extensions, protected byte totals, and collection after release. |
-| Draft submission | `native_draft_image_formats_reach_model_with_original_bytes` uploads and submits the four formats through native IPC; a loopback model observes the MIME types and original bytes in the prepared request. |
+| Native upload and retention | `native_draft_uploads_share_managed_retention` uses a temporary owner, all four image formats, opaque file bytes, and refusal cases. It checks original bytes and extensions, protected byte totals, and collection after release. |
+| Draft submission | `native_draft_uploads_reach_model_with_original_bytes` uploads and submits the four image formats and a named file through native IPC; a loopback model observes the MIME types, the original file name and original bytes in the prepared request. |
 | Installed clients and live providers | Not run; the temporary owner witness does not prove client integration or provider acceptance. |
 
 ## Core v0.23.0 release readiness

@@ -1,0 +1,8 @@
+# Protocol next (#573)
+
+## Native draft file transfer
+
+`draft.image` begin adds optional `kind` (`image` by default) and `filename`
+(required only for `file`). Commit returns the attachment `kind` alongside its
+existing `id` and `path`. File uploads use the same limits, receipts and managed
+store; original bytes and the file's name survive into ordinary file delivery.

@@ -1,5 +1,11 @@
 # Development status
 
+## Native draft file transfer (#573)
+
+The existing native transfer accepts named files as well as images. It commits
+original bytes into the existing managed store; normal send preparation still
+controls delivery. The existing clipboard retention settings cover both kinds.
+
 ## Draft image transfer (#571)
 
 The existing native transfer stores original PNG, JPEG, GIF, and WebP bytes

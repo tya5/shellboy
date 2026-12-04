@@ -120,6 +120,10 @@ args!(DraftSaveArgs {
 pub enum DraftImageAction {
     Begin {
         encoded_bytes: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<AttachmentKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filename: Option<String>,
     },
     Append {
         upload_id: String,

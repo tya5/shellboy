@@ -1404,27 +1404,34 @@ Run with `stop_reason: {kind: "model_request_ceiling_reached", requests_used: N}
 A committed reservation survives interruption and does not prove delivery to
 the provider. See [Control](control.md#per-run-model-request-ceiling-399).
 
-## Native draft image upload (#311)
+<a id="native-draft-image-upload-311"></a>
+
+## Native draft attachment transfer (#311, #573)
 
 `draft.image` is a native-only command shared by clients; it is not a CLI or
 model operation. Every action carries the `instance_id` from Welcome and the
 client's `draft_id`. `begin` declares `encoded_bytes` and returns an opaque
-`upload_id`. `append` carries that ID, the zero-based byte `offset`, and
+`upload_id`. Omit `kind` or use `image` for image uploads and omit `filename`.
+For `kind: file`, supply the original `filename` (one UTF-8 leaf of 1–217 bytes;
+no path separators, control characters, `:*?"<>|`, or trailing dot or space).
+Invalid kind/name combinations are refused at `begin`. `append` carries that ID, the zero-based byte `offset`, and
 standard `base64`. Only contiguous, nonempty chunks up to 1 MiB decoded are
 accepted. `commit` names the upload ID and returns an attachment `id` and
-owner-local `path`. Clients send the original PNG, JPEG, GIF, or WebP bytes,
+owner-local `path` and the attachment `kind`. Clients send original bytes,
 without needing access to an owner staging directory.
 
 One unfinished transfer per owner is held in memory, bounded by the lesser of
 128 MiB and the configured single-attachment limit. After 60 seconds without
 an accepted chunk, the owner discards its buffer. Commit requires the declared
-length and recognizes the image signature before writing the original bytes
-via the managed attachment service. PNG retains static PNG decode validation
-and its 128 MiB decoded RGBA limit. An uploaded image stays pinned for
+length before writing original bytes via the managed attachment service. For
+`image`, Core recognizes PNG, JPEG, GIF or WebP by signature; PNG retains
+static decode validation and its 128 MiB decoded RGBA limit. File commit does
+not sniff; ordinary file preparation and provider delivery still apply.
+An uploaded attachment stays pinned for
 up to 60 seconds while unbound. Native IPC uses one connection per command, so
 closing the commit connection cannot distinguish paste from abandonment. Once
-a committed draft row names an image, that row owns its pin. An accepted save
-releases removed images and an accepted submission releases the submitted
+a committed draft row names an attachment, that row owns its pin. An accepted save
+releases removed attachments and an accepted submission releases the submitted
 revision's pins; refusal does neither. Explicit `release` applies only to an
 unbound pin owned by the named draft. Shutdown drops remaining transfers and
 pins. No transfer rows or staging files are created.

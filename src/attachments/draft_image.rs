@@ -1,5 +1,5 @@
-//! Owner-side staging for a single bounded native image transfer.
-use super::{AttachmentService, ManagedImage};
+//! Owner-side staging for a single bounded native attachment transfer.
+use super::{AttachmentService, ManagedFile};
 use crate::protocol::{
     ApiError, DRAFT_IMAGE_CHUNK_BYTES, DraftImageAction, DraftImageArgs, DraftImageResult,
     ErrorCode,
@@ -18,7 +18,7 @@ const IDLE: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub(crate) struct DraftImages {
     transfer: Option<Transfer>,
-    pins: HashMap<String, (String, ManagedImage)>,
+    pins: HashMap<String, (String, ManagedFile)>,
 }
 impl DraftImages {
     pub(crate) fn hand_off(&mut self, draft: &crate::shared::draft::DraftSnapshot) {
@@ -47,6 +47,7 @@ struct Transfer {
     id: String,
     draft: String,
     expected: usize,
+    filename: Option<String>,
     bytes: Vec<u8>,
     expires: Instant,
     _timer: tokio_util::sync::DropGuard,
@@ -106,7 +107,11 @@ impl AttachmentService {
             state.transfer = None;
         }
         match args.action {
-            DraftImageAction::Begin { encoded_bytes } => {
+            DraftImageAction::Begin {
+                encoded_bytes,
+                filename,
+                ..
+            } => {
                 let cap = self
                     .config
                     .limits
@@ -115,7 +120,7 @@ impl AttachmentService {
                 if encoded_bytes == 0 || encoded_bytes > cap {
                     return Err(ApiError::new(
                         ErrorCode::InputLimit,
-                        "Encoded image exceeds the upload limit",
+                        "Encoded attachment exceeds the upload limit",
                     ));
                 }
                 if state
@@ -125,7 +130,7 @@ impl AttachmentService {
                 {
                     return Err(ApiError::new(
                         ErrorCode::InvalidState,
-                        "An image upload is already in progress",
+                        "An attachment upload is already in progress",
                     )
                     .hint("Wait for the other draft's upload to finish or expire, then start a new upload"));
                 }
@@ -136,6 +141,7 @@ impl AttachmentService {
                     id: upload_id.clone(),
                     draft: args.draft_id,
                     expected: encoded_bytes as usize,
+                    filename,
                     bytes: Vec::new(),
                     expires: deadline,
                     _timer: timer.clone().drop_guard(),
@@ -161,7 +167,7 @@ impl AttachmentService {
                 let bytes = STANDARD.decode(base64).map_err(|_| {
                     ApiError::new(
                         ErrorCode::InvalidArgument,
-                        "Image chunk is not valid base64",
+                        "Upload chunk is not valid base64",
                     )
                 })?;
                 if bytes.is_empty()
@@ -170,13 +176,13 @@ impl AttachmentService {
                 {
                     return Err(ApiError::new(
                         ErrorCode::InputLimit,
-                        "Image chunk exceeds the upload window",
+                        "Chunk exceeds the upload window",
                     ));
                 }
                 if offset != transfer.bytes.len() as u64 {
                     return Err(ApiError::new(
                         ErrorCode::OperationConflict,
-                        "Image chunk offset does not match the upload",
+                        "Chunk offset does not match the upload",
                     ));
                 }
                 transfer.bytes.extend(bytes);
@@ -194,18 +200,23 @@ impl AttachmentService {
                 if transfer.bytes.len() != transfer.expected {
                     return Err(ApiError::new(
                         ErrorCode::InvalidState,
-                        "Image upload is incomplete",
+                        "Attachment upload is incomplete",
                     ));
                 }
                 let mut transfer = state.transfer.take().expect("matched transfer");
                 let bytes = std::mem::take(&mut transfer.bytes);
+                let filename = transfer.filename.take();
                 drop(transfer);
-                let image = self.save_uploaded_image(bytes, stop).await?;
-                let attachment = crate::protocol::DraftImageAttachment {
-                    id: image.id.clone(),
-                    path: image.path.clone(),
+                let file = match filename {
+                    Some(filename) => self.save_uploaded_file(filename, bytes, stop).await?,
+                    None => self.save_uploaded_image(bytes, stop).await?,
                 };
-                state.pins.insert(image.id.clone(), (args.draft_id, image));
+                let attachment = crate::protocol::DraftImageAttachment {
+                    id: file.id.clone(),
+                    path: file.path.clone(),
+                    kind: file.kind,
+                };
+                state.pins.insert(file.id.clone(), (args.draft_id, file));
                 // Native IPC opens one connection per command, so closing Commit
                 // is not evidence that its caller abandoned the composer.
                 tokio::spawn(expire_unbound(
@@ -223,7 +234,7 @@ impl AttachmentService {
                 {
                     return Err(ApiError::new(
                         ErrorCode::TargetUnavailable,
-                        "Only an unbound image pinned to this draft can be released",
+                        "Only an unbound attachment pinned to this draft can be released",
                     ));
                 }
                 state.pins.remove(&attachment_id);
@@ -244,7 +255,7 @@ impl AttachmentService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::Command;
+    use crate::protocol::{AttachmentKind, Command};
 
     #[tokio::test(start_paused = true)]
     async fn native_draft_image_disposes_abandoned_upload_at_idle_deadline() {
@@ -257,6 +268,7 @@ mod tests {
                 id: id.clone(),
                 draft: "draft".into(),
                 expected: 4,
+                filename: None,
                 bytes: vec![1, 2],
                 expires: deadline,
                 _timer: timer.clone().drop_guard(),
@@ -331,12 +343,15 @@ mod tests {
         instance: &str,
         base64: String,
         bytes: usize,
+        filename: Option<&str>,
     ) -> crate::protocol::Response<serde_json::Value> {
         let begin = image_call(
             data,
             instance,
             DraftImageAction::Begin {
                 encoded_bytes: bytes as u64,
+                kind: filename.map(|_| AttachmentKind::File),
+                filename: filename.map(str::to_owned),
             },
         )
         .await;
@@ -390,7 +405,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn native_draft_image_formats_reach_model_with_original_bytes() {
+    async fn native_draft_uploads_reach_model_with_original_bytes() {
         use crate::protocol::{Deliver, DraftSubmitArgs, ThreadCreateArgs};
         use crate::shared::draft::{DraftSnapshot, UiAttachment};
 
@@ -412,19 +427,32 @@ mod tests {
                 text: "Inspect these image fixtures: ".into(),
                 ..Default::default()
             };
-            for (_, _, encoded) in IMAGES {
-                let bytes = STANDARD.decode(encoded).unwrap();
-                let committed = upload(&data, instance, encoded.into(), bytes.len()).await;
+            let filename = "notes -- original.txt";
+            let text = b"original text bytes\r\nsecond line\n";
+            let uploads = IMAGES
+                .map(|(_, _, encoded)| (None, encoded.to_owned()))
+                .into_iter()
+                .chain([(Some(filename), STANDARD.encode(text))]);
+            for (filename, encoded) in uploads {
+                let bytes = STANDARD.decode(&encoded).unwrap();
+                let committed = upload(&data, instance, encoded, bytes.len(), filename).await;
                 assert!(committed.ok, "{:?}", committed.error);
                 let DraftImageResult::Committed { attachment } =
                     serde_json::from_value(committed.result.unwrap()).unwrap()
                 else {
-                    panic!("expected committed image");
+                    panic!("expected committed upload");
                 };
+                let kind = if filename.is_some() {
+                    AttachmentKind::File
+                } else {
+                    AttachmentKind::Image
+                };
+                assert_eq!(attachment.kind, kind);
+                assert_eq!(std::fs::read(&attachment.path).unwrap(), bytes);
                 draft.attachments.push(UiAttachment {
                     id: attachment.id,
                     path: attachment.path,
-                    kind: "image".into(),
+                    kind: attachment.kind.as_str().into(),
                     state: "ready".into(),
                     position: Some(draft.text.len()),
                 });
@@ -452,13 +480,16 @@ mod tests {
             );
             let submitted = submitted.unwrap();
             assert!(submitted.ok, "{:?}", submitted.error);
-            let images: Vec<_> = body["input"]
+            let parts: Vec<_> = body["input"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .filter(|message| message["role"] == "user")
                 .filter_map(|message| message["content"].as_array())
                 .flatten()
+                .collect();
+            let images: Vec<_> = parts
+                .iter()
                 .filter(|part| part["type"] == "input_image")
                 .collect();
             assert_eq!(images.len(), IMAGES.len());
@@ -475,6 +506,20 @@ mod tests {
                     STANDARD.decode(encoded).unwrap()
                 );
             }
+            let files: Vec<_> = parts
+                .iter()
+                .filter(|part| part["type"] == "input_file")
+                .collect();
+            let [file] = files.as_slice() else {
+                panic!("expected one model file part");
+            };
+            assert_eq!(file["filename"], filename);
+            let payload = file["file_data"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("data:text/plain;base64,")
+                .unwrap();
+            assert_eq!(STANDARD.decode(payload).unwrap(), text);
             server.shutdown().await.unwrap();
             control.shutdown().await.unwrap();
             dispatcher.await.unwrap();
@@ -485,7 +530,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn native_draft_image_formats_share_managed_retention() {
+    async fn native_draft_uploads_share_managed_retention() {
         let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         control.keep_maintenance_signals_for_test();
         let data = root.path().join("data");
@@ -496,7 +541,7 @@ mod tests {
         for (extension, _, encoded) in IMAGES {
             let bytes = STANDARD.decode(encoded).unwrap();
             total += bytes.len() as u64;
-            let result = upload(&data, instance, encoded.into(), bytes.len()).await;
+            let result = upload(&data, instance, encoded.into(), bytes.len(), None).await;
             let DraftImageResult::Committed { attachment } =
                 serde_json::from_value(result.result.unwrap()).unwrap()
             else {
@@ -507,6 +552,29 @@ mod tests {
             assert_eq!(std::fs::read(path).unwrap(), bytes);
             attachments.push(attachment);
         }
+        let filename = "opaque.bin";
+        let bytes = b"\0\xff opaque";
+        let result = upload(
+            &data,
+            instance,
+            STANDARD.encode(bytes),
+            bytes.len(),
+            Some(filename),
+        )
+        .await;
+        let DraftImageResult::Committed { attachment } =
+            serde_json::from_value(result.result.unwrap()).unwrap()
+        else {
+            panic!("file transfer must not sniff opaque bytes");
+        };
+        assert_eq!(attachment.kind, AttachmentKind::File);
+        assert_eq!(
+            attachment.path,
+            managed.join(format!("{}--{filename}", attachment.id))
+        );
+        assert_eq!(std::fs::read(&attachment.path).unwrap(), bytes);
+        attachments.push(attachment);
+        total += bytes.len() as u64;
         // A pass far beyond the retention window must still respect the upload pins.
         let after_retention = chrono::Utc::now() + chrono::Duration::days(365);
         let retained = control
@@ -552,9 +620,48 @@ mod tests {
             b"RIFF\x00\x00\x00\x00WAVE",
             b"\x89PNG\r\n\x1a\n",
         ] {
-            let result = upload(&data, instance, STANDARD.encode(bytes), bytes.len()).await;
+            let result = upload(&data, instance, STANDARD.encode(bytes), bytes.len(), None).await;
             assert_eq!(result.error.unwrap().code, ErrorCode::InvalidArgument);
         }
+        for filename in [
+            None,
+            Some(""),
+            Some("../escape"),
+            Some("dir\\file"),
+            Some("report:stream"),
+            Some("report."),
+            Some("report "),
+            Some("line\nname"),
+        ] {
+            let result = image_call(
+                &data,
+                instance,
+                DraftImageAction::Begin {
+                    encoded_bytes: 1,
+                    kind: Some(AttachmentKind::File),
+                    filename: filename.map(str::to_owned),
+                },
+            )
+            .await;
+            assert_eq!(result.error.unwrap().code, ErrorCode::InvalidArgument);
+        }
+        let limit = control
+            .store
+            .config
+            .limits
+            .attachment_file_bytes
+            .min(super::super::clipboard::MAX_CLIPBOARD_RGBA_BYTES as u64);
+        let result = image_call(
+            &data,
+            instance,
+            DraftImageAction::Begin {
+                encoded_bytes: limit + 1,
+                kind: Some(AttachmentKind::File),
+                filename: Some("oversized.txt".into()),
+            },
+        )
+        .await;
+        assert_eq!(result.error.unwrap().code, ErrorCode::InputLimit);
         assert_eq!(std::fs::read_dir(managed).unwrap().count(), 0);
         server.shutdown().await.unwrap();
         control.shutdown().await.unwrap();
@@ -573,7 +680,11 @@ mod tests {
             Command::DraftImage(DraftImageArgs {
                 instance_id: "old".into(),
                 draft_id: "draft".into(),
-                action: DraftImageAction::Begin { encoded_bytes: 4 },
+                action: DraftImageAction::Begin {
+                    encoded_bytes: 4,
+                    kind: None,
+                    filename: None,
+                },
             }),
             None,
             None,
@@ -598,6 +709,8 @@ mod tests {
         .unwrap();
         let begin = || DraftImageAction::Begin {
             encoded_bytes: png.len() as u64,
+            kind: None,
+            filename: None,
         };
         let DraftImageResult::Begun {
             upload_id: abandoned,

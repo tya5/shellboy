@@ -953,10 +953,29 @@ impl Validate for Command {
                 nonempty(&a.instance_id, "instance_id")?;
                 nonempty(&a.draft_id, "draft_id")?;
                 match &a.action {
-                    super::DraftImageAction::Begin { encoded_bytes } if *encoded_bytes == 0 => {
-                        Err(invalid("Image upload must contain bytes"))
+                    super::DraftImageAction::Begin {
+                        encoded_bytes,
+                        kind,
+                        filename,
+                    } => {
+                        if *encoded_bytes == 0 {
+                            return Err(invalid("Draft upload must contain bytes"));
+                        }
+                        match (kind, filename.as_deref()) {
+                            (Some(AttachmentKind::File), Some(name))
+                                if crate::attachments::valid_upload_filename(name) =>
+                            {
+                                Ok(())
+                            }
+                            (Some(AttachmentKind::File), _) => Err(invalid(
+                                "File upload requires a filename of at most 217 UTF-8 bytes, without path or reserved characters",
+                            )),
+                            (_, None) => Ok(()),
+                            (_, Some(_)) => {
+                                Err(invalid("Only file uploads may specify a filename"))
+                            }
+                        }
                     }
-                    super::DraftImageAction::Begin { .. } => Ok(()),
                     super::DraftImageAction::Append {
                         upload_id, base64, ..
                     } => {
@@ -964,7 +983,7 @@ impl Validate for Command {
                         if base64.is_empty()
                             || base64.len() > super::DRAFT_IMAGE_CHUNK_BYTES.div_ceil(3) * 4
                         {
-                            return Err(invalid("Invalid image upload chunk size"));
+                            return Err(invalid("Invalid draft upload chunk size"));
                         }
                         Ok(())
                     }
