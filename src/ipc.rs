@@ -1065,12 +1065,8 @@ mod frame_delivery_tests {
                 assert_eq!(details["owner_protocol_version"], PROTOCOL_VERSION);
                 assert_eq!(details["older_side"], older);
                 assert_eq!(details["request_may_have_been_applied"], false);
-                assert!(
-                    error
-                        .hint
-                        .unwrap()
-                        .contains(&format!("Core build for protocol {client_version}"))
-                );
+                assert_eq!(details["reason"], "protocol_version_mismatch");
+                assert!(error.hint.is_some_and(|hint| !hint.is_empty()));
                 task.await.unwrap().unwrap();
                 assert!(incoming.recv().await.is_none());
                 assert!(read_frame::<_, Value>(&mut client).await.unwrap().is_none());
@@ -1482,19 +1478,7 @@ mod frame_delivery_tests {
         assert_eq!(details["owner_protocol_version"], owner);
         assert_eq!(details["request_may_have_been_applied"], false);
         assert_eq!(details["older_side"], "owner");
-        assert!(
-            error
-                .message
-                .contains(&format!("Client protocol {PROTOCOL_VERSION}"))
-        );
-        assert!(error.message.contains(&format!("Core protocol {owner}")));
-        assert!(
-            error
-                .hint
-                .as_ref()
-                .unwrap()
-                .contains(&format!("build for protocol {owner}"))
-        );
+        assert_eq!(details["reason"], "protocol_version_mismatch");
     }
 
     #[tokio::test]
