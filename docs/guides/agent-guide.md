@@ -1137,6 +1137,10 @@ Use indexed meaning rather than exact wording when you need to:
 - Reuse the steps and cautions from similar work in another conversation, such as releases, installer validation, or merge-conflict handling.
 - Recover the reasons for an earlier decision in a leader, worker, or previous team's conversation.
 
+A typed History `attachment` item identifies a saved reference, not a readable
+file. Use its `attachment_id` with the same Thread in the existing exact
+`attachment.list` read; do not substitute the node ID or infer availability.
+
 In `history window`, `execution_count_exact: false` means the count is only a
 lower bound, even when no execution links were shown. A source-budget excerpt
 placeholder does not mean the body is empty; fetch by node ID as needed.

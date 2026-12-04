@@ -80,6 +80,12 @@ pub fn project(
             reason: Reason::Legacy,
         }];
     }
+    let canonical_attachment_source = matches!(kind, "user" | "event" | "attachment")
+        && payload.get("role").and_then(Value::as_str) == Some("user")
+        && payload
+            .pointer("/attachment_operation/origin")
+            .and_then(Value::as_str)
+            != Some("legacy_unknown");
     let mut result = Vec::new();
     while let Some(Task::Value(value, path)) = tasks.pop() {
         let key = identity(node, &path);
@@ -192,6 +198,26 @@ pub fn project(
             Some("provider_opaque" | "redacted_thinking") => {
                 result.push(HistoryItem::ReasoningUnavailable { item_identity: key });
             }
+            Some("attachment_ref")
+                if canonical_attachment_source
+                    && path
+                        .strip_prefix("/content/")
+                        .is_some_and(|slot| !slot.contains('/')) =>
+            {
+                let attachment_id = value.get("attachment_id").and_then(Value::as_str);
+                result.push(
+                    match attachment_id.filter(|id| !id.trim().is_empty() && id.len() <= 256) {
+                        Some(attachment_id) => HistoryItem::Attachment {
+                            item_identity: key,
+                            attachment_id: attachment_id.to_owned(),
+                        },
+                        None => HistoryItem::Unavailable {
+                            item_identity: key,
+                            reason: Reason::Opaque,
+                        },
+                    },
+                );
+            }
             _ => result.push(HistoryItem::Unavailable {
                 item_identity: key,
                 reason: Reason::Opaque,
@@ -250,7 +276,9 @@ pub fn text_bytes(items: &[HistoryItem]) -> usize {
                 descriptor.call_id.as_ref().map_or(0, String::len)
                     + descriptor.name.as_ref().map_or(0, String::len)
             }
-            HistoryItem::ReasoningUnavailable { .. } | HistoryItem::Unavailable { .. } => 0,
+            HistoryItem::Attachment { .. }
+            | HistoryItem::ReasoningUnavailable { .. }
+            | HistoryItem::Unavailable { .. } => 0,
         })
         .sum()
 }

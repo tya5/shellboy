@@ -6036,6 +6036,26 @@
         },
         {
           "properties": {
+            "attachment_id": {
+              "type": "string"
+            },
+            "item_identity": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "attachment",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "item_identity",
+            "attachment_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "item_identity": {
               "type": "string"
             },

@@ -334,6 +334,10 @@ pub enum HistoryItem {
     ReasoningUnavailable {
         item_identity: String,
     },
+    Attachment {
+        item_identity: String,
+        attachment_id: String,
+    },
     Unavailable {
         item_identity: String,
         reason: HistoryItemUnavailableReason,
