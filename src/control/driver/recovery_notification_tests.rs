@@ -720,7 +720,7 @@ async fn usage_limit_retry_admission_uses_one_saved_reset() {
             if matches!(case, "owner" | "manual") {
                 let generation = tx.query_row("SELECT generation FROM turn WHERE id=?1", [&turn], |r| r.get(0))?;
                 assert!(recover_turn_tx(&tx, &thread, &run, &turn, generation, &same)?);
-                assert!(matches!(step(&tx, at)?, Step::Waiting(None)));
+                assert!(matches!(step(&tx, at + chrono::Duration::seconds(1))?, Step::Waiting(None)));
                 // Carry consumption through another explicit admission, then
                 // receive a genuinely newer limit on the same Turn.
                 super::super::db::resume_run_tx(&tx, (&thread, &run, &turn, generation), json!({"kind":"human"}), &at.to_rfc3339())?;
@@ -736,4 +736,33 @@ async fn usage_limit_retry_admission_uses_one_saved_reset() {
         }).await.unwrap();
         preparation_tests::close(control, owner).await;
     }
+}
+
+#[tokio::test]
+async fn owner_usage_limit_evaluation_respects_opt_out_after_reset() {
+    use crate::control::usage_limit_retry::{Step, drive, next};
+    let (_root, owner, control, accepted) = preparation_tests::fixture_with_config(
+        "http://127.0.0.1:9/v1",
+        "[recovery]\nauto_retry_usage_limit=false\n",
+    )
+    .await;
+    let snapshot = preparation_tests::ready(&control, &accepted).await;
+    let at = chrono::DateTime::from_timestamp(2_000_000_000, 0).unwrap();
+    let error = ApiError::new(ErrorCode::IoFailed, "synthetic limit").details(json!({
+        "usage_limit": {"kind":"usage_limit_reached", "resets_at":at.timestamp()}
+    }));
+    recover(&control, &snapshot, error, None).await.unwrap();
+    assert!(matches!(
+        drive(&control, move || at + chrono::Duration::seconds(1))
+            .await
+            .unwrap(),
+        Step::Waiting(None)
+    ));
+    owner.db.call(move |db| {
+        assert_eq!(next(db)?.unwrap().at, at);
+        let admissions: i64 = db.query_row("SELECT count(*) FROM event WHERE json_extract(payload_ref_json,'$.kind')='recovery_resumed' AND json_extract(source_json,'$.kind')='owner'", [], |row| row.get(0))?;
+        assert_eq!(admissions, 0);
+        Ok(())
+    }).await.unwrap();
+    preparation_tests::close(control, owner).await;
 }

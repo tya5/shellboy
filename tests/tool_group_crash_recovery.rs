@@ -5,13 +5,11 @@ use shellboy::{app::DataOwner, control::Control, history, protocol::*};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
     sync::mpsc,
-    time::sleep,
 };
 
 struct Proxy {
@@ -514,15 +512,14 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
         shell_group: None,
         active: true,
     };
-    crate::test_watchdog::watchdog("tests/tool_group_crash_recovery.rs: sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pairs", async {
-        while !root.path().join("owner-ready").exists() {
+    crate::test_watchdog::wait_for_condition("tests/tool_group_crash_recovery.rs: sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pairs", async || {
+if !root.path().join("owner-ready").exists() {
             assert!(
                 killed.child.try_wait().unwrap().is_none(),
                 "owner child exited before ready"
             );
-            sleep(Duration::from_millis(5)).await;
-        }
-    })
+             None } else { Some(()) }
+})
     .await
     .expect("owner subprocess startup watchdog");
     let directory = root.path().join("data");
@@ -669,9 +666,9 @@ fn shutdown_owner_crash_child() {
     let root = PathBuf::from(root);
     let phase = std::env::var("SHELLBOY_SHUTDOWN_CRASH_PHASE").unwrap();
     tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
-        test_watchdog::watchdog("parent installs native process containment", async {
-            while !root.join("go").exists() { sleep(Duration::from_millis(5)).await; }
-        }).await.unwrap();
+        crate::test_watchdog::wait_for_condition("parent installs native process containment", async || {
+if !root.join("go").exists() {   None } else { Some(()) }
+}).await.unwrap();
         let owner=open(&root).await;
         let control=Control::new(&owner, root.clone());
         if phase == "service" {
@@ -866,11 +863,13 @@ async fn forced_owner_death_cleans_and_restarts_enabled_service() {
     victim.child.kill().unwrap();
     victim.child.wait().unwrap();
     #[cfg(unix)]
-    test_watchdog::watchdog("service process group disappears", async {
-        while unsafe { libc::kill(-(first as i32), 0) } == 0
+    crate::test_watchdog::wait_for_condition("service process group disappears", async || {
+        if unsafe { libc::kill(-(first as i32), 0) } == 0
             || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
         {
-            sleep(Duration::from_millis(10)).await;
+            None
+        } else {
+            Some(())
         }
     })
     .await
@@ -961,15 +960,20 @@ async fn forced_shutdown_boundaries_preserve_facts_and_recover_without_duplicate
             .env("SHELLBOY_SHUTDOWN_CRASH_PHASE", phase);
         let mut victim = spawn_shutdown_victim(&mut command);
         std::fs::write(root.path().join("go"), b"contained").unwrap();
-        test_watchdog::watchdog("child reaches named persisted shutdown boundary", async {
-            while !root.path().join("boundary-ready").exists() {
-                assert!(
-                    victim.child.try_wait().unwrap().is_none(),
-                    "child exited at {phase}"
-                );
-                sleep(Duration::from_millis(5)).await;
-            }
-        })
+        crate::test_watchdog::wait_for_condition(
+            "child reaches named persisted shutdown boundary",
+            async || {
+                if !root.path().join("boundary-ready").exists() {
+                    assert!(
+                        victim.child.try_wait().unwrap().is_none(),
+                        "child exited at {phase}"
+                    );
+                    None
+                } else {
+                    Some(())
+                }
+            },
+        )
         .await
         .unwrap();
         let before = {

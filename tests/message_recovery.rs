@@ -5,13 +5,11 @@ use shellboy::{app::DataOwner, control::Control, ipc, protocol::*};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
     sync::mpsc,
-    time::sleep,
 };
 
 async fn bounded<T>(label: &'static str, future: impl std::future::Future<Output = T>) -> T {
@@ -210,27 +208,26 @@ fn assert_provenance(before: &Saved, after: &Saved) {
 }
 async fn complete(owner: &DataOwner, turn: &str) {
     let turn = turn.to_owned();
-    bounded("resumed Turn completion", async {
-        loop {
-            let id = turn.clone();
-            let state: String = owner
-                .db
-                .call(move |db| {
-                    Ok(db.query_row("SELECT state FROM turn WHERE id=?1", [id], |r| r.get(0))?)
-                })
-                .await
-                .unwrap();
-            assert!(
-                !matches!(state.as_str(), "recovery_wait" | "failed" | "stopped"),
-                "unexpected resumed Turn state: {state}"
-            );
-            if state == "completed" {
-                return;
-            }
-            sleep(Duration::from_millis(5)).await;
+    crate::test_watchdog::wait_for_condition("resumed Turn completion", async || {
+        let id = turn.clone();
+        let state: String = owner
+            .db
+            .call(move |db| {
+                Ok(db.query_row("SELECT state FROM turn WHERE id=?1", [id], |r| r.get(0))?)
+            })
+            .await
+            .unwrap();
+        assert!(
+            !matches!(state.as_str(), "recovery_wait" | "failed" | "stopped"),
+            "unexpected resumed Turn state: {state}"
+        );
+        if state == "completed" {
+            return Some(());
         }
+        None
     })
-    .await;
+    .await
+    .unwrap();
 }
 async fn assert_terminal_delivery_snapshot(owner: &DataOwner, attempts: i64, receipts: i64) {
     owner.db.call(move |db| {
@@ -314,16 +311,19 @@ async fn killed_owner_distinguishes_admitted_input_from_held_and_recovers_once_o
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    bounded("child owner readiness", async {
-        while !root.path().join("owner-ready").exists() {
+    crate::test_watchdog::wait_for_condition("child owner readiness", async || {
+        if !root.path().join("owner-ready").exists() {
             assert!(
                 child.try_wait().unwrap().is_none(),
                 "child exited before ready (filter {filter})"
             );
-            sleep(Duration::from_millis(5)).await;
+            None
+        } else {
+            Some(())
         }
     })
-    .await;
+    .await
+    .unwrap();
     let data = root.path().join("data");
     let thread = ipc_rpc(&data, create(None)).await["thread_id"]
         .as_str()
@@ -654,31 +654,30 @@ async fn run_stop_classifies_admitted_and_queued_input_before_restart_and_explic
         )),
     )
     .await;
-    bounded("RunStop terminal repair", async {
-        loop {
-            let current = snapshot(&owner, &second.message_id).await;
-            let run = first.run_id.clone().unwrap();
-            let terminal = owner
-                .db
-                .call(move |db| {
-                    Ok(db.query_row(
-                        "SELECT state='stopped' FROM run WHERE id=?1",
-                        [run],
-                        |row| row.get::<_, bool>(0),
-                    )?)
-                })
-                .await
-                .unwrap();
-            if terminal
-                && current.state == "held"
-                && current.reason.as_deref() == Some("terminal_before_path_admission")
-            {
-                break;
-            }
-            sleep(Duration::from_millis(5)).await;
+    crate::test_watchdog::wait_for_condition("RunStop terminal repair", async || {
+        let current = snapshot(&owner, &second.message_id).await;
+        let run = first.run_id.clone().unwrap();
+        let terminal = owner
+            .db
+            .call(move |db| {
+                Ok(db.query_row(
+                    "SELECT state='stopped' FROM run WHERE id=?1",
+                    [run],
+                    |row| row.get::<_, bool>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        if terminal
+            && current.state == "held"
+            && current.reason.as_deref() == Some("terminal_before_path_admission")
+        {
+            return Some(());
         }
+        None
     })
-    .await;
+    .await
+    .unwrap();
     let stopped = snapshot(&owner, &second.message_id).await;
     assert_provenance(&before, &stopped);
     assert_eq!(snapshot(&owner, &first.message_id).await.state, "applied");

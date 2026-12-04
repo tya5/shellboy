@@ -18,9 +18,9 @@ class TimingPolicy(TestCase):
     def test_real_waits_are_rejected_in_source_test_module(self):
         self.assertEqual(self.check_source('''
             #[cfg(test)] mod tests {
-                use tokio::time::sleep as delay;
+                use tokio::{time::sleep as delay, task};
                 async fn fixed() { delay(Duration::ZERO).await; }
-                async fn no_condition() { loop { tokio::task::yield_now().await; } }
+                async fn no_condition() { loop { record_attempt(); task::yield_now().await; } }
             }
         '''), [
             'real-time sleep; await an event or use wait_for_condition (fixed)',
@@ -58,9 +58,12 @@ class TimingPolicy(TestCase):
             #[cfg(test)] mod tests {
                 fn fixture() {
                     fs::write(&fresh, SCRIPT).unwrap();
-                    Command::new("sh").arg(&fresh);
+                    Command::new("sh").arg(&fresh).spawn();
                     Command::new(&checked_in);
-                    Command::new(&fresh);
+                    fs::write(&data, CONTENT).unwrap();
+                    fs::set_permissions(&data, Permissions::from_mode(0o755)).unwrap();
+                    let _builder = Command::new(&fresh);
+                    Command::new(&fresh).arg("test").spawn();
                 }
             }
         '''), ['exec-after-write; use an interpreter or checked-in fixture (fixture)'])

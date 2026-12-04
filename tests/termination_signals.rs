@@ -11,12 +11,11 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, ExitStatus, Stdio},
-    time::{Duration, Instant},
+    time::Instant,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
-    time::sleep,
 };
 
 struct Owner {
@@ -78,16 +77,17 @@ impl Owner {
     }
 
     async fn exited(&mut self) -> ExitStatus {
-        crate::test_watchdog::watchdog("tests/termination_signals.rs: exited", async {
-            loop {
+        crate::test_watchdog::wait_for_condition(
+            "tests/termination_signals.rs: exited",
+            async || {
                 self.drain();
                 if let Some(status) = self.child.try_wait().unwrap() {
                     self.finished = true;
-                    return status;
+                    return Some(status);
                 }
-                sleep(Duration::from_millis(5)).await;
-            }
-        })
+                None
+            },
+        )
         .await
         .expect("owner shutdown watchdog")
     }
@@ -527,13 +527,18 @@ impl Fixture {
         }
     }
     async fn wait_listener_closed(&mut self) {
-        crate::test_watchdog::watchdog("shutdown listener endpoint removed", async {
-            while self.root.path().join("data/endpoint.json").exists() {
-                self.owner.drain();
-                assert!(self.owner.child.try_wait().unwrap().is_none());
-                sleep(Duration::from_millis(5)).await;
-            }
-        })
+        crate::test_watchdog::wait_for_condition(
+            "shutdown listener endpoint removed",
+            async || {
+                if self.root.path().join("data/endpoint.json").exists() {
+                    self.owner.drain();
+                    assert!(self.owner.child.try_wait().unwrap().is_none());
+                    None
+                } else {
+                    Some(())
+                }
+            },
+        )
         .await
         .expect("first OS signal did not close the listener");
     }
@@ -733,11 +738,10 @@ async fn second_signal_forces_without_waiting_for_blocked_database_cleanup() {
     assert_eq!(status.code(), Some(1));
 
     hold.execute_batch("ROLLBACK").unwrap();
-    crate::test_watchdog::watchdog("tests/termination_signals.rs: second_signal_forces_without_waiting_for_blocked_database_cleanup", async {
-        while unsafe { libc::kill(-native, 0) } == 0 {
-            sleep(Duration::from_millis(10)).await;
-        }
-    })
+    crate::test_watchdog::wait_for_condition("tests/termination_signals.rs: second_signal_forces_without_waiting_for_blocked_database_cleanup", async || {
+if unsafe {  libc::kill(-native, 0) } == 0 {
+             None } else { Some(()) }
+})
     .await
     .expect("forced exit left its known native process group alive");
     fixture.owner.native_group = None;
@@ -749,7 +753,6 @@ async fn term_followed_by_duplicate_hup_finishes_configured_native_grace() {
     fixture.wait_listener_closed().await;
     for _ in 0..2 {
         fixture.owner.signal(libc::SIGHUP);
-        sleep(Duration::from_millis(20)).await;
     }
     let status = fixture.owner.exited().await;
     assert!(
@@ -813,12 +816,11 @@ async fn one_signal_deadline_is_enforced_even_when_the_main_thread_is_stalled() 
         terminal_tail: Vec::new(),
         finished: false,
     };
-    crate::test_watchdog::watchdog("tests/termination_signals.rs: one_signal_deadline_is_enforced_even_when_the_main_thread_is_stalled", async {
-        while !root.path().join("observer-ready").exists() {
+    crate::test_watchdog::wait_for_condition("tests/termination_signals.rs: one_signal_deadline_is_enforced_even_when_the_main_thread_is_stalled", async || {
+if !root.path().join("observer-ready").exists() {
             assert!(owner.child.try_wait().unwrap().is_none());
-            sleep(Duration::from_millis(5)).await;
-        }
-    })
+             None } else { Some(()) }
+})
     .await
     .expect("observer subprocess startup");
     owner.signal(libc::SIGTERM);

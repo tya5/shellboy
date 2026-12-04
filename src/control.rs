@@ -213,7 +213,7 @@ async fn maintenance_loop(
                 return;
             };
             refresh_usage_due = false;
-            match usage_limit_retry::drive(&owner).await {
+            match usage_limit_retry::drive(&owner, chrono::Utc::now).await {
                 Ok(usage_limit_retry::Step::Waiting(next)) => usage_due = next,
                 Ok(usage_limit_retry::Step::Admitted(thread, _)) => {
                     owner.changed(&thread);
