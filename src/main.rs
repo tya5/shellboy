@@ -353,7 +353,7 @@ fn main() -> ExitCode {
             }
         }
         Some(CliCommand::Storage {
-            command: shellboy::cli::StorageCommand::Clear { logs: true },
+            command: shellboy::cli::StorageCommand::Clear(shellboy::cli::ScratchClearOptions { logs: true, .. }),
         }) => {
             match shellboy::storage::clear_rotated_logs(
                 cli.config.as_deref(),
@@ -366,6 +366,21 @@ fn main() -> ExitCode {
                 Err(error) => print_error(error, None),
             }
         }
+        Some(CliCommand::Storage {
+            command: shellboy::cli::StorageCommand::Clear(shellboy::cli::ScratchClearOptions { group: Some(group), file, confirm_no_install, .. }),
+        }) => match shellboy::storage::clear_scratch(
+            cli.data_dir.as_deref(),
+            cli.config.as_deref(),
+            &cwd,
+            group,
+            file.as_deref(),
+            confirm_no_install,
+        ) {
+            Ok(result) => standalone_response(
+                serde_json::json!({"protocol_version":shellboy::protocol::PROTOCOL_VERSION,"ok":true,"result":result}),
+            ),
+            Err(error) => print_error(error, None),
+        },
         Some(CliCommand::Protocol {
             command: shellboy::cli::ProtocolCommand::Schema,
         }) => {
