@@ -264,10 +264,14 @@ impl<C: FixtureClient> Host for TestHost<C> {
     }
 
     async fn request_management(
-        _: crate::selected_history::Owner<'_, Self>,
-        _: Command,
+        owner: crate::selected_history::Owner<'_, Self>,
+        command: Command,
         _: tokio_util::sync::CancellationToken,
     ) -> Result<crate::host::ManagementAdmission<Self::Error>, Self::Error> {
+        use crate::frontend::management_schedule_tests as schedule;
+        if owner.instance == schedule::INSTANCE {
+            return Ok(schedule::gated_report(command).await);
+        }
         Err(TestError::new(
             ErrorCode::AppNotRunning,
             "No owner in UI fixture",
@@ -988,8 +992,20 @@ impl<C: FixtureClient> Host for TestHost<C> {
         instance: &str,
         command: Command,
     ) -> impl Future<Output = Result<T, Self::Error>> + Send {
-        let _ = (data_dir, instance, command);
-        async { panic!("owner transport is not a UI-only fixture") }
+        let scheduled = instance == crate::frontend::management_schedule_tests::INSTANCE;
+        let _ = data_dir;
+        async move {
+            if scheduled {
+                match command {
+                    Command::EventsWait(_) => return std::future::pending().await,
+                    Command::IndexStatus(_) => {
+                        return Err(TestError::new(ErrorCode::AppNotRunning, "No index fixture"));
+                    }
+                    _ => {}
+                }
+            }
+            panic!("owner transport is not a UI-only fixture")
+        }
     }
 
     async fn projection_work<T: Send + 'static>(

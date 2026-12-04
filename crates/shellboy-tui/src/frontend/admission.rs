@@ -77,48 +77,4 @@ mod tests {
         workers.join_next().await.unwrap().unwrap();
         assert_eq!(slots.available_permits(), 1);
     }
-
-    #[tokio::test]
-    async fn newer_admitted_command_supersedes_an_overlapping_report() {
-        use crate::{management_state::Management, test_deadline::Deadline};
-        use std::sync::mpsc;
-        use tokio::sync::oneshot;
-
-        async fn receive<T: Send + 'static>(deadline: &Deadline, signal: mpsc::Receiver<T>) -> T {
-            let deadline = deadline.clone();
-            tokio::task::spawn_blocking(move || deadline.receive(&signal).unwrap())
-                .await
-                .unwrap()
-        }
-
-        let deadline = Deadline::new("overlapping management commands");
-        let slots = Arc::new(Semaphore::new(2));
-        let mut workers = JoinSet::new();
-        let mut management = Management::default();
-        let mut gates = Vec::new();
-        for _ in 0..2 {
-            let permit = slots.clone().try_acquire_owned().unwrap();
-            let generation = management.next_generation();
-            let (started, running) = mpsc::channel();
-            let (release, held) = oneshot::channel();
-            let (complete, result) = mpsc::channel();
-            spawn_work(&mut workers, permit, async move {
-                started.send(()).unwrap();
-                held.await.unwrap();
-                complete.send(generation).unwrap();
-            });
-            receive(&deadline, running).await;
-            gates.push((release, result));
-        }
-        assert!(slots.try_acquire().is_err());
-        for (index, (release, result)) in gates.into_iter().enumerate() {
-            release.send(()).unwrap();
-            let generation = receive(&deadline, result).await;
-            assert_eq!(management.accepts(generation), index == 1);
-        }
-        for _ in 0..2 {
-            workers.join_next().await.unwrap().unwrap();
-        }
-        assert_eq!(slots.available_permits(), 2);
-    }
 }
