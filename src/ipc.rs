@@ -193,29 +193,32 @@ fn decode_request_bytes(
         .filter(|(k, _)| k == "command")
         .filter_map(|(_, v)| serde_json::from_str::<String>(v.get()).ok())
         .collect();
+    let candidates: Vec<_> = crate::typed_ask::PAYLOADS
+        .iter()
+        .filter(|payload| command_names.contains(payload.command))
+        .collect();
+    if candidates.is_empty() {
+        return legacy();
+    }
     let mut policy = None;
     // Inspect every args occurrence, including those a legacy last-wins parse would hide.
-    'classify: for (_, args) in raw_members
+    for (_, args) in raw_members
         .0
         .iter()
         .filter(|(k, v)| k == "args" && v.get().starts_with('{'))
     {
         let members: RawMembers<'_> = serde_json::from_str(args.get()).map_err(bad_json)?;
-        for (name, _) in &members.0 {
-            let payload = match name.as_str() {
-                "answer_schema" if command_names.contains("message.ask") => {
-                    ("answer_schema", crate::typed_ask::SCHEMA_BYTES)
-                }
-                "action" | "answer" if command_names.contains("message.reply") => {
-                    ("answer", crate::typed_ask::ANSWER_BYTES)
-                }
-                _ => continue,
-            };
+        if let Some(payload) = candidates.iter().copied().find(|payload| {
+            members
+                .0
+                .iter()
+                .any(|(name, _)| payload.selects_typed_arm(name))
+        }) {
             policy = Some((members, payload));
-            break 'classify;
+            break;
         }
     }
-    let Some((args, (payload, limit))) = policy else {
+    let Some((args, payload)) = policy else {
         return legacy();
     };
     let id = raw_members
@@ -233,12 +236,13 @@ fn decode_request_bytes(
         let frame = raw_members.unique().map_err(|_| invalid("duplicate_key"))?;
         let args = args.unique().map_err(|_| invalid("duplicate_key"))?;
         let decode = |source| {
-            crate::unique_json::materialize(source, 9).map_err(|_| invalid("invalid_typed_json"))
+            crate::unique_json::materialize(source, crate::typed_ask::MAX_JSON_DEPTH)
+                .map_err(|_| invalid("invalid_typed_json"))
         };
         let mut values = serde_json::Map::new();
         for (name, source) in args {
-            if name == payload {
-                crate::typed_ask::check_bytes(source.get().len(), limit)?;
+            if name == payload.field {
+                crate::typed_ask::check_bytes(source.get().len(), payload.input_bytes)?;
             }
             values.insert(name, decode(source)?);
         }
@@ -2388,6 +2392,33 @@ mod typed_ask_wire_tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(error.details.unwrap()["reason"], "duplicate_key");
+        for (command, args) in [
+            (
+                "message.ask",
+                r#"{"text":"choose","sender_label":null,"answer_schema":{}}"#,
+            ),
+            (
+                "message.reply",
+                r#"{"message_id":"ask","sender_label":null,"text":"legacy"}"#,
+            ),
+            (
+                "message.reply",
+                r#"{"message_id":"ask","sender_label":null,"action":"decline"}"#,
+            ),
+            (
+                "message.reply",
+                r#"{"message_id":"ask","sender_label":null,"action":"accept","answer":{}}"#,
+            ),
+        ] {
+            let decoded = decode_request_bytes(request(command, args).as_bytes())
+                .unwrap()
+                .unwrap();
+            assert!(
+                serde_json::to_value(decoded).unwrap()["args"]
+                    .get("sender_label")
+                    .is_none()
+            );
+        }
         for args in [
             r#"{"message_id":"ask","text":"legacy"}"#,
             r#"{"message_id":"ask","action":"decline"}"#,

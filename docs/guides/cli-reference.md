@@ -1626,7 +1626,10 @@ up to 16 duties the caller Thread owes, excluding questions it sent.
 A typed Ask uses `message ask --schema FILE` (or `--schema -` for stdin;
 stdin cannot also supply `--text-stdin`). Read the form with `message get
 --message MESSAGE_ID`, then answer with `--json '{"choice":"review"}'`,
-`--json-stdin`, or `--decline`. The flags are mutually exclusive. Core checks
+`--json-stdin`, or `--decline`. The flags are mutually exclusive. Schema and
+answer input must be JSON objects with unique keys; `null` is not an object.
+`--sender-label` is optional on every reply form; at the protocol boundary,
+`sender_label: null` means the same as omitting the label. Core checks
 the saved schema; invalid values leave the duty open with `error.details.field`
 (a JSON Pointer) and `keyword` for validation failures. `reply.state` is
 `replied` for either completed response; `reply.action` distinguishes `accept`

@@ -1954,6 +1954,23 @@ async fn typed_ask_cli_uses_owner_integer_validation() {
             "--message",
             id,
             "--json",
+            r#"{"n":1,"n":2}"#,
+        ],
+    )
+    .await;
+    assert!(!ok, "{refused}");
+    assert_eq!(refused["error"]["code"], "invalid_argument");
+    let (ok, pending) = cli(dir, &["message", "get", "--message", id]).await;
+    assert!(ok, "{pending}");
+    assert_eq!(pending["result"]["reply"]["state"], "pending");
+    let (ok, refused) = cli(
+        dir,
+        &[
+            "message",
+            "reply",
+            "--message",
+            id,
+            "--json",
             r#"{"n":9007199254740992}"#,
         ],
     )

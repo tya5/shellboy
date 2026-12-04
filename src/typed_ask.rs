@@ -7,6 +7,38 @@ type Object = Map<String, Value>;
 type Result<T> = std::result::Result<T, ApiError>;
 pub(crate) const SCHEMA_BYTES: usize = 3 * 1024;
 pub(crate) const ANSWER_BYTES: usize = 8 * 1024;
+// Transport input and canonical saved JSON are checked independently.
+pub(crate) struct Payload {
+    pub command: &'static str,
+    pub field: &'static str,
+    pub input_bytes: usize,
+    discriminator: Option<&'static str>,
+}
+
+impl Payload {
+    pub(crate) fn selects_typed_arm(&self, field: &str) -> bool {
+        field == self.field || self.discriminator == Some(field)
+    }
+}
+
+pub(crate) const ASK_PAYLOAD: Payload = Payload {
+    command: "message.ask",
+    field: "answer_schema",
+    input_bytes: SCHEMA_BYTES,
+    discriminator: None,
+};
+pub(crate) const REPLY_PAYLOAD: Payload = Payload {
+    command: "message.reply",
+    field: "answer",
+    input_bytes: ANSWER_BYTES,
+    discriminator: Some("action"),
+};
+pub(crate) const PAYLOADS: [Payload; 2] = [ASK_PAYLOAD, REPLY_PAYLOAD];
+
+// The deepest supported schema path is object/properties/field/items/anyOf/choice.
+// Keep a small margin so an unsupported keyword can still reach semantic validation.
+pub(crate) const MAX_JSON_DEPTH: usize = 6 + 3;
+
 const MAX_FIELDS: usize = 32;
 const MAX_CHOICES: usize = 64;
 

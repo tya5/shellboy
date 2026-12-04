@@ -639,6 +639,9 @@ unverified client claim, never authority, and is ignored when a model Origin is 
 
 `message.send` accepts optional `sender_label` (`--sender-label`): at most 64
 Unicode scalar values, no control characters or Unicode line/paragraph separators.
+On `message.ask` and every `message.reply` arm (text, accept, and decline),
+explicit `sender_label: null` is equivalent to omitting it. By contrast, a present
+`answer_schema` or `answer` must be an object and rejects `null`.
 Empty labels are allowed. Labels are self-asserted display metadata, never
 identity, authorization, ownership, stop, retry or cancellation authority. Store
 kind/label alongside existing top-level identity fields in `receipt.sender_json`;
