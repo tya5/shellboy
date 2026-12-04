@@ -69,7 +69,7 @@ async fn overlapping_management_completions_publish_only_the_current_report() {
         owner_draft: "fixture-draft".into(),
         owner_thread: None,
     };
-    let request = |epoch, thread: &str| UiAction::ManagementIntent {
+    let request = move |epoch, thread: &str| UiAction::ManagementIntent {
         context: context(epoch),
         action: Box::new(UiAction::Manage(Command::ThreadGet(ThreadGetArgs {
             thread_id: Some(thread.into()),
