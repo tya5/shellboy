@@ -91,7 +91,7 @@ fn represented_int(n: &Number) -> Option<i128> {
 }
 // Only wire integers and exact integral decimal tokens normalized at ingress qualify.
 fn integer(n: &Number) -> bool {
-    represented_int(n).is_some()
+    represented_int(n).is_some_and(|value| value.abs() <= 9_007_199_254_740_991)
 }
 
 pub(crate) fn parse_json(bytes: &[u8]) -> serde_json::Result<Value> {
@@ -168,29 +168,16 @@ fn exact_wire_integer(raw: &str) -> Option<Number> {
 }
 
 fn numeric_cmp(a: &Number, b: &Number) -> Ordering {
-    fn mixed(i: i128, f: f64) -> Ordering {
-        // Integers here fit i64/u64. The saturating cast is correct even if f is larger than i128.
-        i.cmp(&(f.trunc() as i128)).then_with(|| {
-            if f.fract() > 0.0 {
-                Ordering::Less
-            } else if f.fract() < 0.0 {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        })
-    }
     match (represented_int(a), represented_int(b)) {
         (Some(a), Some(b)) => a.cmp(&b),
-        (Some(a), None) => mixed(a, b.as_f64().unwrap()),
-        (None, Some(b)) => mixed(b, a.as_f64().unwrap()).reverse(),
-        (None, None) => a
+        _ => a
             .as_f64()
             .unwrap()
             .partial_cmp(&b.as_f64().unwrap())
             .unwrap(),
     }
 }
+
 fn date(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 10
@@ -326,7 +313,11 @@ impl<'a> Rule<'a> {
                 keywords(o, &["type", "minimum", "maximum", "default"], path)?;
                 let number = |k| {
                     o.get(k)
-                        .map(|v| v.as_number().ok_or_else(|| failure(path, k)))
+                        .map(|v| {
+                            v.as_number()
+                                .filter(|n| kind != "integer" || integer(n))
+                                .ok_or_else(|| failure(path, k))
+                        })
                         .transpose()
                 };
                 let (min, max) = (number("minimum")?, number("maximum")?);
@@ -560,7 +551,9 @@ mod tests {
             json!({"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]});
         for (raw, expected) in [
             (br#"{"n":1.00000000000000001}"#.as_slice(), false),
-            (br#"{"n":9007199254740993.0}"#, true),
+            (br#"{"n":9007199254740991.0}"#, true),
+            (br#"{"n":9007199254740992.0}"#, false),
+            (br#"{"n":-9007199254740992}"#, false),
             (br#"{"n":100e-2}"#, true),
             (br#"{"n":1001e-3}"#, false),
             (br#"{"n":18446744073709551616.0}"#, false),
@@ -572,9 +565,17 @@ mod tests {
                 "{answer}"
             );
         }
+        for key in ["minimum", "maximum", "default"] {
+            let raw = format!(
+                r#"{{"type":"object","properties":{{"n":{{"type":"integer","{key}":9007199254740992}}}}}}"#
+            );
+            let schema = parse_json(raw.as_bytes()).unwrap();
+            let error = validate_schema(schema.as_object().unwrap()).unwrap_err();
+            assert_eq!(error.details.unwrap()["field"], "/n");
+        }
         assert_eq!(
-            parse_json(br#"{"n":9007199254740993.0}"#).unwrap()["n"].as_u64(),
-            Some(9007199254740993)
+            parse_json(br#"{"n":9007199254740991.0}"#).unwrap()["n"].as_u64(),
+            Some(9007199254740991)
         );
     }
 
@@ -592,13 +593,13 @@ mod tests {
                 "{schema}"
             );
         }
-        let schema = json!({"type":"object","properties":{"a/b":{"type":"integer","minimum":9_007_199_254_740_993_u64,"default":9_007_199_254_740_994_u64}},"required":["a/b"]});
+        let schema = json!({"type":"object","properties":{"a/b":{"type":"integer","minimum":9_007_199_254_740_990_u64,"default":9_007_199_254_740_991_u64}},"required":["a/b"]});
         let check = |answer: Value| {
             validate_answer(schema.as_object().unwrap(), answer.as_object().unwrap())
         };
-        assert!(check(json!({"a/b":9_007_199_254_740_993_u64})).is_ok());
+        assert!(check(json!({"a/b":9_007_199_254_740_990_u64})).is_ok());
         assert_eq!(
-            check(json!({"a/b":9_007_199_254_740_992_u64}))
+            check(json!({"a/b":9_007_199_254_740_989_u64}))
                 .unwrap_err()
                 .details
                 .unwrap()["field"],
