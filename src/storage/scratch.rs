@@ -672,14 +672,14 @@ mod tests {
     fn vacuum_listing_and_removal_only_cover_owned_names_and_require_owner_lock() {
         let root = tempfile::tempdir().unwrap();
         let roots = roots(root.path());
-        let candidate = root.path().join(format!(
-            "tmp/vacuum-pid-{}-{}",
+        let candidate = root.path().join("tmp").join(format!(
+            "vacuum-pid-{}-{}",
             std::process::id(),
             uuid::Uuid::new_v4()
         ));
         fs::create_dir_all(candidate.join("nested")).unwrap();
-        fs::write(candidate.join("nested/sqlite-file"), b"one").unwrap();
-        let unrelated = root.path().join("tmp/vacuum-pid-111-not-a-uuid");
+        fs::write(candidate.join("nested").join("sqlite-file"), b"one").unwrap();
+        let unrelated = root.path().join("tmp").join("vacuum-pid-111-not-a-uuid");
         fs::create_dir(&unrelated).unwrap();
         let held = crate::app::OwnerLock::acquire(root.path()).unwrap();
         let mut measured = 0;
@@ -728,8 +728,8 @@ mod tests {
         fs::write(&stage, b"stage").unwrap();
         fs::set_permissions(&config_dir, fs::Permissions::from_mode(0o770)).unwrap();
 
-        let vacuum = root.path().join(format!(
-            "tmp/vacuum-pid-{}-{}",
+        let vacuum = root.path().join("tmp").join(format!(
+            "vacuum-pid-{}-{}",
             std::process::id(),
             uuid::Uuid::new_v4()
         ));
@@ -986,10 +986,11 @@ mod tests {
         scan_vacuum(&mut scan, lock.directory(), &selected);
         assert_eq!(scan.items[0].measure().unwrap().0, 3);
         scan.items[0].remove().unwrap();
-        assert!(!moved.join("data/tmp").join(&name).exists());
+        assert!(!moved.join("data").join("tmp").join(&name).exists());
         assert!(
             foreign
-                .join("data/tmp")
+                .join("data")
+                .join("tmp")
                 .join(&name)
                 .join("contents")
                 .exists()
