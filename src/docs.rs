@@ -126,7 +126,7 @@ pub async fn read_from_owner(
             return Err(unavailable(names));
         }
         let offline = rows.is_none();
-        let mut result = crate::presentation::work(move || {
+        let mut result = crate::blocking_projection::work(move || {
             sources::browse(command, &rows.unwrap_or_default(), Some(&data))
         })
         .await??;

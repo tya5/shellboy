@@ -850,8 +850,8 @@ record!(TurnSummary {
     recovery_limited: bool
 });
 record!(TurnDetails { #[serde(default, skip_serializing_if = "Option::is_none")] usage_totals: Option<Value>, context: crate::context::ExecutionContext, turn_id: String, run_id: String, thread_id: String, state: TurnState, #[serde(default, skip_serializing_if = "Option::is_none")] end_message_node_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] recovery_hint: Option<String> });
-use shellboy_protocol::shell_reply::{ShellDetails, ShellWait};
 pub use shellboy_protocol::shell_reply::ShellProcessExitFailure;
+use shellboy_protocol::shell_reply::{ShellDetails, ShellWait};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum ShellStopResult {
