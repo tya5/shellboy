@@ -1,54 +1,15 @@
-//! VACUUM enumeration and removal stay under the directory that supplies owner.lock.
+//! Directory-relative filesystem access for maintenance writers and owner locks.
 use std::{ffi::OsStr, fs::File, io, path::Path};
 
-use super::{Item, Scan, vacuum_name};
-
-pub(super) struct VacuumTree(Dir);
-
-impl VacuumTree {
-    pub(super) fn open(data: &Path) -> io::Result<Self> {
-        Dir::open(data).map(Self)
-    }
-
-    pub(super) fn lock(
-        &self,
-        data: &Path,
-    ) -> Result<std::sync::Arc<crate::app::OwnerLock>, crate::protocol::ApiError> {
-        self.0.lock(data)
-    }
-
-    pub(super) fn scan_tmp(&self, data: &Path) -> (Scan, Option<Dir>) {
-        let mut scan = Scan::default();
-        let path = data.join("tmp");
-        let result = self.0.child(OsStr::new("tmp"));
-        let tmp = match result {
-            Ok(tmp) => tmp,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return (scan, None),
-            Err(error) => {
-                scan.fail(&path, error);
-                return (scan, None);
-            }
-        };
-        match tmp.names() {
-            Ok(names) => {
-                for name in names {
-                    if let Some(pid) = name.to_str().and_then(vacuum_name) {
-                        scan.items.push(Item {
-                            path: path.join(name),
-                            pid,
-                            directory: true,
-                        });
-                    }
-                }
-            }
-            Err(error) => scan.fail(&path, error),
-        }
-        (scan, Some(tmp))
-    }
-}
-
 impl Dir {
-    pub(super) fn scratch(&self, name: &OsStr, remove: bool) -> io::Result<u64> {
+    pub(crate) fn regular_len(&self, name: &OsStr) -> io::Result<u64> {
+        match self.entry(name)? {
+            Entry::File(bytes) => Ok(bytes),
+            Entry::Directory => Err(io::Error::other("not a regular file")),
+        }
+    }
+
+    pub(crate) fn scratch(&self, name: &OsStr, remove: bool) -> io::Result<u64> {
         let bytes = self.child(name)?.contents(remove)?;
         if remove {
             self.unlink(name, true)?;
@@ -73,13 +34,13 @@ impl Dir {
     }
 }
 
-enum Entry {
+pub(crate) enum Entry {
     Directory,
     File(u64),
 }
 
 #[cfg(unix)]
-use unix::Dir;
+pub(crate) use unix::Dir;
 #[cfg(unix)]
 mod unix {
     use super::*;
@@ -95,7 +56,7 @@ mod unix {
         },
     };
 
-    pub(in crate::storage::scratch) struct Dir {
+    pub(crate) struct Dir {
         file: File,
         device: u64,
     }
@@ -115,20 +76,19 @@ mod unix {
     }
 
     impl Dir {
-        pub(super) fn open(path: &Path) -> io::Result<Self> {
+        pub(crate) fn open(path: &Path) -> io::Result<Self> {
             let file = OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
                 .open(path)?;
             let meta = file.metadata()?;
-            own(meta.uid(), meta.dev(), meta.dev())?;
             Ok(Self {
                 file,
                 device: meta.dev(),
             })
         }
 
-        fn open_at(
+        pub(crate) fn open_at(
             &self,
             entry: &CStr,
             flags: libc::c_int,
@@ -149,26 +109,15 @@ mod unix {
             }
         }
 
-        pub(super) fn lock(
-            &self,
-            path: &Path,
-        ) -> Result<std::sync::Arc<crate::app::OwnerLock>, crate::protocol::ApiError> {
-            let file = self
-                .open_at(
-                    c"owner.lock",
-                    libc::O_RDWR | libc::O_NONBLOCK | libc::O_CREAT,
-                    0o600,
-                )
-                .map_err(|e| {
-                    crate::protocol::ApiError::new(
-                        crate::protocol::ErrorCode::IoFailed,
-                        e.to_string(),
-                    )
-                })?;
-            crate::app::OwnerLock::lock_file(path, file)
+        pub(crate) fn metadata(&self) -> io::Result<std::fs::Metadata> {
+            self.file.metadata()
         }
 
-        pub(super) fn child(&self, entry: &OsStr) -> io::Result<Self> {
+        pub(crate) fn set_permissions(&self, mode: std::fs::Permissions) -> io::Result<()> {
+            self.file.set_permissions(mode)
+        }
+
+        pub(crate) fn child(&self, entry: &OsStr) -> io::Result<Self> {
             let file = self.open_at(&name(entry)?, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
             let meta = file.metadata()?;
             own(meta.uid(), meta.dev(), self.device)?;
@@ -178,7 +127,7 @@ mod unix {
             })
         }
 
-        pub(super) fn entry(&self, entry: &OsStr) -> io::Result<Entry> {
+        pub(crate) fn entry(&self, entry: &OsStr) -> io::Result<Entry> {
             let name = name(entry)?;
             let mut meta = std::mem::MaybeUninit::<libc::stat>::uninit();
             if unsafe {
@@ -206,7 +155,7 @@ mod unix {
             }
         }
 
-        pub(super) fn names(&self) -> io::Result<Vec<OsString>> {
+        pub(crate) fn names(&self) -> io::Result<Vec<OsString>> {
             struct Stream(*mut libc::DIR);
             impl Drop for Stream {
                 fn drop(&mut self) {
@@ -215,7 +164,9 @@ mod unix {
                     }
                 }
             }
-            let fd = self.file.try_clone()?.into_raw_fd();
+            let fd = self
+                .open_at(c".", libc::O_RDONLY | libc::O_DIRECTORY, 0)?
+                .into_raw_fd();
             let stream = unsafe { libc::fdopendir(fd) };
             if stream.is_null() {
                 let error = io::Error::last_os_error();
@@ -249,7 +200,7 @@ mod unix {
             }
         }
 
-        pub(super) fn unlink(&self, entry: &OsStr, directory: bool) -> io::Result<()> {
+        pub(crate) fn unlink(&self, entry: &OsStr, directory: bool) -> io::Result<()> {
             let name = name(entry)?;
             let flags = if directory { libc::AT_REMOVEDIR } else { 0 };
             if unsafe { libc::unlinkat(self.file.as_raw_fd(), name.as_ptr(), flags) } == 0 {
@@ -262,7 +213,7 @@ mod unix {
 }
 
 #[cfg(windows)]
-use windows::Dir;
+pub(crate) use windows::Dir;
 #[cfg(windows)]
 mod windows {
     use super::*;
@@ -276,9 +227,15 @@ mod windows {
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
     };
 
-    pub(in crate::storage::scratch) struct Dir {
+    pub(crate) struct Dir {
         path: PathBuf,
         _pins: Vec<File>,
+    }
+
+    fn is_reparse(meta: &fs::Metadata) -> bool {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     }
 
     fn pin(path: &Path) -> io::Result<File> {
@@ -288,15 +245,15 @@ mod windows {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)?;
         let meta = file.metadata()?;
-        if !meta.is_dir() || super::super::link(&meta) {
+        if !meta.is_dir() || is_reparse(&meta) {
             return Err(io::Error::other("not a real directory"));
         }
         Ok(file)
     }
 
     impl Dir {
-        pub(super) fn open(path: &Path) -> io::Result<Self> {
-            if super::super::link(&fs::symlink_metadata(path)?) {
+        pub(crate) fn open(path: &Path) -> io::Result<Self> {
+            if is_reparse(&fs::symlink_metadata(path)?) {
                 return Err(io::Error::other("not a real data directory"));
             }
             let path = fs::canonicalize(path)?;
@@ -314,14 +271,11 @@ mod windows {
             Ok(Self { path, _pins: pins })
         }
 
-        pub(super) fn lock(
-            &self,
-            _: &Path,
-        ) -> Result<std::sync::Arc<crate::app::OwnerLock>, crate::protocol::ApiError> {
-            crate::app::OwnerLock::acquire_file(&self.path)
+        pub(crate) fn path(&self) -> &Path {
+            &self.path
         }
 
-        pub(super) fn child(&self, entry: &OsStr) -> io::Result<Self> {
+        pub(crate) fn child(&self, entry: &OsStr) -> io::Result<Self> {
             let path = self.path.join(entry);
             let file = pin(&path)?;
             Ok(Self {
@@ -330,15 +284,15 @@ mod windows {
             })
         }
 
-        pub(super) fn names(&self) -> io::Result<Vec<OsString>> {
+        pub(crate) fn names(&self) -> io::Result<Vec<OsString>> {
             fs::read_dir(&self.path)?
                 .map(|entry| entry.map(|entry| entry.file_name()))
                 .collect()
         }
 
-        pub(super) fn entry(&self, entry: &OsStr) -> io::Result<Entry> {
+        pub(crate) fn entry(&self, entry: &OsStr) -> io::Result<Entry> {
             let meta = fs::symlink_metadata(self.path.join(entry))?;
-            if !super::super::link(&meta) {
+            if !is_reparse(&meta) {
                 if meta.is_dir() {
                     return Ok(Entry::Directory);
                 }
@@ -349,13 +303,21 @@ mod windows {
             Err(io::Error::other("not a regular file or real directory"))
         }
 
-        pub(super) fn unlink(&self, entry: &OsStr, directory: bool) -> io::Result<()> {
+        pub(crate) fn unlink(&self, entry: &OsStr, directory: bool) -> io::Result<()> {
             let path = self.path.join(entry);
             // These are non-recursive operations: a replaced leaf is never followed.
             if directory {
                 fs::remove_dir(path)
             } else {
-                fs::remove_file(path)
+                use std::os::windows::ffi::OsStrExt;
+                use windows_sys::Win32::Storage::FileSystem::DeleteFileW;
+                // Traditional deletion lets Windows refuse a mapped executable.
+                let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+                if unsafe { DeleteFileW(path.as_ptr()) } == 0 {
+                    Err(io::Error::last_os_error())
+                } else {
+                    Ok(())
+                }
             }
         }
     }

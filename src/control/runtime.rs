@@ -88,6 +88,81 @@ pub(super) enum ObservationCancel {
     Ended,
 }
 
+// Size the complete success envelope, including the operation ID and the
+// worst-case omission counters. Every detail draws from the same remaining space.
+fn fit_storage_status(
+    mut status: Value,
+    mut scratch: Value,
+    operation_id: &str,
+    frame_bytes: usize,
+) -> Result<Value, ApiError> {
+    let mut details = Vec::new();
+    if let Some(groups) = scratch.as_object_mut() {
+        for (group, report) in groups {
+            for (field, omitted) in [("items", "omitted_items"), ("failures", "omitted_failures")] {
+                let entries =
+                    std::mem::take(report[field].as_array_mut().expect("scratch detail array"));
+                report[omitted] = json!(entries.len());
+                details.push((group.clone(), field, omitted, entries));
+            }
+        }
+    }
+    status["scratch"] = scratch;
+    let base = serde_json::to_vec(&crate::protocol::Response::success(operation_id, &status))
+        .map_err(|_| ApiError::new(ErrorCode::InvalidState, "Cannot encode storage status"))?
+        .len();
+    if base > frame_bytes {
+        return Err(ApiError::new(
+            ErrorCode::InputLimit,
+            "Base storage status exceeds the frame limit",
+        ));
+    }
+    let mut budget = frame_bytes - base;
+    for (group, field, omitted, entries) in details {
+        let report = &mut status["scratch"][group];
+        let mut skipped = 0;
+        let output = report[field].as_array_mut().expect("scratch detail array");
+        for entry in entries {
+            let bytes = entry.to_string().len() + usize::from(!output.is_empty());
+            if bytes <= budget {
+                budget -= bytes;
+                output.push(entry);
+            } else {
+                skipped += 1;
+            }
+        }
+        report[omitted] = json!(skipped);
+    }
+    Ok(status)
+}
+
+#[cfg(test)]
+#[test]
+fn storage_status_shares_the_exact_envelope_budget_and_keeps_totals() {
+    let base = json!({"available": 31});
+    let scratch = json!({
+        "installer": {"bytes": 9, "items": [], "failures": []},
+        "staging": {"bytes": 50, "items": [
+            {"path": "escaped\t\"path", "bytes": 2},
+            {"path": "x".repeat(300), "bytes": 48}
+        ], "failures": [{"path": "unknown", "reason": "y".repeat(400)}]}
+    });
+    let operation_id = "quoted\"id";
+    let expected = json!({"available":31,"scratch":{
+        "installer":{"bytes":9,"items":[],"failures":[],"omitted_items":0,"omitted_failures":0},
+        "staging":{"bytes":50,"items":[{"path":"escaped\t\"path","bytes":2}],"failures":[],"omitted_items":1,"omitted_failures":1}
+    }});
+    let length = |value| {
+        serde_json::to_vec(&crate::protocol::Response::success(operation_id, value))
+            .unwrap()
+            .len()
+    };
+    let budget = length(&expected);
+    let actual = fit_storage_status(base, scratch, operation_id, budget).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(length(&actual), budget);
+}
+
 impl Control {
     pub(super) async fn runtime_observation(
         self: &Arc<Self>,
@@ -538,7 +613,7 @@ impl Control {
                 "Cannot encode artifact content",
             ),
             Command::StorageStatus(_) => {
-                let mut status = encode_result(
+                let status = encode_result(
                     self.gc.details().await?,
                     ErrorCode::InvalidState,
                     "Cannot encode storage usage",
@@ -557,19 +632,18 @@ impl Control {
                     .expect("database has a parent")
                     .to_path_buf();
                 let cwd = self.store.startup_cwd.clone();
-                let scratch = crate::presentation::work(move || {
-                    // Reserve almost the entire IPC frame for the existing response.
-                    const SCRATCH_DETAIL_BYTES: usize = 256 * 1024;
-                    crate::storage::scratch::inventory(
-                        &data,
-                        config.as_deref(),
-                        &cwd,
-                        SCRATCH_DETAIL_BYTES,
+                let operation_id = request.operation_id;
+                crate::presentation::work(move || {
+                    let scratch =
+                        crate::storage::scratch::inventory(&data, config.as_deref(), &cwd);
+                    fit_storage_status(
+                        status,
+                        scratch,
+                        &operation_id,
+                        crate::protocol::MAX_FRAME_BYTES,
                     )
                 })
-                .await?;
-                status["scratch"] = scratch;
-                Ok(status)
+                .await?
             }
             Command::StorageCollect(args) => encode_result(
                 self.gc

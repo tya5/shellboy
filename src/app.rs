@@ -14,8 +14,10 @@ use crate::{
     storage::{DbWorker, StorageError},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::fs::OpenOptions;
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
 };
@@ -31,6 +33,8 @@ fn io_error(error: std::io::Error) -> ApiError {
 /// actual writer have released it; cancelling an observer does not release early.
 pub struct OwnerLock {
     _file: File,
+    #[cfg(unix)]
+    directory: crate::storage::directory::Dir,
     #[cfg(windows)]
     directory: PathBuf,
 }
@@ -84,19 +88,28 @@ impl OwnerLock {
         _requested
     }
 
-    pub(crate) fn acquire_file(data_dir: &Path) -> Result<Arc<Self>, ApiError> {
+    fn acquire_file(data_dir: &Path) -> Result<Arc<Self>, ApiError> {
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+            use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
                 .create(data_dir)
                 .map_err(io_error)?;
-            let directory = OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-                .open(data_dir.components().collect::<PathBuf>())
+            Self::acquire_existing(data_dir)
+        }
+        #[cfg(windows)]
+        {
+            let resolved = windows_data_dir(data_dir)?;
+            let file = open_owner_lock(&resolved, true).map_err(io_error)?;
+            Self::lock_file(&resolved, file)
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn acquire_existing(data_dir: &Path) -> Result<Arc<Self>, ApiError> {
+        let directory = crate::storage::directory::Dir::open(&data_dir.components().collect::<PathBuf>())
                 .map_err(|error| {
                     ApiError::new(
                         ErrorCode::IoFailed,
@@ -105,39 +118,54 @@ impl OwnerLock {
                     .hint("Use --data-dir to specify a real directory you own, and check its read and write permissions.")
                     .details(serde_json::json!({"component":"data_directory", "reason":"directory_open_failed", "os_error":error.raw_os_error(), "cause":error.to_string()}))
                 })?;
-            let metadata = directory.metadata().map_err(io_error)?;
-            // Never chmod through a symlink or alter another user's directory.
-            if !metadata.is_dir()
-                || metadata.file_type().is_symlink()
-                || metadata.uid() != unsafe { libc::geteuid() }
-            {
-                return Err(ApiError::new(
-                    ErrorCode::IoFailed,
-                    "The data directory cannot be secured for private use. Use --data-dir to specify a real directory you own.",
-                ));
-            }
-            if metadata.mode() & 0o7777 != 0o700 {
-                directory
-                    .set_permissions(std::fs::Permissions::from_mode(0o700))
-                    .map_err(io_error)?;
-            }
-        }
-        #[cfg(windows)]
-        let resolved = windows_data_dir(data_dir)?;
-        #[cfg(windows)]
-        let data_dir = resolved.as_path();
-        #[cfg(not(any(unix, windows)))]
-        std::fs::create_dir_all(data_dir).map_err(io_error)?;
-        let file = open_owner_lock(data_dir, true).map_err(io_error)?;
-        Self::lock_file(data_dir, file)
+        Self::lock_directory(data_dir, directory)
     }
 
-    pub(crate) fn lock_file(data_dir: &Path, file: File) -> Result<Arc<Self>, ApiError> {
-        if !file.metadata().map_err(io_error)?.is_file() {
-            return Err(io_error(std::io::Error::other(
-                "Owner lock is not a regular file",
-            )));
+    #[cfg(unix)]
+    pub(crate) fn lock_directory(
+        data_dir: &Path,
+        directory: crate::storage::directory::Dir,
+    ) -> Result<Arc<Self>, ApiError> {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let metadata = directory.metadata().map_err(io_error)?;
+        // Never chmod through a symlink or alter another user's directory.
+        if !metadata.is_dir()
+            || metadata.file_type().is_symlink()
+            || metadata.uid() != unsafe { libc::geteuid() }
+        {
+            return Err(ApiError::new(
+                ErrorCode::IoFailed,
+                "The data directory cannot be secured for private use. Use --data-dir to specify a real directory you own.",
+            ));
         }
+        if metadata.mode() & 0o7777 != 0o700 {
+            directory
+                .set_permissions(std::fs::Permissions::from_mode(0o700))
+                .map_err(io_error)?;
+        }
+        let file = open_owner_lock_at(&directory, true).map_err(io_error)?;
+        Self::lock_file(data_dir, file, directory)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn directory(&self) -> &crate::storage::directory::Dir {
+        &self.directory
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn lock_directory(
+        directory: &crate::storage::directory::Dir,
+    ) -> Result<Arc<Self>, ApiError> {
+        let resolved = windows_data_dir(directory.path())?;
+        let file = open_owner_lock(&resolved, true).map_err(io_error)?;
+        Self::lock_file(&resolved, file)
+    }
+
+    fn lock_file(
+        data_dir: &Path,
+        file: File,
+        #[cfg(unix)] directory: crate::storage::directory::Dir,
+    ) -> Result<Arc<Self>, ApiError> {
         try_lock_owner_file(&file).map_err(|error| {
             if is_owner_lock_contended(&error) {
                 crate::serve::owner_lock_refused(
@@ -159,6 +187,8 @@ impl OwnerLock {
         // a subsequent directory-setup failure also explicitly unlocks it.
         let owner = Arc::new(Self {
             _file: file,
+            #[cfg(unix)]
+            directory,
             #[cfg(windows)]
             directory: data_dir.to_path_buf(),
         });
@@ -243,24 +273,35 @@ pub(crate) fn is_owner_lock_contended(error: &std::io::Error) -> bool {
 
 /// Open the authority file without following a replaced lock path. When
 /// probing, do not create the file or change its contents.
+#[cfg(unix)]
 pub(crate) fn open_owner_lock(data_dir: &Path, create: bool) -> std::io::Result<File> {
-    let mut options = OpenOptions::new();
-    options
-        .read(true)
-        .write(true)
-        .create(create)
-        .truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = options.open(data_dir.join("owner.lock"))?;
+    open_owner_lock_at(&crate::storage::directory::Dir::open(data_dir)?, create)
+}
+
+#[cfg(unix)]
+fn open_owner_lock_at(
+    directory: &crate::storage::directory::Dir,
+    create: bool,
+) -> std::io::Result<File> {
+    let flags = libc::O_RDWR | libc::O_NONBLOCK | if create { libc::O_CREAT } else { 0 };
+    validate_owner_lock(directory.open_at(c"owner.lock", flags, 0o600)?)
+}
+
+#[cfg(windows)]
+pub(crate) fn open_owner_lock(data_dir: &Path, create: bool) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    validate_owner_lock(
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(create)
+            .truncate(false)
+            .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(data_dir.join("owner.lock"))?,
+    )
+}
+
+fn validate_owner_lock(file: File) -> std::io::Result<File> {
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.is_symlink() {
         return Err(std::io::Error::new(
