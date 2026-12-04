@@ -107,6 +107,23 @@ impl ApiError {
             compaction_cause: None,
         }
     }
+    pub(crate) fn protocol_mismatch(client: u32, owner: u32, may_have_applied: bool) -> Self {
+        let (older_side, older_label) = if client < owner {
+            ("client", "The client")
+        } else {
+            ("owner", "Core")
+        };
+        Self::new(ErrorCode::ProtocolMismatch, format!("Client protocol {client} does not match Core protocol {owner}. {older_label} is older."))
+            .hint(format!("Update the client to a build for protocol {owner}, or use a Core build for protocol {client}."))
+            .details(serde_json::json!({
+                "reason": "protocol_version_mismatch",
+                "client_protocol_version": client,
+                "owner_protocol_version": owner,
+                "older_side": older_side,
+                "request_may_have_been_applied": may_have_applied,
+            }))
+    }
+
     pub(crate) fn precondition_changed(
         fact: &'static str,
         current: Option<Value>,
@@ -342,9 +359,10 @@ impl Request {
 impl Validate for Request {
     fn validate(&self) -> Result<(), ApiError> {
         if self.protocol_version != PROTOCOL_VERSION {
-            return Err(ApiError::new(
-                ErrorCode::ProtocolMismatch,
-                "unsupported local protocol version",
+            return Err(ApiError::protocol_mismatch(
+                self.protocol_version,
+                PROTOCOL_VERSION,
+                false,
             ));
         }
         nonempty(&self.operation_id, "operation_id")?;
@@ -395,9 +413,10 @@ impl<T> Response<T> {
     }
     pub fn validate(&self) -> Result<(), ApiError> {
         if self.protocol_version != PROTOCOL_VERSION {
-            return Err(ApiError::new(
-                ErrorCode::ProtocolMismatch,
-                "unsupported response protocol version",
+            return Err(ApiError::protocol_mismatch(
+                PROTOCOL_VERSION,
+                self.protocol_version,
+                true,
             ));
         }
         nonempty(&self.operation_id, "operation_id")?;
@@ -1263,6 +1282,8 @@ record!(StatusMemoryCache {
     #[serde(default, flatten)] additional_properties: std::collections::BTreeMap<String, Value>
 });
 record!(StatusMemoryResult {
+    owner_version: String,
+    protocol_version: u32,
     process: StatusMemoryProcess,
     caches: std::collections::BTreeMap<String, StatusMemoryCache>,
     accounting: String,

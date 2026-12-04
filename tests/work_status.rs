@@ -264,6 +264,8 @@ async fn pagination_continues_across_state_changes_but_rejects_filter_changes() 
         ..Default::default()
     };
     let first = f.status(args.clone()).await.unwrap();
+    assert_eq!(first.protocol_version, PROTOCOL_VERSION);
+    assert!(first.owner_version.starts_with(env!("CARGO_PKG_VERSION")));
     assert_eq!(first.page.items.len(), 2);
     let cursor = first.page.next_cursor.clone().unwrap();
     let mut page = first;

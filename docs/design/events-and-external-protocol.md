@@ -58,6 +58,13 @@ pass writes a `wait.pending.<id>` row to `app_meta` (`wait.rs:212-217`).
   (`src/ipc.rs:72-145`, client `call_stream` `ipc.rs:313-381`). The reply is a
   `oneshot`; while waiting, the server reads one byte to detect peer
   disconnect and cancels `Invocation.disconnected`.
+- A version-skewed Hello receives `{ "error": ApiError }` instead of
+  `Welcome`, then the owner closes without reading a request. The error code
+  is `protocol_mismatch`; details carry `client_protocol_version`,
+  `owner_protocol_version`, `older_side` (`client` or `owner`), and
+  `request_may_have_been_applied: false`. The hint tells the client which
+  protocol builds to match. Endpoint and Welcome version checks use the same
+  error fields. No version negotiation or compatibility window is provided.
 - Bridge and desktop clients should forward only the optional
   `Welcome.owner_version` associated with the verified `Welcome.instance_id`.
   Clear it when that owner disconnects or is replaced; absence/malformed data

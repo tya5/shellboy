@@ -38,10 +38,21 @@ pub fn command_with_stability() -> clap::Command {
     command
 }
 
+fn cli_build_version() -> &'static str {
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VERSION.get_or_init(|| {
+        format!(
+            "{} (protocol {})",
+            env!("CARGO_PKG_VERSION"),
+            wire::PROTOCOL_VERSION
+        )
+    })
+}
+
 #[derive(Debug, Clone, Parser)]
 #[command(
     name = "shellboy",
-    version,
+    version = cli_build_version(),
     about = "Native conversational agent",
     disable_help_subcommand = false,
     after_help = "Start here:\n  shellboy docs list\n  shellboy docs search --query background\n  shellboy docs get --id shellboy/agent-guide\n\nUse docs for operation guides, history for conversation evidence, and rag for explicit document/history search. Owner commands require the matching --data-dir; docs, startup and rag do not start an owner."

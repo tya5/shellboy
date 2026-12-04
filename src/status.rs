@@ -155,6 +155,8 @@ pub struct LaunchInputStatus {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StatusSnapshot {
+    pub owner_version: String,
+    pub protocol_version: u32,
     pub instance_id: String,
     /// Prefix that new operation IDs must carry (`<instance_id>.<n>`).
     pub operation_epoch: String,
@@ -889,6 +891,9 @@ pub fn snapshot(
         }
     }
     Ok(StatusSnapshot {
+        owner_version: crate::ipc::current_owner_version()
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
+        protocol_version: PROTOCOL_VERSION,
         ipc_admission: None,
         launch_inputs: None,
         docs_source_move: None,

@@ -221,6 +221,7 @@ pub fn schema_json() -> String {
     add_root!("EventsWaitResult", EventsWaitResult);
     add_root!("Hello", crate::ipc::Hello);
     add_root!("Welcome", crate::ipc::Welcome);
+    add_root!("HelloReply", crate::ipc::HelloReply);
     add_root!("Endpoint", crate::app::Endpoint);
     add_root!("Accepted", Accepted);
     add_root!("ModelListResult", ModelListResult);

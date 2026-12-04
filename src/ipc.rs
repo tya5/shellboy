@@ -49,6 +49,13 @@ pub struct Welcome {
     pub owner_version: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum HelloReply {
+    Rejected { error: ApiError },
+    Welcome(Welcome),
+}
+
 const OWNER_VERSION_MAX_BYTES: usize = 128;
 
 fn valid_build_sha(sha: &str) -> bool {
@@ -112,19 +119,6 @@ fn endpoint_mismatch() -> ApiError {
     )
     .hint("Check the selected data directory and owner, refresh endpoint metadata, and reconnect")
 }
-fn protocol_mismatch(client: u32, owner: u32) -> ApiError {
-    ApiError::new(
-        ErrorCode::ProtocolMismatch,
-        format!("CLI uses protocol {client} but the owner uses {owner}; run the CLI and owner from the same release"),
-    )
-    .hint("Run the CLI and owner from the same release; retrying unchanged binaries cannot resolve this version mismatch")
-    .details(serde_json::json!({
-        "client_protocol_version": client,
-        "owner_protocol_version": owner,
-        "request_may_have_been_applied": false
-    }))
-}
-
 enum ConnectionOutcome {
     Reply(Response<Value>),
     PeerGone,
@@ -274,7 +268,10 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
             .map_err(|_| endpoint_mismatch())??
             .ok_or_else(endpoint_mismatch)?;
         if hello.protocol_version != PROTOCOL_VERSION {
-            return Err(protocol_mismatch(hello.protocol_version, PROTOCOL_VERSION));
+            let error =
+                ApiError::protocol_mismatch(hello.protocol_version, PROTOCOL_VERSION, false);
+            write_frame(&mut stream, &HelloReply::Rejected { error }).await?;
+            return Ok(None);
         }
         write_frame(
             &mut stream,
@@ -294,12 +291,15 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
             .await
             .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Request frame read timed out"))??
             .ok_or_else(endpoint_mismatch)?;
-        Ok::<_, ApiError>(frame)
+        Ok::<_, ApiError>(Some(frame))
     };
     let frame = tokio::select! {
         biased;
         result = read_request => result?,
         _ = stop.cancelled() => return Ok(()),
+    };
+    let Some(frame) = frame else {
+        return Ok(());
     };
     let request = decode_request_bytes(&frame)?;
     let operation_id = match &request {
@@ -762,11 +762,10 @@ async fn open_transport(
     wait_pipe: bool,
 ) -> Result<Option<NativeStream>, ApiError> {
     if endpoint.protocol_version != PROTOCOL_VERSION {
-        let mut error = protocol_mismatch(PROTOCOL_VERSION, endpoint.protocol_version);
-        if let Some(version) = endpoint.owner_version.clone()
-            && let Some(details) = error.details.as_mut()
-        {
-            details["owner_version"] = Value::String(version);
+        let mut error =
+            ApiError::protocol_mismatch(PROTOCOL_VERSION, endpoint.protocol_version, false);
+        if let (Some(version), Some(details)) = (&endpoint.owner_version, &mut error.details) {
+            details["owner_version"] = Value::String(version.clone());
         }
         return Err(error);
     }
@@ -836,6 +835,9 @@ fn uncertain_reply(
     details["operation_id"] = Value::String(operation_id.into());
     details["request_may_have_been_applied"] = Value::Bool(!read_only);
     details["read_only"] = Value::Bool(read_only);
+    let mismatch_hint = (details["reason"] == "protocol_version_mismatch")
+        .then(|| error.hint.take())
+        .flatten();
     if read_only {
         let cost = if command == "history.search" {
             " Semantic search may incur another query embedding charge."
@@ -854,6 +856,9 @@ fn uncertain_reply(
             }));
     } else {
         error.hint = Some("This draft image write has no receipt. To recover an unfinished upload, explicitly begin a replacement for the same draft; do not replay an uncertain chunk".into());
+    }
+    if let (Some(version_fix), Some(recovery)) = (mismatch_hint, &mut error.hint) {
+        *recovery = format!("{version_fix} {recovery}");
     }
     error
 }
@@ -887,15 +892,20 @@ async fn exchange_hello<S: AsyncRead + AsyncWrite + Unpin>(
         },
     )
     .await?;
-    let welcome: Welcome =
+    let reply: HelloReply =
         tokio::time::timeout(std::time::Duration::from_secs(5), read_frame(stream))
             .await
             .map_err(|_| handshake_timeout())??
             .ok_or_else(endpoint_mismatch)?;
+    let welcome = match reply {
+        HelloReply::Rejected { error } => return Err(error),
+        HelloReply::Welcome(welcome) => welcome,
+    };
     if welcome.protocol_version != PROTOCOL_VERSION {
-        return Err(protocol_mismatch(
+        return Err(ApiError::protocol_mismatch(
             PROTOCOL_VERSION,
             welcome.protocol_version,
+            false,
         ));
     }
     if welcome.instance_id != endpoint.instance_id {
@@ -1018,6 +1028,56 @@ mod frame_delivery_tests {
             transport: "fixture".into(),
             address: "fixture".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn hello_protocol_mismatch_reports_both_directions_before_dispatch() {
+        crate::test_watchdog::watchdog("Hello rejection closes without dispatch", async {
+            for (client_version, older) in [
+                (PROTOCOL_VERSION - 1, "client"),
+                (PROTOCOL_VERSION + 1, "owner"),
+            ] {
+                let (mut client, server) = tokio::io::duplex(4096);
+                let (requests, mut incoming) = mpsc::channel(1);
+                let task = tokio::spawn(serve_connection(
+                    server,
+                    crate::control::OperationEpoch::new("instance"),
+                    requests,
+                    CancellationToken::new(),
+                    server::WorkAdmission::new(),
+                ));
+                write_frame(
+                    &mut client,
+                    &Hello {
+                        protocol_version: client_version,
+                    },
+                )
+                .await
+                .unwrap();
+                let HelloReply::Rejected { error } =
+                    read_frame(&mut client).await.unwrap().unwrap()
+                else {
+                    panic!("skewed Hello received Welcome");
+                };
+                assert_eq!(error.code, ErrorCode::ProtocolMismatch);
+                let details = error.details.unwrap();
+                assert_eq!(details["client_protocol_version"], client_version);
+                assert_eq!(details["owner_protocol_version"], PROTOCOL_VERSION);
+                assert_eq!(details["older_side"], older);
+                assert_eq!(details["request_may_have_been_applied"], false);
+                assert!(
+                    error
+                        .hint
+                        .unwrap()
+                        .contains(&format!("Core build for protocol {client_version}"))
+                );
+                task.await.unwrap().unwrap();
+                assert!(incoming.recv().await.is_none());
+                assert!(read_frame::<_, Value>(&mut client).await.unwrap().is_none());
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -1421,14 +1481,20 @@ mod frame_delivery_tests {
         assert_eq!(details["client_protocol_version"], PROTOCOL_VERSION);
         assert_eq!(details["owner_protocol_version"], owner);
         assert_eq!(details["request_may_have_been_applied"], false);
+        assert_eq!(details["older_side"], "owner");
         assert!(
             error
                 .message
-                .contains(&format!("CLI uses protocol {PROTOCOL_VERSION}"))
+                .contains(&format!("Client protocol {PROTOCOL_VERSION}"))
         );
-        assert!(error.message.contains(&format!("owner uses {owner}")));
-        assert!(error.hint.as_ref().unwrap().contains("same release"));
-        assert!(!error.message.contains("retry"));
+        assert!(error.message.contains(&format!("Core protocol {owner}")));
+        assert!(
+            error
+                .hint
+                .as_ref()
+                .unwrap()
+                .contains(&format!("build for protocol {owner}"))
+        );
     }
 
     #[tokio::test]
