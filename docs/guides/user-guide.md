@@ -925,7 +925,7 @@ options do not promise success or authorize new side effects. A received termina
 incomplete response does not trigger an automatic retry; an interrupted transport
 retains the normal connection retry policy. No new filter/retry setting is added.
 
-Use `/replies` to select an applied reply request in the current conversation. The composer shows the reply target; submit text only with the usual send key. Esc leaves reply mode and preserves the draft. Saved reply state tags and a reply row's original excerpt use the existing sender glyphs. See [TUI reply controls](tui.md#replying-to-a-request).
+Use `/replies` to select an applied reply request in the current conversation. Untyped requests use the text composer and the usual send key. Requests with an answer schema open a form where you can send an answer or decline. Esc leaves reply mode without changing the conversation draft. Saved reply state tags and a reply row's original excerpt use the existing sender glyphs. See [TUI reply controls](tui.md#replying-to-a-request).
 
 ### Cleaning terminal residue
 

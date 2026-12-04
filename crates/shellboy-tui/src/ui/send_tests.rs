@@ -684,6 +684,7 @@ fn reply_target(id: &str) -> ReplyTarget {
         to_human: false,
         recipient_thread_id: "thread".into(),
         elapsed_ms: 1000,
+        answer_schema: None,
     }
 }
 fn reply_action(ui: &mut UiState<TestHost>, text: &str) -> CommandSubmission {
@@ -718,6 +719,79 @@ fn reply_submit_is_text_only_preserves_slash_text_and_restores_failed_draft() {
         "original"
     );
 }
+
+#[test]
+fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
+    use shellboy_protocol::command_args::TypedMessageReply;
+    use shellboy_protocol::states::ErrorCode;
+    let mut ui = ui();
+    ui.insert("separate draft", false);
+    let mut target = reply_target("typed-original");
+    target.answer_schema = Some(
+        serde_json::json!({
+            "type": "object", "properties": {"count": {"type": "integer", "maximum": 5}}
+        })
+        .to_string(),
+    );
+    ui.active_view_mut().composer.reply = Some(target.clone());
+    assert!(
+        ui.submit().is_empty(),
+        "a typed target cannot use the text composer"
+    );
+    ui.active_view_mut().composer.reply = None;
+    ui.active_view_mut()
+        .pending_messages
+        .awaiting_replies
+        .push(target);
+    ui.queue_popup.visible = true;
+    ui.queue_popup.replies = true;
+    let key = |code| crossterm::event::Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    assert!(ui.event(key(KeyCode::Enter)).is_empty());
+    assert!(!ui.composer_active());
+    ui.event(crossterm::event::Event::Paste("9".into()));
+    ui.event(key(KeyCode::Down));
+    let actions = ui.event(key(KeyCode::Enter));
+    let [
+        UiAction::SubmitTypedReply {
+            request_id,
+            reply: TypedMessageReply::Accept {
+                message_id, answer, ..
+            },
+        },
+    ] = actions.as_slice()
+    else {
+        panic!("expected a typed accept action: {actions:?}");
+    };
+    assert_eq!(message_id, "typed-original");
+    assert_eq!(answer["count"], 9);
+    assert!(
+        ui.event(key(KeyCode::Enter)).is_empty(),
+        "wait for the owner's outcome"
+    );
+    ui.apply(UiUpdate::TypedReplyOutcome {
+        request_id: *request_id,
+        result: Err(TestError::new(ErrorCode::InvalidArgument, "above maximum")),
+    });
+    assert!(!ui.composer_active());
+    let actions = ui.event(key(KeyCode::Enter));
+    let [
+        UiAction::SubmitTypedReply {
+            request_id,
+            reply: TypedMessageReply::Accept { answer, .. },
+        },
+    ] = actions.as_slice()
+    else {
+        panic!("expected the maintained answer: {actions:?}");
+    };
+    assert_eq!(answer["count"], 9);
+    ui.apply(UiUpdate::TypedReplyOutcome {
+        request_id: *request_id,
+        result: Ok(()),
+    });
+    assert!(ui.composer_active());
+    assert_eq!(ui.view().draft.text, "separate draft");
+}
+
 #[test]
 fn composer_lost_reply_exposes_receipt_action_and_id_at_eighty_columns() {
     let mut ui = ui();

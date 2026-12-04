@@ -34,6 +34,10 @@ pub fn weak_clipboard_pin(pin: &ClipboardPastePin) -> Weak<()> {
 
 #[derive(Clone, Debug)]
 pub enum UiAction<C> {
+    SubmitTypedReply {
+        request_id: uuid::Uuid,
+        reply: shellboy_protocol::command_args::TypedMessageReply,
+    },
     NativeMemoryObservation {
         action: Box<UiAction<C>>,
         caches: serde_json::Value,

@@ -62,6 +62,7 @@ async fn human_duties(
                 sender: "Human decision".into(),
                 created_at: created_at.chars().take(128).collect(),
                 applied: true,
+                answer_schema: item.get("answer_schema").map(Value::to_string),
                 to_human: true,
                 recipient_thread_id: thread.to_owned(),
                 elapsed_ms: now.signed_duration_since(created).num_milliseconds().max(0) as u64,

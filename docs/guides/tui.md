@@ -709,12 +709,19 @@ Child navigation uses the saved Thread ID, never a similar short name.
 `/replies` reuses the pending-message popup and shows up to 16 pending requests
 for the current conversation, with sender, time and original excerpt. Enter
 selects an applied request; queued or held requests cannot yet be replied to.
-The composer shows `Replying to` and the original excerpt. Type text and use the
+For an untyped request, the composer shows `Replying to` and the original excerpt. Type text and use the
 configured send key; this sends `message reply`, not an ordinary message. Replies
 cannot contain attachments or edit an existing message. Esc leaves reply mode
 without discarding the draft. A failed or raced reply preserves the draft for
 inspection; a successful acknowledgement clears only its submitted revision,
 not newer edits or another selected reply target.
+
+When a request has an answer schema, Enter opens a form with the question's
+excerpt and the saved fields. Move with Up/Down or Tab, type text or numbers,
+and press Enter to choose an option or toggle a value. Delete unsets the
+focused field. Select **Send answer** or **Decline** and press Enter; Esc closes
+without sending. Core validates the submitted answer. A rejection leaves the
+form and its inputs open. Your conversation draft is separate and unchanged.
 
 Option B retains existing sender glyphs. Original rows and queued requests show
 `awaiting reply`, `replied`, `ignored`, `cancelled`, or `recipient deleted` as

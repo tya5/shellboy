@@ -167,14 +167,8 @@ impl<H: Host> UiState<H> {
                     .find(|item| Some(item.message_id.as_str()) == selected)
                     .cloned()
                 {
-                    self.active_view_mut().composer.reply = Some(target);
                     self.active_view_mut().awaiting_human.active = false;
-                    self.active_view_mut().status = i18n::local!(
-                        H::language(&self.config),
-                        "判断への返信を入力してください",
-                        "Enter your decision"
-                    )
-                    .into();
+                    self.begin_reply(target);
                 }
             }
             KeyCode::Char('d') => {
@@ -227,6 +221,7 @@ mod tests {
                 to_human: true,
                 recipient_thread_id: "current".into(),
                 elapsed_ms: 0,
+                answer_schema: None,
             },
             ReplyTarget {
                 message_id: "t".into(),
@@ -237,6 +232,7 @@ mod tests {
                 to_human: false,
                 recipient_thread_id: "current".into(),
                 elapsed_ms: 0,
+                answer_schema: None,
             },
         ];
         configure(&mut view, false, 2, Rect::new(0, 0, 50, 5));

@@ -16,6 +16,7 @@ pub(super) enum Overlay {
     Details,
     Management,
     Queue,
+    TypedAsk,
     Help,
     Threads,
 }
@@ -35,6 +36,8 @@ impl<H: Host> UiState<H> {
             Some(Overlay::Branches)
         } else if self.details.is_some() {
             Some(Overlay::Details)
+        } else if self.typed_ask.is_some() {
+            Some(Overlay::TypedAsk)
         } else if self.queue_popup.visible {
             Some(Overlay::Queue)
         } else if self.management.is_some() {
@@ -193,6 +196,7 @@ impl<H: Host> UiState<H> {
                 self.dirty = true;
                 match self.top_overlay() {
                     Some(Overlay::Models) => self.models.as_mut().unwrap().paste(&text),
+                    Some(Overlay::TypedAsk) => self.typed_ask.as_mut().unwrap().edit_text(&text),
                     Some(Overlay::Operations) => self.operations.as_mut().unwrap().paste(&text),
                     None => self.insert(&text, true),
                     Some(Overlay::Selection) => {
@@ -310,7 +314,8 @@ impl<H: Host> UiState<H> {
             | Overlay::Models
             | Overlay::Operations
             | Overlay::Branches
-            | Overlay::Details),
+            | Overlay::Details
+            | Overlay::TypedAsk),
         ) = self.top_overlay()
         {
             return self.overlay_key(owner, key);
@@ -563,6 +568,7 @@ impl<H: Host> UiState<H> {
     fn overlay_key(&mut self, owner: Overlay, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
         match owner {
             Overlay::Queue => self.queue_key(key),
+            Overlay::TypedAsk => self.typed_ask_key(key),
             Overlay::Models => self.models_key(key),
             Overlay::Operations => {
                 let outcome = self.operations.as_mut().unwrap().key(key);
@@ -1052,6 +1058,7 @@ mod tests {
             }
             Overlay::Help => ui.help_visible = true,
             Overlay::Queue => ui.queue_popup.visible = true,
+            Overlay::TypedAsk => unreachable!("tested in typed ask fixtures"),
             Overlay::Management => ui.management.open_text(ManagementView {
                 title: "fixture".into(),
                 text: String::new(),
