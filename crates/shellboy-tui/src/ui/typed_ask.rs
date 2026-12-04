@@ -399,9 +399,9 @@ impl Form {
                 continue;
             };
             let value = match &field.kind {
-                Kind::Number { .. } => Value::Number(
-                    text.parse().map_err(|_| (index, InputError::Number))?,
-                ),
+                Kind::Number { .. } => {
+                    Value::Number(text.parse().map_err(|_| (index, InputError::Number))?)
+                }
                 Kind::String { format, .. }
                     if field.edited && format.as_deref() == Some("date-time") =>
                 {
@@ -416,7 +416,9 @@ impl Form {
                         .single()
                         .filter(|o| o.local_minus_utc() % 60 == 0)
                         .ok_or((index, InputError::LocalTime))?;
-                    let time = local.and_local_timezone(offset).single()
+                    let time = local
+                        .and_local_timezone(offset)
+                        .single()
                         .ok_or((index, InputError::LocalTime))?;
                     Value::String(time.to_rfc3339_opts(SecondsFormat::AutoSi, true))
                 }
@@ -432,7 +434,9 @@ impl Form {
             format!("/{}", field.key.replace('~', "~0").replace('/', "~1")) == pointer
         });
         if let Some(index) = field {
-            self.selected = self.rows().iter()
+            self.selected = self
+                .rows()
+                .iter()
                 .position(|row| matches!(row, Row::Field(field) if *field == index))
                 .expect("field row");
         }
@@ -474,7 +478,11 @@ impl Form {
                 "Enter a JSON number | Delete Unset"
             )
         } else if matches!(self.input_error, Some(InputError::LocalTime)) {
-            local!(language, "UTC オフセットを入力してください", "Enter an explicit UTC offset")
+            local!(
+                language,
+                "UTC オフセットを入力してください",
+                "Enter an explicit UTC offset"
+            )
         } else {
             local!(
                 language,
@@ -493,7 +501,9 @@ impl Form {
                     Row::Field(index) => {
                         let display = self.ask.fields[index].display(language);
                         match self.owner_error.as_ref() {
-                            Some((Some(field), error)) if *field == index => format!("{error}\n{display}"),
+                            Some((Some(field), error)) if *field == index => {
+                                format!("{error}\n{display}")
+                            }
                             _ => display,
                         }
                     }
@@ -847,7 +857,8 @@ mod form_tests {
             &json!({"type":"object","properties":{
                 "when":{"type":"string","format":"date-time","default":saved}
             }}),
-        ).unwrap();
+        )
+        .unwrap();
         let offset = |time: &NaiveDateTime| {
             let hours = match time.month() {
                 1 => -5,
@@ -869,7 +880,10 @@ mod form_tests {
         }
         form.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
         form.edit_text("2026-03-08T02:30");
-        assert!(matches!(form.encode_with_offset(offset), Err((0, InputError::LocalTime))));
+        assert!(matches!(
+            form.encode_with_offset(offset),
+            Err((0, InputError::LocalTime))
+        ));
     }
 
     #[test]
