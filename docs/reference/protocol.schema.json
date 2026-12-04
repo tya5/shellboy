@@ -4941,6 +4941,26 @@
       "title": "Hello",
       "type": "object"
     },
+    "HelloReply": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "error": {
+              "$ref": "#/definitions/ApiError"
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/definitions/Welcome"
+        }
+      ],
+      "title": "HelloReply"
+    },
     "HistoryBody": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -16060,11 +16080,21 @@
           },
           "type": "object"
         },
+        "owner_version": {
+          "type": "string"
+        },
         "process": {
           "$ref": "#/definitions/StatusMemoryProcess"
+        },
+        "protocol_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
+        "owner_version",
+        "protocol_version",
         "process",
         "caches",
         "accounting"
@@ -16246,6 +16276,14 @@
           "description": "Prefix that new operation IDs must carry (`<instance_id>.<n>`).",
           "type": "string"
         },
+        "owner_version": {
+          "type": "string"
+        },
+        "protocol_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "receipt_budget": {
           "$ref": "#/definitions/ReceiptBudget"
         },
@@ -16254,6 +16292,8 @@
         }
       },
       "required": [
+        "owner_version",
+        "protocol_version",
         "instance_id",
         "operation_epoch",
         "observed_at",

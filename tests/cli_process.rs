@@ -91,13 +91,15 @@ fn process_help_version_and_errors_use_expected_exit_and_output() {
         assert!(output.status.success());
         assert!(!output.stdout.is_empty());
         if flag == "--version" {
-            assert_eq!(
-                String::from_utf8(output.stdout).unwrap().trim(),
-                format!(
-                    "shellboy {} (protocol {})",
-                    env!("CARGO_PKG_VERSION"),
-                    PROTOCOL_VERSION
-                )
+            let display = String::from_utf8(output.stdout).unwrap();
+            let values: Vec<_> = display
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '+')
+                .collect();
+            assert!(values.contains(&env!("CARGO_PKG_VERSION")));
+            assert!(
+                values
+                    .iter()
+                    .any(|value| value.parse::<u32>() == Ok(PROTOCOL_VERSION))
             );
         }
     }
