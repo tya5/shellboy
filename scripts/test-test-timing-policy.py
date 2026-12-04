@@ -27,6 +27,19 @@ class TimingPolicy(TestCase):
             'polling without an observable condition (no_condition)',
         ])
 
+    def test_module_alias_and_fallible_bookkeeping_are_checked(self):
+        self.assertEqual(self.check_source('''
+            #[cfg(test)] mod tests {
+                use tokio::time as timer;
+                async fn fixed() { timer::sleep(Duration::ZERO).await; }
+                async fn no_condition() { loop { bookkeeping()?; yield_now().await; } }
+                async fn observed() { loop { if ready() { break; } yield_now().await; } }
+            }
+        '''), [
+            'real-time sleep; await an event or use wait_for_condition (fixed)',
+            'polling without an observable condition (no_condition)',
+        ])
+
     def test_virtual_production_and_noncode_are_not_real_waits(self):
         self.assertEqual(self.check_source('''
             fn production() { std::thread::sleep(Duration::ZERO); }

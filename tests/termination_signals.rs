@@ -747,13 +747,11 @@ if unsafe {  libc::kill(-native, 0) } == 0 {
     fixture.owner.native_group = None;
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn term_followed_by_duplicate_hup_finishes_configured_native_grace() {
+async fn term_followed_by_hup_finishes_configured_native_grace() {
     let mut fixture = Fixture::running_with(None, true, true, 5500).await;
     fixture.owner.signal(libc::SIGTERM);
     fixture.wait_listener_closed().await;
-    for _ in 0..2 {
-        fixture.owner.signal(libc::SIGHUP);
-    }
+    fixture.owner.signal(libc::SIGHUP);
     let status = fixture.owner.exited().await;
     assert!(
         status.success(),

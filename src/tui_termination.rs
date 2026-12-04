@@ -359,6 +359,16 @@ impl shellboy_tui::terminal_session::TerminationPort for Termination {
 mod tests {
     use super::*;
     #[test]
+    fn duplicate_hup_after_term_does_not_force_shutdown() {
+        let signals = Shared::new();
+        signals.signal(Source::Term);
+        signals.signal(Source::Hup);
+        signals.signal(Source::Hup);
+        assert!(signals.requested());
+        assert_eq!(signals.state.load(Ordering::Acquire) & EXPLICIT_FORCE, 0);
+    }
+
+    #[test]
     fn terminal_loss_is_not_a_second_os_signal_and_notifications_are_bounded() {
         let state = Shared::new();
         state.lost();

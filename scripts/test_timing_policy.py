@@ -15,7 +15,8 @@ SLEEP_IMPORT = re.compile(r'\b(sleep(?:_until)?)(?:\s+as\s+(\w+))?\b')
 MODULE = re.compile(r'\b(thread|time)\s*::\s*')
 LOOP = re.compile(r'\b(?:loop|while\s+true)\s*\{')
 POLL = re.compile(r'\b(?:yield_now|spin_loop|try_recv|try_wait)\s*\(')
-EXIT = re.compile(r'\b(?:break|return)\b|\?')
+EXIT = re.compile(r'\b(?:break|return)\b')
+MODULE_ALIAS = re.compile(r'\b(thread|time)\s+as\s+(\w+)\b')
 FUNCTION_END = re.compile(r'[;{]')
 
 
@@ -46,8 +47,10 @@ def findings(root: Path):
         code = mask(source)
         relative = path.relative_to(root).as_posix()
         imported = {}
+        modules = {"thread": "thread", "time": "time"}
         for statement in USE.finditer(code):
             tree = statement[1]
+            modules.update((alias, owner) for owner, alias in MODULE_ALIAS.findall(tree))
             for module in MODULE.finditer(tree):
                 rest = tree[module.end():].lstrip()
                 if rest.startswith('{'):
@@ -58,7 +61,7 @@ def findings(root: Path):
                 for name, alias in SLEEP_IMPORT.findall(members):
                     imported[alias or name] = module[1]
         names = ['sleep', 'sleep_until']
-        qualified = r'\b(?:thread|time)\s*::\s*'
+        qualified = r'\b(?:' + '|'.join(modules) + r')\s*::\s*'
         patterns = [qualified + r'(?:' + '|'.join(names) + r')']
         if imported:
             patterns.append(r'(?<!:)(?<!\w)(?:' + '|'.join(imported) + r')')
@@ -79,7 +82,7 @@ def findings(root: Path):
             if (relative, name) != ('tests/support/watchdog.rs', 'wait_for_condition'):
                 for m in sleeps.finditer(body):
                     call_name = m[0].removesuffix('(').strip()
-                    owner = call_name.split('::')[0].strip() if '::' in call_name else imported[call_name]
+                    owner = modules[call_name.split('::')[0].strip()] if '::' in call_name else imported[call_name]
                     if owner == 'time' and any(a <= start + m.start() < b for a, b in virtual):
                         continue
                     if re.fullmatch(r'\s*\w+\.at\(\)\.into\(\)\s*', body[m.end():call(body, body, m.end() - 1)[0]]) and 'sleep_until' in m[0]:
