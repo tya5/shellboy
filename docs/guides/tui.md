@@ -719,7 +719,7 @@ not newer edits or another selected reply target.
 When a request has an answer schema, Enter opens the saved question. Scroll or
 page through it, then press Enter at the end to open the form. F3 reopens the
 question from the form without changing your inputs. If the question cannot be
-read, R retries the read and F5 declines without submitting an answer.
+read, R re-reads it and F5 declines without submitting an answer.
 Move with Up/Down or Tab, type text or numbers,
 and press Enter to choose an option or toggle a value. Delete unsets the
 focused field. F4 opens a scrollable view of the focused field or choice, including

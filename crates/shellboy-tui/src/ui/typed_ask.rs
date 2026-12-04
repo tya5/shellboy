@@ -532,14 +532,18 @@ impl Form {
     ) {
         let detail = match &mut self.session {
             Session::Reading(question) => {
-                question.draw(frame, area, language, budget, false);
+                let refusal = self
+                    .owner_error
+                    .as_ref()
+                    .map(|(_, message)| message.as_str());
+                question.draw(frame, area, language, budget, false, refusal);
                 return;
             }
             Session::Submitting {
                 unread: Some(question),
                 ..
             } => {
-                question.draw(frame, area, language, budget, true);
+                question.draw(frame, area, language, budget, true, None);
                 return;
             }
             Session::Editing { inspect: true } => Some(Detail::Field),
@@ -818,6 +822,7 @@ impl Question {
         language: UiLanguage,
         budget: usize,
         submitting: bool,
+        refusal: Option<&str>,
     ) {
         let title = local!(language, "依頼の原文", "Original question");
         let (text, footer) = match &self.page {
@@ -834,7 +839,7 @@ impl Question {
                 local!(
                     language,
                     "R 再取得 | F5 辞退 | Esc 戻る",
-                    "R Retry | F5 Decline | Esc Back"
+                    "R Re-read | F5 Decline | Esc Back"
                 ),
             ),
             QuestionPage::Ready { next, text } => (
@@ -859,7 +864,7 @@ impl Question {
         } else {
             footer
         };
-        let body = popup::panel(frame, area, title, "", footer);
+        let body = popup::panel(frame, area, title, refusal.unwrap_or_default(), footer);
         self.scroll = self
             .reader
             .render_text(budget, frame, body, self.scroll, text);
@@ -1125,11 +1130,11 @@ impl<H: Host> UiState<H> {
                     form.selected = form.selected.min(form.rows().len().saturating_sub(1));
                     form.reset_reader();
                 } else if let Session::Submitting {
-                    unread: Some(mut question),
+                    unread: Some(question),
                     ..
                 } = previous
                 {
-                    question.page = QuestionPage::Failed(plain(H::error_message(&error)));
+                    form.owner_error = Some((None, plain(H::error_message(&error))));
                     form.session = Session::Reading(question);
                 } else if let Some(fields) = H::error_fields(&error)
                     && let (Some(field), Some(keyword)) =
