@@ -14,15 +14,67 @@ args!(MessageAskArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")] thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] to: Option<String>,
     #[serde(default, skip_serializing_if = "Deliver::is_next")] #[schemars(with = "NewDelivery")] deliver: Deliver,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "answer_schema")]
+    answer_schema: Option<serde_json::Map<String, Value>>,
     text: String,
 });
 args!(MessageSendArgs { #[serde(default, skip_serializing_if = "Option::is_none")] max_model_requests: Option<std::num::NonZeroU32>, #[serde(default, skip_serializing_if = "is_false")] human: bool, #[serde(default, skip_serializing_if = "is_false")] resume_recovery: bool, #[serde(default, skip_serializing_if = "Option::is_none")] sender_label: Option<String>, #[serde(default)] thread_id: Option<String>, text: String, #[serde(default, skip_serializing_if = "Deliver::is_next")] #[schemars(with = "NewDelivery")] deliver: Deliver });
-args!(MessageReplyArgs {
-    message_id: String,
-    text: String,
-    /// Accepted for existing callers; does not override the saved addressee.
-    #[serde(default, skip_serializing_if = "Option::is_none")] sender_label: Option<String>,
-});
+fn answer_schema<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<serde_json::Map<String, Value>>, D::Error> {
+    serde_json::Map::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum MessageReplyArgs {
+    Text {
+        message_id: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender_label: Option<String>,
+    },
+    Typed(TypedMessageReply),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TypedMessageReply {
+    Accept {
+        message_id: String,
+        answer: serde_json::Map<String, Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender_label: Option<String>,
+    },
+    Decline {
+        message_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender_label: Option<String>,
+    },
+}
+
+impl MessageReplyArgs {
+    pub fn identity(&self) -> (&str, Option<&str>) {
+        match self {
+            Self::Text {
+                message_id,
+                sender_label,
+                ..
+            }
+            | Self::Typed(
+                TypedMessageReply::Accept {
+                    message_id,
+                    sender_label,
+                    ..
+                }
+                | TypedMessageReply::Decline {
+                    message_id,
+                    sender_label,
+                },
+            ) => (message_id, sender_label.as_deref()),
+        }
+    }
+}
 args!(MessageCancelArgs { message_ids: Vec<String> });
 args!(MessageTarget {
     message_id: String,

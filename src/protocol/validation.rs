@@ -1277,8 +1277,9 @@ impl Validate for Command {
                 Ok(())
             }
             Self::MessageReply(a) => {
-                nonempty(&a.message_id, "message_id")?;
-                validate_sender_label(a.sender_label.as_deref())
+                let (message_id, sender_label) = a.identity();
+                nonempty(message_id, "message_id")?;
+                validate_sender_label(sender_label)
             }
             Self::MessagePending(a) => {
                 let ids = &a.thread_ids;

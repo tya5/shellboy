@@ -508,6 +508,7 @@ mod tests {
                 Request::new(
                     format!("{}:held-frontier-question", owner.operation_epoch.current()),
                     Command::MessageAsk(MessageAskArgs {
+                        answer_schema: None,
                         human: false,
                         sender_label: None,
                         thread_id: None,
@@ -526,7 +527,7 @@ mod tests {
             .execute(
                 Request::new(
                     format!("{}:held-frontier-reply", owner.operation_epoch.current()),
-                    Command::MessageReply(MessageReplyArgs {
+                    Command::MessageReply(MessageReplyArgs::Text {
                         message_id: question_id.clone(),
                         text: "R depends on Q".into(),
                         sender_label: None,

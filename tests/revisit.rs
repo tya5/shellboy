@@ -301,6 +301,7 @@ async fn human_reply_completes_its_turn_before_a_waiting_revisit() {
             Request::new(
                 format!("{}:question", f.control.store.operation_epoch.current()),
                 Command::MessageAsk(MessageAskArgs {
+                    answer_schema: None,
                     human: false,
                     sender_label: None,
                     thread_id: None,
@@ -323,7 +324,7 @@ async fn human_reply_completes_its_turn_before_a_waiting_revisit() {
         .result;
     let reply = request(
         &f.control,
-        Command::MessageReply(MessageReplyArgs {
+        Command::MessageReply(MessageReplyArgs::Text {
             message_id: question["message_id"].as_str().unwrap().into(),
             text: "HUMAN_ANSWER".into(),
             sender_label: None,

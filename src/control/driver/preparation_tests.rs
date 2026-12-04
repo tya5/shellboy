@@ -1779,6 +1779,7 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
         let named = control.store.execute(Request::new(
             format!("{}:named-between-inputs", owner.operation_epoch.current()),
             Command::MessageAsk(crate::protocol::MessageAskArgs {
+                answer_schema: None,
                 to: Some("human".into()), human: false, sender_label: None,
                 deliver: crate::protocol::Deliver::Next, thread_id: None,
                 text: "synthetic decision".into(),
@@ -2171,6 +2172,7 @@ async fn cancelled_reply_notice_reaches_next_admission_without_changing_current_
                 Request::new(
                     format!("{}:expected", owner.operation_epoch.current()),
                     Command::MessageAsk(crate::protocol::MessageAskArgs {
+                        answer_schema: None,
                         to: None,
                         human: false,
                         sender_label: None,

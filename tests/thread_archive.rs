@@ -656,6 +656,7 @@ async fn a_reply_that_starts_a_run_on_an_archived_sender_unarchives_it() {
     let asked = store
         .execute(
             request(Command::MessageAsk(shellboy::protocol::MessageAskArgs {
+                answer_schema: None,
                 to: None,
                 human: false,
                 sender_label: None,
@@ -687,7 +688,7 @@ async fn a_reply_that_starts_a_run_on_an_archived_sender_unarchives_it() {
     archive(&store, &[&sender], false).await.unwrap();
     let _reply = full(
         &store,
-        Command::MessageReply(MessageReplyArgs {
+        Command::MessageReply(MessageReplyArgs::Text {
             message_id: message,
             text: "answer".into(),
             sender_label: None,

@@ -80,6 +80,7 @@ impl Fixture {
         let result = self
             .execute(
                 Command::MessageAsk(MessageAskArgs {
+                    answer_schema: None,
                     human: false,
                     sender_label: None,
                     thread_id: thread.map(str::to_owned),
@@ -98,7 +99,7 @@ impl Fixture {
 
     async fn reply(&self, caller: Option<Origin>, message: &str) {
         self.execute(
-            Command::MessageReply(MessageReplyArgs {
+            Command::MessageReply(MessageReplyArgs::Text {
                 message_id: message.into(),
                 text: "answer".into(),
                 sender_label: None,

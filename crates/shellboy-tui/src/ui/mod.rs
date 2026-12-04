@@ -3441,7 +3441,7 @@ impl<H: Host> UiState<H> {
         vec![UiAction::SubmittedCommand {
             submission,
             action: Box::new(UiAction::Command(Command::MessageReply(
-                shellboy_protocol::command_args::MessageReplyArgs {
+                shellboy_protocol::command_args::MessageReplyArgs::Text {
                     message_id: target.message_id,
                     text: original.text,
                     sender_label: None,

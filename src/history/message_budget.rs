@@ -48,8 +48,18 @@ pub(crate) fn fit(response: &mut Response<Value>, slots: Slots) -> Result<(), se
         }
     }
     let mut used = serde_json::to_vec(response)?.len();
+    let mut schemas = Vec::new();
     for (path, field, value) in saved {
-        let Some(value) = value else { continue };
+        let Some(mut value) = value else { continue };
+        if field == "message"
+            && let Some(schema) = value
+                .as_object_mut()
+                .and_then(|o| o.remove("answer_schema"))
+        {
+            if value.get("expect_reply") == Some(&Value::Bool(true)) && schema.is_object() {
+                schemas.push((path.clone(), schema));
+            }
+        }
         let bytes = serde_json::to_vec(&value)?;
         let valid = match field {
             "message" => serde_json::from_value::<MessageProvenance>(value.clone())
@@ -82,6 +92,29 @@ pub(crate) fn fit(response: &mut Response<Value>, slots: Slots) -> Result<(), se
         {
             used += charge;
             provenance.insert(field.into(), value);
+        }
+    }
+    // A form must not displace any base relation or truncate a schema.
+    for (path, schema) in schemas {
+        let Some(message) = response
+            .result
+            .as_mut()
+            .and_then(|r| r.pointer_mut(&path))
+            .and_then(Value::as_object_mut)
+            .and_then(|p| p.get_mut("message"))
+            .and_then(Value::as_object_mut)
+        else {
+            continue;
+        };
+        let base = serde_json::to_vec(message)?.len();
+        let charge = b",\"answer_schema\":".len() + serde_json::to_vec(&schema)?.len();
+        if base + charge <= 4096
+            && used
+                .checked_add(charge)
+                .is_some_and(|total| total <= MAX_FRAME_BYTES)
+        {
+            used += charge;
+            message.insert("answer_schema".into(), schema);
         }
     }
     Ok(())

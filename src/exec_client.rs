@@ -906,7 +906,7 @@ pub async fn execute(
             let thread_id = session.progress.thread_id.clone();
             let sender_label = Some(options.sender_label.clone());
             let command = if options.result == ResultMode::Reply {
-                Command::MessageAsk(MessageAskArgs { human:false, sender_label, thread_id, text:prompt, to:None, deliver:Deliver::Next })
+                Command::MessageAsk(MessageAskArgs { answer_schema: None, human:false, sender_label, thread_id, text:prompt, to:None, deliver:Deliver::Next })
             } else {
                 Command::MessageSend(MessageSendArgs { max_model_requests: None, human:false, sender_label, thread_id, text:prompt, resume_recovery:false, deliver:Deliver::Next })
             };

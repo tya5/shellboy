@@ -149,7 +149,8 @@ record!(#[derive(Default)] HistoryWindowActivity {
 
 record!(MessageProvenance {
     expect_reply: bool,
-    #[serde(default, skip_serializing_if="Option::is_none")] reply_to: Option<String>
+    #[serde(default, skip_serializing_if="Option::is_none")] reply_to: Option<String>,
+    #[serde(default, skip_serializing_if="Option::is_none")] answer_schema: Option<serde_json::Map<String, Value>>
 });
 record!(NodeProvenance {
     #[serde(default, skip_serializing_if = "Option::is_none")] output_limit: Option<AttemptOutputLimit>,

@@ -234,6 +234,7 @@ impl<W: Write> Chat<'_, W> {
         let thread_id = self.thread.clone();
         let command = if self.until == ResultMode::Reply {
             Command::MessageAsk(MessageAskArgs {
+                answer_schema: None,
                 human: self.human,
                 sender_label: None,
                 thread_id,

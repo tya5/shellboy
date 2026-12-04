@@ -103,6 +103,7 @@ async fn human_question_reply_cancel_and_attachment_frontier_preserve_fifo() {
         Request::new(
             format!("fixture.0:{operation}"),
             Command::MessageAsk(MessageAskArgs {
+                answer_schema: None,
                 human: false,
                 sender_label: None,
                 thread_id: None,
@@ -177,7 +178,7 @@ async fn human_question_reply_cancel_and_attachment_frontier_preserve_fifo() {
         .execute(
             Request::new(
                 "fixture.0:reply-after-admission",
-                Command::MessageReply(MessageReplyArgs {
+                Command::MessageReply(MessageReplyArgs::Text {
                     message_id: first_id.clone(),
                     text: "first synthetic answer".into(),
                     sender_label: None,
@@ -206,7 +207,7 @@ async fn human_question_reply_cancel_and_attachment_frontier_preserve_fifo() {
         .execute(
             Request::new(
                 "fixture.0:reply-before-admission",
-                Command::MessageReply(MessageReplyArgs {
+                Command::MessageReply(MessageReplyArgs::Text {
                     message_id: second_id.clone(),
                     text: "second synthetic answer".into(),
                     sender_label: None,
@@ -448,6 +449,7 @@ async fn held_frontier_defers_the_replied_question_and_later_attachment() {
             Request::new(
                 "fixture.0:held-frontier-question",
                 Command::MessageAsk(MessageAskArgs {
+                    answer_schema: None,
                     human: false,
                     sender_label: None,
                     thread_id: None,
@@ -465,7 +467,7 @@ async fn held_frontier_defers_the_replied_question_and_later_attachment() {
         .execute(
             Request::new(
                 "fixture.0:held-frontier-reply",
-                Command::MessageReply(MessageReplyArgs {
+                Command::MessageReply(MessageReplyArgs::Text {
                     message_id: question_id.clone(),
                     text: "R depends on Q".into(),
                     sender_label: None,
@@ -570,6 +572,7 @@ async fn bounded_admission_prefix_keeps_the_129th_question_before_its_reply() {
                 Request::new(
                     format!("fixture.0:question-{index}"),
                     Command::MessageAsk(MessageAskArgs {
+                        answer_schema: None,
                         human: false,
                         sender_label: None,
                         thread_id: None,
@@ -590,7 +593,7 @@ async fn bounded_admission_prefix_keeps_the_129th_question_before_its_reply() {
             .execute(
                 Request::new(
                     format!("fixture.0:reply-{index}"),
-                    Command::MessageReply(MessageReplyArgs {
+                    Command::MessageReply(MessageReplyArgs::Text {
                         message_id: question.clone(),
                         text: format!("R{index}"),
                         sender_label: None,

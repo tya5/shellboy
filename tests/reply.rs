@@ -22,6 +22,7 @@ fn request(command: Command) -> Request {
 fn send(expected: bool) -> Command {
     if expected {
         return Command::MessageAsk(MessageAskArgs {
+            answer_schema: None,
             thread_id: Some("recipient".into()),
             text: "synthetic request".into(),
             deliver: Deliver::Next,
@@ -54,6 +55,7 @@ async fn named_ask_leaves_only_its_recipient_list_after_reply() {
     };
     let ask = |to: Option<&str>| {
         Command::MessageAsk(MessageAskArgs {
+            answer_schema: None,
             human: false,
             sender_label: None,
             thread_id: None,
@@ -103,7 +105,7 @@ async fn named_ask_leaves_only_its_recipient_list_after_reply() {
         .execute(request(ask(None)), Some(origin.clone()))
         .await
         .unwrap();
-    let reply = request(Command::MessageReply(MessageReplyArgs {
+    let reply = request(Command::MessageReply(MessageReplyArgs::Text {
         message_id: named.result["message_id"].as_str().unwrap().into(),
         text: "Choose A".into(),
         sender_label: Some("not the addressee".into()),
@@ -158,7 +160,7 @@ async fn named_ask_leaves_only_its_recipient_list_after_reply() {
     assert_eq!(duty["items"][0]["message_id"], ask_id);
     let answer = store
         .execute(
-            request(Command::MessageReply(MessageReplyArgs {
+            request(Command::MessageReply(MessageReplyArgs::Text {
                 message_id: ask_id.into(),
                 text: "answer".into(),
                 sender_label: None,
@@ -188,6 +190,7 @@ async fn named_ask_leaves_only_its_recipient_list_after_reply() {
     let duty = store
         .execute(
             request(Command::MessageAsk(MessageAskArgs {
+                answer_schema: None,
                 human: false,
                 sender_label: Some("Release assistant".into()),
                 thread_id: None,
@@ -213,7 +216,7 @@ async fn named_ask_leaves_only_its_recipient_list_after_reply() {
     assert!(ask_node["provenance"].get("client_operation_id").is_none());
     let answer = store
         .execute(
-            request(Command::MessageReply(MessageReplyArgs {
+            request(Command::MessageReply(MessageReplyArgs::Text {
                 message_id: duty["message_id"].as_str().unwrap().into(),
                 text: "answer".into(),
                 sender_label: None,
@@ -275,7 +278,7 @@ async fn reply_requires_applied_pending_and_is_idempotent() {
         .unwrap()
         .result;
     let id = accepted["message_id"].as_str().unwrap().to_owned();
-    let reply = request(Command::MessageReply(MessageReplyArgs {
+    let reply = request(Command::MessageReply(MessageReplyArgs::Text {
         message_id: id.clone(),
         text: "synthetic reply".into(),
         sender_label: None,
@@ -309,7 +312,7 @@ async fn reply_requires_applied_pending_and_is_idempotent() {
     assert_eq!(details["reply"]["node_id"], result["message_id"]);
     let late = store
         .execute(
-            request(Command::MessageReply(MessageReplyArgs {
+            request(Command::MessageReply(MessageReplyArgs::Text {
                 message_id: id,
                 text: "late".into(),
                 sender_label: None,
@@ -369,7 +372,7 @@ async fn originless_thread_duty_reply_resumes_recovery_but_model_reply_does_not(
         });
         let result = store
             .execute(
-                request(Command::MessageReply(MessageReplyArgs {
+                request(Command::MessageReply(MessageReplyArgs::Text {
                     message_id: id,
                     text: "synthetic answer".into(),
                     sender_label: None,
@@ -493,7 +496,7 @@ async fn delivered_cross_thread_ask_can_be_withdrawn_only_by_its_sender_or_owner
         );
         let late = store
             .execute(
-                request(Command::MessageReply(MessageReplyArgs {
+                request(Command::MessageReply(MessageReplyArgs::Text {
                     message_id: id.clone(),
                     text: "late answer".into(),
                     sender_label: None,
@@ -638,7 +641,7 @@ async fn cancellation_releases_duty_and_lists_no_longer_awaiting() {
         assert_eq!(details["pending_replies"]["owed_by"]["count"], 0);
         let error = store
             .execute(
-                request(Command::MessageReply(MessageReplyArgs {
+                request(Command::MessageReply(MessageReplyArgs::Text {
                     message_id: id,
                     text: "too late".into(),
                     sender_label: None,
@@ -677,6 +680,7 @@ async fn models_can_request_and_reply_across_threads() {
     let human_ask = store
         .execute(
             request(Command::MessageAsk(MessageAskArgs {
+                answer_schema: None,
                 human: false,
                 sender_label: None,
                 thread_id: None,
@@ -827,7 +831,7 @@ async fn models_can_request_and_reply_across_threads() {
 
     let not_applied = store
         .execute(
-            request(Command::MessageReply(MessageReplyArgs {
+            request(Command::MessageReply(MessageReplyArgs::Text {
                 message_id: message_id.clone(),
                 text: "too early".into(),
                 sender_label: None,
@@ -844,7 +848,7 @@ async fn models_can_request_and_reply_across_threads() {
     ] {
         let error = store
             .execute(
-                request(Command::MessageReply(MessageReplyArgs {
+                request(Command::MessageReply(MessageReplyArgs::Text {
                     message_id: id.into(),
                     text: "not my answer".into(),
                     sender_label: None,
@@ -869,7 +873,7 @@ async fn models_can_request_and_reply_across_threads() {
     }
     let reply = store
         .execute(
-            request(Command::MessageReply(MessageReplyArgs {
+            request(Command::MessageReply(MessageReplyArgs::Text {
                 message_id: message_id.clone(),
                 text: "recipient reply".into(),
                 sender_label: None,
@@ -888,7 +892,7 @@ async fn models_can_request_and_reply_across_threads() {
     store.database.call({ let id = foreign_id.clone(); move |db| { db.execute("UPDATE receipt SET state='applied',path_admission='admitted' WHERE message_node_id=?1", [&id])?; Ok(()) } }).await.unwrap();
     let cross_thread = store
         .execute(
-            request(Command::MessageReply(MessageReplyArgs {
+            request(Command::MessageReply(MessageReplyArgs::Text {
                 message_id: foreign_id.clone(),
                 text: "cross-thread".into(),
                 sender_label: None,
@@ -978,7 +982,7 @@ async fn recovery_wait_keeps_pending_and_recovered_reply_wakes_completed_sender_
         thread_id: "recipient".into(),
         ..sender
     };
-    let operation = request(Command::MessageReply(MessageReplyArgs {
+    let operation = request(Command::MessageReply(MessageReplyArgs::Text {
         message_id: id.clone(),
         text: "synthetic model reply".into(),
         sender_label: None,
@@ -1165,7 +1169,7 @@ async fn replying_after_sender_deletion_before_gc_cancels_instead_of_replying() 
         .unwrap()
         .result;
     assert_eq!(before["reply"]["state"], "pending");
-    let reply = request(Command::MessageReply(MessageReplyArgs {
+    let reply = request(Command::MessageReply(MessageReplyArgs::Text {
         message_id: message.clone(),
         text: "must not be saved".into(),
         sender_label: None,
@@ -1327,6 +1331,7 @@ async fn missing_reply_target_lists_only_calling_threads_pending_duties() {
     let unrelated = store
         .execute(
             request(Command::MessageAsk(MessageAskArgs {
+                answer_schema: None,
                 thread_id: Some("sender".into()),
                 ..match send(true) {
                     Command::MessageAsk(args) => args,
@@ -1350,6 +1355,7 @@ async fn missing_reply_target_lists_only_calling_threads_pending_duties() {
     store
         .execute(
             request(Command::MessageAsk(MessageAskArgs {
+                answer_schema: None,
                 human: false,
                 sender_label: None,
                 thread_id: None,
@@ -1405,7 +1411,7 @@ async fn missing_reply_target_lists_only_calling_threads_pending_duties() {
 
     let error = store
         .execute(
-            request(Command::MessageReply(MessageReplyArgs {
+            request(Command::MessageReply(MessageReplyArgs::Text {
                 message_id: "missing-message".into(),
                 text: "synthetic reply".into(),
                 sender_label: None,
@@ -1485,6 +1491,7 @@ async fn named_recipients_page_live_counts_without_thread_duties() {
     };
     let ask = |name: &str| {
         request(Command::MessageAsk(MessageAskArgs {
+            answer_schema: None,
             thread_id: None,
             to: Some(name.into()),
             text: "Synthetic question".into(),
@@ -1541,7 +1548,7 @@ async fn named_recipients_page_live_counts_without_thread_duties() {
     assert!(last.get("next_cursor").is_none());
     store
         .execute(
-            request(Command::MessageReply(MessageReplyArgs {
+            request(Command::MessageReply(MessageReplyArgs::Text {
                 message_id: single["message_id"].as_str().unwrap().into(),
                 text: "Synthetic answer".into(),
                 sender_label: None,
@@ -1572,6 +1579,7 @@ async fn received_asks_select_reply_state_and_match_message_get() {
     };
     let ask = |name: &str| {
         request(Command::MessageAsk(MessageAskArgs {
+            answer_schema: None,
             human: false,
             sender_label: None,
             thread_id: None,
@@ -1591,7 +1599,7 @@ async fn received_asks_select_reply_state_and_match_message_get() {
     }
     let answer = store
         .execute(
-            request(Command::MessageReply(MessageReplyArgs {
+            request(Command::MessageReply(MessageReplyArgs::Text {
                 message_id: ids[0].clone(),
                 text: "answered".into(),
                 sender_label: None,
@@ -1659,7 +1667,7 @@ async fn received_asks_select_reply_state_and_match_message_get() {
     let second_id = second_ask["message_id"].as_str().unwrap();
     store
         .execute(
-            request(Command::MessageReply(MessageReplyArgs {
+            request(Command::MessageReply(MessageReplyArgs::Text {
                 message_id: second_id.into(),
                 text: "second answer".into(),
                 sender_label: None,
@@ -1701,4 +1709,109 @@ async fn received_asks_select_reply_state_and_match_message_get() {
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::CursorExpired);
     }
+}
+
+#[tokio::test]
+async fn typed_ask_saved_form_validates_and_settles_only_a_typed_outcome() {
+    use serde_json::json;
+    let (_root, store) = fixture().await;
+    let origin = Origin {
+        instance_id: "fixture".into(),
+        thread_id: "sender".into(),
+        run_id: "run".into(),
+        turn_id: "turn".into(),
+        execution_id: "shell".into(),
+        token: "synthetic".into(),
+    };
+    let schema = json!({"type":"object","title":"Choice","properties":{"choice":{"type":"string","oneOf":[{"const":"review","title":"Review"}]}},"required":["choice"]});
+    let command = |name: &str, args: serde_json::Value| {
+        request(serde_json::from_value(json!({"command":name,"args":args})).unwrap())
+    };
+    let ask = || {
+        command(
+            "message.ask",
+            json!({"text":"Choose a next step","to":"human","answer_schema":schema}),
+        )
+    };
+    let first = store
+        .execute(ask(), Some(origin.clone()))
+        .await
+        .unwrap()
+        .result;
+    let id = first["message_id"].as_str().unwrap();
+    let get = || command("message.get", json!({"message_id":id}));
+    let get_history = |id| command("history.read", json!({"node_id":id}));
+    let pending = store.execute(get(), None).await.unwrap().result;
+    assert_eq!(pending["answer_schema"], schema);
+    assert_eq!(pending["reply"]["state"], "pending");
+    let history = store.execute(get_history(id), None).await.unwrap().result;
+    assert_eq!(history["provenance"]["message"]["answer_schema"], schema);
+    for args in [
+        json!({"message_id":id,"text":"{\"choice\":\"review\"}"}),
+        json!({"message_id":id,"action":"accept","answer":{"choice":"Review"}}),
+    ] {
+        let err = store
+            .execute(command("message.reply", args.clone()), None)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.code, ErrorCode::InvalidArgument);
+        if args.get("answer").is_some() {
+            assert_eq!(err.details.unwrap()["field"], "/choice");
+        }
+        let still_open = store.execute(get(), None).await.unwrap().result;
+        assert_eq!(still_open["reply"]["state"], "pending");
+    }
+    let answer = json!({"choice":"review"});
+    let reply = command(
+        "message.reply",
+        json!({"message_id":id,"action":"accept","answer":answer}),
+    );
+    let accepted = store.execute(reply.clone(), None).await.unwrap().result;
+    let replay = store.execute(reply, None).await.unwrap().result;
+    assert_eq!(accepted["message_id"], replay["message_id"]);
+    let settled = store.execute(get(), None).await.unwrap().result;
+    assert_eq!(settled["reply"]["state"], "replied");
+    assert_eq!(settled["reply"]["action"], "accept");
+    assert_eq!(settled["reply"]["answer"], answer);
+    let reply_id = accepted["message_id"].as_str().unwrap();
+    assert_eq!(settled["reply"]["node_id"], reply_id);
+    let reply_history = store
+        .execute(get_history(reply_id), None)
+        .await
+        .unwrap()
+        .result;
+    let relation = &reply_history["provenance"]["message"];
+    assert_eq!(relation["reply_to"], id);
+    assert!(relation.get("answer_schema").is_none());
+    let second = store.execute(ask(), Some(origin)).await.unwrap().result;
+    let second_id = second["message_id"].as_str().unwrap();
+    store
+        .execute(
+            command(
+                "message.reply",
+                json!({"message_id":second_id,"action":"decline"}),
+            ),
+            None,
+        )
+        .await
+        .unwrap();
+    let list = store
+        .execute(
+            command(
+                "message.list",
+                json!({"to":"human","reply_state":"replied"}),
+            ),
+            None,
+        )
+        .await
+        .unwrap()
+        .result;
+    let items = list["items"].as_array().unwrap();
+    let accepted = items.iter().find(|v| v["message_id"] == id).unwrap();
+    assert_eq!(accepted["answer_schema"], schema);
+    assert_eq!(accepted["reply"]["answer"], answer);
+    let declined = items.iter().find(|v| v["message_id"] == second_id).unwrap();
+    assert_eq!(declined["reply"]["action"], "decline");
+    assert!(declined["reply"].get("answer").is_none());
 }

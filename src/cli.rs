@@ -1607,12 +1607,20 @@ pub struct MessageAskOptions {
     pub thread_id: Option<String>,
     #[arg(long, value_parser = deliver_parser(), requires = "thread_id")]
     pub deliver: Option<wire::Deliver>,
+    /// Read a typed answer schema from FILE, or from stdin with `-`.
+    #[arg(long, value_name = "FILE|-")]
+    pub schema: Option<PathBuf>,
     #[command(flatten)]
     pub text: TextOptions,
 }
 impl MessageAskOptions {
-    fn into_command(self, text: String) -> wire::Command {
+    fn into_command(
+        self,
+        text: String,
+        answer_schema: Option<serde_json::Map<String, serde_json::Value>>,
+    ) -> wire::Command {
         wire::Command::MessageAsk(wire::MessageAskArgs {
+            answer_schema,
             human: false,
             sender_label: self.sender_label,
             thread_id: self.thread_id,
@@ -1635,12 +1643,15 @@ pub(crate) fn ask_slash(text: &str) -> Result<wire::Command, String> {
     let AskSlash { mut options } =
         AskSlash::try_parse_from(std::iter::once("/ask").chain(words.iter().map(String::as_str)))
             .map_err(|error| error.to_string())?;
+    if options.schema.is_some() {
+        return Err("Use shellboy message ask --schema for typed Asks.".into());
+    }
     let text = options
         .text
         .text
         .take()
         .ok_or("Use shellboy message ask --text-stdin for piped text.")?;
-    let command = options.into_command(inline_text(text).map_err(|error| error.message)?);
+    let command = options.into_command(inline_text(text).map_err(|error| error.message)?, None);
     command.validate().map_err(|error| error.message)?;
     Ok(command)
 }
@@ -1653,7 +1664,25 @@ pub struct MessageReplyOptions {
     #[arg(long, hide = true)]
     pub sender_label: Option<String>,
     #[command(flatten)]
-    pub text: TextOptions,
+    pub reply: ReplyOptions,
+}
+#[derive(Debug, Clone, Args)]
+#[group(required = true, multiple = false)]
+pub struct ReplyOptions {
+    #[arg(long)]
+    pub text: Option<String>,
+    /// Read a free-text answer from stdin.
+    #[arg(long)]
+    pub text_stdin: bool,
+    /// Accept a typed Ask with one JSON object.
+    #[arg(long, value_name = "OBJECT")]
+    pub json: Option<String>,
+    /// Accept a typed Ask with one JSON object read from stdin.
+    #[arg(long)]
+    pub json_stdin: bool,
+    /// Decline a typed Ask without an answer.
+    #[arg(long)]
+    pub decline: bool,
 }
 #[derive(Debug, Clone, Args)]
 pub struct MessageCancelOptions {
@@ -2248,7 +2277,23 @@ where
     let mut value = serde_json::to_value(&input)
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "Cannot inspect CLI target IDs"))?;
     let mut slots = Vec::new();
+    // A typed form and answer are application data, even when a property is named `thread_id`.
+    let opaque = match value.get("command").and_then(serde_json::Value::as_str) {
+        Some("message.ask") => Some("answer_schema"),
+        Some("message.reply") => Some("answer"),
+        _ => None,
+    };
+    let opaque = opaque.and_then(|key| {
+        value
+            .get_mut("args")?
+            .as_object_mut()?
+            .remove(key)
+            .map(|payload| (key, payload))
+    });
     collect_id_slots(&value, &mut Vec::new(), &mut slots);
+    if let Some((key, payload)) = opaque {
+        value["args"][key] = payload;
+    }
     let mut prefixes = Vec::new();
     for slot in slots {
         match slot.value.chars().count() {
@@ -2631,14 +2676,70 @@ impl Cli {
                     cursor: a.cursor,
                 }),
                 MessageCommand::Ask(mut a) => {
+                    let schema = if let Some(path) = a.schema.take() {
+                        let limit = crate::typed_ask::SCHEMA_BYTES;
+                        if path == Path::new("-") && a.text.text_stdin {
+                            return Err(invalid("--schema - conflicts with --text-stdin"));
+                        }
+                        Some(if path == Path::new("-") {
+                            read_typed_json(stdin, limit).await?
+                        } else {
+                            let mut file = tokio::fs::File::open(startup_cwd.join(path))
+                                .await
+                                .map_err(|_| {
+                                    ApiError::new(
+                                        ErrorCode::IoFailed,
+                                        "cannot read answer schema file",
+                                    )
+                                })?;
+                            read_typed_json(&mut file, limit).await?
+                        })
+                    } else {
+                        None
+                    };
                     let text = read_text(std::mem::take(&mut a.text), stdin).await?;
-                    a.into_command(text)
+                    a.into_command(text, schema)
                 }
-                MessageCommand::Reply(a) => C::MessageReply(wire::MessageReplyArgs {
-                    message_id: a.message_id,
-                    sender_label: a.sender_label,
-                    text: read_text(a.text, stdin).await?,
-                }),
+                MessageCommand::Reply(a) => {
+                    use wire::{MessageReplyArgs as Reply, TypedMessageReply as Typed};
+                    let MessageReplyOptions {
+                        message_id,
+                        sender_label,
+                        reply,
+                    } = a;
+                    let limit = crate::typed_ask::ANSWER_BYTES;
+                    C::MessageReply(if reply.decline {
+                        Reply::Typed(Typed::Decline {
+                            message_id,
+                            sender_label,
+                        })
+                    } else if let Some(json) = reply.json {
+                        Reply::Typed(Typed::Accept {
+                            message_id,
+                            sender_label,
+                            answer: parse_typed_json(json.as_bytes(), limit)?,
+                        })
+                    } else if reply.json_stdin {
+                        Reply::Typed(Typed::Accept {
+                            message_id,
+                            sender_label,
+                            answer: read_typed_json(stdin, limit).await?,
+                        })
+                    } else {
+                        Reply::Text {
+                            message_id,
+                            sender_label,
+                            text: read_text(
+                                TextOptions {
+                                    text: reply.text,
+                                    text_stdin: reply.text_stdin,
+                                },
+                                stdin,
+                            )
+                            .await?,
+                        }
+                    })
+                }
                 MessageCommand::Get(a) => C::MessageGet(wire::MessageTarget {
                     source_thread_id: None,
                     message_id: a.message_id,
@@ -3050,6 +3151,31 @@ async fn read_text<R: AsyncRead + Unpin>(
         _ => Err(invalid("specify exactly one of --text and --text-stdin")),
     }
 }
+fn parse_typed_json(
+    bytes: &[u8],
+    limit: usize,
+) -> Result<serde_json::Map<String, serde_json::Value>, ApiError> {
+    crate::typed_ask::check_bytes(bytes.len(), limit)?;
+    crate::unique_json::parse(bytes)
+        .ok()
+        .and_then(|value| match value {
+            serde_json::Value::Object(object) => Some(object),
+            _ => None,
+        })
+        .ok_or_else(|| invalid("Expected one JSON object without duplicate keys"))
+}
+async fn read_typed_json<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    limit: usize,
+) -> Result<serde_json::Map<String, serde_json::Value>, ApiError> {
+    let mut bytes = Vec::new();
+    reader
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| ApiError::new(ErrorCode::IoFailed, "cannot read typed Ask JSON"))?;
+    parse_typed_json(&bytes, limit)
+}
 fn path_string(path: PathBuf) -> Result<String, ApiError> {
     crate::input_path::utf8(&path)
         .map(str::to_owned)
@@ -3232,4 +3358,65 @@ fn draft_list_kind_parser() -> impl clap::builder::TypedValueParser<Value = wire
         T::Restorable => "restorable",
         T::Submitted => "submitted",
     })
+}
+
+#[cfg(test)]
+mod typed_ask_cli_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn typed_ask_cli_keeps_payload_ids_opaque_and_rejects_conflicts() {
+        assert!(
+            Cli::try_parse_from([
+                "shellboy",
+                "message",
+                "reply",
+                "--message",
+                "12345678",
+                "--text",
+                "x",
+                "--decline"
+            ])
+            .is_err()
+        );
+        let cli = Cli::try_parse_from([
+            "shellboy",
+            "message",
+            "reply",
+            "--message",
+            "12345678",
+            "--json-stdin",
+        ])
+        .unwrap();
+        let command = cli
+            .into_command_with_stdin(Path::new("."), &mut &br#"{"thread_id":"x"}"#[..])
+            .await
+            .unwrap()
+            .unwrap();
+        let resolved = resolve_id_arguments(command, |kind, prefix| async move {
+            assert_eq!(kind, wire::IdKind::Message);
+            assert_eq!(prefix, "12345678");
+            Ok("00000000-0000-0000-0000-000000000000".into())
+        })
+        .await
+        .unwrap();
+        let encoded = serde_json::to_value(resolved).unwrap();
+        assert_eq!(encoded["args"]["answer"]["thread_id"], "x");
+        assert_eq!(encoded["args"]["action"], "accept");
+        assert!(parse_typed_json(br#"{"x":1,"x":2}"#, 100).is_err());
+        let cli = Cli::try_parse_from([
+            "shellboy",
+            "message",
+            "ask",
+            "--schema",
+            "-",
+            "--text-stdin",
+        ])
+        .unwrap();
+        assert!(
+            cli.into_command_with_stdin(Path::new("."), &mut tokio::io::empty())
+                .await
+                .is_err()
+        );
+    }
 }

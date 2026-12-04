@@ -94,7 +94,7 @@ fn count_sql(index: &str, predicate: &str) -> String {
 
 fn list_sql(index: &str, state: &str, predicate: &str) -> String {
     format!(
-        "SELECT r.created_at,r.id,r.message_node_id,r.target_thread_id,json_extract(r.result_json,'$.ask_name'),r.sender_json,n.payload_json,json_extract(r.result_json,'$.reply') FROM receipt r INDEXED BY {index} LEFT JOIN node n ON n.id=r.message_node_id WHERE {state} AND {predicate} AND (r.created_at,r.id)>(?2,?3) ORDER BY r.created_at,r.id LIMIT ?4",
+        "SELECT r.created_at,r.id,r.message_node_id,r.target_thread_id,json_extract(r.result_json,'$.ask_name'),r.sender_json,n.payload_json,json_extract(r.result_json,'$.reply'),json_extract(r.result_json,'$.answer_schema') FROM receipt r INDEXED BY {index} LEFT JOIN node n ON n.id=r.message_node_id WHERE {state} AND {predicate} AND (r.created_at,r.id)>(?2,?3) ORDER BY r.created_at,r.id LIMIT ?4",
     )
 }
 
@@ -291,7 +291,8 @@ pub(super) fn list_asks(
             let sender = crate::protocol::sender::from_saved(Some(&row.get::<_,String>(5)?));
             let payload: Option<String> = row.get(6)?;
             let excerpt = payload.and_then(|v|serde_json::from_str::<Value>(&v).ok()).map(|v|crate::history::conversation_excerpt(&v,512)).unwrap_or_default();
-            let item = json!({"message_id":row.get::<_,String>(2)?,"created_at":time,"asked_by":model_thread_identity(&sender),"sender":sender,"recipient":match name {Some(name)=>json!({"kind":"name","name":name}),None=>json!({"kind":"thread","thread_id":thread})},"reply":row.get::<_,Option<String>>(7)?.and_then(|v|serde_json::from_str::<Value>(&v).ok()),"excerpt":crate::plain_text::sanitize_plain(excerpt.lines().next().unwrap_or(""),0).0});
+            let mut item = json!({"message_id":row.get::<_,String>(2)?,"created_at":time,"asked_by":model_thread_identity(&sender),"sender":sender,"recipient":match name {Some(name)=>json!({"kind":"name","name":name}),None=>json!({"kind":"thread","thread_id":thread})},"reply":row.get::<_,Option<String>>(7)?.and_then(|v|serde_json::from_str::<Value>(&v).ok()),"excerpt":crate::plain_text::sanitize_plain(excerpt.lines().next().unwrap_or(""),0).0});
+            if let Some(schema) = row.get::<_,Option<String>>(8)?.and_then(|v| serde_json::from_str::<serde_json::Map<String, Value>>(&v).ok()) { item["answer_schema"] = json!(schema); }
             Ok((time,id,item))
         })?.collect()
     };
@@ -399,11 +400,12 @@ impl super::db::Store {
         at: &str,
     ) -> Result<super::db::MutationResult, crate::protocol::ApiError> {
         use crate::protocol::*;
+        let (message_id, sender_label) = args.identity();
         let sql = |e: rusqlite::Error| crate::app::storage_error(e.into());
         let row = tx
             .query_row(
                 "SELECT target_thread_id,state,turn_id,result_json,sender_json FROM receipt WHERE message_node_id=?1",
-                [&args.message_id],
+                [message_id],
                 |r| Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -473,7 +475,39 @@ impl super::db::Store {
                     .details(json!({"delivery_status":row.1})),
             );
         }
-        if args.text.len() as u64 > self.config.limits.draft_bytes {
+        let schema = saved.get("answer_schema");
+        let (text, outcome) = match (schema, args) {
+            (None, MessageReplyArgs::Text { text, .. }) => (text.clone(), None),
+            (Some(schema), MessageReplyArgs::Typed(TypedMessageReply::Accept { answer, .. })) => {
+                let schema = schema.as_object().ok_or_else(|| {
+                    ApiError::new(ErrorCode::InvalidState, "Saved answer schema is invalid")
+                })?;
+                crate::typed_ask::validate_answer(schema, answer)?;
+                (
+                    serde_json::to_string(answer).map_err(|_| {
+                        ApiError::new(ErrorCode::InvalidState, "Cannot encode typed answer")
+                    })?,
+                    Some(("accept", Some(answer))),
+                )
+            }
+            (Some(_), MessageReplyArgs::Typed(TypedMessageReply::Decline { .. })) => {
+                ("Typed request declined.".into(), Some(("decline", None)))
+            }
+            (Some(_), _) => {
+                return Err(ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "Typed Ask requires a JSON answer or decline",
+                )
+                .hint("Use message reply --json, --json-stdin, or --decline"));
+            }
+            (None, _) => {
+                return Err(ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "This Ask requires a free-text reply",
+                ));
+            }
+        };
+        if text.len() as u64 > self.config.limits.draft_bytes {
             return Err(ApiError::new(
                 ErrorCode::InputLimit,
                 "reply exceeds draft byte limit",
@@ -481,14 +515,14 @@ impl super::db::Store {
         }
         let by = match saved["ask_name"].as_str() {
             Some("human") => {
-                crate::protocol::sender::recorded(None, args.sender_label.clone(), true)
+                crate::protocol::sender::recorded(None, sender_label.map(str::to_owned), true)
             }
             Some(name) => crate::protocol::sender::named_reply(name),
             None if saved["to_human"] == true => {
-                crate::protocol::sender::recorded(None, args.sender_label.clone(), true)
+                crate::protocol::sender::recorded(None, sender_label.map(str::to_owned), true)
             }
             None if caller.is_none() => {
-                crate::protocol::sender::recorded(None, args.sender_label.clone(), false)
+                crate::protocol::sender::recorded(None, sender_label.map(str::to_owned), false)
             }
             None => crate::protocol::sender::recorded(caller, None, false),
         };
@@ -504,7 +538,7 @@ impl super::db::Store {
             let receipt: String = tx
                 .query_row(
                     "SELECT id FROM receipt WHERE message_node_id=?1",
-                    [&args.message_id],
+                    [message_id],
                     |r| r.get(0),
                 )
                 .map_err(sql)?;
@@ -548,7 +582,7 @@ impl super::db::Store {
                     resume_recovery: saved["to_human"] == true && caller.is_none(),
                     sender_label: None,
                     thread_id: Some(target.into()),
-                    text: args.text.clone(),
+                    text: text.clone(),
                     deliver: Deliver::Next,
                 },
                 caller,
@@ -556,7 +590,7 @@ impl super::db::Store {
                 at,
                 SendContent {
                     reply: ReplyIntent::None,
-                    elements: vec![json!({"type":"input_text","text":args.text})],
+                    elements: vec![json!({"type":"input_text","text":text})],
                     sender: by.clone(),
                 },
             )?;
@@ -564,20 +598,26 @@ impl super::db::Store {
                 .as_str()
                 .ok_or_else(|| ApiError::new(ErrorCode::InvalidState, "missing reply node"))?
                 .to_owned();
-            tx.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply_to',?2) WHERE message_node_id=?1",params![node,args.message_id]).map_err(sql)?;
+            tx.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply_to',?2) WHERE message_node_id=?1",params![node,message_id]).map_err(sql)?;
             let delivery = Some(result.result.clone());
             (result, node, delivery)
         } else {
             let node = uuid::Uuid::new_v4().to_string();
-            let body = json!({"role":"user","content":[{"type":"input_text","text":args.text}]})
-                .to_string();
+            let body =
+                json!({"role":"user","content":[{"type":"input_text","text":text}]}).to_string();
             tx.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json,payload_bytes,body_hash)VALUES(?1,?2,'user',?3,?4,?5,?6)",params![node,row.2,at,body,body.len() as i64,crate::digest::sha256_hex(body.as_bytes())]).map_err(sql)?;
             self.index
                 .authorize_new_tx(tx, std::slice::from_ref(&node))?;
             (super::db::MutationResult::value(json!({}))?, node, None)
         };
-        let reply = json!({"state":"replied","at":at,"node_id":node,"by":by});
-        let changed = tx.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json(?2)),updated_at=?3 WHERE message_node_id=?1 AND ", open_reply!("")),params![args.message_id,reply.to_string(),at]).map_err(sql)?;
+        let mut reply = json!({"state":"replied","at":at,"node_id":node,"by":by});
+        if let Some((action, answer)) = outcome {
+            reply["action"] = json!(action);
+            if let Some(answer) = answer {
+                reply["answer"] = json!(answer);
+            }
+        }
+        let changed = tx.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json(?2)),updated_at=?3 WHERE message_node_id=?1 AND ", open_reply!("")),params![message_id,reply.to_string(),at]).map_err(sql)?;
         if changed != 1 {
             return Err(ApiError::new(
                 ErrorCode::InvalidState,
@@ -586,7 +626,7 @@ impl super::db::Store {
         }
         if let Some(asker) = target {
             // The answer was just delivered to the asker's live Run (or a new one).
-            reopen_awaiting_tx(tx, &args.message_id, asker, at).map_err(sql)?;
+            reopen_awaiting_tx(tx, message_id, asker, at).map_err(sql)?;
         }
         tx.execute(
             "UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",
@@ -603,8 +643,8 @@ impl super::db::Store {
         }
         result
             .wait_keys
-            .push(super::wait::wakes::Key::Reply(args.message_id.clone()));
-        result.result = json!({"reply_to":args.message_id,"message_id":node});
+            .push(super::wait::wakes::Key::Reply(message_id.to_owned()));
+        result.result = json!({"reply_to":message_id,"message_id":node});
         if let Some(delivery) = delivery {
             result.result["delivery"] = delivery;
         }

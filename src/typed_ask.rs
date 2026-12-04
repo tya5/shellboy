@@ -1,0 +1,480 @@
+//! Admission and validation for the fixed typed-Ask JSON Schema profile.
+use crate::protocol::{ApiError, ErrorCode};
+use serde_json::{Map, Number, Value, json};
+use std::{cmp::Ordering, collections::BTreeSet};
+
+type Object = Map<String, Value>;
+type Result<T> = std::result::Result<T, ApiError>;
+pub(crate) const SCHEMA_BYTES: usize = 3 * 1024;
+pub(crate) const ANSWER_BYTES: usize = 8 * 1024;
+const MAX_FIELDS: usize = 32;
+const MAX_CHOICES: usize = 64;
+
+fn failure(field: &str, keyword: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::InvalidArgument,
+        "Typed Ask field did not satisfy the required constraint",
+    )
+    .details(json!({"field": field, "keyword": keyword}))
+}
+fn pointer(parent: &str, key: &str) -> String {
+    format!("{parent}/{}", key.replace('~', "~0").replace('/', "~1"))
+}
+pub(crate) fn check_bytes(size: usize, limit: usize) -> Result<()> {
+    if size <= limit {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        ErrorCode::InputLimit,
+        "Typed Ask JSON exceeds its byte limit",
+    ))
+}
+fn sized(object: &Object, limit: usize) -> Result<()> {
+    check_bytes(
+        serde_json::to_vec(object)
+            .map_err(|_| failure("", "object"))?
+            .len(),
+        limit,
+    )
+}
+fn keywords(object: &Object, allowed: &[&str], path: &str) -> Result<()> {
+    if object
+        .keys()
+        .any(|k| !allowed.contains(&k.as_str()) && !matches!(k.as_str(), "title" | "description"))
+    {
+        return Err(failure(path, "unsupported_keyword"));
+    }
+    for k in ["title", "description"] {
+        if object.get(k).is_some_and(|v| !v.is_string()) {
+            return Err(failure(path, k));
+        }
+    }
+    Ok(())
+}
+fn counts(o: &Object, min: &str, max: &str, path: &str) -> Result<(u64, u64)> {
+    let read = |k, default| {
+        o.get(k)
+            .map_or(Ok(default), |v| v.as_u64().ok_or_else(|| failure(path, k)))
+    };
+    let a = read(min, 0)?;
+    let b = read(max, u64::MAX)?;
+    if a > b {
+        return Err(failure(path, max));
+    }
+    Ok((a, b))
+}
+fn choices<'a>(v: &'a Value, path: &str) -> Result<BTreeSet<&'a str>> {
+    let array = v
+        .as_array()
+        .filter(|a| !a.is_empty() && a.len() <= MAX_CHOICES)
+        .ok_or_else(|| failure(path, "choices"))?;
+    let mut set = BTreeSet::new();
+    for v in array {
+        let o = v
+            .as_object()
+            .filter(|o| o.len() == 2 && o.get("title").is_some_and(Value::is_string))
+            .ok_or_else(|| failure(path, "choices"))?;
+        if !set.insert(
+            o.get("const")
+                .and_then(Value::as_str)
+                .ok_or_else(|| failure(path, "const"))?,
+        ) {
+            return Err(failure(path, "choices"));
+        }
+    }
+    Ok(set)
+}
+fn represented_int(n: &Number) -> Option<i128> {
+    n.as_i64()
+        .map(i128::from)
+        .or_else(|| n.as_u64().map(i128::from))
+}
+fn integer(n: &Number) -> bool {
+    represented_int(n).is_some()
+        || n.as_f64().is_some_and(|f| {
+            f.fract() == 0.0 && f >= i64::MIN as f64 && f < 18_446_744_073_709_551_616.0
+        })
+}
+fn numeric_cmp(a: &Number, b: &Number) -> Ordering {
+    fn mixed(i: i128, f: f64) -> Ordering {
+        // Integers here fit i64/u64. The saturating cast is correct even if f is larger than i128.
+        i.cmp(&(f.trunc() as i128)).then_with(|| {
+            if f.fract() > 0.0 {
+                Ordering::Less
+            } else if f.fract() < 0.0 {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        })
+    }
+    match (represented_int(a), represented_int(b)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        (Some(a), None) => mixed(a, b.as_f64().unwrap()),
+        (None, Some(b)) => mixed(b, a.as_f64().unwrap()).reverse(),
+        (None, None) => a
+            .as_f64()
+            .unwrap()
+            .partial_cmp(&b.as_f64().unwrap())
+            .unwrap(),
+    }
+}
+fn date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| matches!(i, 4 | 7) || c.is_ascii_digit())
+        && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
+}
+fn format(s: &str, kind: &str) -> bool {
+    match kind {
+        "date" => date(s),
+        "date-time" => {
+            s.get(..10).is_some_and(date)
+                && matches!(s.as_bytes().get(10), Some(b'T' | b't'))
+                && chrono::DateTime::parse_from_rfc3339(s).is_ok()
+        }
+        "uri" => {
+            s.bytes()
+                .all(|b| b.is_ascii_graphic() && !b"<>\"{}|\\^`".contains(&b))
+                && s.bytes()
+                    .enumerate()
+                    .filter(|(_, b)| *b == b'%')
+                    .all(|(i, _)| {
+                        s.as_bytes()
+                            .get(i + 1..i + 3)
+                            .is_some_and(|b| b.iter().all(u8::is_ascii_hexdigit))
+                    })
+                && url::Url::parse(s).is_ok()
+        }
+        "email" => s.rsplit_once('@').is_some_and(|(local, host)| {
+            let dot_atom = !local.is_empty()
+                && local.split('.').all(|p| {
+                    !p.is_empty()
+                        && p.bytes().all(|b| {
+                            b.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~".contains(&b)
+                        })
+                });
+            let host = !host.is_empty()
+                && host.split('.').all(|p| {
+                    !p.is_empty()
+                        && !p.starts_with('-')
+                        && !p.ends_with('-')
+                        && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                });
+            dot_atom && host
+        }),
+        _ => false,
+    }
+}
+
+enum Rule<'a> {
+    String {
+        bounds: (u64, u64),
+        format: Option<&'a str>,
+    },
+    Numeric {
+        integer: bool,
+        min: Option<&'a Number>,
+        max: Option<&'a Number>,
+    },
+    Boolean,
+    Choice(BTreeSet<&'a str>),
+    Multi {
+        values: BTreeSet<&'a str>,
+        bounds: (u64, u64),
+    },
+}
+impl<'a> Rule<'a> {
+    fn parse(o: &'a Object, path: &str) -> Result<Self> {
+        let rule = match o.get("type").and_then(Value::as_str) {
+            Some("string") if o.contains_key("oneOf") => {
+                keywords(o, &["type", "oneOf", "default"], path)?;
+                Self::Choice(choices(&o["oneOf"], path)?)
+            }
+            Some("string") => {
+                keywords(
+                    o,
+                    &["type", "minLength", "maxLength", "format", "default"],
+                    path,
+                )?;
+                let format = o
+                    .get("format")
+                    .map(|v| {
+                        v.as_str()
+                            .filter(|f| matches!(*f, "email" | "uri" | "date" | "date-time"))
+                            .ok_or_else(|| failure(path, "format"))
+                    })
+                    .transpose()?;
+                Self::String {
+                    bounds: counts(o, "minLength", "maxLength", path)?,
+                    format,
+                }
+            }
+            Some(kind @ ("number" | "integer")) => {
+                keywords(o, &["type", "minimum", "maximum", "default"], path)?;
+                let number = |k| {
+                    o.get(k)
+                        .map(|v| v.as_number().ok_or_else(|| failure(path, k)))
+                        .transpose()
+                };
+                let (min, max) = (number("minimum")?, number("maximum")?);
+                if min.zip(max).is_some_and(|(a, b)| numeric_cmp(a, b).is_gt()) {
+                    return Err(failure(path, "maximum"));
+                }
+                Self::Numeric {
+                    integer: kind == "integer",
+                    min,
+                    max,
+                }
+            }
+            Some("boolean") => {
+                keywords(o, &["type", "default"], path)?;
+                Self::Boolean
+            }
+            Some("array") => {
+                keywords(
+                    o,
+                    &["type", "items", "minItems", "maxItems", "default"],
+                    path,
+                )?;
+                let items = o
+                    .get("items")
+                    .and_then(Value::as_object)
+                    .filter(|x| x.len() == 1)
+                    .and_then(|x| x.get("anyOf"))
+                    .ok_or_else(|| failure(path, "items"))?;
+                let values = choices(items, path)?;
+                let bounds = counts(o, "minItems", "maxItems", path)?;
+                if bounds.0 > values.len() as u64 {
+                    return Err(failure(path, "minItems"));
+                }
+                Self::Multi { values, bounds }
+            }
+            _ => return Err(failure(path, "type")),
+        };
+        if let Some(v) = o.get("default") {
+            rule.check(v, path).map_err(|_| failure(path, "default"))?;
+        }
+        Ok(rule)
+    }
+    fn check(&self, v: &Value, path: &str) -> Result<()> {
+        let error = |key| failure(path, key);
+        let count = |(a, b), n, lo, hi| {
+            if n < a {
+                Err(error(lo))
+            } else if n > b {
+                Err(error(hi))
+            } else {
+                Ok(())
+            }
+        };
+        match self {
+            Self::String {
+                bounds,
+                format: fmt,
+            } => {
+                let text = v.as_str().ok_or_else(|| error("type"))?;
+                count(
+                    *bounds,
+                    text.chars().count() as u64,
+                    "minLength",
+                    "maxLength",
+                )?;
+                if fmt.is_some_and(|f| !format(text, f)) {
+                    return Err(error("format"));
+                }
+            }
+            Self::Numeric {
+                integer: whole,
+                min,
+                max,
+            } => {
+                let n = v
+                    .as_number()
+                    .filter(|n| !whole || integer(n))
+                    .ok_or_else(|| error("type"))?;
+                if min.is_some_and(|m| numeric_cmp(n, m).is_lt()) {
+                    return Err(error("minimum"));
+                }
+                if max.is_some_and(|m| numeric_cmp(n, m).is_gt()) {
+                    return Err(error("maximum"));
+                }
+            }
+            Self::Boolean if v.is_boolean() => {}
+            Self::Choice(values) if v.as_str().is_some_and(|s| values.contains(s)) => {}
+            Self::Multi { values, bounds } => {
+                let a = v.as_array().ok_or_else(|| error("type"))?;
+                count(*bounds, a.len() as u64, "minItems", "maxItems")?;
+                let mut seen = BTreeSet::new();
+                for (i, v) in a.iter().enumerate() {
+                    if !v
+                        .as_str()
+                        .is_some_and(|s| values.contains(s) && seen.insert(s))
+                    {
+                        return Err(failure(&format!("{path}/{i}"), "choice"));
+                    }
+                }
+            }
+            Self::Choice(_) => return Err(error("oneOf")),
+            Self::Boolean => return Err(error("type")),
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn validate_schema(schema: &Object) -> Result<()> {
+    check(schema, None)
+}
+pub(crate) fn validate_answer(schema: &Object, answer: &Object) -> Result<()> {
+    check(schema, Some(answer))
+}
+fn check(schema: &Object, answer: Option<&Object>) -> Result<()> {
+    sized(schema, SCHEMA_BYTES)?;
+    keywords(schema, &["type", "properties", "required"], "")?;
+    if schema.get("type").and_then(Value::as_str) != Some("object") {
+        return Err(failure("", "type"));
+    }
+    let props = schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .filter(|p| p.len() <= MAX_FIELDS)
+        .ok_or_else(|| failure("", "properties"))?;
+    let mut required = BTreeSet::new();
+    if let Some(list) = schema.get("required") {
+        for key in list.as_array().ok_or_else(|| failure("", "required"))? {
+            if !key
+                .as_str()
+                .is_some_and(|k| props.contains_key(k) && required.insert(k))
+            {
+                return Err(failure("", "required"));
+            }
+        }
+    }
+    if let Some(answer) = answer {
+        sized(answer, ANSWER_BYTES)?;
+        // Unknown property names can themselves contain answer content.
+        if answer.keys().any(|k| !props.contains_key(k)) {
+            return Err(failure("", "additionalProperties"));
+        }
+    }
+    for (key, value) in props {
+        let path = pointer("", key);
+        let rule = Rule::parse(
+            value.as_object().ok_or_else(|| failure(&path, "type"))?,
+            &path,
+        )?;
+        if let Some(answer) = answer {
+            match answer.get(key) {
+                Some(v) => rule.check(v, &path)?,
+                None if required.contains(key.as_str()) => return Err(failure(&path, "required")),
+                None => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_ask_primitive_verdicts_match_the_draft_oracle() {
+        for (rule, good, bad) in [
+            (
+                json!({"type":"string","minLength":2,"maxLength":2}),
+                json!("ab"),
+                json!("a"),
+            ),
+            (
+                json!({"type":"string","format":"email"}),
+                json!("test@example.org"),
+                json!("bad"),
+            ),
+            (
+                json!({"type":"string","format":"uri"}),
+                json!("urn:example:a"),
+                json!("relative"),
+            ),
+            (
+                json!({"type":"string","format":"date"}),
+                json!("2024-02-29"),
+                json!("2025-02-29"),
+            ),
+            (
+                json!({"type":"string","format":"date-time"}),
+                json!("2024-02-29T09:00:00Z"),
+                json!("2024-02-29T09:00:00"),
+            ),
+            (
+                json!({"type":"integer","minimum":2,"maximum":4}),
+                json!(3),
+                json!(3.5),
+            ),
+            (json!({"type":"number","minimum":2.5}), json!(3.5), json!(2)),
+            (json!({"type":"boolean"}), json!(false), json!("false")),
+            (
+                json!({"type":"string","oneOf":[{"const":"a","title":"A"}]}),
+                json!("a"),
+                json!("A"),
+            ),
+            (
+                json!({"type":"array","items":{"anyOf":[{"const":"a","title":"A"}]},"minItems":1,"maxItems":1}),
+                json!(["a"]),
+                json!([]),
+            ),
+        ] {
+            let schema = json!({"type":"object","properties":{"field":rule},"required":["field"]});
+            let oracle = jsonschema::draft202012::options()
+                .should_validate_formats(true)
+                .build(&schema)
+                .unwrap();
+            for (value, expected) in [(good, true), (bad, false)] {
+                let answer = json!({"field":value});
+                assert_eq!(oracle.is_valid(&answer), expected, "{schema}");
+                assert_eq!(
+                    validate_answer(schema.as_object().unwrap(), answer.as_object().unwrap())
+                        .is_ok(),
+                    expected,
+                    "{schema}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn typed_ask_profile_rejects_unknown_rules_and_checks_exact_large_integers() {
+        for rule in [
+            json!({"type":"string","pattern":"."}),
+            json!({"type":"number","multipleOf":1}),
+            json!({"type":"object"}),
+            json!({"type":"boolean","default":"false"}),
+        ] {
+            let schema = json!({"type":"object","properties":{"field":rule}});
+            assert!(
+                validate_schema(schema.as_object().unwrap()).is_err(),
+                "{schema}"
+            );
+        }
+        let schema = json!({"type":"object","properties":{"a/b":{"type":"integer","minimum":9_007_199_254_740_993_u64,"default":9_007_199_254_740_994_u64}},"required":["a/b"]});
+        let check = |answer: Value| {
+            validate_answer(schema.as_object().unwrap(), answer.as_object().unwrap())
+        };
+        assert!(check(json!({"a/b":9_007_199_254_740_993_u64})).is_ok());
+        assert_eq!(
+            check(json!({"a/b":9_007_199_254_740_992_u64}))
+                .unwrap_err()
+                .details
+                .unwrap()["field"],
+            "/a~1b"
+        );
+        assert_eq!(
+            check(json!({})).unwrap_err().details.unwrap()["keyword"],
+            "required"
+        );
+    }
+}

@@ -957,7 +957,7 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
                 f("sender_label", "Sender label", String::new(), Text),
             ],
             |form, _cwd| {
-                Ok(Command::MessageReply(MessageReplyArgs {
+                Ok(Command::MessageReply(MessageReplyArgs::Text {
                     message_id: form.owned("message")?,
                     text: form.owned("text")?,
                     sender_label: form.optional("sender_label")?,
