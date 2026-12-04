@@ -308,6 +308,25 @@ pub struct ShellSupervisor {
     #[cfg(all(unix, test))]
     descriptor_fixture: Arc<StdMutex<Option<descriptor_budget::DescriptorUse>>>,
 }
+fn resolve_configured_shell_env(
+    config: &crate::config::Shell,
+    mut shadowed: impl FnMut(&str) -> Result<bool, ApiError>,
+) -> Result<BTreeMap<String, String>, ApiError> {
+    let mut values = BTreeMap::new();
+    for (name, value) in &config.env {
+        if shadowed(name)? {
+            continue;
+        }
+        let field = format!("shell.env.{name}");
+        let value = value.resolve(&field, |name| std::env::var(name).ok()).map_err(|error| {
+            ApiError::new(ErrorCode::ConfigInvalid, error.to_string())
+                .hint("Set the variable in the running owner's environment before starting the shell.")
+        })?;
+        values.insert(name.clone(), value);
+    }
+    Ok(values)
+}
+
 #[derive(Debug)]
 pub(crate) enum SpawnRefusal {
     Deadline,
@@ -587,16 +606,18 @@ impl ShellSupervisor {
         owner: SpawnOwner,
     ) -> Result<ShellExecution, SpawnRefusal> {
         use std::process::Stdio;
+        let configured =
+            resolve_configured_shell_env(&self.config.shell, |name| Ok(env.contains_key(name)))?;
         let mut command = launch_command(&self.config, &args.command);
         let path = env
             .get("PATH")
-            .or_else(|| self.config.shell.env.get("PATH"))
+            .or_else(|| configured.get("PATH"))
             .map(std::ffi::OsString::from)
             .or_else(|| std::env::var_os("PATH"));
         let path = prepend_cli_path(path.as_deref());
         command
             .current_dir(cwd)
-            .envs(&self.config.shell.env)
+            .envs(configured)
             .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -97,7 +97,7 @@ impl Connection {
             Api::ChatCompletions => "max_completion_tokens",
             Api::AnthropicMessages => return None,
         };
-        self.extra_body.contains_key(key).then_some(key)
+        (self.extra_body.contains_key(key) || self.extra_body_env.contains_key(key)).then_some(key)
     }
     fn validate(&self, name: &str) -> Result<(), ConfigError> {
         let max = crate::protocol::MAX_CONNECTION_NAME_BYTES;
@@ -207,11 +207,12 @@ impl Connection {
         }
         let mut seen = std::collections::BTreeSet::new();
         for (key, value) in &self.headers {
+            if let ConfigValue::Env(reference) = value {
+                reference.validate(&format!("connections.{name}.headers.{key}"))?;
+            }
             if key.is_empty()
                 || !key.bytes().all(header_name_byte)
-                || value
-                    .chars()
-                    .any(|c| c == '\r' || c == '\n' || c == '\0' || (c.is_control() && c != '\t'))
+                || matches!(value, ConfigValue::Literal(value) if !valid_header_text(value))
             {
                 return Err(invalid(
                     format!("connections.{name}.headers"),
@@ -295,7 +296,14 @@ impl Connection {
                 "duplicates configured max_tokens; remove one of the two settings",
             ));
         }
-        for key in self.extra_body.keys() {
+        for (key, reference) in &self.extra_body_env {
+            let field = format!("connections.{name}.extra_body_env.{key}");
+            reference.validate(&field)?;
+            if self.extra_body.contains_key(key) {
+                return Err(invalid(field, "field also appears in extra_body"));
+            }
+        }
+        for key in self.extra_body.keys().chain(self.extra_body_env.keys()) {
             if crate::model::dialect::reserved_body_fields(self.api).contains(&key.as_str()) {
                 return Err(invalid(
                     body_key,
@@ -340,12 +348,12 @@ impl Connection {
             );
         }
         for (key, value) in &self.extra_headers {
+            if let ConfigValue::Env(reference) = value {
+                reference.validate(&format!("{headers_key}.{key}"))?;
+            }
             if key.is_empty()
                 || !key.bytes().all(header_name_byte)
-                || value.len() > MAX_EXTRA_HEADER_VALUE_BYTES
-                || value
-                    .chars()
-                    .any(|c| c == '\r' || c == '\n' || c == '\0' || (c.is_control() && c != '\t'))
+                || matches!(value, ConfigValue::Literal(value) if value.len() > MAX_EXTRA_HEADER_VALUE_BYTES || !valid_header_text(value))
             {
                 return Err(invalid(
                     headers_key,
@@ -373,9 +381,9 @@ impl Connection {
 }
 const MAX_INDEXING_CONCURRENCY: usize = 64;
 const CREDENTIAL_WORDS: [&str; 5] = ["api-key", "apikey", "secret", "token", "credential"];
-const MAX_EXTRA_BODY_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_EXTRA_BODY_BYTES: usize = 64 * 1024;
 const MAX_EXTRA_HEADERS: usize = 32;
-const MAX_EXTRA_HEADER_VALUE_BYTES: usize = 8 * 1024;
+pub(crate) const MAX_EXTRA_HEADER_VALUE_BYTES: usize = 8 * 1024;
 /// Headers the transport or the credential path owns.
 const RESERVED_EXTRA_HEADERS: &[&str] = &[
     "authorization",
@@ -507,16 +515,20 @@ impl Indexing {
 }
 impl Shell {
     fn validate_env(&self) -> Result<(), ConfigError> {
-        for key in self.env.keys() {
+        for (key, value) in &self.env {
             if !valid_env_name(key) {
                 return Err(invalid(
                     "shell.env",
                     "keys must be environment variable names",
                 ));
             }
-        }
-        if self.env.values().any(|v| v.contains('\0')) {
-            return Err(invalid("shell.env", "values must not contain NUL"));
+            match value {
+                ConfigValue::Env(reference) => reference.validate(&format!("shell.env.{key}"))?,
+                ConfigValue::Literal(value) if value.contains('\0') => {
+                    return Err(invalid("shell.env", "values must not contain NUL"));
+                }
+                ConfigValue::Literal(_) => {}
+            }
         }
         Ok(())
     }
@@ -572,4 +584,10 @@ impl Ui {
         }
         Ok(())
     }
+}
+
+pub(crate) fn valid_header_text(value: &str) -> bool {
+    !value
+        .chars()
+        .any(|c| c == '\r' || c == '\n' || c == '\0' || (c.is_control() && c != '\t'))
 }

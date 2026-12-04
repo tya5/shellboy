@@ -188,9 +188,16 @@ fn inherited_environment() -> Result<Environment, ApiError> {
 }
 fn environment(config: &Config, extra: BTreeMap<String, String>) -> Result<Environment, ApiError> {
     let inherited = inherited_environment()?;
-    let overrides = config
-        .shell
-        .env
+    let configured = super::resolve_configured_shell_env(&config.shell, |name| {
+        let name = name.encode_utf16().collect::<Vec<_>>();
+        for key in extra.keys() {
+            if compare_keys(&name, &key.encode_utf16().collect::<Vec<_>>())? == Ordering::Equal {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })?;
+    let overrides = configured
         .iter()
         .chain(extra.iter())
         .map(|(k, v)| (k.encode_utf16().collect(), v.encode_utf16().collect()))

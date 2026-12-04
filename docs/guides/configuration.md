@@ -150,7 +150,7 @@ shellboy config set --expected-hash HASH --set default_model=my-model
 - **Next Run:** conversation connection definitions apply to the next Run, even when embedding uses the same name. Already-started Runs keep their connection generation.
 - **At start:** startup settings and the embedding consumer's own copy of its connection definition still require [reopening the relevant process](#decide-whether-to-reopen-the-tui-or-restart-the-owner). `config get` reports that copy separately in `embedding_connection`, with redacted values and its own `field_state`.
 - **Credentials stay out of `config.toml`.** Use the environment, or the stored key above. `config get` never returns the value of `headers`, `extra_headers`,
-  `extra_body` or `shell.env`, only names, and hides any credential-looking `base_url` path part or name. Each
+  `extra_body`, `extra_body_env` or `shell.env`; it shows environment declarations but never their resolved values, and hides any credential-looking `base_url` path part or name. Each
   hidden field is listed in `redacted_fields`. `api_key_env` takes a variable name; a value that looks like a
   key is refused and isn't shown. The heuristic can catch a real name, in which case edit the file by hand.
   Send only the fields you are changing: a value containing `[redacted` is refused, so posting back what
@@ -455,13 +455,43 @@ extra_headers = { "X-Beta-Feature" = "alpha" }
 ```
 
 - `extra_body` is a TOML table. Its keys are added to the top level of each conversation and summary request body. It never replaces a field Shellboy sends.
-- `extra_headers` is a table of strings added to each conversation and summary request. It is not sent to model-list or embedding requests.
+- `extra_headers` is a table of strings or environment references added to each conversation and summary request. It is not sent to model-list or embedding requests.
 - Both apply to `responses`, `chat_completions`, and `anthropic_messages`. With neither set, the request is exactly what it was before.
 - Shellboy checks only three things: the value is representable as JSON (no TOML dates or times), it is small (`extra_body` at most 64 KiB serialized, `extra_headers` at most 32 entries of at most 8 KiB each), and it does not collide with a field Shellboy owns. Anything else is passed through and judged by the provider. A rejected value reports `config_invalid` at `shellboy config check` and at startup.
 - Reserved `extra_body` top-level keys (rejected, not overridden). `responses`: `model`, `input`, `tools`, `stream`, `store`, `include`, `reasoning`, `previous_response_id`, `prompt_cache_key`. `chat_completions`: `model`, `messages`, `tools`, `stream`, `stream_options`, `reasoning_effort`. `anthropic_messages`: `model`, `max_tokens`, `stream`, `messages`, `system`, `tools`, `output_config`, `cache_control`. A name reserved for one dialect is ordinary for the other.
 - `extra_headers` rejects credential-like and transport-owned names (`Authorization`, `Proxy-Authorization`, `Cookie`, `Host`, `Content-Type`, `Content-Length`, `Accept`, `X-Shellboy-Session-Id`, and any name containing `api-key`, `apikey`, `secret`, `token` or `credential`). Use `api_key_env` or `headers` for credentials. A name may not repeat an entry of `headers`.
 - Effort: `default_effort` (and a Thread's effort) is sent as `reasoning` (Responses), `reasoning_effort` (Chat) or `output_config.effort` (Messages). Those keys are reserved, so `extra_body` cannot also set them; there is nothing to prioritize. Provider-specific reasoning shapes (for example `thinking`) go in `extra_body`.
-- Each model attempt records only a SHA-256 hash of the extra fields it sent (`extra_digest` in its input manifest), so you can later tell whether two attempts used the same settings. The contents stay in your configuration file; they are not copied into the database. Treat `extra_body` values as non-secret: use `api_key_env` for keys.
+- Each model attempt records only a SHA-256 hash of the extra field declarations (`extra_digest` in its input manifest). A changed environment value does not change this digest. Literal values and resolved secrets are not copied into the input manifest.
+
+### Environment-backed values
+
+Use `{ env = "NAME" }` in `headers`, `extra_headers`, `extra_body_env`, and
+`shell.env`. Use `headers` for additional credentials; `extra_headers` retains
+its existing name restrictions. `extra_body_env` supplies top-level JSON string
+values and shares the `extra_body` size budget after resolution. A key cannot
+appear in both tables. `extra_body` still treats objects literally, and no field
+expands `$NAME` or interpolates strings.
+
+```toml
+[connections.proxy.headers]
+X-Proxy-Token = { env = "PROXY_TOKEN" }
+[connections.proxy.extra_headers]
+X-Tenant = { env = "PROXY_TENANT" }
+[connections.proxy.extra_body_env]
+proxy_context = { env = "PROXY_CONTEXT" }
+[shell.env]
+WORKER_TOKEN = { env = "SHELL_WORKER_TOKEN" }
+```
+
+`config check` validates the declaration without looking up the variable. The
+running owner resolves it when sending a request or launching a shell, not
+from the CLI caller's environment. Unset, non-UTF-8 or blank values refuse the
+operation before sending or launching: model `config_missing` or shell
+`config_invalid`. Invalid resolved values produce `config_invalid`. The error
+identifies the setting without echoing the value. `config get` shows the
+reference, with credential-looking names scrubbed. A child can still print
+values it receives. `api_key_env` and existing literal settings are unchanged.
+
 - Restart the owner after changing either setting. The provider's own documentation, not Shellboy, says which values are valid; add and remove entries as the provider changes.
 
 `ssl_verify` controls HTTPS certificate verification per connection and defaults to `true`. Set `ssl_verify = false` in the same `[connections.proxy]` only when disabling verification for that connection, for example for a self-signed certificate. It applies to conversation, summary, embedding, and model-list requests on the connection, skipping issuer, expiry, and hostname verification. Direct HTTP APIs have no certificate to verify. With an HTTPS forwarding proxy, it also applies to that proxy's certificate. Restart after changing owner settings. Standalone RAG follows the connection configuration read at invocation. No environment-only switch disables verification.

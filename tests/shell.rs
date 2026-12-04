@@ -441,7 +441,8 @@ async fn leading_dash_command_is_a_script_not_a_bash_option() {
             "{}:{}",
             root.path().display(),
             std::env::var("PATH").unwrap()
-        ),
+        )
+        .into(),
     );
     let (chunks, completion) = collect(spawn(&config, args("-x 'arg space'")).await).await;
     assert_eq!(

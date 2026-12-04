@@ -825,7 +825,10 @@ fn extra_body_and_headers_are_stored_without_interpretation() {
     let connection = &config.connections["proxy"];
     assert_eq!(connection.extra_body["thinking"]["budget_tokens"], 2048);
     assert_eq!(connection.extra_body["tags"][1], 1);
-    assert_eq!(connection.extra_headers["X-Beta-Feature"], "alpha,beta");
+    assert_eq!(
+        serde_json::to_value(&connection.extra_headers["X-Beta-Feature"]).unwrap(),
+        serde_json::json!("alpha,beta")
+    );
     let digest = connection.extra_digest().unwrap();
     assert_eq!(digest.len(), 64);
     // Only a hash is exposed; Debug never prints contents.
@@ -1156,4 +1159,20 @@ fn connection_spill_is_an_optional_native_boolean_without_a_global_key() {
             .is_err()
     );
     assert!(Config::parse("[compaction]\nspill=false\n").is_err());
+}
+
+#[test]
+fn environment_backed_values_validate_without_environment_and_do_not_reinterpret_json() {
+    let parsed = connection_with("extra_body = { original = { env = 'OLD_LITERAL' } }\nextra_body_env = { added = { env = 'BODY_FIXTURE' } }\nheaders = { X-Tenant = { env = 'HEADER_FIXTURE' } }").unwrap();
+    let connection = &parsed.connections["proxy"];
+    assert_eq!(
+        connection.extra_body["original"],
+        serde_json::json!({"env":"OLD_LITERAL"})
+    );
+    assert!(connection.extra_digest().is_some());
+    assert!(connection_with("extra_body = { added = 'literal' }\nextra_body_env = { added = { env = 'BODY_FIXTURE' } }").is_err());
+    assert!(connection_with("headers = { X-Tenant = { env = 'NO-DASH' } }").is_err());
+    assert!(
+        connection_with("extra_headers = { X-Tenant = { env = 'VALID', other = true } }").is_err()
+    );
 }

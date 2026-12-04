@@ -5,7 +5,7 @@
 //! `Config` are destructured without `..`, so a new field does not compile until it
 //! is classified. Errors never quote a value from the file or the request.
 use crate::{
-    config::{Config, Connection, Shell, absolute},
+    config::{Config, ConfigValue, Connection, Shell, absolute},
     digest::sha256_hex,
     protocol::{
         ApiError, ConfigAppliesAt, ConfigChange, ConfigFieldState, ConfigStartupConsumer, ErrorCode,
@@ -33,6 +33,8 @@ enum Class {
     Plain,
     /// Any value may be a secret: only the name leaves the owner.
     Secret,
+    /// A declaration names an environment variable without containing its value.
+    EnvReference,
     /// Userinfo, query and fragment never leave; nor does a credential-like path segment.
     Url,
     /// A variable or header name; hidden when it reads as a credential instead.
@@ -66,9 +68,9 @@ impl Fields {
     }
     /// Only names are ever shown. The value stays here so a change can be detected,
     /// and an empty map stays visible as an empty object.
-    fn secret_map(&mut self, path: &[&str], entries: impl Iterator<Item = (String, Value)>) {
+    fn secret_map(&mut self, path: &[&str], entries: impl Iterator<Item = (String, Value, Class)>) {
         let mut empty = true;
-        for (name, value) in entries {
+        for (name, value, class) in entries {
             empty = false;
             // A name can be a pasted secret too. The digest keeps it distinct and stable.
             let name = if looks_like_credential(&name) {
@@ -78,17 +80,23 @@ impl Fields {
             };
             let mut full = path.to_vec();
             full.push(&name);
-            self.add(&full, value, Class::Secret);
+            self.add(&full, value, class);
         }
         if empty {
             self.add(path, json!({}), Class::Plain);
         }
     }
 }
-fn strings<'a>(
-    map: &'a BTreeMap<String, String>,
-) -> impl Iterator<Item = (String, Value)> + use<'a> {
-    map.iter().map(|(name, value)| (name.clone(), json!(value)))
+fn secret_values(
+    map: &BTreeMap<String, ConfigValue>,
+) -> impl Iterator<Item = (String, Value, Class)> + '_ {
+    map.iter().map(|(name, value)| {
+        let class = match value {
+            ConfigValue::Literal(_) => Class::Secret,
+            ConfigValue::Env(_) => Class::EnvReference,
+        };
+        (name.clone(), json!(value), class)
+    })
 }
 fn fields(config: &Config) -> BTreeMap<String, Leaf> {
     let Config {
@@ -150,6 +158,7 @@ fn connection_fields(out: &mut Fields, name: &str, connection: &Connection) {
         max_tokens,
         headers,
         extra_body,
+        extra_body_env,
         extra_headers,
         ssl_verify,
         session_header,
@@ -180,12 +189,22 @@ fn connection_fields(out: &mut Fields, name: &str, connection: &Connection) {
     out.plain(&at("default_effort"), default_effort);
     out.plain(&at("context_role"), context_role);
     out.plain(&at("max_tokens"), max_tokens);
-    out.secret_map(&at("headers"), strings(headers));
+    out.secret_map(&at("headers"), secret_values(headers));
     out.secret_map(
         &at("extra_body"),
-        extra_body.iter().map(|(k, v)| (k.clone(), v.clone())),
+        extra_body
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone(), Class::Secret)),
     );
-    out.secret_map(&at("extra_headers"), strings(extra_headers));
+    if !extra_body_env.is_empty() {
+        out.secret_map(
+            &at("extra_body_env"),
+            extra_body_env
+                .iter()
+                .map(|(key, reference)| (key.clone(), json!(reference), Class::EnvReference)),
+        );
+    }
+    out.secret_map(&at("extra_headers"), secret_values(extra_headers));
     out.plain(&at("ssl_verify"), ssl_verify);
     out.plain(&at("session_header"), session_header);
     out.plain(&at("session_header_names"), session_header_names);
@@ -222,7 +241,7 @@ fn shell_fields(out: &mut Fields, shell: &Shell) {
     out.plain(&["shell", "describe_calls"], describe_calls);
     out.plain(&["shell", "kind"], kind);
     out.plain(&["shell", "executable"], executable);
-    out.secret_map(&["shell", "env"], strings(env));
+    out.secret_map(&["shell", "env"], secret_values(env));
 }
 
 /// Canonical TOML dotted key; quoted only where a part requires it.
@@ -329,6 +348,16 @@ fn shown(leaf: &Leaf) -> (Value, bool) {
             (value, redacted)
         }
         Class::Secret => (json!(REDACTED), true),
+        Class::EnvReference => {
+            let hidden = leaf.value["env"]
+                .as_str()
+                .is_some_and(looks_like_credential);
+            if hidden {
+                (json!({"env": REDACTED}), true)
+            } else {
+                (leaf.value.clone(), false)
+            }
+        }
         Class::Url => leaf
             .value
             .as_str()
@@ -1852,4 +1881,35 @@ pub fn replace_file(temporary: &Path, target: &Path, present: bool) -> std::io::
 #[cfg(not(windows))]
 pub fn replace_file(temporary: &Path, target: &Path, _present: bool) -> std::io::Result<()> {
     std::fs::rename(temporary, target)
+}
+
+#[cfg(test)]
+#[test]
+fn config_projection_distinguishes_environment_declarations_from_secret_literals() {
+    let config = Config::parse(
+        r#"
+[connections.proxy]
+base_url = 'https://example.invalid/v1'
+headers = { X-Proxy-Token = { env = 'PROXY_TOKEN_NAME' } }
+extra_body = { literal = { env = 'LITERAL_NOT_A_DECLARATION' } }
+extra_body_env = { context = { env = 'CONTEXT_NAME' } }
+[shell.env]
+TOKEN = { env = 'AKIA0123456789ABCDEF' }
+"#,
+    )
+    .unwrap();
+    let (shown, _) = view(&config);
+    assert_eq!(
+        shown["connections"]["proxy"]["headers"]["X-Proxy-Token"],
+        json!({"env":"PROXY_TOKEN_NAME"})
+    );
+    assert_eq!(
+        shown["connections"]["proxy"]["extra_body_env"]["context"],
+        json!({"env":"CONTEXT_NAME"})
+    );
+    assert_eq!(
+        shown["connections"]["proxy"]["extra_body"]["literal"],
+        REDACTED
+    );
+    assert_eq!(shown["shell"]["env"]["TOKEN"], json!({"env":REDACTED}));
 }

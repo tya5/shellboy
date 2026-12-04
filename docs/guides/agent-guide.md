@@ -1271,7 +1271,11 @@ Default connection/model apply to new Threads immediately. Credentials keep thei
 Conversation follows the next Run rule even for a name used by embedding. The embedding consumer retains its startup copy until owner restart; `config get` reports it separately in `embedding_connection`.
 Removing the running default or embedding connection is refused. A Thread that references a removed connection needs an explicit `thread set --connection Q --model M` before retry.
 Never write a credential value into the config file: set
-`api_key_env` to a variable's name and leave the value to the user's environment. On `operation_conflict`, read
+`api_key_env` to a variable's name and leave the value to the user's environment. For additional headers,
+body fields or shell environment values, use
+[environment-backed declarations](configuration.md#environment-backed-values),
+not literal secrets. `config check` does not establish that the running owner
+can resolve a variable; don't read or print its value to troubleshoot. On `operation_conflict`, read
 again and show the user what changed before repeating. Your identity is recorded with the change. UI clients can watch `events.wait` for
 `config_changed` and reread with `config get`; the global hint is cursor-based and
 works for changes from CLI or another device as well as this client. A credential change marks only when a key becomes stored or is removed, not when one is replaced. It reports no

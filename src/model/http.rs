@@ -96,6 +96,7 @@ pub struct HttpModelClient {
     pool: Arc<RwLock<ClientPool>>,
     connection: Connection,
     connection_name: String,
+    extra_body_limit: usize,
     usage_limit: Arc<std::sync::Mutex<Option<TimedUsageLimit>>>,
     rate_gate: rate_gate::RateGate,
     diagnostics: Arc<std::sync::OnceLock<crate::diagnostics::Diagnostics>>,
@@ -195,11 +196,54 @@ impl HttpModelClient {
             })),
             connection,
             connection_name: name.into(),
+            extra_body_limit: crate::config::MAX_EXTRA_BODY_BYTES,
             usage_limit: Arc::new(std::sync::Mutex::new(None)),
             rate_gate,
             diagnostics: Arc::new(std::sync::OnceLock::new()),
         })
     }
+    pub(crate) fn limit_probe_extra_body(&mut self, limit: usize) {
+        self.extra_body_limit = limit;
+    }
+
+    fn resolve_extra_body(
+        &self,
+        request: &Value,
+        secrets: &mut Vec<String>,
+    ) -> Result<Value, ModelError> {
+        let mut extra = self.connection.extra_body.clone();
+        let mut request = request.clone();
+        let object = request.as_object_mut().ok_or_else(|| {
+            ModelError::new("input_invalid", "Expected an inference request object")
+        })?;
+        for (key, reference) in &self.connection.extra_body_env {
+            if object.contains_key(key) {
+                continue;
+            }
+            let field = format!("extra_body_env.{key}");
+            let value = reference
+                .resolve(&field, |name| std::env::var(name).ok())
+                .map_err(|error| ModelError::new("config_missing", error.to_string()))?;
+            if value.len() > self.extra_body_limit {
+                return Err(ModelError::new(
+                    "config_invalid",
+                    format!("{field}: resolved value exceeds the extra body limit"),
+                ));
+            }
+            body::register_secret(secrets, &value);
+            let value = Value::String(value);
+            extra.insert(key.clone(), value.clone());
+            object.insert(key.clone(), value);
+            if serde_json::to_vec(&extra).is_ok_and(|bytes| bytes.len() > self.extra_body_limit) {
+                return Err(ModelError::new(
+                    "config_invalid",
+                    "Resolved extra body exceeds its size limit",
+                ));
+            }
+        }
+        Ok(request)
+    }
+
     fn blocking_usage_limit(
         &self,
         bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
@@ -384,20 +428,34 @@ impl HttpModelClient {
             .await
             .map_err(|error| ModelError::new("config_invalid", error.to_string()))
     }
-    async fn headers(&self) -> Result<(HeaderMap, Vec<String>), ModelError> {
+    async fn headers(
+        &self,
+        shadowed: impl FnMut(&str) -> bool,
+    ) -> Result<(HeaderMap, Vec<String>), ModelError> {
         let stored = self.stored_key().await?;
         let credentials = self
             .connection
-            .credentials_with(|name| std::env::var(name).ok(), stored.as_deref())
-            .map_err(|e| ModelError::new("config_missing", e.to_string()))?;
+            .credentials_for_request(|name| std::env::var(name).ok(), stored.as_deref(), shadowed)
+            .map_err(|error| {
+                let kind = if matches!(error, crate::config::ConfigError::InvalidEnv { .. }) {
+                    "config_invalid"
+                } else {
+                    "config_missing"
+                };
+                ModelError::new(kind, error.to_string())
+            })?;
         let mut headers = HeaderMap::new();
         let mut secrets = Vec::new();
         for (name, value) in credentials.headers() {
             let name = HeaderName::from_bytes(name.as_bytes())
                 .map_err(|_| ModelError::new("config_invalid", "Invalid configured header name"))?;
-            let mut header = HeaderValue::from_str(value).map_err(|_| {
-                ModelError::new("config_invalid", "Invalid configured header value")
-            })?;
+            let error = || {
+                ModelError::new(
+                    "config_invalid",
+                    format!("headers.{name}: invalid configured header value"),
+                )
+            };
+            let mut header = HeaderValue::from_str(value).map_err(|_| error())?;
             header.set_sensitive(true);
             headers.insert(name, header);
             body::register_secret(&mut secrets, value);
@@ -418,10 +476,23 @@ impl HttpModelClient {
             return Err(cancelled());
         }
         // The stored-key read is part of the header wait: it obeys cancellation and the deadline.
-        let (mut headers, mut secrets) = deadline.wait_headers(cancel, self.headers()).await??;
-        if matches!(endpoint, ApiEndpoint::Responses)
-            && self.connection.api == crate::config::Api::AnthropicMessages
-        {
+        let inference = matches!(endpoint, ApiEndpoint::Responses);
+        let anthropic_version =
+            inference && self.connection.api == crate::config::Api::AnthropicMessages;
+        let shadowed = |name: &str| {
+            (anthropic_version && name.eq_ignore_ascii_case("anthropic-version"))
+                || (inference
+                    && session_header.is_some()
+                    && self
+                        .connection
+                        .session_header_names
+                        .iter()
+                        .any(|configured| configured.eq_ignore_ascii_case(name)))
+        };
+        let (mut headers, mut secrets) = deadline
+            .wait_headers(cancel, self.headers(shadowed))
+            .await??;
+        if anthropic_version {
             // The API requires this header; Shellboy fixes it and never infers it.
             headers.insert(
                 "anthropic-version",
@@ -433,13 +504,26 @@ impl HttpModelClient {
                 let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
                     ModelError::new("config_invalid", "Invalid configured extra header name")
                 })?;
-                let mut header = HeaderValue::from_str(value).map_err(|_| {
-                    ModelError::new("config_invalid", "Invalid configured extra header value")
-                })?;
                 if let reqwest::header::Entry::Vacant(entry) = headers.entry(name) {
+                    let field = format!("extra_headers.{}", entry.key());
+                    let value = value
+                        .resolve(&field, |name| std::env::var(name).ok())
+                        .map_err(|error| ModelError::new("config_missing", error.to_string()))?;
+                    let error = || {
+                        ModelError::new(
+                            "config_invalid",
+                            format!("{field}: invalid configured extra header value"),
+                        )
+                    };
+                    if value.len() > crate::config::MAX_EXTRA_HEADER_VALUE_BYTES
+                        || !crate::config::valid_header_text(&value)
+                    {
+                        return Err(error());
+                    }
+                    let mut header = HeaderValue::from_str(&value).map_err(|_| error())?;
                     header.set_sensitive(true);
                     entry.insert(header);
-                    body::register_secret(&mut secrets, value);
+                    body::register_secret(&mut secrets, &value);
                 }
             }
         }
@@ -473,6 +557,15 @@ impl HttpModelClient {
         let consumed = Arc::new(AtomicUsize::new(0));
         let mut body_len = 0;
         if let Some(body) = request {
+            let resolved;
+            let body = if matches!(endpoint_kind, ApiEndpoint::Responses)
+                && !self.connection.extra_body_env.is_empty()
+            {
+                resolved = self.resolve_extra_body(body, &mut secrets)?;
+                &resolved
+            } else {
+                body
+            };
             let bytes = serde_json::to_vec(body)
                 .map_err(|_| ModelError::new("input_invalid", "Cannot encode HTTP request"))?;
             body_len = bytes.len();
