@@ -788,6 +788,9 @@ installer paths reflect the owner process's temp directory and
 clearing. Nothing in this inventory is deleted automatically.
 Shellboy does not guard against another process running as your user replacing a
 file inside the same directory while `storage clear` is running.
+On Unix, status still lists scratch but reports why clear refuses to delete
+from directories writable by group or others without the sticky bit, or owned
+by a user other than you or root.
 
 | Explicit command | Removal rule |
 | --- | --- |

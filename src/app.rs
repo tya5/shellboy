@@ -124,7 +124,7 @@ impl OwnerLock {
     #[cfg(unix)]
     pub(crate) fn lock_directory(
         data_dir: &Path,
-        directory: crate::storage::directory::Dir,
+        mut directory: crate::storage::directory::Dir,
     ) -> Result<Arc<Self>, ApiError> {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let metadata = directory.metadata().map_err(io_error)?;

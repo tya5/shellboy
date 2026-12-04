@@ -899,5 +899,8 @@ lock; atomic stages require an exact writer-owned path and a dead PID. Installer
 scratch requires explicit human confirmation because a child can outlive the
 installer; a live installer still blocks removal. Rollback deletion reports the
 OS outcome, using traditional deletion on Windows to respect mapped images.
+On Unix, removal requires mutation authority on each opened directory; a
+non-sticky group/other-writable directory or one owned by an unrelated user
+is read-only to scratch maintenance, with the reason reported in status.
 No cleanup runs automatically and no writer, lock protocol, or persisted state
 is added.
