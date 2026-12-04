@@ -1,5 +1,11 @@
 # Development status
 
+## Draft image transfer (#571)
+
+The existing native transfer stores original PNG, JPEG, GIF, and WebP bytes
+with format-matched extensions. All four use the existing managed image pins,
+retention, and collection; there is no new CLI command or persisted state.
+
 ## Current main
 
 Core v0.19.0 is published (IPC 61, owner database migration 79).
