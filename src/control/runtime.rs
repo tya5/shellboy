@@ -558,7 +558,14 @@ impl Control {
                     .to_path_buf();
                 let cwd = self.store.startup_cwd.clone();
                 let scratch = crate::presentation::work(move || {
-                    crate::storage::scratch::inventory(&data, config.as_deref(), &cwd)
+                    // Reserve almost the entire IPC frame for the existing response.
+                    const SCRATCH_DETAIL_BYTES: usize = 256 * 1024;
+                    crate::storage::scratch::inventory(
+                        &data,
+                        config.as_deref(),
+                        &cwd,
+                        SCRATCH_DETAIL_BYTES,
+                    )
                 })
                 .await?;
                 status["scratch"] = scratch;

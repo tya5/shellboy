@@ -156,7 +156,11 @@ impl Scan {
         // Match the actual target of the shared writer, without reading its contents.
         let target = match fs::canonicalize(path) {
             Ok(target) => target,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_path_buf(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::symlink_metadata(path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_path_buf(),
+                Ok(_) => return self.fail(path, "cannot locate the linked writer destination; preserve and inspect its recovery files"),
+                Err(error) => return self.fail(path, error),
+            },
             Err(error) => return self.fail(path, error),
         };
         if let (Some(parent), Some(name)) = (target.parent(), target.file_name()) {
@@ -171,10 +175,22 @@ impl Scan {
         self.items.dedup_by(|a, b| a.path == b.path);
     }
 
-    fn inventory(mut self) -> Value {
+    fn inventory(mut self, mut detail_bytes: usize) -> Value {
         self.sort();
         let mut total = 0u64;
         let mut items = Vec::new();
+        let mut omitted_items = 0_u64;
+        let mut omitted_failures = 0_u64;
+        let mut failures = Vec::new();
+        let mut include = |entry: &Value| {
+            // A comma can precede each detail; the caller reserves envelope space.
+            let bytes = entry.to_string().len().saturating_add(1);
+            if bytes > detail_bytes {
+                return false;
+            }
+            detail_bytes -= bytes;
+            true
+        };
         for item in std::mem::take(&mut self.items) {
             let bytes = match item.bytes() {
                 Ok(bytes) => {
@@ -186,9 +202,21 @@ impl Scan {
                     None
                 }
             };
-            items.push(json!({"path":label(&item.path),"bytes":bytes}));
+            let entry = json!({"path":label(&item.path),"bytes":bytes});
+            if include(&entry) {
+                items.push(entry);
+            } else {
+                omitted_items += 1;
+            }
         }
-        json!({"bytes":total,"items":items,"failures":self.failures})
+        for failure in self.failures {
+            if include(&failure) {
+                failures.push(failure);
+            } else {
+                omitted_failures += 1;
+            }
+        }
+        json!({"bytes":total,"items":items,"failures":failures,"omitted_items":omitted_items,"omitted_failures":omitted_failures})
     }
 }
 
@@ -337,13 +365,18 @@ impl<'a> Roots<'a> {
     }
 }
 
-pub(crate) fn inventory(data: &Path, config: Option<&Path>, cwd: &Path) -> Value {
+pub(crate) fn inventory(
+    data: &Path,
+    config: Option<&Path>,
+    cwd: &Path,
+    detail_bytes: usize,
+) -> Value {
     let roots = Roots::current(data, config, cwd, &PathEnvironment::current());
     json!({
-        "vacuum": roots.scan(ScratchGroup::Vacuum).inventory(),
-        "staging": roots.scan(ScratchGroup::Staging).inventory(),
-        "installer": roots.scan(ScratchGroup::Installer).inventory(),
-        "rollbacks": roots.scan(ScratchGroup::Rollbacks).inventory(),
+        "vacuum": roots.scan(ScratchGroup::Vacuum).inventory(detail_bytes / 4),
+        "staging": roots.scan(ScratchGroup::Staging).inventory(detail_bytes / 4),
+        "installer": roots.scan(ScratchGroup::Installer).inventory(detail_bytes / 4),
+        "rollbacks": roots.scan(ScratchGroup::Rollbacks).inventory(detail_bytes / 4),
     })
 }
 
@@ -548,7 +581,7 @@ mod tests {
         let unrelated = root.path().join("tmp/vacuum-pid-111-not-a-uuid");
         fs::create_dir(&unrelated).unwrap();
         let held = crate::app::OwnerLock::acquire(root.path()).unwrap();
-        let status = roots.scan(ScratchGroup::Vacuum).inventory();
+        let status = roots.scan(ScratchGroup::Vacuum).inventory(usize::MAX);
         assert_eq!(status["bytes"], 3);
         assert_eq!(status["items"][0]["path"], label(&candidate));
         assert!(clear(&roots, ScratchGroup::Vacuum, None, false).is_err());
@@ -580,7 +613,10 @@ mod tests {
         fs::write(&dead, b"abcd").unwrap();
         let other = stage("other.toml", dead_writer());
         fs::write(&other, b"ignored").unwrap();
-        assert_eq!(roots.scan(ScratchGroup::Staging).inventory()["bytes"], 7);
+        assert_eq!(
+            roots.scan(ScratchGroup::Staging).inventory(usize::MAX)["bytes"],
+            7
+        );
         for path in [&live, &other] {
             assert!(clear(&roots, ScratchGroup::Staging, Some(path), false).is_err());
             assert!(path.exists());
@@ -616,7 +652,10 @@ mod tests {
         fs::create_dir(&dead).unwrap();
         fs::write(dead.join("SHA256SUMS"), b"a").unwrap();
         fs::write(&live, b"b").unwrap();
-        assert_eq!(roots.scan(ScratchGroup::Installer).inventory()["bytes"], 2);
+        assert_eq!(
+            roots.scan(ScratchGroup::Installer).inventory(usize::MAX)["bytes"],
+            2
+        );
         let report = clear(&roots, ScratchGroup::Installer, None, false)
             .unwrap_err()
             .details
@@ -657,7 +696,10 @@ mod tests {
         let old = install.join(backup);
         fs::write(&old, b"old").unwrap();
         fs::write(install.join(binary), b"current").unwrap();
-        assert_eq!(roots.scan(ScratchGroup::Rollbacks).inventory()["bytes"], 3);
+        assert_eq!(
+            roots.scan(ScratchGroup::Rollbacks).inventory(usize::MAX)["bytes"],
+            3
+        );
         assert_eq!(
             clear(&roots, ScratchGroup::Rollbacks, None, false).unwrap()["removed"],
             json!([label(&old)])
@@ -677,7 +719,7 @@ mod tests {
         fs::create_dir(&tmp).unwrap();
         let path = tmp.join(format!("vacuum-pid-1-{}", uuid::Uuid::new_v4()));
         std::os::unix::fs::symlink(&target, &path).unwrap();
-        let status = roots.scan(ScratchGroup::Vacuum).inventory();
+        let status = roots.scan(ScratchGroup::Vacuum).inventory(usize::MAX);
         assert_eq!(status["bytes"], 0);
         assert_eq!(status["failures"][0]["path"], label(&path));
         assert!(clear(&roots, ScratchGroup::Vacuum, None, false).is_err());
