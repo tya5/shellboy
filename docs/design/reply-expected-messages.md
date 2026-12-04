@@ -736,7 +736,7 @@ decided here without an explicit user answer (see [Decisions](#decisions)).
 | G8 | `--deliver complete` and Run-end ordering | Design | waiting `complete` messages are delivered first; the reminder is checked only when none wait, so a `complete` message can still be answered before any reminder |
 | G9 | Forks (`thread fork`) | Decided | receipts stay with the original target Thread; the fork shares the node but cannot reply and has no reminder (Q13) |
 | G10 | Compaction replacing original or reply nodes | Design | node rows stay (receipt and Turn roots), so `message get` and `history read` still work; the model regains IDs from `message list --awaiting` and the reminder |
-| G11 | Attachments in replies | Decided | text only, like `message send`; a human can send attachments as an ordinary message (Q8) |
+| G11 | Attachments in replies | Decided | No attachments; a reply is untyped text or a typed Ask settlement. Send attachments as an ordinary message (Q8) |
 | G12 | Who may reply | Decided | recipient model (D4) and humans; parent-for-child not allowed (Q5) |
 | G13 | Who may cancel | Decided | sender may cancel (decided); authority reuses the existing cancel rule |
 | G14 | Human reply in TUI | Decided | CLI works at once; TUI reply mode in this issue, last step (Q7) |
@@ -973,7 +973,7 @@ the memo gave no single recommendation, the choice made here is marked
 | Q5 | Who may reply | Only the receiving Thread's model, or a human. A parent cannot reply for its child |
 | Q6 | `ignored` when the asking model is idle | Start a Run in the asking Thread unless it is stopping |
 | Q7 | TUI reply mode | Included in this issue (`/replies`, composer reply mode). **Judgement:** the memo asked "now or later" without a recommendation; the mode is in scope but lands last (step 6), after the CLI path that humans can already use |
-| Q8 | Attachments | Replies are text only |
+| Q8 | Attachments | No attachments in either untyped text replies or typed Ask settlements |
 | Q9 | Reminder count | Once per message for its whole life, not per Run |
 | Q10 | Names | Public names `end_message_node_id`, `last_end_message`. **Judgement:** the TUI assistant row label `回答` is unchanged (the memo gave no recommendation; UI wording is not changed without approval). The detail field label `回答node ID` follows its field to `終了メッセージnode ID` |
 | Q11 | Esc | User: after Esc ends a Turn, an unanswered message is still reminded once at Run end. The reminder is once per message, so a second Esc lets the Run end; the TUI shows that a reminder is running |

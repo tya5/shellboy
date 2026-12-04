@@ -793,7 +793,8 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
         )),
     });
     assert!(rendered(&mut ui).contains("Count only confirmed items"));
-    assert!(ui.popup_body_bytes() >= "Count only confirmed items".len());
+    let pin = |ui: &UiState<TestHost>| ui.typed_ask.as_ref().unwrap().reader_body_bytes();
+    assert!(pin(&ui) >= "Count only confirmed items".len());
     let actions = ui.event(key(KeyCode::Enter));
     let [
         UiAction::ReadTypedQuestion {
@@ -805,7 +806,7 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
     else {
         panic!("expected the next original page: {actions:?}");
     };
-    assert_eq!(ui.popup_body_bytes(), 0, "page turns retire the old pin");
+    assert_eq!(pin(&ui), 0, "page turns retire the old pin");
     assert_eq!(
         (node_id.as_str(), cursor.as_str()),
         ("typed-original", "page-2")
@@ -815,8 +816,9 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
         result: Ok(typed_question_body("Exclude pending items", None)),
     });
     assert!(rendered(&mut ui).contains("Exclude pending items"));
+    assert!(pin(&ui) >= "Exclude pending items".len());
     assert!(ui.event(key(KeyCode::Enter)).is_empty());
-    assert_eq!(ui.popup_body_bytes(), 0, "editing retires the final pin");
+    assert_eq!(pin(&ui), 0, "editing retires the final pin");
     ui.event(crossterm::event::Event::Paste("9007199254740993".into()));
     ui.event(key(KeyCode::Down));
     let actions = ui.event(key(KeyCode::Enter));
@@ -990,13 +992,40 @@ fn typed_ask_declines_tombstone_and_shows_uncertain_receipt_without_replaying() 
     assert_eq!(message_id, "typed-original");
     ui.apply(UiUpdate::TypedReplyOutcome {
         request_id: *request_id,
+        result: Err(TestError::new(
+            ErrorCode::InvalidState,
+            "Decline was refused",
+        )),
+    });
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+    let rendered: String = frame
+        .buffer
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(rendered.contains("Decline was refused"));
+    assert!(rendered.contains("The saved question is unavailable"));
+    assert!(ui.event(key(KeyCode::Enter)).is_empty());
+    let actions = ui.event(key(KeyCode::F(5)));
+    let [
+        UiAction::SubmitTypedReply {
+            request_id,
+            reply: TypedMessageReply::Decline { .. },
+        },
+    ] = actions.as_slice()
+    else {
+        panic!("expected another typed decline after definitive refusal: {actions:?}");
+    };
+    ui.apply(UiUpdate::TypedReplyOutcome {
+        request_id: *request_id,
         result: Err(TestError::new(ErrorCode::IoFailed, "Connection closed")
             .with_detail(
                 "Look up the receipt: shellboy operation get --operation lost-reply".into(),
             )
             .with_unknown_receipt("lost-reply")),
     });
-    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
     let rendered: String = frame
         .buffer
