@@ -50,6 +50,7 @@ pub struct ReplyTarget {
     pub to_human: bool,
     pub recipient_thread_id: String,
     pub elapsed_ms: u64,
+    pub answer_schema: Option<String>,
 }
 impl ReplyTarget {
     pub fn retained_bytes(&self) -> usize {
@@ -58,6 +59,7 @@ impl ReplyTarget {
             + self.created_at.capacity()
             + self.excerpt.capacity()
             + self.recipient_thread_id.capacity()
+            + self.answer_schema.as_ref().map_or(0, String::capacity)
     }
 
     pub fn caption(&self, language: UiLanguage) -> String {

@@ -62,7 +62,6 @@ mod branches;
 mod held_input;
 #[cfg(test)]
 mod input;
-#[cfg(test)]
 mod typed_ask;
 use crate::key_hints;
 #[cfg(test)]
@@ -506,6 +505,7 @@ pub struct UiState<H: Host> {
     /// Selection revision at Y and the confirmed facts, until the result arrives.
     rewind_base: Option<(u64, rewind::RewindFacts)>,
     queue_popup: message_queue::QueuePopup,
+    typed_ask: Option<typed_ask::Form>,
 
     queue_notifications: VecDeque<String>,
     next_model_request: u64,
@@ -677,6 +677,7 @@ impl<H: Host> UiState<H> {
             rewind_undo: None,
             rewind_base: None,
             queue_popup: message_queue::QueuePopup::default(),
+            typed_ask: None,
 
             queue_notifications: VecDeque::new(),
             next_model_request: 0,
@@ -1556,6 +1557,9 @@ impl<H: Host> UiState<H> {
                 unreachable!("scoped result handled before normal updates")
             }
             UiUpdate::CommandOutcome { .. } => unreachable!("handled before normal UI updates"),
+            UiUpdate::TypedReplyOutcome { request_id, result } => {
+                self.typed_reply_outcome(request_id, result)
+            }
             UiUpdate::Activity { .. }
             | UiUpdate::ActivityUnavailable { .. }
             | UiUpdate::ModelReceive { .. } => {
@@ -3419,6 +3423,10 @@ impl<H: Host> UiState<H> {
         let Some(target) = view.composer.reply.clone() else {
             return vec![];
         };
+        if target.answer_schema.is_some() {
+            view.status = typed_ask::form_required(language).into();
+            return vec![];
+        }
         let original = view.draft.clone();
         let submission = CommandSubmission {
             draft_id: original.draft_id.clone(),
@@ -4875,6 +4883,9 @@ cursor: None,
             .map_or("", |view| view.status.as_str());
         self.management
             .draw(frame, area, status, H::language(&self.config), budget);
+        if let Some(form) = &self.typed_ask {
+            form.draw(frame, area, H::language(&self.config));
+        }
         if let Some(details) = &self.details {
             link_regions = details.draw(
                 frame,

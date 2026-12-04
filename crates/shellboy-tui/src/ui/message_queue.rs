@@ -316,16 +316,9 @@ impl<H: Host> UiState<H> {
                         .cloned()
                     {
                         if target.applied {
-                            self.active_view_mut().composer.reply = Some(target);
                             self.queue_popup.visible = false;
-                        } else {
-                            self.active_view_mut().status = i18n::local!(
-                                H::language(&self.config),
-                                "反映後に返信できます",
-                                "Reply after the message is applied"
-                            )
-                            .into();
                         }
+                        self.begin_reply(target);
                     }
                 }
                 _ => {}

@@ -1393,6 +1393,24 @@ where
                             let _ = sender.send(BackgroundResult::Command { external, work_status: false, context, generation, title, result }).await;
                         });
                     }
+                    UiAction::SubmitTypedReply { request_id, reply } => {
+                        let Ok(permit) = command_slots.clone().try_acquire_owned() else {
+                            let error = H::error(ErrorCode::InvalidState, i18n::local!(language,
+                                "操作キューが満杯です。完了後に再操作してください",
+                                "The command queue is full. Try again after it clears"));
+                            update(&updates, UiUpdate::TypedReplyOutcome { request_id, result: Err(error) }).await;
+                            continue;
+                        };
+                        let data_dir = client_context.data_dir.clone();
+                        let instance = event_instance.clone();
+                        let outcomes = updates.worker();
+                        spawn_work(&mut workers, permit, async move {
+                            let command = Command::MessageReply(shellboy_protocol::command_args::MessageReplyArgs::Typed(reply));
+                            let result = crate::selected_history::Owner::<H>::new(&data_dir, &instance)
+                                .call::<serde_json::Value>(command).await.map(|_| ());
+                            update(&outcomes, UiUpdate::TypedReplyOutcome { request_id, result }).await;
+                        });
+                    }
                     UiAction::Command(command) | UiAction::Manage(command) => {
                         let title = H::command_title(&command, language);
                         let mutation = !command.is_read_only();

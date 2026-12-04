@@ -220,9 +220,11 @@ mod tests {
     }
 }
 
-use super::{i18n::local, popup};
+use super::{UiState, i18n::local, popup};
+use crate::{host::Host, queue_model::ReplyTarget, ui_action::UiAction};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, layout::Rect};
+use shellboy_protocol::command_args::TypedMessageReply;
 use shellboy_protocol::startup::UiLanguage;
 
 #[derive(Clone, Copy)]
@@ -246,6 +248,8 @@ pub(super) struct Form {
     ask: TypedAsk,
     selected: usize,
     invalid_number: bool,
+    pending: Option<uuid::Uuid>,
+    owner_error: Option<String>,
 }
 
 impl Form {
@@ -256,6 +260,8 @@ impl Form {
             ask: TypedAsk::from_schema(schema)?,
             selected: 0,
             invalid_number: false,
+            pending: None,
+            owner_error: None,
         })
     }
 
@@ -274,6 +280,9 @@ impl Form {
     }
 
     pub(super) fn edit_text(&mut self, text: &str) {
+        if self.pending.is_some() {
+            return;
+        }
         let Some(Row::Field(index)) = self.rows().get(self.selected).copied() else {
             return;
         };
@@ -387,7 +396,11 @@ impl Form {
             Some(description) => format!("{}\n{}", plain(&self.question), plain(description)),
             None => plain(&self.question),
         };
-        let footer = if self.invalid_number {
+        let footer = if self.pending.is_some() {
+            local!(language, "回答を送信中", "Submitting reply")
+        } else if let Some(error) = &self.owner_error {
+            error
+        } else if self.invalid_number {
             local!(
                 language,
                 "数値を入力してください | Delete 未入力",
@@ -495,6 +508,106 @@ impl Field {
             line.push_str(&plain(description));
         }
         line
+    }
+}
+
+pub(super) fn form_required(language: UiLanguage) -> &'static str {
+    local!(
+        language,
+        "この依頼には回答フォームを使用してください",
+        "Use the form to reply to this request"
+    )
+}
+
+impl<H: Host> UiState<H> {
+    pub(super) fn begin_reply(&mut self, target: ReplyTarget) {
+        let language = H::language(&self.config);
+        if !target.applied {
+            self.active_view_mut().status = local!(
+                language,
+                "反映後に返信できます",
+                "Reply after the message is applied"
+            )
+            .into();
+        } else if let Some(schema) = &target.answer_schema {
+            self.typed_ask = serde_json::from_str::<Value>(schema)
+                .ok()
+                .and_then(|schema| Form::new(target.message_id, target.excerpt, &schema));
+            if self.typed_ask.is_none() {
+                self.active_view_mut().status = local!(
+                    language,
+                    "回答フォームを表示できません",
+                    "Cannot display the reply form"
+                )
+                .into();
+            }
+        } else {
+            let view = self.active_view_mut();
+            view.composer.reply = Some(target);
+            view.status = local!(
+                language,
+                "判断への返信を入力してください",
+                "Enter your decision"
+            )
+            .into();
+        }
+        self.dirty = true;
+    }
+
+    pub(super) fn typed_ask_key(&mut self, key: KeyEvent) -> Vec<UiAction<H::ClientOperation>> {
+        let Some(form) = self.typed_ask.as_mut() else {
+            return vec![];
+        };
+        if form.pending.is_some() || key.kind == crossterm::event::KeyEventKind::Release {
+            return vec![];
+        }
+        form.owner_error = None;
+        let reply = match form.key(key) {
+            FormAction::Close => {
+                self.typed_ask = None;
+                return vec![];
+            }
+            FormAction::Accept(answer) => TypedMessageReply::Accept {
+                message_id: form.message_id.clone(),
+                answer,
+                sender_label: None,
+            },
+            FormAction::Decline => TypedMessageReply::Decline {
+                message_id: form.message_id.clone(),
+                sender_label: None,
+            },
+            FormAction::None => return vec![],
+        };
+        let request_id = uuid::Uuid::new_v4();
+        form.pending = Some(request_id);
+        vec![UiAction::SubmitTypedReply { request_id, reply }]
+    }
+
+    pub(super) fn typed_reply_outcome(
+        &mut self,
+        request_id: uuid::Uuid,
+        result: Result<(), H::Error>,
+    ) {
+        let Some(form) = self
+            .typed_ask
+            .as_mut()
+            .filter(|form| form.pending == Some(request_id))
+        else {
+            return;
+        };
+        match result {
+            Ok(()) => {
+                self.typed_ask = None;
+                let language = H::language(&self.config);
+                self.active_view_mut().status =
+                    local!(language, "返信を受け付けました", "Reply accepted").into();
+            }
+            Err(error) => {
+                form.pending = None;
+                form.owner_error = Some(plain(H::error_message(&error)));
+            }
+        }
+        self.dirty = true;
     }
 }
 

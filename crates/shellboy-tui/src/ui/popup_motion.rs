@@ -36,7 +36,7 @@ impl<H: Host> UiState<H> {
             overlay::Overlay::Help
             | overlay::Overlay::Confirmation
             | overlay::Overlay::Shutdown => self.aux_popup_paint.get(),
-            overlay::Overlay::Selection => None,
+            overlay::Overlay::Selection | overlay::Overlay::TypedAsk => None,
         }
     }
     pub(super) fn popup_wheel(&mut self, mouse: event::MouseEvent) {

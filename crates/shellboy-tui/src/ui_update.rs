@@ -60,6 +60,10 @@ pub enum ThreadDeletionReply {
 }
 #[derive(Clone, Debug)]
 pub enum UiUpdate<E, F> {
+    TypedReplyOutcome {
+        request_id: uuid::Uuid,
+        result: Result<(), E>,
+    },
     WatchDetails {
         generation: u64,
         read_sequence: u64,
@@ -582,6 +586,7 @@ impl<E, F> UiUpdate<E, F> {
             | Self::ExternalManagement { .. }
             | Self::RecoveryBell
             | Self::CommandOutcome { .. }
+            | Self::TypedReplyOutcome { .. }
             | Self::DraftIndexPause { .. }
             | Self::Activity { .. }
             | Self::ActivityUnavailable { .. }
