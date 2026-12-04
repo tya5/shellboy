@@ -318,7 +318,7 @@ impl<H: Host> UiState<H> {
                         if target.applied {
                             self.queue_popup.visible = false;
                         }
-                        self.begin_reply(target);
+                        return self.begin_reply(target);
                     }
                 }
                 _ => {}

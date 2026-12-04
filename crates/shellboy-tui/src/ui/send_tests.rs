@@ -746,8 +746,70 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
     ui.queue_popup.visible = true;
     ui.queue_popup.replies = true;
     let key = |code| crossterm::event::Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
-    assert!(ui.event(key(KeyCode::Enter)).is_empty());
+    let actions = ui.event(key(KeyCode::Enter));
+    let [
+        UiAction::ReadTypedQuestion {
+            request_id,
+            node_id,
+            cursor: None,
+        },
+    ] = actions.as_slice()
+    else {
+        panic!("expected an exact original question request: {actions:?}");
+    };
+    assert_eq!(node_id, "typed-original");
     assert!(!ui.composer_active());
+    assert!(
+        ui.event(key(KeyCode::Enter)).is_empty(),
+        "cannot answer during the original read"
+    );
+    let page = |text: &str, next: Option<&str>| {
+        serde_json::from_value(serde_json::json!({
+        "node_id": "typed-original", "kind": "message", "text": text,
+        "context": {"state":"present","node_id":"typed-original","created_at":"2026-10-25T00:00:00Z"},
+        "provenance": {"kind":"message","created_at":"2026-10-25T00:00:00Z","source_revision":0},
+        "previous_node_ids": [], "next_node_ids": [], "source_node_ids": [], "next_cursor": next
+    })).unwrap()
+    };
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut rendered = |ui: &mut UiState<TestHost>| {
+        let frame = terminal.draw(|frame| draw(frame, ui)).unwrap();
+        frame
+            .buffer
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    };
+    ui.apply(UiUpdate::TypedQuestionPage {
+        request_id: *request_id,
+        result: Ok(page(
+            "How many?\nCount only confirmed items",
+            Some("page-2"),
+        )),
+    });
+    assert!(rendered(&mut ui).contains("Count only confirmed items"));
+    let actions = ui.event(key(KeyCode::Enter));
+    let [
+        UiAction::ReadTypedQuestion {
+            request_id,
+            node_id,
+            cursor: Some(cursor),
+        },
+    ] = actions.as_slice()
+    else {
+        panic!("expected the next original page: {actions:?}");
+    };
+    assert_eq!(
+        (node_id.as_str(), cursor.as_str()),
+        ("typed-original", "page-2")
+    );
+    ui.apply(UiUpdate::TypedQuestionPage {
+        request_id: *request_id,
+        result: Ok(page("Exclude pending items", None)),
+    });
+    assert!(rendered(&mut ui).contains("Exclude pending items"));
+    assert!(ui.event(key(KeyCode::Enter)).is_empty());
     ui.event(crossterm::event::Event::Paste("9".into()));
     ui.event(key(KeyCode::Down));
     let actions = ui.event(key(KeyCode::Enter));
@@ -770,8 +832,13 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
     );
     ui.apply(UiUpdate::TypedReplyOutcome {
         request_id: *request_id,
-        result: Err(TestError::new(ErrorCode::InvalidArgument, "above maximum")),
+        result: Err(TestError::new(
+            ErrorCode::InvalidArgument,
+            "Typed Ask field did not satisfy the required constraint",
+        )
+        .with_fields(serde_json::json!({"field":"/count","keyword":"maximum"}))),
     });
+    assert!(rendered(&mut ui).contains("/count: maximum"));
     assert!(!ui.composer_active());
     let actions = ui.event(key(KeyCode::Enter));
     let [

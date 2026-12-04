@@ -34,6 +34,11 @@ pub fn weak_clipboard_pin(pin: &ClipboardPastePin) -> Weak<()> {
 
 #[derive(Clone, Debug)]
 pub enum UiAction<C> {
+    ReadTypedQuestion {
+        request_id: uuid::Uuid,
+        node_id: String,
+        cursor: Option<String>,
+    },
     SubmitTypedReply {
         request_id: uuid::Uuid,
         reply: shellboy_protocol::command_args::TypedMessageReply,

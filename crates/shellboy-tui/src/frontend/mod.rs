@@ -1393,6 +1393,22 @@ where
                             let _ = sender.send(BackgroundResult::Command { external, work_status: false, context, generation, title, result }).await;
                         });
                     }
+                    UiAction::ReadTypedQuestion { request_id, node_id, cursor } => {
+                        let data_dir = event_directory.clone();
+                        let instance = event_instance.clone();
+                        let sender = updates.worker();
+                        if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
+                            let result = crate::selected_history::Owner::<H>::new(&data_dir, &instance)
+                                .call(Command::HistoryRead(HistoryReadArgs { excerpt_chars: None, node_ids: None, display: None,
+                                    end_message_only: false, parts: false, node_id, cursor, limit_bytes: MAX_BODY_BYTES,
+                                    encoding: DEFAULT_ENCODING.into() })).await;
+                            update(&sender, UiUpdate::TypedQuestionPage { request_id, result }).await;
+                        }) {
+                            let error = H::error(ErrorCode::InvalidState, i18n::local!(language,
+                                "原文読込キューが満杯です", "The original-read queue is full"));
+                            update(&updates, UiUpdate::TypedQuestionPage { request_id, result: Err(error) }).await;
+                        }
+                    }
                     UiAction::SubmitTypedReply { request_id, reply } => {
                         let Ok(permit) = command_slots.clone().try_acquire_owned() else {
                             let error = H::error(ErrorCode::InvalidState, i18n::local!(language,
