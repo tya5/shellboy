@@ -792,7 +792,7 @@ clearing. Nothing in this inventory is deleted automatically.
 | `shellboy storage clear vacuum` | Stops if the selected data directory is owned. With the owner stopped, removes only named VACUUM scratch under its existing owner lock. |
 | `shellboy storage clear staging --file PATH` | Name one exact staging path, even if status omitted it. Preserve and inspect it first: it may be the only copy. A live or unverified writer blocks removal, even with the exact path. Use the same `--config` and `--data-dir` selections as the owner. |
 | `shellboy storage clear installer --confirm-no-install` | Inspect installer downloads and destination stages first. The command cannot rule out a surviving child: pass the flag only after confirming no installer or child still uses the scratch. A live or unverified installer PID still blocks removal. |
-| `shellboy storage clear rollbacks` | Explicitly attempts to delete old installer backups, not the current executable. It refuses a live installer PID. Windows rejects deletion of a mapped executable; on Unix a running process keeps its open image after unlink. |
+| `shellboy storage clear rollbacks` | Explicitly attempts to delete old installer backups, not the current executable. It refuses a live installer PID. On Windows the OS decides whether the image can be deleted and refuses an in-use image. On Unix, unlinking a running backup does not affect the process; its open image remains available to it. |
 
 If some paths cannot be removed, the command exits unsuccessfully and reports
 both `removed` paths and individual `failures` under `error.details`.

@@ -729,11 +729,17 @@ mod tests {
             fs::create_dir_all(&scratch).unwrap();
             fs::write(scratch.join("contents"), b"xyz").unwrap();
         }
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        fs::set_permissions(&selected, fs::Permissions::from_mode(0o755)).unwrap();
         let root_dir = Dir::open(&selected).unwrap();
         fs::rename(&parent, &moved).unwrap();
         std::os::unix::fs::symlink(&foreign, &parent).unwrap();
         let other_lock = crate::app::OwnerLock::acquire(&foreign.join("data")).unwrap();
         let lock = crate::app::OwnerLock::lock_directory(&selected, root_dir).unwrap();
+        assert_eq!(
+            fs::metadata(moved.join("data")).unwrap().mode() & 0o7777,
+            0o700
+        );
         assert!(crate::app::OwnerLock::acquire(&moved.join("data")).is_err());
         let mut scan = Scan::default();
         scan_vacuum(&mut scan, lock.directory(), &selected);
@@ -748,6 +754,62 @@ mod tests {
                 .exists()
         );
         drop(other_lock);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn selected_non_vacuum_scratch_uses_open_writer_parents_after_redirect() {
+        let root = tempfile::tempdir().unwrap();
+        let parent = root.path().join("parent");
+        let moved = root.path().join("moved");
+        let foreign = root.path().join("foreign");
+        let roots = roots(&parent);
+        let config = parent.join("config.toml");
+        let roots = Roots {
+            config: Some(&config),
+            ..roots
+        };
+        let stage = format!(".config.toml.pid-123.{}.tmp", uuid::Uuid::new_v4());
+        let download = "shellboy-download-pid-123.abcdef";
+        let install_stage = ".shellboy-install-pid-123.abcdef";
+        let rollback = "shellboy.backup-20261204T003000Z-123";
+        for dir in [&parent, &foreign] {
+            fs::create_dir_all(dir.join("downloads").join(download)).unwrap();
+            fs::create_dir_all(dir.join("install")).unwrap();
+            for (relative, bytes) in [
+                (PathBuf::from(&stage), b"stage".as_slice()),
+                (
+                    Path::new("downloads").join(download).join("archive"),
+                    b"download",
+                ),
+                (Path::new("install").join(install_stage), b"install"),
+                (Path::new("install").join(rollback), b"rollback"),
+            ] {
+                fs::write(dir.join(relative), bytes).unwrap();
+            }
+        }
+        let selections = [
+            ScratchGroup::Staging,
+            ScratchGroup::Installer,
+            ScratchGroup::Rollbacks,
+        ]
+        .map(|group| roots.scan(group));
+        assert_eq!(
+            selections.each_ref().map(|scan| scan.items.len()),
+            [1, 2, 1]
+        );
+        fs::rename(&parent, &moved).unwrap();
+        std::os::unix::fs::symlink(&foreign, &parent).unwrap();
+        for scan in selections {
+            assert!(scan.failures.is_empty());
+            for item in scan.items {
+                let relative = item.path.strip_prefix(&parent).unwrap();
+                assert!(item.bytes().unwrap() > 0);
+                item.remove().unwrap();
+                assert!(!moved.join(relative).exists());
+                assert!(foreign.join(relative).exists());
+            }
+        }
     }
 
     #[cfg(windows)]
