@@ -341,6 +341,10 @@ Core checks the parsed JSON value. An integer must be integral and within ±(2^5
 The same rule applies to numeric bounds and defaults.
 The `email` format follows [WHATWG HTML's valid e-mail address rule](https://html.spec.whatwg.org/multipage/input.html#valid-e-mail-address)
 for `<input type=email>`. Quoted local parts and comments are not accepted.
+The `date-time` format requires an RFC 3339 timestamp with `Z` or an explicit
+numeric UTC offset (for example, `+09:00`). An answer with an offset-free
+`date-time`, such as a bare HTML `datetime-local` value, is refused and the
+reply duty stays open.
 
 ```sh
 shellboy message get --message ASK_ID
