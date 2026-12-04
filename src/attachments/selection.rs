@@ -147,6 +147,7 @@ pub(super) fn snapshot_selection_tx(
         }
         selected.push(Selected {
             id,
+            managed_id: managed,
             source_node_id,
             source_element_index,
             path: PathBuf::from(path),

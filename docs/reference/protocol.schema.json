@@ -3814,6 +3814,22 @@
               "minimum": 0,
               "type": "integer"
             },
+            "filename": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AttachmentKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "type": {
               "const": "begin",
               "type": "string"
@@ -3913,13 +3929,17 @@
         "id": {
           "type": "string"
         },
+        "kind": {
+          "$ref": "#/definitions/AttachmentKind"
+        },
         "path": {
           "type": "string"
         }
       },
       "required": [
         "id",
-        "path"
+        "path",
+        "kind"
       ],
       "type": "object"
     },

@@ -97,9 +97,9 @@ the same current-content hash comparisons and change records. List observations
 include `unavailable_reason` when a path is missing or reclaimed. These facts do
 not keep a file available or replace the next send's read.
 
-Shellboy stores clipboard captures as managed PNGs. The native draft image transfer (`draft.image`) also accepts PNG, JPEG, GIF, and WebP, detected by their bytes. Core keeps the original upload without conversion and names it with the matching extension. Unsupported formats are refused. The managed store does not copy ordinary external attachments. References from drafts, selected Threads, forks, and in-flight sends protect images from reclamation. Sending holds a pin; eviction from cache does not release the content until actual use ends.
+Shellboy stores clipboard captures as managed PNGs. The native draft attachment transfer (`draft.image`) accepts PNG, JPEG, GIF, and WebP for image uploads, detected by their bytes. For other files, send `kind: file` and the original filename (a single name, not a path). Core stores the original bytes without conversion, preserves the filename for delivery, and applies the ordinary file attachment rules when sending. An upload can succeed even if its content cannot be sent. See the [protocol reference](../design/protocol.md#native-draft-attachment-transfer-311-573) for the exact transfer limits. The managed store does not copy ordinary external attachments. References from drafts, selected Threads, forks, and in-flight sends protect managed files from reclamation. Sending holds a pin; eviction from cache does not release the content until actual use ends.
 
-Managed images removed from selection or drafts become candidates for age/capacity reclamation. Even after reclamation, history retains references and the reason for unavailability, but content cannot be restored. Shellboy does not unlink external files during this reclamation. Clipboard availability depends on OS and desktop/remote environment.
+Managed files removed from selection or drafts become candidates for age/capacity reclamation. Even after reclamation, history retains references and the reason for unavailability, but content cannot be restored. Shellboy does not unlink external files during this reclamation. Clipboard availability depends on OS and desktop/remote environment.
 
 ## Capacity and format limits
 

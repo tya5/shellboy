@@ -24,7 +24,7 @@ clipboard画像は明示要求だけで取得する。`ClipboardAdapter` は有�
 
 `save_clipboard_pixels` はcreating行＋pinを先に保存し、workerで透過RGBAをPNGへencode、private temp fileへ書きsync、同一data-dir内でrename後にreadyを保存する。失敗/取消しはfailedへ残す。`ManagedImage` 自身がdraft用pinを持つため、frontendは返却値を添付transaction完了か下書き破棄まで保持する。UIへpathだけ渡して返却値を即dropしない。通常ファイルの既存実体をこの機構でコピーしない。PNG用の直接依存はpng 0.18.1を採用し、不要な他codecを製品機能として追加しない。
 
-`collect_managed` はactive selection（別Thread/forkを含む）とruntime pinを同じDB順序で検査してからdeletingを確定する。deleting以降は新しい選択/pinで復活できない。unlinkはworkerへ分け、成功後にdeleted、失敗ならdeletingを保持し再試行する。対象はmanaged_fileだけで、さらにpathがdata-dir/managed/clipboard/<id>.<extension>と一致することを確認する。通常外部ファイルはunlinkしない。managed pathを再添付した参照も同じmanaged lifecycleとして保護する。retentionは承認済みの7日/256 MiBをConfigから使い、protected分が超過しても保護を破らない。論理残量と物理空きの回復を混同しない。
+`collect_managed` はactive selection（別Thread/forkを含む）とruntime pinを同じDB順序で検査してからdeletingを確定する。deleting以降は新しい選択/pinで復活できない。unlinkはworkerへ分け、成功後にdeleted、失敗ならdeletingを保持し再試行する。対象はmanaged_fileだけで、さらにpathがdata-dir/managed/clipboard/<id>.<extension> または <id>--<filename> と一致することを確認する。通常外部ファイルはunlinkしない。managed pathを再添付した参照も同じmanaged lifecycleとして保護する。retentionは承認済みの7日/256 MiBをConfigから使い、protected分が超過しても保護を破らない。論理残量と物理空きの回復を混同しない。
 
 `restart_cleanup` はowner lock取得後・新規受付前だけ呼ぶ。crash時のtemp fileを掃除してdeleting/failedの掃除を再開する（旧instance pinと中断creatingはmaintenanceのPins passが整理する）。temp名は同じmanaged IDだけを削除する。プロセス異常終了を副作用再開へ置換しない。
 
@@ -86,6 +86,19 @@ The collector requires the exact managed parent and the exact ID plus one of
 those extensions. The temporary filename remains `<id>.png.tmp` for all image
 formats so the existing crash cleanup recognizes it without a migration or
 additional persisted state. Retention limits and protection are format independent.
+
+## Native draft file transfer (#573)
+
+The same upload and managed-file lifecycle also accept `kind: file` and an
+original filename. A file is a single UTF-8 leaf (up to 217 bytes; no path
+separators, control characters, Windows-invalid characters, trailing dots or
+spaces). The existing flat root stores it as `<id>--<filename>`; only the
+known managed ID is stripped when building the ordinary provider file part.
+The collector verifies the same name rule and exact ID and parent before
+unlinking. This keeps physical accounting, crash temporaries, and retention in
+the existing store without a migration or a second name record. File uploads
+are not sniffed at commit; normal send preparation still decides what can be
+sent. Existing `clipboard_days` and `clipboard_bytes` cover all managed files.
 
 ## Managed paths as ordinary attachment paths (#79)
 

@@ -36,6 +36,8 @@ pub(crate) async fn upload(
         draft,
         DraftImageAction::Begin {
             encoded_bytes: bytes.len() as u64,
+            kind: None,
+            filename: None,
         },
     )
     .await?
@@ -71,7 +73,7 @@ pub(crate) async fn upload(
     Ok(UiAttachment {
         id: attachment.id,
         path: attachment.path,
-        kind: "image".into(),
+        kind: attachment.kind.as_str().into(),
         state: "ready".into(),
         position: None,
     })

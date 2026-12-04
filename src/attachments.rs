@@ -176,6 +176,7 @@ pub struct AddPlan {
 #[derive(Clone, Debug)]
 struct Selected {
     id: String,
+    managed_id: Option<String>,
     source_node_id: String,
     source_element_index: usize,
     path: PathBuf,
@@ -190,6 +191,18 @@ struct Selected {
     detached: bool,
 }
 impl Selected {
+    fn filename(&self) -> std::borrow::Cow<'_, str> {
+        let leaf = self.path.file_name().unwrap_or_default().to_string_lossy();
+        if let (Some(id), Some(leaf)) = (
+            &self.managed_id,
+            self.path.file_name().and_then(|leaf| leaf.to_str()),
+        ) && let Some(name) = original_upload_filename(id, leaf)
+        {
+            return name.into();
+        }
+        leaf
+    }
+
     fn omission_for(&self, observation: Option<&Observation>) -> Option<OmissionReason> {
         self.omission.or_else(|| match observation {
             None => Some(OmissionReason::AttachmentUnavailable),
@@ -761,7 +774,7 @@ impl AttachmentService {
                             let content_bytes = &encoded[&s.path];
                             let data =
                                 format!("data:{};base64,{}", content.mime, content_bytes.base64);
-                            expansion.push(if s.kind==AttachmentKind::Image{json!({"type":"input_image","image_url":data,"detail":"auto"})}else{json!({"type":"input_file","filename":s.path.file_name().unwrap_or_default().to_string_lossy(),"file_data":data})});
+                            expansion.push(if s.kind==AttachmentKind::Image{json!({"type":"input_image","image_url":data,"detail":"auto"})}else{json!({"type":"input_file","filename":s.filename(),"file_data":data})});
                             result._resources.push(content_bytes.clone());
                         }
                     }
@@ -1460,27 +1473,65 @@ pub fn infer_kind(path: &Path) -> AttachmentKind {
     }
 }
 
+/// Leave space for the 36-byte UUID and the `--` delimiter in a 255-byte leaf.
+pub(crate) fn valid_upload_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 217
+        && !name.ends_with(['.', ' '])
+        && !name
+            .chars()
+            .any(|c| c.is_control() || "/\\:*?\"<>|".contains(c))
+}
+
+fn original_upload_filename<'a>(id: &str, leaf: &'a str) -> Option<&'a str> {
+    let name = leaf.strip_prefix(id)?.strip_prefix("--")?;
+    (valid_upload_filename(name)
+        && uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.hyphenated().to_string() == id))
+    .then_some(name)
+}
+
+enum ManagedFilename {
+    Image(ImageFormat),
+    File(String),
+}
+impl ManagedFilename {
+    fn kind(&self) -> AttachmentKind {
+        match self {
+            Self::Image(_) => AttachmentKind::Image,
+            Self::File(_) => AttachmentKind::File,
+        }
+    }
+
+    fn leaf(&self, id: &str) -> String {
+        match self {
+            Self::Image(format) => format.managed_filename(id),
+            Self::File(name) => format!("{id}--{name}"),
+        }
+    }
+}
+
 #[derive(Clone)]
-pub struct ManagedImage {
+pub struct ManagedFile {
     pub id: String,
     pub path: PathBuf,
     pub raw_size: u64,
+    kind: AttachmentKind,
     _pin: PinLease,
 }
-impl std::fmt::Debug for ManagedImage {
+impl std::fmt::Debug for ManagedFile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ManagedImage")
+        f.debug_struct("ManagedFile")
             .field("id", &self.id)
             .field("path", &self.path)
             .field("raw_size", &self.raw_size)
             .finish()
     }
 }
-impl ManagedImage {
+impl ManagedFile {
     pub fn planned(&self) -> PlannedAttachment {
         PlannedAttachment {
             path: self.path.clone(),
-            kind: AttachmentKind::Image,
+            kind: self.kind,
             observed_bytes: Some(self.raw_size),
             managed_id: Some(self.id.clone()),
         }
@@ -1495,20 +1546,24 @@ pub struct ManagedGcReport {
     pub remaining_bytes: u64,
     /// A background unit was deferred at its DB step budget; the next pass resumes.
     pub deferred: bool,
-    /// When the oldest retained ready image becomes collectable by age.
+    /// When the oldest retained ready file becomes collectable by age.
     pub next_due: Option<chrono::DateTime<chrono::Utc>>,
 }
 impl AttachmentService {
-    /// Keep ManagedImage alive until the draft is attached transactionally or
-    /// discarded: its lease protects unselected images during draft preparation.
+    /// Keep ManagedFile alive until the draft is attached transactionally or
+    /// discarded: its lease protects unselected managed files during draft preparation.
     pub async fn save_clipboard_pixels(
         &self,
         pixels: clipboard::ClipboardPixels,
         cancel: CancellationToken,
-    ) -> Result<ManagedImage, ApiError> {
+    ) -> Result<ManagedFile, ApiError> {
         pixels.validate()?;
-        self.write_managed_image(ImageFormat::Png, move || pixels.encode_png(), cancel)
-            .await
+        self.write_managed_file(
+            ManagedFilename::Image(ImageFormat::Png),
+            move || pixels.encode_png(),
+            cancel,
+        )
+        .await
     }
 
     /// Commit an encoded transfer using the same managed writer as clipboard capture.
@@ -1516,15 +1571,15 @@ impl AttachmentService {
         &self,
         bytes: Vec<u8>,
         cancel: CancellationToken,
-    ) -> Result<ManagedImage, ApiError> {
+    ) -> Result<ManagedFile, ApiError> {
         let format = ImageFormat::sniff(&bytes).ok_or_else(|| {
             ApiError::new(
                 ErrorCode::InvalidArgument,
                 "Uploaded image must be PNG, JPEG, GIF, or WebP",
             )
         })?;
-        self.write_managed_image(
-            format,
+        self.write_managed_file(
+            ManagedFilename::Image(format),
             move || {
                 if matches!(format, ImageFormat::Png) {
                     clipboard::validate_png(&bytes)?;
@@ -1536,12 +1591,22 @@ impl AttachmentService {
         .await
     }
 
-    async fn write_managed_image(
+    async fn save_uploaded_file(
         &self,
-        format: ImageFormat,
+        filename: String,
+        bytes: Vec<u8>,
+        cancel: CancellationToken,
+    ) -> Result<ManagedFile, ApiError> {
+        self.write_managed_file(ManagedFilename::File(filename), move || Ok(bytes), cancel)
+            .await
+    }
+
+    async fn write_managed_file(
+        &self,
+        name: ManagedFilename,
         encode: impl FnOnce() -> Result<Vec<u8>, ApiError> + Send + 'static,
         cancel: CancellationToken,
-    ) -> Result<ManagedImage, ApiError> {
+    ) -> Result<ManagedFile, ApiError> {
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
@@ -1550,7 +1615,7 @@ impl AttachmentService {
             .data_dir
             .join("managed")
             .join("clipboard")
-            .join(format.managed_filename(&managed));
+            .join(name.leaf(&managed));
         let temporary = self
             .data_dir
             .join("tmp")
@@ -1572,7 +1637,7 @@ impl AttachmentService {
                 if bytes.len() as u64 > limit {
                     return Err(ApiError::new(
                         ErrorCode::InputLimit,
-                        "Encoded managed image exceeds the single-attachment limit",
+                        "Managed file exceeds the single-attachment limit",
                     ));
                 }
                 std::fs::create_dir_all(output.parent().expect("managed parent"))
@@ -1596,10 +1661,10 @@ impl AttachmentService {
                 drop(file);
                 std::fs::rename(&temporary, &output).map_err(|e| io_error(e.to_string()))?;
                 // The file contents are durable before the rename. Persist both
-                // directory entries before publishing this managed image as ready.
+                // directory entries before publishing this managed file as ready.
                 #[cfg(unix)]
                 for parent in [output.parent(), temporary.parent()] {
-                    std::fs::File::open(parent.expect("managed image parent"))
+                    std::fs::File::open(parent.expect("managed file parent"))
                         .and_then(|directory| directory.sync_all())
                         .map_err(|e| io_error(e.to_string()))?;
                 }
@@ -1623,14 +1688,15 @@ impl AttachmentService {
         if changed != 1 {
             return Err(stale());
         }
-        // A new ready image can push retained bytes past clipboard_bytes.
+        // A new ready file can push retained bytes past clipboard_bytes.
         self.database
             .signals()
             .mark(crate::maintenance::Work::Managed);
-        Ok(ManagedImage {
+        Ok(ManagedFile {
             id: managed,
             path,
             raw_size: size,
+            kind: name.kind(),
             _pin: lease,
         })
     }
@@ -1638,7 +1704,7 @@ impl AttachmentService {
         &self,
         adapter: &clipboard::ClipboardAdapter,
         cancel: CancellationToken,
-    ) -> Result<ManagedImage, ApiError> {
+    ) -> Result<ManagedFile, ApiError> {
         let pixels = adapter
             .capture(self.config.io.file_prepare_timeout_ms, cancel.clone())
             .await?;
@@ -1896,13 +1962,16 @@ impl AttachmentService {
             let owned = self.data_dir.join("managed").join("clipboard");
             let filename = path.file_name().and_then(|s| s.to_str());
             if path.parent() != Some(owned.as_path())
-                || !ImageFormat::ALL
-                    .into_iter()
-                    .any(|format| filename == Some(format.managed_filename(&id).as_str()))
+                || !filename.is_some_and(|name| {
+                    ImageFormat::ALL
+                        .into_iter()
+                        .any(|format| name == format.managed_filename(&id))
+                        || original_upload_filename(&id, name).is_some()
+                })
             {
                 report.failed.push((
                     id,
-                    "Refused to unlink a path outside owned clipboard files".into(),
+                    "Refused to unlink a path outside owned managed files".into(),
                 ));
                 continue;
             }
@@ -1949,7 +2018,7 @@ impl AttachmentService {
     }
 }
 
-/// All managed image formats share the same crash-cleanup temporary name.
+/// All managed files share the same crash-cleanup temporary name.
 const TEMPORARY_SUFFIX: &str = ".png.tmp";
 /// Control file worker: unlink crash-left temporaries by id.
 fn unlink_temporaries(directory: &std::path::Path, ids: Vec<String>) -> Result<(), ApiError> {
@@ -1979,6 +2048,7 @@ mod preparation_tests {
                 .iter()
                 .enumerate()
                 .map(|(i, path)| Selected {
+                    managed_id: None,
                     id: format!("slot-{i}"),
                     source_node_id: "user".into(),
                     source_element_index: i,
@@ -2207,8 +2277,8 @@ mod save_tests {
             let service = service.clone();
             async move {
                 service
-                    .write_managed_image(
-                        ImageFormat::Png,
+                    .write_managed_file(
+                        ManagedFilename::Image(ImageFormat::Png),
                         move || {
                             let _ = started.send(());
                             let _ = gate.recv();

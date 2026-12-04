@@ -1254,7 +1254,11 @@ mod frame_delivery_tests {
             Command::DraftImage(crate::protocol::DraftImageArgs {
                 instance_id: "instance".into(),
                 draft_id: "draft".into(),
-                action: crate::protocol::DraftImageAction::Begin { encoded_bytes: 10 },
+                action: crate::protocol::DraftImageAction::Begin {
+                    encoded_bytes: 10,
+                    kind: None,
+                    filename: None,
+                },
             }),
             Command::Wait(crate::protocol::WaitArgs {
                 settlement_cursor: None,

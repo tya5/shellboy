@@ -747,11 +747,11 @@ Conversations, answers, reasoning and summaries are saved in the data directory
 without automatic expiry. Raw shell output and managed clipboard images are separate:
 
 - Terminal shell raw output: default seven days / total 1GiB (`retention.tool_raw_days`, `tool_raw_bytes`).
-- Managed images: default seven days / total 256MiB (`retention.clipboard_days`, `clipboard_bytes`).
+- Managed files: default seven days / total 256MiB (`retention.clipboard_days`, `clipboard_bytes`).
 
 Live shells, pins, selected images and saved drafts protect content from collection.
 Collection leaves history references and unavailability reasons, not recoverable raw content.
-Managed images live under `<data_dir>/managed/clipboard/`; their absolute `path` is not permanent storage. GC never deletes external originals.
+Managed files live under `<data_dir>/managed/clipboard/`; their absolute `path` is not permanent storage. GC never deletes external originals.
 
 While the owner runs, GC starts automatically and repeats about one minute after each pass;
 raw/history DB work uses batches of up to 128 records, not a 128-per-minute quota.

@@ -657,11 +657,11 @@ Run とは独立して監視コマンドを動かすには、`shellboy service a
 shellの生出力と管理されたクリップボード画像は別に扱います。
 
 - 終了したshellの生出力：既定7日 / 合計1GiB（`retention.tool_raw_days`、`tool_raw_bytes`）。
-- 管理画像：既定7日 / 合計256MiB（`retention.clipboard_days`、`clipboard_bytes`）。
+- 管理されたファイル（画像を含む）：既定7日 / 合計256MiB（`retention.clipboard_days`、`clipboard_bytes`）。
 
 動作中のshell、pin、選択中の画像、保存済み下書きなどは回収から保護されます。
 回収後も履歴の参照と読めない理由は残りますが、生の内容は復元できません。
-管理画像は `<data_dir>/managed/clipboard/` にありますが、絶対 `path` は恒久保存先ではありません。GCは外部の原本を消しません。
+管理されたファイル（画像を含む）は `<data_dir>/managed/clipboard/` にありますが、絶対 `path` は恒久保存先ではありません。GCは外部の原本を消しません。
 
 ownerの動作中にGCが自動で動き、処理後およそ1分で次の回収を始めます。
 生出力・履歴のDB処理は最大128件単位で進み、1分に128件という上限ではありません。
