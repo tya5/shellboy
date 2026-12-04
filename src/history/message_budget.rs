@@ -3,6 +3,8 @@ use crate::protocol::{MAX_FRAME_BYTES, Response};
 use serde_json::Value;
 use shellboy_protocol::history_reply::MessageProvenance;
 
+const MAX_RELATION_BYTES: usize = 4096;
+
 // Only official optional message/notification slots may be omitted; text stays intact.
 pub(crate) enum Slots {
     Body,
@@ -51,20 +53,23 @@ pub(crate) fn fit(response: &mut Response<Value>, slots: Slots) -> Result<(), se
     let mut schemas = Vec::new();
     for (path, field, value) in saved {
         let Some(mut value) = value else { continue };
-        if field == "message"
-            && let Some(schema) = value
+        let schema = if field == "message" {
+            value
                 .as_object_mut()
                 .and_then(|o| o.remove("answer_schema"))
-        {
-            if value.get("expect_reply") == Some(&Value::Bool(true)) && schema.is_object() {
-                schemas.push((path.clone(), schema));
-            }
-        }
+        } else {
+            None
+        };
+        let schema = schema.filter(|schema| {
+            value.get("expect_reply") == Some(&Value::Bool(true)) && schema.is_object()
+        });
         let bytes = serde_json::to_vec(&value)?;
         let valid = match field {
             "message" => serde_json::from_value::<MessageProvenance>(value.clone())
                 .ok()
-                .is_some_and(|relation| bytes.len() <= 4096 && valid(&value, &relation)),
+                .is_some_and(|relation| {
+                    bytes.len() <= MAX_RELATION_BYTES && valid(&value, &relation)
+                }),
             "notification" => std::str::from_utf8(&bytes)
                 .ok()
                 .and_then(super::notification::decode)
@@ -92,23 +97,25 @@ pub(crate) fn fit(response: &mut Response<Value>, slots: Slots) -> Result<(), se
         {
             used += charge;
             provenance.insert(field.into(), value);
+            if let Some(schema) = schema {
+                schemas.push((path, schema, bytes.len()));
+            }
         }
     }
     // A form must not displace any base relation or truncate a schema.
-    for (path, schema) in schemas {
+    for (path, schema, base) in schemas {
         let Some(message) = response
             .result
             .as_mut()
-            .and_then(|r| r.pointer_mut(&path))
+            .and_then(|r| r.pointer_mut(path))
             .and_then(Value::as_object_mut)
             .and_then(|p| p.get_mut("message"))
             .and_then(Value::as_object_mut)
         else {
             continue;
         };
-        let base = serde_json::to_vec(message)?.len();
         let charge = b",\"answer_schema\":".len() + serde_json::to_vec(&schema)?.len();
-        if base + charge <= 4096
+        if base + charge <= MAX_RELATION_BYTES
             && used
                 .checked_add(charge)
                 .is_some_and(|total| total <= MAX_FRAME_BYTES)

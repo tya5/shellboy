@@ -2,7 +2,7 @@
 use crate::protocol::{CommandPolicy, Validate};
 use crate::{
     app::Endpoint,
-    cli::PreparedCommand,
+    cli::{PreparedCommand, TypedCommand},
     protocol::{
         ApiError, Command, ErrorCode, Origin, PROTOCOL_VERSION, Request, Response, encode_frame,
         read_frame, read_frame_bytes, write_encoded_frame, write_frame,
@@ -175,100 +175,95 @@ fn decode_request_bytes(
     bytes: &[u8],
 ) -> Result<Result<Request, (Option<String>, ApiError)>, ApiError> {
     use crate::unique_json::RawMembers;
+    use serde_json::value::RawValue;
     let bad_json = |_| ApiError::new(ErrorCode::InvalidArgument, "invalid frame JSON");
-    if !bytes
+    let raw: &RawValue = serde_json::from_slice(bytes).map_err(bad_json)?;
+    let legacy = || {
+        Ok(Request::decode_frame(
+            serde_json::from_str(raw.get()).map_err(bad_json)?,
+        ))
+    };
+    if !raw.get().starts_with('{') {
+        return legacy();
+    }
+
+    let raw_members: RawMembers<'_> = serde_json::from_str(raw.get()).map_err(bad_json)?;
+    let command_names: std::collections::BTreeSet<_> = raw_members
+        .0
         .iter()
-        .copied()
-        .find(|b| !b.is_ascii_whitespace())
-        .is_some_and(|b| b == b'{')
+        .filter(|(k, _)| k == "command")
+        .filter_map(|(_, v)| serde_json::from_str::<String>(v.get()).ok())
+        .collect();
+    let mut policy = None;
+    // Inspect every args occurrence, including those a legacy last-wins parse would hide.
+    'classify: for (_, args) in raw_members
+        .0
+        .iter()
+        .filter(|(k, v)| k == "args" && v.get().starts_with('{'))
     {
-        return Ok(Request::decode_frame(
-            serde_json::from_slice(bytes).map_err(bad_json)?,
-        ));
-    }
-    let RawMembers(members) = serde_json::from_slice(bytes).map_err(bad_json)?;
-    let mut ask = false;
-    let mut reply = false;
-    let mut schema = false;
-    let mut action = false;
-    let mut argument_members = Vec::new();
-    for (index, (key, raw)) in members.iter().enumerate() {
-        if key == "command" {
-            match serde_json::from_str::<String>(raw.get()).ok().as_deref() {
-                Some("message.ask") => ask = true,
-                Some("message.reply") => reply = true,
-                _ => {}
-            }
-        } else if key == "args" && raw.get().starts_with('{') {
-            let RawMembers(args) = serde_json::from_str(raw.get()).map_err(bad_json)?;
-            schema |= args.iter().any(|(key, _)| key == "answer_schema");
-            action |= args
-                .iter()
-                .any(|(key, _)| matches!(key.as_str(), "action" | "answer"));
-            argument_members.push((index, args));
+        let members: RawMembers<'_> = serde_json::from_str(args.get()).map_err(bad_json)?;
+        for (name, _) in &members.0 {
+            let payload = match name.as_str() {
+                "answer_schema" if command_names.contains("message.ask") => {
+                    ("answer_schema", crate::typed_ask::SCHEMA_BYTES)
+                }
+                "action" | "answer" if command_names.contains("message.reply") => {
+                    ("answer", crate::typed_ask::ANSWER_BYTES)
+                }
+                _ => continue,
+            };
+            policy = Some((members, payload));
+            break 'classify;
         }
     }
-    let typed = (ask && schema) || (reply && action);
-    let id = || {
-        members
-            .iter()
-            .rev()
-            .find(|(key, _)| key == "operation_id")
-            .and_then(|(_, raw)| serde_json::from_str::<String>(raw.get()).ok())
-            .filter(|id| !id.trim().is_empty())
+    let Some((args, (payload, limit))) = policy else {
+        return legacy();
     };
-    let refused = |reason| {
-        Ok(Err((
-            id(),
-            ApiError::new(ErrorCode::InvalidArgument, "Invalid typed Ask JSON").details(
-                serde_json::json!({"reason":reason,"request_may_have_been_applied":false}),
-            ),
-        )))
+    let id = raw_members
+        .0
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "operation_id")
+        .and_then(|(_, raw)| serde_json::from_str::<String>(raw.get()).ok())
+        .filter(|id| !id.trim().is_empty());
+    let invalid = |reason| {
+        ApiError::new(ErrorCode::InvalidArgument, "Invalid typed Ask JSON")
+            .details(serde_json::json!({"reason":reason,"request_may_have_been_applied":false}))
     };
-    let mut frame = serde_json::Map::new();
-    let mut args = argument_members.into_iter().peekable();
-    for (index, (key, raw)) in members.iter().enumerate() {
-        if typed && frame.contains_key(key) {
-            return refused("duplicate_key");
-        }
-        let value = if args.peek().is_some_and(|(position, _)| *position == index) {
-            let (_, args) = args.next().expect("peeked argument object");
-            let mut values = serde_json::Map::new();
-            for (name, source) in args {
-                let value = if typed {
-                    if values.contains_key(&name) {
-                        return refused("duplicate_key");
-                    }
-                    if let Some(limit) = match name.as_str() {
-                        "answer_schema" => Some(crate::typed_ask::SCHEMA_BYTES),
-                        "answer" => Some(crate::typed_ask::ANSWER_BYTES),
-                        _ => None,
-                    } && let Err(error) =
-                        crate::typed_ask::check_bytes(source.get().len(), limit)
-                    {
-                        return Ok(Err((id(), error)));
-                    }
-                    match crate::typed_ask::decode_json(source, 0) {
-                        Ok(value) => value,
-                        Err(_) => return refused("invalid_typed_json"),
-                    }
+    let materialize = || {
+        let frame = raw_members.unique().map_err(|_| invalid("duplicate_key"))?;
+        let args = args.unique().map_err(|_| invalid("duplicate_key"))?;
+        let decode = |source, numeric| {
+            crate::unique_json::materialize(source, 9, &|text| {
+                if numeric {
+                    crate::typed_ask::exact_wire_integer(text)
                 } else {
-                    serde_json::from_str(source.get()).map_err(bad_json)?
-                };
-                values.insert(name, value);
-            }
-            Value::Object(values)
-        } else if typed {
-            match crate::typed_ask::decode_json(raw, 0) {
-                Ok(value) => value,
-                Err(_) => return refused("invalid_typed_json"),
-            }
-        } else {
-            serde_json::from_str(raw.get()).map_err(bad_json)?
+                    None
+                }
+            })
+            .map_err(|_| invalid("invalid_typed_json"))
         };
-        frame.insert(key.clone(), value);
-    }
-    Ok(Request::decode_frame(Value::Object(frame)))
+        let mut values = serde_json::Map::new();
+        for (name, source) in args {
+            let numeric = name == payload;
+            if numeric {
+                crate::typed_ask::check_bytes(source.get().len(), limit)?;
+            }
+            values.insert(name, decode(source, numeric)?);
+        }
+        let mut object = serde_json::Map::new();
+        for (key, source) in frame {
+            if key != "args" {
+                object.insert(key, decode(source, false)?);
+            }
+        }
+        object.insert("args".into(), Value::Object(values));
+        Ok(Value::Object(object))
+    };
+    Ok(match materialize() {
+        Ok(frame) => Request::decode_frame(frame),
+        Err(error) => Err((id, error)),
+    })
 }
 
 async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
@@ -922,49 +917,20 @@ async fn exchange_hello<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(welcome)
 }
 
-fn encode_request(
-    request: &Request,
-    typed_json: Option<Box<serde_json::value::RawValue>>,
-) -> Result<Vec<u8>, ApiError> {
-    use serde_json::value::{RawValue, to_raw_value};
-    use std::collections::BTreeMap;
-    let Some(raw) = typed_json else {
-        return encode_frame(request);
-    };
-    let invalid = || ApiError::new(ErrorCode::InvalidState, "Cannot encode typed CLI request");
-    let field = match &request.command {
-        Command::MessageAsk(_) => "answer_schema",
-        Command::MessageReply(crate::protocol::MessageReplyArgs::Typed(
-            crate::protocol::TypedMessageReply::Accept { .. },
-        )) => "answer",
-        _ => return Err(invalid()),
-    };
-    let frame = to_raw_value(request).map_err(|_| invalid())?;
-    let mut envelope: BTreeMap<String, Box<RawValue>> =
-        serde_json::from_str(frame.get()).map_err(|_| invalid())?;
-    let mut args: BTreeMap<String, Box<RawValue>> =
-        serde_json::from_str(envelope.get("args").ok_or_else(invalid)?.get())
-            .map_err(|_| invalid())?;
-    args.insert(field.into(), raw);
-    envelope.insert("args".into(), to_raw_value(&args).map_err(|_| invalid())?);
-    encode_frame(&envelope)
-}
-
 async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     endpoint: Endpoint,
-    PreparedCommand {
-        command,
-        typed_json,
-    }: PreparedCommand,
+    command: PreparedCommand,
     operation_id: Option<String>,
     origin: Option<Origin>,
     required_capability: Option<&str>,
     announce: Option<&mut (dyn FnMut(&str) + Send)>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
     let welcome = exchange_hello(&mut stream, &endpoint).await?;
-    let required_capability = required_capability
-        .or_else(|| matches!(command, Command::OperationCancel(_)).then_some("operation.cancel"));
+    let required_capability = required_capability.or_else(|| {
+        matches!(command, PreparedCommand::Plain(Command::OperationCancel(_)))
+            .then_some("operation.cancel")
+    });
     if let Some(capability) = required_capability
         && !welcome
             .capabilities
@@ -1002,8 +968,8 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     if let Some(announce) = announce {
         announce(&expected);
     }
-    let encoded = encode_request(&request, typed_json).map_err(|mut error| {
-        if matches!(request.command, Command::ThreadImport(_)) && error.code == ErrorCode::InputLimit {
+    let encoded = encode_frame(&request).map_err(|mut error| {
+        if matches!(request.command, PreparedCommand::Plain(Command::ThreadImport(_))) && error.code == ErrorCode::InputLimit {
             error = crate::thread_import::too_large();
         }
         error.hint = Some("The request was not sent. Reduce the input so the complete JSON request fits the frame limit, then retry".into());
@@ -1013,15 +979,16 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
         }));
         error
     })?;
-    let uncertain = |error| {
-        uncertain_reply(
-            error,
-            &expected,
-            request.command.name(),
-            request.command.is_read_only(),
-            request.command.requires_receipt(),
-        )
+    let (name, read_only, requires_receipt) = match &request.command {
+        PreparedCommand::Plain(command) => (
+            command.name(),
+            command.is_read_only(),
+            command.requires_receipt(),
+        ),
+        PreparedCommand::Typed(TypedCommand::Ask { .. }) => ("message.ask", false, true),
+        PreparedCommand::Typed(TypedCommand::Accept { .. }) => ("message.reply", false, true),
     };
+    let uncertain = |error| uncertain_reply(error, &expected, name, read_only, requires_receipt);
     write_encoded_frame(&mut stream, &encoded)
         .await
         .map_err(uncertain)?;

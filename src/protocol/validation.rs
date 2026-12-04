@@ -90,6 +90,47 @@ fn validate_recipient_name(name: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
+pub(crate) fn validate_reply_identity(
+    message_id: &str,
+    sender_label: Option<&str>,
+) -> Result<(), ApiError> {
+    nonempty(message_id, "message_id")?;
+    validate_sender_label(sender_label)
+}
+
+pub(crate) fn validate_ask_fields(
+    thread_id: Option<&str>,
+    to: Option<&str>,
+    deliver: Deliver,
+    text: &str,
+    sender_label: Option<&str>,
+) -> Result<(), ApiError> {
+    optional_nonempty(thread_id, "thread_id")?;
+    if thread_id.is_some() && to.is_some() {
+        return Err(invalid("message.ask takes a name or a Thread, not both"));
+    }
+    if thread_id.is_none() && deliver != Deliver::Next {
+        return Err(invalid("message.ask delivery timing requires a Thread"));
+    }
+    if let Some(name) = to {
+        validate_recipient_name(name)?;
+    }
+    nonempty(text, "text")?;
+    validate_sender_label(sender_label)
+}
+
+impl ValidateArgument for MessageAskArgs {
+    fn validate(&self) -> Result<(), ApiError> {
+        validate_ask_fields(
+            self.thread_id.as_deref(),
+            self.to.as_deref(),
+            self.deliver,
+            &self.text,
+            self.sender_label.as_deref(),
+        )
+    }
+}
+
 impl ValidateArgument for ThreadListArgs {
     fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit, MAX_LIST_LIMIT)?;
@@ -1255,20 +1296,7 @@ impl Validate for Command {
                 optional_nonempty(a.thread_id.as_deref(), "thread_id")?;
                 validate_sender_label(a.sender_label.as_deref())
             }
-            Self::MessageAsk(a) => {
-                optional_nonempty(a.thread_id.as_deref(), "thread_id")?;
-                if a.thread_id.is_some() && a.to.is_some() {
-                    return Err(invalid("message.ask takes a name or a Thread, not both"));
-                }
-                if a.thread_id.is_none() && a.deliver != super::Deliver::Next {
-                    return Err(invalid("message.ask delivery timing requires a Thread"));
-                }
-                if let Some(name) = &a.to {
-                    validate_recipient_name(name)?;
-                }
-                nonempty(&a.text, "text")?;
-                validate_sender_label(a.sender_label.as_deref())
-            }
+            Self::MessageAsk(a) => a.validate(),
             Self::IdResolve(a) => {
                 let chars = a.prefix.chars().count();
                 if !(8..36).contains(&chars) {
@@ -1278,8 +1306,7 @@ impl Validate for Command {
             }
             Self::MessageReply(a) => {
                 let (message_id, sender_label) = a.identity();
-                nonempty(message_id, "message_id")?;
-                validate_sender_label(sender_label)
+                validate_reply_identity(message_id, sender_label)
             }
             Self::MessagePending(a) => {
                 let ids = &a.thread_ids;

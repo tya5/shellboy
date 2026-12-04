@@ -96,46 +96,10 @@ fn integer(n: &Number) -> bool {
 
 #[cfg(test)]
 fn parse_json(bytes: &[u8]) -> serde_json::Result<Value> {
-    decode_json(serde_json::from_slice(bytes)?, 0)
+    crate::unique_json::materialize(serde_json::from_slice(bytes)?, 9, &exact_wire_integer)
 }
 
-pub(crate) fn decode_json(
-    raw: &serde_json::value::RawValue,
-    depth: usize,
-) -> serde_json::Result<Value> {
-    use crate::unique_json::RawMembers;
-    use serde_json::value::RawValue;
-    let invalid = |msg| <serde_json::Error as serde::de::Error>::custom(msg);
-    if depth > 8 {
-        return Err(invalid("typed JSON exceeds its nesting limit"));
-    }
-    let text = raw.get();
-    match text.as_bytes()[0] {
-        b'{' => {
-            let RawMembers(entries) = serde_json::from_str(text)?;
-            let mut out = Map::new();
-            for (key, child) in entries {
-                if out.contains_key(&key) {
-                    return Err(invalid("duplicate object key"));
-                }
-                out.insert(key, decode_json(child, depth + 1)?);
-            }
-            Ok(Value::Object(out))
-        }
-        b'[' => serde_json::from_str::<Vec<&RawValue>>(text)?
-            .into_iter()
-            .map(|child| decode_json(child, depth + 1))
-            .collect::<serde_json::Result<Vec<_>>>()
-            .map(Value::Array),
-        b'-' | b'0'..=b'9' => {
-            let value: Value = serde_json::from_str(text)?;
-            Ok(exact_wire_integer(text).map(Value::Number).unwrap_or(value))
-        }
-        _ => serde_json::from_str(text),
-    }
-}
-
-fn exact_wire_integer(raw: &str) -> Option<Number> {
+pub(crate) fn exact_wire_integer(raw: &str) -> Option<Number> {
     let (negative, digits) = raw.strip_prefix('-').map_or((false, raw), |s| (true, s));
     let (mantissa, exp) = digits.split_once(['e', 'E']).unwrap_or((digits, "0"));
     let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
