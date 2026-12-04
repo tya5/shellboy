@@ -250,6 +250,12 @@ enum InputError {
     LocalTime,
 }
 
+#[derive(Clone, Copy)]
+enum Detail {
+    Field,
+    Recovery,
+}
+
 pub(super) struct Form {
     pub message_id: String,
     question: Option<Question>,
@@ -258,6 +264,10 @@ pub(super) struct Form {
     input_error: Option<InputError>,
     pending: Option<uuid::Uuid>,
     owner_error: Option<(Option<usize>, String)>,
+    recovery: Option<String>,
+    detail: Option<Detail>,
+    reader: popup::Reader,
+    scroll: u16,
 }
 
 impl Form {
@@ -270,6 +280,10 @@ impl Form {
             input_error: None,
             pending: None,
             owner_error: None,
+            recovery: None,
+            detail: None,
+            reader: popup::Reader::default(),
+            scroll: 0,
         })
     }
 
@@ -288,7 +302,7 @@ impl Form {
     }
 
     pub(super) fn edit_text(&mut self, text: &str) {
-        if self.pending.is_some() || self.question.is_some() {
+        if self.pending.is_some() || self.question.is_some() || self.detail.is_some() {
             return;
         }
         let Some(Row::Field(index)) = self.rows().get(self.selected).copied() else {
@@ -316,7 +330,7 @@ impl Form {
                 self.selected = popup::move_selection(self.selected, -1, rows.len())
             }
             KeyCode::Enter => match row {
-                Row::Accept => match self.encode() {
+                Row::Accept if self.recovery.is_none() => match self.encode() {
                     Ok(answer) => return FormAction::Accept(answer),
                     Err((index, error)) => {
                         self.selected = rows
@@ -326,7 +340,8 @@ impl Form {
                         self.input_error = Some(error);
                     }
                 },
-                Row::Decline => return FormAction::Decline,
+                Row::Decline if self.recovery.is_none() => return FormAction::Decline,
+                Row::Accept | Row::Decline => {}
                 Row::Choice(index, choice) => self.ask.fields[index].select(choice),
                 Row::Field(index) => {
                     let field = &mut self.ask.fields[index];
@@ -430,8 +445,12 @@ impl Form {
     }
 
     fn show_owner_error(&mut self, pointer: &str, keyword: &str) {
-        let field = self.ask.fields.iter().position(|field| {
-            format!("/{}", field.key.replace('~', "~0").replace('/', "~1")) == pointer
+        let field = pointer.strip_prefix('/').and_then(|tail| {
+            let head = tail.split_once('/').map_or(tail, |(head, _)| head);
+            self.ask
+                .fields
+                .iter()
+                .position(|field| field.key.replace('~', "~0").replace('/', "~1") == head)
         });
         if let Some(index) = field {
             self.selected = self
@@ -454,6 +473,42 @@ impl Form {
             question.draw(frame, area, language, budget);
             return;
         }
+        if let Some(detail) = self.detail {
+            let (title, text) = match detail {
+                Detail::Recovery => (
+                    local!(
+                        language,
+                        "返信の結果を確認できません",
+                        "Reply outcome unconfirmed"
+                    ),
+                    self.recovery.as_deref().unwrap().to_owned(),
+                ),
+                Detail::Field => {
+                    let row = self.rows()[self.selected];
+                    let text = self.row_text(row, language);
+                    let text = match row {
+                        Row::Choice(index, _) => {
+                            format!("{}\n{text}", self.row_text(Row::Field(index), language))
+                        }
+                        _ => text,
+                    };
+                    (
+                        local!(language, "入力項目の詳細", "Focused entry details"),
+                        text,
+                    )
+                }
+            };
+            let footer = local!(
+                language,
+                "Up/Down 移動 | Esc 戻る",
+                "Up/Down Scroll | Esc Back"
+            );
+            let body = popup::panel(frame, area, title, "", footer);
+            self.scroll = self
+                .reader
+                .render_text(budget, frame, body, self.scroll, &text);
+            return;
+        }
         let title =
             self.ask
                 .title
@@ -471,6 +526,12 @@ impl Form {
         };
         let footer = if self.pending.is_some() {
             local!(language, "回答を送信中", "Submitting reply")
+        } else if self.recovery.is_some() {
+            local!(
+                language,
+                "返信結果は未確認 | F6 エラー詳細 | F4 項目詳細 | Esc 戻る",
+                "Reply outcome unconfirmed | F6 Error details | F4 Inspect | Esc Back"
+            )
         } else if matches!(self.input_error, Some(InputError::Number)) {
             local!(
                 language,
@@ -486,48 +547,61 @@ impl Form {
         } else {
             local!(
                 language,
-                "Up/Down 移動 | Enter 選択・実行\nDelete 未入力 | F3 質問 | Esc 戻る",
-                "Up/Down Move | Enter Select/Submit\nDelete Unset | F3 Question | Esc Back"
+                "Up/Down 移動 | Enter 選択・実行\nDelete 未入力 | F3 質問 | F4 項目詳細 | Esc 戻る",
+                "Up/Down Move | Enter Select/Submit\nDelete Unset | F3 Question | F4 Inspect | Esc Back"
             )
         };
         let body = popup::panel(frame, area, &plain(title), context, footer);
         let items = self
             .rows()
             .into_iter()
-            .map(|row| {
-                popup::Item::new(match row {
-                    Row::Accept => local!(language, "回答を送信", "Send answer").into(),
-                    Row::Decline => local!(language, "回答を辞退", "Decline").into(),
-                    Row::Field(index) => {
-                        let display = self.ask.fields[index].display(language);
-                        match self.owner_error.as_ref() {
-                            Some((Some(field), error)) if *field == index => {
-                                format!("{error}\n{display}")
-                            }
-                            _ => display,
-                        }
-                    }
-                    Row::Choice(index, choice) => {
-                        let field = &self.ask.fields[index];
-                        match &field.kind {
-                            Kind::Choice(choices) => format!(
-                                "  {}. {} {}",
-                                choice + 1,
-                                if field.selected(choice) { "(*)" } else { "( )" },
-                                plain(&choices[choice].title)
-                            ),
-                            Kind::Multiple { choices, .. } => format!(
-                                "  {} {}",
-                                if field.selected(choice) { "[x]" } else { "[ ]" },
-                                plain(&choices[choice].title)
-                            ),
-                            _ => unreachable!(),
-                        }
-                    }
-                })
-            })
+            .map(|row| popup::Item::new(self.row_text(row, language)))
             .collect();
         popup::list(frame, body, items, self.selected);
+    }
+
+    fn row_text(&self, row: Row, language: UiLanguage) -> String {
+        match row {
+            Row::Accept => local!(language, "回答を送信", "Send answer").into(),
+            Row::Decline => local!(language, "回答を辞退", "Decline").into(),
+            Row::Field(index) => {
+                let display = self.ask.fields[index].display(language);
+                match self.owner_error.as_ref() {
+                    Some((Some(field), error)) if *field == index => format!("{error}\n{display}"),
+                    _ => display,
+                }
+            }
+            Row::Choice(index, choice) => {
+                let field = &self.ask.fields[index];
+                match &field.kind {
+                    Kind::Choice(choices) => format!(
+                        "  {}. {} {}",
+                        choice + 1,
+                        if field.selected(choice) { "(*)" } else { "( )" },
+                        plain(&choices[choice].title)
+                    ),
+                    Kind::Multiple { choices, .. } => format!(
+                        "  {} {}",
+                        if field.selected(choice) { "[x]" } else { "[ ]" },
+                        plain(&choices[choice].title)
+                    ),
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+
+    fn open_detail(&mut self, detail: Detail) {
+        self.detail = Some(detail);
+        self.scroll = 0;
+    }
+
+    pub(super) fn reader_layout_bytes(&self) -> usize {
+        self.reader.layout_bytes()
+            + self
+                .question
+                .as_ref()
+                .map_or(0, |question| question.reader.layout_bytes())
     }
 }
 
@@ -623,7 +697,11 @@ impl Question {
             ),
             QuestionPage::Failed(error) => (
                 error.as_str(),
-                local!(language, "R 再取得 | Esc 戻る", "R Retry | Esc Back"),
+                local!(
+                    language,
+                    "R 再取得 | F5 辞退 | Esc 戻る",
+                    "R Retry | F5 Decline | Esc Back"
+                ),
             ),
             QuestionPage::Ready { next, text } => (
                 text.as_str(),
@@ -755,36 +833,65 @@ impl<H: Host> UiState<H> {
         if form.pending.is_some() || key.kind == crossterm::event::KeyEventKind::Release {
             return vec![];
         }
-        if let Some(question) = &mut form.question {
-            let bounds = question.reader.bounds();
-            if let Some(scroll) = popup::reader_key(key.code, question.scroll, bounds.visible) {
-                question.scroll = scroll.min(bounds.maximum);
-            } else {
-                match (&question.page, key.code) {
-                    (_, KeyCode::Esc) => self.typed_ask = None,
-                    (QuestionPage::Failed(_), KeyCode::Char('r' | 'R')) => {
-                        let cursor = question.cursor.clone();
-                        return vec![form.read_question(cursor)];
-                    }
-                    (QuestionPage::Ready { next, .. }, KeyCode::Enter)
-                        if key.kind == crossterm::event::KeyEventKind::Press
-                            && bounds.visible > 0
-                            && question.scroll == bounds.maximum =>
-                    {
-                        if let Some(cursor) = next.clone() {
-                            return vec![form.read_question(Some(cursor))];
-                        }
-                        form.question = None;
-                    }
-                    _ => {}
-                }
+        if form.detail.is_some() {
+            if key.code == KeyCode::Esc {
+                form.detail = None;
+                form.reader.clear();
+            } else if let Some(scroll) =
+                popup::reader_key(key.code, form.scroll, form.reader.bounds().visible)
+            {
+                form.scroll = scroll.min(form.reader.bounds().maximum);
             }
             return vec![];
         }
-        if key.code == KeyCode::F(3) {
-            return vec![form.read_question(None)];
-        }
-        let reply = match form.key(key) {
+        let action = if let Some(question) = &mut form.question {
+            let bounds = question.reader.bounds();
+            if matches!(question.page, QuestionPage::Failed(_))
+                && key.code == KeyCode::F(5)
+                && key.kind == crossterm::event::KeyEventKind::Press
+                && form.recovery.is_none()
+            {
+                FormAction::Decline
+            } else {
+                if let Some(scroll) = popup::reader_key(key.code, question.scroll, bounds.visible) {
+                    question.scroll = scroll.min(bounds.maximum);
+                } else {
+                    match (&question.page, key.code) {
+                        (_, KeyCode::Esc) => self.typed_ask = None,
+                        (QuestionPage::Failed(_), KeyCode::Char('r' | 'R')) => {
+                            let cursor = question.cursor.clone();
+                            return vec![form.read_question(cursor)];
+                        }
+                        (QuestionPage::Ready { next, .. }, KeyCode::Enter)
+                            if key.kind == crossterm::event::KeyEventKind::Press
+                                && bounds.visible > 0
+                                && question.scroll == bounds.maximum =>
+                        {
+                            if let Some(cursor) = next.clone() {
+                                return vec![form.read_question(Some(cursor))];
+                            }
+                            form.question = None;
+                        }
+                        _ => {}
+                    }
+                }
+                return vec![];
+            }
+        } else {
+            match key.code {
+                KeyCode::F(3) if form.recovery.is_none() => return vec![form.read_question(None)],
+                KeyCode::F(4) => {
+                    form.open_detail(Detail::Field);
+                    return vec![];
+                }
+                KeyCode::F(6) if form.recovery.is_some() => {
+                    form.open_detail(Detail::Recovery);
+                    return vec![];
+                }
+                _ => form.key(key),
+            }
+        };
+        let reply = match action {
             FormAction::Close => {
                 self.typed_ask = None;
                 return vec![];
@@ -827,7 +934,14 @@ impl<H: Host> UiState<H> {
             }
             Err(error) => {
                 form.pending = None;
-                if let Some(fields) = H::error_fields(&error)
+                if H::error_fields(&error)
+                    .and_then(|fields| fields["request_may_have_been_applied"].as_bool())
+                    == Some(true)
+                {
+                    form.recovery = Some(H::error_details(&error));
+                    form.question = None;
+                    form.open_detail(Detail::Recovery);
+                } else if let Some(fields) = H::error_fields(&error)
                     && let (Some(field), Some(keyword)) =
                         (fields["field"].as_str(), fields["keyword"].as_str())
                 {
@@ -884,6 +998,49 @@ mod form_tests {
             form.encode_with_offset(offset),
             Err((0, InputError::LocalTime))
         ));
+    }
+
+    #[test]
+    fn typed_ask_focused_reader_shows_content_beyond_the_list_width() {
+        let prefix = "Shared wording ".repeat(14);
+        let mut form = Form::new(
+            "ask-1".into(),
+            &json!({"type":"object","properties":{
+                "count":{"type":"integer","title":format!("{prefix}Quantity"),"maximum":5},
+                "tier":{"type":"string","oneOf":[
+                    {"const":"a","title":format!("{prefix}Amber")},
+                    {"const":"b","title":format!("{prefix}Cobalt")}
+                ]}
+            }}),
+        )
+        .unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(50, 22)).unwrap();
+        let mut render = |form: &mut Form| -> String {
+            let frame = terminal
+                .draw(|frame| form.draw(frame, frame.area(), UiLanguage::En, 1024 * 1024))
+                .unwrap();
+            frame
+                .buffer
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect()
+        };
+        form.edit_text("4321");
+        assert!(!render(&mut form).contains("4321"));
+        form.open_detail(Detail::Field);
+        let field = render(&mut form);
+        for text in ["Quantity", "<= 5", "4321"] {
+            assert!(field.contains(text), "focused field must show {text}");
+        }
+        let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        form.key(down);
+        form.key(down);
+        let amber = render(&mut form);
+        assert!(amber.contains("Amber") && !amber.contains("Cobalt"));
+        form.key(down);
+        let cobalt = render(&mut form);
+        assert!(cobalt.contains("Cobalt") && !cobalt.contains("Amber"));
     }
 
     #[test]
