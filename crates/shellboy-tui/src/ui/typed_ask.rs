@@ -1,0 +1,544 @@
+//! Presentation and draft values for a Core-admitted typed ask.
+use serde_json::{Map, Value};
+
+pub(super) struct TypedAsk {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub fields: Vec<Field>,
+}
+
+pub(super) struct Field {
+    key: String,
+    pub label: String,
+    pub description: Option<String>,
+    pub required: bool,
+    pub kind: Kind,
+    pub draft: Option<Value>,
+}
+
+pub(super) enum Kind {
+    String {
+        min: Option<u64>,
+        max: Option<u64>,
+        format: Option<String>,
+    },
+    Number {
+        integer: bool,
+        min: Option<serde_json::Number>,
+        max: Option<serde_json::Number>,
+    },
+    Boolean,
+    Choice(Vec<Choice>),
+    Multiple {
+        choices: Vec<Choice>,
+        min: Option<u64>,
+        max: Option<u64>,
+    },
+}
+
+pub(super) struct Choice {
+    pub title: String,
+    value: String,
+}
+
+impl TypedAsk {
+    // Read the supported presentation shape, not the owner's admission rules.
+    pub(super) fn from_schema(schema: &Value) -> Option<Self> {
+        let text = |key: &str| schema[key].as_str().map(str::to_owned);
+        let fields = schema["properties"]
+            .as_object()?
+            .iter()
+            .map(|(key, value)| {
+                Field::new(
+                    key,
+                    value,
+                    schema["required"].as_array().is_some_and(|required| {
+                        required.iter().any(|name| name.as_str() == Some(key))
+                    }),
+                )
+            })
+            .collect::<Option<_>>()?;
+        Some(Self {
+            title: text("title"),
+            description: text("description"),
+            fields,
+        })
+    }
+
+    pub(super) fn answer(&self) -> Map<String, Value> {
+        self.fields
+            .iter()
+            .filter_map(|field| Some((field.key.clone(), field.draft.clone()?)))
+            .collect()
+    }
+}
+
+impl Field {
+    fn new(key: &str, schema: &Value, required: bool) -> Option<Self> {
+        let text = |key: &str| schema[key].as_str().map(str::to_owned);
+        let count = |key: &str| schema[key].as_u64();
+        let number = |key: &str| schema[key].as_number().cloned();
+        let kind = match schema["type"].as_str()? {
+            "string" if schema.get("oneOf").is_some() => Kind::Choice(choices(&schema["oneOf"])?),
+            "string" => Kind::String {
+                min: count("minLength"),
+                max: count("maxLength"),
+                format: text("format"),
+            },
+            "number" | "integer" => Kind::Number {
+                integer: schema["type"] == "integer",
+                min: number("minimum"),
+                max: number("maximum"),
+            },
+            "boolean" => Kind::Boolean,
+            "array" => Kind::Multiple {
+                choices: choices(&schema["items"]["anyOf"])?,
+                min: count("minItems"),
+                max: count("maxItems"),
+            },
+            _ => return None,
+        };
+        Some(Self {
+            key: key.to_owned(),
+            label: text("title").unwrap_or_else(|| key.to_owned()),
+            description: text("description"),
+            required,
+            kind,
+            draft: schema.get("default").cloned(),
+        })
+    }
+
+    pub(super) fn select(&mut self, index: usize) {
+        match &self.kind {
+            Kind::Choice(choices) => {
+                if let Some(choice) = choices.get(index) {
+                    self.draft = Some(Value::String(choice.value.clone()));
+                }
+            }
+            Kind::Multiple { choices, .. } => {
+                if let Some(choice) = choices.get(index) {
+                    let value = Value::String(choice.value.clone());
+                    let selected = self.draft.get_or_insert_with(|| Value::Array(Vec::new()));
+                    if let Some(selected) = selected.as_array_mut() {
+                        if let Some(index) = selected.iter().position(|item| item == &value) {
+                            selected.remove(index);
+                        } else {
+                            selected.push(value);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn selected(&self, index: usize) -> bool {
+        match (&self.kind, &self.draft) {
+            (Kind::Choice(choices), Some(Value::String(value))) => choices
+                .get(index)
+                .is_some_and(|choice| &choice.value == value),
+            (Kind::Multiple { choices, .. }, Some(Value::Array(values))) => {
+                choices.get(index).is_some_and(|choice| {
+                    values
+                        .iter()
+                        .any(|value| value.as_str() == Some(choice.value.as_str()))
+                })
+            }
+            _ => false,
+        }
+    }
+}
+
+fn choices(schema: &Value) -> Option<Vec<Choice>> {
+    schema
+        .as_array()?
+        .iter()
+        .map(|choice| {
+            Some(Choice {
+                title: choice["title"].as_str()?.to_owned(),
+                value: choice["const"].as_str()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn typed_ask_projects_labels_and_emits_choice_values_without_validating_constraints() {
+        let mut ask = TypedAsk::from_schema(&json!({
+            "type": "object", "title": "Configure", "description": "Choose preferences",
+            "required": ["tier", "tags", "account"], "properties": {
+                "tier": {"type": "string", "oneOf": [{"const": "p", "title": "Premium"}]},
+                "tags": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"anyOf": [{"const": "n", "title": "News"}]}},
+                "alerts": {"type": "boolean", "default": false},
+                "account": {"type": "string", "title": "Email", "description": "Work address", "format": "email", "minLength": 4, "maxLength": 32},
+                "count": {"type": "integer", "minimum": 1, "maximum": 5}
+            }
+        })).unwrap();
+        assert_eq!(ask.title.as_deref(), Some("Configure"));
+        assert_eq!(ask.description.as_deref(), Some("Choose preferences"));
+        for field in &mut ask.fields {
+            match &field.kind {
+                Kind::Choice(choices) => {
+                    assert_eq!(choices[0].title, "Premium");
+                    field.select(0);
+                    assert!(field.selected(0));
+                }
+                Kind::Multiple { min, max, .. } => {
+                    assert_eq!((*min, *max), (Some(1), Some(2)));
+                    field.select(0);
+                    assert!(field.selected(0));
+                    field.select(0);
+                    assert!(!field.selected(0));
+                }
+                Kind::String { min, max, format } => {
+                    assert_eq!(
+                        (*min, *max, format.as_deref()),
+                        (Some(4), Some(32), Some("email"))
+                    );
+                    assert_eq!(field.label, "Email");
+                    assert_eq!(field.description.as_deref(), Some("Work address"));
+                    assert!(field.required);
+                }
+                Kind::Number { integer, min, max } => {
+                    assert!(*integer);
+                    assert_eq!(min.as_ref().and_then(serde_json::Number::as_i64), Some(1));
+                    assert_eq!(max.as_ref().and_then(serde_json::Number::as_i64), Some(5));
+                    field.draft = Some(json!(9));
+                }
+                Kind::Boolean => {}
+            }
+        }
+        assert_eq!(
+            Value::Object(ask.answer()),
+            json!({"tier":"p", "tags":[], "alerts":false, "count":9})
+        );
+    }
+}
+
+use super::{i18n::local, popup};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{Frame, layout::Rect};
+use shellboy_protocol::startup::UiLanguage;
+
+#[derive(Clone, Copy)]
+enum Row {
+    Field(usize),
+    Choice(usize, usize),
+    Accept,
+    Decline,
+}
+
+pub(super) enum FormAction {
+    Close,
+    Accept(Map<String, Value>),
+    Decline,
+    None,
+}
+
+pub(super) struct Form {
+    pub message_id: String,
+    question: String,
+    ask: TypedAsk,
+    selected: usize,
+    invalid_number: bool,
+}
+
+impl Form {
+    pub(super) fn new(message_id: String, question: String, schema: &Value) -> Option<Self> {
+        Some(Self {
+            message_id,
+            question,
+            ask: TypedAsk::from_schema(schema)?,
+            selected: 0,
+            invalid_number: false,
+        })
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for (index, field) in self.ask.fields.iter().enumerate() {
+            rows.push(Row::Field(index));
+            let choices = match &field.kind {
+                Kind::Choice(choices) | Kind::Multiple { choices, .. } => choices.len(),
+                _ => 0,
+            };
+            rows.extend((0..choices).map(|choice| Row::Choice(index, choice)));
+        }
+        rows.extend([Row::Accept, Row::Decline]);
+        rows
+    }
+
+    pub(super) fn edit_text(&mut self, text: &str) {
+        let Some(Row::Field(index)) = self.rows().get(self.selected).copied() else {
+            return;
+        };
+        let field = &mut self.ask.fields[index];
+        if matches!(field.kind, Kind::String { .. } | Kind::Number { .. }) {
+            let mut value = field.draft.take().map_or_else(String::new, input_text);
+            value.extend(text.chars().filter(|ch| !ch.is_control()));
+            field.draft = Some(Value::String(value));
+            self.invalid_number = false;
+        }
+    }
+
+    pub(super) fn key(&mut self, key: KeyEvent) -> FormAction {
+        let rows = self.rows();
+        let row = rows[self.selected];
+        match key.code {
+            KeyCode::Esc => return FormAction::Close,
+            KeyCode::Down | KeyCode::Tab => {
+                self.selected = popup::move_selection(self.selected, 1, rows.len())
+            }
+            KeyCode::Up | KeyCode::BackTab => {
+                self.selected = popup::move_selection(self.selected, -1, rows.len())
+            }
+            KeyCode::Enter => match row {
+                Row::Accept => match self.encode() {
+                    Ok(answer) => return FormAction::Accept(answer),
+                    Err(index) => {
+                        self.selected = rows
+                            .iter()
+                            .position(|row| matches!(row, Row::Field(field) if *field == index))
+                            .unwrap();
+                        self.invalid_number = true;
+                    }
+                },
+                Row::Decline => return FormAction::Decline,
+                Row::Choice(index, choice) => self.ask.fields[index].select(choice),
+                Row::Field(index) => {
+                    let field = &mut self.ask.fields[index];
+                    if matches!(field.kind, Kind::Boolean) {
+                        field.draft = Some(Value::Bool(
+                            !field
+                                .draft
+                                .as_ref()
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false),
+                        ));
+                    } else if matches!(field.kind, Kind::String { .. }) && field.draft.is_none() {
+                        field.draft = Some(Value::String(String::new()));
+                    }
+                }
+            },
+            KeyCode::Char(' ') if matches!(row, Row::Choice(..)) => {
+                if let Row::Choice(index, choice) = row {
+                    self.ask.fields[index].select(choice);
+                }
+            }
+            KeyCode::Delete => {
+                if let Row::Field(index) | Row::Choice(index, _) = row {
+                    self.ask.fields[index].draft = None;
+                    self.invalid_number = false;
+                }
+            }
+            KeyCode::Backspace => {
+                if let Row::Field(index) = row {
+                    let field = &mut self.ask.fields[index];
+                    if matches!(field.kind, Kind::String { .. } | Kind::Number { .. })
+                        && let Some(draft) = field.draft.take()
+                    {
+                        let mut text = input_text(draft);
+                        text.pop();
+                        field.draft =
+                            if text.is_empty() && matches!(field.kind, Kind::Number { .. }) {
+                                None
+                            } else {
+                                Some(Value::String(text))
+                            };
+                        self.invalid_number = false;
+                    }
+                }
+            }
+            KeyCode::Char(ch)
+                if !key.modifiers.intersects(
+                    KeyModifiers::ALT | KeyModifiers::CONTROL | KeyModifiers::SUPER,
+                ) =>
+            {
+                self.edit_text(ch.encode_utf8(&mut [0; 4]));
+            }
+            _ => {}
+        }
+        FormAction::None
+    }
+
+    fn encode(&self) -> Result<Map<String, Value>, usize> {
+        let mut answer = self.ask.answer();
+        for (index, field) in self.ask.fields.iter().enumerate() {
+            if let (Kind::Number { .. }, Some(Value::String(text))) = (&field.kind, &field.draft) {
+                let number = text.parse::<serde_json::Number>().map_err(|_| index)?;
+                answer.insert(field.key.clone(), Value::Number(number));
+            }
+        }
+        Ok(answer)
+    }
+
+    pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect, language: UiLanguage) {
+        let title =
+            self.ask
+                .title
+                .as_deref()
+                .unwrap_or(local!(language, "回答フォーム", "Reply form"));
+        let context = match &self.ask.description {
+            Some(description) => format!("{}\n{}", plain(&self.question), plain(description)),
+            None => plain(&self.question),
+        };
+        let footer = if self.invalid_number {
+            local!(
+                language,
+                "数値を入力してください | Delete 未入力",
+                "Enter a JSON number | Delete Unset"
+            )
+        } else {
+            local!(
+                language,
+                "Up/Down 移動 | Enter 選択・実行 | Delete 未入力 | Esc 戻る",
+                "Up/Down Move | Enter Select/Submit | Delete Unset | Esc Back"
+            )
+        };
+        let body = popup::panel(frame, area, &plain(title), &context, footer);
+        let items = self
+            .rows()
+            .into_iter()
+            .map(|row| {
+                popup::Item::new(match row {
+                    Row::Accept => local!(language, "回答を送信", "Send answer").into(),
+                    Row::Decline => local!(language, "回答を辞退", "Decline").into(),
+                    Row::Field(index) => self.ask.fields[index].display(language),
+                    Row::Choice(index, choice) => {
+                        let field = &self.ask.fields[index];
+                        match &field.kind {
+                            Kind::Choice(choices) => format!(
+                                "  {}. {} {}",
+                                choice + 1,
+                                if field.selected(choice) { "(*)" } else { "( )" },
+                                plain(&choices[choice].title)
+                            ),
+                            Kind::Multiple { choices, .. } => format!(
+                                "  {} {}",
+                                if field.selected(choice) { "[x]" } else { "[ ]" },
+                                plain(&choices[choice].title)
+                            ),
+                            _ => unreachable!(),
+                        }
+                    }
+                })
+            })
+            .collect();
+        popup::list(frame, body, items, self.selected);
+    }
+}
+
+fn plain(text: &str) -> String {
+    shellboy_protocol::plain_text::sanitize_plain(text, 0).0
+}
+
+fn input_text(value: Value) -> String {
+    match value {
+        Value::String(text) => text,
+        value => value.to_string(),
+    }
+}
+
+impl Field {
+    fn display(&self, language: UiLanguage) -> String {
+        fn bounds<T: std::fmt::Display>(min: Option<T>, max: Option<T>) -> String {
+            match (min, max) {
+                (None, None) => String::new(),
+                (Some(min), None) => format!(" >= {min}"),
+                (None, Some(max)) => format!(" <= {max}"),
+                (Some(min), Some(max)) => format!(" {min} .. {max}"),
+            }
+        }
+        let hint = match &self.kind {
+            Kind::String { min, max, format } => format!(
+                "{}{}",
+                format
+                    .as_deref()
+                    .unwrap_or(local!(language, "文字列", "Text")),
+                bounds(*min, *max)
+            ),
+            Kind::Number { integer, min, max } => format!(
+                "{}{}",
+                if *integer {
+                    local!(language, "整数", "Integer")
+                } else {
+                    local!(language, "数値", "Number")
+                },
+                bounds(min.as_ref(), max.as_ref())
+            ),
+            Kind::Boolean => local!(language, "はい／いいえ", "Yes/No").into(),
+            Kind::Choice(_) => local!(language, "単一選択", "Choose one").into(),
+            Kind::Multiple { min, max, .. } => format!(
+                "{}{}",
+                local!(language, "複数選択", "Choose multiple"),
+                bounds(*min, *max)
+            ),
+        };
+        let required = if self.required { " *" } else { "" };
+        let mut line = format!("{}{required} ({hint})", plain(&self.label));
+        if !matches!(self.kind, Kind::Choice(_) | Kind::Multiple { .. }) {
+            let value = match &self.draft {
+                Some(Value::Bool(true)) => local!(language, "はい", "Yes").to_owned(),
+                Some(Value::Bool(false)) => local!(language, "いいえ", "No").to_owned(),
+                Some(value) => plain(&value.to_string()),
+                None => local!(language, "未入力", "Unset").to_owned(),
+            };
+            line.push_str(&format!(": {value}"));
+        }
+        if let Some(description) = &self.description {
+            line.push('\n');
+            line.push_str(&plain(description));
+        }
+        line
+    }
+}
+
+#[cfg(test)]
+mod form_tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+    use serde_json::json;
+
+    #[test]
+    fn typed_ask_form_displays_question_and_submits_explicit_actions() {
+        let mut form = Form::new(
+            "ask-1".into(),
+            "How many?".into(),
+            &json!({
+                "type": "object", "properties": {
+                    "count": {"type": "integer", "minimum": 1, "maximum": 5, "title": "Count"}
+                }
+            }),
+        )
+        .unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let frame = terminal
+            .draw(|frame| form.draw(frame, frame.area(), UiLanguage::En))
+            .unwrap();
+        let rendered: String = frame
+            .buffer
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(rendered.contains("How many?"));
+        assert!(rendered.contains("Count (Integer 1 .. 5)"));
+        assert!(rendered.contains("Decline"));
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert_eq!(form.message_id, "ask-1");
+        form.edit_text("9");
+        form.key(key(KeyCode::Down));
+        let FormAction::Accept(answer) = form.key(key(KeyCode::Enter)) else {
+            panic!("expected accept");
+        };
+        assert_eq!(Value::Object(answer), json!({"count": 9}));
+        form.key(key(KeyCode::Down));
+        assert!(matches!(form.key(key(KeyCode::Enter)), FormAction::Decline));
+        assert!(matches!(form.key(key(KeyCode::Esc)), FormAction::Close));
+    }
+}
