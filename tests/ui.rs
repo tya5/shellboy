@@ -431,7 +431,8 @@ fn commands_on_new_draft_preserve_configuration_and_resolve_paths_without_io() {
         Connection {
             base_url: "https://example.com/v1".into(),
             ..Connection::default()
-        }.into(),
+        }
+        .into(),
     );
     let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     text(&mut ui, "/model fixture arbitrary-model");
@@ -836,7 +837,7 @@ fn unsaved_model_change_preserves_explicit_effort() {
     let mut config = Config::default();
     config
         .connections
-        .insert("profile".into(), Connection::default());
+        .insert("profile".into(), Connection::default().into());
     let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     text(&mut ui, "/effort high");
     enter(&mut ui);
@@ -941,7 +942,8 @@ fn local_effort_clear_is_sent_as_explicit_empty_value_and_survives_model_change(
         Connection {
             default_effort: Some("high".into()),
             ..Connection::default()
-        }.into(),
+        }
+        .into(),
     );
     let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, cwd());
     assert_eq!(ui.view().effort.as_deref(), Some("high"));

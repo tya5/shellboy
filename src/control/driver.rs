@@ -299,7 +299,11 @@ async fn drive_inner(
             Ok(client) => client,
             Err(error) => return fail_turn(&control, &snapshot, error).await,
         };
-        let Some(connection) = clients.connections.get(&snapshot.profile).and_then(crate::config::ConnectionKind::http) else {
+        let Some(connection) = clients
+            .connections
+            .get(&snapshot.profile)
+            .and_then(crate::config::ConnectionKind::http)
+        else {
             return fail_turn(
                 &control,
                 &snapshot,

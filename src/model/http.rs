@@ -183,7 +183,9 @@ impl HttpModelClient {
     }
     pub fn for_connection(name: &str, connection: Connection) -> Result<Self, ModelError> {
         let mut config = Config::default();
-        config.connections.insert(name.into(), connection.clone().into());
+        config
+            .connections
+            .insert(name.into(), connection.clone().into());
         config
             .validate()
             .map_err(|e| ModelError::new("config_invalid", e.to_string()))?;
@@ -1324,7 +1326,10 @@ mod configured_output_limit_tests {
                     source.push_str(&format!("max_tokens={value}\n"));
                 }
                 let config = crate::config::Config::parse(&source).unwrap();
-                assert_eq!(config.connections["synthetic"].http().unwrap().max_tokens, value);
+                assert_eq!(
+                    config.connections["synthetic"].http().unwrap().max_tokens,
+                    value
+                );
             }
         }
     }
@@ -1376,7 +1381,7 @@ mod configured_output_limit_tests {
                 let mut valid = crate::config::Config::default();
                 valid
                     .connections
-                    .insert("synthetic".into(), client.connection.clone());
+                    .insert("synthetic".into(), client.connection.clone().into());
                 valid.validate().unwrap();
                 let wire = client.wire_request(request.clone(), None).unwrap().0;
                 assert_eq!(wire[key], value);
@@ -1394,7 +1399,7 @@ mod configured_output_limit_tests {
                 assert_eq!(wire["future"], true);
                 valid
                     .connections
-                    .insert("synthetic".into(), client.connection.clone());
+                    .insert("synthetic".into(), client.connection.clone().into());
                 valid.validate().unwrap();
             }
         }

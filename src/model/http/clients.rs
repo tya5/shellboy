@@ -61,7 +61,10 @@ impl HttpClients {
                 .iter()
                 .filter_map(|(name, definition)| {
                     let connection = definition.http()?;
-                    Some((name.clone(), HttpModelClient::for_connection(name, connection.clone())))
+                    Some((
+                        name.clone(),
+                        HttpModelClient::for_connection(name, connection.clone()),
+                    ))
                 })
                 .collect(),
         });

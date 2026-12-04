@@ -2389,7 +2389,8 @@ mod tests {
                 default_effort: None,
                 ssl_verify: true,
                 ..Default::default()
-            }.into(),
+            }
+            .into(),
         );
         config
     }
@@ -2433,7 +2434,9 @@ mod tests {
         config
             .connections
             .get_mut("fixture")
-            .unwrap().http_mut().unwrap()
+            .unwrap()
+            .http_mut()
+            .unwrap()
             .response_max_retries = 0;
         let compactor = Compactor::new(db.clone(), Arc::new(config));
         let snapshot = compactor.snapshot("t", true).await.unwrap();
@@ -2530,7 +2533,9 @@ mod tests {
         config
             .connections
             .get_mut("fixture")
-            .unwrap().http_mut().unwrap()
+            .unwrap()
+            .http_mut()
+            .unwrap()
             .response_max_retries = 2;
         let owner_lifetime = CancellationToken::new();
         let compactor = Compactor::new(db.clone(), Arc::new(config))
@@ -3163,7 +3168,10 @@ mod tests {
             assert_eq!(body["max_output_tokens"], 321);
         })
         .await;
-        let mut connection = summary_config(url).connections.remove("fixture").unwrap();
+        let mut connection = summary_config(url).connections["fixture"]
+            .http()
+            .unwrap()
+            .clone();
         connection.context_role = crate::config::ContextRole::User;
         connection.max_tokens = Some(321);
         connection.response_max_retries = 0;
@@ -3399,12 +3407,16 @@ mod tests {
         config
             .connections
             .get_mut("fixture")
-            .unwrap().http_mut().unwrap()
+            .unwrap()
+            .http_mut()
+            .unwrap()
             .summary_max_chars = Some(4_000);
         config
             .connections
             .get_mut("fixture")
-            .unwrap().http_mut().unwrap()
+            .unwrap()
+            .http_mut()
+            .unwrap()
             .response_max_retries = 0;
         let compactor = Compactor::new(db.clone(), Arc::new(config));
         let error = compactor
@@ -4222,7 +4234,7 @@ mod tests {
         let mut config = Config::default();
         config
             .connections
-            .insert("embed".into(), crate::config::Connection::default());
+            .insert("embed".into(), crate::config::Connection::default().into());
         config.embedding.connection = Some("embed".into());
         config.embedding.model = Some("embedding-fixture".into());
         config.indexing.auto_kinds = auto_kinds.iter().map(|k| k.to_string()).collect();

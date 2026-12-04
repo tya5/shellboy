@@ -90,7 +90,11 @@ pub(super) async fn preflight(
         })
         .await
         .map_err(storage_error)?;
-    let connection = snapshot.clients.connections.get(&snapshot.profile).and_then(crate::config::ConnectionKind::http);
+    let connection = snapshot
+        .clients
+        .connections
+        .get(&snapshot.profile)
+        .and_then(crate::config::ConnectionKind::http);
     let threshold = crate::config::auto_at_tokens_for(
         settings
             .0

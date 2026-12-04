@@ -166,7 +166,8 @@ impl Fixture {
                 base_url: proxy.url.clone(),
                 request_timeout_ms,
                 ..Connection::default()
-            }.into(),
+            }
+            .into(),
         )]);
         config.embedding.connection = Some("embed".into());
         config.embedding.model = Some("embedding-fixture".into());
@@ -1511,7 +1512,8 @@ async fn interrupted_rebuild_fence_stays_visible_across_retry_and_restart() {
             Connection {
                 base_url: f.proxy.url.clone(),
                 ..Default::default()
-            }.into(),
+            }
+            .into(),
         )]),
         ..Default::default()
     };
@@ -2248,7 +2250,8 @@ fn configured_service(f: &Fixture, split_chars: usize) -> Arc<IndexService> {
         Connection {
             base_url: f.proxy.url.clone(),
             ..Connection::default()
-        }.into(),
+        }
+        .into(),
     );
     config.embedding.connection = Some("embed".into());
     config.embedding.model = Some("embedding-fixture".into());
@@ -2391,7 +2394,8 @@ async fn model_switch_selects_only_successful_new_work_and_keeps_old_space_resto
         Connection {
             base_url: f.proxy.url.clone(),
             ..Connection::default()
-        }.into(),
+        }
+        .into(),
     );
     config.embedding.connection = Some("embed".into());
     config.embedding.model = Some("changed-model".into());
@@ -3089,7 +3093,8 @@ async fn query_identity_survives_split_changes_and_never_silently_rebinds_endpoi
         Connection {
             base_url: other.url.clone(),
             ..Default::default()
-        }.into(),
+        }
+        .into(),
     );
     config.embedding.connection = Some("embed".into());
     config.embedding.model = Some("embedding-fixture".into());

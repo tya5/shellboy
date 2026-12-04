@@ -68,7 +68,7 @@ async fn setup(responses: Vec<String>, log: &Path) -> (Fixture, tokio::task::Joi
     f.compactor = Compactor::new(
         f.db.clone(),
         Arc::new(Config {
-            connections: std::collections::BTreeMap::from([("p".into(), connection)]),
+            connections: std::collections::BTreeMap::from([("p".into(), connection.into())]),
             ..Default::default()
         }),
     );

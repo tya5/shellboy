@@ -369,7 +369,12 @@ async fn summary_forecast_reports_single_request_limit_and_stopping_errors() {
     f.text("b", &"b".repeat(40_000)).await;
     f.text("tail", "current").await;
     let mut c = config();
-    c.connections.get_mut("p").unwrap().http_mut().unwrap().summary_max_chars = Some(12_000);
+    c.connections
+        .get_mut("p")
+        .unwrap()
+        .http_mut()
+        .unwrap()
+        .summary_max_chars = Some(12_000);
     let p = forecast_config(
         &f,
         &args(Some(ContextEditAction::Summary), Some("a"), Some("b")),
@@ -896,12 +901,22 @@ async fn dry_run_reflects_output_limit_from_each_level_without_map_forecast() {
     assert_eq!(p["summary"]["single_request"], true);
     assert!(p["summary"].get("segments").is_none());
     let mut c = config();
-    c.connections.get_mut("p").unwrap().http_mut().unwrap().summary_max_chars = Some(12000);
+    c.connections
+        .get_mut("p")
+        .unwrap()
+        .http_mut()
+        .unwrap()
+        .summary_max_chars = Some(12000);
     assert_eq!(
         forecast_config(&f, &summary, &c).unwrap()["summary"]["summary_character_limit"],
         12000
     );
-    c.connections.get_mut("p").unwrap().http_mut().unwrap().summary_max_chars = None;
+    c.connections
+        .get_mut("p")
+        .unwrap()
+        .http_mut()
+        .unwrap()
+        .summary_max_chars = None;
     assert_eq!(
         forecast_config(&f, &summary, &c).unwrap()["summary"]["summary_character_limit"],
         20_000

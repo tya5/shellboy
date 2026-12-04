@@ -81,7 +81,7 @@ async fn configured_fixture(
     let (connection, requests, release, server) = summary_server(parts, gate).await;
     let mut fixture = Fixture::new().await;
     let config = Config {
-        connections: std::collections::BTreeMap::from([("p".into(), connection)]),
+        connections: std::collections::BTreeMap::from([("p".into(), connection.into())]),
         ..Default::default()
     };
     fixture.compactor = Compactor::new(fixture.db.clone(), Arc::new(config));

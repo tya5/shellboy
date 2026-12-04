@@ -103,27 +103,43 @@ impl<'de> Deserialize<'de> for ConnectionKind {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = toml::Value::deserialize(deserializer)?;
         if value.get("adapter_id").is_some() {
-            value.try_into().map(Self::Agent).map_err(serde::de::Error::custom)
+            value
+                .try_into()
+                .map(Self::Agent)
+                .map_err(serde::de::Error::custom)
         } else {
-            value.try_into::<Connection>().map(|value| Self::Http(Box::new(value))).map_err(serde::de::Error::custom)
+            value
+                .try_into::<Connection>()
+                .map(|value| Self::Http(Box::new(value)))
+                .map_err(serde::de::Error::custom)
         }
     }
 }
 
 impl Default for ConnectionKind {
-    fn default() -> Self { Connection::default().into() }
+    fn default() -> Self {
+        Connection::default().into()
+    }
 }
 
 impl From<Connection> for ConnectionKind {
-    fn from(value: Connection) -> Self { Self::Http(Box::new(value)) }
+    fn from(value: Connection) -> Self {
+        Self::Http(Box::new(value))
+    }
 }
 
 impl ConnectionKind {
     pub fn http(&self) -> Option<&Connection> {
-        match self { Self::Http(connection) => Some(connection), Self::Agent(_) => None }
+        match self {
+            Self::Http(connection) => Some(connection),
+            Self::Agent(_) => None,
+        }
     }
     pub fn http_mut(&mut self) -> Option<&mut Connection> {
-        match self { Self::Http(connection) => Some(connection), Self::Agent(_) => None }
+        match self {
+            Self::Http(connection) => Some(connection),
+            Self::Agent(_) => None,
+        }
     }
 }
 
@@ -918,7 +934,11 @@ impl Config {
         )?;
         config.data_dir = Some(data_dir.clone());
         let credentials_file = crate::credential_store::path_beside(&path);
-        for connection in config.connections.values_mut().filter_map(ConnectionKind::http_mut) {
+        for connection in config
+            .connections
+            .values_mut()
+            .filter_map(ConnectionKind::http_mut)
+        {
             connection.credentials_file = Some(credentials_file.clone());
             connection.stored_keys = config.stored_keys.clone();
         }

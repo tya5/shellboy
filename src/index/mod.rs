@@ -1466,7 +1466,8 @@ mod idle_tests {
             crate::config::Connection {
                 base_url: "http://127.0.0.1:1/v1".into(),
                 ..Default::default()
-            }.into(),
+            }
+            .into(),
         );
         config.embedding.connection = Some("fixture".into());
         config.embedding.model = Some("synthetic".into());
@@ -1787,7 +1788,8 @@ mod display_pause_tests {
             crate::config::Connection {
                 base_url: "http://127.0.0.1:1/v1".into(),
                 ..Default::default()
-            }.into(),
+            }
+            .into(),
         );
         config.embedding.connection = Some("fixture".into());
         config.embedding.model = Some("synthetic".into());

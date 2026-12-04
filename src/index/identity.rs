@@ -912,7 +912,8 @@ mod tests {
             crate::config::Connection {
                 base_url: "http://fixture/v1".into(),
                 ..Default::default()
-            }.into(),
+            }
+            .into(),
         );
         config.embedding.connection = Some("embed".into());
         config.embedding.model = Some("embed-model".into());
@@ -933,7 +934,8 @@ mod tests {
             crate::config::Connection {
                 base_url: "http://fixture/v1".into(),
                 ..Default::default()
-            }.into(),
+            }
+            .into(),
         );
         config.embedding.connection = Some("embed".into());
         config.embedding.model = Some("model".into());
@@ -948,7 +950,13 @@ mod tests {
             query_profile_key(&config, "embed", "model", &marker),
             Some(marker.clone())
         );
-        config.connections.get_mut("embed").unwrap().http_mut().unwrap().base_url = "http://other/v1".into();
+        config
+            .connections
+            .get_mut("embed")
+            .unwrap()
+            .http_mut()
+            .unwrap()
+            .base_url = "http://other/v1".into();
         assert!(query_profile_key(&config, "embed", "model", &marker).is_none());
     }
 

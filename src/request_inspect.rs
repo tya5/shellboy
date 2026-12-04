@@ -353,7 +353,8 @@ fn next_plan(tx: &Connection, thread: &str, config: &Config) -> Result<Plan> {
     )?;
     Ok(Plan {
         cache: CacheInput::Current(
-            if config.http_connection(&profile)
+            if config
+                .http_connection(&profile)
                 .is_some_and(|c| c.prompt_cache_diagnostics)
             {
                 crate::model::cache_diagnostics::last_response_id(tx, thread)?
@@ -477,7 +478,8 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
             parts.push(Part::Known(item));
         }
     }
-    let configured = config.http_connection(&plan.profile)
+    let configured = config
+        .http_connection(&plan.profile)
         .is_some_and(|c| c.prompt_cache_diagnostics);
     let cache = match &plan.cache {
         CacheInput::Current(id) => Some((configured, id.as_deref())),
@@ -764,7 +766,7 @@ mod cache_lookup_gate_tests {
         let mut config = Config::default();
         config
             .connections
-            .insert("p".into(), crate::config::Connection::default());
+            .insert("p".into(), crate::config::Connection::default().into());
         assert!(matches!(
             next_plan(&db, "t", &config).unwrap().cache,
             CacheInput::Current(None)
@@ -772,7 +774,9 @@ mod cache_lookup_gate_tests {
         config
             .connections
             .get_mut("p")
-            .unwrap().http_mut().unwrap()
+            .unwrap()
+            .http_mut()
+            .unwrap()
             .prompt_cache_diagnostics = true;
         // Positive control: this otherwise valid fixture detects a lookup.
         assert!(next_plan(&db, "t", &config).is_err());

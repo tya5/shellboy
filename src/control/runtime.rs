@@ -892,18 +892,37 @@ impl Control {
                 .flatten()
         });
         let thread_selection = if let Some(thread) = thread {
-            Some(self.store.database.call(move |db| {
-                let binding = crate::agent_binding::read(db, &thread)?;
-                Ok(db::thread_details(db, &thread).map(|details| (details, binding)))
-            }).await.map_err(storage_error)??)
-        } else { None };
+            Some(
+                self.store
+                    .database
+                    .call(move |db| {
+                        let binding = crate::agent_binding::read(db, &thread)?;
+                        Ok(db::thread_details(db, &thread).map(|details| (details, binding)))
+                    })
+                    .await
+                    .map_err(storage_error)??,
+            )
+        } else {
+            None
+        };
         if let Some((details, Some(binding))) = &thread_selection {
-            if args.connection.as_ref().is_some_and(|alias| alias != &details.connection) {
+            if args
+                .connection
+                .as_ref()
+                .is_some_and(|alias| alias != &details.connection)
+            {
                 return Err(crate::agent_binding::unavailable());
             }
-            binding.resolve(config, &details.connection, &details.model, details.effort.as_deref())?;
+            binding.resolve(
+                config,
+                &details.connection,
+                &details.model,
+                details.effort.as_deref(),
+            )?;
         }
-        let thread_connection = thread_selection.as_ref().map(|(details, _)| details.connection.clone());
+        let thread_connection = thread_selection
+            .as_ref()
+            .map(|(details, _)| details.connection.clone());
         let connection = args
             .connection
             .clone()

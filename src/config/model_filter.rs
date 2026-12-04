@@ -106,6 +106,8 @@ mod tests {
         };
         assert!(
             !parse("include", "[]").unwrap().connections["test"]
+                .http()
+                .unwrap()
                 .models
                 .matches("any")
         );

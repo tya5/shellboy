@@ -380,7 +380,9 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
         .config
         .connections
         .get_mut("fixture")
-        .unwrap().http_mut().unwrap()
+        .unwrap()
+        .http_mut()
+        .unwrap()
         .extra_body_env
         .insert(
             "provider_context".into(),

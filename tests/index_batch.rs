@@ -150,7 +150,8 @@ impl Fixture {
                 Connection {
                     base_url: proxy.url.clone(),
                     ..Default::default()
-                },
+                }
+                .into(),
             )]),
             ..Default::default()
         };

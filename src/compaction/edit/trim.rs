@@ -406,7 +406,15 @@ impl Compactor {
             actions.push("/restore");
         }
         // /model opens the existing selection screen, not a Core recommendation.
-        if self.clients.snapshot().connections.values().filter_map(crate::config::ConnectionKind::http).count() > 1 {
+        if self
+            .clients
+            .snapshot()
+            .connections
+            .values()
+            .filter_map(crate::config::ConnectionKind::http)
+            .count()
+            > 1
+        {
             actions.push("/model");
         }
         Ok(

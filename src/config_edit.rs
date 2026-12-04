@@ -140,7 +140,9 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
             }
         }
     }
-    if !agent_allowlist.is_empty() { out.plain(&["agent_allowlist"], agent_allowlist); }
+    if !agent_allowlist.is_empty() {
+        out.plain(&["agent_allowlist"], agent_allowlist);
+    }
     shell_fields(&mut out, shell);
     out.section("embedding", embedding);
     out.section("retention", retention);
@@ -588,7 +590,9 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
     let key_sources = |config: &Config| {
         let mut sources = Map::new();
         for (name, definition) in &config.connections {
-            let Some(connection) = definition.http() else { continue; };
+            let Some(connection) = definition.http() else {
+                continue;
+            };
             let present = stored_names.is_some_and(|names| names.contains(name));
             let source = connection.key_source(|var| std::env::var(var).ok(), present);
             sources.insert(name.clone(), json!(source));
@@ -705,7 +709,10 @@ pub(crate) fn saved_connection(path: &Path, name: &str) -> Result<Option<Connect
         ApiError::new(ErrorCode::ConfigInvalid, message).details(json!({"config_path":path}))
     })?;
     match config.connections.get(name) {
-        Some(ConnectionKind::Agent(_)) => Err(ApiError::new(ErrorCode::InvalidArgument, "An agent connection has no HTTP credentials or endpoint")),
+        Some(ConnectionKind::Agent(_)) => Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "An agent connection has no HTTP credentials or endpoint",
+        )),
         Some(ConnectionKind::Http(connection)) => Ok(Some(connection.as_ref().clone())),
         None => Ok(None),
     }
@@ -911,7 +918,11 @@ fn apply_runtime(
             }
             None => after,
         };
-        for connection in effective.connections.values_mut().filter_map(ConnectionKind::http_mut) {
+        for connection in effective
+            .connections
+            .values_mut()
+            .filter_map(ConnectionKind::http_mut)
+        {
             connection.credentials_file = Some(crate::credential_store::path_beside(path));
             connection.stored_keys = loaded.stored_keys.clone();
         }

@@ -51,7 +51,8 @@ pub(super) fn embedding_profile(context: &Context) -> Result<Profile> {
         )
     })?;
     let connection = loaded
-        .config.http_connection(name)
+        .config
+        .http_connection(name)
         .ok_or_else(|| err("config_invalid", "Embedding connection is not configured"))?;
     let endpoint = connection
         .endpoint(crate::config::ApiEndpoint::Embeddings)

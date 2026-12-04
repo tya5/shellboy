@@ -499,10 +499,16 @@ fn configuration_validates_max_tokens_and_the_messages_api() {
         ))
     };
     let c = ok("").unwrap();
-    assert_eq!(c.connections["c"].http().unwrap().api, Api::AnthropicMessages);
+    assert_eq!(
+        c.connections["c"].http().unwrap().api,
+        Api::AnthropicMessages
+    );
     assert_eq!(c.connections["c"].http().unwrap().max_tokens, None);
     assert_eq!(
-        ok("max_tokens=4096").unwrap().connections["c"].http().unwrap().max_tokens,
+        ok("max_tokens=4096").unwrap().connections["c"]
+            .http()
+            .unwrap()
+            .max_tokens,
         Some(4096)
     );
     assert!(ok("max_tokens=0").is_err());
@@ -514,7 +520,10 @@ fn configuration_validates_max_tokens_and_the_messages_api() {
             "[connections.c]\nbase_url='https://api.example/v1'\napi='{api}'\nmax_tokens=10"
         );
         assert_eq!(
-            Config::parse(&source).unwrap().connections["c"].http().unwrap().max_tokens,
+            Config::parse(&source).unwrap().connections["c"]
+                .http()
+                .unwrap()
+                .max_tokens,
             Some(10),
             "{api}"
         );
@@ -536,7 +545,9 @@ fn configuration_validates_max_tokens_and_the_messages_api() {
     // The endpoint is /messages.
     use shellboy::config::ApiEndpoint;
     assert_eq!(
-        c.connections["c"].http().unwrap()
+        c.connections["c"]
+            .http()
+            .unwrap()
             .endpoint(ApiEndpoint::Responses)
             .unwrap()
             .path(),
@@ -864,8 +875,18 @@ fn prompt_caching_configuration() {
         ))
     };
     for api in ["responses", "chat_completions", "anthropic_messages"] {
-        assert!(parse(api, "").unwrap().connections["c"].http().unwrap().prompt_caching);
-        assert!(!parse(api, "prompt_caching=false").unwrap().connections["c"].http().unwrap().prompt_caching);
+        assert!(
+            parse(api, "").unwrap().connections["c"]
+                .http()
+                .unwrap()
+                .prompt_caching
+        );
+        assert!(
+            !parse(api, "prompt_caching=false").unwrap().connections["c"]
+                .http()
+                .unwrap()
+                .prompt_caching
+        );
     }
     parse("responses", "prompt_cache_key=true").unwrap();
     // A routing key without caching is contradictory.

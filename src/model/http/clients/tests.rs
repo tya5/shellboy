@@ -354,7 +354,8 @@ async fn initialization_failure_is_local_to_one_configured_profile() {
                 Connection {
                     base_url: "not-a-url".into(),
                     ..Default::default()
-                }.into(),
+                }
+                .into(),
             ),
         ]),
         ..Default::default()
@@ -605,14 +606,16 @@ async fn usage_limit_slots_are_connection_bounded_shared_and_expire_on_tokio_clo
         Connection {
             base_url: "http://127.0.0.1:1/v1".into(),
             ..Default::default()
-        }.into(),
+        }
+        .into(),
     );
     config.connections.insert(
         "two".into(),
         Connection {
             base_url: "http://127.0.0.1:1/v1".into(),
             ..Default::default()
-        }.into(),
+        }
+        .into(),
     );
     let clients = HttpClients::new(&config);
     assert_eq!(clients.snapshot().entries.len(), 2);
@@ -738,7 +741,9 @@ async fn connection_wait_state_is_shared_by_clones_but_not_profiles_or_restart()
         base_url: "http://127.0.0.1:12345/v1".into(),
         ..Default::default()
     };
-    config.connections.insert("one".into(), connection.clone());
+    config
+        .connections
+        .insert("one".into(), connection.clone().into());
     config.connections.insert("two".into(), connection.into());
     let clients = HttpClients::new(&config);
     let first = clients.get("one").unwrap();
@@ -1064,7 +1069,13 @@ async fn live_connections_rebuild_only_changed_clients_and_keep_existing_generat
     let old = clients.snapshot();
     let old_chat = old.get("chat").unwrap();
     let keep = old.get("keep").unwrap();
-    config.connections.get_mut("chat").unwrap().http_mut().unwrap().base_url = "http://127.0.0.1:3/v1".into();
+    config
+        .connections
+        .get_mut("chat")
+        .unwrap()
+        .http_mut()
+        .unwrap()
+        .base_url = "http://127.0.0.1:3/v1".into();
     config.default_model = Some("new-model".into());
     clients.adopt(&config);
     let next = clients.snapshot();
@@ -1083,11 +1094,20 @@ async fn live_connections_rebuild_only_changed_clients_and_keep_existing_generat
     assert_eq!(config.current().default_model.as_deref(), Some("new-model"));
 
     let before_spill_only = clients.get("keep").unwrap();
-    config.connections.get_mut("keep").unwrap().http_mut().unwrap().spill = Some(false);
+    config
+        .connections
+        .get_mut("keep")
+        .unwrap()
+        .http_mut()
+        .unwrap()
+        .spill = Some(false);
     clients.adopt(&config);
     let after_spill_only = clients.get("keep").unwrap();
     assert!(Arc::ptr_eq(&before_spill_only.pool, &after_spill_only.pool));
-    assert_eq!(config.current().connections["keep"].http().unwrap().spill, Some(false));
+    assert_eq!(
+        config.current().connections["keep"].http().unwrap().spill,
+        Some(false)
+    );
 
     config.connections.remove("chat");
     config.default_connection = Some("keep".into());
@@ -1111,11 +1131,19 @@ async fn live_connections_admission_wait_preserves_lease_endpoint_and_wire_gener
     let RateReservation::Waiting(waiter) = client.reserve_rate_admission(None).unwrap() else {
         panic!("cooldown must queue admission")
     };
-    config.connections.get_mut("fixture").unwrap().http_mut().unwrap().base_url = "http://127.0.0.1:2/v1".into();
     config
         .connections
         .get_mut("fixture")
-        .unwrap().http_mut().unwrap()
+        .unwrap()
+        .http_mut()
+        .unwrap()
+        .base_url = "http://127.0.0.1:2/v1".into();
+    config
+        .connections
+        .get_mut("fixture")
+        .unwrap()
+        .http_mut()
+        .unwrap()
         .extra_body
         .insert("synthetic_generation".into(), serde_json::json!("new"));
     owner.adopt(&config);

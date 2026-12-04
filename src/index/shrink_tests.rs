@@ -121,7 +121,8 @@ async fn fixture(vectors: Vec<Vec<f32>>, answer: Vec<f32>) -> Fixture {
         crate::config::Connection {
             base_url: url,
             ..Default::default()
-        }.into(),
+        }
+        .into(),
     );
     config.embedding.connection = Some("fixture".into());
     config.embedding.model = Some("synthetic".into());

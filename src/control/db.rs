@@ -1415,9 +1415,13 @@ impl Store {
                 }
                 let mut details = thread_details(tx, &id)?;
                 let agent = crate::agent_binding::read(tx, &id).map_err(sql_error)?;
-                if agent.is_none() { self.project_thread_details(&mut details, false); }
+                if agent.is_none() {
+                    self.project_thread_details(&mut details, false);
+                }
                 let mut result = MutationResult::value(details)?;
-                if agent.is_some() { result.result["backend_kind"] = "external_agent".into(); }
+                if agent.is_some() {
+                    result.result["backend_kind"] = "external_agent".into();
+                }
                 result.changed_threads.push(id);
                 Ok(result)
             }
@@ -1446,7 +1450,8 @@ impl Store {
                     let mut details = read_thread_details(tx, &id, true)?;
                     if agent.is_none() {
                         self.project_thread_details(&mut details, true);
-                        details.last_compaction = Some(crate::readback::last_compaction(tx, &details.thread_id)?);
+                        details.last_compaction =
+                            Some(crate::readback::last_compaction(tx, &details.thread_id)?);
                     }
                     details
                 };
@@ -1455,7 +1460,16 @@ impl Store {
                 }
                 details.activity = thread_activity::read(tx, &details.thread_id)
                     .map_err(StorageError::into_api_error)?;
-                let available = agent.as_ref().map(|binding| binding.resolve(&self.config.current(), &details.connection, &details.model, details.effort.as_deref()).is_ok());
+                let available = agent.as_ref().map(|binding| {
+                    binding
+                        .resolve(
+                            &self.config.current(),
+                            &details.connection,
+                            &details.model,
+                            details.effort.as_deref(),
+                        )
+                        .is_ok()
+                });
                 let mut result = MutationResult::value(details)?;
                 if let Some(available) = available {
                     result.result["backend_kind"] = "external_agent".into();
@@ -1591,7 +1605,10 @@ impl Store {
                 if let Some(thread) = result.result["thread_id"].as_str().map(str::to_owned) {
                     let details = thread_details(tx, &thread)?;
                     let mut details = details;
-                    if crate::agent_binding::read(tx, &thread).map_err(sql_error)?.is_some() {
+                    if crate::agent_binding::read(tx, &thread)
+                        .map_err(sql_error)?
+                        .is_some()
+                    {
                         result.result["backend_kind"] = "external_agent".into();
                         return Ok(result);
                     }
@@ -1957,9 +1974,18 @@ impl Store {
         } else {
             None
         };
-        let inherited_agent = args.parent_thread_id.as_deref().map(|parent| crate::agent_binding::read(tx, parent)).transpose().map_err(sql_error)?.flatten();
+        let inherited_agent = args
+            .parent_thread_id
+            .as_deref()
+            .map(|parent| crate::agent_binding::read(tx, parent))
+            .transpose()
+            .map_err(sql_error)?
+            .flatten();
         if inherited_agent.is_some() && (args.connection.is_none() || args.model.is_none()) {
-            return Err(error(ErrorCode::InvalidArgument, "Choose an explicit connection and model for a child of an Agent Thread"));
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "Choose an explicit connection and model for a child of an Agent Thread",
+            ));
         }
         let base = inherited
             .as_ref()
@@ -1997,11 +2023,16 @@ impl Store {
             )
         })?;
         let agent = match connection {
-            crate::config::ConnectionKind::Agent(_) => Some(crate::agent_binding::configured(config, &profile)?),
+            crate::config::ConnectionKind::Agent(_) => {
+                Some(crate::agent_binding::configured(config, &profile)?)
+            }
             crate::config::ConnectionKind::Http(_) => None,
         };
         if agent.is_some() && (args.connection.is_none() || args.model.is_none()) {
-            return Err(error(ErrorCode::InvalidArgument, "An Agent Thread requires an explicit connection and model"));
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "An Agent Thread requires an explicit connection and model",
+            ));
         }
         let model = args
             .model
@@ -2022,19 +2053,34 @@ impl Store {
         let effort = args
             .effort
             .clone()
-            .or_else(|| (agent.is_none() && inherited_agent.is_none()).then(|| inherited.as_ref().and_then(|p| p.4.clone())).flatten())
+            .or_else(|| {
+                (agent.is_none() && inherited_agent.is_none())
+                    .then(|| inherited.as_ref().and_then(|p| p.4.clone()))
+                    .flatten()
+            })
             .or_else(|| {
                 if inherited.is_none() {
-                    connection.http().and_then(|connection| connection.default_effort.clone())
+                    connection
+                        .http()
+                        .and_then(|connection| connection.default_effort.clone())
                 } else {
                     None
                 }
             })
             .filter(|value| !value.is_empty());
-        if agent.is_some_and(|agent| !crate::agent_binding::valid_choice(agent, &model, effort.as_deref())) {
-            return Err(error(ErrorCode::InvalidArgument, "Model or effort is not declared for this agent connection"));
+        if agent.is_some_and(|agent| {
+            !crate::agent_binding::valid_choice(agent, &model, effort.as_deref())
+        }) {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "Model or effort is not declared for this agent connection",
+            ));
         }
-        let overrides = history::thread_overrides::ThreadOverrides::inherit(tx, args.parent_thread_id.as_deref()).map_err(sql_error)?;
+        let overrides = history::thread_overrides::ThreadOverrides::inherit(
+            tx,
+            args.parent_thread_id.as_deref(),
+        )
+        .map_err(sql_error)?;
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO thread(id,parent_thread_id,cwd,agents_path,profile_id,model_id,effort,updated_at,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)",
@@ -2054,7 +2100,10 @@ impl Store {
     /// numeric fields absent; the shared spill resolver still uses the same owner source.
     fn project_thread_details(&self, details: &mut ThreadDetails, include_limits: bool) {
         let config = self.config.current();
-        let connection = config.connections.get(&details.connection).and_then(crate::config::ConnectionKind::http);
+        let connection = config
+            .connections
+            .get(&details.connection)
+            .and_then(crate::config::ConnectionKind::http);
         details.effective_spill = crate::config::SpillPolicy::resolve(
             details.spill,
             connection.and_then(|connection| connection.spill),
@@ -2089,14 +2138,34 @@ impl Store {
         let config = &self.config.current();
         let id = target(args.thread_id.as_deref(), caller)?;
         let current = thread_details(tx, &id)?;
-        let agent = crate::agent_binding::read(tx, &id).map_err(sql_error)?.is_some();
-        if agent && (args.connection.is_some() || args.model.is_some() || args.effort.is_some()
-            || args.max_tokens.is_some() || args.spill.is_some() || args.auto_compact_at.is_some()
-            || args.auto_compact_target_percent.is_some() || args.summary_max_chars.is_some()) {
-            return Err(error(ErrorCode::InvalidState, "Agent selection is fixed at creation; model settings do not apply"));
+        let agent = crate::agent_binding::read(tx, &id)
+            .map_err(sql_error)?
+            .is_some();
+        if agent
+            && (args.connection.is_some()
+                || args.model.is_some()
+                || args.effort.is_some()
+                || args.max_tokens.is_some()
+                || args.spill.is_some()
+                || args.auto_compact_at.is_some()
+                || args.auto_compact_target_percent.is_some()
+                || args.summary_max_chars.is_some())
+        {
+            return Err(error(
+                ErrorCode::InvalidState,
+                "Agent selection is fixed at creation; model settings do not apply",
+            ));
         }
-        if args.connection.as_ref().is_some_and(|alias| matches!(config.connections.get(alias), Some(crate::config::ConnectionKind::Agent(_)))) {
-            return Err(error(ErrorCode::InvalidState, "A Thread cannot switch to an agent connection"));
+        if args.connection.as_ref().is_some_and(|alias| {
+            matches!(
+                config.connections.get(alias),
+                Some(crate::config::ConnectionKind::Agent(_))
+            )
+        }) {
+            return Err(error(
+                ErrorCode::InvalidState,
+                "A Thread cannot switch to an agent connection",
+            ));
         }
         let title = args.title.as_deref().map(str::trim);
         // Parent first, in the same transaction: a later failure rolls the move back.
@@ -2194,7 +2263,13 @@ impl Store {
             return Ok(result);
         }
         let profile = args.connection.as_deref().unwrap_or(&current.connection);
-        if !agent && config.connections.get(profile).and_then(crate::config::ConnectionKind::http).is_none() {
+        if !agent
+            && config
+                .connections
+                .get(profile)
+                .and_then(crate::config::ConnectionKind::http)
+                .is_none()
+        {
             return Err(error(
                 ErrorCode::ConfigInvalid,
                 "selected connection is not configured",
@@ -5148,17 +5223,44 @@ mod agents_reference_tests {
     #[tokio::test]
     async fn agent_slice_creation_policy_and_owner_gates() {
         let root = tempfile::tempdir().unwrap();
-        let db = DbWorker::open(root.path().join("fixture.db")).await.unwrap();
+        let db = DbWorker::open(root.path().join("fixture.db"))
+            .await
+            .unwrap();
         let declarations = "[connections.stub]\nadapter_id='fixture-adapter'\n[connections.stub.models]\nsonnet=['low']\n";
-        let config = Config::parse(&format!("agent_allowlist=['fixture-adapter']\n{declarations}")).unwrap();
-        let store = Store::new(db.clone(), Arc::new(config), root.path().into(), "fixture".into());
-        let denied = Store::new(db.clone(), Arc::new(Config::parse(declarations).unwrap()), root.path().into(), "fixture".into());
-        let create = |effort: &str| req(Command::ThreadCreate(ThreadCreateArgs {
-            connection: Some("stub".into()), model: Some("sonnet".into()), effort: Some(effort.into()),
-            cwd: None, agents: None, parent_thread_id: None,
-        }));
-        assert_eq!(denied.execute(create("low"), None).await.unwrap_err().code, ErrorCode::ConfigInvalid);
-        assert_eq!(store.execute(create("high"), None).await.unwrap_err().code, ErrorCode::InvalidArgument);
+        let config = Config::parse(&format!(
+            "agent_allowlist=['fixture-adapter']\n{declarations}"
+        ))
+        .unwrap();
+        let store = Store::new(
+            db.clone(),
+            Arc::new(config),
+            root.path().into(),
+            "fixture".into(),
+        );
+        let denied = Store::new(
+            db.clone(),
+            Arc::new(Config::parse(declarations).unwrap()),
+            root.path().into(),
+            "fixture".into(),
+        );
+        let create = |effort: &str| {
+            req(Command::ThreadCreate(ThreadCreateArgs {
+                connection: Some("stub".into()),
+                model: Some("sonnet".into()),
+                effort: Some(effort.into()),
+                cwd: None,
+                agents: None,
+                parent_thread_id: None,
+            }))
+        };
+        assert_eq!(
+            denied.execute(create("low"), None).await.unwrap_err().code,
+            ErrorCode::ConfigInvalid
+        );
+        assert_eq!(
+            store.execute(create("high"), None).await.unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
         let created = store.execute(create("low"), None).await.unwrap().result;
         let thread = created["thread_id"].as_str().unwrap();
         assert_eq!(created["connection"], "stub");
@@ -5167,10 +5269,38 @@ mod agents_reference_tests {
         let details = details(&store, thread).await;
         assert_eq!(details["backend_available"], true);
         assert!(details.get("context_usage").is_none());
-        assert_eq!(store.execute(req(Command::Compact(crate::protocol::ThreadTarget { thread_id: Some(thread.into()) })), None).await.unwrap_err().code, ErrorCode::InvalidState);
-        let retyped = Config::parse("[connections.stub]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
-        let other = Store::new(db.clone(), Arc::new(retyped), root.path().into(), "fixture".into());
-        let read = other.execute(req(Command::ThreadGet(crate::protocol::ThreadGetArgs { thread_id: Some(thread.into()), display: true })), None).await.unwrap().result;
+        assert_eq!(
+            store
+                .execute(
+                    req(Command::Compact(crate::protocol::ThreadTarget {
+                        thread_id: Some(thread.into())
+                    })),
+                    None
+                )
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidState
+        );
+        let retyped =
+            Config::parse("[connections.stub]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
+        let other = Store::new(
+            db.clone(),
+            Arc::new(retyped),
+            root.path().into(),
+            "fixture".into(),
+        );
+        let read = other
+            .execute(
+                req(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                    thread_id: Some(thread.into()),
+                    display: true,
+                })),
+                None,
+            )
+            .await
+            .unwrap()
+            .result;
         assert_eq!(read["backend_kind"], "external_agent");
         assert_eq!(read["backend_available"], false);
         assert!(read.get("context_usage").is_none());

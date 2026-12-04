@@ -1,8 +1,8 @@
 //! Shellboy native agent: typed operations, durable state and asynchronous workers.
 
 pub mod activity;
-pub mod app;
 mod agent_binding;
+pub mod app;
 mod artifacts;
 mod atomic_file;
 pub mod attachments;

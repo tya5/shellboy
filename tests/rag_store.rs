@@ -949,7 +949,11 @@ async fn history_semantic_requires_query_marker_without_default_embedding_config
     let custom = format!("{original}\n[indexing]\nsplit_chars=8\n");
     std::fs::write(root.join("config.toml"), &custom).unwrap();
     let config = Config::parse(&custom).unwrap();
-    let endpoint = config.connections["fixture"].http().unwrap().base_url.clone();
+    let endpoint = config.connections["fixture"]
+        .http()
+        .unwrap()
+        .base_url
+        .clone();
     std::fs::create_dir(root.join("data")).unwrap();
     let db = DbWorker::open(root.join("data/shellboy.db")).await.unwrap();
     db.call(|db| {
