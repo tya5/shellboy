@@ -885,6 +885,7 @@ mod tests {
         );
         fs::rename(&image, &backup).unwrap();
         assert!(running.0.try_wait().unwrap().is_none());
+        assert!(writer_dead(writer).unwrap());
         let status = roots.scan(ScratchGroup::Rollbacks).inventory(usize::MAX);
         assert_eq!(status["items"][0]["path"], label(&backup));
         let report = clear(&roots, ScratchGroup::Rollbacks, None, false)
