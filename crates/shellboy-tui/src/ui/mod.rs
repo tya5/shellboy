@@ -4799,6 +4799,10 @@ cursor: None,
                 .operations
                 .as_ref()
                 .map_or(0, operations::Operations::reader_layout_bytes)
+            + self
+                .typed_ask
+                .as_ref()
+                .map_or(0, typed_ask::Form::reader_layout_bytes)
     }
     fn popup_body_bytes(&self) -> usize {
         self.details

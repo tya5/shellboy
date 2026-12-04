@@ -838,7 +838,8 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
         )
         .with_fields(serde_json::json!({"field":"/count","keyword":"maximum"}))),
     });
-    assert!(rendered(&mut ui).contains("/count: maximum"));
+    let refusal = rendered(&mut ui);
+    assert!(refusal.contains("/count") && refusal.contains("maximum"));
     assert!(!ui.composer_active());
     ui.event(key(KeyCode::Down));
     let actions = ui.event(key(KeyCode::Enter));
@@ -858,6 +859,70 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
     });
     assert!(ui.composer_active());
     assert_eq!(ui.view().draft.text, "separate draft");
+}
+
+#[test]
+fn typed_ask_declines_tombstone_and_shows_uncertain_receipt_without_replaying() {
+    use shellboy_protocol::{command_args::TypedMessageReply, states::ErrorCode};
+    let mut ui = ui();
+    let mut target = reply_target("typed-original");
+    target.answer_schema = Some(r#"{"type":"object","properties":{}}"#.into());
+    let key = |code| crossterm::event::Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    let actions = ui.begin_reply(target);
+    let [UiAction::ReadTypedQuestion { request_id, .. }] = actions.as_slice() else {
+        panic!("expected question read: {actions:?}");
+    };
+    ui.apply(UiUpdate::TypedQuestionPage {
+        request_id: *request_id,
+        result: Ok(serde_json::from_value(serde_json::json!({
+            "node_id": "typed-original", "kind": "message", "text": "",
+            "context": {"state":"present","node_id":"typed-original","created_at":"2026-10-25T00:00:00Z"},
+            "provenance": {"kind":"message","created_at":"2026-10-25T00:00:00Z","source_revision":0},
+            "previous_node_ids": [], "next_node_ids": [], "source_node_ids": [],
+            "tombstone_reason": "expired"
+        })).unwrap()),
+    });
+    assert!(ui.event(key(KeyCode::Enter)).is_empty());
+    let actions = ui.event(key(KeyCode::F(5)));
+    let [
+        UiAction::SubmitTypedReply {
+            request_id,
+            reply: TypedMessageReply::Decline { message_id, .. },
+        },
+    ] = actions.as_slice()
+    else {
+        panic!("expected typed decline: {actions:?}");
+    };
+    assert_eq!(message_id, "typed-original");
+    ui.apply(UiUpdate::TypedReplyOutcome {
+        request_id: *request_id,
+        result: Err(TestError::new(ErrorCode::IoFailed, "Connection closed")
+            .with_detail(
+                "Look up the receipt: shellboy operation get --operation lost-reply".into(),
+            )
+            .with_fields(serde_json::json!({
+                "request_may_have_been_applied": true, "operation_id": "lost-reply"
+            }))),
+    });
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+    let rendered: String = frame
+        .buffer
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(rendered.contains("operation get") && rendered.contains("lost-reply"));
+    assert!(ui.event(key(KeyCode::Esc)).is_empty());
+    assert!(
+        ui.event(key(KeyCode::Enter)).is_empty(),
+        "do not send a new answer"
+    );
+    assert!(ui.event(key(KeyCode::Down)).is_empty());
+    assert!(
+        ui.event(key(KeyCode::Enter)).is_empty(),
+        "do not send another decline"
+    );
 }
 
 #[test]

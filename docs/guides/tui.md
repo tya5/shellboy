@@ -718,15 +718,20 @@ not newer edits or another selected reply target.
 
 When a request has an answer schema, Enter opens the saved question. Scroll or
 page through it, then press Enter at the end to open the form. F3 reopens the
-question from the form without changing your inputs. Move with Up/Down or Tab, type text or numbers,
+question from the form without changing your inputs. If the question cannot be
+read, R retries the read and F5 declines without submitting an answer.
+Move with Up/Down or Tab, type text or numbers,
 and press Enter to choose an option or toggle a value. Delete unsets the
-focused field. Select **Send answer** or **Decline** and press Enter; Esc closes
+focused field. F4 opens a scrollable view of the focused field or choice, including
+text that does not fit the list. Select **Send answer** or **Decline** and press Enter; Esc closes
 without sending. Core validates the submitted answer. A rejection leaves the
 form and its inputs open and focuses the field identified by Core, when one is
 provided. For a `date-time` field, use RFC 3339 with `Z` or a numeric UTC offset.
 An edited local date and time takes the offset for that date in the viewer's
 local timezone; for an ambiguous or nonexistent time, enter an explicit offset.
-Untouched defaults are sent unchanged. Your conversation draft is separate and
+Untouched defaults are sent unchanged. If the reply outcome is unconfirmed, the
+form keeps your inputs and shows the operation receipt lookup instructions instead
+of letting you submit again. F6 reopens those details. Your conversation draft is separate and
 unchanged.
 
 Option B retains existing sender glyphs. Original rows and queued requests show
