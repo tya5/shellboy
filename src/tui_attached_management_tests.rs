@@ -668,18 +668,40 @@ async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() 
             owner,
             server,
         ));
-        let context = ManagementContext {
-            epoch: 1,
-            owner_draft: "origin-draft".into(),
-            owner_thread: Some("thread".into()),
+        let mut ui =
+            UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
+        ui.select_thread("thread".into());
+        ui.insert("/status", false);
+        let read = ui
+            .event(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::NONE,
+            )))
+            .remove(0);
+        let inner = match &read {
+            UiAction::SubmittedCommand { action, .. } => action.as_ref(),
+            action => action,
         };
+        let UiAction::ManagementIntent {
+            context: read_context,
+            ..
+        } = inner
+        else {
+            panic!("expected a scoped read report");
+        };
+        let read_context = read_context.clone();
+        let context = ManagementContext {
+            epoch: read_context.epoch.wrapping_sub(1),
+            ..read_context.clone()
+        };
+        assert_eq!(context.owner_thread.as_deref(), Some("thread"));
         sender
             .try_send(UiAction::ManagementIntent {
                 context: context.clone(),
                 action: Box::new(UiAction::Manage(command)),
             })
             .unwrap();
-        let id = crate::test_watchdog::receive_until(
+        let (id, notice) = crate::test_watchdog::receive_until(
             "native mutation receipt notice",
             &incoming,
             crate::test_watchdog::WATCHDOG,
@@ -694,7 +716,13 @@ async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() 
                     })
                     .map(|id| {
                         assert_eq!(thread_id, context.owner_thread);
-                        id.to_owned()
+                        (
+                            id.to_owned(),
+                            UiUpdate::Status {
+                                thread_id,
+                                text: text.clone(),
+                            },
+                        )
                     }),
                 _ => None,
             },
@@ -716,6 +744,34 @@ async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() 
         assert_eq!(response["error"].is_null(), success, "{response}");
         assert_eq!(response["result"].is_null(), !success, "{response}");
 
+        let UiUpdate::Status { text, .. } = &notice else {
+            unreachable!()
+        };
+        let visible = text.clone();
+        ui.apply(notice);
+        assert_eq!(ui.view().status, visible);
+        sender.try_send(read).unwrap();
+        let report = crate::test_watchdog::receive_until(
+            "read report following native mutation",
+            &incoming,
+            crate::test_watchdog::WATCHDOG,
+            |update| match &update {
+                UiUpdate::ScopedManagement {
+                    context,
+                    update: body,
+                } if *context == read_context
+                    && matches!(**body, UiUpdate::StructuredManagement { .. }) =>
+                {
+                    Some(update)
+                }
+                _ => None,
+            },
+        )
+        .await;
+        ui.apply(report);
+        assert!(ui.management.is_some());
+        assert_eq!(ui.view().thread_id, context.owner_thread);
+        assert_eq!(ui.view().status, visible);
         sender.try_send(UiAction::Quit).unwrap();
         finish_bridge(bridge, &incoming).await;
     }
