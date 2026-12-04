@@ -139,7 +139,7 @@ pub(crate) enum FixtureOperation {
     Inspect,
 }
 
-pub(crate) trait FixtureClient: Send + 'static {
+pub(crate) trait FixtureClient: Sized + Send + 'static {
     fn from_fixture(operation: FixtureOperation) -> Self;
     fn fixture(&self) -> &FixtureOperation;
     fn execute(
