@@ -62,6 +62,8 @@ mod branches;
 mod held_input;
 #[cfg(test)]
 mod input;
+#[cfg(test)]
+mod typed_ask;
 use crate::key_hints;
 #[cfg(test)]
 mod key_hint_tests;
