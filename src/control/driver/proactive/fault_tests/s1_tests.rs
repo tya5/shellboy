@@ -330,15 +330,16 @@ async fn terminal_public_case(case: &str) {
         eprintln!("paired pre-S1 vector case={case}: summary_posts={summary_posts}");
         let expected = match case { "context" => "context_limit_terminal", "sse_terminal_responses" | "sse_terminal_chat" | "s2_minimum_http400" | "s2_minimum_http400_body500" | "s2_minimum_http413" | "s2_minimum_http422" | "s2_minimum_sse400" => "rejected_at_minimum", "protocol" | "sse_eof_responses" | "sse_eof_chat" | "sse_eof_r0_responses" | "sse_eof_r0_chat" => "unclassified", _ => "provider_error" };
         let items = list["items"].as_array().unwrap();
+        let original = terminal_identity.expect("capture original receipt at first summary request");
+        let item = items.iter().find(|v| v["attempt_id"].as_str() == Some(original.attempt.as_str())).expect("the original FINISH must remain listed");
+        assert_eq!(item["kind"], "automatic_reduction");
         if s2_success {
             assert!(failure_slots.is_empty(), "successful later trial must not leave provider or deterministic memory from an earlier HTTP 400");
-            let completed = items.iter().find(|v| v["kind"] == "automatic_reduction").expect("automatic reduction outcome");
-            assert_eq!(completed["state"], "adopted");
-            assert_eq!(completed["compaction_outcome"], Value::Null);
-            assert_eq!(completed["metrics"]["summary_usage"]["requests"], 2);
+            assert_eq!(item["state"], "adopted");
+            assert_eq!(item["compaction_outcome"], Value::Null);
+            assert_eq!(item["metrics"]["summary_usage"]["requests"], 2);
             return;
         }
-        let item = items.iter().find(|v| v["kind"] == "automatic_reduction").expect("real automatic attempt must remain listed");
         let fact = &item["compaction_outcome"];
         assert_eq!(fact["outcome"]["kind"], "failed", "missing classified terminal public fact: {list:#}");
         let memory_kind = match (
