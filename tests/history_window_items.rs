@@ -619,3 +619,48 @@ fn descriptor_bytes_share_response_budget_atomic_node_suffix() {
         assert_eq!(node["items_unavailable_reason"], "response_budget");
     }
 }
+
+#[test]
+fn history_window_projects_saved_attachment_ids_in_content_order() {
+    let mut db = db();
+    let id = uuid::Uuid::new_v4().to_string();
+    append(
+        &mut db,
+        "node",
+        "event",
+        json!({"role":"user","content":[
+            {"type":"input_text","text":"before"},
+            {"type":"attachment_ref","attachment_id":id,"path":"PRIVATE_PATH"},
+            {"type":"attachment_ref","attachment_id":" ","path":"PRIVATE_PATH"},
+            {"type":"attachment_ref","attachment_id":"x".repeat(257)},
+            {"type":"input_image","image_url":"PRIVATE_BYTES"},
+            {"type":"input_text","text":"after"}
+        ]}),
+    );
+    let response = window(&db, &args()).unwrap();
+    let encoded = serde_json::to_value(response).unwrap();
+    let items = encoded["items"][0]["items"].as_array().unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item["kind"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "text",
+            "attachment",
+            "unavailable",
+            "unavailable",
+            "unavailable",
+            "text"
+        ]
+    );
+    assert_eq!(
+        items[1],
+        json!({"kind":"attachment","item_identity":"[\"node\",\"/content/1\"]","attachment_id":id})
+    );
+    for item in &items[2..5] {
+        assert_eq!(item["reason"], "opaque");
+        assert!(item.get("attachment_id").is_none());
+    }
+    assert!(!encoded.to_string().contains("PRIVATE_"));
+}
