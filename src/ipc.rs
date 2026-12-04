@@ -2,7 +2,7 @@
 use crate::protocol::{CommandPolicy, Validate};
 use crate::{
     app::Endpoint,
-    cli::{PreparedCommand, TypedCommand},
+    cli::PreparedCommand,
     protocol::{
         ApiError, Command, ErrorCode, Origin, PROTOCOL_VERSION, Request, Response, encode_frame,
         read_frame, read_frame_bytes, write_encoded_frame, write_frame,
@@ -927,9 +927,9 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     announce: Option<&mut (dyn FnMut(&str) + Send)>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
     let welcome = exchange_hello(&mut stream, &endpoint).await?;
+    let metadata = command.metadata_command();
     let required_capability = required_capability.or_else(|| {
-        matches!(command, PreparedCommand::Plain(Command::OperationCancel(_)))
-            .then_some("operation.cancel")
+        matches!(metadata.as_ref(), Command::OperationCancel(_)).then_some("operation.cancel")
     });
     if let Some(capability) = required_capability
         && !welcome
@@ -956,6 +956,11 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
             "request_may_have_been_applied":false,
         })));
     }
+    let is_import = matches!(metadata.as_ref(), Command::ThreadImport(_));
+    let name = metadata.name();
+    let read_only = metadata.is_read_only();
+    let requires_receipt = metadata.requires_receipt();
+    drop(metadata);
     let mut request = Request::new(
         operation_id.unwrap_or_else(|| crate::control::mint_operation_id(&welcome.operation_epoch)),
         command,
@@ -969,7 +974,7 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
         announce(&expected);
     }
     let encoded = encode_frame(&request).map_err(|mut error| {
-        if matches!(request.command, PreparedCommand::Plain(Command::ThreadImport(_))) && error.code == ErrorCode::InputLimit {
+        if is_import && error.code == ErrorCode::InputLimit {
             error = crate::thread_import::too_large();
         }
         error.hint = Some("The request was not sent. Reduce the input so the complete JSON request fits the frame limit, then retry".into());
@@ -979,15 +984,6 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
         }));
         error
     })?;
-    let (name, read_only, requires_receipt) = match &request.command {
-        PreparedCommand::Plain(command) => (
-            command.name(),
-            command.is_read_only(),
-            command.requires_receipt(),
-        ),
-        PreparedCommand::Typed(TypedCommand::Ask { .. }) => ("message.ask", false, true),
-        PreparedCommand::Typed(TypedCommand::Accept { .. }) => ("message.reply", false, true),
-    };
     let uncertain = |error| uncertain_reply(error, &expected, name, read_only, requires_receipt);
     write_encoded_frame(&mut stream, &encoded)
         .await
