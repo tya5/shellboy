@@ -215,7 +215,10 @@ impl AttachmentService {
                     id: file.id.clone(),
                     path: file.path.clone(),
                     kind: file.kind,
-                    display_path: file.path.to_str().and_then(super::managed_attachment_display_path),
+                    display_path: file
+                        .path
+                        .to_str()
+                        .and_then(super::managed_attachment_display_path),
                 };
                 state.pins.insert(file.id.clone(), (args.draft_id, file));
                 // Native IPC opens one connection per command, so closing Commit
