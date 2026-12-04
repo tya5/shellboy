@@ -1861,7 +1861,7 @@ async fn typed_ask_saved_form_validates_and_settles_only_a_typed_outcome() {
 }
 
 #[tokio::test]
-async fn typed_ask_cli_preserves_numeric_tokens_through_owner_admission() {
+async fn typed_ask_cli_uses_owner_integer_validation() {
     use serde_json::{Value, json};
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
@@ -1954,7 +1954,7 @@ async fn typed_ask_cli_preserves_numeric_tokens_through_owner_admission() {
             "--message",
             id,
             "--json",
-            r#"{"n":1.00000000000000001}"#,
+            r#"{"n":9007199254740992}"#,
         ],
     )
     .await;
@@ -1979,7 +1979,7 @@ async fn typed_ask_cli_preserves_numeric_tokens_through_owner_admission() {
     let schema_path = root.path().join("schema.json");
     std::fs::write(
         &schema_path,
-        r#"{"type":"object","properties":{"n":{"type":"integer","minimum":1.00000000000000001}}}"#,
+        r#"{"type":"object","properties":{"n":{"type":"integer","minimum":9007199254740992}}}"#,
     )
     .unwrap();
     let (ok, refused) = cli(

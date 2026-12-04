@@ -2,7 +2,6 @@
 use crate::protocol::{CommandPolicy, Validate};
 use crate::{
     app::Endpoint,
-    cli::PreparedCommand,
     protocol::{
         ApiError, Command, ErrorCode, Origin, PROTOCOL_VERSION, Request, Response, encode_frame,
         read_frame, read_frame_bytes, write_encoded_frame, write_frame,
@@ -233,28 +232,20 @@ fn decode_request_bytes(
     let materialize = || {
         let frame = raw_members.unique().map_err(|_| invalid("duplicate_key"))?;
         let args = args.unique().map_err(|_| invalid("duplicate_key"))?;
-        let decode = |source, numeric| {
-            crate::unique_json::materialize(source, 9, &|text| {
-                if numeric {
-                    crate::typed_ask::exact_wire_integer(text)
-                } else {
-                    None
-                }
-            })
-            .map_err(|_| invalid("invalid_typed_json"))
+        let decode = |source| {
+            crate::unique_json::materialize(source, 9).map_err(|_| invalid("invalid_typed_json"))
         };
         let mut values = serde_json::Map::new();
         for (name, source) in args {
-            let numeric = name == payload;
-            if numeric {
+            if name == payload {
                 crate::typed_ask::check_bytes(source.get().len(), limit)?;
             }
-            values.insert(name, decode(source, numeric)?);
+            values.insert(name, decode(source)?);
         }
         let mut object = serde_json::Map::new();
         for (key, source) in frame {
             if key != "args" {
-                object.insert(key, decode(source, false)?);
+                object.insert(key, decode(source)?);
             }
         }
         object.insert("args".into(), Value::Object(values));
@@ -462,7 +453,7 @@ pub async fn call(
 /// Return the validated Welcome and response from the same request connection.
 pub async fn call_with_welcome(
     data_dir: &Path,
-    command: impl Into<PreparedCommand>,
+    command: Command,
     operation_id: Option<String>,
     origin: Option<Origin>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
@@ -470,7 +461,7 @@ pub async fn call_with_welcome(
         Some(endpoint) => endpoint,
         None => read_endpoint(data_dir).await?,
     };
-    connect_with_capability(endpoint, command.into(), operation_id, origin, None, None).await
+    connect_with_capability(endpoint, command, operation_id, origin, None, None).await
 }
 
 /// A connected composer never addresses a replacement owner implicitly.
@@ -501,7 +492,7 @@ pub async fn call_selected(
     if endpoint.instance_id != instance {
         return Err(endpoint_mismatch());
     }
-    connect_with_capability(endpoint, command.into(), operation_id, None, None, announce)
+    connect_with_capability(endpoint, command, operation_id, None, None, announce)
         .await
         .map(|(_, response)| response)
 }
@@ -606,7 +597,7 @@ pub async fn call_announcing(
         Some(endpoint) => endpoint,
         None => read_endpoint(data_dir).await?,
     };
-    connect_with_capability(endpoint, command.into(), None, origin, None, Some(announce))
+    connect_with_capability(endpoint, command, None, origin, None, Some(announce))
         .await
         .map(|(_, response)| response)
 }
@@ -625,7 +616,7 @@ pub async fn call_requiring_capability(
     };
     connect_with_capability(
         endpoint,
-        command.into(),
+        command,
         operation_id,
         origin,
         Some(capability),
@@ -719,14 +710,14 @@ async fn connect(
     operation_id: Option<String>,
     origin: Option<Origin>,
 ) -> Result<Response<Value>, ApiError> {
-    connect_with_capability(endpoint, command.into(), operation_id, origin, None, None)
+    connect_with_capability(endpoint, command, operation_id, origin, None, None)
         .await
         .map(|(_, response)| response)
 }
 
 async fn connect_with_capability(
     endpoint: Endpoint,
-    command: PreparedCommand,
+    command: Command,
     operation_id: Option<String>,
     origin: Option<Origin>,
     required_capability: Option<&str>,
@@ -876,17 +867,9 @@ async fn call_stream<S: AsyncRead + AsyncWrite + Unpin>(
     operation_id: Option<String>,
     origin: Option<Origin>,
 ) -> Result<Response<Value>, ApiError> {
-    call_stream_requiring_capability(
-        stream,
-        endpoint,
-        command.into(),
-        operation_id,
-        origin,
-        None,
-        None,
-    )
-    .await
-    .map(|(_, response)| response)
+    call_stream_requiring_capability(stream, endpoint, command, operation_id, origin, None, None)
+        .await
+        .map(|(_, response)| response)
 }
 
 async fn exchange_hello<S: AsyncRead + AsyncWrite + Unpin>(
@@ -920,17 +903,15 @@ async fn exchange_hello<S: AsyncRead + AsyncWrite + Unpin>(
 async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     endpoint: Endpoint,
-    command: PreparedCommand,
+    command: Command,
     operation_id: Option<String>,
     origin: Option<Origin>,
     required_capability: Option<&str>,
     announce: Option<&mut (dyn FnMut(&str) + Send)>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
     let welcome = exchange_hello(&mut stream, &endpoint).await?;
-    let metadata = command.metadata_command();
-    let required_capability = required_capability.or_else(|| {
-        matches!(metadata.as_ref(), Command::OperationCancel(_)).then_some("operation.cancel")
-    });
+    let required_capability = required_capability
+        .or_else(|| matches!(command, Command::OperationCancel(_)).then_some("operation.cancel"));
     if let Some(capability) = required_capability
         && !welcome
             .capabilities
@@ -956,11 +937,6 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
             "request_may_have_been_applied":false,
         })));
     }
-    let is_import = matches!(metadata.as_ref(), Command::ThreadImport(_));
-    let name = metadata.name();
-    let read_only = metadata.is_read_only();
-    let requires_receipt = metadata.requires_receipt();
-    drop(metadata);
     let mut request = Request::new(
         operation_id.unwrap_or_else(|| crate::control::mint_operation_id(&welcome.operation_epoch)),
         command,
@@ -974,7 +950,7 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
         announce(&expected);
     }
     let encoded = encode_frame(&request).map_err(|mut error| {
-        if is_import && error.code == ErrorCode::InputLimit {
+        if matches!(request.command, Command::ThreadImport(_)) && error.code == ErrorCode::InputLimit {
             error = crate::thread_import::too_large();
         }
         error.hint = Some("The request was not sent. Reduce the input so the complete JSON request fits the frame limit, then retry".into());
@@ -984,7 +960,15 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
         }));
         error
     })?;
-    let uncertain = |error| uncertain_reply(error, &expected, name, read_only, requires_receipt);
+    let uncertain = |error| {
+        uncertain_reply(
+            error,
+            &expected,
+            request.command.name(),
+            request.command.is_read_only(),
+            request.command.requires_receipt(),
+        )
+    };
     write_encoded_frame(&mut stream, &encoded)
         .await
         .map_err(uncertain)?;
@@ -2281,8 +2265,7 @@ mod frame_delivery_tests {
                 kind: IdKind::Thread,
                 prefix: "12345678".into(),
                 include_pending_duties: false,
-            })
-            .into(),
+            }),
             None,
             None,
             Some("id.resolve"),
@@ -2371,6 +2354,10 @@ mod typed_ask_wire_tests {
         for (command, args) in [
             ("message.ask", r#"{"text":"choose","answer_schema":null}"#),
             (
+                "message.reply",
+                r#"{"message_id":"ask","action":"accept","answer":null}"#,
+            ),
+            (
                 "message.ask",
                 r#"{"text":"choose","answer_schema":{"type":"object","type":"string"}}"#,
             ),
@@ -2401,21 +2388,6 @@ mod typed_ask_wire_tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(error.details.unwrap()["reason"], "duplicate_key");
-        let fractional = request(
-            "message.reply",
-            r#"{"message_id":"ask","action":"accept","answer":{"n":1.00000000000000001}}"#,
-        );
-        let decoded = decode_request_bytes(fractional.as_bytes())
-            .unwrap()
-            .unwrap();
-        let Command::MessageReply(crate::protocol::MessageReplyArgs::Typed(
-            crate::protocol::TypedMessageReply::Accept { answer, .. },
-        )) = decoded.command
-        else {
-            panic!("expected typed reply")
-        };
-        let schema = serde_json::json!({"type":"object","properties":{"n":{"type":"integer"}}});
-        assert!(crate::typed_ask::validate_answer(schema.as_object().unwrap(), &answer).is_err());
         for args in [
             r#"{"message_id":"ask","text":"legacy"}"#,
             r#"{"message_id":"ask","action":"decline"}"#,
