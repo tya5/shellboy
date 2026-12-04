@@ -371,21 +371,31 @@ fn main() -> ExitCode {
             }
         }
         Some(CliCommand::Storage {
-            command:
-                shellboy::cli::StorageCommand::Clear(shellboy::cli::ScratchClearOptions {
-                    group: Some(group),
-                    file,
-                    confirm_no_install,
-                    ..
-                }),
-        }) => match shellboy::storage::clear_scratch(
-            cli.data_dir.as_deref(),
-            cli.config.as_deref(),
-            &cwd,
-            group,
-            file.as_deref(),
-            confirm_no_install,
-        ) {
+            command: shellboy::cli::StorageCommand::Clear(options),
+        }) => match match options.group.expect("clear requires a selector") {
+            shellboy::cli::StorageClearTarget::EndpointTemps => {
+                if options.file.is_some() || options.confirm_no_install {
+                    Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Endpoint temp cleanup accepts neither --file nor --confirm-no-install",
+                    ))
+                } else {
+                    shellboy::storage::clear_endpoint_temps(
+                        cli.config.as_deref(),
+                        cli.data_dir.as_deref(),
+                        &cwd,
+                    )
+                }
+            }
+            shellboy::cli::StorageClearTarget::Scratch(group) => shellboy::storage::clear_scratch(
+                cli.data_dir.as_deref(),
+                cli.config.as_deref(),
+                &cwd,
+                group,
+                options.file.as_deref(),
+                options.confirm_no_install,
+            ),
+        } {
             Ok(result) => standalone_response(
                 serde_json::json!({"protocol_version":shellboy::protocol::PROTOCOL_VERSION,"ok":true,"result":result}),
             ),

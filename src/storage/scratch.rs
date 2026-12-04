@@ -18,8 +18,6 @@ pub enum ScratchGroup {
     Staging,
     Installer,
     Rollbacks,
-    /// Remove unfinished Ready endpoint publications with the owner stopped.
-    EndpointTemps,
 }
 
 struct Item {
@@ -388,7 +386,6 @@ impl<'a> Roots<'a> {
 
     fn scan_into(&self, group: ScratchGroup, scan: &mut Scan<'_>) {
         match group {
-            ScratchGroup::EndpointTemps => unreachable!("endpoint temps have a summary only"),
             ScratchGroup::Vacuum => {
                 if let Some(root) = scan.optional_root(self.data) {
                     scan_vacuum(scan, &root, self.data);
@@ -603,9 +600,6 @@ pub fn clear_scratch(
     // contents to find a potential recovery copy of a malformed/missing config.
     let data = resolve_cli_data_dir(data, &env, cwd)
         .map_err(|e| ApiError::new(ErrorCode::ConfigInvalid, e.to_string()))?;
-    if matches!(group, ScratchGroup::EndpointTemps) {
-        return super::endpoint_temps::clear(&data);
-    }
     let selected = if matches!(group, ScratchGroup::Staging) {
         Some(
             resolve_config_path(config, cwd, &env)

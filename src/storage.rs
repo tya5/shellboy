@@ -164,6 +164,7 @@ mod spill_override_decode_tests {
 
 pub(crate) mod directory;
 pub(crate) mod endpoint_temps;
+pub use endpoint_temps::clear_endpoint_temps;
 pub(crate) mod logs;
 mod migrate;
 mod migration_integrity;

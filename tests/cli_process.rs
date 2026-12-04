@@ -1252,19 +1252,21 @@ fn storage_clear_logs_refuses_unreportable_path_before_unlink() {
 #[test]
 fn storage_clear_endpoint_temps_refuses_live_owner_and_preserves_non_temporaries() {
     let root = tempfile::tempdir().unwrap();
-    let lock = shellboy::app::OwnerLock::acquire(root.path()).unwrap();
-    let temp = root
-        .path()
-        .join(format!("endpoint-{}.tmp", uuid::Uuid::new_v4()));
-    let final_endpoint = root.path().join("endpoint.json");
-    let unrelated = root.path().join("endpoint-other.tmp");
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "data_dir = 'profile'\n").unwrap();
+    let profile = root.path().join("profile");
+    let lock = shellboy::app::OwnerLock::acquire(&profile).unwrap();
+    let temp = profile.join(format!("endpoint-{}.tmp", uuid::Uuid::new_v4()));
+    let final_endpoint = profile.join("endpoint.json");
+    let unrelated = profile.join("endpoint-other.tmp");
     for path in [&temp, &final_endpoint, &unrelated] {
         std::fs::write(path, "fixture").unwrap();
     }
     let run = || {
         let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
-            .arg("--data-dir")
-            .arg(root.path())
+            .env_remove("SHELLBOY_DATA_DIR")
+            .arg("--config")
+            .arg(&config)
             .args(["storage", "clear", "endpoint-temps"])
             .output()
             .unwrap();
@@ -1284,7 +1286,7 @@ fn storage_clear_endpoint_temps_refuses_live_owner_and_preserves_non_temporaries
     for path in [&final_endpoint, &unrelated] {
         assert_eq!(std::fs::read_to_string(path).unwrap(), "fixture");
     }
-    assert!(root.path().join("owner.lock").is_file());
+    assert!(profile.join("owner.lock").is_file());
 }
 
 #[test]

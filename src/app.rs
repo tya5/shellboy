@@ -816,21 +816,9 @@ impl DataOwner {
         let dir = self.loaded.data_dir.clone();
         endpoint.owner_version = crate::ipc::current_owner_version();
         let published = endpoint.clone();
-        let lock = self._lock.clone();
-        tokio::task::spawn_blocking(move || {
-            // The writer, not just the caller awaiting it, holds cleanup exclusion.
-            let _lock = lock;
-            let temporary = dir.join(format!("endpoint-{}.tmp", endpoint.instance_id));
-            let data = serde_json::to_vec(&endpoint)
-                .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Cannot serialize endpoint"))?;
-            use std::io::Write;
-            let mut file =
-                crate::atomic_file::AtomicFile::new(temporary, true).map_err(io_error)?;
-            file.file().write_all(&data).map_err(io_error)?;
-            file.publish(&dir.join("endpoint.json")).map_err(io_error)
-        })
-        .await
-        .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Endpoint worker failed"))??;
+        spawn_endpoint_publication(dir, endpoint, self._lock.clone(), || {})
+            .await
+            .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Endpoint worker failed"))??;
         *self.endpoint.write().map_err(|_| {
             ApiError::new(
                 ErrorCode::IoFailed,
@@ -904,6 +892,64 @@ const STARTUP_QUEUED_SELECT: &str = "SELECT value FROM app_meta WHERE (key>='com
 const STARTUP_QUEUED_DELETE: &str = "DELETE FROM app_meta WHERE (key>='compact.pending.' AND key<'compact.pending/') OR (key>='compact.inflight.' AND key<'compact.inflight/')";
 const STARTUP_WAIT_DELETE: &str =
     "DELETE FROM app_meta WHERE key>='wait.pending.' AND key<'wait.pending/'";
+
+fn spawn_endpoint_publication(
+    dir: PathBuf,
+    endpoint: Endpoint,
+    lock: Arc<OwnerLock>,
+    before_write: impl FnOnce() + Send + 'static,
+) -> tokio::task::JoinHandle<Result<(), ApiError>> {
+    tokio::task::spawn_blocking(move || {
+        // The writer, not just the caller awaiting it, holds cleanup exclusion.
+        let _lock = lock;
+        let temporary = dir.join(format!("endpoint-{}.tmp", endpoint.instance_id));
+        let data = serde_json::to_vec(&endpoint)
+            .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Cannot serialize endpoint"))?;
+        use std::io::Write;
+        let mut file = crate::atomic_file::AtomicFile::new(temporary, true).map_err(io_error)?;
+        before_write();
+        file.file().write_all(&data).map_err(io_error)?;
+        file.publish(&dir.join("endpoint.json")).map_err(io_error)
+    })
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn endpoint_temps_clear_waits_for_detached_publication_writer() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path();
+    let owner = OwnerLock::acquire(data).unwrap();
+    let instance_id = uuid::Uuid::new_v4().to_string();
+    let endpoint = Endpoint {
+        protocol_version: PROTOCOL_VERSION,
+        owner_version: None,
+        instance_id: instance_id.clone(),
+        transport: "test".into(),
+        address: "test".into(),
+    };
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let mut writer =
+        spawn_endpoint_publication(data.to_owned(), endpoint, owner.clone(), move || {
+            let _ = entered.send(());
+            let _ = released.recv();
+        });
+    // Cancel this wait, but retain the handle to observe exact worker completion.
+    tokio::select! {
+        result = ready => result.unwrap(),
+        result = &mut writer => panic!("writer completed before reaching its gate: {result:?}"),
+    }
+    drop(owner);
+    let temp = data.join(format!("endpoint-{instance_id}.tmp"));
+    assert!(temp.is_file());
+    let error = crate::storage::endpoint_temps::clear(data).unwrap_err();
+    assert_eq!(error.details.unwrap()["reason"], "owner_lock_held");
+    assert!(temp.is_file());
+    release.send(()).unwrap();
+    writer.await.unwrap().unwrap();
+    crate::storage::endpoint_temps::clear(data).unwrap();
+    assert!(data.join("endpoint.json").is_file());
+}
 
 #[cfg(test)]
 mod startup_range_tests {

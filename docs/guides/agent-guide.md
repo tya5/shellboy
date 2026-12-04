@@ -1562,9 +1562,9 @@ and the per-file failures. Do not delete the other leftover groups or work
 around lock contention. See [storage commands](cli-reference.md#storage-2-operations-plus-standalone-check-vacuum-and-clear).
 
 `storage status` reports `endpoint_temps` for unfinished Ready publications.
-Treat `unavailable` as unknown, not zero. Only after explicit user approval
-and a full owner stop, use `storage clear endpoint-temps` for that same data
-directory. Report per-file failures; never remove `endpoint.json` or the
+Treat `unavailable` as unknown, not zero. Follow the destructive-work rule
+above. `storage clear endpoint-temps` requires the owner to be fully stopped;
+select the same data directory. Report per-file failures; never remove `endpoint.json` or the
 owner lock to work around a refusal.
 
 A skipped instruction warning or `storage status` advisory gives a `reason` and

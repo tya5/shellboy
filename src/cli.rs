@@ -1205,14 +1205,42 @@ pub enum StorageCommand {
 pub struct ScratchClearOptions {
     #[arg(long, conflicts_with_all = ["group", "file", "confirm_no_install"])]
     pub logs: bool,
-    #[arg(value_enum, required_unless_present = "logs")]
-    pub group: Option<crate::storage::ScratchGroup>,
+    #[arg(value_parser = storage_clear_target_parser(), required_unless_present = "logs")]
+    pub group: Option<StorageClearTarget>,
     /// Exact staging path (required for staging; need not appear in storage status).
     #[arg(long, value_name = "PATH")]
     pub file: Option<PathBuf>,
     /// Confirm independently that no installer or surviving child uses the scratch.
     #[arg(long)]
     pub confirm_no_install: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum StorageClearTarget {
+    EndpointTemps,
+    Scratch(crate::storage::ScratchGroup),
+}
+
+fn storage_clear_target_parser() -> impl clap::builder::TypedValueParser<Value = StorageClearTarget>
+{
+    use clap::{
+        ValueEnum,
+        builder::{PossibleValuesParser, TypedValueParser},
+    };
+    const ENDPOINT_TEMPS: &str = "endpoint-temps";
+    let scratch = crate::storage::ScratchGroup::value_variants()
+        .iter()
+        .filter_map(ValueEnum::to_possible_value);
+    PossibleValuesParser::new(scratch.chain([ENDPOINT_TEMPS.into()])).map(|name| {
+        if name == ENDPOINT_TEMPS {
+            StorageClearTarget::EndpointTemps
+        } else {
+            StorageClearTarget::Scratch(
+                crate::storage::ScratchGroup::from_str(&name, false)
+                    .expect("parser admits only known targets"),
+            )
+        }
+    })
 }
 
 #[derive(Debug, Clone, Args)]
