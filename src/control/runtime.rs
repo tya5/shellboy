@@ -653,7 +653,7 @@ impl Control {
                     .to_path_buf();
                 let cwd = self.store.startup_cwd.clone();
                 let operation_id = request.operation_id;
-                crate::presentation::work(move || {
+                crate::blocking_projection::work(move || {
                     fit_storage_status(
                         status,
                         &operation_id,
