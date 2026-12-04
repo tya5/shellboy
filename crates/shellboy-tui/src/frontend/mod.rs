@@ -21,6 +21,8 @@ pub(crate) mod history_reader;
 use crate::host::{ComposeReceipt, DrainStage, Host, SendMilestone};
 use crate::inspection_external;
 use crate::live_output;
+#[cfg(test)]
+pub(crate) mod management_schedule_tests;
 mod message_queue;
 mod preview_reads;
 pub(crate) mod receipt_delivery;

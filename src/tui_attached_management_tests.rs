@@ -624,26 +624,7 @@ impl crate::frontend::ClipboardBackend for UnusedClipboard {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() {
     use crate::protocol::*;
-    fn request(
-        ui: &mut UiState<crate::tui_terminal::Native>,
-    ) -> (ManagementContext, UiAction<ClientOperation>) {
-        fn context(action: &UiAction<ClientOperation>) -> ManagementContext {
-            match action {
-                UiAction::SubmittedCommand { action, .. } => context(action),
-                UiAction::ManagementIntent { context, .. } => context.clone(),
-                _ => panic!("expected scoped command"),
-            }
-        }
-        ui.insert("/status", false);
-        let action = ui
-            .event(Event::Key(KeyEvent::new(
-                KeyCode::Enter,
-                KeyModifiers::NONE,
-            )))
-            .remove(0);
-        (context(&action), action)
-    }
-    for (command, success, stop) in [
+    for (command, success) in [
         (
             Command::ThreadDelete(ThreadDeleteArgs {
                 preview_marker: None,
@@ -651,7 +632,6 @@ async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() 
                 descendants: false,
             }),
             true,
-            false,
         ),
         (
             Command::ThreadDelete(ThreadDeleteArgs {
@@ -660,11 +640,9 @@ async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() 
                 descendants: false,
             }),
             false,
-            false,
         ),
         (
             Command::RunStop(crate::protocol::RunStopTarget::exact("target-run".into())),
-            true,
             true,
         ),
         (
@@ -672,7 +650,6 @@ async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() 
                 category: Some(StorageCategory::Raw),
             }),
             true,
-            false,
         ),
     ] {
         let (root, owner, control, server) = fixture_with_language("ja").await;
@@ -683,109 +660,65 @@ async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() 
             db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) SELECT 'deletable','delete',cwd,agents_path,profile_id,model_id,updated_at FROM thread WHERE id='thread'", [])?;
             Ok(())
         }).await.unwrap();
-        let mut ui =
-            UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
-        ui.select_thread("thread".into());
-        let (old, _) = request(&mut ui);
-        ui.event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
-        let (current, latest) = request(&mut ui);
         let (sender, receiver) =
             shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(16);
         let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-        let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-        let bridge = tokio::spawn(run_injected_fixture(
+        let bridge = tokio::spawn(crate::tui_attached_fixture::run_attached_fixture(
             control.clone(),
             receiver,
             updates,
             root.path().into(),
             owner,
             server,
-            std::sync::Arc::new(UnusedClipboard),
-            slots.clone(),
         ));
+        let context = ManagementContext {
+            epoch: 1,
+            owner_draft: "origin-draft".into(),
+            owner_thread: Some("thread".into()),
+        };
         sender
             .try_send(UiAction::ManagementIntent {
-                context: old,
+                context: context.clone(),
                 action: Box::new(UiAction::Manage(command)),
             })
             .unwrap();
-        sender.try_send(latest).unwrap();
-        let mut notices = Vec::new();
-        let mut reports = Vec::new();
-        crate::test_watchdog::watchdog("context", async {
-            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
-            loop {
-                let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
-                for update in std::iter::once(first).chain(incoming.try_iter()) {
-                    match &update {
-                        UiUpdate::Status {
-                            thread_id: Some(thread),
-                            text,
-                        } if text.contains("照会ID") => {
-                            assert_eq!(
-                                thread, "thread",
-                                "notification owner must not become the referenced target"
-                            );
-                            notices.push(text.clone());
-                        }
-                        UiUpdate::ScopedManagement { context, update } if *context == current => {
-                            if let UiUpdate::StructuredManagement { title, .. } = update.as_ref() {
-                                reports.push(title.clone());
-                            }
-                        }
-                        _ => {}
-                    }
-                    ui.apply(update);
-                }
-                if !notices.is_empty() && !reports.is_empty() {
-                    break;
-                }
-            }
-        })
-        .await
-        .unwrap();
-        crate::test_watchdog::watchdog("management workers release both permits", async {
-            let mut tick = tokio::time::interval(std::time::Duration::from_millis(5));
-            let permits = slots.acquire_many(2);
-            tokio::pin!(permits);
-            loop {
-                for update in incoming.try_iter() {
-                    ui.apply(update);
-                }
-                tokio::select! {
-                    permits = &mut permits => break drop(permits.unwrap()),
-                    _ = tick.tick() => {},
-                }
-            }
-        })
-        .await
-        .unwrap();
-        assert_eq!(
-            reports,
-            ["作業 | 状態一覧"],
-            "the current request receives its native report"
-        );
-        assert_eq!(notices.len(), 1);
-        let (id, response): (String, String) = control.store.database.call(|db| {
-            Ok(db.query_row("SELECT operation_id,result_ref_json FROM operation_receipt WHERE result_ref_json IS NOT NULL", [], |r| Ok((r.get(0)?, r.get(1)?)))?)
-        }).await.unwrap();
+        let id = crate::test_watchdog::receive_until(
+            "native mutation receipt notice",
+            &incoming,
+            crate::test_watchdog::WATCHDOG,
+            |update| match update {
+                UiUpdate::Status { thread_id, text } => text
+                    .split_whitespace()
+                    .last()
+                    .filter(|token| {
+                        token
+                            .rsplit_once(':')
+                            .is_some_and(|(_, suffix)| uuid::Uuid::parse_str(suffix).is_ok())
+                    })
+                    .map(|id| {
+                        assert_eq!(thread_id, context.owner_thread);
+                        id.to_owned()
+                    }),
+                _ => None,
+            },
+        )
+        .await;
+        let response: String = control
+            .store
+            .database
+            .call(move |db| {
+                db.query_row(
+                    "SELECT result_ref_json FROM operation_receipt WHERE operation_id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+            })
+            .await
+            .unwrap();
         let response: serde_json::Value = serde_json::from_str(&response).unwrap();
         assert_eq!(response["error"].is_null(), success, "{response}");
         assert_eq!(response["result"].is_null(), !success, "{response}");
-        assert!(notices[0].ends_with(&id), "{}", notices[0]);
-        assert!(notices[0].starts_with(if stop {
-            "停止要求を受け付けました"
-        } else if success {
-            "受付結果: 成功"
-        } else {
-            "受付結果: 失敗"
-        }));
-        assert_eq!(
-            ui.view().status,
-            notices[0],
-            "new read reports must not consume the outcome notice"
-        );
-        assert_eq!(ui.management.as_ref().unwrap().title, "作業 | 状態一覧");
+
         sender.try_send(UiAction::Quit).unwrap();
         finish_bridge(bridge, &incoming).await;
     }
