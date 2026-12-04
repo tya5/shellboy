@@ -30,12 +30,16 @@ def findings(root: Path):
         source = path.read_text(encoding='utf-8')
         code = mask(source)
         relative = path.relative_to(root).as_posix()
-        aliases = re.findall(r'\bsleep(?:_until)?\s+as\s+(\w+)', code)
-        imported = re.search(r'\buse\b[^;{}]*(?:thread|time)\s*::\s*(?:\{[^{}]*\b)?sleep\b', code)
-        names = ['sleep', 'sleep_until', *aliases]
+        imported = {}
+        for owner, members in re.findall(r'\buse\b[^;{}]*\b(thread|time)\s*::\s*(\{[^{}]*\}|[^;]+);', code):
+            for name, alias in re.findall(r'\b(sleep(?:_until)?)(?:\s+as\s+(\w+))?', members):
+                imported[alias or name] = owner
+        names = ['sleep', 'sleep_until']
         qualified = r'\b(?:thread|time)\s*::\s*'
-        prefix = r'(?:' + qualified + r'|(?<!:)(?<!\w))' if imported else qualified
-        sleeps = re.compile(prefix + r'(?:' + '|'.join(names) + r')\s*\(')
+        patterns = [qualified + r'(?:' + '|'.join(names) + r')']
+        if imported:
+            patterns.append(r'(?<!:)(?<!\w)(?:' + '|'.join(imported) + r')')
+        sleeps = re.compile(r'(?:' + '|'.join(patterns) + r')\s*\(')
         scopes = list(functions(code))
         virtual = [
             (start, end) for declaration, start, end in scopes
@@ -51,7 +55,9 @@ def findings(root: Path):
             violations = []
             if (relative, name) != ('tests/support/watchdog.rs', 'wait_for_condition'):
                 for m in sleeps.finditer(body):
-                    if any(a <= start + m.start() < b for a, b in virtual):
+                    call_name = m[0].removesuffix('(').strip()
+                    owner = call_name.split('::')[0].strip() if '::' in call_name else imported[call_name]
+                    if owner == 'time' and any(a <= start + m.start() < b for a, b in virtual):
                         continue
                     if re.fullmatch(r'\s*\w+\.at\(\)\.into\(\)\s*', body[m.end():call(body, body, m.end() - 1)[0]]) and 'sleep_until' in m[0]:
                         continue  # Existing Deadline watchdog; not elapsed-time evidence.

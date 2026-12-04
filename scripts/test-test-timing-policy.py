@@ -37,6 +37,22 @@ class TimingPolicy(TestCase):
             }
         '''), [])
 
+    def test_paused_tokio_does_not_exempt_thread_sleep(self):
+        self.assertEqual(self.check_source('''
+            #[cfg(test)] mod tests {
+                use std::thread::sleep as delay;
+                #[tokio::test(start_paused = true)]
+                async fn virtual_timer_with_real_sleep() {
+                    tokio::time::sleep(Duration::ZERO).await;
+                    delay(Duration::ZERO);
+                    std::thread::sleep(Duration::ZERO);
+                }
+            }
+        '''), [
+            'real-time sleep; await an event or use wait_for_condition (virtual_timer_with_real_sleep)',
+            'real-time sleep; await an event or use wait_for_condition (virtual_timer_with_real_sleep)',
+        ])
+
     def test_only_explicit_same_path_executable_is_rejected(self):
         self.assertEqual(self.check_source('''
             #[cfg(test)] mod tests {
