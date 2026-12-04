@@ -65,29 +65,16 @@ async fn frontend_first_send_is_saved_and_later_draft_survives_shutdown() {
         })
         .await
         .unwrap();
-    let thread = watchdog("first saved message receipt", async {
-        loop {
-            match updates_receive.try_recv() {
-                Ok(UiUpdate::SavedMessage {
-                    status: ReceiptStatus::Accepted,
-                    thread_id,
-                    ..
-                }) => break thread_id,
-                Ok(UiUpdate::Receipt {
-                    status: ReceiptStatus::Accepted,
-                    thread_id: Some(id),
-                    ..
-                }) => break id,
-                Ok(_) => {}
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(5)).await
-                }
-                Err(error) => panic!("{error}"),
-            }
-        }
+    let thread = next_update(&mut updates_receive, |update| match update {
+        UiUpdate::Receipt {
+            status: ReceiptStatus::Accepted,
+            thread_id,
+            ..
+        } => thread_id,
+        _ => None,
     })
-    .await
-    .unwrap();
+    .await;
+
     // The canonical header/path can arrive together. Do not consume the
     // header and then wait for a second copy of that same atomic observation.
     let mut header_seen = false;
@@ -442,17 +429,15 @@ async fn next_update<T>(
     receive: &mut std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     mut select: impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
 ) -> T {
-    watchdog("frontend synchronous update channel", async {
+    crate::test_watchdog::wait_for_condition("frontend delivers matching update", async || {
         loop {
             match receive.try_recv() {
                 Ok(update) => {
                     if let Some(value) = select_frontend_update(update, &mut select) {
-                        return value;
+                        return Some(value);
                     }
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(5)).await
-                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
                 Err(error) => panic!("{error}"),
             }
         }
@@ -978,11 +963,10 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
         .await
         .unwrap();
     let thread = accepted["thread_id"].as_str().unwrap().to_owned();
-    let (execution,pid)=crate::test_watchdog::watchdog("draft database save failure stops admission and owned shell but retains input", async {loop {
+    let (execution,pid)=crate::test_watchdog::wait_for_condition("draft database save failure stops admission and owned shell but retains input", async || {
         let value=owner.db.call(|db|{use rusqlite::OptionalExtension;Ok(db.query_row("SELECT s.id,o.bytes FROM shell_execution s JOIN output_chunk o ON o.execution_id=s.id WHERE s.state='running' AND o.stream='stdout' LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).optional()?)}).await.unwrap();
-        if let Some((id,bytes))=value {break(id,String::from_utf8(bytes).unwrap().parse::<i32>().unwrap());}
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }}).await.unwrap();
+        value.map(|(id,bytes)| (id,String::from_utf8(bytes).unwrap().parse::<i32>().unwrap()))
+    }).await.unwrap();
     owner.db.call(|db|{db.execute_batch("CREATE TRIGGER fixture_draft_save_failure BEFORE INSERT ON draft BEGIN SELECT RAISE(ABORT,'fixture draft source save failure'); END;")?;Ok(())}).await.unwrap();
     let mut ui =
         UiState::<shellboy::tui_terminal::Native>::new(&control.store.config, root.path().into());
@@ -1032,19 +1016,21 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
     // Start the existing shell-stop bound independently while the local task
     // drains the UI receiver; drain_to_completion uses block_in_place and holds
     // a non-Sync receiver borrow, so its future must not be spawned/joined.
-    let shell_reaped = tokio::task::spawn_blocking(move || {
-        loop {
+    let shell_reaped = tokio::spawn(async move {
+        crate::test_watchdog::wait_for_condition("owned shell is reaped", async || {
             let reaped = unsafe { libc::kill(pid, 0) } == -1
                 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-            let remaining = shell_deadline.saturating_duration_since(std::time::Instant::now());
-            if reaped {
-                return !remaining.is_zero();
+            if shell_deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .is_zero()
+            {
+                Some(false)
+            } else {
+                reaped.then_some(true)
             }
-            if remaining.is_zero() {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        })
+        .await
+        .unwrap_or(false)
     });
     let ended = crate::test_watchdog::watchdog(
         "frontend draft-save storage failure drains the real frontend",

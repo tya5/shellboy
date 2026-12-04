@@ -409,15 +409,17 @@ impl Fixture {
         screen
     }
     async fn wait_update_or_action(&mut self) {
-        let action_delay = self.ui.deferred_action_wait(Instant::now());
+        let due = crate::test_watchdog::wait_for_condition(
+            "deferred UI action becomes ready",
+            async || {
+                self.ui
+                    .deferred_action_wait(Instant::now())
+                    .filter(Duration::is_zero)
+            },
+        );
         tokio::select! {
             update = self.updates.recv() => self.accept_update(update.expect("frontend update channel closed before predicate")),
-            _ = async {
-                match action_delay {
-                    Some(delay) => tokio::time::sleep(delay).await,
-                    None => std::future::pending::<()>().await,
-                }
-            } => {}
+            result = due => { result.expect("deferred UI action watchdog"); }
         }
     }
     async fn until(

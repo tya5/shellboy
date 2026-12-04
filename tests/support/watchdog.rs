@@ -26,6 +26,24 @@ pub fn watchdog<F: Future>(
     }
 }
 
+/// Observe state until it reports a value. The interval throttles reads; only
+/// the observation can succeed, and the ordinary suite watchdog still bounds it.
+#[allow(dead_code)]
+#[track_caller]
+pub fn wait_for_condition<T>(
+    waiting_for: &'static str,
+    mut observe: impl AsyncFnMut() -> Option<T>,
+) -> impl Future<Output = Result<T, tokio::time::error::Elapsed>> {
+    watchdog(waiting_for, async move {
+        loop {
+            if let Some(value) = observe().await {
+                return value;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+}
+
 #[allow(dead_code)]
 #[track_caller]
 pub fn blocking_recv<T>(
@@ -97,6 +115,16 @@ mod tests {
     fn the_only_guard_budget_is_sixty_seconds() {
         assert_eq!(WATCHDOG.as_secs(), 60);
     }
+    #[tokio::test(start_paused = true)]
+    async fn condition_returns_the_observed_value() {
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        let waiting = wait_for_condition("receipt published", async || rx.try_recv().ok());
+        tokio::pin!(waiting);
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        tx.send(41).unwrap();
+        assert_eq!(waiting.await.unwrap(), 41);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn shared_guard_expires_only_on_the_controlled_clock() {
         let future = watchdog(

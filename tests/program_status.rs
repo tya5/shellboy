@@ -218,23 +218,23 @@ mod native {
             master.get_ref().write_all(&[17]).unwrap();
 
             // Keep consuming output while the final redraw and OSC clear drain.
-            crate::test_watchdog::watchdog("native PTY owner shutdown", async {
-                let exit = owner.wait();
-                tokio::pin!(exit);
-                loop {
-                    tokio::select! {
-                        status = &mut exit => break status,
-                        _ = tokio::time::sleep(std::time::Duration::from_millis(10)) => {
-                            let mut buffer = [0; 8192];
-                            match master.get_ref().read(&mut buffer) {
-                                Ok(count) => bytes.extend_from_slice(&buffer[..count]),
-                                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {},
-                                Err(error) => panic!("PTY read during shutdown: {error}"),
-                            }
-                        }
-                    }
-                }
-            }).await.unwrap().unwrap();
+    crate::test_watchdog::wait_for_condition("native PTY process exits while final output drains", async || {
+        let mut buffer = [0; 8192];
+        match master.get_ref().read(&mut buffer) {
+            Ok(count) => bytes.extend_from_slice(&buffer[..count]),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock || error.raw_os_error() == Some(libc::EIO) => {},
+            Err(error) => panic!("PTY read during shutdown: {error}"),
+        }
+        assert!(bytes.len() < 4 * 1024 * 1024, "unexpected terminal output flood during shutdown");
+        owner.try_wait().unwrap()
+    }).await.unwrap();
+    let mut tail = [0; 8192];
+    while let Ok(n) = master.get_ref().read(&mut tail) {
+        if n == 0 { break; }
+        bytes.extend_from_slice(&tail[..n]);
+        assert!(bytes.len() < 4 * 1024 * 1024, "unexpected final terminal output flood");
+    }
+
             let records=packets(&bytes);
             assert!(records.iter().all(|record|record.get("app").map(String::as_str)==Some("shellboy")&&!record.contains_key("progress")));
             assert!(!bytes.windows(b"\x1b]7501;state=error:app=evil".len()).any(|v|v==b"\x1b]7501;state=error:app=evil"));

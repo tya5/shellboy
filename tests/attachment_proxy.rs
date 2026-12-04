@@ -2,7 +2,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use shellboy::{app::DataOwner, attachments::AttachmentInput, control::Control, protocol::*};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 async fn request(control: &Arc<Control>, command: Command) -> Value {
     let response = control
@@ -20,16 +20,13 @@ async fn request(control: &Arc<Control>, command: Command) -> Value {
 }
 async fn completed(control: &Control, thread: &str) {
     let thread = thread.to_owned();
-    crate::test_watchdog::watchdog("tests/attachment_proxy.rs: completed",async {
-        loop {
-            let target=thread.clone();
-            let state=control.store.database.call(move|db| {
-                Ok(db.query_row("SELECT state,recovery_reason_json FROM turn WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 1",[target],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<String>>(1)?)))?)
-            }).await.unwrap();
-            if state.0=="completed" { break; }
-            assert_ne!(state.0,"recovery_wait","{:?}",state.1);
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+    crate::test_watchdog::wait_for_condition("attachment proxy Turn completed", async || {
+        let target = thread.clone();
+        let state = control.store.database.call(move |db| {
+            Ok(db.query_row("SELECT state,recovery_reason_json FROM turn WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 1", [target], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))?)
+        }).await.unwrap();
+        assert_ne!(state.0, "recovery_wait", "{:?}", state.1);
+        (state.0 == "completed").then_some(())
     }).await.unwrap();
 }
 

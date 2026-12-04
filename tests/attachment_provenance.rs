@@ -1551,8 +1551,7 @@ async fn compacted_attachment_source_is_replaced_without_sending_its_file_entity
         ))
         .unwrap();
     let mut compact_state = Value::Null;
-    let compact_finished = crate::test_watchdog::watchdog("tests/attachment_provenance.rs: compacted_attachment_source_is_replaced_without_sending_its_file_entity", async {
-        loop {
+    let compact_finished = crate::test_watchdog::wait_for_condition("tests/attachment_provenance.rs: compacted_attachment_source_is_replaced_without_sending_its_file_entity", async || {
             let state = request(
                 &control,
                 Command::OperationGet(OperationTarget {
@@ -1563,10 +1562,9 @@ async fn compacted_attachment_source_is_replaced_without_sending_its_file_entity
             let complete = state["downstream"]["outcome"]["result"]["summary_node_id"].is_string();
             compact_state = state;
             if complete {
-                break;
+                return Some(());
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+            None
     })
     .await;
     assert!(

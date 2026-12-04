@@ -832,9 +832,9 @@ async fn the_entry_is_freed_when_the_attempt_is_stopped_or_interrupted() {
                     control.interrupt_turn(turn).await.unwrap();
                 }
                 // The provider stream stays open: only the stop or interrupt can end the attempt.
-                while entry(&poll(&control, None, &[&t], 0).await, &t).is_some() {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
+                crate::test_watchdog::wait_for_condition("stopped attempt releases live text", async || {
+                    entry(&poll(&control, None, &[&t], 0).await, &t).is_none().then_some(())
+                }).await.unwrap();
                 assert_eq!(poll(&control, None, &[], 0).await["live_text"], json!([]));
                 drop(provider);
             }
@@ -895,12 +895,10 @@ async fn a_stalled_reader_does_not_block_the_driver() {
 /// Waits until the baseline view holds `wanted` retained bytes for `thread`.
 async fn wait_retained(control: &Arc<Control>, thread: &str, wanted: usize) {
     let mut held = 0;
-    let reached = watchdog("retained text", async {
-        while held < wanted {
-            let value = poll(control, None, &[thread], 0).await;
-            held = entry(&value, thread).map_or(0, |item| joined(item).len());
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+    let reached = crate::test_watchdog::wait_for_condition("retained text", async || {
+        let value = poll(control, None, &[thread], 0).await;
+        held = entry(&value, thread).map_or(0, |item| joined(item).len());
+        (held >= wanted).then_some(())
     })
     .await;
     assert!(reached.is_ok(), "held {held} of {wanted} retained bytes");

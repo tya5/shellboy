@@ -311,22 +311,20 @@ async fn activity_delivery_observes_the_new_selection() {
     })
     .await
     .unwrap();
-    crate::test_watchdog::watchdog(
+    crate::test_watchdog::wait_for_condition(
         "tests/frontend_activity.rs: activity_delivery_observes_the_new_selection",
-        async {
-            loop {
-                if let Ok(UiUpdate::Activity {
-                    thread_id,
-                    snapshot,
-                    ..
-                }) = incoming.try_recv()
-                {
-                    assert_eq!(thread_id, "a");
-                    assert_eq!(snapshot.phase, ActivityPhase::Preparing);
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
+        async || {
+            if let Ok(UiUpdate::Activity {
+                thread_id,
+                snapshot,
+                ..
+            }) = incoming.try_recv()
+            {
+                assert_eq!(thread_id, "a");
+                assert_eq!(snapshot.phase, ActivityPhase::Preparing);
+                return Some(());
             }
+            None
         },
     )
     .await
@@ -339,24 +337,22 @@ async fn activity_delivery_observes_the_new_selection() {
     })
     .await
     .unwrap();
-    crate::test_watchdog::watchdog(
+    crate::test_watchdog::wait_for_condition(
         "tests/frontend_activity.rs: activity_delivery_observes_the_new_selection",
-        async {
-            loop {
-                if let Ok(UiUpdate::Activity {
-                    thread_id,
-                    generation,
-                    snapshot,
-                    ..
-                }) = incoming.try_recv()
-                    && thread_id == "b"
-                {
-                    assert_eq!(generation, 2);
-                    assert_eq!(snapshot.phase, ActivityPhase::Completed);
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
+        async || {
+            if let Ok(UiUpdate::Activity {
+                thread_id,
+                generation,
+                snapshot,
+                ..
+            }) = incoming.try_recv()
+                && thread_id == "b"
+            {
+                assert_eq!(generation, 2);
+                assert_eq!(snapshot.phase, ActivityPhase::Completed);
+                return Some(());
             }
+            None
         },
     )
     .await

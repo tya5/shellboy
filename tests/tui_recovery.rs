@@ -97,25 +97,23 @@ async fn request_with_ui(
     >,
 ) -> Request {
     let mut recent = std::collections::VecDeque::new();
-    let result = crate::test_watchdog::watchdog("request with ui", async {
-        loop {
-            while let Ok(update) = incoming.try_recv() {
-                if let UiUpdate::Status { text, .. } = &update {
-                    if recent.len() == 8 {
-                        recent.pop_front();
-                    }
-                    recent.push_back(text.clone());
+    let result = crate::test_watchdog::wait_for_condition("request with ui", async || {
+        while let Ok(update) = incoming.try_recv() {
+            if let UiUpdate::Status { text, .. } = &update {
+                if recent.len() == 8 {
+                    recent.pop_front();
                 }
-                ui.apply(update);
-                deliver(sender, ui.take_deferred_actions());
+                recent.push_back(text.clone());
             }
-            match requests.try_recv() {
-                Ok(request) => return request,
-                Err(mpsc::error::TryRecvError::Disconnected) => panic!("fixture proxy stopped"),
-                Err(mpsc::error::TryRecvError::Empty) => {}
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            ui.apply(update);
+            deliver(sender, ui.take_deferred_actions());
         }
+        match requests.try_recv() {
+            Ok(request) => return Some(request),
+            Err(mpsc::error::TryRecvError::Disconnected) => panic!("fixture proxy stopped"),
+            Err(mpsc::error::TryRecvError::Empty) => {}
+        }
+        None
     })
     .await;
     result.unwrap_or_else(|_| {
@@ -132,23 +130,21 @@ async fn phase(
 ) -> shellboy_tui::activity_model::ActivitySnapshot<
     shellboy::shared::content_filter::ContentFilterFacts,
 > {
-    crate::test_watchdog::watchdog("phase", async {
-        loop {
-            while let Ok(update) = incoming.try_recv() {
-                let found = match &update {
-                    UiUpdate::Activity { snapshot, .. } if snapshot.phase == wanted => {
-                        Some(snapshot.clone())
-                    }
-                    _ => None,
-                };
-                ui.apply(update);
-                deliver(sender, ui.take_deferred_actions());
-                if let Some(snapshot) = found {
-                    return snapshot;
+    crate::test_watchdog::wait_for_condition("phase", async || {
+        while let Ok(update) = incoming.try_recv() {
+            let found = match &update {
+                UiUpdate::Activity { snapshot, .. } if snapshot.phase == wanted => {
+                    Some(snapshot.clone())
                 }
+                _ => None,
+            };
+            ui.apply(update);
+            deliver(sender, ui.take_deferred_actions());
+            if let Some(snapshot) = found {
+                return Some(snapshot);
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        None
     })
     .await
     .unwrap()
@@ -332,24 +328,22 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                     ui.management.is_none(),
                     "/retry and a new instruction keep the conversation visible"
                 );
-                crate::test_watchdog::watchdog(
-                    "tests/tui_recovery.rs: recovery title after resume",
-                    async {
-                        loop {
-                            while let Ok(update) = incoming.try_recv() {
-                                ui.apply(update);
-                                deliver(&sender, ui.take_deferred_actions());
-                            }
-                            if ui
-                                .view()
-                                .nodes()
-                                .iter()
-                                .any(|node| node.presentation.title.contains(failure_note))
-                            {
-                                break;
-                            }
-                            tokio::time::sleep(Duration::from_millis(5)).await;
+                crate::test_watchdog::wait_for_condition(
+                    "recovered History displays failure title",
+                    async || {
+                        while let Ok(update) = incoming.try_recv() {
+                            ui.apply(update);
+                            deliver(&sender, ui.take_deferred_actions());
                         }
+                        if ui
+                            .view()
+                            .nodes()
+                            .iter()
+                            .any(|node| node.presentation.title.contains(failure_note))
+                        {
+                            return Some(());
+                        }
+                        None
                     },
                 )
                 .await
@@ -390,13 +384,11 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
             }
         }
         deliver(&sender, vec![UiAction::Quit]);
-        crate::test_watchdog::watchdog(
+        crate::test_watchdog::wait_for_condition(
             "recovery retry new instruction and stop keep current targets and saved reasons",
-            async {
-                while !bridge.is_finished() {
-                    while incoming.try_recv().is_ok() {}
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
+            async || {
+                while incoming.try_recv().is_ok() {}
+                bridge.is_finished().then_some(())
             },
         )
         .await
@@ -553,27 +545,25 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     assert!(cancelled["prerequisite"].get("exit_code").is_none());
     next.reply.send((200,json!({"id":"answer","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"tools returned"}]}]}))).unwrap();
     // Reload the same saved nodes through the frontend, including DB source correlation.
-    crate::test_watchdog::watchdog(
+    crate::test_watchdog::wait_for_condition(
         "multiple calls keep source order numbers commands background and cancel reasons",
-        async {
-            loop {
-                while let Ok(update) = incoming.try_recv() {
-                    ui.apply(update);
-                    deliver(&sender, ui.take_deferred_actions());
-                }
-                if ordered_tool_group_visible(ui.view().nodes()) {
-                    break;
-                }
-                deliver(
-                    &sender,
-                    vec![UiAction::LoadHistory {
-                        thread_id: thread.clone(),
-                        generation: ui.view().generation,
-                        before_cursor: None,
-                    }],
-                );
-                tokio::time::sleep(Duration::from_millis(25)).await;
+        async || {
+            while let Ok(update) = incoming.try_recv() {
+                ui.apply(update);
+                deliver(&sender, ui.take_deferred_actions());
             }
+            if ordered_tool_group_visible(ui.view().nodes()) {
+                return Some(());
+            }
+            deliver(
+                &sender,
+                vec![UiAction::LoadHistory {
+                    thread_id: thread.clone(),
+                    generation: ui.view().generation,
+                    before_cursor: None,
+                }],
+            );
+            None
         },
     )
     .await
@@ -616,22 +606,20 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
             nodes: early_nodes,
         }],
     );
-    let early_enriched = crate::test_watchdog::watchdog(
+    let early_enriched = crate::test_watchdog::wait_for_condition(
         "multiple calls keep source order numbers commands background and cancel reasons",
-        async {
+        async || {
             loop {
                 match incoming.try_recv() {
                     Ok(UiUpdate::CurrentView {
                         tool_facts: Some(scope),
                         ..
-                    }) if scope.revision == u64::MAX => break scope.nodes,
+                    }) if scope.revision == u64::MAX => return Some(scope.nodes),
                     Ok(update) => {
                         ui.apply(update);
                         deliver(&sender, ui.take_deferred_actions());
                     }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        tokio::time::sleep(Duration::from_millis(5)).await
-                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => return None,
                     Err(error) => {
                         panic!("frontend closed before the controlled observation: {error}")
                     }
@@ -793,13 +781,11 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
         .unwrap();
     assert_eq!(count, 2, "third call was never spawned");
     deliver(&sender, vec![UiAction::Quit]);
-    crate::test_watchdog::watchdog(
+    crate::test_watchdog::wait_for_condition(
         "multiple calls keep source order numbers commands background and cancel reasons",
-        async {
-            while !bridge.is_finished() {
-                while incoming.try_recv().is_ok() {}
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+        async || {
+            while incoming.try_recv().is_ok() {}
+            bridge.is_finished().then_some(())
         },
     )
     .await

@@ -448,14 +448,11 @@ async fn owner_guard_outlives_all_callers_until_actual_writer_close() {
     );
     release_send.send(()).unwrap();
     reply.receive().await.unwrap();
-    crate::test_watchdog::watchdog(
-        "owner guard outlives all callers until actual writer close",
-        async {
-            while fs2::FileExt::try_lock_exclusive(&competitor).is_err() {
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
-        },
-    )
+    crate::test_watchdog::wait_for_condition("writer close releases owner lock", async || {
+        fs2::FileExt::try_lock_exclusive(&competitor)
+            .is_ok()
+            .then_some(())
+    })
     .await
     .unwrap();
     let reopened = DbWorker::open(directory.path().join("db")).await.unwrap();

@@ -114,24 +114,27 @@ async fn wait_registered(
     operation: &str,
     task: &mut tokio::task::JoinHandle<Response<Value>>,
 ) {
-    crate::test_watchdog::watchdog("tests/recovery_paths.rs: wait_registered", async {
-        loop {
+    let observed =
+        crate::test_watchdog::wait_for_condition("owner persists wait registration", async || {
             let key = format!("wait.pending.{operation}");
-            let registered = owner.db.call(move |db| {
-                Ok(db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key=?1)",
-                    [key], |row| row.get::<_, bool>(0),
-                )?)
-            }).await.unwrap();
-            if registered {
-                return;
-            }
-            tokio::select! {
-                result = &mut *task => panic!("wait {operation} completed before registration: {result:?}"),
-                _ = tokio::time::sleep(std::time::Duration::from_millis(5)) => {},
-            }
-        }
-    }).await.unwrap_or_else(|_| panic!("wait {operation} did not persist its registration within the fixture watchdog"));
+            let registered = owner
+                .db
+                .call(move |db| {
+                    Ok(db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key=?1)",
+                        [key],
+                        |row| row.get::<_, bool>(0),
+                    )?)
+                })
+                .await
+                .unwrap();
+            registered.then_some(())
+        });
+    tokio::select! {
+        biased;
+        result = observed => result.unwrap_or_else(|_| panic!("wait {operation} did not persist its registration within the fixture watchdog")),
+        result = &mut *task => panic!("wait {operation} completed before registration: {result:?}"),
+    }
 }
 
 #[tokio::test]

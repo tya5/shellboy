@@ -150,13 +150,5 @@
     "function": "long_provider_wait_defers_without_truncation",
     "count": 1,
     "reason": "Paused Tokio clock: exact Instant arithmetic checks provider floor/feedback generation without a real-time deadline."
-  },
-  {
-    "file": "src/control/driver/shell_output.rs",
-    "rule": "wall-deadline",
-    "fingerprint": "2b287e453970380d7d4721c903ceffd89e88ccbd647ac88d41a3eeca209ac517",
-    "function": "output_batch",
-    "count": 1,
-    "reason": "cfg(test) batching helper: the monotonic deadline is the flush behavior being tested, not a test safety watchdog. Preserve production-equivalent time semantics; callers use the shared safety watchdog. Production code is unchanged."
   }
 ]

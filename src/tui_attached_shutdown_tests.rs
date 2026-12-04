@@ -148,11 +148,13 @@ async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_bounda
         incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
         wanted: bool,
     ) {
-        crate::test_watchdog::watchdog("progress", async{
-            loop {
-                while let Ok(update)=incoming.try_recv(){if matches!(update,UiUpdate::ShutdownProgress{force_available,..} if force_available==wanted){return;}}
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        crate::test_watchdog::wait_for_condition("shutdown progress exposes force choice", async || {
+            while let Ok(update) = incoming.try_recv() {
+                if matches!(update, UiUpdate::ShutdownProgress { force_available, .. } if force_available == wanted) {
+                    return Some(());
+                }
             }
+            None
         }).await.unwrap();
     }
     progress(&incoming, true).await;
@@ -573,29 +575,27 @@ async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() 
             })))
             .unwrap();
     }
-    crate::test_watchdog::watchdog(
+    crate::test_watchdog::wait_for_condition(
         "cancel stops its thread while all ordinary command slots are waiting",
-        async {
-            loop {
-                drain(&incoming);
-                let count: i64 = control
-                    .store
-                    .database
-                    .call(|db| {
-                        Ok(db.query_row(
-                            "SELECT COUNT(*) FROM app_meta WHERE key LIKE 'wait.pending.%'",
-                            [],
-                            |row| row.get(0),
-                        )?)
-                    })
-                    .await
-                    .unwrap();
-                if count == 2 {
-                    assert!(slots.try_acquire().is_err());
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        async || {
+            drain(&incoming);
+            let count: i64 = control
+                .store
+                .database
+                .call(|db| {
+                    Ok(db.query_row(
+                        "SELECT COUNT(*) FROM app_meta WHERE key LIKE 'wait.pending.%'",
+                        [],
+                        |row| row.get(0),
+                    )?)
+                })
+                .await
+                .unwrap();
+            if count == 2 {
+                assert!(slots.try_acquire().is_err());
+                return Some(());
             }
+            None
         },
     )
     .await
@@ -605,28 +605,26 @@ async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() 
             thread_id: "thread".into(),
         })
         .unwrap();
-    crate::test_watchdog::watchdog(
+    crate::test_watchdog::wait_for_condition(
         "cancel stops its thread while all ordinary command slots are waiting",
-        async {
-            loop {
-                drain(&incoming);
-                let state: String = control
-                    .store
-                    .database
-                    .call(|db| {
-                        Ok(db.query_row(
-                            "SELECT state FROM run WHERE id='target-run'",
-                            [],
-                            |row| row.get(0),
-                        )?)
-                    })
-                    .await
-                    .unwrap();
-                if state == "stopped" {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        async || {
+            drain(&incoming);
+            let state: String = control
+                .store
+                .database
+                .call(|db| {
+                    Ok(
+                        db.query_row("SELECT state FROM run WHERE id='target-run'", [], |row| {
+                            row.get(0)
+                        })?,
+                    )
+                })
+                .await
+                .unwrap();
+            if state == "stopped" {
+                return Some(());
             }
+            None
         },
     )
     .await

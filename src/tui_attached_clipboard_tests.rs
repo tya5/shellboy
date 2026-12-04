@@ -430,8 +430,7 @@ async fn submitted_image_failure_is_reported_once_while_unsubmitted_failure_keep
     let mut command_errors = 0;
     let mut bare_errors = 0;
     let mut duplicate_errors = 0;
-    crate::test_watchdog::watchdog("src/tui_attached_clipboard_tests.rs: submitted_image_failure_is_reported_once_while_unsubmitted_failure_keeps_draft_notice", async {
-        while command_errors == 0 || bare_errors == 0 {
+    crate::test_watchdog::wait_for_condition("src/tui_attached_clipboard_tests.rs: submitted_image_failure_is_reported_once_while_unsubmitted_failure_keeps_draft_notice", async || {
             while let Ok(update) = incoming.try_recv() {
                 match update {
                     UiUpdate::CommandOutcome {
@@ -453,8 +452,7 @@ async fn submitted_image_failure_is_reported_once_while_unsubmitted_failure_keep
                     _ => {}
                 }
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        (command_errors != 0 && bare_errors != 0).then_some(())
     })
     .await
     .unwrap();

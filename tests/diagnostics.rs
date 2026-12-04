@@ -282,17 +282,15 @@ async fn streamed_fixture(malformed_final: bool) {
     let accepted: MessageAccepted = serde_json::from_value(sent.result.unwrap()).unwrap();
     let turn = accepted.turn_id.unwrap();
     let check_turn = turn.clone();
-    let attempt = crate::test_watchdog::watchdog("tests/diagnostics.rs: streamed_fixture", async {
-        loop {
+    let attempt = crate::test_watchdog::wait_for_condition("tests/diagnostics.rs: streamed_fixture", async || {
             let target = check_turn.clone();
             let attempt = control.store.database.call(move |db| {
                 use rusqlite::OptionalExtension;
                 let state = if malformed_final { "recovery_wait" } else { "completed" };
                 db.query_row("SELECT a.id FROM model_attempt a JOIN turn t ON t.id=a.turn_id WHERE t.id=?1 AND t.state=?2", [target,state.into()], |row| row.get::<_,String>(0)).optional().map_err(shellboy::storage::StorageError::from)
             }).await.unwrap();
-            if let Some(attempt) = attempt { break attempt; }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+            if let Some(attempt) = attempt { return Some(attempt); }
+            None
     }).await.unwrap();
     crate::test_watchdog::watchdog("tests/diagnostics.rs: streamed_fixture", server)
         .await

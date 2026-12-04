@@ -3359,17 +3359,15 @@ async fn old_integer_reset_migrates_before_real_workers_and_exhausted_failures_t
         f.proxy.push(Reply::Error(503, "server_error"));
     }
     let workers = f.service.start().await.unwrap();
-    crate::test_watchdog::watchdog("paused cleanup status", async {
-        loop {
-            let status = f.service.status(args().into()).await.unwrap();
-            // All pending and failed work is discarded while paused.
-            if status.paused && status.failed == 0 && status.pending == 0 {
-                assert_eq!((status.done, status.failed, status.pending), (1, 0, 0));
-                assert!(status.reason.unwrap().contains("server_error"));
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    crate::test_watchdog::wait_for_condition("paused cleanup status", async || {
+        let status = f.service.status(args().into()).await.unwrap();
+        // All pending and failed work is discarded while paused.
+        if status.paused && status.failed == 0 && status.pending == 0 {
+            assert_eq!((status.done, status.failed, status.pending), (1, 0, 0));
+            assert!(status.reason.unwrap().contains("server_error"));
+            return Some(());
         }
+        None
     })
     .await
     .unwrap();
@@ -3418,20 +3416,18 @@ async fn malformed_current_counter_preserves_provider_failure_and_pauses_real_wo
     }
     f.proxy.push(Reply::Error(400, "unknown_failure"));
     let workers = f.service.start().await.unwrap();
-    crate::test_watchdog::watchdog("paused cleanup status", async {
-        loop {
-            let status = f.service.status(args().into()).await.unwrap();
-            // Failed records are also discarded while the pause is active.
-            if status.paused && status.failed == 0 && status.pending == 0 {
-                assert_eq!((status.done, status.failed, status.pending), (1, 0, 0));
-                let reason = status.reason.unwrap();
-                assert!(reason.contains("index_failure_adoption"), "{reason}");
-                assert!(reason.contains("unknown_failure"), "{reason}");
-                assert!(reason.contains("Stored index job is malformed"), "{reason}");
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    crate::test_watchdog::wait_for_condition("paused cleanup status", async || {
+        let status = f.service.status(args().into()).await.unwrap();
+        // Failed records are also discarded while the pause is active.
+        if status.paused && status.failed == 0 && status.pending == 0 {
+            assert_eq!((status.done, status.failed, status.pending), (1, 0, 0));
+            let reason = status.reason.unwrap();
+            assert!(reason.contains("index_failure_adoption"), "{reason}");
+            assert!(reason.contains("unknown_failure"), "{reason}");
+            assert!(reason.contains("Stored index job is malformed"), "{reason}");
+            return Some(());
         }
+        None
     })
     .await
     .unwrap();

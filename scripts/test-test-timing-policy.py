@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Regression cases for the test layout gate's lexical timing checks."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, main
+
+from test_timing_policy import findings
+
+
+class TimingPolicy(TestCase):
+    def check_source(self, source):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'src').mkdir()
+            (root / 'src/lib.rs').write_text(source)
+            return [line.split(': ', 1)[1] for line in findings(root)]
+
+    def test_real_waits_are_rejected_in_source_test_module(self):
+        self.assertEqual(self.check_source('''
+            #[cfg(test)] mod tests {
+                use tokio::time::sleep as delay;
+                async fn fixed() { delay(Duration::ZERO).await; }
+                async fn no_condition() { loop { tokio::task::yield_now().await; } }
+            }
+        '''), [
+            'real-time sleep; await an event or use wait_for_condition (fixed)',
+            'polling without an observable condition (no_condition)',
+        ])
+
+    def test_virtual_production_and_noncode_are_not_real_waits(self):
+        self.assertEqual(self.check_source('''
+            fn production() { std::thread::sleep(Duration::ZERO); }
+            #[cfg(test)] mod tests {
+                #[tokio::test(start_paused = true)]
+                async fn virtual_timer() { tokio::time::sleep(Duration::ZERO).await; }
+                fn data() { let _ = "std::thread::sleep(bogus)"; }
+            }
+        '''), [])
+
+    def test_only_explicit_same_path_executable_is_rejected(self):
+        self.assertEqual(self.check_source('''
+            #[cfg(test)] mod tests {
+                fn fixture() {
+                    fs::write(&fresh, SCRIPT).unwrap();
+                    Command::new("sh").arg(&fresh);
+                    Command::new(&checked_in);
+                    Command::new(&fresh);
+                }
+            }
+        '''), ['exec-after-write; use an interpreter or checked-in fixture (fixture)'])
+
+
+if __name__ == '__main__':
+    main()

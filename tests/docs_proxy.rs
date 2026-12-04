@@ -2,7 +2,7 @@
 #![cfg(unix)]
 use serde_json::Value;
 use shellboy::{app::DataOwner, control::Control, ipc::LocalServer, protocol::*};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 async fn request(control: &Arc<Control>, command: Command) -> Value {
     let response = control
@@ -33,21 +33,15 @@ async fn luna_discovers_bundled_guides_and_observes_its_background_shell() {
     // The driver prepends current_exe's directory. In an integration test that
     // is target/debug/deps, not the actual CLI directory, and would otherwise
     // resolve the user's older installed shellboy. Pin this fixture's shell PATH.
-    let shell = root.path().join("fixture-shell");
-    std::fs::write(
-        &shell,
-        format!(
-            "#!/bin/sh\nexport PATH='{}'\nexec /bin/bash \"$@\"\n",
-            search_path.replace('\'', "'\\''")
-        ),
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let shell = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/shell/docs-proxy-shell"
+    );
     let config = root.path().join("config.toml");
     std::fs::write(&config, format!(
-        "default_connection='local'\ndefault_model='gpt-5.6-luna'\n[connections.local]\nbase_url='http://127.0.0.1:4000/v1'\n[shell]\nexecutable={}\n",
-        serde_json::to_string(&shell).unwrap(),
+        "default_connection='local'\ndefault_model='gpt-5.6-luna'\n[connections.local]\nbase_url='http://127.0.0.1:4000/v1'\n[shell]\nexecutable={}\n[shell.env]\nSHELLBOY_DOCS_FIXTURE_PATH={}\n",
+        serde_json::to_string(shell).unwrap(),
+        serde_json::to_string(&search_path).unwrap(),
     )).unwrap();
     let owner = DataOwner::start(Some(config), Some(root.path().join("data")), cwd.clone())
         .await
@@ -68,26 +62,21 @@ deliver: Deliver::Next,
             thread_id: Some(thread_id.clone()),
             text: "操作に不慣れなので、まず利用可能な操作ガイドで背景shellの手順を確認してから実行して。shell toolで command='sleep 2; printf SHELLBOY_DOCS_DISCOVERY_V1' をbackground:trueで直接起動し、その実行の出力だけを後続のshell get/readで確認して結果を報告してください。リポジトリはありません。続いて子エージェントを一つ作り、SHELLBOY_DOCS_CHILD_V1 とだけ回答するよう依頼し、回答原文を取得して報告してください。親自身への会話送信は不要です。".into(),
         })).await;
-        crate::test_watchdog::watchdog("tests/docs_proxy.rs: luna_discovers_bundled_guides_and_observes_its_background_shell", async {
-            loop {
-                let target = thread_id.clone();
-                let state = control.store.database.call(move |db| {
-                    Ok(db.query_row("SELECT state FROM turn WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 1", [target], |r| r.get::<_, String>(0))?)
-                }).await.map_err(|e| e.to_string())?;
-                match state.as_str() {
-                    "completed" => {
-                        let target = thread_id.clone();
-                        let live = control.store.database.call(move |db| {
-                            Ok(db.query_row("SELECT count(*) FROM run WHERE thread_id=?1 AND state IN ('live','stopping')", [target], |r| r.get::<_, i64>(0))?)
-                        }).await.map_err(|e| e.to_string())?;
-                        if live == 0 { break; }
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    },
-                    "recovery_wait" | "stopped" => return Err(format!("model turn ended in {state}")),
-                    _ => tokio::time::sleep(Duration::from_millis(100)).await,
-                }
+        crate::test_watchdog::wait_for_condition("docs discovery Turn and Runs settled", async || {
+            let target = thread_id.clone();
+            let observed = control.store.database.call(move |db| {
+                use rusqlite::OptionalExtension;
+                Ok(db.query_row(
+                    "SELECT state, NOT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping')) FROM turn WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 1",
+                    [target], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+                ).optional()?)
+            }).await;
+            match observed {
+                Ok(Some((state, true))) if state == "completed" => Some(Ok(())),
+                Ok(Some((state, _))) if matches!(state.as_str(), "recovery_wait" | "stopped") => Some(Err(format!("model turn ended in {state}"))),
+                Err(error) => Some(Err(error.to_string())),
+                _ => None,
             }
-            Ok::<_, String>(())
         }).await.map_err(|_| "discovery timed out".to_owned())??;
         let target = thread_id;
         let commands = control.store.database.call(move |db| {

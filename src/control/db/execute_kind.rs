@@ -453,9 +453,10 @@ mod tests {
         for command in commands {
             let kind = Kind::of(&command);
             let private = "PRIVATE REQUEST BODY AND ID".to_owned();
+            let clock_owner = db.clone();
             call(&db, kind, move |_| {
                 assert!(!private.is_empty());
-                std::thread::sleep(std::time::Duration::from_millis(1100));
+                clock_owner.advance_diagnostics_clock_for_test();
                 Ok(())
             })
             .await

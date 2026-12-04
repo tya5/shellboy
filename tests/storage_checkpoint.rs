@@ -1,7 +1,6 @@
 //! WAL readers must not turn a clean writer close into a save failure.
 use rusqlite::{Connection, OpenFlags};
 use shellboy::storage::DbWorker;
-use std::time::Duration;
 
 struct CheckpointCount {
     db: DbWorker,
@@ -55,8 +54,6 @@ async fn read_only_idle_jobs_do_not_checkpoint() {
     let count = observe_checkpoints(&db, |_| Ok(())).await;
     for _ in 0..64 {
         read_job(&db).await;
-        // Let the dedicated actor finish the preceding idle boundary.
-        tokio::time::sleep(Duration::from_millis(1)).await;
     }
     let attempts = count.checkpoint_attempts();
     checkpoint_barrier(&db, &count).await;
@@ -69,14 +66,13 @@ async fn read_only_idle_jobs_do_not_checkpoint() {
 
 async fn wait_for_attempt(db: &DbWorker, count: &CheckpointCount, expected: usize) {
     let observed =
-        crate::test_watchdog::watchdog("tests/storage_checkpoint.rs: wait_for_attempt", async {
-            while count.checkpoint_attempts() < expected {
-                // Checkpoints run only at idle opportunities, never on a timer.
-                // Keep driving the actor rather than assuming a fixed sleep made
-                // one particular read job eligible on every scheduler.
-                read_job(db).await;
-                tokio::time::sleep(Duration::from_millis(10)).await;
+        crate::test_watchdog::wait_for_condition("idle checkpoint attempted", async || {
+            if count.checkpoint_attempts() >= expected {
+                return Some(());
             }
+            // Idle work, not a timer, makes a checkpoint eligible.
+            read_job(db).await;
+            (count.checkpoint_attempts() >= expected).then_some(())
         })
         .await;
     assert!(

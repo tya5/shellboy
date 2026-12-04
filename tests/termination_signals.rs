@@ -305,8 +305,9 @@ impl Fixture {
             owner,
             server,
         };
-        crate::test_watchdog::watchdog("tests/termination_signals.rs: running_with", async {
-            loop {
+        crate::test_watchdog::wait_for_condition(
+            "tests/termination_signals.rs: running_with",
+            async || {
                 fixture.owner.drain();
                 // Locator publication precedes a usable request/reply round
                 // trip. Probe with a read-only command, never retry creation.
@@ -321,7 +322,7 @@ impl Fixture {
                     {
                         Ok(response) => {
                             assert!(response.ok, "readiness: {:?}", response.error);
-                            break;
+                            return Some(());
                         }
                         Err(error) if error.code == ErrorCode::AppNotRunning => {}
                         Err(error) => panic!("owner readiness: {error:?}"),
@@ -331,9 +332,9 @@ impl Fixture {
                     fixture.owner.child.try_wait().unwrap().is_none(),
                     "owner stopped during startup"
                 );
-                sleep(Duration::from_millis(5)).await;
-            }
-        })
+                None
+            },
+        )
         .await
         .expect("owner startup watchdog");
         let directory = fixture.root.path().join("data");
@@ -394,15 +395,15 @@ impl Fixture {
             )
         });
         assert!(accepted.ok, "{:?}", accepted.error);
-        crate::test_watchdog::watchdog("tests/termination_signals.rs: running_with",async {loop {
+        crate::test_watchdog::wait_for_condition("tests/termination_signals.rs: running_with", async || {
             fixture.owner.drain();
             if let Ok(text)=std::fs::read_to_string(&pidfile) && text.ends_with('\n') && let Ok(pid)=text.trim().parse::<i32>() {
                 assert!(pid>1); let group=unsafe {libc::getpgid(pid)}; assert!(group>1); fixture.owner.native_group=Some(group);
                 let db=rusqlite::Connection::open_with_flags(directory.join("shellboy.db"),rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-                let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution s JOIN output_chunk o ON o.execution_id=s.id WHERE s.state='running' AND o.bytes=CAST('SIGNAL_SHELL_READY' AS BLOB))",[],|r|r.get(0)).unwrap();if ready{break;}
+                let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution s JOIN output_chunk o ON o.execution_id=s.id WHERE s.state='running' AND o.bytes=CAST('SIGNAL_SHELL_READY' AS BLOB))",[],|r|r.get(0)).unwrap();if ready{return Some(());}
             }
-            assert!(fixture.owner.child.try_wait().unwrap().is_none());sleep(Duration::from_millis(5)).await;
-        }}).await.expect("native shell did not reach running+saved output");
+            assert!(fixture.owner.child.try_wait().unwrap().is_none());None
+    }).await.expect("native shell did not reach running+saved output");
         if wrapper.is_some() {
             let owner_pid = std::fs::read_to_string(owner_pidfile)
                 .unwrap()
@@ -680,18 +681,16 @@ async fn actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_
         let native = fixture.owner.native_group.unwrap();
         let started = Instant::now();
         drop(fixture.owner.terminal.take());
-        let stopped = crate::test_watchdog::watchdog("tests/termination_signals.rs: actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_force", async {
-            loop {
+        let stopped = crate::test_watchdog::wait_for_condition("tests/termination_signals.rs: actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_force", async || {
                 let _ = fixture.owner.child.try_wait();
                 let owner_gone = unsafe { libc::kill(owner, 0) } < 0
                     && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
                 let endpoint_gone = !fixture.root.path().join("data/endpoint.json").exists();
                 if owner_gone && endpoint_gone {
-                    break;
+                    return Some(());
                 }
-                sleep(Duration::from_millis(10)).await;
-            }
-        })
+                None
+    })
         .await;
         assert!(
             stopped.is_ok(),

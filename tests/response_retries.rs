@@ -2218,21 +2218,19 @@ async fn concurrent_threads_record_independent_429_observations() {
     // Let the first failure's diagnostic finish before the second response;
     // the owner logger deliberately drops records on concurrent lock contention.
     let log = fixture.owner.loaded.data_dir.join("logs/shellboy.log");
-    crate::test_watchdog::watchdog("first 429 failure diagnostic", async {
-        loop {
-            let body = std::fs::read_to_string(&log).unwrap_or_default();
-            if body
-                .lines()
-                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .any(|event| {
-                    event["event"] == "model_failure"
-                        && event["ids"]["turn_id"].as_str() == Some(turn1.as_str())
-                })
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    crate::test_watchdog::wait_for_condition("first 429 failure diagnostic", async || {
+        let body = std::fs::read_to_string(&log).unwrap_or_default();
+        if body
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|event| {
+                event["event"] == "model_failure"
+                    && event["ids"]["turn_id"].as_str() == Some(turn1.as_str())
+            })
+        {
+            return Some(());
         }
+        None
     })
     .await
     .unwrap_or_else(|error| {
@@ -2245,30 +2243,26 @@ async fn concurrent_threads_record_independent_429_observations() {
     second.reply.send(Reply::error(429, "")).ok().unwrap();
     let turn2 = second_accepted.turn_id.unwrap();
     let database = fixture.control.store.database.clone();
-    crate::test_watchdog::watchdog("concurrent 429 observations", async {
-        loop {
+    crate::test_watchdog::wait_for_condition("concurrent 429 observations", async || {
             let turns = [turn1.clone(), turn2.clone()];
             let count = database.call(move |db| {
                 Ok(db.query_row("SELECT count(*) FROM model_attempt WHERE turn_id IN (?1,?2) AND json_extract(input_manifest_json,'$.rate_observation.status')=429", rusqlite::params![turns[0], turns[1]], |row| row.get::<_, i64>(0))?)
             }).await.unwrap();
-            if count == 2 { break; }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+            if count == 2 { return Some(()); }
+            None
     }).await.expect("both concurrent attempts must persist their own 429");
-    crate::test_watchdog::watchdog("two 429 log events", async {
-        loop {
-            let body = std::fs::read_to_string(&log).unwrap_or_default();
-            let count = body
-                .lines()
-                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .filter(|event| event["event"] == "model_rate_limited")
-                .count();
-            if count >= 2 {
-                assert_eq!(count, 2);
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    crate::test_watchdog::wait_for_condition("two 429 log events", async || {
+        let body = std::fs::read_to_string(&log).unwrap_or_default();
+        let count = body
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|event| event["event"] == "model_rate_limited")
+            .count();
+        if count >= 2 {
+            assert_eq!(count, 2);
+            return Some(());
         }
+        None
     })
     .await
     .unwrap_or_else(|error| {
@@ -3767,9 +3761,11 @@ impl Fixture {
 }
 
 async fn wait_for_reset(at: chrono::DateTime<chrono::Utc>) {
-    while let Ok(remaining) = (at - chrono::Utc::now()).to_std() {
-        tokio::time::sleep(remaining).await;
-    }
+    crate::test_watchdog::wait_for_condition("UTC reaches the saved provider reset", async || {
+        (chrono::Utc::now() >= at).then_some(())
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
