@@ -134,14 +134,29 @@ impl FilterFacts {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum FixtureOperation {
+pub(crate) enum FixtureOperation {
     Confirm(String),
     Inspect,
 }
 
-pub(super) trait FixtureClient: Send + 'static {
+pub(crate) trait FixtureClient: Send + 'static {
     fn from_fixture(operation: FixtureOperation) -> Self;
     fn fixture(&self) -> &FixtureOperation;
+    fn execute(
+        self,
+    ) -> impl Future<Output = Result<crate::host::ClientCompletion, TestError>> + Send {
+        async {
+            Err(TestError::new(
+                ErrorCode::AppNotRunning,
+                "No standalone execution in UI fixture",
+            ))
+        }
+    }
+    fn selected<T: DeserializeOwned>(
+        _: Command,
+    ) -> impl Future<Output = Result<T, TestError>> + Send {
+        async { panic!("owner transport is not a UI-only fixture") }
+    }
 }
 
 impl FixtureClient for FixtureOperation {
@@ -264,14 +279,10 @@ impl<C: FixtureClient> Host for TestHost<C> {
     }
 
     async fn request_management(
-        owner: crate::selected_history::Owner<'_, Self>,
-        command: Command,
+        _: crate::selected_history::Owner<'_, Self>,
+        _: Command,
         _: tokio_util::sync::CancellationToken,
     ) -> Result<crate::host::ManagementAdmission<Self::Error>, Self::Error> {
-        use crate::frontend::management_schedule_tests as schedule;
-        if owner.instance == schedule::INSTANCE {
-            return Ok(schedule::gated_report(command).await);
-        }
         Err(TestError::new(
             ErrorCode::AppNotRunning,
             "No owner in UI fixture",
@@ -279,15 +290,12 @@ impl<C: FixtureClient> Host for TestHost<C> {
     }
 
     async fn execute_client_operation(
-        _: Self::ClientOperation,
+        operation: Self::ClientOperation,
         _: Option<&std::path::Path>,
         _: &std::path::Path,
         _: &std::path::Path,
     ) -> Result<crate::host::ClientCompletion, Self::Error> {
-        Err(TestError::new(
-            ErrorCode::AppNotRunning,
-            "No standalone execution in UI fixture",
-        ))
+        operation.execute().await
     }
 
     fn client_operation_facts(
@@ -992,20 +1000,8 @@ impl<C: FixtureClient> Host for TestHost<C> {
         instance: &str,
         command: Command,
     ) -> impl Future<Output = Result<T, Self::Error>> + Send {
-        let scheduled = instance == crate::frontend::management_schedule_tests::INSTANCE;
-        let _ = data_dir;
-        async move {
-            if scheduled {
-                match command {
-                    Command::EventsWait(_) => return std::future::pending().await,
-                    Command::IndexStatus(_) => {
-                        return Err(TestError::new(ErrorCode::AppNotRunning, "No index fixture"));
-                    }
-                    _ => {}
-                }
-            }
-            panic!("owner transport is not a UI-only fixture")
-        }
+        let _ = (data_dir, instance);
+        C::selected(command)
     }
 
     async fn projection_work<T: Send + 'static>(

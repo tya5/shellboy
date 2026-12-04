@@ -1,42 +1,54 @@
 use super::{ClientContext, run_client};
 use crate::{
     action_channel,
-    host::ManagementAdmission,
+    host::ClientCompletion,
     management_state::ManagementContext,
     test_deadline::Deadline,
-    ui::test_host::{Facts, TestError, TestHost},
+    ui::test_host::{Facts, FixtureClient, FixtureOperation, TestError, TestHost},
     ui_action::UiAction,
     ui_update::UiUpdate,
     update_delivery::BufferedUpdates,
 };
-use shellboy_protocol::{Command, command_args::ThreadGetArgs};
+use shellboy_protocol::{Command, states::ErrorCode};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, mpsc},
 };
 use tokio::sync::{Semaphore, oneshot};
 
-pub(crate) const INSTANCE: &str = "private-management-schedule";
-type Admission = (String, oneshot::Sender<()>);
-static ADMISSIONS: Mutex<Option<mpsc::Sender<Admission>>> = Mutex::new(None);
+struct GatedReport {
+    value: &'static str,
+    admitted: mpsc::Sender<()>,
+    gate: oneshot::Receiver<()>,
+}
 
-pub(crate) async fn gated_report(command: Command) -> ManagementAdmission<TestError> {
-    let Command::ThreadGet(args) = command else {
-        panic!("unexpected scheduled command")
-    };
-    let thread = args.thread_id.unwrap();
-    let (release, gate) = oneshot::channel();
-    ADMISSIONS
-        .lock()
-        .unwrap()
-        .as_ref()
-        .unwrap()
-        .send((thread.clone(), release))
-        .unwrap();
-    gate.await.unwrap();
-    ManagementAdmission {
-        result: Ok(serde_json::json!({"fixture_result": thread})),
-        receipt_id: None,
+impl FixtureClient for GatedReport {
+    fn from_fixture(_: FixtureOperation) -> Self {
+        panic!("reports are sent directly by the runner fixture")
+    }
+
+    fn fixture(&self) -> &FixtureOperation {
+        panic!("the runner does not open an editor")
+    }
+
+    async fn execute(self) -> Result<ClientCompletion, TestError> {
+        self.admitted.send(()).unwrap();
+        self.gate.await.unwrap();
+        Ok(ClientCompletion {
+            success: true,
+            exit_code: None,
+            fields: [("fixture_result".into(), self.value.into())].into(),
+        })
+    }
+
+    async fn selected<T: serde::de::DeserializeOwned>(command: Command) -> Result<T, TestError> {
+        match command {
+            Command::EventsWait(_) => std::future::pending().await,
+            Command::IndexStatus(_) => {
+                Err(TestError::new(ErrorCode::AppNotRunning, "No index fixture"))
+            }
+            _ => panic!("unexpected scheduled owner call"),
+        }
     }
 }
 
@@ -44,12 +56,11 @@ pub(crate) async fn gated_report(command: Command) -> ManagementAdmission<TestEr
 async fn overlapping_management_completions_publish_only_the_current_report() {
     let deadline = Deadline::new("management runner overlapping completions");
     let (admitted, admissions) = mpsc::channel();
-    *ADMISSIONS.lock().unwrap() = Some(admitted);
     let (send, actions) = action_channel::channel(8);
     let (updates, incoming) = mpsc::sync_channel(32);
     let slots = Arc::new(Semaphore::new(2));
     let cwd = PathBuf::from("fixture");
-    let runner = tokio::spawn(Box::pin(run_client::<TestHost>(
+    let runner = tokio::spawn(Box::pin(run_client::<TestHost<GatedReport>>(
         Arc::default(),
         actions,
         BufferedUpdates::new(updates),
@@ -60,7 +71,7 @@ async fn overlapping_management_completions_publish_only_the_current_report() {
             cwd,
         },
         Arc::new(Facts::default()),
-        INSTANCE.into(),
+        String::new(),
         Arc::new(()),
         slots.clone(),
     )));
@@ -69,22 +80,26 @@ async fn overlapping_management_completions_publish_only_the_current_report() {
         owner_draft: "fixture-draft".into(),
         owner_thread: None,
     };
-    let request = move |epoch, thread: &str| UiAction::ManagementIntent {
-        context: context(epoch),
-        action: Box::new(UiAction::Manage(Command::ThreadGet(ThreadGetArgs {
-            thread_id: Some(thread.into()),
-            display: false,
-        }))),
+    let request = move |epoch, value| {
+        let (release, gate) = oneshot::channel();
+        let action = UiAction::ManagementIntent {
+            context: context(epoch),
+            action: Box::new(UiAction::ClientOperation(Box::new(GatedReport {
+                value,
+                admitted: admitted.clone(),
+                gate,
+            }))),
+        };
+        (action, release)
     };
     let handle = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
-        send.try_send(request(1, "old")).unwrap();
-        let (old, release_old) = deadline.receive(&admissions).unwrap();
-        assert_eq!(old, "old");
-        send.try_send(request(2, "current")).unwrap();
-        let (current, release_current) = deadline.receive(&admissions).unwrap();
-        assert_eq!(current, "current");
-        ADMISSIONS.lock().unwrap().take();
+        let (old, release_old) = request(1, "old");
+        send.try_send(old).unwrap();
+        deadline.receive(&admissions).unwrap();
+        let (current, release_current) = request(2, "current");
+        send.try_send(current).unwrap();
+        deadline.receive(&admissions).unwrap();
         release_old.send(()).unwrap();
         // The old worker returns its permit only after enqueueing its result.
         handle.spawn(async move {
