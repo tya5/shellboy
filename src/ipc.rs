@@ -689,7 +689,7 @@ fn environment_endpoint(data_dir: &Path) -> Result<Option<Endpoint>, ApiError> {
     }
 }
 
-async fn read_endpoint(data_dir: &Path) -> Result<Endpoint, ApiError> {
+pub(crate) async fn read_endpoint(data_dir: &Path) -> Result<Endpoint, ApiError> {
     read_endpoint_if_present(data_dir)
         .await?
         .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))
@@ -1308,6 +1308,7 @@ mod frame_delivery_tests {
         selected.instance_id.clone_from(&control.store.instance_id);
         let operation = format!("{}:lost-draft", control.store.operation_epoch.current());
         let submit = Command::DraftSubmit(Box::new(crate::protocol::DraftSubmitArgs {
+            external_send: None,
             thread_id: None,
             expected_thread_revision: None,
             expected_source_message: None,

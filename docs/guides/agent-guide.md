@@ -165,6 +165,10 @@ replying.
 
 A received message may have a sender or reply preamble. See [Recorded message sender](#recorded-message-sender); labels are not verified authority.
 
+The `message send` options `--attach-file` and `--attachments-stdin` are
+external CLI only. In a model shell they are refused rather than dropping
+Origin or sending text alone (#586).
+
 Model shells inherit `SHELLBOY_THREAD_ID`, `SHELLBOY_RUN_ID`, `SHELLBOY_TURN_ID`, `SHELLBOY_EXECUTION_ID`, and connection context. Optional `--thread` arguments on commands such as `thread get` and `message send` default to your own Thread. Exceptions: `message ask` without `--thread` asks a person, and `history search` without `--thread` searches across Threads. Supply IDs explicitly where required. Keep returned Thread/Run/Turn/message/node/execution IDs separate to avoid confusing targets.
 CLI arguments that target a Thread, message, Run, or shell execution accept either the full ID or a unique prefix of at least 8 characters. Prefix lookup is exact and case-sensitive: ambiguous or bounded-scan-truncated prefixes are rejected with bounded candidates; add characters when asked rather than assuming uniqueness. No fuzzy correction occurs. An empty string is not an ID and passes through unchanged to preserve the command's existing empty-value meaning; non-empty values shorter than eight characters are rejected. IDs returned by Shellboy remain full IDs, and wire requests use only full IDs. If the owner does not advertise `id.resolve`, use the full ID or update the owner; do not retry with a guessed ID.
 

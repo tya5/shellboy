@@ -464,6 +464,7 @@ mod tests {
             }
             draft.cursor = draft.text.len();
             let submit = Command::DraftSubmit(Box::new(DraftSubmitArgs {
+                external_send: None,
                 thread_id: None,
                 expected_thread_revision: None,
                 expected_source_message: None,

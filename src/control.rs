@@ -1062,6 +1062,7 @@ impl Control {
             })?,
         };
         let options = db::DraftSendOptions {
+            external_send: args.external_send,
             deliver: args.deliver,
             submission: Some(submission),
             expected_selection_revision,

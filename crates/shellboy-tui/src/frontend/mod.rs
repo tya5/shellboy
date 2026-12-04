@@ -1142,6 +1142,7 @@ where
                                 let snapshot=message_queue::submission_snapshot::<H>(snapshot,&draft_id,revision,&text,&attachments,None,draft_bytes)?;
                                 let command =
                                     Command::DraftSubmit(Box::new(DraftSubmitArgs {
+                                        external_send: None,
                                         expected_thread_revision: thread_id.as_ref().map(|_| selection_revision),
                                         expected_source_message: None,
 
@@ -1712,6 +1713,7 @@ where
                                     }
                                 };
                                 let command = Command::DraftSubmit(Box::new(DraftSubmitArgs {
+                                    external_send: None,
                                     thread_id: Some(source_thread_id),
                                     expected_thread_revision: Some(selection_revision),
                                     expected_source_message: snapshot.edit.as_ref().map(|edit| edit.node_id.clone()),

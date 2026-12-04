@@ -1864,3 +1864,5 @@ after excluding recovery and failed Threads. `--state active_work` selects the
 remaining Threads with a live or stopping Run; `--state other_work` selects the
 rest. Each filter pages in creation order by default. An empty page with a cursor
 still has more candidates to examine.
+
+For atomic CLI attachment sends, see the [User Guide](user-guide.md).

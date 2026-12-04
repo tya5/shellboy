@@ -1608,6 +1608,12 @@ pub struct MessageSendOptions {
     /// would complete, or immediately if none is live.
     #[arg(long, value_parser = deliver_parser())]
     pub deliver: Option<wire::Deliver>,
+    /// Transfer a local regular file with this message (repeatable; external CLI only).
+    #[arg(long, requires = "thread_id", conflicts_with = "attachments_stdin")]
+    pub attach_file: Vec<std::path::PathBuf>,
+    /// Read a bounded JSON array of {name, media_type, data} attachments from stdin.
+    #[arg(long, requires = "thread_id", conflicts_with_all = ["text_stdin", "attach_file"])]
+    pub attachments_stdin: bool,
     #[command(flatten)]
     pub text: TextOptions,
 }
@@ -2711,6 +2717,11 @@ impl Cli {
                 cursor,
             }),
             CliCommand::Message { command } => match command {
+                MessageCommand::Send(a) if a.attachments_stdin || !a.attach_file.is_empty() => {
+                    return Err(invalid(
+                        "Attachment input requires the external CLI transfer (#586)",
+                    ));
+                }
                 MessageCommand::Send(a) => C::MessageSend(wire::MessageSendArgs {
                     max_model_requests: a.max_model_requests,
                     human: false,
@@ -3474,3 +3485,6 @@ mod typed_ask_cli_tests {
         );
     }
 }
+
+mod attachment_send;
+pub use attachment_send::send_with_attachments;
