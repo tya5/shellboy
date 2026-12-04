@@ -527,17 +527,14 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
                 .map_err(|e| ApiError::new(ErrorCode::ConfigInvalid, e.to_string()))?;
         let result = async {
             let caller_origin = origin(&data_dir);
-            let mut prepared = cli
+            let prepared = cli
                 .clone()
                 .prepare(cwd)
                 .await?
                 .ok_or_else(|| ApiError::new(ErrorCode::InvalidArgument, "Missing command"))?;
-            let include_pending_duties = matches!(
-                prepared.command,
-                shellboy::protocol::Command::MessageReply(_)
-            );
-            prepared.command =
-                shellboy::cli::resolve_id_arguments(prepared.command, |kind, prefix| {
+            let include_pending_duties = prepared.is_reply();
+            match prepared
+                .resolve_ids(|kind, prefix| {
                     shellboy::cli::resolve_owner_prefix(
                         &data_dir,
                         caller_origin.as_ref(),
@@ -546,13 +543,13 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
                         include_pending_duties,
                     )
                 })
-                .await?;
-            match prepared.command {
-                shellboy::protocol::Command::Wait(args) => {
+                .await?
+            {
+                shellboy::cli::PreparedCommand::Plain(shellboy::protocol::Command::Wait(args)) => {
                     ipc::call_cli_wait(&data_dir, args, cli.operation_id.clone(), caller_origin)
                         .await
                 }
-                _ => ipc::call_with_welcome(
+                prepared => ipc::call_with_welcome(
                     &data_dir,
                     prepared,
                     cli.operation_id.clone(),

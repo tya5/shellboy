@@ -670,8 +670,12 @@ async fn models_can_request_and_reply_across_threads() {
         thread_id: "recipient".into(),
         ..origin.clone()
     };
+    let Command::MessageAsk(mut question) = send(true) else {
+        unreachable!()
+    };
+    question.answer_schema = serde_json::json!({"type":"object","properties":{"choice":{"type":"boolean"}},"required":["choice"]}).as_object().cloned();
     let accepted = store
-        .execute(request(send(true)), Some(origin.clone()))
+        .execute(request(Command::MessageAsk(question)), Some(origin.clone()))
         .await
         .unwrap()
         .result;
@@ -871,18 +875,48 @@ async fn models_can_request_and_reply_across_threads() {
             .result;
         assert_eq!(saved["reply"]["state"], "pending");
     }
-    let reply = store
-        .execute(
-            request(Command::MessageReply(MessageReplyArgs::Text {
+    let accept = |answer: serde_json::Value| {
+        request(Command::MessageReply(MessageReplyArgs::Typed(
+            TypedMessageReply::Accept {
                 message_id: message_id.clone(),
-                text: "recipient reply".into(),
                 sender_label: None,
-            })),
-            Some(recipient),
+                answer: answer.as_object().unwrap().clone(),
+            },
+        )))
+    };
+    let invalid = store
+        .execute(
+            accept(serde_json::json!({"choice":"yes"})),
+            Some(recipient.clone()),
         )
+        .await
+        .unwrap_err();
+    assert_eq!(invalid.details.unwrap()["field"], "/choice");
+    let get = || {
+        request(Command::MessageGet(MessageTarget {
+            source_thread_id: None,
+            message_id: message_id.clone(),
+        }))
+    };
+    let pending = store.execute(get(), None).await.unwrap().result;
+    assert_eq!(pending["reply"]["state"], "pending");
+    let answer = serde_json::json!({"choice":true});
+    let corrected = accept(answer.clone());
+    let reply = store
+        .execute(corrected.clone(), Some(recipient.clone()))
         .await
         .unwrap();
     assert_eq!(reply.result["reply_to"], message_id);
+    assert_eq!(reply.quiet_wake_threads, ["sender"]);
+    let saved = store.execute(get(), None).await.unwrap().result;
+    assert_eq!(saved["reply"]["state"], "replied");
+    assert_eq!(saved["reply"]["action"], "accept");
+    assert_eq!(saved["reply"]["answer"], answer);
+    assert_eq!(saved["reply"]["by"]["thread_id"], "recipient");
+    assert_eq!(saved["reply"]["node_id"], reply.result["message_id"]);
+    let replay = store.execute(corrected, Some(recipient)).await.unwrap();
+    assert_eq!(replay.result, reply.result);
+    assert!(replay.quiet_wake_threads.is_empty());
     let foreign = store
         .execute(request(send(true)), None)
         .await

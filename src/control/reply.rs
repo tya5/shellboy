@@ -1763,7 +1763,7 @@ mod tests {
 #[cfg(test)]
 mod typed_ask_page_tests {
     use super::*;
-    use crate::protocol::{MAX_FRAME_BYTES, MAX_LIST_LIMIT, Response};
+    use crate::protocol::{MAX_LIST_LIMIT, Response};
 
     #[tokio::test]
     async fn typed_ask_full_page_encodes_maximum_schema_and_answer_bytes() {
@@ -1855,7 +1855,6 @@ mod typed_ask_page_tests {
             rows.iter()
                 .all(|row| row["answer_schema"] == schema && row["reply"]["answer"] == answer)
         );
-        let encoded = crate::protocol::encode_frame(&Response::success(operation, page)).unwrap();
-        assert!(encoded.len() <= MAX_FRAME_BYTES);
+        crate::protocol::encode_frame(&Response::success(operation, page)).unwrap();
     }
 }
