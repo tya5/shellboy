@@ -502,10 +502,7 @@ async fn recurring_management_reads_are_instance_fenced_without_fallback() {
     owner.shutdown().await.unwrap();
 }
 
-use crate::{
-    client_operation::ClientOperation, protocol::ApiError,
-    shared::content_filter::ContentFilterFacts,
-};
+use crate::{protocol::ApiError, shared::content_filter::ContentFilterFacts};
 use shellboy_tui::management_state::ManagementContext;
 
 fn drain(updates: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>) {
