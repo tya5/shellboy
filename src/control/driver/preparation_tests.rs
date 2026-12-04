@@ -1,6 +1,5 @@
 use super::*;
 use crate::attachments::PlannedAttachment;
-use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,

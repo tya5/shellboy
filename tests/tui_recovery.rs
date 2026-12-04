@@ -9,7 +9,7 @@ use shellboy_protocol::activity::ActivityPhase;
 use shellboy_tui::ui::{self, UiState};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
-use std::{sync::mpsc::Receiver, time::Duration};
+use std::sync::mpsc::Receiver;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,

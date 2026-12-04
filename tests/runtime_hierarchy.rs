@@ -2,7 +2,7 @@
 //! Real local HTTP + SQLite + shell vertical paths; no production credentials.
 use serde_json::{Value, json};
 use shellboy::{app::DataOwner, control::Control, protocol::*};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},

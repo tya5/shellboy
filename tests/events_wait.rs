@@ -12,7 +12,7 @@ use shellboy::{
         ThreadPruneArgs, ThreadRewindArgs, ThreadSetArgs, ThreadTarget,
     },
 };
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 async fn raw(
     control: &Arc<Control>,

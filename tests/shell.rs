@@ -7,7 +7,7 @@ use shellboy::{
 };
 use shellboy::{protocol::ErrorCode, shell::*};
 #[cfg(unix)]
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf};
 
 #[cfg(unix)]
 fn config() -> Config {

@@ -895,7 +895,6 @@ async fn attached_quit_does_not_wait_for_the_owner_read() {
 async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains_input() {
     use shellboy::protocol::*;
     use shellboy_tui::ui::UiState;
-    use std::time::Duration;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -1016,21 +1015,24 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
     // Start the existing shell-stop bound independently while the local task
     // drains the UI receiver; drain_to_completion uses block_in_place and holds
     // a non-Sync receiver borrow, so its future must not be spawned/joined.
-    let shell_reaped = tokio::spawn(async move {
-        crate::test_watchdog::wait_for_condition("owned shell is reaped", async || {
-            let reaped = unsafe { libc::kill(pid, 0) } == -1
-                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-            if shell_deadline
-                .saturating_duration_since(std::time::Instant::now())
-                .is_zero()
-            {
-                Some(false)
-            } else {
-                reaped.then_some(true)
-            }
+    let runtime = tokio::runtime::Handle::current();
+    let shell_reaped = tokio::task::spawn_blocking(move || {
+        runtime.block_on(async {
+            crate::test_watchdog::wait_for_condition("owned shell is reaped", async || {
+                let reaped = unsafe { libc::kill(pid, 0) } == -1
+                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+                if shell_deadline
+                    .saturating_duration_since(std::time::Instant::now())
+                    .is_zero()
+                {
+                    Some(false)
+                } else {
+                    reaped.then_some(true)
+                }
+            })
+            .await
+            .unwrap_or(false)
         })
-        .await
-        .unwrap_or(false)
     });
     let ended = crate::test_watchdog::watchdog(
         "frontend draft-save storage failure drains the real frontend",

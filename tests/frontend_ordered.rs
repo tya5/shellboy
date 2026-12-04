@@ -7,7 +7,7 @@ use shellboy::{app::DataOwner, control::Control, ipc::LocalServer, protocol::*};
 use shellboy_tui::ui::*;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::{ReceiptStatus, UiUpdate};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,

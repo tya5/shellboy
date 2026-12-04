@@ -1,7 +1,6 @@
 //! Startup must isolate an invalid selected cursor before writing its snapshot.
 use serde_json::{Value, json};
 use shellboy::{app::DataOwner, control::Control, history, ipc::LocalServer};
-use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
