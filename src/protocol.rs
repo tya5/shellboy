@@ -53,7 +53,7 @@ states!(HistoryExportReferenceScope { Internal => "internal", External => "exter
 states!(HistoryExportRole { Current => "current", ReplacedSource => "replaced_source" });
 states!(RunStopSettlementFailure { Storage => "storage", Invariant => "invariant" });
 
-pub const PROTOCOL_VERSION: u32 = 88;
+pub const PROTOCOL_VERSION: u32 = 89;
 pub const PROTOCOL_CAPABILITIES: &[&str] = &[
     "events.reasoning_activity",
     "id.resolve",
