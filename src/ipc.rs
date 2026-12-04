@@ -455,7 +455,7 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
 
 pub async fn call(
     data_dir: &Path,
-    command: impl Into<PreparedCommand>,
+    command: Command,
     operation_id: Option<String>,
     origin: Option<Origin>,
 ) -> Result<Response<Value>, ApiError> {
