@@ -904,3 +904,13 @@ non-sticky group/other-writable directory or one owned by an unrelated user
 is read-only to scratch maintenance, with the reason reported in status.
 No cleanup runs automatically and no writer, lock protocol, or persisted state
 is added.
+
+## Ready-publication temporary files (#565 part 3)
+
+`storage status` reports a fixed `endpoint_temps` summary (bytes and count,
+or unavailable). It reads file metadata only. Standalone `storage clear
+endpoint-temps` selects exact Ready-publication temporary names under the same
+opened directory that supplies the owner lock. The blocking publisher retains
+its owner-lock share until its final write or unwind. Clear keeps that lock
+through deletion, preserves `endpoint.json`, and reports failures per file.
+No owner state, automatic cleanup, or new retention policy is introduced.

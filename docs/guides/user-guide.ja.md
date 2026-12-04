@@ -677,6 +677,13 @@ owner のロックが保持されている間は実行を拒否し、現在の `
 削除できなかったファイルは個別に報告します。このコマンドで設定・認証情報の書き込み途中のファイル、
 VACUUM の一時ファイル、インストーラーの一時ファイルやロールバック用のコピーは削除できません。
 
+`storage status` の `endpoint_temps` は、Ready の接続先情報を公開する際の一時ファイルの
+バイト数と件数を示します。`unavailable` は、ファイルがないという意味ではありません。
+owner が完全に停止した後、同じデータディレクトリに対して
+`shellboy storage clear endpoint-temps` を実行すると、その一時ファイルだけを削除できます。
+owner のロックが保持されていれば実行を拒否し、削除できなかったファイルは個別に報告します。
+`endpoint.json` は削除しません。
+
 RAMの `[cache]` の上限は既定で `body_bytes` 32MiB、`layout_bytes` 16MiB、
 `history_bytes` 32MiB、`attachment_base64_bytes` 64MiBです。
 設定を小さくしてownerを再起動できます。`0` は保持cacheを無効にしますが、
