@@ -161,6 +161,23 @@ impl OwnerLock {
         Self::lock_file(&resolved, file)
     }
 
+    #[cfg(unix)]
+    pub(crate) fn lock_existing_directory(
+        data_dir: &Path,
+        directory: crate::storage::directory::Dir,
+    ) -> Result<Arc<Self>, ApiError> {
+        let file = open_owner_lock_at(&directory, false).map_err(io_error)?;
+        Self::lock_file(data_dir, file, directory)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn lock_existing_directory(
+        directory: &crate::storage::directory::Dir,
+    ) -> Result<Arc<Self>, ApiError> {
+        let file = open_owner_lock(directory.path(), false).map_err(io_error)?;
+        Self::lock_file(directory.path(), file)
+    }
+
     fn lock_file(
         data_dir: &Path,
         file: File,
