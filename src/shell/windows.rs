@@ -511,19 +511,25 @@ impl NativeChild {
             Ok(())
         }
     }
+    fn poll_exit(&self) -> Result<Option<u32>, ApiError> {
+        match unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } {
+            WAIT_OBJECT_0 => {
+                let mut code = 0;
+                if unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) } == 0 {
+                    return Err(os_error("read shell exit code"));
+                }
+                Ok(Some(code))
+            }
+            WAIT_TIMEOUT => Ok(None),
+            _ => Err(os_error("observe shell process handle")),
+        }
+    }
     async fn wait(&self) -> Result<u32, ApiError> {
         loop {
-            match unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } {
-                WAIT_OBJECT_0 => {
-                    let mut code = 0;
-                    if unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) } == 0 {
-                        return Err(os_error("read shell exit code"));
-                    }
-                    return Ok(code);
-                }
-                WAIT_TIMEOUT => tokio::time::sleep(Duration::from_millis(10)).await,
-                _ => return Err(os_error("observe shell process handle")),
+            if let Some(code) = self.poll_exit()? {
+                return Ok(code);
             }
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
     async fn confirm_empty(&self, deadline: Duration) -> Result<bool, ApiError> {
@@ -536,6 +542,24 @@ impl NativeChild {
                 return Ok(false);
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+type ProcessExit = Result<Option<u32>, (ShellProcessExitFailure, String)>;
+
+fn stopped_process_exit(
+    observation: Result<Option<u32>, ApiError>,
+    job_empty: bool,
+) -> ProcessExit {
+    match observation {
+        Ok(None) if !job_empty => Err((
+            ShellProcessExitFailure::ExitUnconfirmedAfterCancellation,
+            "shell process exit after Job termination is unconfirmed".into(),
+        )),
+        // An empty owned Job proves cleanup, not a numeric root exit code.
+        result => {
+            result.map_err(|error| (ShellProcessExitFailure::ProcessWaitError, error.message))
         }
     }
 }
@@ -643,36 +667,31 @@ impl ShellSupervisor {
         let (done_tx, done_rx) = watch::channel(None);
         let drain = Duration::from_millis(self.config.io.drain_timeout_ms);
         tokio::spawn(async move {
-            let mut forced = false;
-            let mut stopped_before_exit = false;
-            let status = tokio::select! {
+            let natural_exit = tokio::select! {
                 biased;
-                value=native.wait()=>value.map_err(|error| (ShellProcessExitFailure::ProcessWaitError, error.message)),
-                _=io.stop.cancelled()=>{
-                    stopped_before_exit=true;
-                    forced=true;
-                    if let Err(error)=native.terminate(){record_failure(&io.failure,FailureKind::Terminate,error.message);}
-                    match timeout(drain,native.wait()).await {
-                        Ok(value) => value.map_err(|error| (ShellProcessExitFailure::ProcessWaitError, error.message)),
-                        Err(_) => Err((ShellProcessExitFailure::ExitUnconfirmedAfterCancellation, "shell process exit after Job termination is unconfirmed".into())),
-                    }
-                }
+                value = native.wait() => Some(value),
+                _ = io.stop.cancelled() => None,
             };
-            if let Err((_, message)) = &status {
-                record_failure(&io.failure, FailureKind::ProcessWait, message.clone());
-            }
-            match native.active() {
-                Ok(0) => {}
-                Ok(_) => {
-                    forced = true;
-                    if let Err(error) = native.terminate() {
-                        record_failure(&io.failure, FailureKind::Terminate, error.message);
-                    }
+            let stopped_before_exit = natural_exit.is_none();
+            let mut forced = stopped_before_exit;
+            if stopped_before_exit {
+                if let Err(error) = native.terminate() {
+                    record_failure(&io.failure, FailureKind::Terminate, error.message);
                 }
-                Err(error) => {
-                    record_failure(&io.failure, FailureKind::ActiveProcesses, error.message);
-                    forced = true;
-                    let _ = native.terminate();
+            } else {
+                match native.active() {
+                    Ok(0) => {}
+                    Ok(_) => {
+                        forced = true;
+                        if let Err(error) = native.terminate() {
+                            record_failure(&io.failure, FailureKind::Terminate, error.message);
+                        }
+                    }
+                    Err(error) => {
+                        record_failure(&io.failure, FailureKind::ActiveProcesses, error.message);
+                        forced = true;
+                        let _ = native.terminate();
+                    }
                 }
             }
             let confirmed = match native.confirm_empty(drain).await {
@@ -682,12 +701,21 @@ impl ShellSupervisor {
                     false
                 }
             };
+            let status = match natural_exit {
+                Some(result) => result
+                    .map(Some)
+                    .map_err(|error| (ShellProcessExitFailure::ProcessWaitError, error.message)),
+                None => stopped_process_exit(native.poll_exit(), confirmed),
+            };
+            if let Err((_, message)) = &status {
+                record_failure(&io.failure, FailureKind::ProcessWait, message.clone());
+            }
             let (state, reason, output_complete) = io.finish(drain, stopped_before_exit).await;
             let completion = ShellCompletion {
                 execution_id,
                 state,
                 process_exit_failure: status.as_ref().err().map(|(kind, _)| *kind),
-                exit_code: status.ok().map(|v| v as i32),
+                exit_code: status.ok().flatten().map(|v| v as i32),
                 exit_signal: None,
                 reason,
                 forced,
@@ -735,4 +763,23 @@ mod environment_tests {
             ]
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn windows_stop_distinguishes_job_cleanup_from_root_exit_code() {
+    assert!(matches!(stopped_process_exit(Ok(None), true), Ok(None)));
+    assert!(matches!(
+        stopped_process_exit(Ok(Some(1)), true),
+        Ok(Some(1))
+    ));
+    assert!(matches!(
+        stopped_process_exit(Ok(None), false),
+        Err((ShellProcessExitFailure::ExitUnconfirmedAfterCancellation, _))
+    ));
+    let wait_error = ApiError::new(ErrorCode::IoFailed, "fixture wait error");
+    assert!(matches!(
+        stopped_process_exit(Err(wait_error), true),
+        Err((ShellProcessExitFailure::ProcessWaitError, _))
+    ));
 }
