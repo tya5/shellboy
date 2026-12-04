@@ -14,6 +14,8 @@ USE = re.compile(r'\buse\s+([^;]+);')
 SLEEP_IMPORT = re.compile(r'\b(sleep(?:_until)?)(?:\s+as\s+(\w+))?\b')
 MODULE = re.compile(r'\b(thread|time)\s*::\s*')
 LOOP = re.compile(r'\b(?:loop|while\s+true)\s*\{')
+ANY_LOOP = re.compile(r'\b(?:loop|while|for)\b[^;{}]*\{')
+BINDING = re.compile(r'\blet\s+(?:mut\s+)?(\w+)\s*=\s*')
 POLL = re.compile(r'\b(?:yield_now|spin_loop|try_recv|try_wait)\s*\(')
 EXIT = re.compile(r'\b(?:break|return)\b')
 MODULE_ALIAS = re.compile(r'\b(thread|time)\s+as\s+(\w+)\b')
@@ -34,10 +36,40 @@ def launches(body):
         pos = command.end()
         while method := METHOD.match(body, pos):
             if method[1] in LAUNCH:
-                yield command
+                yield command.start(), command[1]
                 break
             end, _ = call(body, body, method.end() - 1)
             pos = end + 1
+    bindings = {}
+    for event in re.finditer(r'\blet\s+(?:mut\s+)?\w+[^;{}]*?=|\b\w+\s*=(?!=)|\b\w+\s*\.\s*(?:spawn|status|output|exec)\s*\(|[{}]', body):
+        word = re.match(r'\w+', event[0])
+        if not word:
+            # Do not follow names across lexical block boundaries.
+            bindings.clear()
+            continue
+        if event[0].endswith('='):
+            binding = BINDING.match(body, event.start())
+            name = binding[1] if binding else word[0]
+            bindings.pop(name, None)
+            for builder, path in list(bindings.items()):
+                if path == name:
+                    del bindings[builder]
+            command = COMMAND.match(body, binding.end()) if binding else None
+            if command and re.match(r'\s*;', body[command.end():]):
+                bindings[name] = command[1]
+        elif word[0] in bindings:
+            yield event.start(), bindings[word[0]]
+
+
+def own_iteration(iteration):
+    start = 0
+    for inner in ANY_LOOP.finditer(iteration):
+        if inner.start() < start:
+            continue
+        yield iteration[start:inner.start()]
+        end, _ = call(iteration, iteration, inner.end() - 1)
+        start = end + 1
+    yield iteration[start:]
 
 
 def findings(root: Path):
@@ -91,12 +123,13 @@ def findings(root: Path):
             for loop in LOOP.finditer(body):
                 end, _ = call(body, body, loop.end() - 1)
                 iteration = body[loop.end():end]
+                iteration = " ".join(own_iteration(iteration))
                 if POLL.search(iteration) and not EXIT.search(iteration):
                     violations.append((loop.start(), 'polling without an observable condition'))
             writes = list(WRITE.finditer(body))
-            for m in launches(body):
-                if any(w[1] == m[1] and w.start() < m.start() for w in writes):
-                    violations.append((m.start(), 'exec-after-write; use an interpreter or checked-in fixture'))
+            for offset, path in launches(body):
+                if any(w[1] == path and w.start() < offset for w in writes):
+                    violations.append((offset, 'exec-after-write; use an interpreter or checked-in fixture'))
             for offset, message in violations:
                 identity = (start + offset, message)
                 if identity in seen:

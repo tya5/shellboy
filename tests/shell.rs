@@ -320,7 +320,7 @@ async fn raw_limit_stops_infinite_producer_with_explicit_truncation() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn byte_backpressure_does_not_block_stop_or_starve_stderr_only_output() {
+async fn native_stop_with_unread_output() {
     let mut cfg = config();
     cfg.io.output_buffer_bytes = 16;
     cfg.io.output_batch_bytes = 16;
@@ -332,29 +332,27 @@ async fn byte_backpressure_does_not_block_stop_or_starve_stderr_only_output() {
         args("while :; do printf 'abcdefghijklmnopqrstuvwxyz'; done"),
     )
     .await;
-    // Retain the first chunk (and its permit) across stop so the
-    // producer cannot regain the entire output budget before cancellation.
-    let retained =
-        crate::test_watchdog::watchdog("output fills bounded queue", execution.events.recv())
-            .await
-            .unwrap()
-            .unwrap();
-    execution.handle.stop();
-    let mut completion = execution.completion.clone();
+    // Observe native output before requesting native Stop. Exact permit
+    // saturation is exercised at the I/O owner, not inferred from this chunk.
     crate::test_watchdog::watchdog(
-        "tests/shell.rs: byte_backpressure_does_not_block_stop_or_starve_stderr_only_output",
-        async {
-            loop {
-                if completion.borrow().is_some() {
-                    break;
-                }
-                completion.changed().await.unwrap();
-            }
-        },
+        "native shell starts producing output",
+        execution.events.recv(),
     )
     .await
+    .unwrap()
     .unwrap();
-    drop(retained);
+    execution.handle.stop();
+    let mut completion = execution.completion.clone();
+    crate::test_watchdog::watchdog("tests/shell.rs: native_stop_with_unread_output", async {
+        loop {
+            if completion.borrow().is_some() {
+                break;
+            }
+            completion.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
     let (_, done) = collect(execution).await;
     assert!(!done.output_complete);
 }

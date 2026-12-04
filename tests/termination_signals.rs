@@ -749,9 +749,25 @@ if unsafe {  libc::kill(-native, 0) } == 0 {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn term_followed_by_hup_finishes_configured_native_grace() {
     let mut fixture = Fixture::running_with(None, true, true, 5500).await;
+    let hold = rusqlite::Connection::open(fixture.database()).unwrap();
+    hold.execute_batch("BEGIN IMMEDIATE").unwrap();
     fixture.owner.signal(libc::SIGTERM);
     fixture.wait_listener_closed().await;
     fixture.owner.signal(libc::SIGHUP);
+    crate::test_watchdog::wait_for_condition("owner observes SIGHUP", async || {
+        fixture
+            .log()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|record| {
+                record["shutdown"]["scope"] == "signal"
+                    && record["shutdown"]["stage"] == "signal_hup"
+            })
+            .then_some(())
+    })
+    .await
+    .unwrap();
+    hold.execute_batch("ROLLBACK").unwrap();
     let status = fixture.owner.exited().await;
     assert!(
         status.success(),

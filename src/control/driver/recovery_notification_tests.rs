@@ -766,3 +766,37 @@ async fn owner_usage_limit_evaluation_respects_opt_out_after_reset() {
     }).await.unwrap();
     preparation_tests::close(control, owner).await;
 }
+
+#[tokio::test]
+async fn owner_admits_once_at_the_saved_usage_limit_reset() {
+    use crate::control::usage_limit_retry::{Step, drive};
+    // No maintenance task competes with the two completed owner evaluations.
+    // The replacement-owner integration test separately observes the HTTP resend.
+    let (_root, owner, control, accepted) = preparation_tests::fixture("http://127.0.0.1:9/v1").await;
+    let snapshot = preparation_tests::ready(&control, &accepted).await;
+    let at = chrono::DateTime::from_timestamp(2_000_000_000, 0).unwrap();
+    let error = ApiError::new(ErrorCode::IoFailed, "synthetic limit").details(json!({
+        "usage_limit": {"kind":"usage_limit_reached", "resets_at":at.timestamp()}
+    }));
+    recover(&control, &snapshot, error, None).await.unwrap();
+    let turn = snapshot.turn.clone();
+    let saved = || async {
+        let turn = turn.clone();
+        owner.db.call(move |db| {
+            Ok(db.query_row("SELECT state, generation, recovery_reason_json FROM turn WHERE id=?1", [&turn], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?))
+            })?)
+        }).await.unwrap()
+    };
+    let parked = saved().await;
+    assert_eq!(parked.0, "recovery_wait");
+    assert!(matches!(drive(&control, move || at - chrono::Duration::nanoseconds(1)).await.unwrap(), Step::Waiting(Some(next)) if next == at));
+    assert_eq!(saved().await, parked);
+    assert!(matches!(drive(&control, move || at).await.unwrap(), Step::Admitted(thread, keys) if thread == accepted.thread_id && keys.contains(&Key::Turn(turn.clone()))));
+    let resumed = saved().await;
+    assert_eq!(resumed.1, parked.1 + 1);
+    assert_ne!(resumed.0, "recovery_wait");
+    assert!(matches!(drive(&control, move || at).await.unwrap(), Step::Waiting(None)));
+    assert_eq!(saved().await, resumed);
+    preparation_tests::close(control, owner).await;
+}
