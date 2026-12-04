@@ -408,6 +408,18 @@ removing a later replacement.
 
 `--owner` defaults to `user`; owner and ID together identify the layer within its scope. A dynamic file source uses an absolute UTF-8 path of at most 4,096 bytes; the file content must be UTF-8 and at most 8,192 bytes. Inline text must be nonempty and at most 4,096 UTF-8 bytes. Changes apply only to newly prepared Turns, not retries or continuations of an already prepared Turn. Ask the user's confirmation before a model-origin write; the owner reports `changed_by`.
 
+For an optional, short skill index, keep each `name — when to use — docs id`
+entry in a file, not the skill body. Register the index in one scope, using the
+file's absolute path:
+
+```sh
+shellboy layer add --global --id skills-index --file FILE
+shellboy layer add --thread THREAD_ID --id skills-index --file FILE
+```
+
+Keep skill bodies in the [registered `skills` Docs source](user-guide.md#skills-register-once-read-on-demand).
+Use the project's `AGENTS.md` for its own procedures, not for the shared skill index.
+
 Legacy `extra_instructions` paths move into the leading global layers. Use
 `layer list --global` to find them and `layer` to edit or remove them.
 

@@ -8,23 +8,42 @@ This guide describes how a model works in Shellboy. A conversation is a Thread, 
 
 ## Keep reusable procedures
 
-Put each reusable procedure and its scripts in a folder under the project's
-`knowledge/` directory. In the project's `AGENTS.md`, index each procedure on
-one line: `name — when to use it — path`. For example:
-`Check a bridge — when verifying a Thread service — knowledge/check-bridge/README.md`.
-The model sees the index each Turn and reads the procedure body only when
-relevant. A person can invoke a procedure by asking for it by name. There is
-no separate skills registry; revisit a dedicated short index only if these
-lists become too long in practice.
+Use the repository's `AGENTS.md` for that project's own procedures. Keep a
+reusable skill collection in a Docs source instead; use an instruction layer
+only if a short skill index needs to stay visible.
 
 ## Bring existing skills, MCP servers, and team knowledge
 
-See the [User Guide](user-guide.md#bring-your-skills-mcp-servers-and-team-knowledge)
-([日本語](user-guide.ja.md#スキルmcp-サーバーチームの知識を持ち込む)) for setup.
-Find registered skills with `docs search` and read only the one you need.
-Docs search finds sections containing all query words in any order; double quotes keep a phrase together.
+### Skills: register once, read on demand
+
+1. **Import into a permanent directory.** Copy the skill folder, including its
+   `SKILL.md` and supporting files, from the repository or unpacked archive into
+   your skills directory. Keep all skill folders under that one directory. Never
+   register a temporary checkout or extraction path.
+2. **Register the directory once with the running owner.** Run
+   `shellboy docs source add --name skills --path DIR`, replacing `DIR` with that
+   directory. Later imports go into the same registered directory; do not
+   register each skill separately.
+3. **Find and read only the skill you need.** Run
+   `shellboy docs search --source skills --query 'release checks'`, then use
+   `shellboy docs get --id DOC_ID` with the matching guide ID from the result.
+   Docs treats `SKILL.md` as Markdown and does not execute skill scripts. Run
+   a script through the shell only when the procedure calls for it.
+4. **Optionally keep a short index visible.** For frequently used skills, write
+   one `name — when to use — docs id` line per skill in a separate file. Register
+   it with `shellboy layer add --global --id skills-index --file FILE` for every
+   Thread under that owner, or
+   `shellboy layer add --thread THREAD_ID --id skills-index --file FILE` for one
+   Thread. Replace `FILE` with the absolute path to the index. The layer is read
+   for new Turns; keep skill bodies in Docs. See
+   [instruction layers](cli-reference.md#manage-instructions-for-future-turns).
+
+Confirm with the user before writing an instruction layer from a model-run
+shell. For MCP bridges and team knowledge, see the
+[User Guide](user-guide.md#bring-your-skills-mcp-servers-and-team-knowledge)
+([日本語](user-guide.ja.md#スキルmcp-サーバーチームの知識を持ち込む)).
 Call the configured MCP bridge through the shell without exposing its credentials,
-and select the team knowledge store with `rag --db`. Use [the running owner's Docs registry](docs.md#register-a-folder) to manage custom folders with `docs source`. Without an owner, only bundled guides are available.
+and select the team knowledge store with `rag --db`.
 
 ## Read this guide in the running environment
 
