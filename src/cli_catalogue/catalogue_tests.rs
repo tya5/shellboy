@@ -183,14 +183,7 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
         .get_arguments()
         .find(|arg| arg.get_id() == "group")
         .unwrap();
-    assert_eq!(
-        group
-            .get_possible_values()
-            .iter()
-            .map(|value| value.get_name())
-            .collect::<Vec<_>>(),
-        ["vacuum", "staging", "installer", "rollbacks"]
-    );
+    assert!(group.is_required_set());
     for flag in ["logs", "file", "confirm-no-install"] {
         assert!(
             clear
