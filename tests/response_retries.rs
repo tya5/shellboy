@@ -3711,7 +3711,7 @@ impl Fixture {
         reset
     }
 
-    async fn restart(self) -> Self {
+    async fn restart(self, expire_reset: Option<chrono::DateTime<chrono::Utc>>) -> Self {
         let Self {
             _root,
             owner,
@@ -3722,6 +3722,26 @@ impl Fixture {
         } = self;
         control.shutdown().await.unwrap();
         drop(control);
+        if let Some(reset) = expire_reset {
+            // Requests start maintenance on the old Control. Seed the overdue
+            // reset only after shutdown has joined it and before opening the replacement.
+            let turn = accepted.turn_id.clone().unwrap();
+            owner
+                .db
+                .call(move |db| {
+                    let path = "$.details.usage_limit.resets_at";
+                    let overdue = chrono::Utc::now().timestamp() - 3600;
+                    let updated = db.execute(
+                        "UPDATE turn SET recovery_reason_json=json_set(recovery_reason_json,?1,?2)
+                         WHERE id=?3 AND state='recovery_wait' AND json_extract(recovery_reason_json,?1)=?4",
+                        rusqlite::params![path, overdue, turn, reset.timestamp()],
+                    )?;
+                    assert_eq!(updated, 1, "shutdown must preserve the exact parked reset");
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
         owner.shutdown().await.unwrap();
         let owner = DataOwner::start(
             Some(_root.path().join("config.toml")),
@@ -3754,32 +3774,13 @@ impl Fixture {
 #[tokio::test]
 async fn owner_start_rediscovers_overdue_usage_limit_once() {
     let mut f = Fixture::new(0, 100, 120_000).await;
-    // Do not start maintenance on the first owner: the first admission must be
-    // driven by the replacement owner's scan, not an old in-memory signal.
     let reset = f.park_at_usage_limit_after(3600).await;
-    let turn = f.accepted.turn_id.clone().unwrap();
-    // Seed overdue state before startup, without letting the first owner scan it.
-    f.owner
-        .db
-        .call(move |db| {
-            let path = "$.details.usage_limit.resets_at";
-            let overdue = chrono::Utc::now().timestamp() - 3600;
-            let updated = db.execute(
-                "UPDATE turn SET recovery_reason_json=json_set(recovery_reason_json,?1,?2)
-             WHERE id=?3 AND state='recovery_wait' AND json_extract(recovery_reason_json,?1)=?4",
-                rusqlite::params![path, overdue, turn, reset.timestamp()],
-            )?;
-            assert_eq!(updated, 1, "edit only the exact saved provider reset");
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let mut f = f.restart().await;
+    let mut f = f.restart(Some(reset)).await;
     let resumed = f.incoming().await;
     resumed.reply.send(Reply::success()).ok().unwrap();
     assert_eq!(f.settled().await, "completed");
     f.assert_usage_limit_admissions(1).await;
-    let mut f = f.restart().await;
+    let mut f = f.restart(None).await;
     assert_eq!(f.settled().await, "completed");
     f.no_more_requests().await;
     assert_eq!(fixture_request_log_lines(&f), 2);
