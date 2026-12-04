@@ -490,7 +490,7 @@ mod tests {
         control.keep_maintenance_signals_for_test();
         let data = root.path().join("data");
         let instance = &control.store.instance_id;
-        let managed = data.join("managed").join("clipboard");
+        let managed = owner.loaded.data_dir.join("managed").join("clipboard");
         let mut attachments = Vec::new();
         let mut total = 0;
         for (extension, _, encoded) in IMAGES {
