@@ -633,7 +633,7 @@ impl Control {
                 "Cannot encode artifact content",
             ),
             Command::StorageStatus(_) => {
-                let status = encode_result(
+                let mut status = encode_result(
                     self.gc.details().await?,
                     ErrorCode::InvalidState,
                     "Cannot encode storage usage",
@@ -654,6 +654,7 @@ impl Control {
                 let cwd = self.store.startup_cwd.clone();
                 let operation_id = request.operation_id;
                 crate::blocking_projection::work(move || {
+                    status["endpoint_temps"] = crate::storage::endpoint_temps::summary(&data);
                     fit_storage_status(
                         status,
                         &operation_id,

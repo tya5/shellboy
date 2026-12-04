@@ -1250,6 +1250,44 @@ fn storage_clear_logs_refuses_unreportable_path_before_unlink() {
 }
 
 #[test]
+fn storage_clear_endpoint_temps_refuses_live_owner_and_preserves_non_temporaries() {
+    let root = tempfile::tempdir().unwrap();
+    let lock = shellboy::app::OwnerLock::acquire(root.path()).unwrap();
+    let temp = root
+        .path()
+        .join(format!("endpoint-{}.tmp", uuid::Uuid::new_v4()));
+    let final_endpoint = root.path().join("endpoint.json");
+    let unrelated = root.path().join("endpoint-other.tmp");
+    for path in [&temp, &final_endpoint, &unrelated] {
+        std::fs::write(path, "fixture").unwrap();
+    }
+    let run = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .arg("--data-dir")
+            .arg(root.path())
+            .args(["storage", "clear", "endpoint-temps"])
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        )
+    };
+    let (success, reply) = run();
+    assert!(!success);
+    assert_eq!(reply["error"]["details"]["reason"], "owner_lock_held");
+    assert!(temp.is_file());
+    drop(lock);
+    let (success, reply) = run();
+    assert!(success, "{reply}");
+    assert!(!temp.exists());
+    for path in [&final_endpoint, &unrelated] {
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "fixture");
+    }
+    assert!(root.path().join("owner.lock").is_file());
+}
+
+#[test]
 fn protocol_schema_is_standalone_and_matches_the_generated_contract() {
     let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
         .args(["--operation-id", "not-applicable", "protocol", "schema"])
