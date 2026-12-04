@@ -172,20 +172,18 @@ impl Scan<'_> {
         directory: bool,
         identify: impl Fn(&str) -> Option<u32>,
     ) {
-        match root.names() {
-            Ok(names) => {
-                for name in names {
-                    if let Some(pid) = name.to_str().and_then(&identify) {
-                        self.found(Item {
-                            root: root.clone(),
-                            path: path.join(name),
-                            pid,
-                            directory,
-                        });
-                    }
-                }
+        if let Err(error) = root.visit_names(|name| {
+            if let Some(pid) = name.to_str().and_then(&identify) {
+                self.found(Item {
+                    root: root.clone(),
+                    path: path.join(name),
+                    pid,
+                    directory,
+                });
             }
-            Err(error) => self.fail(path, error),
+            Ok(())
+        }) {
+            self.fail(path, error);
         }
     }
 
@@ -614,9 +612,22 @@ mod tests {
         let unrelated = root.path().join("tmp/vacuum-pid-111-not-a-uuid");
         fs::create_dir(&unrelated).unwrap();
         let held = crate::app::OwnerLock::acquire(root.path()).unwrap();
-        let status = roots.scan(ScratchGroup::Vacuum).inventory();
-        assert_eq!(status["bytes"], 3);
-        assert_eq!(status["items"][0]["path"], label(&candidate));
+        let mut measured = 0;
+        let mut observe = |detail| match detail {
+            Detail::Item { path, bytes } => {
+                assert_eq!(path, label(&candidate));
+                measured += bytes.unwrap();
+            }
+            Detail::Failure(failure) => panic!("unexpected observation failure: {failure}"),
+        };
+        roots.scan_into(
+            ScratchGroup::Vacuum,
+            &mut Scan {
+                observe: Some(&mut observe),
+                ..Scan::default()
+            },
+        );
+        assert_eq!(measured, 3);
         assert!(clear(&roots, ScratchGroup::Vacuum, None, false).is_err());
         assert!(candidate.exists());
         drop(held);

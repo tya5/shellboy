@@ -786,6 +786,8 @@ bytes are observed file lengths, not a promise of space you can reclaim. The
 installer paths reflect the owner process's temp directory and
 `SHELLBOY_INSTALL_DIR` (or the platform defaults). Use the same roots when
 clearing. Nothing in this inventory is deleted automatically.
+Shellboy does not guard against another process running as your user replacing a
+file inside the same directory while `storage clear` is running.
 
 | Explicit command | Removal rule |
 | --- | --- |

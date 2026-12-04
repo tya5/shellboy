@@ -19,17 +19,18 @@ impl Dir {
 
     fn contents(&self, remove: bool) -> io::Result<u64> {
         let mut bytes = 0_u64;
-        for name in self.names()? {
-            match self.entry(&name)? {
-                Entry::Directory => bytes = bytes.saturating_add(self.scratch(&name, remove)?),
+        self.visit_names(|name| {
+            match self.entry(name)? {
+                Entry::Directory => bytes = bytes.saturating_add(self.scratch(name, remove)?),
                 Entry::File(len) => {
                     bytes = bytes.saturating_add(len);
                     if remove {
-                        self.unlink(&name, false)?;
+                        self.unlink(name, false)?;
                     }
                 }
             }
-        }
+            Ok(())
+        })?;
         Ok(bytes)
     }
 }
@@ -45,12 +46,12 @@ pub(crate) use unix::Dir;
 mod unix {
     use super::*;
     use std::{
-        ffi::{CStr, CString, OsString},
+        ffi::{CStr, CString},
         fs::OpenOptions,
         os::{
             fd::{AsRawFd, FromRawFd, IntoRawFd},
             unix::{
-                ffi::{OsStrExt, OsStringExt},
+                ffi::OsStrExt,
                 fs::{MetadataExt, OpenOptionsExt},
             },
         },
@@ -155,7 +156,10 @@ mod unix {
             }
         }
 
-        pub(crate) fn names(&self) -> io::Result<Vec<OsString>> {
+        pub(crate) fn visit_names(
+            &self,
+            mut visit: impl FnMut(&OsStr) -> io::Result<()>,
+        ) -> io::Result<()> {
             struct Stream(*mut libc::DIR);
             impl Drop for Stream {
                 fn drop(&mut self) {
@@ -176,7 +180,6 @@ mod unix {
                 return Err(error);
             }
             let stream = Stream(stream);
-            let mut names = Vec::new();
             loop {
                 #[cfg(target_os = "macos")]
                 let errno = unsafe { libc::__error() };
@@ -188,14 +191,14 @@ mod unix {
                 };
                 if entry.is_null() {
                     return if unsafe { *errno } == 0 {
-                        Ok(names)
+                        Ok(())
                     } else {
                         Err(io::Error::last_os_error())
                     };
                 }
                 let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
                 if name != b"." && name != b".." {
-                    names.push(OsString::from_vec(name.to_owned()));
+                    visit(OsStr::from_bytes(name))?;
                 }
             }
         }
@@ -219,7 +222,6 @@ mod windows {
     use super::*;
     use std::sync::Arc;
     use std::{
-        ffi::OsString,
         fs::{self, OpenOptions},
         os::windows::fs::OpenOptionsExt,
         path::PathBuf,
@@ -283,10 +285,14 @@ mod windows {
             Ok(Self { path, pins })
         }
 
-        pub(crate) fn names(&self) -> io::Result<Vec<OsString>> {
-            fs::read_dir(&self.path)?
-                .map(|entry| entry.map(|entry| entry.file_name()))
-                .collect()
+        pub(crate) fn visit_names(
+            &self,
+            mut visit: impl FnMut(&OsStr) -> io::Result<()>,
+        ) -> io::Result<()> {
+            for entry in fs::read_dir(&self.path)? {
+                visit(&entry?.file_name())?;
+            }
+            Ok(())
         }
 
         pub(crate) fn entry(&self, entry: &OsStr) -> io::Result<Entry> {

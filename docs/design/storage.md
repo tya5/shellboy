@@ -890,9 +890,12 @@ These exits prove process-abort behavior, not power-loss durability.
 `storage status` adds a read-only `scratch` inventory of the selected owner's
 VACUUM and atomic staging paths, the installer temp and destination roots, and
 installer rollback copies. Bytes are file lengths, separate from storage quotas;
-only exact writer names are recognized. All groups share the remaining encoded frame space after sizing the base response. The response reports omitted counts and keeps the measured totals. Inventory is not proof of inactivity.
+only exact writer names are recognized. Directory entries are measured as they
+are read. All groups share the remaining encoded frame space after sizing the
+base response; only admitted details are retained, and omitted counts and measured
+totals are reported. Inventory is not proof of inactivity.
 `storage clear` selects one group. VACUUM removal holds the existing exact owner
-lock; atomic stages require an exact listed path and a dead PID. Installer
+lock; atomic stages require an exact writer-owned path and a dead PID. Installer
 scratch requires explicit human confirmation because a child can outlive the
 installer; a live installer still blocks removal. Rollback deletion reports the
 OS outcome, using traditional deletion on Windows to respect mapped images.
