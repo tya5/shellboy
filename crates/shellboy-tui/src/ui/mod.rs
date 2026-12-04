@@ -4809,6 +4809,11 @@ cursor: None,
             .as_ref()
             .map_or(0, details::Details::reader_body_bytes)
             .saturating_add(self.management.reader_body_bytes())
+            .saturating_add(
+                self.typed_ask
+                    .as_ref()
+                    .map_or(0, typed_ask::Form::reader_body_bytes),
+            )
             .saturating_add(self.help_page.reader_body_bytes())
             .saturating_add(
                 self.confirmation

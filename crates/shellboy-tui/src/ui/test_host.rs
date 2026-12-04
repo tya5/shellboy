@@ -881,7 +881,7 @@ impl<C: FixtureClient> Host for TestHost<C> {
         ))
     }
 
-    fn unknown_compose_operation(error: &Self::Error) -> Option<&str> {
+    fn uncertain_receipt_operation(error: &Self::Error) -> Option<&str> {
         error.unknown_receipt.as_deref()
     }
 

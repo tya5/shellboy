@@ -720,6 +720,18 @@ fn reply_submit_is_text_only_preserves_slash_text_and_restores_failed_draft() {
     );
 }
 
+fn typed_question_body(
+    text: &str,
+    next: Option<&str>,
+) -> shellboy_protocol::history_reply::HistoryBody {
+    serde_json::from_value(serde_json::json!({
+        "node_id": "typed-original", "kind": "message", "text": text,
+        "context": {"state":"present","node_id":"typed-original","created_at":"2026-10-25T00:00:00Z"},
+        "provenance": {"kind":"message","created_at":"2026-10-25T00:00:00Z","source_revision":0},
+        "previous_node_ids": [], "next_node_ids": [], "source_node_ids": [], "next_cursor": next
+    })).unwrap()
+}
+
 #[test]
 fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
     use shellboy_protocol::command_args::TypedMessageReply;
@@ -763,14 +775,6 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
         ui.event(key(KeyCode::Enter)).is_empty(),
         "cannot answer during the original read"
     );
-    let page = |text: &str, next: Option<&str>| {
-        serde_json::from_value(serde_json::json!({
-        "node_id": "typed-original", "kind": "message", "text": text,
-        "context": {"state":"present","node_id":"typed-original","created_at":"2026-10-25T00:00:00Z"},
-        "provenance": {"kind":"message","created_at":"2026-10-25T00:00:00Z","source_revision":0},
-        "previous_node_ids": [], "next_node_ids": [], "source_node_ids": [], "next_cursor": next
-    })).unwrap()
-    };
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let mut rendered = |ui: &mut UiState<TestHost>| {
         let frame = terminal.draw(|frame| draw(frame, ui)).unwrap();
@@ -783,12 +787,13 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
     };
     ui.apply(UiUpdate::TypedQuestionPage {
         request_id: *request_id,
-        result: Ok(page(
+        result: Ok(typed_question_body(
             "How many?\nCount only confirmed items",
             Some("page-2"),
         )),
     });
     assert!(rendered(&mut ui).contains("Count only confirmed items"));
+    assert!(ui.popup_body_bytes() >= "Count only confirmed items".len());
     let actions = ui.event(key(KeyCode::Enter));
     let [
         UiAction::ReadTypedQuestion {
@@ -800,17 +805,19 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
     else {
         panic!("expected the next original page: {actions:?}");
     };
+    assert_eq!(ui.popup_body_bytes(), 0, "page turns retire the old pin");
     assert_eq!(
         (node_id.as_str(), cursor.as_str()),
         ("typed-original", "page-2")
     );
     ui.apply(UiUpdate::TypedQuestionPage {
         request_id: *request_id,
-        result: Ok(page("Exclude pending items", None)),
+        result: Ok(typed_question_body("Exclude pending items", None)),
     });
     assert!(rendered(&mut ui).contains("Exclude pending items"));
     assert!(ui.event(key(KeyCode::Enter)).is_empty());
-    ui.event(crossterm::event::Event::Paste("9".into()));
+    assert_eq!(ui.popup_body_bytes(), 0, "editing retires the final pin");
+    ui.event(crossterm::event::Event::Paste("9007199254740993".into()));
     ui.event(key(KeyCode::Down));
     let actions = ui.event(key(KeyCode::Enter));
     let [
@@ -825,7 +832,7 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
         panic!("expected a typed accept action: {actions:?}");
     };
     assert_eq!(message_id, "typed-original");
-    assert_eq!(answer["count"], 9);
+    assert_eq!(answer["count"], 9_007_199_254_740_993_u64);
     assert!(
         ui.event(key(KeyCode::Enter)).is_empty(),
         "wait for the owner's outcome"
@@ -852,7 +859,7 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
     else {
         panic!("expected the maintained answer: {actions:?}");
     };
-    assert_eq!(answer["count"], 9);
+    assert_eq!(answer["count"], 9_007_199_254_740_993_u64);
     ui.apply(UiUpdate::TypedReplyOutcome {
         request_id: *request_id,
         result: Ok(()),
@@ -862,13 +869,100 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
 }
 
 #[test]
+fn typed_ask_focused_reader_scrolls_and_returns_to_the_same_draft() {
+    use shellboy_protocol::command_args::TypedMessageReply;
+    let mut ui = ui();
+    let prefix = "Shared wording ".repeat(34);
+    let mut target = reply_target("typed-original");
+    target.answer_schema = Some(
+        serde_json::json!({"type":"object","properties":{
+            "count":{"type":"integer","title":format!("{prefix}Quantity"),"maximum":55555},
+            "tier":{"type":"string","oneOf":[
+                {"const":"a","title":format!("{prefix}Amber")},
+                {"const":"b","title":format!("{prefix}Cobalt")}
+            ]}
+        }})
+        .to_string(),
+    );
+    ui.active_view_mut()
+        .pending_messages
+        .awaiting_replies
+        .push(target);
+    ui.queue_popup.visible = true;
+    ui.queue_popup.replies = true;
+    let key = |code| crossterm::event::Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    let actions = ui.event(key(KeyCode::Enter));
+    let [UiAction::ReadTypedQuestion { request_id, .. }] = actions.as_slice() else {
+        panic!("expected the original question read: {actions:?}");
+    };
+    ui.apply(UiUpdate::TypedQuestionPage {
+        request_id: *request_id,
+        result: Ok(typed_question_body(
+            "Choose a tier and enter the quantity",
+            None,
+        )),
+    });
+    let mut terminal = Terminal::new(TestBackend::new(45, 20)).unwrap();
+    let mut render = |ui: &mut UiState<TestHost>| -> String {
+        let frame = terminal.draw(|frame| draw(frame, ui)).unwrap();
+        frame
+            .buffer
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect()
+    };
+    render(&mut ui);
+    ui.event(key(KeyCode::Enter));
+    ui.event(crossterm::event::Event::Paste("4321".into()));
+    let mut inspect = |ui: &mut UiState<TestHost>| {
+        ui.event(key(KeyCode::F(4)));
+        render(ui);
+        ui.event(key(KeyCode::PageDown));
+        ui.event(key(KeyCode::PageDown));
+        let details = render(ui);
+        ui.event(key(KeyCode::Esc));
+        details
+    };
+    let field = inspect(&mut ui);
+    assert!(field.contains("Quantity") && field.contains("55555") && field.contains("4321"));
+    ui.event(key(KeyCode::Down));
+    ui.event(key(KeyCode::Down));
+    let amber = inspect(&mut ui);
+    assert!(amber.contains("Amber") && !amber.contains("Cobalt"));
+    ui.event(key(KeyCode::Down));
+    let cobalt = inspect(&mut ui);
+    assert!(cobalt.contains("Cobalt") && !cobalt.contains("Amber"));
+    ui.event(key(KeyCode::Enter));
+    ui.event(key(KeyCode::Down));
+    let actions = ui.event(key(KeyCode::Enter));
+    let [
+        UiAction::SubmitTypedReply {
+            reply: TypedMessageReply::Accept { answer, .. },
+            ..
+        },
+    ] = actions.as_slice()
+    else {
+        panic!("expected the answer after returning from inspection: {actions:?}");
+    };
+    assert_eq!(answer["count"], 4321);
+    assert_eq!(answer["tier"], "b");
+}
+
+#[test]
 fn typed_ask_declines_tombstone_and_shows_uncertain_receipt_without_replaying() {
     use shellboy_protocol::{command_args::TypedMessageReply, states::ErrorCode};
     let mut ui = ui();
     let mut target = reply_target("typed-original");
     target.answer_schema = Some(r#"{"type":"object","properties":{}}"#.into());
     let key = |code| crossterm::event::Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
-    let actions = ui.begin_reply(target);
+    ui.active_view_mut()
+        .pending_messages
+        .awaiting_replies
+        .push(target);
+    ui.queue_popup.visible = true;
+    ui.queue_popup.replies = true;
+    let actions = ui.event(key(KeyCode::Enter));
     let [UiAction::ReadTypedQuestion { request_id, .. }] = actions.as_slice() else {
         panic!("expected question read: {actions:?}");
     };
@@ -900,9 +994,7 @@ fn typed_ask_declines_tombstone_and_shows_uncertain_receipt_without_replaying() 
             .with_detail(
                 "Look up the receipt: shellboy operation get --operation lost-reply".into(),
             )
-            .with_fields(serde_json::json!({
-                "request_may_have_been_applied": true, "operation_id": "lost-reply"
-            }))),
+            .with_unknown_receipt("lost-reply")),
     });
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();

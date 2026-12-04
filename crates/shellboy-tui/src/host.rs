@@ -300,7 +300,7 @@ pub trait Host: Sized {
         operation: &str,
     ) -> impl Future<Output = Result<ComposeReceipt<Self::Error>, Self::Error>> + Send;
 
-    fn unknown_compose_operation(error: &Self::Error) -> Option<&str>;
+    fn uncertain_receipt_operation(error: &Self::Error) -> Option<&str>;
     fn compose_transport_error(error: &Self::Error) -> bool;
 
     fn read_watch_facts(

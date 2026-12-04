@@ -1393,22 +1393,6 @@ where
                             let _ = sender.send(BackgroundResult::Command { external, work_status: false, context, generation, title, result }).await;
                         });
                     }
-                    UiAction::ReadTypedQuestion { request_id, node_id, cursor } => {
-                        let data_dir = event_directory.clone();
-                        let instance = event_instance.clone();
-                        let sender = updates.worker();
-                        if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
-                            let result = crate::selected_history::Owner::<H>::new(&data_dir, &instance)
-                                .call(Command::HistoryRead(HistoryReadArgs { excerpt_chars: None, node_ids: None, display: None,
-                                    end_message_only: false, parts: false, node_id, cursor, limit_bytes: MAX_BODY_BYTES,
-                                    encoding: DEFAULT_ENCODING.into() })).await;
-                            update(&sender, UiUpdate::TypedQuestionPage { request_id, result }).await;
-                        }) {
-                            let error = H::error(ErrorCode::InvalidState, i18n::local!(language,
-                                "原文読込キューが満杯です", "The original-read queue is full"));
-                            update(&updates, UiUpdate::TypedQuestionPage { request_id, result: Err(error) }).await;
-                        }
-                    }
                     UiAction::SubmitTypedReply { request_id, reply } => {
                         let Ok(permit) = command_slots.clone().try_acquire_owned() else {
                             let error = H::error(ErrorCode::InvalidState, i18n::local!(language,
@@ -1856,7 +1840,7 @@ where
                                 let result=prepare_management::<H>(language,response,body_bytes).await;
                                 let _=results.send(BackgroundResult::Command { external:None,work_status:false,context:None,generation,title,result}).await;
                             } else {match response {Ok(_)=>status(&outcomes,selected,ui_diagnostics::accepted(language, &title)).await,Err(error) => {
-                                let message = if let Some(operation) = H::unknown_compose_operation(&error) {
+                                let message = if let Some(operation) = H::uncertain_receipt_operation(&error) {
                                     i18n::local!(language,
                                         "操作結果が不明です。再操作する前に operation get で確認してください",
                                         "Operation outcome unknown. Check operation get before trying again")
@@ -2385,36 +2369,43 @@ where
                                 result: Err(i18n::local!(language, "原文読込キューが満杯です。Esc後に再操作してください", "The original-read queue is full. Esc, then try again").into()) }).await;
                         }
                     }
-                    UiAction::LoadOriginal {
-                        node_id,
-                        cursor,
-                        request_id,
-                    } => {
+                    action @ (UiAction::LoadOriginal { .. } | UiAction::ReadTypedQuestion { .. }) => {
+                        #[derive(Clone, Copy)]
+                        enum OriginalTarget { History(u64), TypedAsk(uuid::Uuid) }
+                        let (target, node_id, cursor) = match action {
+                            UiAction::LoadOriginal { request_id, node_id, cursor } => (OriginalTarget::History(request_id), node_id, cursor),
+                            UiAction::ReadTypedQuestion { request_id, node_id, cursor } => (OriginalTarget::TypedAsk(request_id), node_id, cursor),
+                            _ => unreachable!(),
+                        };
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
                         let sender = updates.worker();
                         if !spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
-                            match (crate::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<HistoryBody>(
-                                Command::HistoryRead(HistoryReadArgs { excerpt_chars: None, node_ids: None, display: None, end_message_only: false, parts: false,
-                                    node_id,
-                                    cursor,
-                                    limit_bytes: MAX_BODY_BYTES,
-                                    encoding: DEFAULT_ENCODING.into(),
-                                }),
-                            )
-                            .await {
-                                Ok(body) => match H::projection_work(move || {
-                                    UiUpdate::original_page_localized(request_id, body, language)
-                                })
-                                .await
-                                {
-                                    Ok(page) => update(&sender, page).await,
+                            let result = crate::selected_history::Owner::<H>::new(&data_dir, &instance)
+                                .call::<HistoryBody>(Command::HistoryRead(HistoryReadArgs {
+                                    excerpt_chars: None, node_ids: None, display: None,
+                                    end_message_only: false, parts: false, node_id, cursor,
+                                    limit_bytes: MAX_BODY_BYTES, encoding: DEFAULT_ENCODING.into(),
+                                })).await;
+                            match target {
+                                OriginalTarget::TypedAsk(request_id) => update(&sender, UiUpdate::TypedQuestionPage { request_id, result }).await,
+                                OriginalTarget::History(request_id) => match result {
+                                    Ok(body) => match H::projection_work(move || UiUpdate::original_page_localized(request_id, body, language)).await {
+                                        Ok(page) => update(&sender, page).await,
+                                        Err(error) => status(&sender, None, error).await,
+                                    },
                                     Err(error) => status(&sender, None, error).await,
                                 },
-                                Err(error) => status(&sender, None, error).await,
                             }
                         }) {
-                            status(&updates, None, i18n::local!(language, "原文読込キューが満杯です", "The original-read queue is full")).await;
+                            let message = i18n::local!(language, "原文読込キューが満杯です", "The original-read queue is full");
+                            match target {
+                                OriginalTarget::TypedAsk(request_id) => {
+                                    let error = H::error(ErrorCode::InvalidState, message);
+                                    update(&updates, UiUpdate::TypedQuestionPage { request_id, result: Err(error) }).await;
+                                }
+                                OriginalTarget::History(_) => status(&updates, None, message).await,
+                            }
                         }
                     }
                     UiAction::FollowManagement {
@@ -2759,7 +2750,7 @@ where
                 Some(BackgroundResult::DraftSaved { thread_id, result: Err(error), .. }) => {
                     if H::compose_transport_error(&error) {
                         compose_disconnected.store(true, Ordering::Release);
-                        if let Some(operation) = H::unknown_compose_operation(&error) {
+                        if let Some(operation) = H::uncertain_receipt_operation(&error) {
                             compose_unknown.insert(operation.into(), UnknownCompose::Save);
                         }
                         update(&updates, UiUpdate::StorageFailed { thread_id, message: compose_disconnected_message::<H>(&error) }).await;
@@ -2846,7 +2837,7 @@ where
                     attachments,
                     result,
                 }) => {
-                    if !result.as_ref().err().is_some_and(|error| H::unknown_compose_operation(error).is_some()) {
+                    if !result.as_ref().err().is_some_and(|error| H::uncertain_receipt_operation(error).is_some()) {
                         images.end_send(&draft_id, &attachments);
                         // A known outcome settles locally; an unknown one stays
                         // for exact receipt settlement on the next installs.
@@ -2884,7 +2875,7 @@ where
                     }
                     Err(error) => {
                         if H::compose_transport_error(&error) { compose_disconnected.store(true, Ordering::Release); }
-                        if let Some(operation) = H::unknown_compose_operation(&error) {
+                        if let Some(operation) = H::uncertain_receipt_operation(&error) {
                             compose_unknown.insert(operation.into(), UnknownCompose::Send { draft_id: draft_id.clone(), revision, generation, attachments });
                         }
                         update(
@@ -2893,7 +2884,7 @@ where
                                 draft_id,
                                 revision,
                                 thread_id: None,
-                                status: if H::unknown_compose_operation(&error).is_some() { ReceiptStatus::Unknown } else { ReceiptStatus::Failed },
+                                status: if H::uncertain_receipt_operation(&error).is_some() { ReceiptStatus::Unknown } else { ReceiptStatus::Failed },
                                 message: Some(if H::compose_transport_error(&error) { compose_disconnected_message::<H>(&error) } else { H::display_error(&error) }),
                             },
                         )
@@ -2906,7 +2897,7 @@ where
                 }) => {
                     if let Err(error) = &result && H::compose_transport_error(error) {
                         compose_disconnected.store(true, Ordering::Release);
-                        if let Some(operation) = H::unknown_compose_operation(error) {
+                        if let Some(operation) = H::uncertain_receipt_operation(error) {
                             compose_unknown.insert(operation.into(), UnknownCompose::Image { draft_id: draft_id.clone() });
                         }
                         status(&updates, None, compose_disconnected_message::<H>(error)).await;
@@ -3354,7 +3345,7 @@ fn compose_disconnected_message<H: Host>(error: &H::Error) -> String {
         H::error_code(error),
         H::error_message(error)
     );
-    if let Some(operation) = H::unknown_compose_operation(error) {
+    if let Some(operation) = H::uncertain_receipt_operation(error) {
         message.push_str(&format!(" ({operation})"));
     }
     message

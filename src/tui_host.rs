@@ -595,7 +595,7 @@ impl Host for Native {
         })
     }
 
-    fn unknown_compose_operation(error: &ApiError) -> Option<&str> {
+    fn uncertain_receipt_operation(error: &ApiError) -> Option<&str> {
         let details = error.details.as_ref()?;
         if !request_may_have_been_applied(error)
             || details["next_operation"]["command"].as_str() != Some("operation.get")
