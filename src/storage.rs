@@ -166,7 +166,9 @@ pub(crate) mod logs;
 mod migrate;
 mod migration_integrity;
 pub use logs::clear_rotated_logs;
+pub(crate) mod scratch;
 pub(crate) mod startup_activity;
+pub use scratch::{ScratchGroup, clear_scratch};
 mod vacuum;
 pub use vacuum::vacuum;
 #[cfg(test)]

@@ -1195,13 +1195,24 @@ pub enum StorageCommand {
         after_help = "Run with the owner stopped; refused while an owner holds the data directory.\n  shellboy storage vacuum --dry-run\n  shellboy storage vacuum\n\nReports reclaimable bytes (freelist pages x page size), file/WAL sizes and the free space VACUUM needs, and refuses if the filesystem lacks it. Never runs automatically. Run after `thread prune` and `storage collect --category history`."
     )]
     Vacuum(VacuumOptions),
-    /// Remove rotated diagnostic logs with the owner stopped; keep the current log.
-    Clear {
-        #[arg(long, required = true)]
-        logs: bool,
-    },
+    /// Remove rotated diagnostic logs or one explicitly selected maintenance scratch group.
+    Clear(ScratchClearOptions),
     Status(StorageOptions),
     Collect(StorageOptions),
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct ScratchClearOptions {
+    #[arg(long, conflicts_with_all = ["group", "file", "confirm_no_install"])]
+    pub logs: bool,
+    #[arg(value_enum, required_unless_present = "logs")]
+    pub group: Option<crate::storage::ScratchGroup>,
+    /// Exact path previously listed by storage status (required for staging).
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<PathBuf>,
+    /// Confirm independently that no installer or surviving child uses the scratch.
+    #[arg(long)]
+    pub confirm_no_install: bool,
 }
 
 #[derive(Debug, Clone, Args)]
@@ -2963,7 +2974,7 @@ impl Cli {
                 StorageCommand::Vacuum(_) => {
                     return Err(invalid("storage vacuum is a standalone command"));
                 }
-                StorageCommand::Clear { .. } => {
+                StorageCommand::Clear(_) => {
                     return Err(invalid("storage clear is a standalone command"));
                 }
                 StorageCommand::Status(a) => C::StorageStatus(a.into()),

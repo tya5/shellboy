@@ -537,11 +537,33 @@ impl Control {
                 ErrorCode::IoFailed,
                 "Cannot encode artifact content",
             ),
-            Command::StorageStatus(_) => encode_result(
-                self.gc.details().await?,
-                ErrorCode::InvalidState,
-                "Cannot encode storage usage",
-            ),
+            Command::StorageStatus(_) => {
+                let mut status = encode_result(
+                    self.gc.details().await?,
+                    ErrorCode::InvalidState,
+                    "Cannot encode storage usage",
+                )?;
+                let config = self
+                    .store
+                    .config
+                    .source
+                    .as_ref()
+                    .map(|source| source.path.clone());
+                let data = self
+                    .store
+                    .database
+                    .path()
+                    .parent()
+                    .expect("database has a parent")
+                    .to_path_buf();
+                let cwd = self.store.startup_cwd.clone();
+                let scratch = crate::presentation::work(move || {
+                    crate::storage::scratch::inventory(&data, config.as_deref(), &cwd)
+                })
+                .await?;
+                status["scratch"] = scratch;
+                Ok(status)
+            }
             Command::StorageCollect(args) => encode_result(
                 self.gc
                     .collect(
