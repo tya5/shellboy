@@ -449,7 +449,7 @@ mod tests {
         )
         .unwrap();
         reserve_launch(&db, &launch).unwrap();
-        let reply = execute(&db, &launch, DatabaseRequest::List).unwrap();
+        let (reply, _) = execute(&db, &launch, DatabaseRequest::List).unwrap();
         assert_eq!(reply["items"][0]["name"], name);
         assert_eq!(reply["items"][0]["path"], "ab");
         assert_eq!(reply["items"][1]["name"], "launch");
