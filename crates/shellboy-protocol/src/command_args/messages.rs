@@ -15,6 +15,7 @@ args!(MessageAskArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")] to: Option<String>,
     #[serde(default, skip_serializing_if = "Deliver::is_next")] #[schemars(with = "NewDelivery")] deliver: Deliver,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "answer_schema")]
+    #[schemars(with = "serde_json::Map<String, Value>")]
     answer_schema: Option<serde_json::Map<String, Value>>,
     text: String,
 });
