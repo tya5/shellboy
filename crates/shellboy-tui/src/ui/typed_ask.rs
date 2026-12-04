@@ -15,6 +15,7 @@ pub(super) struct Field {
     pub kind: Kind,
     pub draft: Option<Value>,
     edited: bool,
+    overlap: Option<Overlap>,
 }
 
 pub(super) enum Kind {
@@ -107,6 +108,7 @@ impl Field {
             kind,
             draft: schema.get("default").cloned(),
             edited: false,
+            overlap: None,
         })
     }
 
@@ -224,7 +226,7 @@ mod tests {
 
 use super::{UiState, i18n::local, popup};
 use crate::{host::Host, queue_model::ReplyTarget, ui_action::UiAction};
-use chrono::{FixedOffset, Local, LocalResult, NaiveDateTime, SecondsFormat, TimeZone};
+use chrono::{DateTime, FixedOffset, Local, LocalResult, NaiveDateTime, SecondsFormat, TimeZone};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, layout::Rect};
 use shellboy_protocol::command_args::TypedMessageReply;
@@ -245,9 +247,18 @@ pub(super) enum FormAction {
     None,
 }
 
+#[derive(Clone, Copy)]
 enum InputError {
     Number,
-    LocalTime,
+    IncompleteDateTime,
+    NonexistentLocalTime,
+    Overlap([FixedOffset; 2]),
+    UnrepresentableOffset,
+}
+
+struct Overlap {
+    offsets: [FixedOffset; 2],
+    selected: Option<FixedOffset>,
 }
 
 #[derive(Clone, Copy)]
@@ -261,7 +272,7 @@ pub(super) struct Form {
     question: Option<Question>,
     ask: TypedAsk,
     selected: usize,
-    input_error: Option<InputError>,
+    input_error: Option<(usize, InputError)>,
     pending: Option<uuid::Uuid>,
     owner_error: Option<(Option<usize>, String)>,
     recovery: Option<String>,
@@ -314,6 +325,7 @@ impl Form {
             value.extend(text.chars().filter(|ch| !ch.is_control()));
             field.draft = Some(Value::String(value));
             field.edited = true;
+            field.overlap = None;
             self.input_error = None;
         }
     }
@@ -330,16 +342,9 @@ impl Form {
                 self.selected = popup::move_selection(self.selected, -1, rows.len())
             }
             KeyCode::Enter => match row {
-                Row::Accept if self.recovery.is_none() => match self.encode() {
-                    Ok(answer) => return FormAction::Accept(answer),
-                    Err((index, error)) => {
-                        self.selected = rows
-                            .iter()
-                            .position(|row| matches!(row, Row::Field(field) if *field == index))
-                            .unwrap();
-                        self.input_error = Some(error);
-                    }
-                },
+                Row::Accept if self.recovery.is_none() => {
+                    return self.accept(|time| Local.offset_from_local_datetime(time));
+                }
                 Row::Decline if self.recovery.is_none() => return FormAction::Decline,
                 Row::Accept | Row::Decline => {}
                 Row::Choice(index, choice) => self.ask.fields[index].select(choice),
@@ -355,6 +360,7 @@ impl Form {
                         ));
                     } else if matches!(field.kind, Kind::String { .. }) && field.draft.is_none() {
                         field.draft = Some(Value::String(String::new()));
+                        field.edited = true;
                     }
                 }
             },
@@ -363,9 +369,19 @@ impl Form {
                     self.ask.fields[index].select(choice);
                 }
             }
+            KeyCode::Left | KeyCode::Right => {
+                if let Row::Field(index) = row
+                    && let Some(overlap) = &mut self.ask.fields[index].overlap
+                {
+                    overlap.selected =
+                        Some(overlap.offsets[usize::from(key.code == KeyCode::Right)]);
+                    self.input_error = None;
+                }
+            }
             KeyCode::Delete => {
                 if let Row::Field(index) | Row::Choice(index, _) = row {
                     self.ask.fields[index].draft = None;
+                    self.ask.fields[index].overlap = None;
                     self.input_error = None;
                 }
             }
@@ -384,6 +400,7 @@ impl Form {
                                 Some(Value::String(text))
                             };
                         field.edited = true;
+                        field.overlap = None;
                         self.input_error = None;
                     }
                 }
@@ -400,8 +417,32 @@ impl Form {
         FormAction::None
     }
 
-    fn encode(&self) -> Result<Map<String, Value>, (usize, InputError)> {
-        self.encode_with_offset(|time| Local.offset_from_local_datetime(time))
+    fn accept(
+        &mut self,
+        offset: impl Fn(&NaiveDateTime) -> LocalResult<FixedOffset>,
+    ) -> FormAction {
+        match self.encode_with_offset(offset) {
+            Ok(answer) => FormAction::Accept(answer),
+            Err((index, error)) => {
+                self.focus_field(index);
+                self.input_error = Some((index, error));
+                if let InputError::Overlap(offsets) = error {
+                    self.ask.fields[index].overlap = Some(Overlap {
+                        offsets,
+                        selected: None,
+                    });
+                }
+                FormAction::None
+            }
+        }
+    }
+
+    fn focus_field(&mut self, index: usize) {
+        self.selected = self
+            .rows()
+            .iter()
+            .position(|row| matches!(row, Row::Field(field) if *field == index))
+            .expect("field row");
     }
 
     fn encode_with_offset(
@@ -420,21 +461,28 @@ impl Form {
                 Kind::String { format, .. }
                     if field.edited && format.as_deref() == Some("date-time") =>
                 {
+                    if DateTime::parse_from_rfc3339(text).is_ok() {
+                        continue;
+                    }
                     let local = ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M"]
                         .into_iter()
-                        .find_map(|pattern| NaiveDateTime::parse_from_str(text, pattern).ok());
-                    let Some(local) = local else {
-                        // Leave offset-bearing or malformed text for Core to judge.
-                        continue;
+                        .find_map(|pattern| NaiveDateTime::parse_from_str(text, pattern).ok())
+                        .ok_or((index, InputError::IncompleteDateTime))?;
+                    let offset = match offset(&local) {
+                        LocalResult::None => return Err((index, InputError::NonexistentLocalTime)),
+                        LocalResult::Single(offset) => offset,
+                        LocalResult::Ambiguous(first, second) => field
+                            .overlap
+                            .as_ref()
+                            .and_then(|overlap| overlap.selected)
+                            .filter(|selected| *selected == first || *selected == second)
+                            .ok_or((index, InputError::Overlap([first, second])))?,
                     };
-                    let offset = offset(&local)
-                        .single()
-                        .filter(|o| o.local_minus_utc() % 60 == 0)
-                        .ok_or((index, InputError::LocalTime))?;
                     let time = local
                         .and_local_timezone(offset)
                         .single()
-                        .ok_or((index, InputError::LocalTime))?;
+                        .filter(|_| offset.local_minus_utc() % 60 == 0)
+                        .ok_or((index, InputError::UnrepresentableOffset))?;
                     Value::String(time.to_rfc3339_opts(SecondsFormat::AutoSi, true))
                 }
                 _ => continue,
@@ -453,11 +501,7 @@ impl Form {
                 .position(|field| field.key.replace('~', "~0").replace('/', "~1") == head)
         });
         if let Some(index) = field {
-            self.selected = self
-                .rows()
-                .iter()
-                .position(|row| matches!(row, Row::Field(field) if *field == index))
-                .expect("field row");
+            self.focus_field(index);
         }
         self.owner_error = Some((field, format!("{}: {}", plain(pointer), plain(keyword))));
     }
@@ -532,18 +576,6 @@ impl Form {
                 "返信結果は未確認 | F6 エラー詳細 | F4 項目詳細 | Esc 戻る",
                 "Reply outcome unconfirmed | F6 Error details | F4 Inspect | Esc Back"
             )
-        } else if matches!(self.input_error, Some(InputError::Number)) {
-            local!(
-                language,
-                "数値を入力してください | Delete 未入力",
-                "Enter a JSON number | Delete Unset"
-            )
-        } else if matches!(self.input_error, Some(InputError::LocalTime)) {
-            local!(
-                language,
-                "UTC オフセットを入力してください",
-                "Enter an explicit UTC offset"
-            )
         } else {
             local!(
                 language,
@@ -565,11 +597,60 @@ impl Form {
             Row::Accept => local!(language, "回答を送信", "Send answer").into(),
             Row::Decline => local!(language, "回答を辞退", "Decline").into(),
             Row::Field(index) => {
-                let display = self.ask.fields[index].display(language);
-                match self.owner_error.as_ref() {
-                    Some((Some(field), error)) if *field == index => format!("{error}\n{display}"),
-                    _ => display,
+                let field = &self.ask.fields[index];
+                let mut lines = Vec::new();
+                if let Some((Some(at), error)) = &self.owner_error
+                    && *at == index
+                {
+                    lines.push(error.clone());
                 }
+                if let Some((at, error)) = self.input_error
+                    && at == index
+                {
+                    let message = match error {
+                        InputError::Number => {
+                            local!(language, "数値を入力してください", "Enter a JSON number")
+                        }
+                        InputError::IncompleteDateTime => local!(
+                            language,
+                            "日時を最後まで入力してください",
+                            "Enter a complete date and time"
+                        ),
+                        InputError::NonexistentLocalTime => local!(
+                            language,
+                            "この現地時刻は存在しません",
+                            "This local time does not exist"
+                        ),
+                        InputError::Overlap(_) => local!(
+                            language,
+                            "Left/Right で時刻を選択",
+                            "Choose an occurrence with Left/Right"
+                        ),
+                        InputError::UnrepresentableOffset => local!(
+                            language,
+                            "UTC オフセットを指定してください",
+                            "Enter an explicit UTC offset"
+                        ),
+                    };
+                    lines.push(message.into());
+                }
+                if let Some(overlap) = &field.overlap {
+                    let [first, second] = overlap.offsets;
+                    let mark = |offset| {
+                        if overlap.selected == Some(offset) {
+                            "(*)"
+                        } else {
+                            "( )"
+                        }
+                    };
+                    lines.push(format!(
+                        "{} UTC{first} | {} UTC{second}",
+                        mark(first),
+                        mark(second)
+                    ));
+                }
+                lines.push(field.display(language));
+                lines.join("\n")
             }
             Row::Choice(index, choice) => {
                 let field = &self.ask.fields[index];
@@ -996,8 +1077,57 @@ mod form_tests {
         form.edit_text("2026-03-08T02:30");
         assert!(matches!(
             form.encode_with_offset(offset),
-            Err((0, InputError::LocalTime))
+            Err((0, InputError::NonexistentLocalTime))
         ));
+    }
+
+    #[test]
+    fn typed_ask_dst_overlap_requires_a_visible_occurrence_choice_and_resets_on_edit() {
+        let mut form = Form::new(
+            "ask-1".into(),
+            &json!({"type":"object","properties":{
+                "when":{"type":"string","format":"date-time"}
+            }}),
+        )
+        .unwrap();
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let offset = |_: &NaiveDateTime| {
+            LocalResult::Ambiguous(
+                FixedOffset::west_opt(4 * 3600).unwrap(),
+                FixedOffset::west_opt(5 * 3600).unwrap(),
+            )
+        };
+        form.edit_text("2026-11-01T01:30");
+        form.key(key(KeyCode::Down));
+        assert!(matches!(form.accept(offset), FormAction::None));
+        let Row::Field(index) = form.rows()[form.selected] else {
+            panic!("expected focus to return to the date-time field");
+        };
+        let visible = form.row_text(Row::Field(index), UiLanguage::En);
+        assert!(visible.contains("UTC-04:00") && visible.contains("UTC-05:00"));
+        assert!(!visible.contains("(*)"));
+        for (direction, expected) in [
+            (KeyCode::Left, "2026-11-01T01:30:00-04:00"),
+            (KeyCode::Right, "2026-11-01T01:30:00-05:00"),
+        ] {
+            form.key(key(direction));
+            let FormAction::Accept(answer) = form.accept(offset) else {
+                panic!("expected an explicit occurrence");
+            };
+            assert_eq!(answer["when"], expected);
+        }
+        form.key(key(KeyCode::Delete));
+        form.edit_text("2026-11-01T01:");
+        assert!(matches!(form.accept(offset), FormAction::None));
+        assert!(
+            form.row_text(Row::Field(index), UiLanguage::En)
+                .contains("complete date and time")
+        );
+        form.edit_text("35");
+        assert!(
+            matches!(form.accept(offset), FormAction::None),
+            "edited input needs a new choice"
+        );
     }
 
     #[test]
