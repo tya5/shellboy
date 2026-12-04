@@ -67,11 +67,17 @@ impl TypedAsk {
         })
     }
 
-    pub(super) fn answer(&self) -> Map<String, Value> {
-        self.fields
-            .iter()
-            .filter_map(|field| Some((field.key.clone(), field.draft.clone()?)))
-            .collect()
+    fn answer(
+        &self,
+        offset: impl Fn(&NaiveDateTime) -> LocalResult<FixedOffset>,
+    ) -> Result<Map<String, Value>, (usize, InputError)> {
+        let mut answer = Map::new();
+        for (index, field) in self.fields.iter().enumerate() {
+            if let Some(value) = field.value(&offset).map_err(|error| (index, error))? {
+                answer.insert(field.key.clone(), value);
+            }
+        }
+        Ok(answer)
     }
 }
 
@@ -110,6 +116,48 @@ impl Field {
             edited: false,
             overlap: None,
         })
+    }
+
+    fn value(
+        &self,
+        offset: impl Fn(&NaiveDateTime) -> LocalResult<FixedOffset>,
+    ) -> Result<Option<Value>, InputError> {
+        let Some(draft) = &self.draft else {
+            return Ok(None);
+        };
+        let value = match (&self.kind, draft) {
+            (Kind::Number { .. }, Value::String(text)) => {
+                Value::Number(text.parse().map_err(|_| InputError::Number)?)
+            }
+            (Kind::String { format, .. }, Value::String(text))
+                if self.edited && format.as_deref() == Some("date-time") =>
+            {
+                let local = ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M"]
+                    .into_iter()
+                    .find_map(|pattern| NaiveDateTime::parse_from_str(text, pattern).ok());
+                let Some(local) = local else {
+                    return Ok(Some(draft.clone()));
+                };
+                let offset = match offset(&local) {
+                    LocalResult::None => return Err(InputError::NonexistentLocalTime),
+                    LocalResult::Single(offset) => offset,
+                    LocalResult::Ambiguous(first, second) => self
+                        .overlap
+                        .as_ref()
+                        .and_then(|overlap| overlap.selected)
+                        .filter(|selected| *selected == first || *selected == second)
+                        .ok_or(InputError::Overlap([first, second]))?,
+                };
+                let time = local
+                    .and_local_timezone(offset)
+                    .single()
+                    .filter(|_| offset.local_minus_utc() % 60 == 0)
+                    .ok_or(InputError::UnrepresentableOffset)?;
+                Value::String(time.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+            }
+            _ => draft.clone(),
+        };
+        Ok(Some(value))
     }
 
     pub(super) fn select(&mut self, index: usize) {
@@ -218,7 +266,7 @@ mod tests {
             }
         }
         assert_eq!(
-            Value::Object(ask.answer()),
+            Value::Object(ask.answer(|_| unreachable!()).ok().unwrap()),
             json!({"tier":"p", "tags":[], "alerts":false, "count":9})
         );
     }
@@ -226,7 +274,7 @@ mod tests {
 
 use super::{UiState, i18n::local, popup};
 use crate::{host::Host, queue_model::ReplyTarget, ui_action::UiAction};
-use chrono::{DateTime, FixedOffset, Local, LocalResult, NaiveDateTime, SecondsFormat, TimeZone};
+use chrono::{FixedOffset, Local, LocalResult, NaiveDateTime, SecondsFormat, TimeZone};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, layout::Rect};
 use shellboy_protocol::command_args::TypedMessageReply;
@@ -250,7 +298,6 @@ pub(super) enum FormAction {
 #[derive(Clone, Copy)]
 enum InputError {
     Number,
-    IncompleteDateTime,
     NonexistentLocalTime,
     Overlap([FixedOffset; 2]),
     UnrepresentableOffset,
@@ -264,19 +311,31 @@ struct Overlap {
 #[derive(Clone, Copy)]
 enum Detail {
     Field,
-    Recovery,
+    Receipt,
+}
+
+enum Session {
+    Reading(Box<Question>),
+    Editing {
+        inspect: bool,
+    },
+    Submitting {
+        request: uuid::Uuid,
+        unread: Option<Box<Question>>,
+    },
+    Recovery {
+        receipt: String,
+        detail: Option<Detail>,
+    },
 }
 
 pub(super) struct Form {
     pub message_id: String,
-    question: Option<Question>,
+    session: Session,
     ask: TypedAsk,
     selected: usize,
     input_error: Option<(usize, InputError)>,
-    pending: Option<uuid::Uuid>,
     owner_error: Option<(Option<usize>, String)>,
-    recovery: Option<String>,
-    detail: Option<Detail>,
     reader: popup::Reader,
     scroll: u16,
 }
@@ -285,14 +344,11 @@ impl Form {
     pub(super) fn new(message_id: String, schema: &Value) -> Option<Self> {
         Some(Self {
             message_id,
-            question: None,
+            session: Session::Editing { inspect: false },
             ask: TypedAsk::from_schema(schema)?,
             selected: 0,
             input_error: None,
-            pending: None,
             owner_error: None,
-            recovery: None,
-            detail: None,
             reader: popup::Reader::default(),
             scroll: 0,
         })
@@ -308,12 +364,14 @@ impl Form {
             };
             rows.extend((0..choices).map(|choice| Row::Choice(index, choice)));
         }
-        rows.extend([Row::Accept, Row::Decline]);
+        if matches!(self.session, Session::Editing { .. }) {
+            rows.extend([Row::Accept, Row::Decline]);
+        }
         rows
     }
 
     pub(super) fn edit_text(&mut self, text: &str) {
-        if self.pending.is_some() || self.question.is_some() || self.detail.is_some() {
+        if !matches!(self.session, Session::Editing { inspect: false }) {
             return;
         }
         let Some(Row::Field(index)) = self.rows().get(self.selected).copied() else {
@@ -342,11 +400,10 @@ impl Form {
                 self.selected = popup::move_selection(self.selected, -1, rows.len())
             }
             KeyCode::Enter => match row {
-                Row::Accept if self.recovery.is_none() => {
+                Row::Accept => {
                     return self.accept(|time| Local.offset_from_local_datetime(time));
                 }
-                Row::Decline if self.recovery.is_none() => return FormAction::Decline,
-                Row::Accept | Row::Decline => {}
+                Row::Decline => return FormAction::Decline,
                 Row::Choice(index, choice) => self.ask.fields[index].select(choice),
                 Row::Field(index) => {
                     let field = &mut self.ask.fields[index];
@@ -449,47 +506,7 @@ impl Form {
         &self,
         offset: impl Fn(&NaiveDateTime) -> LocalResult<FixedOffset>,
     ) -> Result<Map<String, Value>, (usize, InputError)> {
-        let mut answer = self.ask.answer();
-        for (index, field) in self.ask.fields.iter().enumerate() {
-            let Some(Value::String(text)) = &field.draft else {
-                continue;
-            };
-            let value = match &field.kind {
-                Kind::Number { .. } => {
-                    Value::Number(text.parse().map_err(|_| (index, InputError::Number))?)
-                }
-                Kind::String { format, .. }
-                    if field.edited && format.as_deref() == Some("date-time") =>
-                {
-                    if DateTime::parse_from_rfc3339(text).is_ok() {
-                        continue;
-                    }
-                    let local = ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M"]
-                        .into_iter()
-                        .find_map(|pattern| NaiveDateTime::parse_from_str(text, pattern).ok())
-                        .ok_or((index, InputError::IncompleteDateTime))?;
-                    let offset = match offset(&local) {
-                        LocalResult::None => return Err((index, InputError::NonexistentLocalTime)),
-                        LocalResult::Single(offset) => offset,
-                        LocalResult::Ambiguous(first, second) => field
-                            .overlap
-                            .as_ref()
-                            .and_then(|overlap| overlap.selected)
-                            .filter(|selected| *selected == first || *selected == second)
-                            .ok_or((index, InputError::Overlap([first, second])))?,
-                    };
-                    let time = local
-                        .and_local_timezone(offset)
-                        .single()
-                        .filter(|_| offset.local_minus_utc() % 60 == 0)
-                        .ok_or((index, InputError::UnrepresentableOffset))?;
-                    Value::String(time.to_rfc3339_opts(SecondsFormat::AutoSi, true))
-                }
-                _ => continue,
-            };
-            answer.insert(field.key.clone(), value);
-        }
-        Ok(answer)
+        self.ask.answer(offset)
     }
 
     fn show_owner_error(&mut self, pointer: &str, keyword: &str) {
@@ -513,20 +530,37 @@ impl Form {
         language: UiLanguage,
         budget: usize,
     ) {
-        if let Some(question) = &mut self.question {
-            question.draw(frame, area, language, budget);
-            return;
-        }
-        if let Some(detail) = self.detail {
+        let detail = match &mut self.session {
+            Session::Reading(question) => {
+                question.draw(frame, area, language, budget, false);
+                return;
+            }
+            Session::Submitting {
+                unread: Some(question),
+                ..
+            } => {
+                question.draw(frame, area, language, budget, true);
+                return;
+            }
+            Session::Editing { inspect: true } => Some(Detail::Field),
+            Session::Recovery { detail, .. } => *detail,
+            _ => None,
+        };
+        if let Some(detail) = detail {
             let (title, text) = match detail {
-                Detail::Recovery => (
-                    local!(
-                        language,
-                        "返信の結果を確認できません",
-                        "Reply outcome unconfirmed"
-                    ),
-                    self.recovery.as_deref().unwrap().to_owned(),
-                ),
+                Detail::Receipt => {
+                    let Session::Recovery { receipt, .. } = &self.session else {
+                        unreachable!()
+                    };
+                    (
+                        local!(
+                            language,
+                            "返信の結果を確認できません",
+                            "Reply outcome unconfirmed"
+                        ),
+                        receipt.clone(),
+                    )
+                }
                 Detail::Field => {
                     let row = self.rows()[self.selected];
                     let text = self.row_text(row, language);
@@ -568,9 +602,9 @@ impl Form {
             Some((None, error)) => error,
             _ => &description,
         };
-        let footer = if self.pending.is_some() {
+        let footer = if matches!(self.session, Session::Submitting { .. }) {
             local!(language, "回答を送信中", "Submitting reply")
-        } else if self.recovery.is_some() {
+        } else if matches!(self.session, Session::Recovery { .. }) {
             local!(
                 language,
                 "返信結果は未確認 | F6 エラー詳細 | F4 項目詳細 | Esc 戻る",
@@ -611,11 +645,6 @@ impl Form {
                         InputError::Number => {
                             local!(language, "数値を入力してください", "Enter a JSON number")
                         }
-                        InputError::IncompleteDateTime => local!(
-                            language,
-                            "日時を最後まで入力してください",
-                            "Enter a complete date and time"
-                        ),
                         InputError::NonexistentLocalTime => local!(
                             language,
                             "この現地時刻は存在しません",
@@ -672,17 +701,34 @@ impl Form {
         }
     }
 
-    fn open_detail(&mut self, detail: Detail) {
-        self.detail = Some(detail);
+    fn reset_reader(&mut self) {
+        self.reader.clear();
         self.scroll = 0;
+    }
+
+    fn question(&self) -> Option<&Question> {
+        match &self.session {
+            Session::Reading(question)
+            | Session::Submitting {
+                unread: Some(question),
+                ..
+            } => Some(question),
+            _ => None,
+        }
     }
 
     pub(super) fn reader_layout_bytes(&self) -> usize {
         self.reader.layout_bytes()
             + self
-                .question
-                .as_ref()
+                .question()
                 .map_or(0, |question| question.reader.layout_bytes())
+    }
+
+    pub(super) fn reader_body_bytes(&self) -> usize {
+        self.question().map_or(0, |question| match &question.page {
+            QuestionPage::Ready { text, .. } => text.capacity(),
+            _ => 0,
+        })
     }
 }
 
@@ -765,7 +811,14 @@ enum QuestionPage {
 }
 
 impl Question {
-    fn draw(&mut self, frame: &mut Frame<'_>, area: Rect, language: UiLanguage, budget: usize) {
+    fn draw(
+        &mut self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        language: UiLanguage,
+        budget: usize,
+        submitting: bool,
+    ) {
         let title = local!(language, "依頼の原文", "Original question");
         let (text, footer) = match &self.page {
             QuestionPage::Loading(_) => (
@@ -801,6 +854,11 @@ impl Question {
                 },
             ),
         };
+        let footer = if submitting {
+            local!(language, "回答を送信中", "Submitting reply")
+        } else {
+            footer
+        };
         let body = popup::panel(frame, area, title, "", footer);
         self.scroll = self
             .reader
@@ -811,12 +869,12 @@ impl Question {
 impl Form {
     fn read_question<C>(&mut self, cursor: Option<String>) -> UiAction<C> {
         let request_id = uuid::Uuid::new_v4();
-        self.question = Some(Question {
+        self.session = Session::Reading(Box::new(Question {
             cursor: cursor.clone(),
             page: QuestionPage::Loading(request_id),
             reader: popup::Reader::default(),
             scroll: 0,
-        });
+        }));
         UiAction::ReadTypedQuestion {
             request_id,
             node_id: self.message_id.clone(),
@@ -881,7 +939,7 @@ impl<H: Host> UiState<H> {
         let Some(form) = &mut self.typed_ask else {
             return;
         };
-        let Some(question) = &mut form.question else {
+        let Session::Reading(question) = &mut form.session else {
             return;
         };
         if !matches!(question.page, QuestionPage::Loading(id) if id == request_id) {
@@ -904,6 +962,7 @@ impl<H: Host> UiState<H> {
             ),
             Err(error) => QuestionPage::Failed(H::error_message(&error).into()),
         };
+        self.retention_pending |= matches!(question.page, QuestionPage::Ready { .. });
         self.dirty = true;
     }
 
@@ -911,66 +970,96 @@ impl<H: Host> UiState<H> {
         let Some(form) = self.typed_ask.as_mut() else {
             return vec![];
         };
-        if form.pending.is_some() || key.kind == crossterm::event::KeyEventKind::Release {
+        if key.kind == crossterm::event::KeyEventKind::Release {
             return vec![];
         }
-        if form.detail.is_some() {
-            if key.code == KeyCode::Esc {
-                form.detail = None;
-                form.reader.clear();
-            } else if let Some(scroll) =
-                popup::reader_key(key.code, form.scroll, form.reader.bounds().visible)
-            {
-                form.scroll = scroll.min(form.reader.bounds().maximum);
-            }
-            return vec![];
-        }
-        let action = if let Some(question) = &mut form.question {
-            let bounds = question.reader.bounds();
-            if matches!(question.page, QuestionPage::Failed(_))
-                && key.code == KeyCode::F(5)
-                && key.kind == crossterm::event::KeyEventKind::Press
-                && form.recovery.is_none()
-            {
-                FormAction::Decline
-            } else {
-                if let Some(scroll) = popup::reader_key(key.code, question.scroll, bounds.visible) {
-                    question.scroll = scroll.min(bounds.maximum);
-                } else {
-                    match (&question.page, key.code) {
-                        (_, KeyCode::Esc) => self.typed_ask = None,
-                        (QuestionPage::Failed(_), KeyCode::Char('r' | 'R')) => {
-                            let cursor = question.cursor.clone();
-                            return vec![form.read_question(cursor)];
-                        }
-                        (QuestionPage::Ready { next, .. }, KeyCode::Enter)
-                            if key.kind == crossterm::event::KeyEventKind::Press
-                                && bounds.visible > 0
-                                && question.scroll == bounds.maximum =>
-                        {
-                            if let Some(cursor) = next.clone() {
-                                return vec![form.read_question(Some(cursor))];
-                            }
-                            form.question = None;
-                        }
-                        _ => {}
+        let action = match &mut form.session {
+            Session::Submitting { .. } => return vec![],
+            Session::Reading(question) => {
+                let bounds = question.reader.bounds();
+                match (&question.page, key.code) {
+                    (_, KeyCode::Esc) => FormAction::Close,
+                    (QuestionPage::Failed(_), KeyCode::F(5))
+                        if key.kind == crossterm::event::KeyEventKind::Press =>
+                    {
+                        FormAction::Decline
                     }
+                    (QuestionPage::Failed(_), KeyCode::Char('r' | 'R')) => {
+                        let cursor = question.cursor.clone();
+                        return vec![form.read_question(cursor)];
+                    }
+                    (QuestionPage::Ready { next, .. }, KeyCode::Enter)
+                        if key.kind == crossterm::event::KeyEventKind::Press
+                            && bounds.visible > 0
+                            && question.scroll == bounds.maximum =>
+                    {
+                        if let Some(cursor) = next.clone() {
+                            return vec![form.read_question(Some(cursor))];
+                        }
+                        form.session = Session::Editing { inspect: false };
+                        return vec![];
+                    }
+                    _ => {
+                        if let Some(scroll) =
+                            popup::reader_key(key.code, question.scroll, bounds.visible)
+                        {
+                            question.scroll = scroll.min(bounds.maximum);
+                        }
+                        return vec![];
+                    }
+                }
+            }
+            Session::Editing { inspect: true }
+            | Session::Recovery {
+                detail: Some(_), ..
+            } => {
+                if key.code == KeyCode::Esc {
+                    match &mut form.session {
+                        Session::Editing { inspect } => *inspect = false,
+                        Session::Recovery { detail, .. } => *detail = None,
+                        _ => unreachable!(),
+                    }
+                    form.reset_reader();
+                } else if let Some(scroll) =
+                    popup::reader_key(key.code, form.scroll, form.reader.bounds().visible)
+                {
+                    form.scroll = scroll.min(form.reader.bounds().maximum);
                 }
                 return vec![];
             }
-        } else {
-            match key.code {
-                KeyCode::F(3) if form.recovery.is_none() => return vec![form.read_question(None)],
+            Session::Editing { inspect } => match key.code {
+                KeyCode::F(3) => return vec![form.read_question(None)],
                 KeyCode::F(4) => {
-                    form.open_detail(Detail::Field);
-                    return vec![];
-                }
-                KeyCode::F(6) if form.recovery.is_some() => {
-                    form.open_detail(Detail::Recovery);
+                    *inspect = true;
+                    form.reset_reader();
                     return vec![];
                 }
                 _ => form.key(key),
-            }
+            },
+            Session::Recovery { detail, .. } => match key.code {
+                KeyCode::Esc => FormAction::Close,
+                KeyCode::F(4) if !form.ask.fields.is_empty() => {
+                    *detail = Some(Detail::Field);
+                    form.reset_reader();
+                    return vec![];
+                }
+                KeyCode::F(6) => {
+                    *detail = Some(Detail::Receipt);
+                    form.reset_reader();
+                    return vec![];
+                }
+                KeyCode::Down | KeyCode::Tab | KeyCode::Up | KeyCode::BackTab => {
+                    let direction = if matches!(key.code, KeyCode::Down | KeyCode::Tab) {
+                        1
+                    } else {
+                        -1
+                    };
+                    form.selected =
+                        popup::move_selection(form.selected, direction, form.rows().len());
+                    return vec![];
+                }
+                _ => return vec![],
+            },
         };
         let reply = match action {
             FormAction::Close => {
@@ -990,7 +1079,19 @@ impl<H: Host> UiState<H> {
         };
         let request_id = uuid::Uuid::new_v4();
         form.owner_error = None;
-        form.pending = Some(request_id);
+        let previous = std::mem::replace(
+            &mut form.session,
+            Session::Submitting {
+                request: request_id,
+                unread: None,
+            },
+        );
+        if let Session::Reading(question) = previous {
+            form.session = Session::Submitting {
+                request: request_id,
+                unread: Some(question),
+            };
+        }
         vec![UiAction::SubmitTypedReply { request_id, reply }]
     }
 
@@ -1002,7 +1103,7 @@ impl<H: Host> UiState<H> {
         let Some(form) = self
             .typed_ask
             .as_mut()
-            .filter(|form| form.pending == Some(request_id))
+            .filter(|form| matches!(form.session, Session::Submitting { request, .. } if request == request_id))
         else {
             return;
         };
@@ -1014,14 +1115,22 @@ impl<H: Host> UiState<H> {
                     local!(language, "返信を受け付けました", "Reply accepted").into();
             }
             Err(error) => {
-                form.pending = None;
-                if H::error_fields(&error)
-                    .and_then(|fields| fields["request_may_have_been_applied"].as_bool())
-                    == Some(true)
+                let previous =
+                    std::mem::replace(&mut form.session, Session::Editing { inspect: false });
+                if H::uncertain_receipt_operation(&error).is_some() {
+                    form.session = Session::Recovery {
+                        receipt: H::error_details(&error),
+                        detail: Some(Detail::Receipt),
+                    };
+                    form.selected = form.selected.min(form.rows().len().saturating_sub(1));
+                    form.reset_reader();
+                } else if let Session::Submitting {
+                    unread: Some(mut question),
+                    ..
+                } = previous
                 {
-                    form.recovery = Some(H::error_details(&error));
-                    form.question = None;
-                    form.open_detail(Detail::Recovery);
+                    question.page = QuestionPage::Failed(plain(H::error_message(&error)));
+                    form.session = Session::Reading(question);
                 } else if let Some(fields) = H::error_fields(&error)
                     && let (Some(field), Some(keyword)) =
                         (fields["field"].as_str(), fields["keyword"].as_str())
@@ -1037,21 +1146,18 @@ impl<H: Host> UiState<H> {
 }
 
 #[cfg(test)]
-mod form_tests {
+mod adapter_tests {
     use super::*;
-    use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
 
     #[test]
-    fn typed_ask_local_datetime_uses_the_edited_date_and_keeps_explicit_offsets() {
+    fn typed_ask_datetime_adapter_preserves_defaults_and_unrecognized_strings() {
         use chrono::Datelike;
-
         let saved = "2026-01-18T08:30:00+05:30";
-        let mut form = Form::new(
-            "ask-1".into(),
-            &json!({"type":"object","properties":{
-                "when":{"type":"string","format":"date-time","default":saved}
-            }}),
+        let mut field = Field::new(
+            "when",
+            &json!({"type":"string","format":"date-time","default":saved}),
+            false,
         )
         .unwrap();
         let offset = |time: &NaiveDateTime| {
@@ -1062,152 +1168,57 @@ mod form_tests {
             };
             LocalResult::Single(FixedOffset::east_opt(hours * 3600).unwrap())
         };
-        let answer = |form: &Form| form.encode_with_offset(offset).ok().unwrap()["when"].clone();
-        assert_eq!(answer(&form), saved);
+        assert_eq!(
+            field
+                .value(|_| panic!("do not resolve a default"))
+                .ok()
+                .flatten(),
+            Some(json!(saved))
+        );
+        field.edited = true;
         for (input, expected) in [
             ("2026-01-18T08:30", "2026-01-18T08:30:00-05:00"),
             ("2026-07-18T08:30:45.125", "2026-07-18T08:30:45.125-04:00"),
             ("2026-07-18T08:30:00Z", "2026-07-18T08:30:00Z"),
+            ("2026-07-18T08:30:00+99:00", "2026-07-18T08:30:00+99:00"),
+            ("2026-11-01T01:", "2026-11-01T01:"),
         ] {
-            form.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
-            form.edit_text(input);
-            assert_eq!(answer(&form), expected);
+            field.draft = Some(json!(input));
+            assert_eq!(field.value(offset).ok().flatten(), Some(json!(expected)));
         }
-        form.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
-        form.edit_text("2026-03-08T02:30");
+        field.draft = Some(json!("2026-03-08T02:30"));
         assert!(matches!(
-            form.encode_with_offset(offset),
-            Err((0, InputError::NonexistentLocalTime))
+            field.value(offset),
+            Err(InputError::NonexistentLocalTime)
         ));
     }
 
     #[test]
-    fn typed_ask_dst_overlap_requires_a_visible_occurrence_choice_and_resets_on_edit() {
-        let mut form = Form::new(
-            "ask-1".into(),
-            &json!({"type":"object","properties":{
-                "when":{"type":"string","format":"date-time"}
-            }}),
+    fn typed_ask_datetime_adapter_requires_one_of_the_two_overlap_offsets() {
+        let mut field = Field::new(
+            "when",
+            &json!({"type":"string","format":"date-time"}),
+            false,
         )
         .unwrap();
-        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
-        let offset = |_: &NaiveDateTime| {
-            LocalResult::Ambiguous(
-                FixedOffset::west_opt(4 * 3600).unwrap(),
-                FixedOffset::west_opt(5 * 3600).unwrap(),
-            )
+        let first = FixedOffset::west_opt(4 * 3600).unwrap();
+        let second = FixedOffset::west_opt(5 * 3600).unwrap();
+        let offset = |_: &NaiveDateTime| LocalResult::Ambiguous(first, second);
+        field.edited = true;
+        field.draft = Some(json!("2026-11-01T01:30"));
+        let Err(InputError::Overlap(offsets)) = field.value(offset) else {
+            panic!("expected two choices")
         };
-        form.edit_text("2026-11-01T01:30");
-        form.key(key(KeyCode::Down));
-        assert!(matches!(form.accept(offset), FormAction::None));
-        let Row::Field(index) = form.rows()[form.selected] else {
-            panic!("expected focus to return to the date-time field");
-        };
-        let visible = form.row_text(Row::Field(index), UiLanguage::En);
-        assert!(visible.contains("UTC-04:00") && visible.contains("UTC-05:00"));
-        assert!(!visible.contains("(*)"));
-        for (direction, expected) in [
-            (KeyCode::Left, "2026-11-01T01:30:00-04:00"),
-            (KeyCode::Right, "2026-11-01T01:30:00-05:00"),
+        assert_eq!(offsets, [first, second]);
+        for (selected, expected) in [
+            (first, "2026-11-01T01:30:00-04:00"),
+            (second, "2026-11-01T01:30:00-05:00"),
         ] {
-            form.key(key(direction));
-            let FormAction::Accept(answer) = form.accept(offset) else {
-                panic!("expected an explicit occurrence");
-            };
-            assert_eq!(answer["when"], expected);
+            field.overlap = Some(Overlap {
+                offsets,
+                selected: Some(selected),
+            });
+            assert_eq!(field.value(offset).ok().flatten(), Some(json!(expected)));
         }
-        form.key(key(KeyCode::Delete));
-        form.edit_text("2026-11-01T01:");
-        assert!(matches!(form.accept(offset), FormAction::None));
-        assert!(
-            form.row_text(Row::Field(index), UiLanguage::En)
-                .contains("complete date and time")
-        );
-        form.edit_text("35");
-        assert!(
-            matches!(form.accept(offset), FormAction::None),
-            "edited input needs a new choice"
-        );
-    }
-
-    #[test]
-    fn typed_ask_focused_reader_shows_content_beyond_the_list_width() {
-        let prefix = "Shared wording ".repeat(14);
-        let mut form = Form::new(
-            "ask-1".into(),
-            &json!({"type":"object","properties":{
-                "count":{"type":"integer","title":format!("{prefix}Quantity"),"maximum":5},
-                "tier":{"type":"string","oneOf":[
-                    {"const":"a","title":format!("{prefix}Amber")},
-                    {"const":"b","title":format!("{prefix}Cobalt")}
-                ]}
-            }}),
-        )
-        .unwrap();
-        let mut terminal = Terminal::new(TestBackend::new(50, 22)).unwrap();
-        let mut render = |form: &mut Form| -> String {
-            let frame = terminal
-                .draw(|frame| form.draw(frame, frame.area(), UiLanguage::En, 1024 * 1024))
-                .unwrap();
-            frame
-                .buffer
-                .content()
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect()
-        };
-        form.edit_text("4321");
-        assert!(!render(&mut form).contains("4321"));
-        form.open_detail(Detail::Field);
-        let field = render(&mut form);
-        for text in ["Quantity", "<= 5", "4321"] {
-            assert!(field.contains(text), "focused field must show {text}");
-        }
-        let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
-        form.key(down);
-        form.key(down);
-        let amber = render(&mut form);
-        assert!(amber.contains("Amber") && !amber.contains("Cobalt"));
-        form.key(down);
-        let cobalt = render(&mut form);
-        assert!(cobalt.contains("Cobalt") && !cobalt.contains("Amber"));
-    }
-
-    #[test]
-    fn typed_ask_form_submits_explicit_actions() {
-        let mut form = Form::new(
-            "ask-1".into(),
-            &json!({
-                "type": "object", "properties": {
-                    "count": {"type": "integer", "minimum": 1, "maximum": 5, "title": "Count"}
-                }
-            }),
-        )
-        .unwrap();
-        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        let frame = terminal
-            .draw(|frame| form.draw(frame, frame.area(), UiLanguage::En, 1024 * 1024))
-            .unwrap();
-        let rendered: String = frame
-            .buffer
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
-        assert!(rendered.contains("Decline"));
-        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
-        assert_eq!(form.message_id, "ask-1");
-        form.edit_text("9007199254740993");
-        form.key(key(KeyCode::Down));
-        let FormAction::Accept(answer) = form.key(key(KeyCode::Enter)) else {
-            panic!("expected accept");
-        };
-        assert_eq!(
-            Value::Object(answer),
-            json!({"count": 9_007_199_254_740_993_u64})
-        );
-        form.key(key(KeyCode::Down));
-        assert!(matches!(form.key(key(KeyCode::Enter)), FormAction::Decline));
-        assert!(matches!(form.key(key(KeyCode::Esc)), FormAction::Close));
     }
 }

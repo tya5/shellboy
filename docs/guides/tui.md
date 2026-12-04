@@ -730,7 +730,8 @@ provided. For a `date-time` field, use RFC 3339 with `Z` or a numeric UTC offset
 An edited local date and time takes the offset for that date in the viewer's
 local timezone. If the clock repeats that time, the form shows both UTC offsets;
 press Left or Right on the field to choose an occurrence, then submit again.
-A nonexistent local time or incomplete date-time shows an error on the field.
+A nonexistent local time shows an error on the field. Other strings are sent
+unchanged for Core to validate.
 Untouched defaults are sent unchanged. If the reply outcome is unconfirmed, the
 form keeps your inputs and shows the operation receipt lookup instructions instead
 of letting you submit again. F6 reopens those details. Your conversation draft is separate and

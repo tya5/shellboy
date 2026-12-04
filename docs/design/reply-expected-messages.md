@@ -335,9 +335,16 @@ terminal). The TUI adds a small reply mode in this issue (decision Q7, **Judgeme
 
 - `/replies` opens a shared-framework popup listing the current Thread's
   pending reply items (recipient kind/Thread, sender, excerpt, elapsed time).
-- Enter on an item puts the composer into reply mode, shown as one line above
-  the composer (`Replying to <sender>: <excerpt>`); Esc leaves the mode.
-- The next submit sends `message.reply` instead of `message.send`, text only.
+- Enter on an untyped item puts the composer into text reply mode. The next
+  submit sends `message.reply` instead of `message.send`; Esc leaves the mode.
+- Enter on a typed item opens one reply session. It reads the exact saved Ask
+  through the existing bounded History pipeline and retains one page against
+  the popup body budget. The final page enables editing and Accept; an
+  unavailable question allows Decline only.
+- While submitting, the session waits for its correlated result. A definitive
+  field refusal restores editing and focuses the reported field. An uncertain
+  operation receipt preserves the draft in a read-only recovery state with
+  lookup details. Core validates and settles typed answers.
 
 ### `message get`
 
