@@ -799,12 +799,15 @@ mod form_tests {
         assert!(rendered.contains("Decline"));
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         assert_eq!(form.message_id, "ask-1");
-        form.edit_text("9");
+        form.edit_text("9007199254740993");
         form.key(key(KeyCode::Down));
         let FormAction::Accept(answer) = form.key(key(KeyCode::Enter)) else {
             panic!("expected accept");
         };
-        assert_eq!(Value::Object(answer), json!({"count": 9}));
+        assert_eq!(
+            Value::Object(answer),
+            json!({"count": 9_007_199_254_740_993_u64})
+        );
         form.key(key(KeyCode::Down));
         assert!(matches!(form.key(key(KeyCode::Enter)), FormAction::Decline));
         assert!(matches!(form.key(key(KeyCode::Esc)), FormAction::Close));
