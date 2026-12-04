@@ -4,11 +4,13 @@ use crate::{
     protocol::{ApiError, ErrorCode},
 };
 use serde_json::{Value, json};
+mod vacuum_tree;
 use std::{
     fs::{self, Metadata},
     io,
     path::{Path, PathBuf},
 };
+use vacuum_tree::VacuumTree;
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub enum ScratchGroup {
@@ -175,7 +177,15 @@ impl Scan {
         self.items.dedup_by(|a, b| a.path == b.path);
     }
 
-    fn inventory(mut self, mut detail_bytes: usize) -> Value {
+    fn inventory(self, detail_bytes: usize) -> Value {
+        self.inventory_with(detail_bytes, Item::bytes)
+    }
+
+    fn inventory_with(
+        mut self,
+        mut detail_bytes: usize,
+        measure: impl Fn(&Item) -> io::Result<u64>,
+    ) -> Value {
         self.sort();
         let mut total = 0u64;
         let mut items = Vec::new();
@@ -192,7 +202,7 @@ impl Scan {
             true
         };
         for item in std::mem::take(&mut self.items) {
-            let bytes = match item.bytes() {
+            let bytes = match measure(&item) {
                 Ok(bytes) => {
                     total = total.saturating_add(bytes);
                     Some(bytes)
@@ -320,7 +330,7 @@ impl<'a> Roots<'a> {
     fn scan(&self, group: ScratchGroup) -> Scan {
         let mut scan = Scan::default();
         match group {
-            ScratchGroup::Vacuum => scan.read(&self.data.join("tmp"), true, vacuum_name),
+            ScratchGroup::Vacuum => unreachable!("VACUUM requires directory authority"),
             ScratchGroup::Staging => {
                 if let Some(path) = self.config {
                     scan.stage_target(path);
@@ -365,6 +375,24 @@ impl<'a> Roots<'a> {
     }
 }
 
+fn inventory_vacuum(data: &Path, detail_bytes: usize) -> Value {
+    match VacuumTree::open(data) {
+        Ok(tree) => {
+            let (scan, tmp) = tree.scan_tmp(data);
+            scan.inventory_with(detail_bytes, |item| {
+                tmp.as_ref()
+                    .expect("items require tmp")
+                    .scratch(item.path.file_name().unwrap(), false)
+            })
+        }
+        Err(error) => {
+            let mut scan = Scan::default();
+            scan.fail(data, error);
+            scan.inventory(detail_bytes)
+        }
+    }
+}
+
 pub(crate) fn inventory(
     data: &Path,
     config: Option<&Path>,
@@ -373,7 +401,7 @@ pub(crate) fn inventory(
 ) -> Value {
     let roots = Roots::current(data, config, cwd, &PathEnvironment::current());
     json!({
-        "vacuum": roots.scan(ScratchGroup::Vacuum).inventory(detail_bytes / 4),
+        "vacuum": inventory_vacuum(data, detail_bytes / 4),
         "staging": roots.scan(ScratchGroup::Staging).inventory(detail_bytes / 4),
         "installer": roots.scan(ScratchGroup::Installer).inventory(detail_bytes / 4),
         "rollbacks": roots.scan(ScratchGroup::Rollbacks).inventory(detail_bytes / 4),
@@ -445,12 +473,22 @@ fn clear(
     file: Option<&Path>,
     confirm: bool,
 ) -> Result<Value, ApiError> {
-    let _lock = if matches!(group, ScratchGroup::Vacuum) {
-        Some(crate::app::OwnerLock::acquire(roots.data)?)
+    let tree = if matches!(group, ScratchGroup::Vacuum) {
+        Some(
+            VacuumTree::open(roots.data)
+                .map_err(|e| ApiError::new(ErrorCode::IoFailed, e.to_string()))?,
+        )
     } else {
         None
     };
-    let mut scan = roots.scan(group);
+    let _lock = tree
+        .as_ref()
+        .map(|tree| tree.lock(roots.data))
+        .transpose()?;
+    let (mut scan, tmp) = match &tree {
+        Some(tree) => tree.scan_tmp(roots.data),
+        None => (roots.scan(group), None),
+    };
     scan.sort();
     if let Some(path) = file {
         scan.items
@@ -465,8 +503,13 @@ fn clear(
             if item.path.to_str().is_none() {
                 return Err(io::Error::other("cannot report an exact non-Unicode path"));
             }
+            if let Some(tmp) = &tmp {
+                return tmp
+                    .scratch(item.path.file_name().unwrap(), true)
+                    .map(|_| ());
+            }
             item.validate()?;
-            if !matches!(group, ScratchGroup::Vacuum) && !writer_dead(item.pid)? {
+            if !writer_dead(item.pid)? {
                 return Err(io::Error::other(
                     "writer PID is still alive (or has been reused)",
                 ));
@@ -581,7 +624,7 @@ mod tests {
         let unrelated = root.path().join("tmp/vacuum-pid-111-not-a-uuid");
         fs::create_dir(&unrelated).unwrap();
         let held = crate::app::OwnerLock::acquire(root.path()).unwrap();
-        let status = roots.scan(ScratchGroup::Vacuum).inventory(usize::MAX);
+        let status = inventory_vacuum(roots.data, usize::MAX);
         assert_eq!(status["bytes"], 3);
         assert_eq!(status["items"][0]["path"], label(&candidate));
         assert!(clear(&roots, ScratchGroup::Vacuum, None, false).is_err());
@@ -719,10 +762,142 @@ mod tests {
         fs::create_dir(&tmp).unwrap();
         let path = tmp.join(format!("vacuum-pid-1-{}", uuid::Uuid::new_v4()));
         std::os::unix::fs::symlink(&target, &path).unwrap();
-        let status = roots.scan(ScratchGroup::Vacuum).inventory(usize::MAX);
+        let status = inventory_vacuum(roots.data, usize::MAX);
         assert_eq!(status["bytes"], 0);
         assert_eq!(status["failures"][0]["path"], label(&path));
         assert!(clear(&roots, ScratchGroup::Vacuum, None, false).is_err());
         assert_eq!(fs::read(target.join("keep")).unwrap(), b"keep");
+    }
+    #[test]
+    fn omitted_details_do_not_reduce_group_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut scan = Scan::default();
+        for i in 0..16 {
+            let path = root.path().join(format!("long-{}-{i}", "x".repeat(96)));
+            fs::write(&path, b"data").unwrap();
+            scan.items.push(Item {
+                path,
+                pid: 1,
+                directory: false,
+            });
+        }
+        scan.fail(root.path(), "x".repeat(256));
+        let inventory = scan.inventory(512);
+        assert_eq!(inventory["bytes"], 64);
+        let shown = inventory["items"].as_array().unwrap().len() as u64;
+        assert!(shown > 0);
+        assert_eq!(shown + inventory["omitted_items"].as_u64().unwrap(), 16);
+        assert_eq!(inventory["omitted_failures"], 1);
+        assert!(inventory.to_string().len() <= 512 + 128);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_config_link_reports_missing_destination_not_its_sibling() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::os::unix::fs::symlink("elsewhere/actual.toml", &config).unwrap();
+        let sibling = root.path().join(format!(
+            ".config.toml.pid-{}.{}.tmp",
+            dead_writer(),
+            uuid::Uuid::new_v4()
+        ));
+        fs::write(&sibling, b"keep").unwrap();
+        let roots = Roots {
+            config: Some(&config),
+            ..roots(root.path())
+        };
+        let status = roots.scan(ScratchGroup::Staging).inventory(usize::MAX);
+        assert!(status["items"].as_array().unwrap().is_empty());
+        assert_eq!(status["failures"][0]["path"], label(&config));
+        assert!(clear(&roots, ScratchGroup::Staging, Some(&sibling), false).is_err());
+        assert!(sibling.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn vacuum_lock_and_traversal_stay_on_the_open_root_after_parent_moves() {
+        let root = tempfile::tempdir().unwrap();
+        let parent = root.path().join("parent");
+        let selected = parent.join("data");
+        let moved = root.path().join("moved");
+        let foreign = root.path().join("foreign");
+        let name = format!("vacuum-pid-1-{}", uuid::Uuid::new_v4());
+        for dir in [&selected, &foreign.join("data")] {
+            let scratch = dir.join("tmp").join(&name);
+            fs::create_dir_all(&scratch).unwrap();
+            fs::write(scratch.join("contents"), b"xyz").unwrap();
+        }
+        let tree = VacuumTree::open(&selected).unwrap();
+        fs::rename(&parent, &moved).unwrap();
+        std::os::unix::fs::symlink(&foreign, &parent).unwrap();
+        let other_lock = crate::app::OwnerLock::acquire(&foreign.join("data")).unwrap();
+        let _lock = tree.lock(&selected).unwrap();
+        assert!(crate::app::OwnerLock::acquire(&moved.join("data")).is_err());
+        let (_, tmp) = tree.scan_tmp(&selected);
+        let tmp = tmp.unwrap();
+        assert_eq!(tmp.scratch(name.as_ref(), true).unwrap(), 3);
+        assert!(!moved.join("data/tmp").join(&name).exists());
+        assert!(
+            foreign
+                .join("data/tmp")
+                .join(&name)
+                .join("contents")
+                .exists()
+        );
+        drop(other_lock);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rollback_of_a_live_renamed_image_fails_until_process_exit() {
+        use std::process::{Child, Command, Stdio};
+        struct Running(Child);
+        impl Drop for Running {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let roots = roots(root.path());
+        let install = roots.install.as_ref().unwrap();
+        fs::create_dir(install).unwrap();
+        let writer = dead_writer();
+        let image = install.join("shellboy.exe");
+        let backup = install.join(format!(
+            "shellboy.exe.backup-20261204T003000Z-pid-{writer}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::copy(
+            std::env::var_os("ComSpec").expect("Windows command processor"),
+            &image,
+        )
+        .unwrap();
+        let mut running = Running(
+            Command::new(&image)
+                .args(["/D", "/Q", "/K"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        fs::rename(&image, &backup).unwrap();
+        assert!(running.0.try_wait().unwrap().is_none());
+        let status = roots.scan(ScratchGroup::Rollbacks).inventory(usize::MAX);
+        assert_eq!(status["items"][0]["path"], label(&backup));
+        let report = clear(&roots, ScratchGroup::Rollbacks, None, false)
+            .unwrap_err()
+            .details
+            .unwrap();
+        assert_eq!(report["failures"][0]["path"], label(&backup));
+        assert!(backup.is_file());
+        drop(running);
+        assert_eq!(
+            clear(&roots, ScratchGroup::Rollbacks, None, false).unwrap()["removed"],
+            json!([label(&backup)])
+        );
+        assert!(!backup.exists());
     }
 }
