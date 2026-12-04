@@ -217,6 +217,7 @@ pub(crate) use windows::Dir;
 #[cfg(windows)]
 mod windows {
     use super::*;
+    use std::sync::Arc;
     use std::{
         ffi::OsString,
         fs::{self, OpenOptions},
@@ -229,7 +230,7 @@ mod windows {
 
     pub(crate) struct Dir {
         path: PathBuf,
-        _pins: Vec<File>,
+        pins: Vec<Arc<File>>,
     }
 
     fn is_reparse(meta: &fs::Metadata) -> bool {
@@ -266,9 +267,9 @@ mod windows {
             let pins = ancestors
                 .into_iter()
                 .rev()
-                .map(pin)
+                .map(|path| pin(path).map(Arc::new))
                 .collect::<io::Result<_>>()?;
-            Ok(Self { path, _pins: pins })
+            Ok(Self { path, pins })
         }
 
         pub(crate) fn path(&self) -> &Path {
@@ -277,11 +278,9 @@ mod windows {
 
         pub(crate) fn child(&self, entry: &OsStr) -> io::Result<Self> {
             let path = self.path.join(entry);
-            let file = pin(&path)?;
-            Ok(Self {
-                path,
-                _pins: vec![file],
-            })
+            let mut pins = self.pins.clone();
+            pins.push(Arc::new(pin(&path)?));
+            Ok(Self { path, pins })
         }
 
         pub(crate) fn names(&self) -> io::Result<Vec<OsString>> {
