@@ -520,6 +520,6 @@ mod structural_tool_tests {
             &json!({"output":[{"type":"function_call","name":"lookup","call_id":"界".repeat(85)}]}),
             &[],
         );
-        assert_eq!(text_bytes(&items), 255 + 6);
+        assert_eq!(projection_bytes(&items), 255 + 6);
     }
 }
