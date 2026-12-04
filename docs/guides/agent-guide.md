@@ -253,8 +253,7 @@ is not delivery, execution, or an answer.
 
 ## Reply to a request
 
-When the preamble says `Reply expected`, finish the task and
-use `shellboy message reply --text 'Result and evidence' --message MESSAGE_ID`.
+When the preamble says `Reply expected`, check `shellboy message get --message MESSAGE_ID`. If it has an `answer_schema`, use `message reply --json`, `--json-stdin`, or `--decline` with that same ID. For an untyped request, finish the task and use `shellboy message reply --text 'Result and evidence' --message MESSAGE_ID`.
 Reply once to that specific applied message; an ordinary progress message or a
 Turn end message is not its reply. A reply is your final answer and closes the
 request, so send interim status with `shellboy message send`, not `message reply`.
@@ -297,7 +296,7 @@ For a named Ask, the result `thread_id` identifies the asking Thread.
 If both destination flags are omitted, the recipient still defaults to `human`; `--deliver` requires a Thread recipient. Use `--thread`
 only to ask another Thread for a reply, never to ask your own Thread.
 
-When the person submits ordinary input in the asking Thread in the TUI or
+For an untyped human Ask, when the person submits ordinary input in the asking Thread in the TUI or
 another client, Shellboy admits it as the reply to the pending human question and closes
 that duty. The reply is linked by `reply_to` and starts a Run if needed. A later
 external CLI reply (no model Origin) returns `invalid_state` (`reply is already

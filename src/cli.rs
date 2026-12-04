@@ -3156,7 +3156,7 @@ fn parse_typed_json(
     limit: usize,
 ) -> Result<serde_json::Map<String, serde_json::Value>, ApiError> {
     crate::typed_ask::check_bytes(bytes.len(), limit)?;
-    crate::unique_json::parse(bytes)
+    crate::typed_ask::parse_json(bytes)
         .ok()
         .and_then(|value| match value {
             serde_json::Value::Object(object) => Some(object),

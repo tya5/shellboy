@@ -1603,8 +1603,8 @@ cache effectiveness.
 
 `message ask --thread` records a reply duty on the accepted message;
 there can be at most 16 pending duties per recipient Thread. The 17th ask is rejected as `reply_limit`; details include the limit and current count. Your unanswered human questions count toward your Thread's limit. Withdraw requests you sent with `message cancel` or wait for a reply; never reply to your own requests. A recipient model
-(or human) replies with `message reply --message MESSAGE_ID --text TEXT` or
-`--text-stdin`. It must be applied and still pending. `message get` exposes
+(or human) first checks `message get --message MESSAGE_ID` for `answer_schema`. If absent, reply with `message reply --message MESSAGE_ID --text TEXT` or
+`--text-stdin`; if present, use one of the typed reply forms below. The Ask must be applied and still pending. `message get` exposes
 `expect_reply`, `reply` (state and optional timestamp, node, sender), or
 `reply_to` for a delivered reply; it no longer borrows a Turn's end message.
 Use `history read --node REPLY_NODE_ID --limit-bytes 65536` for the body. If `message reply` gets

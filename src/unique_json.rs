@@ -64,3 +64,28 @@ impl<'de> serde::Deserialize<'de> for UniqueJson {
 pub(crate) fn parse(bytes: &[u8]) -> serde_json::Result<Value> {
     serde_json::from_slice::<UniqueJson>(bytes).map(|value| value.0)
 }
+
+/// Retains source members through command classification, including duplicates.
+pub(crate) struct RawMembers<'a>(pub Vec<(String, &'a serde_json::value::RawValue)>);
+impl<'de> serde::Deserialize<'de> for RawMembers<'de> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Object;
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = RawMembers<'de>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut members = Vec::new();
+                while let Some(pair) = map.next_entry()? {
+                    members.push(pair);
+                }
+                Ok(RawMembers(members))
+            }
+        }
+        deserializer.deserialize_map(Object)
+    }
+}

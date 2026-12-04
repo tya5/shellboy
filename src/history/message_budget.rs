@@ -242,6 +242,31 @@ mod tests {
         );
     }
     #[test]
+    fn typed_ask_history_fits_the_base_marker_before_the_whole_form() {
+        let schema = json!({"type":"object","description":"Quote: \"x\\","properties":{}});
+        let mut response = Response::success(
+            "op",
+            json!({"provenance":{"kind":"user","message":{"expect_reply":true,"answer_schema":schema}},"text":""}),
+        );
+        let full = serde_json::to_vec(&response).unwrap().len();
+        for excess in [0, 1] {
+            response.result.as_mut().unwrap()["text"] =
+                json!("x".repeat(MAX_FRAME_BYTES - full + excess));
+            let mut fitted = response.clone();
+            fit(&mut fitted, Slots::Body).unwrap();
+            let body = fitted.result.as_ref().unwrap();
+            let marker = &body["provenance"]["message"];
+            assert_eq!(marker["expect_reply"], true);
+            assert_eq!(
+                marker.get("answer_schema"),
+                if excess == 0 { Some(&schema) } else { None }
+            );
+            assert_eq!(body["text"], response.result.as_ref().unwrap()["text"]);
+            assert!(serde_json::to_vec(&fitted).unwrap().len() <= MAX_FRAME_BYTES);
+        }
+    }
+
+    #[test]
     fn exact_envelope_escaping_and_optional_property_boundary() {
         let mut response = Response::success(
             "operation\"\\escaped",

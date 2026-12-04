@@ -621,7 +621,9 @@ invoking `message ask` from a regular terminal or the TUI cannot use those route
 Ordinary `message send`, including from scripts or scheduled commands, does not
 open a reply duty.
 
-To answer a model's Ask to `human`, type and submit ordinary input in the same
+For a typed Ask, read `answer_schema` with `shellboy message get --message MESSAGE_ID` and use `shellboy message reply --message MESSAGE_ID` with `--json`, `--json-stdin`, or `--decline`. Ordinary input does not close a typed Ask.
+
+To answer a model's untyped Ask to `human`, type and submit ordinary input in the same
 Thread. Shellboy admits it as the reply and closes the pending duty. A later
 `message reply` from a regular terminal (no model Origin) returns `invalid_state`
 (`reply is already terminal`). The asking model cannot reply to its own request:
