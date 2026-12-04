@@ -7,10 +7,17 @@ use crate::{
 use serde_json::{Value, json};
 use std::{ffi::OsStr, io, path::Path};
 
+const PREFIX: &str = "endpoint-";
+const SUFFIX: &str = ".tmp";
+
+pub(crate) fn name(instance_id: &str) -> String {
+    format!("{PREFIX}{instance_id}{SUFFIX}")
+}
+
 fn eligible(name: &OsStr) -> bool {
     name.to_str()
-        .and_then(|name| name.strip_prefix("endpoint-"))
-        .and_then(|name| name.strip_suffix(".tmp"))
+        .and_then(|name| name.strip_prefix(PREFIX))
+        .and_then(|name| name.strip_suffix(SUFFIX))
         .is_some_and(|text| {
             uuid::Uuid::parse_str(text)
                 .is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == text)
@@ -128,12 +135,14 @@ mod tests {
         std::fs::create_dir(&data).unwrap();
         assert_eq!(summary(&data)["count"], 0);
         std::fs::write(data.join("endpoint.json"), "ready").unwrap();
-        std::fs::write(data.join("endpoint-other.tmp"), "other").unwrap();
-        std::fs::write(
-            data.join(format!("endpoint-{}.tmp", uuid::Uuid::new_v4())),
-            "temp",
-        )
-        .unwrap();
+        for unrelated in [
+            "endpoint-other.tmp",
+            "endpoint-00000000-0000-1000-8000-000000000000.tmp",
+            "endpoint-ABCDEF00-0000-4000-8000-000000000000.tmp",
+        ] {
+            std::fs::write(data.join(unrelated), "other").unwrap();
+        }
+        std::fs::write(data.join(name(&uuid::Uuid::new_v4().to_string())), "temp").unwrap();
         let measured = summary(&data);
         assert_eq!(measured["count"], 1);
         assert_eq!(measured["bytes"], 4);

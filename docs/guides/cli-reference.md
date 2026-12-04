@@ -561,7 +561,7 @@ Common flag: `[--category raw|managed-images|history|index|all]`. Omitted collec
 
 | Operation | Main result and conditions |
 |---|---|
-| `storage status` | logical_live_bytes/reclaimable_bytes/db_bytes/wal_bytes/managed_bytes/log_bytes/rotated_log_bytes, optional filesystem_free_bytes, `warning_bytes` and `limit_bytes` configured logical-capacity thresholds, database_reusable_bytes, logical category breakdown, warning/limit_reached, and optional `advisories[{reason,hint}]` for degraded capacity. `disk_free_unknown` does not hold new work. `scratch` reports per-group `bytes`, `items[{path,bytes}]` and `failures[{path,reason}]`; unreadable items have `bytes: null`. `omitted_items` and `omitted_failures` count details omitted to keep status bounded; byte totals still include all measured items. These bytes are not added to quota counters. |
+| `storage status` | logical_live_bytes/reclaimable_bytes/db_bytes/wal_bytes/managed_bytes/log_bytes/rotated_log_bytes, optional filesystem_free_bytes, `warning_bytes` and `limit_bytes` configured logical-capacity thresholds, database_reusable_bytes, logical category breakdown, warning/limit_reached, and optional `advisories[{reason,hint}]` for degraded capacity. `disk_free_unknown` does not hold new work. `scratch` reports per-group `bytes`, `items[{path,bytes}]` and `failures[{path,reason}]`; unreadable items have `bytes: null`. `omitted_items` and `omitted_failures` count details omitted to keep status bounded; byte totals still include all measured items. These bytes are not added to quota counters. `endpoint_temps` reports `{bytes, count}` for unfinished Ready endpoint publications or `{unavailable: true}` when measurement is unavailable, not zero. |
 | `storage collect` | raw/managed/index/summary counts/bytes, nodes_tombstoned/history_bytes_collected/deferred; pins/protected resources deferred; category narrows GC |
 
 `shellboy storage vacuum [--dry-run]` is standalone (no owner RPC or receipt) and explicit only. It takes the data-directory owner lock like `storage check` and fails with `invalid_state` while an owner runs, even for `--dry-run`. It rewrites only `shellboy.db` (the standalone RAG store is a separate file and is not touched). It reports `freelist_pages`, `reclaimable_bytes` (freelist pages x `page_size`: a guaranteed lower bound on what is returned, since VACUUM also repacks partly empty pages and can free more), `db_file_bytes`, `wal_bytes`, `live_bytes`, and `required_free_bytes` (= `required_temp_bytes` + `required_wal_bytes` + `shm_bytes`, with `required_free_basis`) against `filesystem_free_bytes`. If free space is below that, the real run fails with `storage_limit` and changes nothing; `--dry-run` reports `sufficient_space: false` instead. A real run first checkpoints the WAL (TRUNCATE); if another process (for example a running `request inspect`) holds a read transaction it fails with `invalid_state` before any change. It then runs VACUUM, checkpoints again and runs `quick_check`, adding `db_file_bytes_before`, `db_file_bytes_after`, `wal_bytes_after`, `bytes_freed`, `freelist_pages_after` and `quick_check`. If VACUUM succeeded but a reader kept the WAL from truncating, it fails with `invalid_state` (database consistent, file not yet shrunk). See [recovery and storage](recovery-and-storage.md#shrinking-the-database-file-explicit-vacuum).
@@ -576,6 +576,12 @@ current log is kept. A linked logs directory contributes to `log_bytes` but
 not `rotated_log_bytes`; cleanup refuses it. Cleanup also refuses non-UTF-8
 paths before removing files. Config/credential staging, VACUUM temp, installer scratch,
 and installer rollback copies are not removable with this command.
+
+`shellboy storage clear endpoint-temps` is standalone and removes only unfinished
+Ready-publication temporaries. Fully stop the owner and select the same profile
+(data directory) it used, including its `--config` or `--data-dir` selection if
+applicable. The command refuses if the owner lock is held, preserves
+`endpoint.json` and the lock file, and reports failures per file.
 
 `storage clear vacuum`, `storage clear staging --file PATH`, `storage clear
 installer --confirm-no-install`, and `storage clear rollbacks` are standalone
