@@ -565,6 +565,9 @@ pub enum DraftImageResult {
 record!(DraftImageAttachment {
     id: String,
     path: std::path::PathBuf,
+    /// Optional label, not a path to open or submit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_path: Option<String>,
     #[schemars(description = "Absent means image, including in saved commit outcomes.")]
     #[serde(
         default = "draft_image_kind",
@@ -965,7 +968,7 @@ record!(SearchMatch {
     excerpt: String,
     distance: f64
 });
-record!(AttachmentDetails { source_node_id: String, delivery_status: String, attachment_id: String, thread_id: String, path: String, kind: AttachmentKind, selected: bool, managed: bool, #[serde(default, skip_serializing_if = "Option::is_none")] unavailable_reason: Option<String> });
+record!(AttachmentDetails { source_node_id: String, delivery_status: String, attachment_id: String, thread_id: String, path: String, #[serde(default, skip_serializing_if = "Option::is_none")] #[schemars(description = "Optional display label; use path for I/O and reattachment.")] display_path: Option<String>, kind: AttachmentKind, selected: bool, managed: bool, #[serde(default, skip_serializing_if = "Option::is_none")] unavailable_reason: Option<String> });
 pub use shellboy_protocol::index_reply::{
     IndexCoverageCounts, IndexCoverageWindow, IndexProbeObservation, IndexShrinkStatus,
     IndexSpaceStatus, IndexStatus, IndexUnverifiedSource,

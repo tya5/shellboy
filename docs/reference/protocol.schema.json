@@ -525,6 +525,13 @@
         "delivery_status": {
           "type": "string"
         },
+        "display_path": {
+          "description": "Optional display label; use path for I/O and reattachment.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "$ref": "#/definitions/AttachmentKind"
         },
@@ -3926,6 +3933,13 @@
     },
     "DraftImageAttachment": {
       "properties": {
+        "display_path": {
+          "description": "Optional label, not a path to open or submit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "type": "string"
         },

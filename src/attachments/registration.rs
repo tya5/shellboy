@@ -129,6 +129,10 @@ pub fn add_tx(
             attachment_id: attachment,
             thread_id: plan.thread_id.clone(),
             path: file.path.to_string_lossy().into(),
+            display_path: managed_id
+                .is_some()
+                .then(|| super::managed_attachment_display_path(&file.path.to_string_lossy()))
+                .flatten(),
             kind: file.kind,
             selected: true,
             managed: managed_id.is_some(),

@@ -1407,6 +1407,16 @@ Run with `stop_reason: {kind: "model_request_ceiling_reached", requests_used: N}
 A committed reservation survives interruption and does not prove delivery to
 the provider. See [Control](control.md#per-run-model-request-ceiling-399).
 
+## Managed attachment display paths (#574)
+
+Managed `attachment.add`, `attachment.list` and native `draft.image` Commit
+results can include `display_path`: ordinary drive-letter spelling for the
+owner's Windows verbatim drive path. It is only a label. Continue to use
+`path` unchanged for filesystem access, drafts, and path-only reattachment.
+If `display_path` is absent (including in older saved receipts), display `path`.
+External paths, the canonical owner directory, stored joins, and receipts
+already on disk are unchanged.
+
 <a id="native-draft-image-upload-311"></a>
 
 ## Native draft attachment transfer (#311, #573)

@@ -977,6 +977,32 @@ pub(crate) fn saved_unavailable_reason(
 
 const ATTACHMENT_EXACT_SQL: &str = "SELECT a.id,a.absolute_path,a.input_kind,a.ownership,s.state,s.reason,a.source_node_id,m.state,m.deleted_reason,s.selected_order FROM json_each(?2) q CROSS JOIN attachment_selection s ON s.thread_id=?1 AND s.attachment_id=q.value JOIN attachment_ref a ON a.id=s.attachment_id LEFT JOIN managed_file m ON m.absolute_path=a.absolute_path ORDER BY s.selected_order,s.attachment_id";
 
+// Only the Windows local-drive namespace used for managed files has this label.
+fn managed_attachment_display_path(path: &str) -> Option<String> {
+    let label = path.strip_prefix(r"\\?\")?;
+    match label.as_bytes() {
+        [b'A'..=b'Z' | b'a'..=b'z', b':', b'\\', ..] => Some(label.to_owned()),
+        _ => None,
+    }
+}
+
+#[test]
+fn managed_attachment_display_path_is_only_a_verbatim_drive_label() {
+    assert_eq!(
+        managed_attachment_display_path(r"\\?\D:\managed\clipboard\image.png").as_deref(),
+        Some(r"D:\managed\clipboard\image.png")
+    );
+    for path in [
+        r"\\?\UNC\host\share\image.png",
+        r"\\?\Volume{fixture}\image.png",
+        r"\\?\D:image.png",
+        r"D:\image.png",
+        "/managed/image.png",
+    ] {
+        assert_eq!(managed_attachment_display_path(path), None, "{path}");
+    }
+}
+
 fn saved_selection(
     db: &Connection,
     thread_id: &str,
@@ -984,18 +1010,23 @@ fn saved_selection(
 ) -> Result<AttachmentDetails, ApiError> {
     let kind: String = row.get(2).map_err(sql_error)?;
     let source: String = row.get(6).map_err(sql_error)?;
+    let path: String = row.get(1).map_err(sql_error)?;
+    let managed = row.get::<_, String>(3).map_err(sql_error)? == "managed_clipboard";
     Ok(AttachmentDetails {
         delivery_status: delivery_status(db, thread_id, &source).map_err(sql_error)?,
         source_node_id: source,
         attachment_id: row.get(0).map_err(sql_error)?,
         thread_id: thread_id.into(),
-        path: row.get(1).map_err(sql_error)?,
+        display_path: managed
+            .then(|| managed_attachment_display_path(&path))
+            .flatten(),
+        path,
         kind: if kind == "image" {
             AttachmentKind::Image
         } else {
             AttachmentKind::File
         },
-        managed: row.get::<_, String>(3).map_err(sql_error)? == "managed_clipboard",
+        managed,
         selected: row.get::<_, String>(4).map_err(sql_error)? == "active",
         unavailable_reason: {
             let state: Option<String> = row.get(7).map_err(sql_error)?;
