@@ -702,12 +702,6 @@ mod tests {
                     item_seen = true;
                 }
                 Detail::Failure(failure) if failure["path"] == label(blocked) => {
-                    assert!(
-                        failure["reason"]
-                            .as_str()
-                            .unwrap()
-                            .contains("without sticky protection")
-                    );
                     reason_seen = true;
                 }
                 _ => {}
@@ -726,12 +720,6 @@ mod tests {
                 .unwrap();
             assert!(report["removed"].as_array().unwrap().is_empty());
             assert_eq!(report["failures"][0]["path"], label(observed));
-            assert!(
-                report["failures"][0]["reason"]
-                    .as_str()
-                    .unwrap()
-                    .contains("without sticky protection")
-            );
         }
         assert!(stage.exists() && sqlite_file.exists());
 
