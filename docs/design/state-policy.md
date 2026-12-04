@@ -18,6 +18,8 @@ This is the adopted rule for new state. The [user decision](https://github.com/t
 | Commands or owner → database | At save or settlement | Title, parent, tags, archive, deletion; schedules, services, artifacts, attachments, messages/duties, drafts; history path, prune holds and collection; Run/Turn/shell state, history index, quota/receipts; `rag.db` registry and indexed revisions; managed copies; TUI resume view (T02, T13, T14, T15, T16, R01, R02, R04, R05, R06, R07, R08, R08a, R08b, R09, R10, R11, X06, X07, X08, X10) | Committed state is visible before execution, delivery or indexing finishes. Prune releases a hold; collection reclaims eligible originals. Managed bytes live in files under database lifecycle control; indexes are derived. |
 | External inputs → read outside Core state | At start or when captured for work | Credential file/environment; AGENTS and instruction files; Docs folder contents; artifact URI bytes and external attachments (X01, X02, X03, X04, X05) | Requests use credentials from the launch environment or the credential store. `credentials set` applies on the next request; restart after a hand edit of the credential file. Instruction files are read on a fresh Turn; Docs on lookup; attachments on preparation or explicit reload. |
 | Other app or derived → outside Core settings | At save, lookup or while retained | Studio Guide opt-out, Guide pointer file and browser preferences; caches/pins; diagnostics and exports (X09, X11, X12, X13, X14) | Studio owns its files and browser state; Core captures a registered pointer as an instruction input. Cache eviction and output files do not change authoritative settings. |
+| Administrator → TOML | Owner start | `connections.<alias>` Agent variant, `agent_allowlist` | Trusted adapter identity and static model/effort policy; no adapter enabled by default. |
+| Owner → database | Atomic Thread creation | `agent_binding` | One immutable row per Agent Thread; isolates dispatch from config alias reuse. The adapter owns its opaque session handle; no worker or vendor transcript in Core. |
 
 **Diagnostic reads are not adoption.** A named `connection test` looks up the saved definition first, falling back to the loaded definition if the name is not saved. A successful test immediately after a hand edit does not show that the owner adopted the edit or that a conversation captured it. This is not a different activation boundary for conversation work.
 
@@ -28,8 +30,3 @@ This is the adopted rule for new state. The [user decision](https://github.com/t
 - **(c) Compaction fallback ([#542](https://github.com/tya5/shellboy/issues/542)):** global `compaction.*` is loaded at owner start. Per-connection or per-Thread values take effect from the next applicable Run or compaction/request boundary; setting one does not update the global fallback.
 
 The exceptions describe current behavior. See [follow-ups](state-policy-proposal-534.md) for proposed changes; the adopted rule does not change behavior by itself.
-
-| Who changes it → where it lives | When it takes effect | What | Why |
-|---|---|---|---|
-| Administrator → TOML | Owner start | `connections.<alias>` Agent variant, `agent_allowlist` | Trusted adapter identity and static model/effort policy; no adapter enabled by default. |
-| Owner → database | Atomic Thread creation | `agent_binding` | One immutable row per Agent Thread; isolates dispatch from config alias reuse. The adapter owns its opaque session handle; no worker or vendor transcript in Core. |

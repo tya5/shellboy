@@ -2087,7 +2087,8 @@ impl Store {
             params![id,args.parent_thread_id,cwd.to_string_lossy(),agents,profile,model,effort,now],
         ).map_err(sql_error)?;
         if let Some(agent) = agent {
-            tx.execute("INSERT INTO agent_binding(thread_id,kind,adapter_id) VALUES(?1,'external_agent',?2)", params![id, agent.adapter_id]).map_err(sql_error)?;
+            let handle = uuid::Uuid::new_v4().to_string();
+            tx.execute("INSERT INTO agent_binding(thread_id,kind,adapter_id,session_handle) VALUES(?1,'external_agent',?2,?3)", params![id, agent.adapter_id, handle]).map_err(sql_error)?;
         } else {
             overrides.apply(tx, &id).map_err(sql_error)?;
         }
