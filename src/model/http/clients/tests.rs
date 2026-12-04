@@ -109,7 +109,6 @@ async fn server_wire(label: &'static str, close: bool, sse: Option<SseTail>) -> 
                         }
                         // The HTTP body finishes after the valid SSE terminal event.
                         // A reader stopping at that event cannot reuse this connection.
-                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                         match tail {
                             SseTail::Complete => {
                                 let trailing = "data: ignored trailing content\n\n";
@@ -120,7 +119,7 @@ async fn server_wire(label: &'static str, close: bool, sse: Option<SseTail>) -> 
                                 }
                             }
                             SseTail::Stalled => {
-                                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                                std::future::pending::<()>().await;
                                 return;
                             }
                             SseTail::Oversized => {
@@ -518,8 +517,7 @@ async fn control_conversations_reuse_owner_client_for_chunked_sse() {
             .await;
         assert!(sent.ok, "{:?}", sent.error);
         let turn = sent.result.unwrap()["turn_id"].as_str().unwrap().to_owned();
-        crate::test_watchdog::watchdog("src/model/http/clients/tests.rs: control_conversations_reuse_owner_client_for_chunked_sse", async {
-            loop {
+        crate::test_watchdog::wait_for_condition("src/model/http/clients/tests.rs: control_conversations_reuse_owner_client_for_chunked_sse", async || {
                 let target = turn.clone();
                 let state = control
                     .store
@@ -533,12 +531,8 @@ async fn control_conversations_reuse_owner_client_for_chunked_sse() {
                     })
                     .await
                     .unwrap();
-                if state == "completed" {
-                    break;
-                }
                 assert_ne!(state, "recovery_wait");
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
+                (state == "completed").then_some(())
         })
         .await
         .unwrap();
@@ -905,17 +899,16 @@ async fn success_headers_release_the_probe_while_the_body_is_still_streaming() {
     });
     // Ready means the cooldown cleared and the probe permit was released even
     // though the probe response body never finishes.
-    crate::test_watchdog::watchdog("probe permit released at success headers", async {
-        loop {
-            if matches!(
+    crate::test_watchdog::wait_for_condition(
+        "probe permit released at success headers",
+        async || {
+            matches!(
                 client.reserve_rate_admission(None),
                 Ok(super::super::RateReservation::Ready(_))
-            ) {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
+            )
+            .then_some(())
+        },
+    )
     .await
     .expect("probe permit was not released at success headers");
     assert!(!probe.is_finished(), "probe body must still be streaming");

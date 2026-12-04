@@ -563,10 +563,7 @@ mod tests {
                 "later_delay",
                 0,
                 rusqlite::functions::FunctionFlags::empty(),
-                |_| {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                    Ok(1)
-                },
+                |_| Ok(1),
             )
             .unwrap();
         observation

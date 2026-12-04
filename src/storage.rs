@@ -462,7 +462,27 @@ type StepLog = Arc<Mutex<Vec<(&'static str, u64, bool)>>>;
 /// committed state, so a second one shows the unit does not fit one slot.
 pub(crate) const NO_PROGRESS_DEFERRALS: u32 = 2;
 
+#[derive(Clone, Default)]
+struct DiagnosticClock {
+    #[cfg(test)]
+    offset_secs: Arc<AtomicU64>,
+}
+impl DiagnosticClock {
+    fn now(&self) -> Instant {
+        let now = Instant::now();
+        #[cfg(test)]
+        let now = now + Duration::from_secs(self.offset_secs.load(Ordering::Acquire));
+        now
+    }
+    #[cfg(test)]
+    fn advance(&self) {
+        self.offset_secs
+            .fetch_add(SLOW_JOB_THRESHOLD.as_secs(), Ordering::AcqRel);
+    }
+}
+
 struct Shared {
+    diagnostic_clock: DiagnosticClock,
     wait_wakes: crate::control::wait::wakes::Wakes,
     path: PathBuf,
     diagnostics: Arc<Mutex<Option<crate::diagnostics::Diagnostics>>>,
@@ -839,7 +859,9 @@ impl DbWorker {
         let signals: Arc<crate::maintenance::Signals> = Arc::default();
         #[cfg(test)]
         let background_steps = Arc::new(Mutex::new(Vec::new()));
+        let diagnostic_clock = DiagnosticClock::default();
         let worker = WorkerState {
+            diagnostic_clock: diagnostic_clock.clone(),
             diagnostics: diagnostics.clone(),
             foreground_waiting: foreground_waiting.clone(),
             no_progress,
@@ -876,6 +898,7 @@ impl DbWorker {
         }
         Ok(Self {
             shared: Arc::new(Shared {
+                diagnostic_clock,
                 wait_wakes: Default::default(),
                 path: stored_path,
                 diagnostics,
@@ -908,7 +931,7 @@ impl DbWorker {
         requester: Option<&'static str>,
         operation: impl FnOnce(&mut Connection) -> T,
     ) -> T {
-        let started = Instant::now();
+        let started = self.shared.diagnostic_clock.now();
         let queue = started.saturating_duration_since(queued_at);
         let mut observation = statement_observation::StatementObservation::install(connection);
         let backtrace =
@@ -925,13 +948,13 @@ impl DbWorker {
             .progress_handler(
                 PROGRESS_GRANULARITY as std::ffi::c_int,
                 Some(move || {
-                    let now = Instant::now();
+                    let now = observer.shared.diagnostic_clock.now();
                     capture.observe(now);
                     let elapsed = now.saturating_duration_since(started);
                     if !reported && elapsed >= SLOW_JOB_THRESHOLD {
                         reported = true;
                         if let Ok(mut limit) = observer.shared.slow_limit.try_lock()
-                            && limit.admit(now)
+                            && limit.admit(Instant::now())
                             && let Ok(diagnostics) = observer.shared.diagnostics.try_lock()
                             && let Some(diagnostics) = diagnostics.as_ref()
                         {
@@ -966,7 +989,11 @@ impl DbWorker {
             .then(|| observation.counters())
             .filter(|c| c.counter_scope.is_some() || c.rows.is_some());
         drop(observation);
-        let run = started.elapsed();
+        let run = self
+            .shared
+            .diagnostic_clock
+            .now()
+            .saturating_duration_since(started);
         if (queue >= SLOW_JOB_THRESHOLD || run >= SLOW_JOB_THRESHOLD)
             && let Ok(diagnostics) = self.shared.diagnostics.try_lock()
             && let Some(diagnostics) = diagnostics.as_ref()
@@ -1001,6 +1028,11 @@ impl DbWorker {
     /// The path used to open this worker, including custom database filenames.
     pub(crate) fn path(&self) -> &Path {
         &self.shared.path
+    }
+
+    #[cfg(test)]
+    pub(crate) fn advance_diagnostics_clock_for_test(&self) {
+        self.shared.diagnostic_clock.advance();
     }
 
     pub(crate) fn attach_diagnostics(&self, diagnostics: crate::diagnostics::Diagnostics) {
@@ -1140,7 +1172,7 @@ impl DbWorker {
         }
         // Queue time excludes the asynchronous wait for a lane slot.
         if let Command::Run { queued_at, .. } = &mut command {
-            *queued_at = Instant::now();
+            *queued_at = self.shared.diagnostic_clock.now();
         }
         if lane == Lane::Foreground {
             // Counted before the worker can take it; the worker decrements.
@@ -1246,7 +1278,10 @@ impl DbWorker {
             .lock()
             .expect("DB admission mutex poisoned");
         let sender = &admission.as_ref().ok_or(StorageError::Closed)?.foreground;
-        let (command, reply) = make_job(operation);
+        let (mut command, reply) = make_job(operation);
+        if let Command::Run { queued_at, .. } = &mut command {
+            *queued_at = self.shared.diagnostic_clock.now();
+        }
         self.shared
             .foreground_waiting
             .fetch_add(1, Ordering::AcqRel);
@@ -1690,6 +1725,7 @@ impl IdleCheckpoint {
 }
 
 struct WorkerState {
+    diagnostic_clock: DiagnosticClock,
     diagnostics: Arc<Mutex<Option<crate::diagnostics::Diagnostics>>>,
     foreground_waiting: Arc<AtomicUsize>,
     no_progress: NoProgress,
@@ -1838,7 +1874,8 @@ fn run_worker(
                 }
                 lanes.background_turn = lane == Lane::Foreground;
                 let started = Instant::now();
-                let queue = started.duration_since(queued_at);
+                let measured_start = state.diagnostic_clock.now();
+                let queue = measured_start.saturating_duration_since(queued_at);
                 let job_id = state.next_job_id.fetch_add(1, Ordering::Relaxed);
                 let _activity_guard = ActiveJobGuard::start(
                     job_id,
@@ -1875,7 +1912,10 @@ fn run_worker(
                     .then(|| observation.counters())
                     .filter(|c| c.counter_scope.is_some() || c.rows.is_some());
                 drop(observation);
-                let run = started.elapsed();
+                let run = state
+                    .diagnostic_clock
+                    .now()
+                    .saturating_duration_since(measured_start);
                 let diagnostics = state.diagnostics.try_lock().ok();
                 let diagnostics = diagnostics.as_ref().and_then(|guard| guard.as_ref());
                 let name = || kind.replace("::", ".");
@@ -2728,8 +2768,9 @@ mod slow_job_tests {
         );
         let db = DbWorker::open(root.path().join("db")).await.unwrap();
         db.attach_diagnostics(diagnostics.clone());
-        db.call_with_requester(Some("shell"), |_| {
-            std::thread::sleep(SLOW_JOB_THRESHOLD + Duration::from_millis(20));
+        let clock = db.shared.diagnostic_clock.clone();
+        db.call_with_requester(Some("shell"), move |_| {
+            clock.advance();
             Ok::<_, StorageError>(())
         })
         .await
@@ -2752,13 +2793,14 @@ mod slow_job_tests {
         let db = DbWorker::open(root.path().join("db")).await.unwrap();
         db.attach_diagnostics(diagnostics.clone());
         let mut connection = Connection::open_in_memory().unwrap();
+        let clock = db.shared.diagnostic_clock.clone();
         connection
             .create_scalar_function(
                 "test_pause",
                 0,
                 rusqlite::functions::FunctionFlags::empty(),
-                |_| {
-                    std::thread::sleep(SLOW_JOB_THRESHOLD + Duration::from_millis(20));
+                move |_| {
+                    clock.advance();
                     Ok(1_i64)
                 },
             )
@@ -2847,10 +2889,7 @@ mod slow_job_tests {
                 "test_delay",
                 0,
                 rusqlite::functions::FunctionFlags::empty(),
-                |_| {
-                    std::thread::sleep(Duration::from_millis(5));
-                    Ok("ok")
-                },
+                |_| Ok("ok"),
             )
             .unwrap();
         let message = "private_message_body_marker";
@@ -2907,7 +2946,7 @@ mod slow_job_tests {
         let queued: Vec<_> = (0..SLOW_JOBS_PER_WINDOW + 2)
             .map(|_| gc_collect(&db).unwrap())
             .collect();
-        tokio::time::sleep(Duration::from_millis(1200)).await;
+        db.advance_diagnostics_clock_for_test();
         release_tx.send(()).unwrap();
         first.await.unwrap().unwrap();
         for reply in queued {

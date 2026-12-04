@@ -1168,8 +1168,7 @@ async fn queued_middle_omit_and_restore_apply_once_with_durable_downstream_resul
         let accepted = control.request(req.clone()).await;
         assert!(accepted.ok, "{accepted:?}");
         assert_eq!(accepted.result.as_ref().unwrap()["status"], "queued");
-        let outcome = crate::test_watchdog::watchdog("tests/operation_contract.rs: queued_middle_omit_and_restore_apply_once_with_durable_downstream_results", async {
-            loop {
+        let outcome = crate::test_watchdog::wait_for_condition("tests/operation_contract.rs: queued_middle_omit_and_restore_apply_once_with_durable_downstream_results", async || {
                 let status = control
                     .request(request(
                         &owner.operation_epoch.current(),
@@ -1181,11 +1180,10 @@ async fn queued_middle_omit_and_restore_apply_once_with_durable_downstream_resul
                 assert!(status.ok, "{status:?}");
                 let downstream = status.result.unwrap()["downstream"].clone();
                 match downstream["state"].as_str() {
-                    Some("completed") => break downstream["outcome"]["result"].clone(),
+                    Some("completed") => Some(downstream["outcome"]["result"].clone()),
                     Some("failed") => panic!("context edit failed: {downstream}"),
-                    _ => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
+                    _ => None,
                 }
-            }
         })
         .await
         .expect("queued context edit did not finish");

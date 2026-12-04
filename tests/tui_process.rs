@@ -13,8 +13,7 @@ use tokio::{
 };
 
 async fn read_until(terminal: &mut File, bytes: &mut Vec<u8>, needle: &[u8]) {
-    let deadline = crate::test_watchdog::deadline::Deadline::new("PTY readiness/repaint");
-    loop {
+    let observed = crate::test_watchdog::wait_for_condition("PTY readiness/repaint", async || {
         let mut buffer = [0; 8192];
         match terminal.read(&mut buffer) {
             Ok(count) if count > 0 => bytes.extend_from_slice(&buffer[..count]),
@@ -22,20 +21,21 @@ async fn read_until(terminal: &mut File, bytes: &mut Vec<u8>, needle: &[u8]) {
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(error) => panic!("terminal read: {error}"),
         }
-        if bytes.windows(needle.len()).any(|slice| slice == needle) {
-            return;
-        }
-        assert!(
-            !deadline.expired(),
-            "terminal did not show expected text: {}",
-            String::from_utf8_lossy(bytes)
-        );
         assert!(
             bytes.len() < 4 * 1024 * 1024,
             "unexpected terminal output flood"
         );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+        bytes
+            .windows(needle.len())
+            .any(|slice| slice == needle)
+            .then_some(())
+    })
+    .await;
+    assert!(
+        observed.is_ok(),
+        "terminal did not show expected text: {}",
+        String::from_utf8_lossy(bytes)
+    );
 }
 
 // Strip only terminal escape sequences for observing emitted footer labels;
@@ -86,20 +86,18 @@ async fn collect_matching(
     predicate: impl Fn(&[u8]) -> bool,
 ) -> Vec<u8> {
     let start = output.len();
-    crate::test_watchdog::watchdog(label, async {
-        loop {
-            let mut buffer = [0; 8192];
-            match terminal.read(&mut buffer) {
-                Ok(n) => output.extend_from_slice(&buffer[..n]),
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(e) => panic!("terminal read: {e}"),
-            }
-            assert!(output.len() < 4 * 1024 * 1024, "terminal output flood");
-            if predicate(&output[start..]) {
-                return output[start..].to_vec();
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+    crate::test_watchdog::wait_for_condition(label, async || {
+        let mut buffer = [0; 8192];
+        match terminal.read(&mut buffer) {
+            Ok(n) => output.extend_from_slice(&buffer[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(e) => panic!("terminal read: {e}"),
         }
+        assert!(output.len() < 4 * 1024 * 1024, "terminal output flood");
+        if predicate(&output[start..]) {
+            return Some(output[start..].to_vec());
+        }
+        None
     })
     .await
     .expect("PTY output predicate watchdog")
@@ -168,9 +166,10 @@ async fn read_repaint_facts(
 ) {
     eprintln!("PTY awaiting fresh repaint: {labels:?}; absent: {absent:?}");
     let mut frame = Vec::new();
-    crate::test_watchdog::watchdog("fresh repaint containing expected labels", async {
-        terminal.write_all(&[0x0c]).unwrap();
-        loop {
+    terminal.write_all(&[0x0c]).unwrap();
+    crate::test_watchdog::wait_for_condition(
+        "fresh repaint containing expected labels",
+        async || {
             let mut received = false;
             for _ in 0..16 {
                 let mut bytes = [0; 8192];
@@ -195,15 +194,15 @@ async fn read_repaint_facts(
                 if labels.iter().all(|label| shown.contains(label))
                     && absent.iter().all(|label| !shown.contains(label))
                 {
-                    return;
+                    return Some(());
                 }
             }
             if received {
                 terminal.write_all(&[0x0c]).unwrap();
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
+            None
+        },
+    )
     .await
     .expect("PTY fresh-frame facts watchdog");
 }
@@ -633,8 +632,8 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
     .await;
     terminal.write_all(b"y").unwrap();
     let mut index_observation = serde_json::Value::Null;
-    let resumed = crate::test_watchdog::watchdog("saved index retry clears pause", async {
-        loop {
+    let resumed =
+        crate::test_watchdog::wait_for_condition("saved index retry clears pause", async || {
             // Keep draining the real PTY while observing saved state: otherwise
             // its output backpressure can prevent the UI from reading Y.
             for _ in 0..16 {
@@ -660,13 +659,9 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
             let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
             let unpaused = value["ok"] == true && value["result"]["paused"] == false;
             index_observation = value;
-            if unpaused {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await;
+            unpaused.then_some(())
+        })
+        .await;
     assert!(
         resumed.is_ok(),
         "saved index observation: {index_observation}"
@@ -780,28 +775,26 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
     // A terminal emulator keeps reading while its child shuts down. Without
     // draining the master here, a final redraw can fill the PTY buffer and
     // block the child's terminal writer before it can exit.
-    let status = crate::test_watchdog::watchdog("tests/tui_process.rs: real_tui_accepts_text_renders_proxy_response_and_exits_cleanly", async {
-        let exit = child.wait();
-        tokio::pin!(exit);
-        loop {
-            tokio::select! {
-                status = &mut exit => break status,
-                _ = tokio::time::sleep(Duration::from_millis(10)) => {
-                    let mut buffer = [0; 8192];
-                    match terminal.read(&mut buffer) {
-                        Ok(count) => output.extend_from_slice(&buffer[..count]),
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
-                            || error.raw_os_error() == Some(libc::EIO) => {},
-                        Err(error) => panic!("terminal read during shutdown: {error}"),
-                    }
-                    assert!(output.len() < 4 * 1024 * 1024, "unexpected terminal output flood during shutdown");
-                }
+    let status = crate::test_watchdog::wait_for_condition(
+        "native PTY process exits while final output drains",
+        async || {
+            let mut buffer = [0; 8192];
+            match terminal.read(&mut buffer) {
+                Ok(count) => output.extend_from_slice(&buffer[..count]),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        || error.raw_os_error() == Some(libc::EIO) => {}
+                Err(error) => panic!("PTY read during shutdown: {error}"),
             }
-        }
-    })
-        .await
-        .unwrap()
-        .unwrap();
+            assert!(
+                output.len() < 4 * 1024 * 1024,
+                "unexpected terminal output flood during shutdown"
+            );
+            child.try_wait().unwrap()
+        },
+    )
+    .await
+    .unwrap();
     let mut tail = [0; 2048];
     if let Ok(count) = terminal.read(&mut tail) {
         output.extend_from_slice(&tail[..count]);

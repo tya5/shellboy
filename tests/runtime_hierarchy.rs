@@ -169,27 +169,25 @@ async fn state(control: &Arc<Control>, table: &str, id: &str, wanted: &str) {
     let table = table.to_owned();
     let id = id.to_owned();
     let wanted = wanted.to_owned();
-    crate::test_watchdog::watchdog("tests/runtime_hierarchy.rs: state", async {
-        loop {
-            let table = table.clone();
-            let id = id.clone();
-            let value = control
-                .store
-                .database
-                .call(move |db| {
-                    Ok(db.query_row(
-                        &format!("SELECT state FROM {table} WHERE id=?1"),
-                        [id],
-                        |row| row.get::<_, String>(0),
-                    )?)
-                })
-                .await
-                .unwrap();
-            if value == wanted {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
+    crate::test_watchdog::wait_for_condition("tests/runtime_hierarchy.rs: state", async || {
+        let table = table.clone();
+        let id = id.clone();
+        let value = control
+            .store
+            .database
+            .call(move |db| {
+                Ok(db.query_row(
+                    &format!("SELECT state FROM {table} WHERE id=?1"),
+                    [id],
+                    |row| row.get::<_, String>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        if value == wanted {
+            return Some(());
         }
+        None
     })
     .await
     .unwrap();
@@ -260,15 +258,13 @@ async fn child_thread(control: &Arc<Control>, parent: &str) -> String {
         .to_owned()
 }
 async fn process_started(path: &std::path::Path) -> i32 {
-    crate::test_watchdog::watchdog("tests/runtime_hierarchy.rs: process_started", async {
-        loop {
-            if let Ok(text) = tokio::fs::read_to_string(path).await
-                && let Ok(pid) = text.trim().parse()
-            {
-                return pid;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    crate::test_watchdog::wait_for_condition("process writes its PID", async || {
+        tokio::fs::read_to_string(path)
+            .await
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
     })
     .await
     .unwrap()
@@ -396,10 +392,8 @@ async fn stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_
         )),
     )
     .await;
-    crate::test_watchdog::watchdog("tests/runtime_hierarchy.rs: stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_independent", async {
-        while alive(pids[3]) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+    crate::test_watchdog::wait_for_condition("tests/runtime_hierarchy.rs: stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_independent", async || {
+        (!alive(pids[3])).then_some(())
     })
     .await
     .unwrap();
@@ -683,13 +677,9 @@ async fn model_cli_may_write_to_and_stop_an_independent_live_run() {
         Command::RunStop(shellboy::protocol::RunStopTarget::exact(target_run)),
     )
     .await;
-    crate::test_watchdog::watchdog(
+    crate::test_watchdog::wait_for_condition(
         "tests/runtime_hierarchy.rs: model_cli_may_write_to_and_stop_an_independent_live_run",
-        async {
-            while alive(pid) {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        },
+        async || (!alive(pid)).then_some(()),
     )
     .await
     .unwrap();

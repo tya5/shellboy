@@ -1522,8 +1522,7 @@ async fn interrupted_reserved_call_finishes_its_pair_without_native_creation() {
         )
         .await
     });
-    crate::test_watchdog::watchdog("src/control/driver/preparation_tests.rs: interrupted_reserved_call_finishes_its_pair_without_native_creation", async {
-        loop {
+    crate::test_watchdog::wait_for_condition("src/control/driver/preparation_tests.rs: interrupted_reserved_call_finishes_its_pair_without_native_creation", async || {
             let reserved = control
                 .store
                 .database
@@ -1536,13 +1535,7 @@ async fn interrupted_reserved_call_finishes_its_pair_without_native_creation() {
                 })
                 .await
                 .unwrap();
-            if reserved {
-                break;
-            }
-            // Reservation precedes native creation and has no guaranteed
-            // Changed notification while the native-start gate is held.
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+            reserved.then_some(())
     })
     .await
     .unwrap();

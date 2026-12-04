@@ -1272,21 +1272,16 @@ async fn command_dispatch_and_started_workers_convert_without_any_api_call() {
     assert!(started.ok, "{:?}", started.error);
     let reader = owner.db.clone();
     let source_id = source.id.clone();
-    crate::test_watchdog::watchdog("shrink through started workers", async move {
-        loop {
-            let id = source_id.clone();
-            let done = reader
-                .call(move |db| {
-                    Ok(read_record(&*db)?.is_none()
-                        && meta(db, IndexKeys::ACTIVE_SPACE)?.as_deref() != Some(id.as_str()))
-                })
-                .await
-                .unwrap();
-            if done {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+    crate::test_watchdog::wait_for_condition("shrink through started workers", async || {
+        let id = source_id.clone();
+        let done = reader
+            .call(move |db| {
+                Ok(read_record(&*db)?.is_none()
+                    && meta(db, IndexKeys::ACTIVE_SPACE)?.as_deref() != Some(id.as_str()))
+            })
+            .await
+            .unwrap();
+        done.then_some(())
     })
     .await
     .unwrap();

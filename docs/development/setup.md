@@ -101,6 +101,14 @@ ordinary `tests/*.rs` file as a module in `tests/integration/main.rs`; the two
 self-spawning native suites remain explicit Cargo targets. The completeness
 check rejects missing or duplicate registrations.
 
+Use a notification, channel, or receipt when the producer exposes one. When
+only state reads are available, use the shared `test_watchdog::wait_for_condition`
+helper with a named observable condition. Its bound is a deadlock guard, never
+success evidence. Drive timer behavior with a paused clock and explicit advance;
+do not wait for real time to pass or retry a failed assertion. Run freshly written
+shell scripts through their interpreter, or use a checked-in executable fixture
+when the test must exercise direct execution.
+
 Run a complete profiled check with:
 
 ```sh

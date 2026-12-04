@@ -311,27 +311,25 @@ async fn state(control: &Arc<Control>, table: &str, id: &str, wanted: &str) {
     let table = table.to_owned();
     let id = id.to_owned();
     let wanted = wanted.to_owned();
-    let result = watchdog("saved runtime state", async {
-        loop {
-            let table = table.clone();
-            let id = id.clone();
-            let value = control
-                .store
-                .database
-                .call(move |db| {
-                    Ok(db.query_row(
-                        &format!("SELECT state FROM {table} WHERE id=?1"),
-                        [id],
-                        |row| row.get::<_, String>(0),
-                    )?)
-                })
-                .await
-                .unwrap();
-            if value == wanted {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
+    let result = crate::test_watchdog::wait_for_condition("saved runtime state", async || {
+        let table = table.clone();
+        let id = id.clone();
+        let value = control
+            .store
+            .database
+            .call(move |db| {
+                Ok(db.query_row(
+                    &format!("SELECT state FROM {table} WHERE id=?1"),
+                    [id],
+                    |row| row.get::<_, String>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        if value == wanted {
+            return Some(());
         }
+        None
     })
     .await;
     if result.is_err() {
@@ -874,27 +872,25 @@ async fn ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell
         .send(Reply::json(json!({"id":"group","status":"completed","output":[{"type":"function_call","id":"first","call_id":"first-call","name":"shell","arguments":json!({"command":"cat","stdin_open":true}).to_string()}]})))
         .ok()
         .unwrap();
-    crate::test_watchdog::watchdog(
+    crate::test_watchdog::wait_for_condition(
         "tests/runtime.rs: ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell",
-        async {
-            loop {
-                let running = control
-                    .store
-                    .database
-                    .call(|db| {
-                        Ok(db.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM shell_execution WHERE state='running')",
-                            [],
-                            |row| row.get::<_, bool>(0),
-                        )?)
-                    })
-                    .await
-                    .unwrap();
-                if running {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
+        async || {
+            let running = control
+                .store
+                .database
+                .call(|db| {
+                    Ok(db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM shell_execution WHERE state='running')",
+                        [],
+                        |row| row.get::<_, bool>(0),
+                    )?)
+                })
+                .await
+                .unwrap();
+            if running {
+                return Some(());
             }
+            None
         },
     )
     .await
@@ -1384,8 +1380,7 @@ async fn background_completion_before_answer_is_durable_and_reaches_a_model_boun
             .any(|item| item["role"] == "developer" && item.to_string().contains("shell_ended"))
     };
     let mut delivered = usize::from(has_event(&second.body));
-    crate::test_watchdog::watchdog("tests/runtime.rs: background_completion_before_answer_is_durable_and_reaches_a_model_boundary_once", async {
-        loop {
+    crate::test_watchdog::wait_for_condition("tests/runtime.rs: background_completion_before_answer_is_durable_and_reaches_a_model_boundary_once", async || {
             let done = control
                 .store
                 .database
@@ -1399,10 +1394,9 @@ async fn background_completion_before_answer_is_durable_and_reaches_a_model_boun
                 .await
                 .unwrap();
             if done {
-                break;
+                return Some(());
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+            None
     })
     .await
     .unwrap();
@@ -2101,17 +2095,16 @@ async fn real_shell_cli_may_write_and_stop_an_independent_runs_shell_and_run() {
         }),
     )
     .await;
-    let before = crate::test_watchdog::watchdog("tests/runtime.rs: snapshot", async {
-        loop {
+    let before =
+        crate::test_watchdog::wait_for_condition("tests/runtime.rs: snapshot", async || {
             let saved = snapshot(&control, &execution).await;
             if saved.3 == b"baseline\n" {
-                break saved;
+                return Some(saved);
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .unwrap();
+            None
+        })
+        .await
+        .unwrap();
     assert_eq!(before.0, "running");
     assert_eq!(before.4, "live");
 
@@ -3773,8 +3766,8 @@ async fn thread_service_file_trigger_sends_through_ipc_and_drains() {
         thread_id: Some(thread.clone()), cwd: Some(directory.path().to_string_lossy().into_owned()), description: None,
         command: format!("printf prefix; while [ ! -f trigger ]; do sleep 0.05; done; cat payload; printf retained-tail; '{exe}' message send --thread \"$SHELLBOY_THREAD_ID\" --text 'service file trigger witness' || exit 91; exec sleep 600"),
     })).await;
-    let (execution, old_cursor) = watchdog("service saves its output prefix", async {
-        loop {
+    let (execution, old_cursor) =
+        crate::test_watchdog::wait_for_condition("service saves its output prefix", async || {
             let listed = command(
                 &control,
                 Command::ServiceList(ThreadTarget {
@@ -3799,13 +3792,12 @@ async fn thread_service_file_trigger_sends_through_ipc_and_drains() {
                 )
                 .await;
                 assert_eq!(read["text"], "p");
-                break (execution, read["cursor"].as_str().unwrap().to_owned());
+                return Some((execution, read["cursor"].as_str().unwrap().to_owned()));
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+            None
+        })
+        .await
+        .unwrap();
     let waited = command(
         &control,
         Command::Wait(WaitArgs {

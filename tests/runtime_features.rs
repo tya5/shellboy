@@ -816,8 +816,7 @@ async fn manual_compact_accepts_during_http_wait_and_adopts_without_starting_an_
         .reply
         .send((200, answer("## 目的\nSummarized earlier turns")))
         .unwrap();
-    crate::test_watchdog::watchdog("tests/runtime_features.rs: manual_compact_accepts_during_http_wait_and_adopts_without_starting_an_extra_turn", async {
-        loop {
+    crate::test_watchdog::wait_for_condition("tests/runtime_features.rs: manual_compact_accepts_during_http_wait_and_adopts_without_starting_an_extra_turn", async || {
             let value = request(
                 &control,
                 Command::OperationGet(OperationTarget {
@@ -826,10 +825,9 @@ async fn manual_compact_accepts_during_http_wait_and_adopts_without_starting_an_
             )
             .await;
             if value["downstream"]["outcome"]["result"]["summary_node_id"].is_string() {
-                break;
+                return Some(());
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+            None
     })
     .await
     .unwrap();
@@ -1172,8 +1170,7 @@ async fn stopping_recovery_cancels_an_inflight_manual_summary_without_adopting_i
     let _ = summary
         .reply
         .send((200, answer("late summary must not be selected")));
-    crate::test_watchdog::watchdog("tests/runtime_features.rs: stopping_recovery_cancels_an_inflight_manual_summary_without_adopting_it", async {
-        loop {
+    crate::test_watchdog::wait_for_condition("tests/runtime_features.rs: stopping_recovery_cancels_an_inflight_manual_summary_without_adopting_it", async || {
             let status = request(
                 &control,
                 Command::OperationGet(OperationTarget {
@@ -1185,10 +1182,9 @@ async fn stopping_recovery_cancels_an_inflight_manual_summary_without_adopting_i
                 assert_eq!(status["state"], "completed");
                 assert_eq!(status["outcome"]["result"], compact);
                 assert_eq!(status["replay_policy"], "return_saved_outcome");
-                break;
+                return Some(());
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+            None
     })
     .await
     .unwrap();
@@ -1237,7 +1233,8 @@ async fn editing_first_request_forks_an_empty_prefix_and_accepts_once_with_new_s
         .send((200, answer("old original answer")))
         .unwrap();
     settled(&control, &thread).await;
-    crate::test_watchdog::watchdog("tests/runtime_features.rs: editing_first_request_forks_an_empty_prefix_and_accepts_once_with_new_settings",async{loop{let target=thread.clone();if control.store.database.call(move|db|Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[target],|r|r.get::<_,bool>(0))?)).await.unwrap(){break;}tokio::time::sleep(Duration::from_millis(5)).await;}}).await.unwrap();
+    crate::test_watchdog::wait_for_condition("tests/runtime_features.rs: editing_first_request_forks_an_empty_prefix_and_accepts_once_with_new_settings", async || {let target=thread.clone();if control.store.database.call(move|db|Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[target],|r|r.get::<_,bool>(0))?)).await.unwrap(){return Some(());}None
+    }).await.unwrap();
     let operation = format!(
         "{}:{}",
         control.store.operation_epoch.current(),

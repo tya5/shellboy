@@ -126,29 +126,23 @@ async fn send_and_complete(control: &Arc<Control>, thread: &str, marker: &str) {
     )
     .unwrap();
     let turn = accepted.turn_id.unwrap();
-    crate::test_watchdog::watchdog(
+    crate::test_watchdog::wait_for_condition(
         "tests/tool_group_crash_recovery.rs: send_and_complete",
-        async {
-            loop {
-                let turn = turn.clone();
-                let state: String = control
-                    .store
-                    .database
-                    .call(move |db| {
-                        Ok(
-                            db.query_row("SELECT state FROM turn WHERE id=?1", [turn], |r| {
-                                r.get(0)
-                            })?,
-                        )
-                    })
-                    .await
-                    .unwrap();
-                assert_ne!(state, "recovery_wait", "repaired tool pairs were rejected");
-                if state == "completed" {
-                    break;
-                }
-                sleep(Duration::from_millis(5)).await;
+        async || {
+            let turn = turn.clone();
+            let state: String = control
+                .store
+                .database
+                .call(move |db| {
+                    Ok(db.query_row("SELECT state FROM turn WHERE id=?1", [turn], |r| r.get(0))?)
+                })
+                .await
+                .unwrap();
+            assert_ne!(state, "recovery_wait", "repaired tool pairs were rejected");
+            if state == "completed" {
+                return Some(());
             }
+            None
         },
     )
     .await
@@ -570,7 +564,7 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
     .unwrap();
     assert!(response.ok, "{:?}", response.error);
     let _initial = proxy.next().await;
-    crate::test_watchdog::watchdog("tests/tool_group_crash_recovery.rs: sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pairs",async {loop {
+    crate::test_watchdog::wait_for_condition("tests/tool_group_crash_recovery.rs: sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pairs", async || {
         if let Ok(text)=std::fs::read_to_string(&pidfile) && text.ends_with('\n') && let Ok(pid)=text.trim().parse::<i32>() {
             assert!(pid>1);
             // SAFETY: getpgid only observes the PID written by our shell.
@@ -579,10 +573,10 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
             killed.shell_group=Some(group);
             let db=rusqlite::Connection::open_with_flags(directory.join("shellboy.db"),rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
             let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution s JOIN output_chunk o ON o.execution_id=s.id WHERE s.state='running' AND o.bytes=CAST('CRASH_READY' AS BLOB))",[],|r|r.get(0)).unwrap();
-            if ready {break;}
+            if ready {return Some(());}
         }
-        assert!(killed.child.try_wait().unwrap().is_none());sleep(Duration::from_millis(5)).await;
-    }}).await.expect("actual shell never reached running plus saved output");
+        assert!(killed.child.try_wait().unwrap().is_none());None
+    }).await.expect("actual shell never reached running plus saved output");
     // Kill only the real owner PID, not its group and not the shell group.
     assert_eq!(
         unsafe { libc::kill(killed.child.id() as i32, libc::SIGKILL) },
@@ -847,16 +841,14 @@ async fn forced_owner_death_cleans_and_restarts_enabled_service() {
     let mut victim = spawn_shutdown_victim(&mut command);
     std::fs::write(root.path().join("go"), "").unwrap();
     async fn pid(root: &Path, index: usize) -> u32 {
-        test_watchdog::watchdog("service native pid", async {
-            loop {
-                if let Some(pid) = std::fs::read_to_string(root.join("service-pids"))
-                    .ok()
-                    .and_then(|s| s.lines().nth(index)?.parse().ok())
-                {
-                    break pid;
-                }
-                sleep(Duration::from_millis(10)).await;
+        test_watchdog::wait_for_condition("service native pid", async || {
+            if let Some(pid) = std::fs::read_to_string(root.join("service-pids"))
+                .ok()
+                .and_then(|s| s.lines().nth(index)?.parse().ok())
+            {
+                return Some(pid);
             }
+            None
         })
         .await
         .unwrap()

@@ -1518,33 +1518,31 @@ mod tests {
             Some(origin("a", "ra", "ta", "sa")),
             disconnected.clone(),
         ));
-        crate::test_watchdog::watchdog(
+        crate::test_watchdog::wait_for_condition(
             "pending wait is durable without token and removed on disconnect or save failure",
-            async {
-                loop {
-                    let saved = control
-                        .store
-                        .database
-                        .call(|db| {
-                            Ok(db
-                                .query_row(
-                                    "SELECT value FROM app_meta WHERE key='wait.pending.durable'",
-                                    [],
-                                    |r| r.get::<_, String>(0),
-                                )
-                                .optional()?)
-                        })
-                        .await
-                        .unwrap();
-                    if let Some(body) = saved {
-                        let body: Value = serde_json::from_str(&body).unwrap();
-                        assert_eq!(body["caller"]["execution_id"], "sa");
-                        assert!(body["caller"].get("token").is_none());
-                        assert_eq!(body["conditions"][0]["execution_id"], "sa2");
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(5)).await;
+            async || {
+                let saved = control
+                    .store
+                    .database
+                    .call(|db| {
+                        Ok(db
+                            .query_row(
+                                "SELECT value FROM app_meta WHERE key='wait.pending.durable'",
+                                [],
+                                |r| r.get::<_, String>(0),
+                            )
+                            .optional()?)
+                    })
+                    .await
+                    .unwrap();
+                if let Some(body) = saved {
+                    let body: Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(body["caller"]["execution_id"], "sa");
+                    assert!(body["caller"].get("token").is_none());
+                    assert_eq!(body["conditions"][0]["execution_id"], "sa2");
+                    return Some(());
                 }
+                None
             },
         )
         .await

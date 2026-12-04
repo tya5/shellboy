@@ -110,16 +110,14 @@ async fn bad_cursor_does_not_block_owner_good_conversation_or_cli_deletion() {
     )
     .await;
     let broken_turn = broken["turn_id"].as_str().unwrap().to_owned();
-    let reason = crate::test_watchdog::watchdog("tests/tool_repair_isolation.rs: bad_cursor_does_not_block_owner_good_conversation_or_cli_deletion",async {
-        loop {
+    let reason = crate::test_watchdog::wait_for_condition("tests/tool_repair_isolation.rs: bad_cursor_does_not_block_owner_good_conversation_or_cli_deletion", async || {
             let turn = broken_turn.clone();
             let reason = owner.db.call(move|db| {
                 use rusqlite::OptionalExtension;
                 Ok(db.query_row("SELECT recovery_reason_json FROM turn WHERE id=?1 AND state='recovery_wait'",[turn],|r|r.get::<_,String>(0)).optional()?)
             }).await.unwrap();
-            if let Some(reason)=reason {break reason;}
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+            if let Some(reason)=reason {return Some(reason);}
+            None
     }).await.unwrap();
     assert!(
         reason.contains("fork at a complete node before the incomplete tool group"),
@@ -198,8 +196,7 @@ async fn bad_cursor_does_not_block_owner_good_conversation_or_cli_deletion() {
         "call-600d0000-0000-4000-8000-000000000002"
     );
     let run = accepted["run_id"].as_str().unwrap().to_owned();
-    crate::test_watchdog::watchdog("tests/tool_repair_isolation.rs: bad_cursor_does_not_block_owner_good_conversation_or_cli_deletion", async {
-        loop {
+    crate::test_watchdog::wait_for_condition("tests/tool_repair_isolation.rs: bad_cursor_does_not_block_owner_good_conversation_or_cli_deletion", async || {
             let target = run.clone();
             if control
                 .store
@@ -214,10 +211,9 @@ async fn bad_cursor_does_not_block_owner_good_conversation_or_cli_deletion() {
                 .await
                 .unwrap()
             {
-                break;
+                return Some(());
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+            None
     })
     .await
     .unwrap();

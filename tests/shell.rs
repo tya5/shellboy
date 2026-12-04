@@ -238,22 +238,19 @@ async fn stop_is_idempotent_and_independent_of_a_blocked_stdin_writer() {
     assert_eq!(ready.bytes, b"ready");
     drop(ready);
     let writer = execution.handle.clone();
-    let write_task = tokio::spawn(async move {
-        writer
-            .write(&"x".repeat(1024 * 1024), "UTF-8")
-            .await
-            .unwrap()
-    });
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let payload = "x".repeat(1024 * 1024);
+    let write = writer.write(&payload, "UTF-8");
+    tokio::pin!(write);
+    assert!(
+        futures_util::poll!(&mut write).is_pending(),
+        "stdin must be blocked before stop"
+    );
     execution.handle.stop();
     execution.handle.stop();
-    let write = crate::test_watchdog::watchdog(
-        "tests/shell.rs: stop_is_idempotent_and_independent_of_a_blocked_stdin_writer",
-        write_task,
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let write = crate::test_watchdog::watchdog("blocked stdin writer observes stop", write)
+        .await
+        .unwrap()
+        .unwrap();
     assert_ne!(write.status, StdinWriteStatus::Complete);
     let (_, done) = collect(execution).await;
     assert_eq!(done.state, ShellState::Stopped);
@@ -330,12 +327,18 @@ async fn byte_backpressure_does_not_block_stop_or_starve_stderr_only_output() {
     let (chunks, done) = collect(spawn(&cfg, args("printf 'stderr-only' >&2")).await).await;
     assert_eq!(joined(&chunks, OutputStream::Stderr), b"stderr-only");
     assert!(done.output_complete);
-    let execution = spawn(
+    let mut execution = spawn(
         &cfg,
         args("while :; do printf 'abcdefghijklmnopqrstuvwxyz'; done"),
     )
     .await;
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    // Retain the first chunk (and its permit) across stop so the
+    // producer cannot regain the entire output budget before cancellation.
+    let retained =
+        crate::test_watchdog::watchdog("output fills bounded queue", execution.events.recv())
+            .await
+            .unwrap()
+            .unwrap();
     execution.handle.stop();
     let mut completion = execution.completion.clone();
     crate::test_watchdog::watchdog(
@@ -351,6 +354,7 @@ async fn byte_backpressure_does_not_block_stop_or_starve_stderr_only_output() {
     )
     .await
     .unwrap();
+    drop(retained);
     let (_, done) = collect(execution).await;
     assert!(!done.output_complete);
 }
@@ -426,23 +430,13 @@ async fn last_handle_drop_requests_cleanup_and_natural_exit_kills_term_ignoring_
 #[cfg(unix)]
 #[tokio::test]
 async fn leading_dash_command_is_a_script_not_a_bash_option() {
-    let root = tempfile::tempdir().unwrap();
-    // Use a PATH command with a leading dash, not a coreutils multicall symlink:
-    // the latter rejects an argv[0] that does not match its applet name. Omit
-    // the shebang to cover Bash's script fallback rather than kernel dispatch.
-    let command = root.path().join("-x");
-    std::fs::write(&command, "printf '%s\\n' \"$@\"\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // This fixture has no shebang, exercising Bash's script fallback.
+    let fixtures =
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/shell"));
     let mut config = config();
     config.shell.env.insert(
         "PATH".into(),
-        format!(
-            "{}:{}",
-            root.path().display(),
-            std::env::var("PATH").unwrap()
-        )
-        .into(),
+        format!("{}:{}", fixtures.display(), std::env::var("PATH").unwrap()).into(),
     );
     let (chunks, completion) = collect(spawn(&config, args("-x 'arg space'")).await).await;
     assert_eq!(
@@ -725,11 +719,10 @@ async fn lifeline_exec_failure_and_executable_script_fallback_preserve_spawn_con
     .err()
     .expect("missing program must fail spawn");
     assert_eq!(error.code, ErrorCode::IoFailed);
-    use std::os::unix::fs::PermissionsExt;
-    let wrapper = root.path().join("wrapper");
-    std::fs::write(&wrapper, b"printf 'wrapper:%s' \"$5\"; exit 7\n").unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
-    cfg.shell.executable = Some(wrapper);
+    cfg.shell.executable = Some(PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/shell/exec-fallback"
+    )));
     let (chunks, done) = collect(spawn(&cfg, args("unaltered command")).await).await;
     assert_eq!(
         joined(&chunks, OutputStream::Stdout),

@@ -54,35 +54,14 @@ async fn output_batch(
     max_bytes: u64,
     max_delay: std::time::Duration,
 ) -> Option<Vec<OutputChunk>> {
-    let first = match pending.take() {
-        Some(chunk) => chunk,
-        None => match events.recv().await? {
-            ShellEvent::Output(chunk) => chunk,
-            ShellEvent::Stdin { .. } => panic!("raw shell emitted owner-only fact"),
-        },
+    let mut carry = pending.take().map(ShellEvent::Output);
+    let output = event_batch(events, &mut carry, max_bytes, max_delay).await;
+    let output_only = |event| match event {
+        ShellEvent::Output(chunk) => chunk,
+        ShellEvent::Stdin { .. } => panic!("raw shell emitted owner-only fact"),
     };
-    let deadline = tokio::time::Instant::now() + max_delay;
-    let mut bytes = first.bytes.len() as u64;
-    let mut batch = vec![first];
-    while bytes < max_bytes {
-        tokio::select! {
-            biased;
-            _ = tokio::time::sleep_until(deadline) => break,
-            event = events.recv() => match event {
-                None => break,
-                Some(ShellEvent::Stdin{..})=>panic!("raw shell emitted owner-only fact"),
-                Some(ShellEvent::Output(chunk)) => {
-                    if bytes + chunk.bytes.len() as u64 > max_bytes {
-                        *pending = Some(chunk);
-                        break;
-                    }
-                    bytes += chunk.bytes.len() as u64;
-                    batch.push(chunk);
-                }
-            },
-        }
-    }
-    Some(batch)
+    *pending = carry.map(output_only);
+    output.map(|events| events.into_iter().map(output_only).collect())
 }
 
 #[derive(Clone)]

@@ -250,13 +250,10 @@ impl Fixture {
                         shell_placement_changes: vec![],
                         reasoning_activity: vec![],
                     };
-                    tokio::spawn(async move {
-                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                        let _ = invocation.reply.send(Response::success(
-                            invocation.request.operation_id.clone(),
-                            serde_json::to_value(result).unwrap(),
-                        ));
-                    });
+                    let _ = invocation.reply.send(Response::success(
+                        invocation.request.operation_id.clone(),
+                        serde_json::to_value(result).unwrap(),
+                    ));
                     continue;
                 }
                 if matches!(&invocation.request.command, Command::EventsWait(a) if a.change_cursor.is_some())
@@ -486,27 +483,23 @@ impl Fixture {
     }
     async fn queued_chat(&self, thread: &str) {
         let target = thread.to_owned();
-        crate::test_watchdog::watchdog("tests/exec_client.rs: queued_chat", async {
-            loop {
-                let id = target.clone();
-                let count = self
-                    .owner
-                    .db
-                    .call(move |db| {
-                        Ok(receipt_senders(db, Some(&id))
-                            .iter()
-                            .filter(|s| {
-                                s.kind == shellboy_protocol::sender::SenderKind::ExternalCli
-                            })
-                            .count())
-                    })
-                    .await
-                    .unwrap();
-                if count > 0 {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        crate::test_watchdog::wait_for_condition("tests/exec_client.rs: queued_chat", async || {
+            let id = target.clone();
+            let count = self
+                .owner
+                .db
+                .call(move |db| {
+                    Ok(receipt_senders(db, Some(&id))
+                        .iter()
+                        .filter(|s| s.kind == shellboy_protocol::sender::SenderKind::ExternalCli)
+                        .count())
+                })
+                .await
+                .unwrap();
+            if count > 0 {
+                return Some(());
             }
+            None
         })
         .await
         .unwrap();
@@ -2250,10 +2243,8 @@ impl SharedOut {
         String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
     }
     async fn until_contains(&self, needle: &str) {
-        crate::test_watchdog::watchdog("chat output", async {
-            while !self.text().contains(needle) {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
+        crate::test_watchdog::wait_for_condition("chat displays expected output", async || {
+            self.text().contains(needle).then_some(())
         })
         .await
         .unwrap();
@@ -2320,21 +2311,14 @@ async fn chat_existing_turn_message_that_is_not_applied_is_a_held_notice() {
     fixture.queued_chat(&accepted.thread_id).await;
     let db = fixture.owner.db.clone();
     let thread = accepted.thread_id.clone();
-    let holder = tokio::spawn(async move {
-        loop {
-            let thread = thread.clone();
-            let _ = db
-                .call(move |db| {
-                    db.execute(
-                        "UPDATE receipt SET state='held' WHERE target_thread_id=?1 AND json_extract(sender_json,'$.kind')='external_cli'",
-                        [thread],
-                    )?;
-                    Ok(())
-                })
-                .await;
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    });
+    db.call(move |db| {
+        let held = db.execute(
+            "UPDATE receipt SET state='held', hold_reason='run_completion' WHERE target_thread_id=?1 AND json_extract(sender_json,'$.kind')='external_cli'",
+            [thread],
+        )?;
+        assert_eq!(held, 1, "the queued chat receipt must be held before the Run proceeds");
+        Ok(())
+    }).await.unwrap();
     initial.reply.send(answer("initial answer")).unwrap();
     let responder = tokio::spawn({
         let mut incoming = std::mem::replace(&mut fixture.incoming, mpsc::channel(1).1);
@@ -2360,7 +2344,6 @@ async fn chat_existing_turn_message_that_is_not_applied_is_a_held_notice() {
         !lines.iter().any(|l| l["type"] == "end_message"),
         "{lines:?}"
     );
-    holder.abort();
     responder.abort();
     fixture.close().await;
 }
@@ -2560,13 +2543,11 @@ async fn chat_resync_required_rereads_and_follows_to_the_end() {
         .unwrap()
         .unwrap();
     // The Turn cannot end while this reply is held, so chat must wait again and be served.
-    crate::test_watchdog::watchdog("chat to receive the resync", async {
-        while fixture
+    crate::test_watchdog::wait_for_condition("chat receives resync", async || {
+        (!fixture
             .resync_next
-            .load(std::sync::atomic::Ordering::SeqCst)
-        {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+            .load(std::sync::atomic::Ordering::SeqCst))
+        .then_some(())
     })
     .await
     .unwrap();

@@ -997,17 +997,15 @@ async fn turn_created_from_queued_input_is_announced_while_the_rate_gate_is_held
         .send((429, json!({"error":{"message":"fixture rate limit"}})))
         .unwrap();
     // Wait until the 429 is processed (the gate is set before the Turn leaves running).
-    watchdog("rate limit processed", async {
-        while count(
+    crate::test_watchdog::wait_for_condition("rate limit processed", async || {
+        (count(
             &control,
             "SELECT count(*) FROM turn WHERE thread_id=?1 AND state='recovery_wait'",
             &b,
         )
         .await
-            == 0
-        {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+            != 0)
+            .then_some(())
     })
     .await
     .unwrap();

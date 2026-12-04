@@ -135,22 +135,20 @@ async fn send(
 }
 async fn run_state(control: &Control, run: &str, expected: &str) {
     let run = run.to_owned();
-    crate::test_watchdog::watchdog("tests/revisit.rs: run_state", async {
-        loop {
-            let id = run.clone();
-            let state: String = control
-                .store
-                .database
-                .call(move |db| {
-                    Ok(db.query_row("SELECT state FROM run WHERE id=?1", [id], |r| r.get(0))?)
-                })
-                .await
-                .unwrap();
-            if state == expected {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
+    crate::test_watchdog::wait_for_condition("tests/revisit.rs: run_state", async || {
+        let id = run.clone();
+        let state: String = control
+            .store
+            .database
+            .call(move |db| {
+                Ok(db.query_row("SELECT state FROM run WHERE id=?1", [id], |r| r.get(0))?)
+            })
+            .await
+            .unwrap();
+        if state == expected {
+            return Some(());
         }
+        None
     })
     .await
     .expect("Run lifecycle watchdog");
@@ -620,15 +618,21 @@ async fn recovery_wait_hands_waiting_messages_to_the_ordinary_recovery_rules() {
         .unwrap();
     let target = run.clone();
     let control = f.control.clone();
-    crate::test_watchdog::watchdog("tests/revisit.rs: recovery_wait", async move {
-        loop {
-            let id = target.clone();
-            let recovery = control.store.database.call(move |db| Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state='recovery_wait')",[id],|r|r.get::<_,bool>(0))?)).await.unwrap();
-            if recovery {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+    crate::test_watchdog::wait_for_condition("tests/revisit.rs: recovery_wait", async || {
+        let id = target.clone();
+        let recovery = control
+            .store
+            .database
+            .call(move |db| {
+                Ok(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state='recovery_wait')",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        recovery.then_some(())
     })
     .await
     .unwrap();
@@ -696,15 +700,10 @@ async fn complete_message_waits_for_owned_background_shell() {
         .unwrap();
     let id = run.clone();
     let control = f.control.clone();
-    crate::test_watchdog::watchdog("tests/revisit.rs: owned shell turn", async move {
-        loop {
+    crate::test_watchdog::wait_for_condition("tests/revisit.rs: owned shell turn", async || {
             let target = id.clone();
             let done = control.store.database.call(move |db| Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting'))",[target],|r|r.get::<_,bool>(0))?)).await.unwrap();
-            if done {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        done.then_some(())
     })
     .await
     .unwrap();
@@ -858,15 +857,10 @@ async fn never_ending_background_shell_keeps_run_live_is_named_everywhere_and_is
         .unwrap();
     let id = run.clone();
     let control = f.control.clone();
-    crate::test_watchdog::watchdog("tests/revisit.rs: stuck shell turn end", async move {
-        loop {
+    crate::test_watchdog::wait_for_condition("tests/revisit.rs: stuck shell turn end", async || {
             let target = id.clone();
             let ended = control.store.database.call(move |db| Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting'))",[target],|r|r.get::<_,bool>(0))?)).await.unwrap();
-            if ended {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        ended.then_some(())
     })
     .await
     .unwrap();

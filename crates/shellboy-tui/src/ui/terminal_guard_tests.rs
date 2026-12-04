@@ -9,7 +9,6 @@ use std::{
     io::Read,
     os::fd::{AsRawFd, FromRawFd},
     process::{Command, Stdio},
-    time::Duration,
 };
 const FIXTURE: &str = "SHELLBOY_TERMINAL_PANIC_FIXTURE";
 const KEYBOARD_SUPPORT_FIXTURE: &str = "SHELLBOY_TERMINAL_KEYBOARD_SUPPORT_FIXTURE";
@@ -142,7 +141,24 @@ fn run_fixture(mode: &str, keyboard_support: bool) -> (std::process::ExitStatus,
             child.wait().unwrap();
             panic!("fixture watchdog: {}", String::from_utf8_lossy(&output));
         }
-        std::thread::sleep(Duration::from_millis(2));
+        let remaining = deadline
+            .at()
+            .saturating_duration_since(std::time::Instant::now());
+        let millis = i32::try_from(remaining.as_millis()).unwrap().max(1);
+        let mut fd = libc::pollfd {
+            fd: master.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // Only our live PTY is observed; the outer watchdog still kills and waits on expiry.
+        if unsafe { libc::poll(&mut fd, 1, millis) } < 0 {
+            let error = io::Error::last_os_error();
+            assert_eq!(
+                error.kind(),
+                io::ErrorKind::Interrupted,
+                "fixture PTY poll: {error}"
+            );
+        }
     }
 }
 fn at(bytes: &[u8], needle: &[u8]) -> usize {

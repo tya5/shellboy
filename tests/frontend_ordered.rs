@@ -76,7 +76,7 @@ async fn update<T>(
     receive: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     mut take: impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
 ) -> T {
-    crate::test_watchdog::watchdog("tests/frontend_ordered.rs: update", async {
+    crate::test_watchdog::wait_for_condition("tests/frontend_ordered.rs: update", async || {
         loop {
             match receive.try_recv() {
                 Ok(UiUpdate::SavedMessage {
@@ -95,20 +95,18 @@ async fn update<T>(
                         status,
                         message: None,
                     }) {
-                        break value;
+                        return Some(value);
                     }
                     if let Some(value) = take(*history) {
-                        break value;
+                        return Some(value);
                     }
                 }
                 Ok(value) => {
                     if let Some(value) = take(value) {
-                        break value;
+                        return Some(value);
                     }
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    tokio::time::sleep(Duration::from_millis(2)).await
-                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
                 Err(error) => panic!("{error}"),
             }
         }
@@ -118,7 +116,8 @@ async fn update<T>(
 }
 async fn settled(control: &Control, thread: &str) {
     let thread = thread.to_owned();
-    crate::test_watchdog::watchdog("tests/frontend_ordered.rs: settled",async {loop {let thread=thread.clone();if control.store.database.call(move|db|Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[thread],|r|r.get::<_,bool>(0))?)).await.unwrap(){break;}tokio::time::sleep(Duration::from_millis(2)).await;}}).await.unwrap();
+    crate::test_watchdog::wait_for_condition("tests/frontend_ordered.rs: settled", async || {let thread=thread.clone();if control.store.database.call(move|db|Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[thread],|r|r.get::<_,bool>(0))?)).await.unwrap(){return Some(());}None
+    }).await.unwrap();
 }
 async fn send(control: &Arc<Control>, thread: &str, text: &str) {
     let response = control
