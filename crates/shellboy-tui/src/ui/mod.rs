@@ -889,7 +889,8 @@ impl<H: Host> UiState<H> {
     pub fn take_deferred_actions(&mut self) -> Vec<UiAction<H::ClientOperation>> {
         self.take_deferred_actions_at(Instant::now())
     }
-    fn take_deferred_actions_at(&mut self, now: Instant) -> Vec<UiAction<H::ClientOperation>> {
+    /// Collect deferred actions using the caller's monotonic observation time.
+    pub fn take_deferred_actions_at(&mut self, now: Instant) -> Vec<UiAction<H::ClientOperation>> {
         let generation = self.thread_browser.generation();
         let browser_visible = self.top_overlay() == Some(overlay::Overlay::Threads);
         // Only the latest bounded visibility/filter observation is useful. A
