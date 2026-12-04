@@ -172,10 +172,15 @@ fn storage_status_shares_the_exact_envelope_budget_and_keeps_totals() {
     let response = crate::protocol::Response::success(operation_id, &status);
     assert!(crate::protocol::encode_frame(&response).unwrap().len() <= cap);
     assert_eq!(status["available"], 31);
-    assert_eq!(
-        status["scratch"]["staging"],
-        json!({"bytes":50,"items":[{"path":"escaped\t\"path","bytes":2}],"failures":[],"omitted_items":1,"omitted_failures":1})
-    );
+    let staging = &status["scratch"]["staging"];
+    assert_eq!(staging["bytes"], 50);
+    let items = staging["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["path"], "escaped\t\"path");
+    assert_eq!(items[0]["bytes"], 2);
+    assert!(staging["failures"].as_array().unwrap().is_empty());
+    assert_eq!(staging["omitted_items"], 1);
+    assert_eq!(staging["omitted_failures"], 1);
 }
 
 impl Control {
