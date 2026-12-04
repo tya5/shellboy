@@ -265,11 +265,21 @@ async fn natural_shell_exit_and_stop_reclaim_job_descendants() {
     let pid: String = String::from_utf8(out).unwrap();
     assert!(!pid.is_empty());
     assert!(done.forced && done.group_cleanup_confirmed && done.output_complete);
-    let execution = spawn(args("Start-Sleep 30")).await;
+    let root = tempfile::tempdir().unwrap();
+    let execution = ShellSupervisor::new(&config())
+        .spawn(
+            "explicit-stop".into(),
+            root.path().to_owned(),
+            args("Start-Sleep 30"),
+            BTreeMap::new(),
+        )
+        .await
+        .unwrap();
     execution.handle.stop();
     execution.handle.stop();
     let (_, _, done) = collect(execution).await;
     assert_eq!(done.state, ShellState::Stopped);
+    assert!(done.process_exit_failure.is_none());
     assert!(done.forced && done.group_cleanup_confirmed);
 }
 
