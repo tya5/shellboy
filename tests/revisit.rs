@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use shellboy::{app::DataOwner, control::Control, protocol::*};
 use shellboy_protocol::history_reply::RevisitSummary;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,

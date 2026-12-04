@@ -276,7 +276,6 @@ async fn activity_uses_recorded_run_turn_attempt_priority_and_remains_read_only(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn activity_delivery_observes_the_new_selection() {
     use shellboy::{app::DataOwner, control::Control, ipc::LocalServer};
-    use std::time::Duration;
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
     std::fs::write(&config, "").unwrap();

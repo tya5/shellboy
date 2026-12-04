@@ -9,7 +9,7 @@ use shellboy::{
 };
 use shellboy_protocol::history_reply::HistoryWindow;
 use shellboy_tui::ui_update::UiUpdate;
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{collections::VecDeque, sync::Arc};
 #[path = "runtime_features/compaction_failure_memory.rs"]
 mod compaction_failure_memory;
 use tokio::{

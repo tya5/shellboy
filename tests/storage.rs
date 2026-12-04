@@ -1,5 +1,4 @@
 use std::sync::mpsc as sync_mpsc;
-use std::time::Duration;
 
 use rusqlite::{Connection, params};
 use shellboy::storage::{DbWorker, SCHEMA_VERSION, StorageError};

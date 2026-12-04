@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use shellboy::{app::DataOwner, control::Control, protocol::*};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},

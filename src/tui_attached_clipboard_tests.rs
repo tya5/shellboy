@@ -363,7 +363,7 @@ use crate::{
     protocol::ErrorCode,
 };
 use shellboy_tui::ui_action::CommandSubmission;
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 struct FailedClipboard;

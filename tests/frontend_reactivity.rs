@@ -414,7 +414,7 @@ impl Fixture {
             async || {
                 self.ui
                     .deferred_action_wait(Instant::now())
-                    .filter(Duration::is_zero)
+                    .filter(std::time::Duration::is_zero)
             },
         );
         tokio::select! {

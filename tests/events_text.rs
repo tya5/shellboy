@@ -10,7 +10,7 @@ use shellboy::{
         ThreadSetArgs,
     },
 };
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
