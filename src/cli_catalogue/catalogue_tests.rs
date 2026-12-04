@@ -175,18 +175,33 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
             .iter()
             .any(|binding| binding.path.join(" ") == "storage vacuum")
     );
+    // Scratch cleanup is explicit local maintenance, not an owner operation.
     let clear = leaves
         .remove("storage clear")
-        .expect("tracked standalone clear path");
-    assert!(
-        clear
-            .get_arguments()
-            .any(|arg| arg.get_long() == Some("logs"))
+        .expect("standalone scratch cleanup");
+    let group = clear
+        .get_arguments()
+        .find(|arg| arg.get_id() == "group")
+        .unwrap();
+    assert_eq!(
+        group
+            .get_possible_values()
+            .iter()
+            .map(|value| value.get_name())
+            .collect::<Vec<_>>(),
+        ["vacuum", "staging", "installer", "rollbacks"]
     );
+    for flag in ["logs", "file", "confirm-no-install"] {
+        assert!(
+            clear
+                .get_arguments()
+                .any(|arg| arg.get_long() == Some(flag))
+        );
+    }
     assert!(
         !CLI_BINDINGS
             .iter()
-            .any(|binding| binding.path.join(" ") == "storage clear")
+            .any(|binding| binding.path == ["storage", "clear"])
     );
     // A standalone read-only debug client (#137), deliberately not a TUI form:
     // it reads the database directly and never routes through an owner.

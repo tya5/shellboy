@@ -779,7 +779,6 @@ See [Configuration](configuration.md#all-sections-and-defaults) for settings and
 If `events wait` rejects a cursor because it is ahead of the owner, omit
 `--change-cursor` to take a fresh baseline.
 
-
 #### Inspect and remove maintenance scratch
 
 `storage status` reports `scratch` group sizes and paths. Listing is read-only;
@@ -793,7 +792,7 @@ clearing. Nothing in this inventory is deleted automatically.
 | `shellboy storage clear vacuum` | Stops if the selected data directory is owned. With the owner stopped, removes only named VACUUM scratch under its existing owner lock. |
 | `shellboy storage clear staging --file PATH` | Name one exact path from status. Preserve and inspect it first: it may be the only copy. A live or unverified writer blocks removal, even with the exact path. Use the same `--config` and `--data-dir` selections as the owner. |
 | `shellboy storage clear installer --confirm-no-install` | Inspect installer downloads and destination stages first. The command cannot rule out a surviving child: pass the flag only after confirming no installer or child still uses the scratch. A live or unverified installer PID still blocks removal. |
-| `shellboy storage clear rollbacks` | Lists and then explicitly attempts to delete old installer backups, not the current executable. It refuses a live installer PID. Windows rejects deletion of a mapped executable; on Unix a running process keeps its open image after unlink. |
+| `shellboy storage clear rollbacks` | Explicitly attempts to delete old installer backups, not the current executable. It refuses a live installer PID. Windows rejects deletion of a mapped executable; on Unix a running process keeps its open image after unlink. |
 
 If some paths cannot be removed, the command exits unsuccessfully and reports
 both `removed` paths and individual `failures` under `error.details`.
