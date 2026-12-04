@@ -623,26 +623,34 @@ mod tests {
             let result = upload(&data, instance, STANDARD.encode(bytes), bytes.len(), None).await;
             assert_eq!(result.error.unwrap().code, ErrorCode::InvalidArgument);
         }
-        for filename in [
-            None,
-            Some(""),
-            Some("../escape"),
-            Some("dir\\file"),
-            Some("report:stream"),
-            Some("report."),
-            Some("report "),
-            Some("line\nname"),
+        let too_long = "a".repeat(218);
+        for (kind, filename) in [
+            (Some(AttachmentKind::File), None),
+            (Some(AttachmentKind::File), Some("")),
+            (Some(AttachmentKind::File), Some("../escape")),
+            (Some(AttachmentKind::File), Some("dir\\file")),
+            (Some(AttachmentKind::File), Some("report:stream")),
+            (Some(AttachmentKind::File), Some("report.")),
+            (Some(AttachmentKind::File), Some("report ")),
+            (Some(AttachmentKind::File), Some("line\nname")),
+            (Some(AttachmentKind::File), Some(too_long.as_str())),
+            (None, Some("not-for-image.txt")),
         ] {
-            let result = image_call(
-                &data,
-                instance,
-                DraftImageAction::Begin {
-                    encoded_bytes: 1,
-                    kind: Some(AttachmentKind::File),
-                    filename: filename.map(str::to_owned),
-                },
-            )
-            .await;
+            // Exercise owner admission without the native client's validation shortcut.
+            let result = control
+                .request(crate::protocol::Request::new(
+                    crate::control::mint_operation_id(&control.store.operation_epoch.current()),
+                    Command::DraftImage(DraftImageArgs {
+                        instance_id: instance.clone(),
+                        draft_id: "formats".into(),
+                        action: DraftImageAction::Begin {
+                            encoded_bytes: 1,
+                            kind,
+                            filename: filename.map(str::to_owned),
+                        },
+                    }),
+                ))
+                .await;
             assert_eq!(result.error.unwrap().code, ErrorCode::InvalidArgument);
         }
         let limit = control
