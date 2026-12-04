@@ -318,6 +318,8 @@ display annotations and valid defaults. Defaults do not fill missing answers.
 Nested objects, references, `pattern`, `multipleOf`, extra keywords, and
 undeclared answer fields are refused. Limits: 3 KiB schema, 8 KiB answer,
 32 properties and 64 choices per field, also subject to the draft limit.
+Integers must be integral and within ±(2^53−1); other numbers use finite binary64.
+The same rule applies to numeric bounds and defaults.
 
 ```sh
 shellboy message get --message ASK_ID
