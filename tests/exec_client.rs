@@ -481,29 +481,6 @@ impl Fixture {
                 .unwrap();
         (accepted, request)
     }
-    async fn queued_chat(&self, thread: &str) {
-        let target = thread.to_owned();
-        crate::test_watchdog::wait_for_condition("tests/exec_client.rs: queued_chat", async || {
-            let id = target.clone();
-            let count = self
-                .owner
-                .db
-                .call(move |db| {
-                    Ok(receipt_senders(db, Some(&id))
-                        .iter()
-                        .filter(|s| s.kind == shellboy_protocol::sender::SenderKind::ExternalCli)
-                        .count())
-                })
-                .await
-                .unwrap();
-            if count > 0 {
-                return Some(());
-            }
-            None
-        })
-        .await
-        .unwrap();
-    }
     async fn queued_exec(&self, thread: &str) {
         let mut events = self.control.subscribe();
         let target = thread.to_owned();
@@ -1801,13 +1778,16 @@ async fn end_mode_interruption_sends_one_wait_and_leaves_the_target_running() {
 // ---- shellboy chat: thin client over the same owner RPCs ----
 
 fn chat_command(fixture: &Fixture, args: &[&str]) -> tokio::process::Command {
+    chat_command_at(fixture.root.path(), args)
+}
+fn chat_command_at(root: &Path, args: &[&str]) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"));
     command
         .arg("--data-dir")
-        .arg(fixture.root.path().join("data"))
+        .arg(root.join("data"))
         .arg("chat")
         .args(args)
-        .current_dir(fixture.root.path())
+        .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2294,10 +2274,62 @@ async fn chat_run_end_provider_failure_and_recovery_wait_end_with_four_not_a_pol
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn chat_existing_turn_message_that_is_not_applied_is_a_held_notice() {
-    let mut fixture = Fixture::new().await;
-    let (accepted, initial) = fixture.active().await;
-    let mut command = chat_command(&fixture, &["--json", "--thread", &accepted.thread_id]);
-    let mut child = command.spawn().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let owner = DataOwner::start(
+        Some(config),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    let (requests, mut incoming) = mpsc::channel::<shellboy::ipc::Invocation>(4);
+    let server = LocalServer::bind(&owner, requests).await.unwrap();
+    let dispatcher = tokio::spawn(async move {
+        // This is a CLI rendering witness: return one exact held receipt
+        // for the submitted message, independent of a finished existing Turn.
+        const THREAD: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+        const RUN: &str = "aaaaaaaa-0000-4000-8000-000000000002";
+        const TURN: &str = "aaaaaaaa-0000-4000-8000-000000000003";
+        const MESSAGE: &str = "aaaaaaaa-0000-4000-8000-000000000004";
+        let mut supplied_held = false;
+        while let Some(call) = incoming.recv().await {
+            let result = match call.request.command {
+                Command::ThreadList(_) => json!({"items": []}),
+                Command::ThreadCreate(_) => json!({"thread_id": THREAD}),
+                Command::EventsWait(args) if args.change_cursor.is_none() => json!({
+                    "status":"baseline", "change_cursor":"fixture", "changes":[], "more":false,
+                    "config_changed":false, "index_changed":false, "retention_changed":false
+                }),
+                Command::MessageSend(args) => {
+                    assert_eq!(args.thread_id.as_deref(), Some(THREAD));
+                    assert_eq!(args.text, "added");
+                    json!({"message_id": MESSAGE,"thread_id": THREAD,"run_id": RUN,
+                        "turn_id": TURN,"delivery_status":"accepted","assignment":"existing_turn"})
+                }
+                Command::TurnGet(args) => {
+                    assert_eq!(args.turn_id, TURN);
+                    json!({"turn_id":TURN,"run_id":RUN,"thread_id":THREAD,"state":"completed",
+                        "context":{"state":"completed"},"end_message_node_id":"unrelated-answer"})
+                }
+                Command::ShellList(_) => json!({"items": []}),
+                Command::MessageGet(args) => {
+                    assert_eq!(args.message_id, MESSAGE);
+                    assert!(!supplied_held);
+                    supplied_held = true;
+                    json!({"message_id":MESSAGE,"thread_id":THREAD,"delivery_status":"held",
+                        "assignment":"existing_turn","context":{"state":"held"},"sender":{"kind":"external_cli"}})
+                }
+                other => panic!("unexpected request for held receipt: {other:?}"),
+            };
+            call.reply
+                .send(Response::success(call.request.operation_id, result))
+                .unwrap();
+        }
+        assert!(supplied_held);
+    });
+    let mut child = chat_command_at(root.path(), &["--json"]).spawn().unwrap();
     child
         .stdin
         .take()
@@ -2305,33 +2337,13 @@ async fn chat_existing_turn_message_that_is_not_applied_is_a_held_notice() {
         .write_all(b"added\n")
         .await
         .unwrap();
-    let child = tokio::spawn(async move { child.wait_with_output().await.unwrap() });
-    // Once the added message is saved, keep its receipt held while the Run proceeds; the
-    // finished Turn then is not the answer to that message.
-    fixture.queued_chat(&accepted.thread_id).await;
-    let db = fixture.owner.db.clone();
-    let thread = accepted.thread_id.clone();
-    db.call(move |db| {
-        let held = db.execute(
-            "UPDATE receipt SET state='held', hold_reason='run_completion' WHERE target_thread_id=?1 AND json_extract(sender_json,'$.kind')='external_cli'",
-            [thread],
-        )?;
-        assert_eq!(held, 1, "the queued chat receipt must be held before the Run proceeds");
-        Ok(())
-    }).await.unwrap();
-    initial.reply.send(answer("initial answer")).unwrap();
-    let responder = tokio::spawn({
-        let mut incoming = std::mem::replace(&mut fixture.incoming, mpsc::channel(1).1);
-        async move {
-            while let Some(request) = incoming.recv().await {
-                let _ = request.reply.send(answer("later answer"));
-            }
-        }
-    });
-    let output = crate::test_watchdog::watchdog("chat held", child)
-        .await
-        .unwrap()
-        .unwrap();
+    let output = crate::test_watchdog::watchdog(
+        "chat finishes with one held receipt",
+        child.wait_with_output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(output.status.code(), Some(4), "{output:?}");
     let lines = json_lines(&output);
     assert!(
@@ -2344,8 +2356,12 @@ async fn chat_existing_turn_message_that_is_not_applied_is_a_held_notice() {
         !lines.iter().any(|l| l["type"] == "end_message"),
         "{lines:?}"
     );
-    responder.abort();
-    fixture.close().await;
+    server.shutdown().await.unwrap();
+    crate::test_watchdog::watchdog("held receipt dispatcher shutdown", dispatcher)
+        .await
+        .unwrap()
+        .unwrap();
+    owner.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
