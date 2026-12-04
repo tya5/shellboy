@@ -2137,10 +2137,16 @@ fn collect_id_slots(
     value: &serde_json::Value,
     path: &mut Vec<IdPathSegment>,
     slots: &mut Vec<IdSlot>,
+    opaque_arg: Option<&str>,
 ) {
     match value {
         serde_json::Value::Object(object) => {
             for (field, child) in object {
+                if matches!(path.as_slice(), [IdPathSegment::Key(key)] if key == "args")
+                    && opaque_arg == Some(field.as_str())
+                {
+                    continue;
+                }
                 if let Some(kind) = id_kind_for_field(field) {
                     // Empty values are command-level sentinels, not IDs.
                     match child {
@@ -2178,7 +2184,7 @@ fn collect_id_slots(
                     }
                 } else {
                     path.push(IdPathSegment::Key(field.clone()));
-                    collect_id_slots(child, path, slots);
+                    collect_id_slots(child, path, slots, opaque_arg);
                     path.pop();
                 }
             }
@@ -2186,7 +2192,7 @@ fn collect_id_slots(
         serde_json::Value::Array(items) => {
             for (index, child) in items.iter().enumerate() {
                 path.push(IdPathSegment::Index(index));
-                collect_id_slots(child, path, slots);
+                collect_id_slots(child, path, slots, opaque_arg);
                 path.pop();
             }
         }
@@ -2277,23 +2283,13 @@ where
     let mut value = serde_json::to_value(&input)
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "Cannot inspect CLI target IDs"))?;
     let mut slots = Vec::new();
-    // A typed form and answer are application data, even when a property is named `thread_id`.
-    let opaque = match value.get("command").and_then(serde_json::Value::as_str) {
-        Some("message.ask") => Some("answer_schema"),
-        Some("message.reply") => Some("answer"),
-        _ => None,
-    };
-    let opaque = opaque.and_then(|key| {
-        value
-            .get_mut("args")?
-            .as_object_mut()?
-            .remove(key)
-            .map(|payload| (key, payload))
-    });
-    collect_id_slots(&value, &mut Vec::new(), &mut slots);
-    if let Some((key, payload)) = opaque {
-        value["args"][key] = payload;
-    }
+    // Typed application data is not a source of target IDs.
+    let command = value.get("command").and_then(serde_json::Value::as_str);
+    let opaque_arg = crate::typed_ask::PAYLOADS
+        .iter()
+        .find(|payload| command == Some(payload.command))
+        .map(|payload| payload.field);
+    collect_id_slots(&value, &mut Vec::new(), &mut slots, opaque_arg);
     let mut prefixes = Vec::new();
     for slot in slots {
         match slot.value.chars().count() {
@@ -2677,7 +2673,7 @@ impl Cli {
                 }),
                 MessageCommand::Ask(mut a) => {
                     let schema = if let Some(path) = a.schema.take() {
-                        let limit = crate::typed_ask::SCHEMA_BYTES;
+                        let limit = crate::typed_ask::ASK_PAYLOAD.input_bytes;
                         if path == Path::new("-") && a.text.text_stdin {
                             return Err(invalid("--schema - conflicts with --text-stdin"));
                         }
@@ -2707,23 +2703,24 @@ impl Cli {
                         sender_label,
                         reply,
                     } = a;
-                    let limit = crate::typed_ask::ANSWER_BYTES;
+                    let limit = crate::typed_ask::REPLY_PAYLOAD.input_bytes;
+                    let answer = if let Some(json) = reply.json {
+                        Some(parse_typed_json(json.as_bytes(), limit)?)
+                    } else if reply.json_stdin {
+                        Some(read_typed_json(stdin, limit).await?)
+                    } else {
+                        None
+                    };
                     C::MessageReply(if reply.decline {
                         Reply::Typed(Typed::Decline {
                             message_id,
                             sender_label,
                         })
-                    } else if let Some(json) = reply.json {
+                    } else if let Some(answer) = answer {
                         Reply::Typed(Typed::Accept {
                             message_id,
                             sender_label,
-                            answer: parse_typed_json(json.as_bytes(), limit)?,
-                        })
-                    } else if reply.json_stdin {
-                        Reply::Typed(Typed::Accept {
-                            message_id,
-                            sender_label,
-                            answer: read_typed_json(stdin, limit).await?,
+                            answer,
                         })
                     } else {
                         Reply::Text {
@@ -3156,7 +3153,15 @@ fn parse_typed_json(
     limit: usize,
 ) -> Result<serde_json::Map<String, serde_json::Value>, ApiError> {
     crate::typed_ask::check_bytes(bytes.len(), limit)?;
-    serde_json::from_slice(bytes).map_err(|_| invalid("Expected one JSON object"))
+    let invalid_json =
+        || invalid("Expected one JSON object with unique keys within the nesting limit");
+    let raw = serde_json::from_slice(bytes).map_err(|_| invalid_json())?;
+    match crate::unique_json::materialize(raw, crate::typed_ask::MAX_JSON_DEPTH)
+        .map_err(|_| invalid_json())?
+    {
+        serde_json::Value::Object(object) => Ok(object),
+        _ => Err(invalid_json()),
+    }
 }
 async fn read_typed_json<R: AsyncRead + Unpin>(
     reader: &mut R,
