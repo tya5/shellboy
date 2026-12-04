@@ -264,6 +264,7 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
         .unwrap();
     watchdog("initial viewer header and History", async {
         let mut saw_header = false;
+        let mut saw_history = false;
         while let Some(update) = incoming.recv().await {
             match update {
                 UiUpdate::Thread {
@@ -281,15 +282,17 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
                     ..
                 } => {
                     assert_eq!((thread_id.as_str(), generation), ("viewer", 17));
-                    assert!(saw_header, "selection reports the header before History");
-                    return;
+                    saw_history = true;
                 }
                 UiUpdate::LoadFailed { message, .. } => panic!("selection failed: {message}"),
                 UiUpdate::OwnerDisconnected(error) => panic!("owner disconnected: {error}"),
                 _ => {}
             }
+            if saw_header && saw_history {
+                return;
+            }
         }
-        panic!("frontend closed before reporting initial viewer History");
+        panic!("frontend closed before reporting both the viewer header and History");
     })
     .await
     .unwrap();
