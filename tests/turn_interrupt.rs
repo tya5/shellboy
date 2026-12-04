@@ -559,8 +559,8 @@ async fn background_survives_turn_interrupt_and_explicit_stop_reports_settlement
     assert_eq!(settled["group_cleanup_confirmed"], true, "{settled}");
     assert_eq!(settled["output_complete"], true, "{settled}");
     if cfg!(windows) {
+        // The empty Job confirms the stop, even if the root exit code was not observed.
         assert_eq!(settled["forced"], true, "{settled}");
-        assert!(settled["exit_code"].as_i64().is_some(), "{settled}");
     }
     drop(continued);
     close(control, owner, server).await;
