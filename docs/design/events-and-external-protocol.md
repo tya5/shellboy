@@ -196,7 +196,10 @@ stored key. Replacing or re-setting a stored key does not mark. Refused and
 no-op writes do not mark. Clients
 reread with `config.get`, which reports the file and loaded values; the hint
 carries neither a diff nor config values. This is memory-only and adds no event
-path, table, cache, or polling.
+path, table, cache, or polling. The Docs registry
+publishes the same mark inside the owner DB job after a committed registration
+add, update, or removal. Clients showing Docs sources reread `docs.source.list`;
+unchanged or refused operations do not publish a mark.
 
 An explicit background request that releases the active foreground Shell also
 records `{thread_id, execution_id, seq}` in `shell_placement_changes` (#517).

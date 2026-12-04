@@ -289,7 +289,7 @@ pub(crate) fn execute(
     db: &Connection,
     launch: &[Registration],
     request: DatabaseRequest,
-) -> Result<serde_json::Value, StorageError> {
+) -> Result<(serde_json::Value, bool), StorageError> {
     use crate::protocol::{DocsSourceListResult, ErrorCode};
     use serde_json::json;
     let (name, action) = match request {
@@ -299,7 +299,7 @@ pub(crate) fn execute(
                 .map(|row| entry(row, false))
                 .chain(launch.iter().cloned().map(|row| entry(row, true)))
                 .collect();
-            return Ok(json!(DocsSourceListResult { items }));
+            return Ok((json!(DocsSourceListResult { items }), false));
         }
         DatabaseRequest::Saved { name, action } => (name, action),
     };
@@ -309,9 +309,10 @@ pub(crate) fn execute(
     }
     let existing = saved_path(db, name)?;
     match action {
-        SavedAction::Get => Ok(
+        SavedAction::Get => Ok((
             json!({"source": Registration { name:name.clone(),path: existing.ok_or_else(missing)?.into() }}),
-        ),
+            false,
+        )),
         SavedAction::Remove { .. } => unreachable!(),
         SavedAction::Write { path, add } => {
             let saved = path.to_str().expect("validated path");
@@ -342,9 +343,10 @@ pub(crate) fn execute(
                     }
                 }
             }
-            Ok(
+            Ok((
                 json!({"source":Registration{name:name.clone(),path:path.clone()},"written":written}),
-            )
+                written,
+            ))
         }
     }
 }
@@ -356,7 +358,7 @@ pub(crate) fn command(
 ) -> Result<serde_json::Value, StorageError> {
     match resolve(&[], command) {
         Resolution::Immediate(reply) => reply.map_err(Into::into),
-        Resolution::Database(request) => execute(db, &[], request),
+        Resolution::Database(request) => execute(db, &[], request).map(|(value, _)| value),
     }
 }
 
@@ -380,7 +382,7 @@ fn remove(
     db: &Connection,
     name: &str,
     expected: Option<&str>,
-) -> Result<serde_json::Value, StorageError> {
+) -> Result<(serde_json::Value, bool), StorageError> {
     use crate::protocol::{DocsSourceRemoveResult, DocsSourceRemoveState};
     let tx = db.unchecked_transaction()?;
     let path = saved_path(&tx, name)?.ok_or_else(missing)?;
@@ -389,15 +391,18 @@ fn remove(
         tx.execute("DELETE FROM docs_source WHERE name=?1", [name])?;
     }
     tx.commit()?;
-    Ok(serde_json::json!(DocsSourceRemoveResult {
-        source: Registration {
-            name: name.into(),
-            path: path.into()
-        },
+    Ok((
+        serde_json::json!(DocsSourceRemoveResult {
+            source: Registration {
+                name: name.into(),
+                path: path.into()
+            },
+            removed,
+            written: removed,
+            state: (!removed).then_some(DocsSourceRemoveState::Changed),
+        }),
         removed,
-        written: removed,
-        state: (!removed).then_some(DocsSourceRemoveState::Changed),
-    }))
+    ))
 }
 
 fn admit(

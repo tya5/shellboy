@@ -191,9 +191,17 @@ impl Control {
             }
             request => request,
         };
+        let change_clock = self.change_clock.clone();
         self.store
             .database
-            .call(move |db| registry::execute(db, &launch.docs, request))
+            .call(move |db| {
+                let (reply, changed) = registry::execute(db, &launch.docs, request)?;
+                // An admitted DB job publishes even if its caller stops waiting.
+                if changed {
+                    change_clock.record_config_changed();
+                }
+                Ok(reply)
+            })
             .await
             .map_err(crate::app::storage_error)
     }
