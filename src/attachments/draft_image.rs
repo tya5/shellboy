@@ -200,7 +200,7 @@ impl AttachmentService {
                 let mut transfer = state.transfer.take().expect("matched transfer");
                 let bytes = std::mem::take(&mut transfer.bytes);
                 drop(transfer);
-                let image = self.save_uploaded_clipboard_png(bytes, stop).await?;
+                let image = self.save_uploaded_image(bytes, stop).await?;
                 let attachment = crate::protocol::DraftImageAttachment {
                     id: image.id.clone(),
                     path: image.path.clone(),
@@ -272,6 +272,142 @@ mod tests {
         let expired_at = Instant::now();
         assert!(expired_at >= deadline);
         assert!(state.lock().await.transfer.is_none());
+    }
+
+    #[tokio::test]
+    async fn native_draft_image_formats_share_managed_retention() {
+        let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+        control.keep_maintenance_signals_for_test();
+        let data = root.path().join("data");
+        let call = |action| {
+            crate::ipc::call(
+                &data,
+                Command::DraftImage(DraftImageArgs {
+                    instance_id: control.store.instance_id.clone(),
+                    draft_id: "formats".into(),
+                    action,
+                }),
+                None,
+                None,
+            )
+        };
+        let upload = |base64: String, len: u64| async {
+            let begin = call(DraftImageAction::Begin { encoded_bytes: len })
+                .await
+                .unwrap();
+            let DraftImageResult::Begun { upload_id } =
+                serde_json::from_value(begin.result.unwrap()).unwrap()
+            else {
+                panic!("expected upload ID");
+            };
+            assert!(
+                call(DraftImageAction::Append {
+                    upload_id: upload_id.clone(),
+                    offset: 0,
+                    base64
+                })
+                .await
+                .unwrap()
+                .ok
+            );
+            call(DraftImageAction::Commit { upload_id }).await.unwrap()
+        };
+        let managed = data.join("managed").join("clipboard");
+        // Synthetic one-pixel files in each format, encoded as for a native upload.
+        let fixtures = [
+            (
+                "png",
+                concat!(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mPgEpEDAABoAD1q9XBbAAAA",
+                    "AElFTkSuQmCC",
+                ),
+            ),
+            (
+                "jpg",
+                concat!(
+                    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwg",
+                    "JC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIy",
+                    "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QA",
+                    "FQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAA",
+                    "AAAAA//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AIiAYT//2Q==",
+                ),
+            ),
+            (
+                "gif",
+                concat!("R0lGODdhAQABAIEAAAoUHgAAAAAAAAAAACwAAAAAAQABAAAIBAABBAQAOw==",),
+            ),
+            (
+                "webp",
+                concat!("UklGRi4AAABXRUJQVlA4ICIAAABwAQCdASoBAAEAAUAmJZQCdAFAAAD+/DeBV/fU6D4r4AAA",),
+            ),
+        ];
+        let mut attachments = Vec::new();
+        let mut total = 0;
+        for (extension, encoded) in fixtures {
+            let bytes = STANDARD.decode(encoded).unwrap();
+            total += bytes.len() as u64;
+            let result = upload(encoded.into(), bytes.len() as u64).await;
+            let DraftImageResult::Committed { attachment } =
+                serde_json::from_value(result.result.unwrap()).unwrap()
+            else {
+                panic!("expected committed image");
+            };
+            let path = std::path::Path::new(&attachment.path);
+            assert_eq!(path, managed.join(format!("{}.{extension}", attachment.id)));
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            attachments.push(attachment);
+        }
+        for bytes in [
+            b"%PDF-1.7".as_slice(),
+            b"RIFF\x00\x00\x00\x00WAVE",
+            b"\x89PNG\r\n\x1a\n",
+        ] {
+            let result = upload(STANDARD.encode(bytes), bytes.len() as u64).await;
+            assert_eq!(result.error.unwrap().code, ErrorCode::InvalidArgument);
+        }
+
+        // A pass far beyond the retention window must still respect the upload pins.
+        let after_retention = chrono::Utc::now() + chrono::Duration::days(365);
+        let retained = control
+            .attachments
+            .collect_managed(after_retention)
+            .await
+            .unwrap();
+        assert_eq!(retained.protected_bytes, total);
+        assert_eq!(retained.remaining_bytes, total);
+        assert!(retained.deleted.is_empty());
+        for attachment in &attachments {
+            assert!(
+                call(DraftImageAction::Release {
+                    attachment_id: attachment.id.clone()
+                })
+                .await
+                .unwrap()
+                .ok
+            );
+        }
+        let mut pins = crate::maintenance::WorkSet::default();
+        pins.insert(crate::maintenance::Work::Pins);
+        control
+            .gc
+            .collect_kinds(pins, chrono::Utc::now())
+            .await
+            .unwrap();
+        let reclaimed = control
+            .attachments
+            .collect_managed(after_retention)
+            .await
+            .unwrap();
+        assert!(reclaimed.failed.is_empty());
+        assert_eq!(reclaimed.remaining_bytes, 0);
+        assert_eq!(reclaimed.deleted.len(), attachments.len());
+        for attachment in attachments {
+            assert!(reclaimed.deleted.contains(&attachment.id));
+            assert!(!std::path::Path::new(&attachment.path).exists());
+        }
+        server.shutdown().await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
     }
 
     #[tokio::test]

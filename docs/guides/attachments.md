@@ -97,7 +97,7 @@ the same current-content hash comparisons and change records. List observations
 include `unavailable_reason` when a path is missing or reclaimed. These facts do
 not keep a file available or replace the next send's read.
 
-Only clipboard images are saved as managed PNGs under Shellboy's data directory. This managed content allows later reuse of the saved clipboard image; it does not copy ordinary external attachments. References from drafts, selected Threads, forks, and in-flight sends protect images from reclamation. Sending holds a pin; eviction from cache does not release the content until actual use ends.
+Shellboy stores clipboard captures as managed PNGs. The native draft image transfer (`draft.image`) also accepts PNG, JPEG, GIF, and WebP, detected by their bytes. Core keeps the original upload without conversion and names it with the matching extension. Unsupported formats are refused. The managed store does not copy ordinary external attachments. References from drafts, selected Threads, forks, and in-flight sends protect images from reclamation. Sending holds a pin; eviction from cache does not release the content until actual use ends.
 
 Managed images removed from selection or drafts become candidates for age/capacity reclamation. Even after reclamation, history retains references and the reason for unavailability, but content cannot be restored. Shellboy does not unlink external files during this reclamation. Clipboard availability depends on OS and desktop/remote environment.
 

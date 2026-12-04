@@ -1749,6 +1749,10 @@ On add and update, the CLI joins a relative file path, and the relative folder o
 
 A file is returned only up to `limits.attachment_file_bytes`, and never beyond what fits base64-encoded in one 8 MiB reply (a little under 6 MiB); a larger file fails with `input_limit` (`file_too_large`), whose `details.limit_bytes` is the effective limit for that request. A missing or unreadable file is `target_unavailable`.
 
+The native `draft.image` transfer (not a CLI command) accepts PNG, JPEG, GIF,
+and WebP by signature. Core keeps the original bytes in the managed image store;
+other formats are refused. See [Attachments](attachments.md).
+
 Attachments use attachment IDs, not display names, for exact selection. Use
 `attachment list --thread THREAD --attachment ID` (repeat `--attachment` for a
 batch); this is an exact lookup with no cursor, not another discovery page.
