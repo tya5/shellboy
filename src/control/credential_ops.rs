@@ -216,13 +216,9 @@ async fn conversation_probe(name: &str, mut connection: Connection, model: &str)
     connection
         .extra_body_env
         .remove(crate::model::dialect::output_limit_key(connection.api));
-    if serde_json::to_vec(&connection.extra_body).is_ok_and(|bytes| bytes.len() > 4096) {
-        return json!({"sent":false,"ok":false,"failure":"probe_body_too_large","http_status":null});
-    }
-    let Ok(mut client) = HttpModelClient::for_connection(name, connection) else {
+    let Ok(client) = HttpModelClient::for_connection(name, connection) else {
         return json!({"sent":false,"ok":false,"failure":"invalid_configuration","http_status":null});
     };
-    client.limit_probe_extra_body(4096);
     let mut request = crate::model::response_request(
         model,
         vec![json!({"role":"user","content":"Reply OK."})],
@@ -232,7 +228,7 @@ async fn conversation_probe(name: &str, mut connection: Connection, model: &str)
     request[crate::model::THREAD_OUTPUT_LIMIT_FIELD] = json!(32);
     let session = uuid::Uuid::new_v4().to_string();
     match client
-        .response_for_thread(&session, request, CancellationToken::new(), None)
+        .response_probe(&session, request, CancellationToken::new())
         .await
     {
         Ok(response) => {
@@ -291,6 +287,7 @@ fn classify(error: &crate::model::ModelError) -> &'static str {
         ("timeout", _) => "timeout",
         ("transport", _) => "unreachable",
         ("config_missing", _) => "credential_missing",
+        ("probe_body_too_large", _) => "probe_body_too_large",
         ("config_invalid" | "invalid_config", _) => "invalid_configuration",
         _ => "response",
     }

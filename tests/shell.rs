@@ -773,3 +773,106 @@ async fn lifeline_matches_direct_launch_signal_and_exit_status() {
         );
     }
 }
+
+#[cfg(any(unix, windows))]
+#[tokio::test]
+async fn environment_backed_shell_spawn_resolves_only_winning_overrides() {
+    use shellboy::{config::Config, protocol::ShellToolArgs};
+    use std::collections::BTreeMap;
+    const CHILD: &str = "SB_TEST_554_SHELL_CHILD";
+    const COMPLETE: &str = "ENV_SHELL_WITNESS_COMPLETE";
+    if std::env::var_os(CHILD).is_none() {
+        let output = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "shell::environment_backed_shell_spawn_resolves_only_winning_overrides",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("SB_TEST_554_PARENT", "from-parent")
+            .env_remove("SB_TEST_554_ABSENT")
+            .kill_on_drop(true)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains(COMPLETE));
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let args = |command: &str| {
+        serde_json::from_value::<ShellToolArgs>(serde_json::json!({"command":command})).unwrap()
+    };
+    let args_print = if cfg!(windows) {
+        "[Console]::Write($env:SB_OUT)"
+    } else {
+        "printf '%s' \"$SB_OUT\""
+    };
+    let args_touch = if cfg!(windows) {
+        "Set-Content -LiteralPath ran -Value yes"
+    } else {
+        "touch ran"
+    };
+    let run = async |config, overlays| {
+        let mut shell = ShellSupervisor::new(&config)
+            .spawn(
+                "env-fixture".into(),
+                temp.path().to_owned(),
+                args(args_print),
+                overlays,
+            )
+            .await
+            .unwrap();
+        crate::test_watchdog::watchdog("shell environment fixture completes", async {
+            let mut output = Vec::new();
+            while let Some(ShellEvent::Output(chunk)) = shell.events.recv().await {
+                output.extend_from_slice(&chunk.bytes);
+            }
+            while shell.completion.borrow().is_none() {
+                shell.completion.changed().await.unwrap();
+            }
+            String::from_utf8(output).unwrap()
+        })
+        .await
+        .unwrap()
+    };
+    let config = Config::parse("[shell.env]\nSB_OUT = { env = 'SB_TEST_554_PARENT' }").unwrap();
+    assert_eq!(run(config, BTreeMap::new()).await, "from-parent");
+    let config = Config::parse("[shell.env]\nSB_OUT = { env = 'SB_TEST_554_ABSENT' }").unwrap();
+    let result = ShellSupervisor::new(&config)
+        .spawn(
+            "must-not-launch".into(),
+            temp.path().to_owned(),
+            args(args_touch),
+            BTreeMap::new(),
+        )
+        .await;
+    let Err(error) = result else {
+        panic!("missing environment admitted the child");
+    };
+    assert_eq!(error.code, ErrorCode::ConfigInvalid);
+    assert!(error.message.contains("SB_TEST_554_ABSENT"));
+    assert!(!temp.path().join("ran").exists());
+    let shadow = if cfg!(windows) { "sb_out" } else { "SB_OUT" };
+    assert_eq!(
+        run(
+            config,
+            BTreeMap::from([(shadow.into(), "from-launch".into())])
+        )
+        .await,
+        "from-launch"
+    );
+    #[cfg(windows)]
+    {
+        let config = Config::parse(
+            "[shell.env]\nSB_OUT = { env = 'SB_TEST_554_ABSENT' }\nsb_out = 'configured-winner'",
+        )
+        .unwrap();
+        assert_eq!(run(config, BTreeMap::new()).await, "configured-winner");
+    }
+    println!("{COMPLETE}");
+}

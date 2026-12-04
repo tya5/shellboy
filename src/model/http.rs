@@ -96,7 +96,6 @@ pub struct HttpModelClient {
     pool: Arc<RwLock<ClientPool>>,
     connection: Connection,
     connection_name: String,
-    extra_body_limit: usize,
     usage_limit: Arc<std::sync::Mutex<Option<TimedUsageLimit>>>,
     rate_gate: rate_gate::RateGate,
     diagnostics: Arc<std::sync::OnceLock<crate::diagnostics::Diagnostics>>,
@@ -196,54 +195,11 @@ impl HttpModelClient {
             })),
             connection,
             connection_name: name.into(),
-            extra_body_limit: crate::config::MAX_EXTRA_BODY_BYTES,
             usage_limit: Arc::new(std::sync::Mutex::new(None)),
             rate_gate,
             diagnostics: Arc::new(std::sync::OnceLock::new()),
         })
     }
-    pub(crate) fn limit_probe_extra_body(&mut self, limit: usize) {
-        self.extra_body_limit = limit;
-    }
-
-    fn resolve_extra_body(
-        &self,
-        request: &Value,
-        secrets: &mut Vec<String>,
-    ) -> Result<Value, ModelError> {
-        let mut extra = self.connection.extra_body.clone();
-        let mut request = request.clone();
-        let object = request.as_object_mut().ok_or_else(|| {
-            ModelError::new("input_invalid", "Expected an inference request object")
-        })?;
-        for (key, reference) in &self.connection.extra_body_env {
-            if object.contains_key(key) {
-                continue;
-            }
-            let field = format!("extra_body_env.{key}");
-            let value = reference
-                .resolve(&field, |name| std::env::var(name).ok())
-                .map_err(|error| ModelError::new("config_missing", error.to_string()))?;
-            if value.len() > self.extra_body_limit {
-                return Err(ModelError::new(
-                    "config_invalid",
-                    format!("{field}: resolved value exceeds the extra body limit"),
-                ));
-            }
-            body::register_secret(secrets, &value);
-            let value = Value::String(value);
-            extra.insert(key.clone(), value.clone());
-            object.insert(key.clone(), value);
-            if serde_json::to_vec(&extra).is_ok_and(|bytes| bytes.len() > self.extra_body_limit) {
-                return Err(ModelError::new(
-                    "config_invalid",
-                    "Resolved extra body exceeds its size limit",
-                ));
-            }
-        }
-        Ok(request)
-    }
-
     fn blocking_usage_limit(
         &self,
         bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
@@ -557,15 +513,6 @@ impl HttpModelClient {
         let consumed = Arc::new(AtomicUsize::new(0));
         let mut body_len = 0;
         if let Some(body) = request {
-            let resolved;
-            let body = if matches!(endpoint_kind, ApiEndpoint::Responses)
-                && !self.connection.extra_body_env.is_empty()
-            {
-                resolved = self.resolve_extra_body(body, &mut secrets)?;
-                &resolved
-            } else {
-                body
-            };
             let bytes = serde_json::to_vec(body)
                 .map_err(|_| ModelError::new("input_invalid", "Cannot encode HTTP request"))?;
             body_len = bytes.len();
