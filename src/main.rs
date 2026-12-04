@@ -552,7 +552,14 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
                     ipc::call_cli_wait(&data_dir, args, cli.operation_id.clone(), caller_origin)
                         .await
                 }
-                _ => ipc::call(&data_dir, prepared, cli.operation_id.clone(), caller_origin).await,
+                _ => ipc::call_with_welcome(
+                    &data_dir,
+                    prepared,
+                    cli.operation_id.clone(),
+                    caller_origin,
+                )
+                .await
+                .map(|(_, response)| response),
             }
         }
         .await;
