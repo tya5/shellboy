@@ -707,11 +707,11 @@ async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() 
             .store
             .database
             .call(move |db| {
-                db.query_row(
+                Ok(db.query_row(
                     "SELECT result_ref_json FROM operation_receipt WHERE operation_id = ?1",
                     [id],
                     |row| row.get(0),
-                )
+                )?)
             })
             .await
             .unwrap();
