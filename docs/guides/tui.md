@@ -722,7 +722,12 @@ question from the form without changing your inputs. Move with Up/Down or Tab, t
 and press Enter to choose an option or toggle a value. Delete unsets the
 focused field. Select **Send answer** or **Decline** and press Enter; Esc closes
 without sending. Core validates the submitted answer. A rejection leaves the
-form and its inputs open. Your conversation draft is separate and unchanged.
+form and its inputs open and focuses the field identified by Core, when one is
+provided. For a `date-time` field, use RFC 3339 with `Z` or a numeric UTC offset.
+An edited local date and time takes the offset for that date in the viewer's
+local timezone; for an ambiguous or nonexistent time, enter an explicit offset.
+Untouched defaults are sent unchanged. Your conversation draft is separate and
+unchanged.
 
 Option B retains existing sender glyphs. Original rows and queued requests show
 `awaiting reply`, `replied`, `ignored`, `cancelled`, or `recipient deleted` as

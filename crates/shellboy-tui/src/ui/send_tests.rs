@@ -840,6 +840,7 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
     });
     assert!(rendered(&mut ui).contains("/count: maximum"));
     assert!(!ui.composer_active());
+    ui.event(key(KeyCode::Down));
     let actions = ui.event(key(KeyCode::Enter));
     let [
         UiAction::SubmitTypedReply {
