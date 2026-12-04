@@ -9,6 +9,13 @@ invalid UTF-8 sources, and loader limits were refused. An issued shell origin
 could observe metadata but not read the body. Hosted and other-OS evidence was
 not collected locally.
 
+## External CLI attachment send (#586)
+
+`external_attachment_send_is_atomic_and_keeps_sender_label` uses a disposable
+owner to check both input modes, original managed bytes, whole-batch rejection,
+and recorded sender label and kind. Studio, ACP and installed clients are
+separate witnesses.
+
 ## Native draft attachment transfer (#571, #573)
 
 | Check | Evidence |

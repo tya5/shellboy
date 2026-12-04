@@ -677,6 +677,17 @@ answer came. Exact reply waits are released and a model sender is notified.
 Thread recipients keep their existing Run-end rule. A sender who stops waiting
 can withdraw the Ask with `message cancel`; that is not an ignore.
 
+To send local bytes with text, run `shellboy message send --thread THREAD_ID
+--sender-label Zed --text 'see this' --attach-file shot.png`. Repeat
+`--attach-file` for more files. To send bytes already in memory, use `--text`
+and pipe a JSON array such as
+`[{"name":"notes.txt","media_type":"text/plain","data":"aGk="}]` to
+`--attachments-stdin` (`data` is standard base64). Core owns the resulting
+attachments and applies its native draft transfer limits. Text and attachments
+are admitted together; neither flag changes the meaning of `--sender-label`.
+These modes require an explicit Thread and are available only to external CLI
+callers, not model shells (#586).
+
 Use `message ask --thread` to request a reply. `message send` does not request a reply. `message cancel --message MESSAGE_ID` withdraws a pending reply request without removing delivered history. A model can withdraw only its own requests; the owner can withdraw any pending request.
 
 [Delegation](delegation.md) covers parent/child stopping scope, progress reports, and recovery-wait decisions.

@@ -321,6 +321,7 @@ async fn refused_native_send_restores_the_exact_frozen_draft() {
     let refused = crate::tui_host::compose_call::<serde_json::Value>(
         &crate::tui_host::selected_owner(&control),
         Command::DraftSubmit(Box::new(DraftSubmitArgs {
+            external_send: None,
             thread_id: Some("thread".into()),
             expected_thread_revision: Some(99),
             expected_source_message: None,
@@ -875,6 +876,7 @@ async fn save_consumed_by_submit_does_not_fail_quit_or_replace_view() {
     crate::tui_host::compose_call::<serde_json::Value>(
         &selected_owner(&control),
         Command::DraftSubmit(Box::new(DraftSubmitArgs {
+            external_send: None,
             thread_id: Some(thread.clone()),
             expected_thread_revision: Some(0),
             expected_source_message: None,

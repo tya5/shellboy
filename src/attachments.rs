@@ -1427,7 +1427,7 @@ fn cache_encoding(
 pub(crate) const UNSUPPORTED_FORMAT_ERROR: &str = "Unsupported attachment format; the file was not sent. Convert it to a supported text, image, or PDF format";
 
 #[derive(Clone, Copy)]
-enum ImageFormat {
+pub(crate) enum ImageFormat {
     Png,
     Jpeg,
     Gif,
@@ -1437,7 +1437,7 @@ enum ImageFormat {
 impl ImageFormat {
     const ALL: [Self; 4] = [Self::Png, Self::Jpeg, Self::Gif, Self::Webp];
 
-    fn sniff(bytes: &[u8]) -> Option<Self> {
+    pub(crate) fn sniff(bytes: &[u8]) -> Option<Self> {
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             Some(Self::Png)
         } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {

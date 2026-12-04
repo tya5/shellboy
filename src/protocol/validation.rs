@@ -1046,6 +1046,17 @@ impl Validate for Command {
                 optional_nonempty(a.turn_id.as_deref(), "turn_id")
             }
             Self::DraftSubmit(a) => {
+                if let Some(send) = &a.external_send {
+                    validate_sender_label(send.sender_label.as_deref())?;
+                    if a.thread_id.is_none()
+                        || a.draft.edit.is_some()
+                        || a.draft.attachments.is_empty()
+                    {
+                        return Err(invalid(
+                            "External attachment sends require an existing Thread, attachment(s), and no edit",
+                        ));
+                    }
+                }
                 optional_nonempty(
                     a.expected_source_message.as_deref(),
                     "expected_source_message",

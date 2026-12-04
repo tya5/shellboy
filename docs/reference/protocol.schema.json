@@ -3782,6 +3782,29 @@
       ],
       "type": "string"
     },
+    "DraftExternalSend": {
+      "additionalProperties": false,
+      "properties": {
+        "max_model_requests": {
+          "format": "uint32",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "resume_recovery": {
+          "type": "boolean"
+        },
+        "sender_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "DraftGetArgs": {
       "additionalProperties": false,
       "properties": {
@@ -4215,6 +4238,16 @@
           "type": [
             "integer",
             "null"
+          ]
+        },
+        "external_send": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DraftExternalSend"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "thread_id": {

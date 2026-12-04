@@ -602,6 +602,19 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
                 .map_err(|e| ApiError::new(ErrorCode::ConfigInvalid, e.to_string()))?;
         let result = async {
             let caller_origin = origin(&data_dir);
+            if let Some(CliCommand::Message {
+                command: shellboy::cli::MessageCommand::Send(options),
+            }) = &cli.command
+                && (options.attachments_stdin || !options.attach_file.is_empty())
+            {
+                return shellboy::cli::send_with_attachments(
+                    options.clone(),
+                    &data_dir,
+                    caller_origin.as_ref(),
+                    cli.operation_id.clone(),
+                )
+                .await;
+            }
             let command = cli
                 .clone()
                 .into_command(cwd)

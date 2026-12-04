@@ -71,6 +71,7 @@ impl DraftSubmission {
 }
 #[derive(Debug, Clone, Default)]
 pub struct DraftSendOptions {
+    pub external_send: Option<crate::protocol::DraftExternalSend>,
     pub deliver: Deliver,
     pub submission: Option<DraftSubmission>,
     pub expected_selection_revision: Option<i64>,
@@ -102,6 +103,9 @@ pub(crate) fn draft_send_fingerprint(
         })
         .collect::<Result<Vec<_>>>()?;
     let mut intent = json!({"internal_operation":"draft_send_raw","args":args,"thread_id":thread,"text":content.text,"files":files,"deliver":options.deliver,"selection_revision":options.expected_selection_revision,"submission":options.submission});
+    if let Some(external) = &options.external_send {
+        intent["external_send"] = json!(external);
+    }
     content.fingerprint_positions(&mut intent);
     Ok(hash(serde_json::to_vec(&intent).map_err(|_| {
         error(ErrorCode::InvalidArgument, "Invalid draft request identity")
@@ -848,13 +852,16 @@ impl Store {
                             "Draft attachment selection changed; retry from the retained draft",
                         ));
                     }
+                    let external = options.external_send.as_ref();
+                    let human = external.is_none();
+                    let sender_label = external.and_then(|send| send.sender_label.clone());
                     let result = store.send_content(
                         tx,
                         &MessageSendArgs {
-                            max_model_requests: None,
-                            human: true,
-                            resume_recovery: false,
-                            sender_label: None,
+                            max_model_requests: external.and_then(|send| send.max_model_requests),
+                            human,
+                            resume_recovery: external.is_some_and(|send| send.resume_recovery),
+                            sender_label: sender_label.clone(),
                             thread_id: Some(target),
                             text: content.text.clone(),
                             deliver: options.deliver,
@@ -865,7 +872,7 @@ impl Store {
                         SendContent {
                             reply: ReplyIntent::None,
                             elements: content.new_source_elements(files.len())?,
-                            sender: crate::protocol::sender::recorded(None, None, true),
+                            sender: crate::protocol::sender::recorded(None, sender_label, human),
                         },
                     )?;
                     let node = result

@@ -1456,6 +1456,16 @@ replaces its own unfinished transfer. A different draft cannot replace it.
 Release can be repeated for an already released attachment; there is no receipt
 for it. An old instance ID cannot modify a transfer on its replacement.
 
+### External CLI attachment send (#586)
+
+`message send --attach-file` transfers local bytes through `draft.image` and then
+submits text and managed attachment markers together through `draft.submit`.
+An explicit `external_send` on a native submission uses ordinary external CLI
+sender-label and send options, not owner provenance. It cannot be combined with
+editing or creating a Thread. A rejected or unconfirmed transfer never falls
+back to a path reference or a text-only send. The client does not retry after an
+unconfirmed submission; the existing operation receipt provides reconciliation.
+
 ### Draft save and selected view
 
 `draft.save` checks the live Thread and editing draft revision, then commits
