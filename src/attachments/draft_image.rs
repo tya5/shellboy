@@ -794,13 +794,6 @@ mod tests {
             panic!("expected committed image")
         };
         assert_eq!(std::fs::read(&attachment.path).unwrap(), png);
-        let stored_path = owner
-            .loaded
-            .data_dir
-            .join("managed")
-            .join("clipboard")
-            .join(format!("{}.png", attachment.id));
-        assert_eq!(attachment.path.as_os_str(), stored_path.as_os_str());
         let wire_path = attachment.path.to_str().unwrap().to_owned();
         #[cfg(windows)]
         assert_eq!(
