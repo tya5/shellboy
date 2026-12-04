@@ -88,7 +88,7 @@ impl OwnerLock {
         _requested
     }
 
-    fn acquire_file(data_dir: &Path) -> Result<Arc<Self>, ApiError> {
+    pub(crate) fn acquire_file(data_dir: &Path) -> Result<Arc<Self>, ApiError> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
