@@ -339,6 +339,8 @@ undeclared answer fields are refused. Limits: 3 KiB schema, 8 KiB answer,
 32 properties and 64 choices per field, also subject to the draft limit.
 Core checks the parsed JSON value. An integer must be integral and within ±(2^53−1); decimal JSON values use finite binary64.
 The same rule applies to numeric bounds and defaults.
+The `email` format follows [WHATWG HTML's valid e-mail address rule](https://html.spec.whatwg.org/multipage/input.html#valid-e-mail-address)
+for `<input type=email>`. Quoted local parts and comments are not accepted.
 
 ```sh
 shellboy message get --message ASK_ID

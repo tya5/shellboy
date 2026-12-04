@@ -179,45 +179,15 @@ fn format(s: &str, kind: &str) -> bool {
     }
 }
 
+// WHATWG HTML email-state syntax: 1*(atext / ".") "@" label *("." label).
 fn email(s: &str) -> bool {
-    let Some((local, host)) = s.rsplit_once('@') else {
+    let Some((local, host)) = s.split_once('@') else {
         return false;
     };
-    if local.is_empty() || local.len() > 64 {
-        return false;
-    }
-    let local_ok = if let Some(quoted) = local.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        let mut chars = quoted.chars();
-        !quoted.is_empty()
-            && std::iter::from_fn(|| {
-                chars.next().map(|ch| {
-                    if ch == '\\' {
-                        chars.next().is_some_and(|ch| ch.is_ascii_graphic())
-                    } else {
-                        matches!(ch, '\t' | ' ' | '!' | '#'..='[' | ']'..='~')
-                    }
-                })
-            })
-            .all(|valid| valid)
-    } else {
-        local.split('.').all(|atom| {
-            !atom.is_empty()
-                && atom
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || "!#$%&'*+-/=?^_`{|}~".contains(ch))
-        })
-    };
-    if !local_ok {
-        return false;
-    }
-    if let Some(literal) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        return if let Some(ip) = literal.strip_prefix("IPv6:") {
-            ip.parse::<std::net::Ipv6Addr>().is_ok()
-        } else {
-            literal.parse::<std::net::Ipv4Addr>().is_ok()
-        };
-    }
-    host.len() <= 253
+    !local.is_empty()
+        && local
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".!#$%&'*+-/=?^_`{|}~".contains(&b))
         && host.split('.').all(|label| {
             !label.is_empty()
                 && label.len() <= 63
@@ -454,8 +424,8 @@ mod tests {
             ),
             (
                 json!({"type":"string","format":"email"}),
-                json!("\"test user\"@example.org"),
-                json!("\"test user@example.org"),
+                json!("test.user+tag@example.org"),
+                json!("test user@example.org"),
             ),
             (
                 json!({"type":"string","format":"uri"}),
@@ -509,14 +479,36 @@ mod tests {
     }
 
     #[test]
-    fn typed_ask_email_rejects_non_ascii_whitespace_and_controls() {
-        for value in [
-            "a\u{a0}b@example.org",
-            "\"a\u{85}b\"@example.org",
-            "\"a\u{7f}b\"@example.org",
-        ] {
-            assert!(!format(value, "email"));
+    fn typed_ask_email_follows_whatwg_html() {
+        // Test HTML-specific cases directly rather than against the JSON Schema email oracle.
+        let valid = [
+            "a@example.org",
+            "test.user+tag@sub.example.org",
+            "a@localhost",
+            ".a..b.@example.org",
+        ];
+        for value in valid {
+            assert!(format(value, "email"), "{value:?}");
         }
+        for value in [
+            "\"test user\"@example.org",
+            "a(comment)@example.org",
+            "a@[127.0.0.1]",
+            "a@-example.org",
+            "a@example-.org",
+            "a@example.org.",
+            "a@example@org",
+            "a\u{a0}b@example.org",
+            "a\u{85}b@example.org",
+            "a\u{7f}b@example.org",
+        ] {
+            assert!(!format(value, "email"), "{value:?}");
+        }
+        assert!(format(
+            &format!("{}@{}", "a".repeat(65), "b".repeat(63)),
+            "email"
+        ));
+        assert!(!format(&format!("a@{}", "b".repeat(64)), "email"));
     }
 
     #[test]
