@@ -565,8 +565,21 @@ pub enum DraftImageResult {
 record!(DraftImageAttachment {
     id: String,
     path: std::path::PathBuf,
+    #[schemars(description = "Absent means image, including in saved commit outcomes.")]
+    #[serde(
+        default = "draft_image_kind",
+        skip_serializing_if = "is_draft_image_kind"
+    )]
     kind: AttachmentKind
 });
+
+fn draft_image_kind() -> AttachmentKind {
+    AttachmentKind::Image
+}
+
+fn is_draft_image_kind(kind: &AttachmentKind) -> bool {
+    *kind == draft_image_kind()
+}
 
 use shellboy_protocol::draft::DraftAnchorRefusal;
 pub use shellboy_protocol::draft::{

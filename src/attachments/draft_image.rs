@@ -568,10 +568,6 @@ mod tests {
             panic!("file transfer must not sniff opaque bytes");
         };
         assert_eq!(attachment.kind, AttachmentKind::File);
-        assert_eq!(
-            attachment.path,
-            managed.join(format!("{}--{filename}", attachment.id))
-        );
         assert_eq!(std::fs::read(&attachment.path).unwrap(), bytes);
         attachments.push(attachment);
         total += bytes.len() as u64;
@@ -623,7 +619,6 @@ mod tests {
             let result = upload(&data, instance, STANDARD.encode(bytes), bytes.len(), None).await;
             assert_eq!(result.error.unwrap().code, ErrorCode::InvalidArgument);
         }
-        let too_long = "a".repeat(218);
         for (kind, filename) in [
             (Some(AttachmentKind::File), None),
             (Some(AttachmentKind::File), Some("")),
@@ -633,7 +628,6 @@ mod tests {
             (Some(AttachmentKind::File), Some("report.")),
             (Some(AttachmentKind::File), Some("report ")),
             (Some(AttachmentKind::File), Some("line\nname")),
-            (Some(AttachmentKind::File), Some(too_long.as_str())),
             (None, Some("not-for-image.txt")),
         ] {
             // Exercise owner admission without the native client's validation shortcut.

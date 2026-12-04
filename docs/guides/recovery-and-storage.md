@@ -332,7 +332,7 @@ shellboy storage collect --category managed-images
 |---|---|
 | Conversation, answers, reasoning, summaries | No automatic expiry deletion |
 | Shell pipe source | Terminal shells: seven days / total 1GiB; live work and pins protected |
-| Managed clipboard images | Seven days / total 256MiB; active use, send pins, saved drafts, and similar protection take precedence |
+| Managed files (including clipboard images and uploaded files) | Seven days / total 256MiB (`retention.clipboard_days`, `clipboard_bytes`); active selections, send pins, and saved drafts take precedence. Use `--category managed-images` for this shared category. |
 | Terminal operation receipts | Eligible after 24 hours from creation or under receipt-budget pressure. Pending and unapplied references remain protected. After outcome collection, the ID/hash metadata still prevents reexecution. |
 | External files/images | Path references; Shellboy GC never deletes external originals |
 | Deleted-Thread history bodies | Reachability GC reclaims bodies no longer needed by live forks, summary sources, and similar references |
