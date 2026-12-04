@@ -1137,7 +1137,8 @@ Use indexed meaning rather than exact wording when you need to:
 - Reuse the steps and cautions from similar work in another conversation, such as releases, installer validation, or merge-conflict handling.
 - Recover the reasons for an earlier decision in a leader, worker, or previous team's conversation.
 
-A typed History `attachment` item identifies a saved reference, not a readable
+In the native IPC History item projection, `attachment` identifies a saved
+reference, not a readable
 file. Use its `attachment_id` with the same Thread in the existing exact
 `attachment.list` read; do not substitute the node ID or infer availability.
 

@@ -1610,6 +1610,14 @@ fn validate_run_selection(value: Option<&super::ExpectedRunSelection>) -> Result
     Ok(())
 }
 
+pub(crate) fn validate_attachment_id(id: &str) -> Result<(), ApiError> {
+    nonempty(id, "attachment ID")?;
+    if id.len() > 256 {
+        return Err(invalid("attachment_ids must be unique bounded IDs"));
+    }
+    Ok(())
+}
+
 impl ValidateArgument for AttachmentListArgs {
     fn validate(&self) -> Result<(), ApiError> {
         optional_nonempty(self.thread_id.as_deref(), "thread_id")?;
@@ -1628,8 +1636,8 @@ impl ValidateArgument for AttachmentListArgs {
             }
             let mut unique = std::collections::HashSet::with_capacity(ids.len());
             for id in ids {
-                nonempty(id, "attachment ID")?;
-                if id.len() > 256 || !unique.insert(id) {
+                validate_attachment_id(id)?;
+                if !unique.insert(id) {
                     return Err(invalid("attachment_ids must be unique bounded IDs"));
                 }
             }

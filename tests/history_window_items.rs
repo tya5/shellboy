@@ -632,11 +632,15 @@ fn history_window_projects_saved_attachment_ids_in_content_order() {
             {"type":"input_text","text":"before"},
             {"type":"attachment_ref","attachment_id":id,"path":"PRIVATE_PATH"},
             {"type":"attachment_ref","attachment_id":" ","path":"PRIVATE_PATH"},
-            {"type":"attachment_ref","attachment_id":"x".repeat(257)},
             {"type":"input_image","image_url":"PRIVATE_BYTES"},
             {"type":"input_text","text":"after"}
         ]}),
     );
+    let legacy_payload = json!({"role":"user","content":[
+        {"type":"input_text","text":"legacy recovery"},
+        {"type":"attachment_ref","attachment_id":id}
+    ],"attachment_operation":{"origin":"legacy_unknown","provenance_uncertain":true}});
+    append(&mut db, "legacy", "attachment", legacy_payload.clone());
     let response = window(&db, &args()).unwrap();
     let encoded = serde_json::to_value(response).unwrap();
     let items = encoded["items"][0]["items"].as_array().unwrap();
@@ -645,22 +649,48 @@ fn history_window_projects_saved_attachment_ids_in_content_order() {
             .iter()
             .map(|item| item["kind"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        [
-            "text",
-            "attachment",
-            "unavailable",
-            "unavailable",
-            "unavailable",
-            "text"
-        ]
+        ["text", "attachment", "unavailable", "unavailable", "text"]
     );
+    assert_eq!(items[1]["attachment_id"], id);
+    let legacy_at_same_coordinate =
+        serde_json::to_value(project("node", "attachment", &legacy_payload, &[])).unwrap();
     assert_eq!(
-        items[1],
-        json!({"kind":"attachment","item_identity":"[\"node\",\"/content/1\"]","attachment_id":id})
+        items[1]["item_identity"],
+        legacy_at_same_coordinate[1]["item_identity"]
     );
-    for item in &items[2..5] {
+    for item in [&items[2], &items[3], &encoded["items"][1]["items"][1]] {
+        assert_eq!(item["kind"], "unavailable");
         assert_eq!(item["reason"], "opaque");
         assert!(item.get("attachment_id").is_none());
     }
     assert!(!encoded.to_string().contains("PRIVATE_"));
+}
+
+#[test]
+fn attachment_id_bytes_share_the_whole_node_projection_budget() {
+    let mut db = db();
+    let text = json!({"type":"input_text","text":"x".repeat(ITEM_TEXT_BYTES)});
+    let nodes = shellboy::history::items::RESPONSE_TEXT_BYTES / (ITEM_TEXT_BYTES * 2);
+    for n in 0..nodes {
+        let mut content = vec![text.clone(), text.clone()];
+        if n == nodes - 1 {
+            content.push(
+                json!({"type":"attachment_ref","attachment_id":uuid::Uuid::new_v4().to_string()}),
+            );
+        }
+        append(
+            &mut db,
+            &format!("budget{n}"),
+            "user",
+            json!({"role":"user","content":content}),
+        );
+    }
+    let response = serde_json::to_value(window(&db, &args()).unwrap()).unwrap();
+    let rows = response["items"].as_array().unwrap();
+    let [.., before, omitted] = rows.as_slice() else {
+        panic!("expected the boundary nodes")
+    };
+    assert!(before["items"].is_array());
+    assert!(omitted["items"].is_null());
+    assert_eq!(omitted["items_unavailable_reason"], "response_budget");
 }

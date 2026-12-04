@@ -206,7 +206,9 @@ pub fn project(
             {
                 let attachment_id = value.get("attachment_id").and_then(Value::as_str);
                 result.push(
-                    match attachment_id.filter(|id| !id.trim().is_empty() && id.len() <= 256) {
+                    match attachment_id.filter(|id| {
+                        crate::protocol::validation::validate_attachment_id(id).is_ok()
+                    }) {
                         Some(attachment_id) => HistoryItem::Attachment {
                             item_identity: key,
                             attachment_id: attachment_id.to_owned(),
@@ -266,7 +268,7 @@ fn tool_descriptor(value: &Value, call: bool) -> shellboy_protocol::history_repl
     }
 }
 
-pub fn text_bytes(items: &[HistoryItem]) -> usize {
+pub fn projection_bytes(items: &[HistoryItem]) -> usize {
     items
         .iter()
         .map(|item| match item {
@@ -276,9 +278,8 @@ pub fn text_bytes(items: &[HistoryItem]) -> usize {
                 descriptor.call_id.as_ref().map_or(0, String::len)
                     + descriptor.name.as_ref().map_or(0, String::len)
             }
-            HistoryItem::Attachment { .. }
-            | HistoryItem::ReasoningUnavailable { .. }
-            | HistoryItem::Unavailable { .. } => 0,
+            HistoryItem::Attachment { attachment_id, .. } => attachment_id.len(),
+            HistoryItem::ReasoningUnavailable { .. } | HistoryItem::Unavailable { .. } => 0,
         })
         .sum()
 }

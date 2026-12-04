@@ -185,7 +185,7 @@ fn window_projected(
             .map_err(sql_error)?
     };
 
-    let mut response_text_bytes = 0usize;
+    let mut response_projection_bytes = 0usize;
     let mut response_budget_exhausted = false;
     let mut window_items = Vec::with_capacity(rows.len());
     for row in rows {
@@ -270,12 +270,14 @@ fn window_projected(
             };
             payload_chars = Some(chars);
             let projected = items::project(&row.node_id, &row.kind, &payload, &links.rows);
-            let text_bytes = items::text_bytes(&projected);
-            if response_text_bytes.saturating_add(text_bytes) > items::RESPONSE_TEXT_BYTES {
+            let projection_bytes = items::projection_bytes(&projected);
+            if response_projection_bytes.saturating_add(projection_bytes)
+                > items::RESPONSE_TEXT_BYTES
+            {
                 response_budget_exhausted = true;
                 response_budget_projection()
             } else {
-                response_text_bytes += text_bytes;
+                response_projection_bytes += projection_bytes;
                 body = Some(payload);
                 window_items.push(list::history_snippet_with_items(
                     snapshot,

@@ -696,7 +696,8 @@ When using `events wait --reasoning-activity`, `reasoning_activity` lists active
 
 `shellboy history window --thread THREAD [--ordinal N [--expect-node NODE] | --node NODE] [--before 20] [--after 20] [--excerpt-chars 512]` is a read-only, cursorless read of the selected path around an anchor (the end when none is given). Items are in ascending position order. At `--excerpt-chars 0` the excerpt is empty and `payload_chars` can be null; sources over 1 MiB have a budget placeholder instead of a requested original excerpt and a null size. `execution_count_exact: false` means `execution_count` is a lower bound capped at nine, even with zero links. `before + after + 1` must be at most 200 (`invalid_argument` otherwise). `result` is `{thread_id, revision, total, items}`. `total` is the path length and `revision` is the selected-path revision, which also advances on append (earlier positions stay valid then) and on rewind and compaction (positions move). A position at or beyond `total`, a `--node` not on the path, or an `--expect-node` that is not at `--ordinal` fails with `cursor_expired` and `details.revision`/`details.total`. Cost is a few index seeks plus the window, independent of the Thread length. Unknown Thread: `thread_not_found`.
 
-With the `history.window` item projection (`items: true`), an admitted saved
+Native IPC callers can request the `history.window` item projection with
+`items: true`. The CLI command does not request this projection. An admitted saved
 attachment reference appears as `kind: "attachment"` with `item_identity` and
 `attachment_id`. The ID identifies the attachment, not its current availability.
 Use the same Thread and one ID with the existing exact `attachment.list` to
