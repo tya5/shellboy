@@ -248,8 +248,6 @@ impl<C> Request<C> {
     }
 }
 
-impl Request {}
-
 impl Request {
     /// Decode a request frame that was already parsed as JSON. On failure the
     /// caller gets the request's own non-empty `operation_id` (when it has one)
