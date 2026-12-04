@@ -1450,6 +1450,7 @@ fn protocol_v6_handshake_and_typed_results_cover_existing_wire_modes() {
 #[test]
 fn typed_status_preserves_both_existing_modes_and_rejects_ambiguous_union_matches() {
     let activity: Value = serde_json::from_str(r###"{
+        "owner_version":"1.2.3", "protocol_version":89,
         "instance_id":"i", "operation_epoch":"i.0", "observed_at":"now", "scope":"durable_only",
         "consistency":"single_sqlite_read_transaction", "fingerprint":"f",
         "limit":50,"filters":{"thread_id":null,"run_id":null,"since":null,"state":[],"all":false,"future_filter":{"x":1}},
@@ -1514,6 +1515,7 @@ fn typed_status_preserves_both_existing_modes_and_rejects_ambiguous_union_matche
     );
 
     let memory: Value = serde_json::from_str(r###"{
+        "owner_version":"1.2.3", "protocol_version":89,
         "process":{"pid":9,"platform":"linux","observed_at":"now","metrics":{
             "rss":{"bytes":null,"unavailable_reason":"not provided","future_metric_flag":true}},"future_process":"kept"},
         "caches":{"body":{"retained_bytes":null,"limit_bytes":10,"entries":null,"unavailable_reason":"unavailable"},

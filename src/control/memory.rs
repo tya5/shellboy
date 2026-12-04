@@ -25,7 +25,7 @@ impl Control {
             caches["replay"] = crate::memory::cache(replay.retained_bytes, config.history_bytes, replay.threads, "thread");
             caches["replay"]["live_bytes"] = json!(replay.live_bytes);
             caches["replay"]["pinned_bytes"] = json!(replay.pinned_bytes);
-            Ok(json!({"process":crate::memory::process_snapshot(),"caches":caches,"accounting":"Existing cache budget accounting, not total heap; snapshots are not atomic or additive"}))
+            Ok(json!({"owner_version":crate::ipc::current_owner_version().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),"protocol_version":PROTOCOL_VERSION,"process":crate::memory::process_snapshot(),"caches":caches,"accounting":"Existing cache budget accounting, not total heap; snapshots are not atomic or additive"}))
         }).await
     }
 }
@@ -43,6 +43,8 @@ mod tests {
             let first = control.request(command()).await;
             assert!(first.ok, "{first:?}");
             let first = first.result.unwrap();
+            assert_eq!(first["protocol_version"], PROTOCOL_VERSION);
+            assert!(first["owner_version"].as_str().unwrap().starts_with(env!("CARGO_PKG_VERSION")));
             assert!(first["caches"]["body"]["retained_bytes"].is_null());
             let file = root.path().join("attachment.txt");
             std::fs::write(&file,vec![b'x';65536]).unwrap();

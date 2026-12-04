@@ -1,5 +1,5 @@
 use serde_json::Value;
-use shellboy::{app::DataOwner, control::Control, ipc::LocalServer};
+use shellboy::{app::DataOwner, control::Control, ipc::LocalServer, protocol::PROTOCOL_VERSION};
 use std::process::Command;
 
 #[cfg(unix)]
@@ -90,6 +90,16 @@ fn process_help_version_and_errors_use_expected_exit_and_output() {
         let output = Command::new(binary).arg(flag).output().unwrap();
         assert!(output.status.success());
         assert!(!output.stdout.is_empty());
+        if flag == "--version" {
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap().trim(),
+                format!(
+                    "shellboy {} (protocol {})",
+                    env!("CARGO_PKG_VERSION"),
+                    PROTOCOL_VERSION
+                )
+            );
+        }
     }
     let output = Command::new(binary).arg("does-not-exist").output().unwrap();
     assert_eq!(output.status.code(), Some(1));

@@ -24,6 +24,15 @@ cursor expires. These are usage facts, not a cost estimate.
 - **Work with files or saved conversations:** [Attachments](attachments.md), [Windows shell notes](shell.md#windows-shell-notes), [keyword and semantic search](rag.md), and [compaction](history-and-search.md#compaction-and-spill).
 - **Recover or upgrade:** [Typed failures and next actions](recovery-and-storage.md#typed-failures-and-next-actions), [check whether work was accepted](recovery-and-storage.md#distinguish-acceptance-from-completion), and [back up before upgrading](../../README.md#upgrading).
 
+## Updating
+
+Update Core and the clients and services that connect to it together. Core
+refuses a different protocol version: the error names both versions and which
+side is older. Update the client to a build for Core's protocol, or use a Core
+build for the client's protocol. If a client bundles Core, update it through
+that client. Use `shellboy --version` for the local build and protocol, and
+`shellboy status` for the running owner's build and protocol.
+
 ## UI language and diagnostics
 
 When history GC has run, F1 or `/help` shows a DB / GC section with its stage,
