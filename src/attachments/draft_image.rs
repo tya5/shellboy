@@ -215,6 +215,7 @@ impl AttachmentService {
                     id: file.id.clone(),
                     path: file.path.clone(),
                     kind: file.kind,
+                    display_path: file.path.to_str().and_then(super::managed_attachment_display_path),
                 };
                 state.pins.insert(file.id.clone(), (args.draft_id, file));
                 // Native IPC opens one connection per command, so closing Commit
@@ -793,6 +794,21 @@ mod tests {
             panic!("expected committed image")
         };
         assert_eq!(std::fs::read(&attachment.path).unwrap(), png);
+        let stored_path = owner
+            .loaded
+            .data_dir
+            .join("managed")
+            .join("clipboard")
+            .join(format!("{}.png", attachment.id));
+        assert_eq!(attachment.path.as_os_str(), stored_path.as_os_str());
+        let wire_path = attachment.path.to_str().unwrap().to_owned();
+        #[cfg(windows)]
+        assert_eq!(
+            attachment.display_path.as_deref(),
+            Some(wire_path.strip_prefix(r"\\?\").unwrap())
+        );
+        #[cfg(not(windows))]
+        assert_eq!(attachment.display_path, None);
         let pinned = control.attachments.draft_images.lock().await;
         assert_eq!(pinned.pins.len(), 1);
         assert!(pinned.pins.contains_key(&attachment.id));
@@ -839,7 +855,7 @@ mod tests {
         let mut save = DraftSaveArgs {
             expected_source_message: None,
             expected_thread_revision: None,
-            thread_id,
+            thread_id: thread_id.clone(),
             draft: Box::new(crate::shared::draft::DraftSnapshot {
                 draft_id: "draft".into(),
                 revision: 2,
@@ -916,6 +932,37 @@ mod tests {
         save.draft.revision = 3;
         assert!(native(Command::DraftSave(save)).await.unwrap().ok);
         assert!(!protected().await.unwrap());
+
+        let added = native(Command::AttachmentAdd(crate::protocol::AttachmentAddArgs {
+            thread_id: Some(thread_id.clone()),
+            paths: vec![wire_path.clone()],
+            kind: crate::protocol::AttachmentKind::Image,
+        }))
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+        let listed = native(Command::AttachmentList(
+            crate::protocol::AttachmentListArgs {
+                thread_id: Some(thread_id),
+                attachment_ids: None,
+                limit: 50,
+                cursor: None,
+            },
+        ))
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+        for row in [&added[0], &listed["items"][0]] {
+            assert_eq!(row["managed"], true);
+            assert_eq!(row["path"], wire_path);
+            assert_eq!(
+                row.get("display_path").and_then(serde_json::Value::as_str),
+                attachment.display_path.as_deref()
+            );
+        }
+        assert!(protected().await.unwrap());
         server.shutdown().await.unwrap();
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
