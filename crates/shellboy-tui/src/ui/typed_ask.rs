@@ -14,6 +14,7 @@ pub(super) struct Field {
     pub required: bool,
     pub kind: Kind,
     pub draft: Option<Value>,
+    edited: bool,
 }
 
 pub(super) enum Kind {
@@ -105,6 +106,7 @@ impl Field {
             required,
             kind,
             draft: schema.get("default").cloned(),
+            edited: false,
         })
     }
 
@@ -222,6 +224,7 @@ mod tests {
 
 use super::{UiState, i18n::local, popup};
 use crate::{host::Host, queue_model::ReplyTarget, ui_action::UiAction};
+use chrono::{FixedOffset, Local, LocalResult, NaiveDateTime, SecondsFormat, TimeZone};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, layout::Rect};
 use shellboy_protocol::command_args::TypedMessageReply;
@@ -242,14 +245,19 @@ pub(super) enum FormAction {
     None,
 }
 
+enum InputError {
+    Number,
+    LocalTime,
+}
+
 pub(super) struct Form {
     pub message_id: String,
     question: Option<Question>,
     ask: TypedAsk,
     selected: usize,
-    invalid_number: bool,
+    input_error: Option<InputError>,
     pending: Option<uuid::Uuid>,
-    owner_error: Option<String>,
+    owner_error: Option<(Option<usize>, String)>,
 }
 
 impl Form {
@@ -259,7 +267,7 @@ impl Form {
             question: None,
             ask: TypedAsk::from_schema(schema)?,
             selected: 0,
-            invalid_number: false,
+            input_error: None,
             pending: None,
             owner_error: None,
         })
@@ -291,7 +299,8 @@ impl Form {
             let mut value = field.draft.take().map_or_else(String::new, input_text);
             value.extend(text.chars().filter(|ch| !ch.is_control()));
             field.draft = Some(Value::String(value));
-            self.invalid_number = false;
+            field.edited = true;
+            self.input_error = None;
         }
     }
 
@@ -309,12 +318,12 @@ impl Form {
             KeyCode::Enter => match row {
                 Row::Accept => match self.encode() {
                     Ok(answer) => return FormAction::Accept(answer),
-                    Err(index) => {
+                    Err((index, error)) => {
                         self.selected = rows
                             .iter()
                             .position(|row| matches!(row, Row::Field(field) if *field == index))
                             .unwrap();
-                        self.invalid_number = true;
+                        self.input_error = Some(error);
                     }
                 },
                 Row::Decline => return FormAction::Decline,
@@ -342,7 +351,7 @@ impl Form {
             KeyCode::Delete => {
                 if let Row::Field(index) | Row::Choice(index, _) = row {
                     self.ask.fields[index].draft = None;
-                    self.invalid_number = false;
+                    self.input_error = None;
                 }
             }
             KeyCode::Backspace => {
@@ -359,7 +368,8 @@ impl Form {
                             } else {
                                 Some(Value::String(text))
                             };
-                        self.invalid_number = false;
+                        field.edited = true;
+                        self.input_error = None;
                     }
                 }
             }
@@ -375,15 +385,58 @@ impl Form {
         FormAction::None
     }
 
-    fn encode(&self) -> Result<Map<String, Value>, usize> {
+    fn encode(&self) -> Result<Map<String, Value>, (usize, InputError)> {
+        self.encode_with_offset(|time| Local.offset_from_local_datetime(time))
+    }
+
+    fn encode_with_offset(
+        &self,
+        offset: impl Fn(&NaiveDateTime) -> LocalResult<FixedOffset>,
+    ) -> Result<Map<String, Value>, (usize, InputError)> {
         let mut answer = self.ask.answer();
         for (index, field) in self.ask.fields.iter().enumerate() {
-            if let (Kind::Number { .. }, Some(Value::String(text))) = (&field.kind, &field.draft) {
-                let number = text.parse::<serde_json::Number>().map_err(|_| index)?;
-                answer.insert(field.key.clone(), Value::Number(number));
-            }
+            let Some(Value::String(text)) = &field.draft else {
+                continue;
+            };
+            let value = match &field.kind {
+                Kind::Number { .. } => Value::Number(
+                    text.parse().map_err(|_| (index, InputError::Number))?,
+                ),
+                Kind::String { format, .. }
+                    if field.edited && format.as_deref() == Some("date-time") =>
+                {
+                    let local = ["%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%dT%H:%M"]
+                        .into_iter()
+                        .find_map(|pattern| NaiveDateTime::parse_from_str(text, pattern).ok());
+                    let Some(local) = local else {
+                        // Leave offset-bearing or malformed text for Core to judge.
+                        continue;
+                    };
+                    let offset = offset(&local)
+                        .single()
+                        .filter(|o| o.local_minus_utc() % 60 == 0)
+                        .ok_or((index, InputError::LocalTime))?;
+                    let time = local.and_local_timezone(offset).single()
+                        .ok_or((index, InputError::LocalTime))?;
+                    Value::String(time.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+                }
+                _ => continue,
+            };
+            answer.insert(field.key.clone(), value);
         }
         Ok(answer)
+    }
+
+    fn show_owner_error(&mut self, pointer: &str, keyword: &str) {
+        let field = self.ask.fields.iter().position(|field| {
+            format!("/{}", field.key.replace('~', "~0").replace('/', "~1")) == pointer
+        });
+        if let Some(index) = field {
+            self.selected = self.rows().iter()
+                .position(|row| matches!(row, Row::Field(field) if *field == index))
+                .expect("field row");
+        }
+        self.owner_error = Some((field, format!("{}: {}", plain(pointer), plain(keyword))));
     }
 
     pub(super) fn draw(
@@ -408,15 +461,20 @@ impl Form {
             .as_deref()
             .map(plain)
             .unwrap_or_default();
-        let context = self.owner_error.as_deref().unwrap_or(&description);
+        let context = match self.owner_error.as_ref() {
+            Some((None, error)) => error,
+            _ => &description,
+        };
         let footer = if self.pending.is_some() {
             local!(language, "回答を送信中", "Submitting reply")
-        } else if self.invalid_number {
+        } else if matches!(self.input_error, Some(InputError::Number)) {
             local!(
                 language,
                 "数値を入力してください | Delete 未入力",
                 "Enter a JSON number | Delete Unset"
             )
+        } else if matches!(self.input_error, Some(InputError::LocalTime)) {
+            local!(language, "UTC オフセットを入力してください", "Enter an explicit UTC offset")
         } else {
             local!(
                 language,
@@ -432,7 +490,13 @@ impl Form {
                 popup::Item::new(match row {
                     Row::Accept => local!(language, "回答を送信", "Send answer").into(),
                     Row::Decline => local!(language, "回答を辞退", "Decline").into(),
-                    Row::Field(index) => self.ask.fields[index].display(language),
+                    Row::Field(index) => {
+                        let display = self.ask.fields[index].display(language);
+                        match self.owner_error.as_ref() {
+                            Some((Some(field), error)) if *field == index => format!("{error}\n{display}"),
+                            _ => display,
+                        }
+                    }
                     Row::Choice(index, choice) => {
                         let field = &self.ask.fields[index];
                         match &field.kind {
@@ -753,16 +817,14 @@ impl<H: Host> UiState<H> {
             }
             Err(error) => {
                 form.pending = None;
-                form.owner_error = Some(
-                    if let Some(fields) = H::error_fields(&error)
-                        && let (Some(field), Some(keyword)) =
-                            (fields["field"].as_str(), fields["keyword"].as_str())
-                    {
-                        format!("{}: {}", plain(field), plain(keyword))
-                    } else {
-                        plain(H::error_message(&error))
-                    },
-                );
+                if let Some(fields) = H::error_fields(&error)
+                    && let (Some(field), Some(keyword)) =
+                        (fields["field"].as_str(), fields["keyword"].as_str())
+                {
+                    form.show_owner_error(field, keyword);
+                } else {
+                    form.owner_error = Some((None, plain(H::error_message(&error))));
+                }
             }
         }
         self.dirty = true;
@@ -774,6 +836,41 @@ mod form_tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
     use serde_json::json;
+
+    #[test]
+    fn typed_ask_local_datetime_uses_the_edited_date_and_keeps_explicit_offsets() {
+        use chrono::Datelike;
+
+        let saved = "2026-01-18T08:30:00+05:30";
+        let mut form = Form::new(
+            "ask-1".into(),
+            &json!({"type":"object","properties":{
+                "when":{"type":"string","format":"date-time","default":saved}
+            }}),
+        ).unwrap();
+        let offset = |time: &NaiveDateTime| {
+            let hours = match time.month() {
+                1 => -5,
+                7 => -4,
+                _ => return LocalResult::None,
+            };
+            LocalResult::Single(FixedOffset::east_opt(hours * 3600).unwrap())
+        };
+        let answer = |form: &Form| form.encode_with_offset(offset).ok().unwrap()["when"].clone();
+        assert_eq!(answer(&form), saved);
+        for (input, expected) in [
+            ("2026-01-18T08:30", "2026-01-18T08:30:00-05:00"),
+            ("2026-07-18T08:30:45.125", "2026-07-18T08:30:45.125-04:00"),
+            ("2026-07-18T08:30:00Z", "2026-07-18T08:30:00Z"),
+        ] {
+            form.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+            form.edit_text(input);
+            assert_eq!(answer(&form), expected);
+        }
+        form.key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        form.edit_text("2026-03-08T02:30");
+        assert!(matches!(form.encode_with_offset(offset), Err((0, InputError::LocalTime))));
+    }
 
     #[test]
     fn typed_ask_form_submits_explicit_actions() {
