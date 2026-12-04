@@ -37,7 +37,9 @@ impl FixtureClient for GatedReport {
         Ok(ClientCompletion {
             success: true,
             exit_code: None,
-            fields: [("fixture_result".into(), self.value.into())].into(),
+            fields: [("fixture_result".into(), self.value.into())]
+                .into_iter()
+                .collect(),
         })
     }
 
