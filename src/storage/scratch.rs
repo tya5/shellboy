@@ -339,7 +339,7 @@ impl<'a> Roots<'a> {
         if parent.join(name).as_os_str() != file.as_os_str() {
             return Err(invalid());
         }
-        let export = self.data.join("docs-export/shellboy");
+        let export = self.data.join("docs-export").join("shellboy");
         let (pid, dir) = if let Some(pid) =
             stage_name(name, guide_target).filter(|_| parent.as_os_str() == export.as_os_str())
         {
@@ -811,6 +811,19 @@ mod tests {
             assert!(clear(&roots, ScratchGroup::Staging, Some(path), false).is_err());
             assert!(path.exists());
         }
+        let export = root.path().join("docs-export").join("shellboy");
+        fs::create_dir_all(&export).unwrap();
+        let guide_stage = export.join(format!(
+            ".guide-{}.md.pid-{}.{}.tmp",
+            "a".repeat(64),
+            dead_writer(),
+            uuid::Uuid::new_v4()
+        ));
+        fs::write(&guide_stage, b"guide").unwrap();
+        clear(&roots, ScratchGroup::Staging, Some(&guide_stage), false).unwrap();
+        assert!(!guide_stage.exists());
+        fs::remove_dir(&export).unwrap();
+        fs::remove_dir(export.parent().unwrap()).unwrap();
         let bad_export = root.path().join("docs-export");
         fs::write(&bad_export, b"not a directory").unwrap();
         assert!(observe(&roots, ScratchGroup::Staging).iter().any(|detail| matches!(detail, Detail::Failure(failure) if failure["path"] == label(&bad_export))));
