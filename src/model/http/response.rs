@@ -362,8 +362,8 @@ impl HttpModelClient {
     }
     /// The exact conversation request body this client sends for a canonical
     /// request, and the session header value. Pure: no I/O, no credentials.
-    /// `shellboy thread request` uses the same function, so an inspected body
-    /// includes literal extras only; environment values are never read by inspection.
+    /// Inspects the wire body without reading the environment. An effective
+    /// reference makes the body unavailable, not a smaller complete body.
     pub(crate) fn wire_request(
         &self,
         request: Value,
@@ -395,8 +395,11 @@ impl HttpModelClient {
             return Ok(None);
         }
         let (mut prepared, labels) = self.wire_request_tagged(request, thread, Some(tags))?;
-        self.apply_body_extras(&mut prepared.body, BodyExtras::Inspect)?;
-        Ok(crate::model::wire_bytes::measure(&prepared.body, &labels))
+        match self.apply_body_extras(&mut prepared.body, BodyExtras::Inspect) {
+            Ok(_) => Ok(crate::model::wire_bytes::measure(&prepared.body, &labels)),
+            Err(error) if error.kind == WIRE_BODY_UNAVAILABLE => Ok(None),
+            Err(error) => Err(error),
+        }
     }
     fn wire_request_tagged(
         &self,
@@ -478,6 +481,18 @@ impl HttpModelClient {
         let object = request
             .as_object_mut()
             .ok_or_else(|| ModelError::new("protocol", "Responses request must be an object"))?;
+        let mut references = self
+            .connection
+            .extra_body_env
+            .iter()
+            .filter(|(key, _)| !object.contains_key(*key))
+            .peekable();
+        if matches!(policy, BodyExtras::Inspect) && references.peek().is_some() {
+            return Err(ModelError::new(
+                WIRE_BODY_UNAVAILABLE,
+                "wire form: environment-backed request body values are not available offline",
+            ));
+        }
         let mut actual = serde_json::Map::new();
         for (key, value) in &self.connection.extra_body {
             if !object.contains_key(key) {
@@ -501,10 +516,7 @@ impl HttpModelClient {
                 )
             };
             let mut raw_bytes = 0_usize;
-            for (key, reference) in &self.connection.extra_body_env {
-                if object.contains_key(key) {
-                    continue;
-                }
+            for (key, reference) in references {
                 let field = format!("extra_body_env.{key}");
                 let value = reference
                     .resolve(&field, |name| std::env::var(name).ok())
