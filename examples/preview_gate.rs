@@ -31,6 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = shellboy::config::Config::parse(&std::fs::read_to_string(&config)?)?;
     if settings.ui.copy_backend != shellboy::config::CopyBackend::Osc52
         || settings.connections.values().any(|c| {
+            let Some(c) = c.http() else { return true };
             !c.base_url.starts_with("http://127.0.0.1:")
                 || c.api_key_env.is_some()
                 || !c.headers.is_empty()
