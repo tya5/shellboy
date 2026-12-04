@@ -654,3 +654,86 @@ async fn registered_docs_project_metadata_and_preview_from_the_folder() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn docs_registry_changes_invalidate_independent_clients() {
+    use shellboy::protocol::{Command, EventsWaitArgs};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let data = root.join("data");
+    for directory in ["guides", "replacement"] {
+        std::fs::create_dir(root.join(directory)).unwrap();
+    }
+    let data_dir = &data;
+    let observe = |cursor: Option<String>| async move {
+        shellboy::ipc::call(
+            data_dir,
+            Command::EventsWait(EventsWaitArgs {
+                change_cursor: cursor,
+                thread_ids: vec![],
+                timeout_ms: 0,
+                include_text: false,
+                include_reasoning_activity: false,
+                include_output: false,
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .result
+        .unwrap()
+    };
+    with_docs_owner(root, &data, async {
+        let mut observed = observe(None).await;
+        let add = &["source", "add", "--name", "local", "--path", "guides"];
+        let update = &[
+            "source",
+            "update",
+            "--name",
+            "local",
+            "--path",
+            "replacement",
+        ];
+        let mismatch = &[
+            "source",
+            "remove",
+            "--name",
+            "local",
+            "--expected-path",
+            "not-the-saved-path",
+        ];
+        let remove = &["source", "remove", "--name", "local"];
+        for (argv, marks, expected) in [
+            (&add[..], true, Some("guides")),
+            (&add[..], false, Some("guides")),
+            (&update[..], true, Some("replacement")),
+            (&mismatch[..], false, Some("replacement")),
+            (&remove[..], true, None),
+        ] {
+            let (ok, reply) = docs(root, &data, argv).await;
+            assert!(ok, "{argv:?}: {reply}");
+            observed = observe(observed["change_cursor"].as_str().map(str::to_owned)).await;
+            assert_eq!(observed["config_changed"], marks, "{argv:?}: {observed}");
+            assert_eq!(observed["changes"], serde_json::json!([]));
+            let (ok, list) = docs(root, &data, &["source", "list"]).await;
+            assert!(ok, "{list}");
+            let paths: Vec<_> = list["result"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["name"] == "local")
+                .map(|item| {
+                    Path::new(item["path"].as_str().unwrap())
+                        .file_name()
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                })
+                .collect();
+            assert_eq!(paths, expected.into_iter().collect::<Vec<_>>(), "{argv:?}");
+        }
+    })
+    .await;
+}
