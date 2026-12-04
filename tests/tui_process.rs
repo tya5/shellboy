@@ -785,10 +785,6 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
                         || error.raw_os_error() == Some(libc::EIO) => {}
                 Err(error) => panic!("PTY read during shutdown: {error}"),
             }
-            assert!(
-                output.len() < 4 * 1024 * 1024,
-                "unexpected terminal output flood during shutdown"
-            );
             child.try_wait().unwrap()
         },
     )

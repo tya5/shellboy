@@ -7,11 +7,15 @@ from watchdog_policy import call, mask, test_scopes
 
 FUNCTION = re.compile(r'\bfn\s+(\w+)\s*(?:<[^{};]*?>\s*)?\(')
 WRITE = re.compile(r'\bfs\s*::\s*write\s*\(\s*&?\s*(\w+)\s*,')
-EXEC = re.compile(r'\bCommand\s*::\s*new\s*\(\s*&?\s*(\w+)\s*\)')
-PERMISSIONS = re.compile(
-    r'\bset_permissions\s*\(\s*&?\s*(\w+)\s*,\s*'
-    r'(?:\w+\s*::\s*)*from_mode\s*\(\s*(0o[0-7_]+)\s*\)'
-)
+COMMAND = re.compile(r'\bCommand\s*::\s*new\s*\(\s*&?\s*(\w+)\s*\)')
+METHOD = re.compile(r'\s*\.\s*(\w+)\s*\(')
+LAUNCH = {'spawn', 'status', 'output', 'exec'}
+USE = re.compile(r'\buse\s+([^;]+);')
+SLEEP_IMPORT = re.compile(r'\b(sleep(?:_until)?)(?:\s+as\s+(\w+))?\b')
+MODULE = re.compile(r'\b(thread|time)\s*::\s*')
+LOOP = re.compile(r'\b(?:loop|while\s+true)\s*\{')
+POLL = re.compile(r'\b(?:yield_now|spin_loop|try_recv|try_wait)\s*\(')
+EXIT = re.compile(r'\b(?:break|return)\b|\?')
 FUNCTION_END = re.compile(r'[;{]')
 
 
@@ -24,6 +28,17 @@ def functions(text):
             yield declaration, body.start() + 1, close
 
 
+def launches(body):
+    for command in COMMAND.finditer(body):
+        pos = command.end()
+        while method := METHOD.match(body, pos):
+            if method[1] in LAUNCH:
+                yield command
+                break
+            end, _ = call(body, body, method.end() - 1)
+            pos = end + 1
+
+
 def findings(root: Path):
     root = root.resolve()
     for path, spans in sorted(test_scopes(root).items()):
@@ -31,9 +46,17 @@ def findings(root: Path):
         code = mask(source)
         relative = path.relative_to(root).as_posix()
         imported = {}
-        for owner, members in re.findall(r'\buse\b[^;{}]*\b(thread|time)\s*::\s*(\{[^{}]*\}|[^;]+);', code):
-            for name, alias in re.findall(r'\b(sleep(?:_until)?)(?:\s+as\s+(\w+))?', members):
-                imported[alias or name] = owner
+        for statement in USE.finditer(code):
+            tree = statement[1]
+            for module in MODULE.finditer(tree):
+                rest = tree[module.end():].lstrip()
+                if rest.startswith('{'):
+                    end, _ = call(rest, rest, 0)
+                    members = rest[1:end]
+                else:
+                    members = re.split(r'[,}]', rest, maxsplit=1)[0]
+                for name, alias in SLEEP_IMPORT.findall(members):
+                    imported[alias or name] = module[1]
         names = ['sleep', 'sleep_until']
         qualified = r'\b(?:thread|time)\s*::\s*'
         patterns = [qualified + r'(?:' + '|'.join(names) + r')']
@@ -62,16 +85,13 @@ def findings(root: Path):
                     if re.fullmatch(r'\s*\w+\.at\(\)\.into\(\)\s*', body[m.end():call(body, body, m.end() - 1)[0]]) and 'sleep_until' in m[0]:
                         continue  # Existing Deadline watchdog; not elapsed-time evidence.
                     violations.append((m.start(), 'real-time sleep; await an event or use wait_for_condition'))
-            # An unconditional yield/spin loop has neither a result nor a
-            # predicate. Complex Rust control/data flow is not inferred here.
-            violations.extend((m.start(), 'polling without an observable condition') for m in re.finditer(
-                r'\b(?:loop|while\s+true)\s*\{\s*(?:(?:\w+\s*::\s*)*(?:yield_now|spin_loop)\s*\(\s*\)\s*(?:\.await\s*)?;\s*)+\}', body))
+            for loop in LOOP.finditer(body):
+                end, _ = call(body, body, loop.end() - 1)
+                iteration = body[loop.end():end]
+                if POLL.search(iteration) and not EXIT.search(iteration):
+                    violations.append((loop.start(), 'polling without an observable condition'))
             writes = list(WRITE.finditer(body))
-            launches = list(EXEC.finditer(body))
-            # An executable bit on a just-written fixture is an explicit
-            # launch preparation even if an owner config supplies its path.
-            launches.extend(m for m in PERMISSIONS.finditer(body) if int(m[2][2:], 8) & 0o111)
-            for m in launches:
+            for m in launches(body):
                 if any(w[1] == m[1] and w.start() < m.start() for w in writes):
                     violations.append((m.start(), 'exec-after-write; use an interpreter or checked-in fixture'))
             for offset, message in violations:

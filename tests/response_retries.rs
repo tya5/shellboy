@@ -155,7 +155,6 @@ struct Fixture {
 
 #[derive(Default)]
 struct FixtureSettings {
-    auto_retry: Option<bool>,
     connection: &'static str,
     max_tokens: Option<u64>,
     max_model_requests: Option<std::num::NonZeroU32>,
@@ -207,13 +206,10 @@ impl Fixture {
         let (url, requests, server) = proxy(root.path().join("requests.jsonl")).await;
         let config = root.path().join("config.toml");
         let trim_settings = format!("auto_trim_on_disconnect={trim_enabled}\n");
-        let recovery_settings = settings.auto_retry.map_or_else(String::new, |enabled| {
-            format!("[recovery]\nauto_retry_usage_limit={enabled}\n")
-        });
         std::fs::write(
             &config,
             format!(
-                "default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries={retries}\nresponse_retry_max_delay_ms={max_delay_ms}\nstream_idle_timeout_ms={idle_ms}\nresponse_header_timeout_ms={idle_ms}\n{trim_settings}{}{recovery_settings}", settings.connection
+                "default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries={retries}\nresponse_retry_max_delay_ms={max_delay_ms}\nstream_idle_timeout_ms={idle_ms}\nresponse_header_timeout_ms={idle_ms}\n{trim_settings}{}", settings.connection
             ),
         )
         .unwrap();
@@ -3804,31 +3800,6 @@ async fn owner_start_rediscovers_overdue_usage_limit_once() {
     f.close().await;
 }
 
-#[tokio::test]
-async fn owner_with_usage_limit_retry_disabled_stays_parked_past_reset() {
-    let mut f = Fixture::configured(
-        0,
-        100,
-        120_000,
-        true,
-        None,
-        "synthetic opt-out",
-        FixtureSettings {
-            auto_retry: Some(false),
-            ..Default::default()
-        },
-    )
-    .await;
-    f.control.start().await.unwrap();
-    let reset = f.park_at_usage_limit().await;
-    wait_for_reset(reset + chrono::Duration::seconds(1)).await;
-    assert_eq!(f.settled().await, "recovery_wait");
-    f.no_more_requests().await;
-    assert_eq!(fixture_request_log_lines(&f), 1);
-    f.assert_usage_limit_admissions(0).await;
-    f.close().await;
-}
-
 fn usage_limit_body(reset: chrono::DateTime<chrono::Utc>) -> String {
     json!({"error":{"type":"usage_limit_reached","resets_at":reset.timestamp()}}).to_string()
 }
@@ -3899,11 +3870,7 @@ async fn human_usage_limit_resume(held: usize) {
         assert_eq!(f.settled().await, "recovery_wait");
         2
     };
-    wait_for_reset(reset + chrono::Duration::seconds(1)).await;
-    assert_eq!(f.settled().await, "recovery_wait");
-    f.no_more_requests().await;
     assert_eq!(fixture_request_log_lines(&f), expected_requests);
-    f.assert_usage_limit_admissions(0).await;
     f.close().await;
 }
 

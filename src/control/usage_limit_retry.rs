@@ -154,7 +154,10 @@ pub(super) fn step(
     ))
 }
 
-pub(super) async fn drive(owner: &super::Control) -> Result<Step, crate::storage::StorageError> {
+pub(super) async fn drive(
+    owner: &super::Control,
+    now: impl FnOnce() -> DateTime<Utc> + Send + 'static,
+) -> Result<Step, crate::storage::StorageError> {
     if !owner.store.config.recovery.auto_retry_usage_limit {
         return Ok(Step::Waiting(None));
     }
@@ -168,7 +171,7 @@ pub(super) async fn drive(owner: &super::Control) -> Result<Step, crate::storage
                 return Ok(Step::Waiting(None));
             }
             let tx = db.transaction()?;
-            let result = step(&tx, Utc::now())?;
+            let result = step(&tx, now())?;
             tx.commit()?;
             if let Step::Admitted(thread, keys) = &result {
                 wakes.publish(

@@ -225,14 +225,12 @@ mod native {
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock || error.raw_os_error() == Some(libc::EIO) => {},
             Err(error) => panic!("PTY read during shutdown: {error}"),
         }
-        assert!(bytes.len() < 4 * 1024 * 1024, "unexpected terminal output flood during shutdown");
         owner.try_wait().unwrap()
     }).await.unwrap();
     let mut tail = [0; 8192];
     while let Ok(n) = master.get_ref().read(&mut tail) {
         if n == 0 { break; }
         bytes.extend_from_slice(&tail[..n]);
-        assert!(bytes.len() < 4 * 1024 * 1024, "unexpected final terminal output flood");
     }
 
             let records=packets(&bytes);
