@@ -214,14 +214,8 @@ impl Scan<'_> {
     }
 
     fn stage_target(&mut self, path: &Path) {
-        // Match the actual target of the shared writer, without reading its contents.
-        let target = match fs::canonicalize(path) {
+        let target = match stage_target(path) {
             Ok(target) => target,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::symlink_metadata(path) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_path_buf(),
-                Ok(_) => return self.fail(path, "cannot locate the linked writer destination; preserve and inspect its recovery files"),
-                Err(error) => return self.fail(path, error),
-            },
             Err(error) => return self.fail(path, error),
         };
         if let (Some(parent), Some(name)) = (target.parent(), target.file_name())
@@ -237,27 +231,32 @@ impl Scan<'_> {
         self.items.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         self.items.dedup_by(|a, b| a.path == b.path);
     }
+}
 
-    #[cfg(test)]
-    fn inventory(mut self) -> Value {
-        self.sort();
-        let mut total = 0u64;
-        let mut items = Vec::new();
-        for item in std::mem::take(&mut self.items) {
-            let bytes = match item.measure() {
-                Ok((bytes, _)) => {
-                    total = total.saturating_add(bytes);
-                    Some(bytes)
-                }
-                Err(error) => {
-                    self.fail(&item.path, error);
-                    None
-                }
-            };
-            items.push(json!({"path":label(&item.path),"bytes":bytes}));
-        }
-        json!({"bytes":total,"items":items,"failures":self.failures})
+fn stage_target(path: &Path) -> io::Result<PathBuf> {
+    // Match the actual target of the shared writer, without reading its contents.
+    match fs::canonicalize(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path.to_path_buf()),
+            Ok(_) => Err(io::Error::other(
+                "cannot locate the linked writer destination; preserve and inspect its recovery files",
+            )),
+            Err(error) => Err(error),
+        },
+        result => result,
     }
+}
+
+fn guide_target(target: &str) -> bool {
+    target
+        .strip_prefix("guide-")
+        .and_then(|s| s.strip_suffix(".md"))
+        .is_some_and(|hash| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
 }
 
 impl Item {
@@ -329,6 +328,56 @@ impl<'a> Roots<'a> {
         }
     }
 
+    fn select_staging(&self, file: &Path) -> io::Result<Item> {
+        let invalid =
+            || io::Error::other("not an exact staging path under the selected writer roots");
+        let name = file
+            .file_name()
+            .and_then(OsStr::to_str)
+            .ok_or_else(invalid)?;
+        let parent = file.parent().ok_or_else(invalid)?;
+        if parent.join(name).as_os_str() != file.as_os_str() {
+            return Err(invalid());
+        }
+        let export = self.data.join("docs-export/shellboy");
+        let (pid, dir) = if let Some(pid) =
+            stage_name(name, guide_target).filter(|_| parent.as_os_str() == export.as_os_str())
+        {
+            (
+                pid,
+                Dir::open(self.data)?
+                    .child(OsStr::new("docs-export"))?
+                    .child(OsStr::new("shellboy"))?,
+            )
+        } else {
+            let pid = self
+                .config
+                .into_iter()
+                .flat_map(|path| {
+                    [
+                        path.to_path_buf(),
+                        crate::credential_store::path_beside(path),
+                    ]
+                })
+                .filter_map(|path| stage_target(&path).ok())
+                .find_map(|target| {
+                    if target.parent()?.as_os_str() != parent.as_os_str() {
+                        return None;
+                    }
+                    let target = target.file_name()?.to_string_lossy();
+                    stage_name(name, |name| name == target)
+                })
+                .ok_or_else(invalid)?;
+            (pid, Dir::open(parent)?)
+        };
+        Ok(Item {
+            root: Arc::new(dir),
+            path: file.to_path_buf(),
+            pid,
+            directory: false,
+        })
+    }
+
     fn scan(&self, group: ScratchGroup) -> Scan<'static> {
         let mut scan = Scan::default();
         self.scan_into(group, &mut scan);
@@ -360,17 +409,7 @@ impl<'a> Roots<'a> {
                 });
                 if let Some(parent) = export_dir {
                     scan.read_child(&parent, &export, "shellboy", false, |name| {
-                        stage_name(name, |target| {
-                            target
-                                .strip_prefix("guide-")
-                                .and_then(|s| s.strip_suffix(".md"))
-                                .is_some_and(|hash| {
-                                    hash.len() == 64
-                                        && hash.bytes().all(|b| {
-                                            b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
-                                        })
-                                })
-                        })
+                        stage_name(name, guide_target)
                     });
                 }
             }
@@ -491,20 +530,17 @@ fn clear(
         let mut scan = Scan::default();
         scan_vacuum(&mut scan, root, roots.data);
         scan
+    } else if let Some(file) = file {
+        let mut scan = Scan::default();
+        match roots.select_staging(file) {
+            Ok(item) => scan.items.push(item),
+            Err(error) => scan.fail(file, error),
+        }
+        scan
     } else {
         roots.scan(group)
     };
     scan.sort();
-    if let Some(path) = file {
-        scan.items
-            .retain(|item| item.path.as_os_str() == path.as_os_str());
-        if scan.items.is_empty() {
-            scan.fail(
-                path,
-                "not an exact staging path under the selected writer roots",
-            );
-        }
-    }
     let mut removed = Vec::new();
     for item in std::mem::take(&mut scan.items) {
         let result = (|| -> io::Result<()> {
@@ -591,6 +627,28 @@ mod tests {
             temp: root.join("downloads"),
             install: Some(root.join("install")),
         }
+    }
+
+    fn observe(roots: &Roots<'_>, group: ScratchGroup) -> Vec<Detail> {
+        let mut details = Vec::new();
+        roots.scan_into(
+            group,
+            &mut Scan {
+                observe: Some(&mut |detail| details.push(detail)),
+                ..Scan::default()
+            },
+        );
+        details
+    }
+
+    fn measured(details: &[Detail]) -> u64 {
+        details
+            .iter()
+            .filter_map(|detail| match detail {
+                Detail::Item { bytes, .. } => *bytes,
+                Detail::Failure(_) => None,
+            })
+            .sum()
     }
 
     fn dead_writer() -> u32 {
@@ -748,11 +806,14 @@ mod tests {
         fs::write(&dead, b"abcd").unwrap();
         let other = stage("other.toml", dead_writer());
         fs::write(&other, b"ignored").unwrap();
-        assert_eq!(roots.scan(ScratchGroup::Staging).inventory()["bytes"], 7);
+        assert_eq!(measured(&observe(&roots, ScratchGroup::Staging)), 7);
         for path in [&live, &other] {
             assert!(clear(&roots, ScratchGroup::Staging, Some(path), false).is_err());
             assert!(path.exists());
         }
+        let bad_export = root.path().join("docs-export");
+        fs::write(&bad_export, b"not a directory").unwrap();
+        assert!(observe(&roots, ScratchGroup::Staging).iter().any(|detail| matches!(detail, Detail::Failure(failure) if failure["path"] == label(&bad_export))));
         assert_eq!(
             clear(&roots, ScratchGroup::Staging, Some(&dead), false).unwrap()["removed"],
             json!([label(&dead)])
@@ -784,7 +845,7 @@ mod tests {
         fs::create_dir(&dead).unwrap();
         fs::write(dead.join("SHA256SUMS"), b"a").unwrap();
         fs::write(&live, b"b").unwrap();
-        assert_eq!(roots.scan(ScratchGroup::Installer).inventory()["bytes"], 2);
+        assert_eq!(measured(&observe(&roots, ScratchGroup::Installer)), 2);
         let report = clear(&roots, ScratchGroup::Installer, None, false)
             .unwrap_err()
             .details
@@ -825,7 +886,7 @@ mod tests {
         let old = install.join(backup);
         fs::write(&old, b"old").unwrap();
         fs::write(install.join(binary), b"current").unwrap();
-        assert_eq!(roots.scan(ScratchGroup::Rollbacks).inventory()["bytes"], 3);
+        assert_eq!(measured(&observe(&roots, ScratchGroup::Rollbacks)), 3);
         assert_eq!(
             clear(&roots, ScratchGroup::Rollbacks, None, false).unwrap()["removed"],
             json!([label(&old)])
@@ -845,9 +906,11 @@ mod tests {
         fs::create_dir(&tmp).unwrap();
         let path = tmp.join(format!("vacuum-pid-1-{}", uuid::Uuid::new_v4()));
         std::os::unix::fs::symlink(&target, &path).unwrap();
-        let status = roots.scan(ScratchGroup::Vacuum).inventory();
-        assert_eq!(status["bytes"], 0);
-        assert_eq!(status["failures"][0]["path"], label(&path));
+        let details = observe(&roots, ScratchGroup::Vacuum);
+        assert_eq!(measured(&details), 0);
+        assert!(details.iter().any(
+            |detail| matches!(detail, Detail::Failure(failure) if failure["path"] == label(&path))
+        ));
         assert!(clear(&roots, ScratchGroup::Vacuum, None, false).is_err());
         assert_eq!(fs::read(target.join("keep")).unwrap(), b"keep");
     }
@@ -867,9 +930,15 @@ mod tests {
             config: Some(&config),
             ..roots(root.path())
         };
-        let status = roots.scan(ScratchGroup::Staging).inventory();
-        assert!(status["items"].as_array().unwrap().is_empty());
-        assert_eq!(status["failures"][0]["path"], label(&config));
+        let details = observe(&roots, ScratchGroup::Staging);
+        assert!(
+            !details
+                .iter()
+                .any(|detail| matches!(detail, Detail::Item { .. }))
+        );
+        assert!(details.iter().any(
+            |detail| matches!(detail, Detail::Failure(failure) if failure["path"] == label(&config))
+        ));
         assert!(clear(&roots, ScratchGroup::Staging, Some(&sibling), false).is_err());
         assert!(sibling.exists());
     }
@@ -1009,8 +1078,11 @@ mod tests {
         fs::rename(&image, &backup).unwrap();
         assert!(running.0.try_wait().unwrap().is_none());
         assert!(writer_dead(writer).unwrap());
-        let status = roots.scan(ScratchGroup::Rollbacks).inventory();
-        assert_eq!(status["items"][0]["path"], label(&backup));
+        assert!(
+            observe(&roots, ScratchGroup::Rollbacks).iter().any(
+                |detail| matches!(detail, Detail::Item { path, .. } if *path == label(&backup))
+            )
+        );
         let report = clear(&roots, ScratchGroup::Rollbacks, None, false)
             .unwrap_err()
             .details
