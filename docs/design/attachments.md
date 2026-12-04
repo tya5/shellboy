@@ -24,7 +24,7 @@ clipboard画像は明示要求だけで取得する。`ClipboardAdapter` は有�
 
 `save_clipboard_pixels` はcreating行＋pinを先に保存し、workerで透過RGBAをPNGへencode、private temp fileへ書きsync、同一data-dir内でrename後にreadyを保存する。失敗/取消しはfailedへ残す。`ManagedImage` 自身がdraft用pinを持つため、frontendは返却値を添付transaction完了か下書き破棄まで保持する。UIへpathだけ渡して返却値を即dropしない。通常ファイルの既存実体をこの機構でコピーしない。PNG用の直接依存はpng 0.18.1を採用し、不要な他codecを製品機能として追加しない。
 
-`collect_managed` はactive selection（別Thread/forkを含む）とruntime pinを同じDB順序で検査してからdeletingを確定する。deleting以降は新しい選択/pinで復活できない。unlinkはworkerへ分け、成功後にdeleted、失敗ならdeletingを保持し再試行する。対象はmanaged_fileだけで、さらにpathがdata-dir/managed/clipboard/<id>.pngと一致することを確認する。通常外部ファイルはunlinkしない。managed pathを再添付した参照も同じmanaged lifecycleとして保護する。retentionは承認済みの7日/256 MiBをConfigから使い、protected分が超過しても保護を破らない。論理残量と物理空きの回復を混同しない。
+`collect_managed` はactive selection（別Thread/forkを含む）とruntime pinを同じDB順序で検査してからdeletingを確定する。deleting以降は新しい選択/pinで復活できない。unlinkはworkerへ分け、成功後にdeleted、失敗ならdeletingを保持し再試行する。対象はmanaged_fileだけで、さらにpathがdata-dir/managed/clipboard/<id>.<extension>と一致することを確認する。通常外部ファイルはunlinkしない。managed pathを再添付した参照も同じmanaged lifecycleとして保護する。retentionは承認済みの7日/256 MiBをConfigから使い、protected分が超過しても保護を破らない。論理残量と物理空きの回復を混同しない。
 
 `restart_cleanup` はowner lock取得後・新規受付前だけ呼ぶ。crash時のtemp fileを掃除してdeleting/failedの掃除を再開する（旧instance pinと中断creatingはmaintenanceのPins passが整理する）。temp名は同じmanaged IDだけを削除する。プロセス異常終了を副作用再開へ置換しない。
 
@@ -73,6 +73,19 @@ file_prepare_timeout_msは、DBから選択内容を取得した後、一回のp
 Request preparation observes each distinct path in selection order with one deadline-bound file job. It keeps raw bytes only for a possible send and applies the aggregate budget in memory to the observed sizes of those slots. Changed and permanently omitted slots do not reserve space. Only admitted bytes are encoded, without reopening a path or acquiring another worker permit.
 
 managed PNGはtemp本文のsync→rename→Unixの両親directoryのsyncを有限file worker内で行い、その成功後にDBのreadyを保存する。親dir同期失敗も既存failed経路へ返す。Windowsのstd rename経路は維持し、Unixのdirectory fsyncと同じ電源断保証は表明しない。実機の電源断耐久性はこの機能試験で検証済みと扱わない。
+
+## Draft image transfer formats (#571)
+
+The native `DraftImage` transfer shares the ordinary attachment image signature
+classifier (PNG, JPEG, GIF, WebP). It rejects unknown formats and retains the
+existing bounded static PNG validation; recognizing JPEG, GIF or WebP by
+signature does not guarantee decodability or provider support. Commit writes
+original bytes using the existing creating, pin, durable write, and ready path.
+New filenames use `.png`, `.jpg`, `.gif` or `.webp` from the detected format.
+The collector requires the exact managed parent and the exact ID plus one of
+those extensions. The temporary filename remains `<id>.png.tmp` for all image
+formats so the existing crash cleanup recognizes it without a migration or
+additional persisted state. Retention limits and protection are format independent.
 
 ## Managed paths as ordinary attachment paths (#79)
 

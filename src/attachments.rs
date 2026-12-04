@@ -1382,15 +1382,54 @@ fn cache_encoding(
 }
 pub(crate) const UNSUPPORTED_FORMAT_ERROR: &str = "Unsupported attachment format; the file was not sent. Convert it to a supported text, image, or PDF format";
 
+#[derive(Clone, Copy)]
+enum ImageFormat {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+}
+
+impl ImageFormat {
+    const ALL: [Self; 4] = [Self::Png, Self::Jpeg, Self::Gif, Self::Webp];
+
+    fn sniff(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(Self::Png)
+        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            Some(Self::Jpeg)
+        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            Some(Self::Gif)
+        } else if bytes.get(..4) == Some(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            Some(Self::Webp)
+        } else {
+            None
+        }
+    }
+
+    fn mime(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Gif => "image/gif",
+            Self::Webp => "image/webp",
+        }
+    }
+
+    fn managed_filename(self, id: &str) -> String {
+        let extension = match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Gif => "gif",
+            Self::Webp => "webp",
+        };
+        format!("{id}.{extension}")
+    }
+}
+
 fn mime_type(bytes: &[u8]) -> &'static str {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        "image/jpeg"
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "image/gif"
-    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        "image/webp"
+    if let Some(format) = ImageFormat::sniff(bytes) {
+        format.mime()
     } else if bytes.starts_with(b"%PDF-") {
         "application/pdf"
     } else {
@@ -1468,19 +1507,28 @@ impl AttachmentService {
         cancel: CancellationToken,
     ) -> Result<ManagedImage, ApiError> {
         pixels.validate()?;
-        self.write_clipboard_png(move || pixels.encode_png(), cancel)
+        self.write_managed_image(ImageFormat::Png, move || pixels.encode_png(), cancel)
             .await
     }
 
     /// Commit an encoded transfer using the same managed writer as clipboard capture.
-    async fn save_uploaded_clipboard_png(
+    async fn save_uploaded_image(
         &self,
         bytes: Vec<u8>,
         cancel: CancellationToken,
     ) -> Result<ManagedImage, ApiError> {
-        self.write_clipboard_png(
+        let format = ImageFormat::sniff(&bytes).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                "Uploaded image must be PNG, JPEG, GIF, or WebP",
+            )
+        })?;
+        self.write_managed_image(
+            format,
             move || {
-                clipboard::validate_png(&bytes)?;
+                if matches!(format, ImageFormat::Png) {
+                    clipboard::validate_png(&bytes)?;
+                }
                 Ok(bytes)
             },
             cancel,
@@ -1488,8 +1536,9 @@ impl AttachmentService {
         .await
     }
 
-    async fn write_clipboard_png(
+    async fn write_managed_image(
         &self,
+        format: ImageFormat,
         encode: impl FnOnce() -> Result<Vec<u8>, ApiError> + Send + 'static,
         cancel: CancellationToken,
     ) -> Result<ManagedImage, ApiError> {
@@ -1501,7 +1550,7 @@ impl AttachmentService {
             .data_dir
             .join("managed")
             .join("clipboard")
-            .join(format!("{managed}.png"));
+            .join(format.managed_filename(&managed));
         let temporary = self
             .data_dir
             .join("tmp")
@@ -1523,7 +1572,7 @@ impl AttachmentService {
                 if bytes.len() as u64 > limit {
                     return Err(ApiError::new(
                         ErrorCode::InputLimit,
-                        "Encoded clipboard PNG exceeds the single-attachment limit",
+                        "Encoded managed image exceeds the single-attachment limit",
                     ));
                 }
                 std::fs::create_dir_all(output.parent().expect("managed parent"))
@@ -1845,9 +1894,11 @@ impl AttachmentService {
         }
         for (id, path) in candidates {
             let owned = self.data_dir.join("managed").join("clipboard");
-            let expected = format!("{id}.png");
+            let filename = path.file_name().and_then(|s| s.to_str());
             if path.parent() != Some(owned.as_path())
-                || path.file_name().and_then(|s| s.to_str()) != Some(expected.as_str())
+                || !ImageFormat::ALL
+                    .into_iter()
+                    .any(|format| filename == Some(format.managed_filename(&id).as_str()))
             {
                 report.failed.push((
                     id,
@@ -1898,7 +1949,7 @@ impl AttachmentService {
     }
 }
 
-/// The clipboard writer's temporary file name is `<uuid>.png.tmp`.
+/// All managed image formats share the same crash-cleanup temporary name.
 const TEMPORARY_SUFFIX: &str = ".png.tmp";
 /// Control file worker: unlink crash-left temporaries by id.
 fn unlink_temporaries(directory: &std::path::Path, ids: Vec<String>) -> Result<(), ApiError> {
