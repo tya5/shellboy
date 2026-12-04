@@ -749,13 +749,7 @@ async fn next_with_clients(
             Some(("live", _)) => {},
             _ => return Ok(Next::Done),
         }
-        if let Some(agent) = crate::agent_binding::read(&tx, &thread)? {
-            let (alias, model, effort): (String, String, Option<String>) = tx.query_row(
-                "SELECT profile_id,model_id,effort FROM thread WHERE id=?1", [&thread],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
-            agent.stub(&config, &alias, &model, effort.as_deref())?;
-        }
+        let agent = crate::agent_binding::read(&tx, &thread)?;
         let run=run_id;
         let interrupted:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting','recovery_wait') AND interrupt_requested_at IS NOT NULL)",[&run],|r|r.get(0))?;
         if interrupted {
@@ -799,6 +793,17 @@ async fn next_with_clients(
             }
         }
         let turn=turn.expect("an active or Revisit Turn was established");
+        if let Some(agent) = agent {
+            let (alias, model, effort): (String, String, Option<String>) = tx.query_row(
+                "SELECT profile_id,model_id,effort FROM thread WHERE id=?1", [&thread],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+            return Err(agent.stub(&config, &alias, &model, effort.as_deref(), &thread, &turn).into());
+        }
+        let retyped: String = tx.query_row("SELECT profile_id FROM thread WHERE id=?1", [&thread], |row| row.get(0))?;
+        if matches!(config.connections.get(&retyped), Some(crate::config::ConnectionKind::Agent(_))) {
+            return Err(crate::agent_binding::unavailable().into());
+        }
         index.record_context_observations_tx(&tx,&thread,&now()).map_err(crate::storage::StorageError::from)?;
         // Context-only observations have no delivery until an actual Turn is
         // already runnable: settings never wake background/recovery waits.

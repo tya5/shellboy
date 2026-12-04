@@ -4,17 +4,21 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension};
 
+mod filter;
+
 pub(crate) struct Binding {
     pub adapter_id: String,
+    pub session_handle: String,
 }
 
 pub(crate) fn read(db: &Connection, thread: &str) -> rusqlite::Result<Option<Binding>> {
     db.query_row(
-        "SELECT adapter_id FROM agent_binding WHERE thread_id=?1",
+        "SELECT adapter_id,session_handle FROM agent_binding WHERE thread_id=?1",
         [thread],
         |row| {
             Ok(Binding {
                 adapter_id: row.get(0)?,
+                session_handle: row.get(1)?,
             })
         },
     )
@@ -69,19 +73,7 @@ impl Binding {
         Ok(agent)
     }
 
-    pub(crate) fn stub(
-        &self,
-        config: &Config,
-        alias: &str,
-        model: &str,
-        effort: Option<&str>,
-    ) -> Result<(), ApiError> {
-        self.resolve(config, alias, model, effort)?;
-        Err(ApiError::new(
-            ErrorCode::InvalidState,
-            "Agent execution is not available in this feature slice",
-        ))
-    }
+
 }
 
 pub(crate) fn valid_choice(agent: &AgentConnection, model: &str, effort: Option<&str>) -> bool {

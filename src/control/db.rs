@@ -1960,6 +1960,13 @@ impl Store {
         now: &str,
     ) -> Result<String> {
         let config = &self.config.current();
+        let inherited_agent = args
+            .parent_thread_id
+            .as_deref()
+            .map(|parent| crate::agent_binding::read(tx, parent))
+            .transpose()
+            .map_err(sql_error)?
+            .flatten();
         let inherited = if let Some(parent) = &args.parent_thread_id {
             Some(tx.query_row(
                 "SELECT cwd,agents_path,profile_id,model_id,effort FROM thread WHERE id=?1 AND deleted_at IS NULL",
@@ -1974,13 +1981,6 @@ impl Store {
         } else {
             None
         };
-        let inherited_agent = args
-            .parent_thread_id
-            .as_deref()
-            .map(|parent| crate::agent_binding::read(tx, parent))
-            .transpose()
-            .map_err(sql_error)?
-            .flatten();
         if inherited_agent.is_some() && (args.connection.is_none() || args.model.is_none()) {
             return Err(error(
                 ErrorCode::InvalidArgument,
