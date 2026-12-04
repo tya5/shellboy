@@ -34,7 +34,7 @@ fn config(url: &str) -> Config {
         crate::config::Connection {
             base_url: url.into(),
             ..Default::default()
-        },
+        }.into(),
     );
     config.embedding.connection = Some("fixture".into());
     config.embedding.model = Some("synthetic".into());

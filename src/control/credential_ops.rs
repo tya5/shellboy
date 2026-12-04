@@ -262,8 +262,7 @@ fn known_connection(
     }
     loaded
         .current()
-        .connections
-        .get(name)
+        .http_connection(name)
         .cloned()
         .ok_or_else(|| {
             ApiError::new(
@@ -376,7 +375,7 @@ fn prepare_test(
     if let Some(name) = &args.connection {
         let mut connection = match config_path {
             Some(path) => known_connection(loaded, path, name)?,
-            None => loaded.connections.get(name).cloned().ok_or_else(|| {
+            None => loaded.http_connection(name).cloned().ok_or_else(|| {
                 ApiError::new(ErrorCode::ConfigInvalid, "Connection is not configured")
             })?,
         };

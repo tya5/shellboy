@@ -1820,9 +1820,9 @@ extra_body_env = { provider_context = { env = "SB_TEST_554_BODY" } }
 "#,
     )
     .unwrap();
-    let mut config =
+    let config =
         shellboy::config::Config::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let mut connection = config.connections.remove("fixture").unwrap();
+    let mut connection = config.connections["fixture"].http().unwrap().clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     connection.base_url = format!("http://{}/v1", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {

@@ -22,7 +22,7 @@ fn config() -> Config {
         Connection {
             base_url: "http://127.0.0.1:4000/v1".into(),
             ..Default::default()
-        },
+        }.into(),
     );
     config
 }

@@ -49,6 +49,7 @@ pub fn rewind_thread(
     branch_id: &str,
     now: &str,
 ) -> Result<Value, ApiError> {
+    crate::agent_binding::require_model(tx, thread)?;
     if !dry_run {
         return rewind_inner(tx, thread, node, exclude_node, branch_id, now);
     }

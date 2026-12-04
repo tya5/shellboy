@@ -453,6 +453,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0086_instructions_move.sql"),
         foreign_keys: Some(Impact::Tables(&["instruction_layer", "instruction_move"])),
     },
+    Migration {
+        version: 87,
+        sql: include_str!("../../migrations/next_agent_binding.sql"),
+        foreign_keys: Some(Impact::Tables(&["agent_binding"])),
+    },
 ];
 
 pub(super) fn pending(version: i64) -> impl Iterator<Item = &'static Migration> {

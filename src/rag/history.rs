@@ -537,7 +537,7 @@ pub(super) async fn semantic(
     })?;
     let name = descriptor.profile.as_str();
     let model = descriptor.model.as_str();
-    let connection = loaded.config.connections.get(name).ok_or_else(|| {
+    let connection = loaded.config.http_connection(name).ok_or_else(|| {
         err(
             "config_invalid",
             "History embedding connection is not configured",

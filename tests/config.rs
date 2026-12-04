@@ -94,7 +94,7 @@ files = 1
     assert_eq!(c.retention.clipboard_days, 7);
     assert_eq!(c.cache.body_bytes, 0);
     assert_eq!(c.cache.layout_bytes, 16 * 1024 * 1024);
-    let connection = &c.connections["proxy"];
+    let connection = &c.connections["proxy"].http().unwrap();
     assert_eq!(
         connection
             .endpoint(ApiEndpoint::Responses)
@@ -183,7 +183,7 @@ fn bad_urls_and_header_ambiguity_fail() {
 #[test]
 fn secrets_are_resolved_lazily_and_debug_is_redacted() {
     let c = Config::parse("[connections.proxy]\nbase_url='https://example.com'\napi_key_env='KEY'\nheaders={ 'X-Private'='private-fixed-value' }").unwrap();
-    let connection = &c.connections["proxy"];
+    let connection = &c.connections["proxy"].http().unwrap();
     assert!(connection.credentials(|_| None).is_err());
     assert!(connection.credentials(|_| Some(String::new())).is_err());
     let credentials = connection
@@ -417,10 +417,10 @@ fn tls_verification_defaults_to_enabled_and_is_connection_local() {
          [connections.unverified]\nbase_url='https://example.test/v1'\nssl_verify=false\n",
     )
     .unwrap();
-    assert!(config.connections["omitted"].ssl_verify);
-    assert!(config.connections["verified"].ssl_verify);
-    assert!(!config.connections["unverified"].ssl_verify);
-    let diagnostic = format!("{:?}", config.connections["unverified"]);
+    assert!(config.connections["omitted"].http().unwrap().ssl_verify);
+    assert!(config.connections["verified"].http().unwrap().ssl_verify);
+    assert!(!config.connections["unverified"].http().unwrap().ssl_verify);
+    let diagnostic = format!("{:?}", config.connections["unverified"].http().unwrap());
     assert!(diagnostic.contains("ssl_verify: false"));
     assert!(!diagnostic.contains("https://example.test"));
 }
@@ -451,21 +451,21 @@ fn http_timeouts_have_defaults_and_independent_connection_overrides() {
     )
     .unwrap();
     assert_eq!(
-        config.connections["defaulted"].stream_idle_timeout_ms,
+        config.connections["defaulted"].http().unwrap().stream_idle_timeout_ms,
         600_000
     );
-    assert_eq!(config.connections["defaulted"].request_timeout_ms, 60_000);
-    assert_eq!(config.connections["unlimited"].stream_idle_timeout_ms, 0);
-    assert_eq!(config.connections["unlimited"].request_timeout_ms, 1_000);
+    assert_eq!(config.connections["defaulted"].http().unwrap().request_timeout_ms, 60_000);
+    assert_eq!(config.connections["unlimited"].http().unwrap().stream_idle_timeout_ms, 0);
+    assert_eq!(config.connections["unlimited"].http().unwrap().request_timeout_ms, 1_000);
     assert_eq!(
-        config.connections["long_running"].stream_idle_timeout_ms,
+        config.connections["long_running"].http().unwrap().stream_idle_timeout_ms,
         1_800_000
     );
     assert_eq!(
-        config.connections["long_running"].request_timeout_ms,
+        config.connections["long_running"].http().unwrap().request_timeout_ms,
         120_000
     );
-    let debug = format!("{:?}", config.connections["unlimited"]);
+    let debug = format!("{:?}", config.connections["unlimited"].http().unwrap());
     assert!(debug.contains("stream_idle_timeout_ms: 0"));
     assert!(debug.contains("request_timeout_ms: 1000"));
     assert!(!debug.contains("https://example.test"));
@@ -502,7 +502,7 @@ fn http_timeouts_reject_invalid_values_without_clamping() {
         );
     }
     let config = Config::parse("[connections.proxy]\nbase_url='https://example.test/v1'\nstream_idle_timeout_ms=1\nrequest_timeout_ms=1000\n").unwrap();
-    assert_eq!(config.connections["proxy"].stream_idle_timeout_ms, 1);
+    assert_eq!(config.connections["proxy"].http().unwrap().stream_idle_timeout_ms, 1);
 }
 
 #[test]
@@ -519,27 +519,27 @@ fn response_retries_have_defaults_and_independent_connection_overrides() {
          [connections.maximum]\nbase_url='https://example.test/v1'\nresponse_max_retries=20\nresponse_retry_max_delay_ms=300000\n",
     )
     .unwrap();
-    assert_eq!(config.connections["defaulted"].response_max_retries, 8);
+    assert_eq!(config.connections["defaulted"].http().unwrap().response_max_retries, 8);
     assert_eq!(
-        config.connections["defaulted"].response_retry_max_delay_ms,
+        config.connections["defaulted"].http().unwrap().response_retry_max_delay_ms,
         60_000
     );
-    assert_eq!(config.connections["disabled"].response_max_retries, 0);
+    assert_eq!(config.connections["disabled"].http().unwrap().response_max_retries, 0);
     assert_eq!(
-        config.connections["disabled"].response_retry_max_delay_ms,
+        config.connections["disabled"].http().unwrap().response_retry_max_delay_ms,
         1
     );
-    assert_eq!(config.connections["maximum"].response_max_retries, 20);
+    assert_eq!(config.connections["maximum"].http().unwrap().response_max_retries, 20);
     assert_eq!(
-        config.connections["maximum"].response_retry_max_delay_ms,
+        config.connections["maximum"].http().unwrap().response_retry_max_delay_ms,
         300_000
     );
     assert_eq!(
-        config.connections["maximum"].stream_idle_timeout_ms,
+        config.connections["maximum"].http().unwrap().stream_idle_timeout_ms,
         600_000
     );
-    assert_eq!(config.connections["maximum"].request_timeout_ms, 60_000);
-    let debug = format!("{:?}", config.connections["maximum"]);
+    assert_eq!(config.connections["maximum"].http().unwrap().request_timeout_ms, 60_000);
+    let debug = format!("{:?}", config.connections["maximum"].http().unwrap());
     assert!(debug.contains("response_max_retries: 20"));
     assert!(debug.contains("response_retry_max_delay_ms: 300000"));
     assert!(!debug.contains("https://example.test"));
@@ -620,13 +620,13 @@ fn thread_session_settings_have_independent_defaults_and_boolean_overrides() {
          [connections.enabled]\nbase_url='https://example.test/v1'\nsession_header=true\nprompt_cache_key=true\n\
          [connections.disabled]\nbase_url='https://example.test/v1'\nsession_header=false\nprompt_cache_key=false\n",
     ).unwrap();
-    assert!(config.connections["defaulted"].session_header);
-    assert!(!config.connections["defaulted"].prompt_cache_key);
-    assert!(config.connections["enabled"].session_header);
-    assert!(config.connections["enabled"].prompt_cache_key);
-    assert!(!config.connections["disabled"].session_header);
-    assert!(!config.connections["disabled"].prompt_cache_key);
-    let debug = format!("{:?}", config.connections["defaulted"]);
+    assert!(config.connections["defaulted"].http().unwrap().session_header);
+    assert!(!config.connections["defaulted"].http().unwrap().prompt_cache_key);
+    assert!(config.connections["enabled"].http().unwrap().session_header);
+    assert!(config.connections["enabled"].http().unwrap().prompt_cache_key);
+    assert!(!config.connections["disabled"].http().unwrap().session_header);
+    assert!(!config.connections["disabled"].http().unwrap().prompt_cache_key);
+    let debug = format!("{:?}", config.connections["defaulted"].http().unwrap());
     assert!(debug.contains("session_header: true"));
     assert!(debug.contains("prompt_cache_key: false"));
     assert!(!debug.contains("https://example.test"));
@@ -640,7 +640,7 @@ fn session_header_names_default_and_validate_like_extra_headers() {
     );
     let config = connection_with("session_header_names = ['x-other-session']").unwrap();
     assert_eq!(
-        config.connections["proxy"].session_header_names,
+        config.connections["proxy"].http().unwrap().session_header_names,
         ["x-other-session"]
     );
     // An empty list sends nothing and is valid.
@@ -710,7 +710,7 @@ fn failure_reduction_setting_and_removed_hint_are_strict() {
         "[connections.proxy]\nbase_url='https://example.test/v1'\nauto_trim_on_disconnect=false\n",
     )
     .unwrap();
-    assert!(!config.connections["proxy"].auto_trim_on_disconnect);
+    assert!(!config.connections["proxy"].http().unwrap().auto_trim_on_disconnect);
     for value in ["1", "75000", "0", "'75000'", "true"] {
         assert!(Config::parse(&format!("[connections.proxy]\nbase_url='https://example.test/v1'\ncompact_hint_tokens={value}\n")).is_err());
     }
@@ -726,10 +726,10 @@ fn obsolete_history_read_budget_is_rejected_instead_of_silently_ignored() {
 #[test]
 fn response_header_timeout_is_independent_positive_and_debuggable() {
     let config = Config::parse("[connections.proxy]\nbase_url='https://example.test/v1'\nresponse_header_timeout_ms=1234\nstream_idle_timeout_ms=0\n").unwrap();
-    assert_eq!(config.connections["proxy"].response_header_timeout_ms, 1234);
-    assert_eq!(config.connections["proxy"].stream_idle_timeout_ms, 0);
+    assert_eq!(config.connections["proxy"].http().unwrap().response_header_timeout_ms, 1234);
+    assert_eq!(config.connections["proxy"].http().unwrap().stream_idle_timeout_ms, 0);
     assert!(
-        format!("{:?}", config.connections["proxy"]).contains("response_header_timeout_ms: 1234")
+        format!("{:?}", config.connections["proxy"].http().unwrap()).contains("response_header_timeout_ms: 1234")
     );
     let error = Config::parse(
         "[connections.proxy]\nbase_url='https://example.test/v1'\nresponse_header_timeout_ms=0\n",
@@ -822,7 +822,7 @@ fn extra_body_and_headers_are_stored_without_interpretation() {
         "extra_body = { thinking = { type = 'enabled', budget_tokens = 2048 }, temperature = 0.25, tags = ['a', 1, true] }\nextra_headers = { 'X-Beta-Feature' = 'alpha,beta' }",
     )
     .unwrap();
-    let connection = &config.connections["proxy"];
+    let connection = &config.connections["proxy"].http().unwrap();
     assert_eq!(connection.extra_body["thinking"]["budget_tokens"], 2048);
     assert_eq!(connection.extra_body["tags"][1], 1);
     assert_eq!(
@@ -835,12 +835,12 @@ fn extra_body_and_headers_are_stored_without_interpretation() {
     let debug = format!("{connection:?}");
     assert!(!debug.contains("budget_tokens") && !debug.contains("alpha"));
     assert!(
-        connection_with("").unwrap().connections["proxy"]
+        connection_with("").unwrap().connections["proxy"].http().unwrap()
             .extra_digest()
             .is_none()
     );
     let other = connection_with("extra_body = { temperature = 0.5 }").unwrap();
-    assert_ne!(other.connections["proxy"].extra_digest().unwrap(), digest);
+    assert_ne!(other.connections["proxy"].http().unwrap().extra_digest().unwrap(), digest);
 }
 #[test]
 fn extra_body_rejects_fields_shellboy_owns_per_dialect() {
@@ -920,11 +920,11 @@ fn extra_headers_reject_credentials_transport_fields_and_duplicates() {
 fn context_role_defaults_to_developer_and_accepts_only_known_values() {
     assert_eq!(Connection::default().context_role, ContextRole::Developer);
     assert_eq!(
-        connection_with("").unwrap().connections["proxy"].context_role,
+        connection_with("").unwrap().connections["proxy"].http().unwrap().context_role,
         ContextRole::Developer
     );
     assert_eq!(
-        connection_with("context_role='user'").unwrap().connections["proxy"].context_role,
+        connection_with("context_role='user'").unwrap().connections["proxy"].http().unwrap().context_role,
         ContextRole::User
     );
     for bad in ["'system'", "'assistant'", "true", "''"] {
@@ -944,7 +944,7 @@ fn environment_credentials_can_use_any_dialect_with_an_explicit_raw_header() {
         ("responses", "Authorization"),
     ] {
         let config = Config::parse(&format!("[connections.test]\napi='{api}'\nbase_url='https://example.test/v1'\napi_key_env='TEST_HEADER_KEY'\napi_key_header='{header}'\n")).unwrap();
-        let credentials = config.connections["test"]
+        let credentials = config.connections["test"].http().unwrap()
             .credentials(|name| {
                 assert_eq!(name, "TEST_HEADER_KEY");
                 Some("fixture-raw-key".into())
@@ -981,7 +981,7 @@ fn environment_credential_headers_validate_names_and_require_a_variable() {
                 api_key_env: Some("KEY".into()),
                 api_key_header: Some(header.into()),
                 ..Default::default()
-            },
+            }.into(),
         );
         assert!(config.validate().is_err(), "accepted header {header:?}");
     }
@@ -1018,7 +1018,7 @@ fn environment_credential_headers_cannot_collide_or_bypass_extra_header_checks()
         );
     }
     let config = Config::parse("[connections.test]\nbase_url='https://example.test/v1'\napi_key_env='KEY'\napi_key_header='X-Owner'\nextra_headers={'X-Beta'='safe'}\n").unwrap();
-    let connection = &config.connections["test"];
+    let connection = &config.connections["test"].http().unwrap();
     assert!(connection.credentials(|_| None).is_err());
     assert!(
         connection
@@ -1036,7 +1036,7 @@ fn cache_diagnostics_are_strict_opt_in_responses_only_and_reserve_dynamic_option
     for value in ["false", "true"] {
         let config=Config::parse(&format!("[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\nprompt_cache_diagnostics={value}\n")).unwrap();
         assert_eq!(
-            config.connections["fixture"].prompt_cache_diagnostics,
+            config.connections["fixture"].http().unwrap().prompt_cache_diagnostics,
             value == "true"
         );
     }
@@ -1146,13 +1146,13 @@ fn disk_free_minimum_defaults_and_old_data_limits_still_load() {
 fn connection_spill_is_an_optional_native_boolean_without_a_global_key() {
     let absent =
         Config::parse("[connections.proxy]\nbase_url='https://example.test/v1'\n").unwrap();
-    assert_eq!(absent.connections["proxy"].spill, None);
+    assert_eq!(absent.connections["proxy"].http().unwrap().spill, None);
     for value in [true, false] {
         let config = Config::parse(&format!(
             "[connections.proxy]\nbase_url='https://example.test/v1'\nspill={value}\n"
         ))
         .unwrap();
-        assert_eq!(config.connections["proxy"].spill, Some(value));
+        assert_eq!(config.connections["proxy"].http().unwrap().spill, Some(value));
     }
     assert!(
         Config::parse("[connections.proxy]\nbase_url='https://example.test/v1'\nspill='off'\n")
@@ -1164,7 +1164,7 @@ fn connection_spill_is_an_optional_native_boolean_without_a_global_key() {
 #[test]
 fn environment_backed_values_validate_without_environment_and_do_not_reinterpret_json() {
     let parsed = connection_with("extra_body = { original = { env = 'OLD_LITERAL' } }\nextra_body_env = { added = { env = 'BODY_FIXTURE' } }\nheaders = { X-Tenant = { env = 'HEADER_FIXTURE' } }").unwrap();
-    let connection = &parsed.connections["proxy"];
+    let connection = &parsed.connections["proxy"].http().unwrap();
     assert_eq!(
         connection.extra_body["original"],
         serde_json::json!({"env":"OLD_LITERAL"})

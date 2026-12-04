@@ -41,7 +41,7 @@ pub fn report(
     let config = &config.current();
     let mut missing = Vec::new();
     let connection_name = connection;
-    let connection = connection.and_then(|name| config.connections.get(name));
+    let connection = connection.and_then(|name| config.http_connection(name));
     if connection.is_none() {
         missing.push("connection (default_connection or Thread connection)".into());
     }
@@ -237,7 +237,7 @@ pub async fn execute(
         .as_deref()
         .expect("reported connection");
     let client =
-        HttpModelClient::for_connection(name, config.connections[name].clone()).map_err(|_| {
+        HttpModelClient::for_connection(name, config.http_connection(name).expect("validated HTTP default").clone()).map_err(|_| {
             ApiError::new(
                 ErrorCode::ConfigInvalid,
                 "Cannot prepare model catalog client",
@@ -266,7 +266,7 @@ pub async fn execute(
         ]
     };
     Ok(
-        json!({"setup":setup,"auto_history":config.indexing.auto_history,"auto_kinds":config.indexing.auto_kinds,"connection":name,"api":config.connections[name].api.as_str(),"unavailable_features":crate::model::dialect::unavailable_features(config.connections[name].api),"model":model,"model_advertised":advertised,"warnings":warnings,"model_count":models.len(),"request":"GET model catalog only","message":"Configuration and model catalog checked; no conversation request sent"}),
+        json!({"setup":setup,"auto_history":config.indexing.auto_history,"auto_kinds":config.indexing.auto_kinds,"connection":name,"api":config.http_connection(name).expect("validated HTTP default").api.as_str(),"unavailable_features":crate::model::dialect::unavailable_features(config.http_connection(name).expect("validated HTTP default").api),"model":model,"model_advertised":advertised,"warnings":warnings,"model_count":models.len(),"request":"GET model catalog only","message":"Configuration and model catalog checked; no conversation request sent"}),
     )
 }
 

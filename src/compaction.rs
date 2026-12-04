@@ -953,7 +953,7 @@ impl Compactor {
             let captured=Arc::new(captured);
             let material_groups=gc_request_groups(&captured);
             let material=single_request::SummaryMaterial{thread:&captured.thread,profile:&captured.profile,model:&captured.model,effort:captured.effort.as_deref(),groups:&material_groups};
-            let output_limit=single_request::resolved_limit(None,captured.thread_summary_max_chars,config.connections.get(&captured.profile));
+            let output_limit=single_request::resolved_limit(None,captured.thread_summary_max_chars,config.http_connection(&captured.profile));
             let failure_setup=compactor.prepare_gc_failure_setup(&captured,output_limit).await;
             let mut ledger=usage::SummaryRequests::new(captured.origin_turn.clone());
             let eligible_capture=captured.clone();
@@ -2389,7 +2389,7 @@ mod tests {
                 default_effort: None,
                 ssl_verify: true,
                 ..Default::default()
-            },
+            }.into(),
         );
         config
     }
@@ -2433,7 +2433,7 @@ mod tests {
         config
             .connections
             .get_mut("fixture")
-            .unwrap()
+            .unwrap().http_mut().unwrap()
             .response_max_retries = 0;
         let compactor = Compactor::new(db.clone(), Arc::new(config));
         let snapshot = compactor.snapshot("t", true).await.unwrap();
@@ -2530,7 +2530,7 @@ mod tests {
         config
             .connections
             .get_mut("fixture")
-            .unwrap()
+            .unwrap().http_mut().unwrap()
             .response_max_retries = 2;
         let owner_lifetime = CancellationToken::new();
         let compactor = Compactor::new(db.clone(), Arc::new(config))
@@ -3399,12 +3399,12 @@ mod tests {
         config
             .connections
             .get_mut("fixture")
-            .unwrap()
+            .unwrap().http_mut().unwrap()
             .summary_max_chars = Some(4_000);
         config
             .connections
             .get_mut("fixture")
-            .unwrap()
+            .unwrap().http_mut().unwrap()
             .response_max_retries = 0;
         let compactor = Compactor::new(db.clone(), Arc::new(config));
         let error = compactor

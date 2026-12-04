@@ -331,12 +331,12 @@ fn setup_report_is_pure_and_minimal_template_matches_bundled_defaults() {
     assert_eq!(config.default_connection, full.default_connection);
     assert_eq!(config.default_model, full.default_model);
     assert_eq!(
-        config.connections["proxy"].base_url,
-        full.connections["proxy"].base_url
+        config.connections["proxy"].http().unwrap().base_url,
+        full.connections["proxy"].http().unwrap().base_url
     );
     assert_eq!(
-        config.connections["proxy"].api_key_env,
-        full.connections["proxy"].api_key_env
+        config.connections["proxy"].http().unwrap().api_key_env,
+        full.connections["proxy"].http().unwrap().api_key_env
     );
     let missing = report(
         &config,
@@ -360,7 +360,7 @@ fn setup_report_is_pure_and_minimal_template_matches_bundled_defaults() {
     assert!(missing.missing.iter().any(|fact| fact.starts_with("model")));
     let mut configured = config.clone();
     configured.default_model = Some("fixture-model".into());
-    configured.connections.get_mut("proxy").unwrap().base_url = "http://127.0.0.1:1/v1".into();
+    configured.connections.get_mut("proxy").unwrap().http_mut().unwrap().base_url = "http://127.0.0.1:1/v1".into();
     let ready = report(
         &configured,
         Some("proxy"),
@@ -369,7 +369,7 @@ fn setup_report_is_pure_and_minimal_template_matches_bundled_defaults() {
     );
     assert!(ready.missing.is_empty());
     let mut no_auth = configured.clone();
-    no_auth.connections.get_mut("proxy").unwrap().api_key_env = None;
+    no_auth.connections.get_mut("proxy").unwrap().http_mut().unwrap().api_key_env = None;
     assert!(
         report(&no_auth, Some("proxy"), Some("local-model"), |_| false)
             .missing

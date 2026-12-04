@@ -73,6 +73,7 @@ pub(super) async fn preflight(
                 .current()
                 .connections
                 .get(&settings.2)
+                .and_then(crate::config::ConnectionKind::http)
                 .and_then(|connection| connection.spill);
             let spill = crate::config::SpillPolicy::resolve(settings.3, connection_spill);
             let a_input_tokens = if spill.effective {
@@ -89,7 +90,7 @@ pub(super) async fn preflight(
         })
         .await
         .map_err(storage_error)?;
-    let connection = snapshot.clients.connections.get(&snapshot.profile);
+    let connection = snapshot.clients.connections.get(&snapshot.profile).and_then(crate::config::ConnectionKind::http);
     let threshold = crate::config::auto_at_tokens_for(
         settings
             .0

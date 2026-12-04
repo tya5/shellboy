@@ -143,6 +143,7 @@ pub fn inspect(loaded: &LoadedConfig, options: &RequestOptions) -> Result<Value>
     // One read transaction: every row comes from the same database snapshot.
     let tx = db.unchecked_transaction()?;
     let thread = &options.thread_id;
+    crate::agent_binding::require_model(&tx, thread)?;
     let primary = match &options.attempt_id {
         Some(attempt) => attempt_plan(&tx, thread, attempt)?,
         None => next_plan(&tx, thread, &loaded.config)?,
@@ -352,9 +353,7 @@ fn next_plan(tx: &Connection, thread: &str, config: &Config) -> Result<Plan> {
     )?;
     Ok(Plan {
         cache: CacheInput::Current(
-            if config
-                .connections
-                .get(&profile)
+            if config.http_connection(&profile)
                 .is_some_and(|c| c.prompt_cache_diagnostics)
             {
                 crate::model::cache_diagnostics::last_response_id(tx, thread)?
@@ -478,9 +477,7 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
             parts.push(Part::Known(item));
         }
     }
-    let configured = config
-        .connections
-        .get(&plan.profile)
+    let configured = config.http_connection(&plan.profile)
         .is_some_and(|c| c.prompt_cache_diagnostics);
     let cache = match &plan.cache {
         CacheInput::Current(id) => Some((configured, id.as_deref())),
@@ -526,7 +523,7 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
             crate::model::cache_diagnostics::apply_request(&mut request, enabled, id);
         }
         crate::model::configure_shell_description(&mut request, config.shell.describe_calls);
-        match config.connections.get(&plan.profile) {
+        match config.http_connection(&plan.profile) {
             Some(connection) => {
                 let client = HttpModelClient::for_connection(&plan.profile, connection.clone())
                     .map_err(|error| fail("config_invalid", error.message))?;
@@ -676,7 +673,7 @@ impl Assembled {
 fn redacted(wire: &Value, config: &Config, profile: &str) -> Value {
     let mut wire = wire.clone();
     if let (Some(object), Some(connection)) =
-        (wire.as_object_mut(), config.connections.get(profile))
+        (wire.as_object_mut(), config.http_connection(profile))
     {
         for key in connection.extra_body.keys() {
             if let Some(value) = object.get_mut(key) {
@@ -775,7 +772,7 @@ mod cache_lookup_gate_tests {
         config
             .connections
             .get_mut("p")
-            .unwrap()
+            .unwrap().http_mut().unwrap()
             .prompt_cache_diagnostics = true;
         // Positive control: this otherwise valid fixture detects a lookup.
         assert!(next_plan(&db, "t", &config).is_err());

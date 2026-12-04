@@ -847,7 +847,7 @@ mod tests {
             crate::config::Connection {
                 base_url: "http://127.0.0.1:9/v1".into(),
                 ..Default::default()
-            },
+            }.into(),
         );
         config.embedding.connection = Some("fixture".into());
         config.embedding.model = Some("synthetic".into());
@@ -932,7 +932,7 @@ mod tests {
         });
         let (_root, db, original) = fixture().await;
         let mut config = (*original.config).clone();
-        config.connections.get_mut("fixture").unwrap().base_url = url;
+        config.connections.get_mut("fixture").unwrap().http_mut().unwrap().base_url = url;
         config.indexing.split_chars = 2_000_000;
         config.indexing.auto_history = false;
         let held = IndexService::new(db.clone(), Arc::new(config.clone()));

@@ -891,21 +891,22 @@ impl Control {
                 .then(|| caller.as_ref().map(|o| o.thread_id.clone()))
                 .flatten()
         });
-        let thread_connection = if let Some(thread) = thread {
-            Some(
-                self.store
-                    .database
-                    .call(move |db| {
-                        Ok(db::thread_details(db, &thread).map(|details| details.connection))
-                    })
-                    .await
-                    .map_err(storage_error)??,
-            )
-        } else {
-            None
-        };
+        let thread_selection = if let Some(thread) = thread {
+            Some(self.store.database.call(move |db| {
+                let binding = crate::agent_binding::read(db, &thread)?;
+                Ok(db::thread_details(db, &thread).map(|details| (details, binding)))
+            }).await.map_err(storage_error)??)
+        } else { None };
+        if let Some((details, Some(binding))) = &thread_selection {
+            if args.connection.as_ref().is_some_and(|alias| alias != &details.connection) {
+                return Err(crate::agent_binding::unavailable());
+            }
+            binding.resolve(config, &details.connection, &details.model, details.effort.as_deref())?;
+        }
+        let thread_connection = thread_selection.as_ref().map(|(details, _)| details.connection.clone());
         let connection = args
             .connection
+            .clone()
             .or(thread_connection)
             .or_else(|| clients.default_connection.clone())
             .ok_or_else(|| {
@@ -927,6 +928,18 @@ impl Control {
                 ApiError::new(ErrorCode::ConfigInvalid, "Connection is not configured"),
             )
         })?;
+        let profile = match profile {
+            crate::config::ConnectionKind::Http(profile) => profile,
+            crate::config::ConnectionKind::Agent(_) => {
+                if matches!(thread_selection, Some((_, None))) && args.connection.is_none() {
+                    return Err(crate::agent_binding::unavailable());
+                }
+                let agent = crate::agent_binding::configured(config, &connection)?;
+                return Ok(json!({"connection":connection,"api":"external_agent",
+                    "models":agent.models.keys().collect::<Vec<_>>(),"model_efforts":agent.models,
+                    "unavailable_features":["compaction","request_inspection","rewind","fork","model_usage"]}));
+            }
+        };
         let fetch = async {
             let client = clients.get(&connection).map_err(|error| {
                 crate::config_setup::enrich(

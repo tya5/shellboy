@@ -50,21 +50,21 @@ fn default_endpoint_configuration_and_stateless_replay_mapping() {
     )
     .unwrap();
     assert_eq!(
-        c.connections["test"]
+        c.connections["test"].http().unwrap()
             .endpoint(ApiEndpoint::Responses)
             .unwrap()
             .path(),
         "/v1/chat/completions"
     );
     assert_eq!(
-        c.connections["test"]
+        c.connections["test"].http().unwrap()
             .endpoint(ApiEndpoint::Models)
             .unwrap()
             .path(),
         "/v1/models"
     );
     assert_eq!(
-        c.connections["test"]
+        c.connections["test"].http().unwrap()
             .endpoint(ApiEndpoint::Embeddings)
             .unwrap()
             .path(),

@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod app;
+mod agent_binding;
 mod artifacts;
 mod atomic_file;
 pub mod attachments;

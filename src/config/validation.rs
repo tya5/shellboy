@@ -38,9 +38,25 @@ impl Config {
         self.indexing.validate_retries()?;
         self.indexing.validate_auto_kinds()?;
         for (name, connection) in &self.connections {
-            connection.validate(name)?;
+            let agent = match connection {
+                ConnectionKind::Http(connection) => { connection.validate(name)?; continue; }
+                ConnectionKind::Agent(agent) => agent,
+            };
+            if !agent_identifier(name) || !agent_identifier(&agent.adapter_id)
+                || agent.models.is_empty()
+                || agent.models.len() > 64
+                || agent.models.iter().any(|(model, efforts)| !agent_identifier(model)
+                    || efforts.len() > 16 || efforts.iter().any(|effort| !agent_identifier(effort)))
+            {
+                return Err(invalid("connections", "expected distinct aliases, stable adapter IDs, and bounded model/effort declarations"));
+            }
         }
         self.validate_references()?;
+        if self.connections.values().filter(|c| matches!(c, ConnectionKind::Agent(_))).count() > 64 || self.agent_allowlist.len() > 64
+            || self.agent_allowlist.iter().any(|id| !agent_identifier(id))
+        {
+            return Err(invalid("agent_allowlist", "expected at most 64 adapter declarations and allowlist entries"));
+        }
         self.shell.validate_env()?;
         if self
             .data_dir
@@ -75,12 +91,18 @@ impl Config {
         Ok(())
     }
     fn validate_connection_reference(&self, key: &str, name: &str) -> Result<(), ConfigError> {
-        if !self.connections.contains_key(name) {
+        if self.connections.get(name).and_then(ConnectionKind::http).is_none() {
             return Err(invalid(key, "must reference a configured connection"));
         }
         Ok(())
     }
 }
+fn agent_identifier(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 128 && value.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/')
+    })
+}
+
 impl Connection {
     pub(crate) fn output_limit_collision_key(&self) -> Option<&'static str> {
         self.output_limit_collision_key_for(self.max_tokens)

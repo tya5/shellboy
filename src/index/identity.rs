@@ -62,7 +62,7 @@ fn configured_profile(config: &Config) -> Option<ConfiguredProfile> {
     Some(ConfiguredProfile::new(
         name,
         config.embedding.model.as_deref()?,
-        &config.connections.get(name)?.base_url,
+        &config.http_connection(name)?.base_url,
         config.indexing.split_chars,
     ))
 }
@@ -91,7 +91,7 @@ pub(super) fn query_profile_key(
     model: &str,
     stored: &str,
 ) -> Option<String> {
-    let connection = config.connections.get(name)?;
+    let connection = config.http_connection(name)?;
     query_profile_key_for_connection(connection, name, model, stored)
 }
 
@@ -912,7 +912,7 @@ mod tests {
             crate::config::Connection {
                 base_url: "http://fixture/v1".into(),
                 ..Default::default()
-            },
+            }.into(),
         );
         config.embedding.connection = Some("embed".into());
         config.embedding.model = Some("embed-model".into());
@@ -933,7 +933,7 @@ mod tests {
             crate::config::Connection {
                 base_url: "http://fixture/v1".into(),
                 ..Default::default()
-            },
+            }.into(),
         );
         config.embedding.connection = Some("embed".into());
         config.embedding.model = Some("model".into());
@@ -948,7 +948,7 @@ mod tests {
             query_profile_key(&config, "embed", "model", &marker),
             Some(marker.clone())
         );
-        config.connections.get_mut("embed").unwrap().base_url = "http://other/v1".into();
+        config.connections.get_mut("embed").unwrap().http_mut().unwrap().base_url = "http://other/v1".into();
         assert!(query_profile_key(&config, "embed", "model", &marker).is_none());
     }
 

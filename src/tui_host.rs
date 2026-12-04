@@ -385,7 +385,7 @@ impl Host for Native {
         let effort = config
             .default_connection
             .as_ref()
-            .and_then(|name| config.connections.get(name))
+            .and_then(|name| config.http_connection(name))
             .and_then(|connection| connection.default_effort.clone());
         ModelDefaults {
             connection: config.default_connection,
@@ -407,7 +407,7 @@ impl Host for Native {
         let config = config.current();
         crate::config::auto_at_tokens_for(
             thread,
-            name.and_then(|name| config.connections.get(name)),
+            name.and_then(|name| config.http_connection(name)),
         )
     }
 

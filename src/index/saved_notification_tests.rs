@@ -40,7 +40,7 @@ async fn fixture(url: String) -> (tempfile::TempDir, DbWorker, Arc<IndexService>
         crate::config::Connection {
             base_url: url,
             ..Default::default()
-        },
+        }.into(),
     );
     config.embedding.connection = Some("fixture".into());
     config.embedding.model = Some("synthetic".into());

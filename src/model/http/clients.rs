@@ -7,7 +7,7 @@ use std::{
 };
 
 pub(crate) struct ClientSnapshot {
-    pub(crate) connections: BTreeMap<String, Connection>,
+    pub(crate) connections: BTreeMap<String, crate::config::ConnectionKind>,
     pub(crate) default_connection: Option<String>,
     pub(crate) default_model: Option<String>,
     entries: BTreeMap<String, Result<HttpModelClient, ModelError>>,
@@ -31,7 +31,7 @@ pub(crate) struct EmbeddingSelection {
 impl ClientSnapshot {
     pub(crate) fn embedding_selection(&self, name: &str) -> Option<EmbeddingSelection> {
         Some(EmbeddingSelection {
-            definition: self.connections.get(name)?.clone(),
+            definition: self.connections.get(name)?.http()?.clone(),
             client: self.get(name),
         })
     }
@@ -59,11 +59,9 @@ impl HttpClients {
             entries: config
                 .connections
                 .iter()
-                .map(|(name, connection)| {
-                    (
-                        name.clone(),
-                        HttpModelClient::for_connection(name, connection.clone()),
-                    )
+                .filter_map(|(name, definition)| {
+                    let connection = definition.http()?;
+                    Some((name.clone(), HttpModelClient::for_connection(name, connection.clone())))
                 })
                 .collect(),
         });
@@ -117,10 +115,12 @@ impl HttpClients {
         let connections = config.connections.clone();
         let entries = connections
             .iter()
-            .map(|(name, connection)| {
+            .filter_map(|(name, definition)| {
+                let connection = definition.http()?;
                 let client = if previous
                     .connections
                     .get(name)
+                    .and_then(crate::config::ConnectionKind::http)
                     .is_some_and(|old| crate::config_edit::same_connection(old, connection))
                 {
                     previous.get(name)
@@ -130,7 +130,7 @@ impl HttpClients {
                 if let (Ok(client), Some(diagnostics)) = (&client, self.diagnostics.get()) {
                     let _ = client.diagnostics.set(diagnostics.clone());
                 }
-                (name.clone(), client)
+                Some((name.clone(), client))
             })
             .collect();
         *self.current.write().unwrap() = Arc::new(ClientSnapshot {

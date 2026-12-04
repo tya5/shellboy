@@ -741,13 +741,13 @@ fn make_plan(loaded: &Loaded, args: &CompactPreviewArgs, config: &Config) -> Pla
             .flat_map(|g| &g.sources)
             .map(|s| edit::projection_characters(&s.payload, snapshot.epoch))
             .sum();
-        if !config.connections.contains_key(&snapshot.profile) {
+        if config.http_connection(&snapshot.profile).is_none() {
             return Err(ApiError::new(
                 ErrorCode::ConfigInvalid,
                 "Summary connection is not configured",
             ));
         }
-        let connection = config.connections.get(&snapshot.profile);
+        let connection = config.http_connection(&snapshot.profile);
         let cap = crate::config::SummarySettings::resolve(
             None,
             loaded.thread_summary_chars,
@@ -967,6 +967,7 @@ pub(crate) fn read_tx(
     if thread.is_empty() || thread.len() > ID {
         return Err(limit());
     }
+    crate::agent_binding::require_model(db, thread)?;
     let mut budget = TEXT;
     let mut sql = 0;
     let loaded = load(db, thread, args, &mut budget, &mut sql)?;

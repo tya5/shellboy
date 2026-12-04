@@ -673,3 +673,12 @@ not authorize installed data migration or solve the separate ordinary-response
 failure-domain isolation work.
 
 See [instruction layers](protocol-versions/79.md) for runtime resources and precedence.
+
+## Agent Thread storage and owner gates (#585, feature trial slice 1)
+
+An explicitly selected agent connection and its declared model occupy the existing
+Thread selection columns. An immutable one-row-per-Thread binding identifies the
+Agent backend independently of current configuration. Agent policy is opt-in;
+missing, disallowed or rebound adapters cannot fall back to HTTP. The first slice
+has no external execution: its stub refuses before model preparation or admission.
+Model-only commands reject Agent Threads; History and reply duties remain Core-owned.

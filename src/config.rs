@@ -66,7 +66,8 @@ pub struct Config {
     pub instructions_move: Option<crate::config::retired::MoveReceipt>,
     pub default_connection: Option<String>,
     pub default_model: Option<String>,
-    pub connections: BTreeMap<String, Connection>,
+    pub connections: BTreeMap<String, ConnectionKind>,
+    pub agent_allowlist: std::collections::BTreeSet<String>,
     pub embedding: Embedding,
     pub shell: Shell,
     pub retention: Retention,
@@ -89,6 +90,48 @@ pub struct Config {
 #[serde(default, deny_unknown_fields)]
 pub struct Recovery {
     pub auto_retry_usage_limit: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum ConnectionKind {
+    Http(Box<Connection>),
+    Agent(AgentConnection),
+}
+
+impl<'de> Deserialize<'de> for ConnectionKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = toml::Value::deserialize(deserializer)?;
+        if value.get("adapter_id").is_some() {
+            value.try_into().map(Self::Agent).map_err(serde::de::Error::custom)
+        } else {
+            value.try_into::<Connection>().map(|value| Self::Http(Box::new(value))).map_err(serde::de::Error::custom)
+        }
+    }
+}
+
+impl Default for ConnectionKind {
+    fn default() -> Self { Connection::default().into() }
+}
+
+impl From<Connection> for ConnectionKind {
+    fn from(value: Connection) -> Self { Self::Http(Box::new(value)) }
+}
+
+impl ConnectionKind {
+    pub fn http(&self) -> Option<&Connection> {
+        match self { Self::Http(connection) => Some(connection), Self::Agent(_) => None }
+    }
+    pub fn http_mut(&mut self) -> Option<&mut Connection> {
+        match self { Self::Http(connection) => Some(connection), Self::Agent(_) => None }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentConnection {
+    pub adapter_id: String,
+    pub models: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Recovery {
@@ -767,6 +810,10 @@ impl LiveConnections {
 }
 impl Config {
     /// One registry generation, with startup-only settings left untouched. No I/O.
+    pub(crate) fn http_connection(&self, name: &str) -> Option<&Connection> {
+        self.connections.get(name).and_then(ConnectionKind::http)
+    }
+
     pub(crate) fn current(&self) -> Self {
         self.live_connections.0.get().map_or_else(
             || self.clone(),
@@ -871,7 +918,7 @@ impl Config {
         )?;
         config.data_dir = Some(data_dir.clone());
         let credentials_file = crate::credential_store::path_beside(&path);
-        for connection in config.connections.values_mut() {
+        for connection in config.connections.values_mut().filter_map(ConnectionKind::http_mut) {
             connection.credentials_file = Some(credentials_file.clone());
             connection.stored_keys = config.stored_keys.clone();
         }

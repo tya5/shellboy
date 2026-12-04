@@ -385,7 +385,7 @@ impl Compactor {
         let limit = resolved_limit(
             requested_limit,
             thread_limit,
-            self.config.connections.get(&snapshot.profile),
+            self.config.http_connection(&snapshot.profile),
         );
         let identity = failure_identity(&snapshot.thread, &snapshot, original.clone(), limit)
             .ok_or_else(|| invalid("No summary range"))?;
@@ -672,7 +672,7 @@ impl Compactor {
             ledger,
             eligible,
         } = request;
-        let connection = self.config.connections.get(input.profile).ok_or_else(|| {
+        let connection = self.config.http_connection(input.profile).ok_or_else(|| {
             discard::attach(
                 ApiError::new(ErrorCode::ConfigInvalid, "Connection not found"),
                 discard::Outcome::Failed {
@@ -1394,7 +1394,7 @@ mod tests {
         let changed_limit = resolved_limit(
             None,
             changed_thread_limit,
-            config.connections.get(&changed_settings.profile),
+            config.http_connection(&changed_settings.profile),
         );
         let changed_limit_e =
             failure_identity("t", &changed_settings, 0..1, changed_limit).unwrap();

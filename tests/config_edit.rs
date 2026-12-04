@@ -272,7 +272,7 @@ fn connection_spill_is_visible_and_editable_as_a_native_boolean() {
     let cleared = edit_text(&edited, &[removal("connections.proxy.spill")]).unwrap();
     assert!(!cleared.contains("spill ="));
     assert_eq!(
-        Config::parse(&cleared).unwrap().connections["proxy"].spill,
+        Config::parse(&cleared).unwrap().connections["proxy"].http().unwrap().spill,
         None
     );
 }
@@ -347,7 +347,7 @@ fn a_connection_can_be_added_and_removed() {
     );
     let config = Config::parse(&text).unwrap();
     assert_eq!(
-        config.connections["new.one"].base_url,
+        config.connections["new.one"].http().unwrap().base_url,
         "https://new.example/v1"
     );
     let result = applied.result.to_string();
@@ -358,7 +358,7 @@ fn a_connection_can_be_added_and_removed() {
     }));
     assert!(!result.contains("new-header-secret"), "{result}");
     assert_eq!(
-        serde_json::to_value(&config.connections["proxy"].headers["X-Org"]).unwrap(),
+        serde_json::to_value(&config.connections["proxy"].http().unwrap().headers["X-Org"]).unwrap(),
         json!("header-secret-value")
     );
 
@@ -1541,7 +1541,7 @@ fn three_api_output_limit_is_saved_and_read_back_without_other_setting_changes()
             "# preserve comment\n[connections.synthetic]\napi='{api}'\nbase_url='https://synthetic.invalid/v1'\nextra_body={{future_field={{nested='value'}}}}\n"
         );
         let (_temp, path, hash) = fixture(&text);
-        let original = loaded(&path).connections["synthetic"].clone();
+        let original = loaded(&path).connections["synthetic"].http().unwrap().clone();
         apply(
             &path,
             &hash,
@@ -1549,7 +1549,7 @@ fn three_api_output_limit_is_saved_and_read_back_without_other_setting_changes()
         )
         .unwrap();
         let current = loaded(&path);
-        let saved = &current.connections["synthetic"];
+        let saved = &current.connections["synthetic"].http().unwrap();
         assert_eq!(saved.max_tokens, Some(1234));
         assert_eq!(saved.api, original.api);
         assert_eq!(saved.base_url, original.base_url);
@@ -1578,7 +1578,7 @@ fn three_api_output_limit_is_saved_and_read_back_without_other_setting_changes()
         }
         let hash = hash_of(&path);
         apply(&path, &hash, &[removal("connections.synthetic.max_tokens")]).unwrap();
-        assert_eq!(loaded(&path).connections["synthetic"].max_tokens, None);
+        assert_eq!(loaded(&path).connections["synthetic"].http().unwrap().max_tokens, None);
     }
 }
 

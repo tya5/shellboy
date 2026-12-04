@@ -516,6 +516,7 @@ pub fn fork_thread_kind(
     now: &str,
     branch_kind: &str,
 ) -> Result<(), ApiError> {
+    crate::agent_binding::require_model(tx, &args.thread_id)?;
     if !matches!(branch_kind, "fork" | "rewind") {
         return Err(ApiError::new(
             ErrorCode::InvalidArgument,

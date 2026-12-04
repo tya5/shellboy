@@ -28,3 +28,8 @@ This is the adopted rule for new state. The [user decision](https://github.com/t
 - **(c) Compaction fallback ([#542](https://github.com/tya5/shellboy/issues/542)):** global `compaction.*` is loaded at owner start. Per-connection or per-Thread values take effect from the next applicable Run or compaction/request boundary; setting one does not update the global fallback.
 
 The exceptions describe current behavior. See [follow-ups](state-policy-proposal-534.md) for proposed changes; the adopted rule does not change behavior by itself.
+
+| Who changes it → where it lives | When it takes effect | What | Why |
+|---|---|---|---|
+| Administrator → TOML | Owner start | `connections.<alias>` Agent variant, `agent_allowlist` | Trusted adapter identity and static model/effort policy; no adapter enabled by default. |
+| Owner → database | Atomic Thread creation | `agent_binding` | One immutable row per Agent Thread; isolates dispatch from config alias reuse. The adapter owns its opaque session handle; no worker or vendor transcript in Core. |

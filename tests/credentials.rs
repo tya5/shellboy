@@ -355,7 +355,7 @@ fn a_key_header_without_a_variable_takes_a_stored_key_and_never_sends_nothing() 
         "[connections.a]\nbase_url='https://example.test/v1'\napi_key_header='x-api-key'\n",
     )
     .unwrap();
-    assert!(config.connections["a"].stored_key_allowed());
+    assert!(config.connections["a"].http().unwrap().stored_key_allowed());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

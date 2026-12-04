@@ -369,7 +369,7 @@ async fn summary_forecast_reports_single_request_limit_and_stopping_errors() {
     f.text("b", &"b".repeat(40_000)).await;
     f.text("tail", "current").await;
     let mut c = config();
-    c.connections.get_mut("p").unwrap().summary_max_chars = Some(12_000);
+    c.connections.get_mut("p").unwrap().http_mut().unwrap().summary_max_chars = Some(12_000);
     let p = forecast_config(
         &f,
         &args(Some(ContextEditAction::Summary), Some("a"), Some("b")),
@@ -490,7 +490,7 @@ async fn summary_source_count_matches_real_loopback_execution() {
     f.text("b", &"b".repeat(5000)).await;
     f.text("tail", "current").await;
     let mut c = config();
-    let connection = c.connections.get_mut("p").unwrap();
+    let connection = c.connections.get_mut("p").unwrap().http_mut().unwrap();
     connection.base_url = format!("http://{address}/v1");
     connection.api_key_env = None;
     connection.response_max_retries = 0;
@@ -590,7 +590,7 @@ async fn explicit_summary_uses_current_settings_and_keeps_thread_policy_unset() 
     f.text("b", &"b".repeat(5000)).await;
     f.text("tail", "current").await;
     let mut c = config();
-    let connection = c.connections.get_mut("p").unwrap();
+    let connection = c.connections.get_mut("p").unwrap().http_mut().unwrap();
     connection.base_url = format!("http://{address}/v1");
     connection.api_key_env = None;
     connection.response_max_retries = 0;
@@ -896,12 +896,12 @@ async fn dry_run_reflects_output_limit_from_each_level_without_map_forecast() {
     assert_eq!(p["summary"]["single_request"], true);
     assert!(p["summary"].get("segments").is_none());
     let mut c = config();
-    c.connections.get_mut("p").unwrap().summary_max_chars = Some(12000);
+    c.connections.get_mut("p").unwrap().http_mut().unwrap().summary_max_chars = Some(12000);
     assert_eq!(
         forecast_config(&f, &summary, &c).unwrap()["summary"]["summary_character_limit"],
         12000
     );
-    c.connections.get_mut("p").unwrap().summary_max_chars = None;
+    c.connections.get_mut("p").unwrap().http_mut().unwrap().summary_max_chars = None;
     assert_eq!(
         forecast_config(&f, &summary, &c).unwrap()["summary"]["summary_character_limit"],
         20_000

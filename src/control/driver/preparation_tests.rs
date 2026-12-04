@@ -309,7 +309,7 @@ async fn human_acceptance_between_next_and_prepare_refreshes_source_before_http(
         stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).as_bytes()).await.unwrap();
         body
     });
-    let client = HttpModelClient::new(control.store.config.connections["fixture"].clone()).unwrap();
+    let client = HttpModelClient::new(control.store.config.connections["fixture"].http().unwrap().clone()).unwrap();
     crate::test_watchdog::watchdog("src/control/driver/preparation_tests.rs: human_acceptance_between_next_and_prepare_refreshes_source_before_http",
         client.response(request, CancellationToken::new(), None),
     )
@@ -483,7 +483,7 @@ async fn client_initialization_failure_recovers_once_instead_of_rekicking_prepar
         .config
         .connections
         .get_mut("fixture")
-        .unwrap()
+        .unwrap().http_mut().unwrap()
         .base_url = "invalid fixture URL".into();
     let control = Control::new(&owner, root.path().into());
     let slot = DriverSlot {
@@ -2087,7 +2087,7 @@ async fn admitted_attempt_records_the_exact_sent_body_bytes_by_source() {
         super::request::prepare_request(&snapshot, Some(&instructions), &mut prepared, None)
             .unwrap();
     model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
-    let client = HttpModelClient::new(control.store.config.connections["fixture"].clone()).unwrap();
+    let client = HttpModelClient::new(control.store.config.connections["fixture"].http().unwrap().clone()).unwrap();
     snapshot.input_bytes = client
         .input_bytes(request.clone(), &tags, Some(&accepted.thread_id))
         .unwrap();
@@ -2345,11 +2345,11 @@ async fn an_active_run_keeps_its_request_settings_after_reload() {
     let pinned = snapshot.clients.clone();
     let original = model_client(&control, &snapshot).unwrap();
     let mut changed = (*control.store.config).clone();
-    changed.connections.get_mut("fixture").unwrap().base_url = "http://127.0.0.1:2/v1".into();
+    changed.connections.get_mut("fixture").unwrap().http_mut().unwrap().base_url = "http://127.0.0.1:2/v1".into();
     changed
         .connections
         .get_mut("fixture")
-        .unwrap()
+        .unwrap().http_mut().unwrap()
         .extra_body
         .insert("synthetic_generation".into(), json!("new"));
     control.store.clients.adopt(&changed);

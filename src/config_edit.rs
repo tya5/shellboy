@@ -5,7 +5,7 @@
 //! `Config` are destructured without `..`, so a new field does not compile until it
 //! is classified. Errors never quote a value from the file or the request.
 use crate::{
-    config::{Config, ConfigValue, Connection, Shell, absolute},
+    config::{Config, ConfigValue, Connection, ConnectionKind, Shell, absolute},
     digest::sha256_hex,
     protocol::{
         ApiError, ConfigAppliesAt, ConfigChange, ConfigFieldState, ConfigStartupConsumer, ErrorCode,
@@ -109,6 +109,7 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
         default_connection,
         default_model,
         connections,
+        agent_allowlist,
         embedding,
         shell,
         retention,
@@ -131,8 +132,15 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
         out.plain(&["connections"], json!({}));
     }
     for (name, connection) in connections {
-        connection_fields(&mut out, name, connection);
+        match connection {
+            ConnectionKind::Http(connection) => connection_fields(&mut out, name, connection),
+            ConnectionKind::Agent(agent) => {
+                out.plain(&["connections", name, "adapter_id"], &agent.adapter_id);
+                out.plain(&["connections", name, "models"], &agent.models);
+            }
+        }
     }
+    if !agent_allowlist.is_empty() { out.plain(&["agent_allowlist"], agent_allowlist); }
     shell_fields(&mut out, shell);
     out.section("embedding", embedding);
     out.section("retention", retention);
@@ -579,7 +587,8 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
     let stored_names = stored.names.as_ref().ok();
     let key_sources = |config: &Config| {
         let mut sources = Map::new();
-        for (name, connection) in &config.connections {
+        for (name, definition) in &config.connections {
+            let Some(connection) = definition.http() else { continue; };
             let present = stored_names.is_some_and(|names| names.contains(name));
             let source = connection.key_source(|var| std::env::var(var).ok(), present);
             sources.insert(name.clone(), json!(source));
@@ -587,7 +596,7 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
         Value::Object(sources)
     };
     let mut environment = Map::new();
-    for connection in loaded.connections.values() {
+    for connection in loaded.connections.values().filter_map(ConnectionKind::http) {
         if let Some(name) = connection
             .api_key_env
             .as_deref()
@@ -627,7 +636,7 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
             out.0
         };
         let initial = leaves(capture.selection.as_ref().map(|selection| &selection.definition));
-        let saved = parsed.as_ref().ok().map(|config| leaves(config.connections.get(name)));
+        let saved = parsed.as_ref().ok().map(|config| leaves(config.http_connection(name)));
         let mut values = Map::new();
         for leaf in initial.values() {
             insert_nested(&mut values, &leaf.path[2..], shown(leaf).0);
@@ -695,7 +704,11 @@ pub(crate) fn saved_connection(path: &Path, name: &str) -> Result<Option<Connect
     let config = parse_file(&state.bytes, path).map_err(|message| {
         ApiError::new(ErrorCode::ConfigInvalid, message).details(json!({"config_path":path}))
     })?;
-    Ok(config.connections.get(name).cloned())
+    match config.connections.get(name) {
+        Some(ConnectionKind::Agent(_)) => Err(ApiError::new(ErrorCode::InvalidArgument, "An agent connection has no HTTP credentials or endpoint")),
+        Some(ConnectionKind::Http(connection)) => Ok(Some(connection.as_ref().clone())),
+        None => Ok(None),
+    }
 }
 fn no_source() -> ApiError {
     ApiError::new(
@@ -898,7 +911,7 @@ fn apply_runtime(
             }
             None => after,
         };
-        for connection in effective.connections.values_mut() {
+        for connection in effective.connections.values_mut().filter_map(ConnectionKind::http_mut) {
             connection.credentials_file = Some(crate::credential_store::path_beside(path));
             connection.stored_keys = loaded.stored_keys.clone();
         }
@@ -1026,7 +1039,7 @@ fn stage_live(owner: &Config, edits: &[ParsedEdit<'_>], path: &Path) -> Result<C
     struct Live<'a> {
         default_connection: &'a Option<String>,
         default_model: &'a Option<String>,
-        connections: &'a BTreeMap<String, Connection>,
+        connections: &'a BTreeMap<String, ConnectionKind>,
     }
     let staging_error = || {
         ApiError::new(
