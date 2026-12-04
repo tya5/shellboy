@@ -129,6 +129,15 @@ impl OwnerLock {
         #[cfg(not(any(unix, windows)))]
         std::fs::create_dir_all(data_dir).map_err(io_error)?;
         let file = open_owner_lock(data_dir, true).map_err(io_error)?;
+        Self::lock_file(data_dir, file)
+    }
+
+    pub(crate) fn lock_file(data_dir: &Path, file: File) -> Result<Arc<Self>, ApiError> {
+        if !file.metadata().map_err(io_error)?.is_file() {
+            return Err(io_error(std::io::Error::other(
+                "Owner lock is not a regular file",
+            )));
+        }
         try_lock_owner_file(&file).map_err(|error| {
             if is_owner_lock_contended(&error) {
                 crate::serve::owner_lock_refused(
@@ -151,7 +160,7 @@ impl OwnerLock {
         let owner = Arc::new(Self {
             _file: file,
             #[cfg(windows)]
-            directory: resolved.clone(),
+            directory: data_dir.to_path_buf(),
         });
         Ok(owner)
     }
