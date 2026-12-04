@@ -3066,7 +3066,10 @@ impl Cli {
                         limit: list.limit,
                     });
                     cmd.validate()?;
-                    return Ok(Some(cmd));
+                    return Ok(Some(PreparedCommand {
+                        command: cmd,
+                        typed_json: None,
+                    }));
                 }
 
                 if (a.max_chars.is_some()) && !a.summary {
@@ -3096,7 +3099,10 @@ impl Cli {
                         max_chars: a.max_chars,
                     }));
                     cmd.validate()?;
-                    return Ok(Some(cmd));
+                    return Ok(Some(PreparedCommand {
+                        command: cmd,
+                        typed_json: None,
+                    }));
                 }
                 match action {
                     Some(action) => C::ContextEdit(wire::ContextEditArgs {
