@@ -173,34 +173,101 @@ fn peer_read_outcome(read: std::io::Result<usize>, operation_id: &str) -> Connec
 fn decode_request_bytes(
     bytes: &[u8],
 ) -> Result<Result<Request, (Option<String>, ApiError)>, ApiError> {
-    let frame: Value = serde_json::from_slice(bytes)
-        .map_err(|_| ApiError::new(ErrorCode::InvalidArgument, "invalid frame JSON"))?;
-    let typed = match frame["command"].as_str() {
-        Some("message.ask") => frame["args"].get("answer_schema").is_some(),
-        Some("message.reply") => {
-            frame["args"].get("action").is_some() || frame["args"].get("answer").is_some()
-        }
-        _ => false,
-    };
-    // The ordinary Value decode discards duplicate keys. Keep that behavior for legacy commands,
-    // but reject ambiguity in a typed Ask or answer before dispatching the command.
-    if typed && crate::unique_json::parse(bytes).is_err() {
-        let id = frame["operation_id"]
-            .as_str()
-            .filter(|id| !id.trim().is_empty())
-            .map(str::to_owned);
-        return Ok(Err((
-            id,
-            ApiError::new(
-                ErrorCode::InvalidArgument,
-                "Typed Ask JSON must not contain duplicate keys",
-            )
-            .details(
-                serde_json::json!({"reason":"duplicate_key","request_may_have_been_applied":false}),
-            ),
-        )));
+    use crate::unique_json::RawMembers;
+    let bad_json = |_| ApiError::new(ErrorCode::InvalidArgument, "invalid frame JSON");
+    if !bytes
+        .iter()
+        .copied()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|b| b == b'{')
+    {
+        return Ok(Request::decode_frame(
+            serde_json::from_slice(bytes).map_err(bad_json)?,
+        ));
     }
-    Ok(Request::decode_frame(frame))
+    let RawMembers(members) = serde_json::from_slice(bytes).map_err(bad_json)?;
+    let mut ask = false;
+    let mut reply = false;
+    let mut schema = false;
+    let mut action = false;
+    let mut argument_members = Vec::new();
+    for (index, (key, raw)) in members.iter().enumerate() {
+        if key == "command" {
+            match serde_json::from_str::<String>(raw.get()).ok().as_deref() {
+                Some("message.ask") => ask = true,
+                Some("message.reply") => reply = true,
+                _ => {}
+            }
+        } else if key == "args" && raw.get().starts_with('{') {
+            let RawMembers(args) = serde_json::from_str(raw.get()).map_err(bad_json)?;
+            schema |= args.iter().any(|(key, _)| key == "answer_schema");
+            action |= args
+                .iter()
+                .any(|(key, _)| matches!(key.as_str(), "action" | "answer"));
+            argument_members.push((index, args));
+        }
+    }
+    let typed = (ask && schema) || (reply && action);
+    let id = || {
+        members
+            .iter()
+            .rev()
+            .find(|(key, _)| key == "operation_id")
+            .and_then(|(_, raw)| serde_json::from_str::<String>(raw.get()).ok())
+            .filter(|id| !id.trim().is_empty())
+    };
+    let refused = |reason| {
+        Ok(Err((
+            id(),
+            ApiError::new(ErrorCode::InvalidArgument, "Invalid typed Ask JSON").details(
+                serde_json::json!({"reason":reason,"request_may_have_been_applied":false}),
+            ),
+        )))
+    };
+    let mut frame = serde_json::Map::new();
+    let mut args = argument_members.into_iter().peekable();
+    for (index, (key, raw)) in members.iter().enumerate() {
+        if typed && frame.contains_key(key) {
+            return refused("duplicate_key");
+        }
+        let value = if args.peek().is_some_and(|(position, _)| *position == index) {
+            let (_, args) = args.next().expect("peeked argument object");
+            let mut values = serde_json::Map::new();
+            for (name, source) in args {
+                let value = if typed {
+                    if values.contains_key(&name) {
+                        return refused("duplicate_key");
+                    }
+                    if let Some(limit) = match name.as_str() {
+                        "answer_schema" => Some(crate::typed_ask::SCHEMA_BYTES),
+                        "answer" => Some(crate::typed_ask::ANSWER_BYTES),
+                        _ => None,
+                    } && let Err(error) =
+                        crate::typed_ask::check_bytes(source.get().len(), limit)
+                    {
+                        return Ok(Err((id(), error)));
+                    }
+                    match crate::typed_ask::decode_json(source, 0) {
+                        Ok(value) => value,
+                        Err(_) => return refused("invalid_typed_json"),
+                    }
+                } else {
+                    serde_json::from_str(source.get()).map_err(bad_json)?
+                };
+                values.insert(name, value);
+            }
+            Value::Object(values)
+        } else if typed {
+            match crate::typed_ask::decode_json(raw, 0) {
+                Ok(value) => value,
+                Err(_) => return refused("invalid_typed_json"),
+            }
+        } else {
+            serde_json::from_str(raw.get()).map_err(bad_json)?
+        };
+        frame.insert(key.clone(), value);
+    }
+    Ok(Request::decode_frame(Value::Object(frame)))
 }
 
 async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
@@ -2322,6 +2389,24 @@ mod typed_ask_wire_tests {
             assert_eq!(id.as_deref(), Some("fixture"));
             assert_eq!(error.code, ErrorCode::InvalidArgument);
         }
+        let repeated_args = br#"{"protocol_version":87,"operation_id":"fixture","command":"message.reply","args":{"action":"decline","message_id":"ask"},"args":{"text":"legacy","message_id":"ask"}}"#;
+        let (_, error) = decode_request_bytes(repeated_args).unwrap().unwrap_err();
+        assert_eq!(error.details.unwrap()["reason"], "duplicate_key");
+        let fractional = request(
+            "message.reply",
+            r#"{"message_id":"ask","action":"accept","answer":{"n":1.00000000000000001}}"#,
+        );
+        let decoded = decode_request_bytes(fractional.as_bytes())
+            .unwrap()
+            .unwrap();
+        let Command::MessageReply(crate::protocol::MessageReplyArgs::Typed(
+            crate::protocol::TypedMessageReply::Accept { answer, .. },
+        )) = decoded.command
+        else {
+            panic!("expected typed reply")
+        };
+        let schema = serde_json::json!({"type":"object","properties":{"n":{"type":"integer"}}});
+        assert!(crate::typed_ask::validate_answer(schema.as_object().unwrap(), &answer).is_err());
         for args in [
             r#"{"message_id":"ask","text":"legacy"}"#,
             r#"{"message_id":"ask","action":"decline"}"#,

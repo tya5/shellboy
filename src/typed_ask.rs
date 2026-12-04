@@ -89,12 +89,84 @@ fn represented_int(n: &Number) -> Option<i128> {
         .map(i128::from)
         .or_else(|| n.as_u64().map(i128::from))
 }
+// Only wire integers and exact integral decimal tokens normalized at ingress qualify.
 fn integer(n: &Number) -> bool {
     represented_int(n).is_some()
-        || n.as_f64().is_some_and(|f| {
-            f.fract() == 0.0 && f >= i64::MIN as f64 && f < 18_446_744_073_709_551_616.0
-        })
 }
+
+pub(crate) fn parse_json(bytes: &[u8]) -> serde_json::Result<Value> {
+    decode_json(serde_json::from_slice(bytes)?, 0)
+}
+
+pub(crate) fn decode_json(
+    raw: &serde_json::value::RawValue,
+    depth: usize,
+) -> serde_json::Result<Value> {
+    use crate::unique_json::RawMembers;
+    use serde_json::value::RawValue;
+    let invalid = |msg| <serde_json::Error as serde::de::Error>::custom(msg);
+    if depth > 8 {
+        return Err(invalid("typed JSON exceeds its nesting limit"));
+    }
+    let text = raw.get();
+    match text.as_bytes()[0] {
+        b'{' => {
+            let RawMembers(entries) = serde_json::from_str(text)?;
+            let mut out = Map::new();
+            for (key, child) in entries {
+                if out.contains_key(&key) {
+                    return Err(invalid("duplicate object key"));
+                }
+                out.insert(key, decode_json(child, depth + 1)?);
+            }
+            Ok(Value::Object(out))
+        }
+        b'[' => serde_json::from_str::<Vec<&RawValue>>(text)?
+            .into_iter()
+            .map(|child| decode_json(child, depth + 1))
+            .collect::<serde_json::Result<Vec<_>>>()
+            .map(Value::Array),
+        b'-' | b'0'..=b'9' => {
+            let value: Value = serde_json::from_str(text)?;
+            Ok(exact_wire_integer(text).map(Value::Number).unwrap_or(value))
+        }
+        _ => serde_json::from_str(text),
+    }
+}
+
+fn exact_wire_integer(raw: &str) -> Option<Number> {
+    let (negative, digits) = raw.strip_prefix('-').map_or((false, raw), |s| (true, s));
+    let (mantissa, exp) = digits.split_once(['e', 'E']).unwrap_or((digits, "0"));
+    let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{whole}{frac}");
+    let significant = digits.trim_start_matches('0');
+    if significant.is_empty() {
+        return Some(0.into());
+    }
+    let scale = exp.parse::<i64>().ok()?.checked_sub(frac.len() as i64)?;
+    let (digits, zeros) = if scale < 0 {
+        let cut = significant
+            .len()
+            .checked_sub(usize::try_from(scale.unsigned_abs()).ok()?)?;
+        let (digits, tail) = significant.split_at(cut);
+        if tail.bytes().any(|b| b != b'0') {
+            return None;
+        }
+        (digits, 0)
+    } else {
+        (significant, usize::try_from(scale).ok()?)
+    };
+    if digits.len().checked_add(zeros)? > 20 {
+        return None;
+    }
+    let integer = digits.parse::<i128>().ok()? * 10_i128.pow(zeros as u32);
+    if negative {
+        i64::try_from(-integer).ok().map(Number::from)
+    } else {
+        u64::try_from(integer).ok().map(Number::from)
+    }
+}
+
 fn numeric_cmp(a: &Number, b: &Number) -> Ordering {
     fn mixed(i: i128, f: f64) -> Ordering {
         // Integers here fit i64/u64. The saturating cast is correct even if f is larger than i128.
@@ -150,25 +222,61 @@ fn format(s: &str, kind: &str) -> bool {
                     })
                 && url::Url::parse(s).is_ok()
         }
-        "email" => s.rsplit_once('@').is_some_and(|(local, host)| {
-            let dot_atom = !local.is_empty()
-                && local.split('.').all(|p| {
-                    !p.is_empty()
-                        && p.bytes().all(|b| {
-                            b.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~".contains(&b)
-                        })
-                });
-            let host = !host.is_empty()
-                && host.split('.').all(|p| {
-                    !p.is_empty()
-                        && !p.starts_with('-')
-                        && !p.ends_with('-')
-                        && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                });
-            dot_atom && host
-        }),
+        "email" => email(s),
         _ => false,
     }
+}
+
+fn email(s: &str) -> bool {
+    let Some((local, host)) = s.rsplit_once('@') else {
+        return false;
+    };
+    if local.is_empty() || local.len() > 64 {
+        return false;
+    }
+    let local_ok = if let Some(quoted) = local.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        let mut chars = quoted.chars();
+        !quoted.is_empty()
+            && std::iter::from_fn(|| {
+                chars.next().map(|ch| {
+                    if ch == '\\' {
+                        chars.next().is_some_and(|ch| ch.is_ascii_graphic())
+                    } else {
+                        matches!(ch, '\t' | ' ' | '!' | '#'..='[' | ']'..='~') || !ch.is_ascii()
+                    }
+                })
+            })
+            .all(|valid| valid)
+    } else {
+        local.split('.').all(|atom| {
+            !atom.is_empty()
+                && atom.chars().all(|ch| {
+                    ch.is_ascii_alphanumeric()
+                        || !ch.is_ascii()
+                        || "!#$%&'*+-/=?^_`{|}~".contains(ch)
+                })
+        })
+    };
+    if !local_ok {
+        return false;
+    }
+    if let Some(literal) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return if let Some(ip) = literal.strip_prefix("IPv6:") {
+            ip.parse::<std::net::Ipv6Addr>().is_ok()
+        } else {
+            literal.parse::<std::net::Ipv4Addr>().is_ok()
+        };
+    }
+    host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 enum Rule<'a> {
@@ -392,8 +500,8 @@ mod tests {
             ),
             (
                 json!({"type":"string","format":"email"}),
-                json!("test@example.org"),
-                json!("bad"),
+                json!("\"test user\"@example.org"),
+                json!("\"test user@example.org"),
             ),
             (
                 json!({"type":"string","format":"uri"}),
@@ -444,6 +552,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn typed_ask_integer_checks_original_fraction_and_exponent() {
+        let schema =
+            json!({"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]});
+        for (raw, expected) in [
+            (br#"{"n":1.00000000000000001}"#.as_slice(), false),
+            (br#"{"n":9007199254740993.0}"#, true),
+            (br#"{"n":100e-2}"#, true),
+            (br#"{"n":1001e-3}"#, false),
+            (br#"{"n":18446744073709551616.0}"#, false),
+        ] {
+            let answer = parse_json(raw).unwrap();
+            assert_eq!(
+                validate_answer(schema.as_object().unwrap(), answer.as_object().unwrap()).is_ok(),
+                expected,
+                "{answer}"
+            );
+        }
+        assert_eq!(
+            parse_json(br#"{"n":9007199254740993.0}"#).unwrap()["n"].as_u64(),
+            Some(9007199254740993)
+        );
     }
 
     #[test]

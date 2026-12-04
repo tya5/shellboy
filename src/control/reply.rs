@@ -1759,3 +1759,39 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod typed_ask_page_tests {
+    use super::*;
+    use crate::protocol::{MAX_FRAME_BYTES, MAX_LIST_LIMIT, Response};
+
+    #[test]
+    fn typed_ask_full_page_encodes_maximum_schema_and_answer_bytes() {
+        let schema = |description| json!({"type":"object","description":description,"properties":{"n":{"type":"string"}}});
+        let answer = |value| json!({"n":value});
+        // JSON escapes each unit; size against the encoded body, not the source string.
+        let pad = |limit, empty: Value| {
+            let space = limit - serde_json::to_vec(&empty).unwrap().len();
+            "\"".repeat(space / 2) + &"x".repeat(space % 2)
+        };
+        let schema = schema(pad(crate::typed_ask::SCHEMA_BYTES, schema(String::new())));
+        let answer = answer(pad(crate::typed_ask::ANSWER_BYTES, answer(String::new())));
+        assert_eq!(
+            serde_json::to_vec(&schema).unwrap().len(),
+            crate::typed_ask::SCHEMA_BYTES
+        );
+        assert_eq!(
+            serde_json::to_vec(&answer).unwrap().len(),
+            crate::typed_ask::ANSWER_BYTES
+        );
+        crate::typed_ask::validate_answer(schema.as_object().unwrap(), answer.as_object().unwrap())
+            .unwrap();
+        let row = json!({"message_id":uuid::Uuid::nil(),"created_at":"2026-01-01T00:00:00Z","asked_by":uuid::Uuid::nil(),"sender":{"kind":"model","thread_id":uuid::Uuid::nil()},"recipient":{"kind":"name","name":"human"},"excerpt":"x".repeat(512),"answer_schema":schema,"reply":{"state":"replied","action":"accept","answer":answer,"node_id":uuid::Uuid::nil()}});
+        let response = Response::success(
+            "full-page",
+            json!({"items":vec![row; MAX_LIST_LIMIT as usize]}),
+        );
+        assert!(serde_json::to_vec(&response).unwrap().len() < MAX_FRAME_BYTES);
+        assert!(crate::protocol::encode_frame(&response).is_ok());
+    }
+}
