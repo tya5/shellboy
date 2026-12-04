@@ -1,5 +1,12 @@
 # Validation record
 
+## Draft image transfer (#571)
+
+| Check | Evidence |
+| --- | --- |
+| Native upload and retention | `native_draft_image_formats_share_managed_retention` uses a temporary owner, all four formats, and refusal cases. It checks original bytes and extensions, protected byte totals, and collection after release. |
+| Installed clients and live providers | Not run; the temporary owner witness does not prove client integration or provider acceptance. |
+
 ## Core v0.23.0 release readiness
 
 The release preparation branch `task/core-release-023` is based on Core `main`

@@ -2207,7 +2207,8 @@ mod save_tests {
             let service = service.clone();
             async move {
                 service
-                    .write_clipboard_png(
+                    .write_managed_image(
+                        ImageFormat::Png,
                         move || {
                             let _ = started.send(());
                             let _ = gate.recv();
