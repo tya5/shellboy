@@ -54,12 +54,16 @@ struct Fixture {
     /// Fires once with the message ID from the first successful `message.ask` response.
     first_ask_message: Option<oneshot::Receiver<String>>,
 }
-async fn read_request(stream: &mut TcpStream) -> Value {
+async fn read_request(stream: &mut TcpStream) -> Option<Value> {
     let mut bytes = Vec::new();
     loop {
         let mut buffer = [0; 8192];
         let n = stream.read(&mut buffer).await.unwrap();
-        assert!(n > 0);
+        if n == 0 && bytes.is_empty() {
+            // The HTTP client can close an unused connection before sending a request.
+            return None;
+        }
+        assert!(n > 0, "EOF after a partial fixture request");
         bytes.extend_from_slice(&buffer[..n]);
         assert!(bytes.len() < 4 * 1024 * 1024);
         if let Some(split) = bytes.windows(4).position(|b| b == b"\r\n\r\n") {
@@ -74,11 +78,28 @@ async fn read_request(stream: &mut TcpStream) -> Value {
                 })
                 .unwrap();
             if bytes.len() >= split + 4 + length {
-                return serde_json::from_slice(&bytes[split + 4..split + 4 + length]).unwrap();
+                return Some(
+                    serde_json::from_slice(&bytes[split + 4..split + 4 + length]).unwrap(),
+                );
             }
         }
     }
 }
+#[tokio::test]
+async fn mock_provider_accepts_eof_before_a_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (mut server, _) = listener.accept().await.unwrap();
+    drop(client);
+    let request =
+        crate::test_watchdog::watchdog("unused provider connection", read_request(&mut server))
+            .await
+            .unwrap();
+    assert!(request.is_none());
+}
+
 fn http(status: u16, body: Value) -> String {
     let body = body.to_string();
     format!(
@@ -111,7 +132,21 @@ impl Fixture {
                     _=token.cancelled()=>break,
                     accepted=listener.accept()=>{
                         let(mut stream,_)=accepted.unwrap();let sender=sender.clone();let stop=token.clone();
-                        connections.spawn(async move {let body=read_request(&mut stream).await;let(reply,received)=oneshot::channel();if sender.send(Incoming{body,reply}).await.is_err(){return;}tokio::select!{_=stop.cancelled()=>{},response=received=>{if let Ok(response)=response {let _=stream.write_all(response.as_bytes()).await;}}}});
+                        connections.spawn(async move {
+                            let Some(body) = read_request(&mut stream).await else { return };
+                            let (reply, received) = oneshot::channel();
+                            if sender.send(Incoming { body, reply }).await.is_err() {
+                                return;
+                            }
+                            tokio::select! {
+                                _ = stop.cancelled() => {},
+                                response = received => {
+                                    if let Ok(response) = response {
+                                        let _ = stream.write_all(response.as_bytes()).await;
+                                    }
+                                }
+                            }
+                        });
                     }
                     result=connections.join_next(),if !connections.is_empty()=>{result.unwrap().unwrap();}
                 }
