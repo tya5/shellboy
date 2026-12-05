@@ -17777,10 +17777,19 @@
       "additionalProperties": false,
       "properties": {
         "before_node_id": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "dry_run": {
           "type": "boolean"
+        },
+        "preview_marker": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "thread_id": {
           "default": null,
@@ -17790,9 +17799,6 @@
           ]
         }
       },
-      "required": [
-        "before_node_id"
-      ],
       "type": "object"
     },
     "ThreadRewindArgs": {
