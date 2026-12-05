@@ -89,7 +89,14 @@ impl Fixture {
         self.db
             .call(move |db| {
                 let tx = db.transaction()?;
-                let result = prune_thread(&tx, "live", &before, dry_run);
+                let preview = prune_thread(&tx, "live", Some(&before), None);
+                let result = if dry_run {
+                    preview
+                } else {
+                    preview.and_then(|p| {
+                        prune_thread(&tx, "live", Some(&before), p["preview_marker"].as_str())
+                    })
+                };
                 if result.is_ok() {
                     tx.commit()?;
                 }
@@ -471,7 +478,7 @@ async fn a_pruned_original_held_by_another_thread_stays_readable() {
 #[tokio::test]
 async fn invalid_boundaries_and_threads_are_rejected_without_writes() {
     let f = Fixture::new(basic()).await;
-    let error = f.prune("a", false).await.unwrap_err();
+    let error = f.prune("a", true).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidArgument);
     f.db.call(|db| {
         assert_eq!(
@@ -485,7 +492,7 @@ async fn invalid_boundaries_and_threads_are_rejected_without_writes() {
 }
 
 #[tokio::test]
-async fn command_prunes_the_caller_by_default_and_signals_the_existing_gc() {
+async fn command_requires_an_explicit_thread_and_signals_the_existing_gc() {
     let directory = tempfile::tempdir().unwrap();
     let database = DbWorker::open(directory.path().join("db")).await.unwrap();
     let config = Config::parse(
@@ -527,7 +534,8 @@ async fn command_prunes_the_caller_by_default_and_signals_the_existing_gc() {
         .execute(
             request(ThreadPruneArgs {
                 thread_id: None,
-                before_node_id: "tail".into(),
+                before_node_id: Some("tail".into()),
+                preview_marker: None,
                 dry_run: false,
             }),
             None,
@@ -540,7 +548,8 @@ async fn command_prunes_the_caller_by_default_and_signals_the_existing_gc() {
         .execute(
             request(ThreadPruneArgs {
                 thread_id: Some("live".into()),
-                before_node_id: "tail".into(),
+                before_node_id: Some("tail".into()),
+                preview_marker: None,
                 dry_run: true,
             }),
             None,
@@ -560,7 +569,8 @@ async fn command_prunes_the_caller_by_default_and_signals_the_existing_gc() {
         .execute(
             request(ThreadPruneArgs {
                 thread_id: Some("live".into()),
-                before_node_id: "tail".into(),
+                before_node_id: Some("tail".into()),
+                preview_marker: Some(dry.result["preview_marker"].as_str().unwrap().into()),
                 dry_run: false,
             }),
             None,

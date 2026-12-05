@@ -518,11 +518,23 @@ async fn thread_create_set_fork_rewind_prune_and_delete_advance_the_clock() {
     .unwrap();
     assert_eq!(preview["references"]["artifact_count"], 1);
     let at = quiet(&control).await;
+    let preview = command(
+        &control,
+        Command::ThreadPrune(ThreadPruneArgs {
+            thread_id: Some(t.clone()),
+            before_node_id: Some(nodes[1].clone()),
+            preview_marker: None,
+            dry_run: true,
+        }),
+    )
+    .await
+    .unwrap();
     let pruned = command(
         &control,
         Command::ThreadPrune(ThreadPruneArgs {
             thread_id: Some(t.clone()),
-            before_node_id: nodes[1].clone(),
+            before_node_id: Some(nodes[1].clone()),
+            preview_marker: Some(preview["preview_marker"].as_str().unwrap().into()),
             dry_run: false,
         }),
     )
