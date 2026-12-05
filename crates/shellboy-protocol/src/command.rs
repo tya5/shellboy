@@ -1,7 +1,7 @@
 use crate::{
     command_args::*,
     execution::*,
-    layer::{LayerArgs, LayerListArgs},
+    layer::{LayerArgs, LayerListArgs, LayerReadArgs},
     receipt::OperationTarget,
     service::*,
 };
@@ -39,6 +39,8 @@ pub enum Command {
     LayerList(LayerListArgs),
     #[serde(rename = "layer.get")]
     LayerGet(LayerArgs),
+    #[serde(rename = "layer.read")]
+    LayerRead(LayerReadArgs),
     #[serde(rename = "layer.update")]
     LayerUpdate(LayerArgs),
     #[serde(rename = "layer.remove")]
@@ -274,6 +276,7 @@ impl Command {
             Self::LayerAdd(_) => "layer.add",
             Self::LayerList(_) => "layer.list",
             Self::LayerGet(_) => "layer.get",
+            Self::LayerRead(_) => "layer.read",
             Self::LayerUpdate(_) => "layer.update",
             Self::LayerRemove(_) => "layer.remove",
             Self::ThreadBranches(_) => "thread.branches",
@@ -386,7 +389,7 @@ impl Command {
     /// Observes targets without changing their state; receipt metadata and API cost are separate.
     pub fn is_read_only(&self) -> bool {
         match self {
-            Self::LayerList(_) | Self::LayerGet(_) => true,
+            Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
             Self::OperationCancel(_) => false,
             Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,

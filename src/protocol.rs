@@ -1,5 +1,7 @@
 //! Versioned local-operation contracts shared by CLI, Control, and TUI.
-pub use shellboy_protocol::layer::{LayerArgs, LayerListArgs, LayerResult};
+pub use shellboy_protocol::layer::{
+    LayerArgs, LayerListArgs, LayerReadArgs, LayerReadCursor, LayerReadResult, LayerResult,
+};
 pub use shellboy_protocol::notification::{
     InstructionObservation, NotificationDescriptor, NotificationSetting, NotificationTerminal,
 };

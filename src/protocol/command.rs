@@ -38,7 +38,7 @@ impl CommandPolicy for Command {
             Self::ThreadGet(_) => CommandRoute::Database,
             Self::LayerAdd(_) => CommandRoute::Runtime,
             Self::LayerList(_) => CommandRoute::Runtime,
-            Self::LayerGet(_) => CommandRoute::Runtime,
+            Self::LayerGet(_) | Self::LayerRead(_) => CommandRoute::Runtime,
             Self::LayerUpdate(_) => CommandRoute::Runtime,
             Self::LayerRemove(_) => CommandRoute::Runtime,
             Self::ThreadBranches(_) => CommandRoute::Database,
@@ -160,7 +160,7 @@ impl CommandPolicy for Command {
     /// May owner shutdown drop the runtime action before receipt finalization?
     fn runtime_cancellable(&self) -> bool {
         match self {
-            Self::LayerList(_) | Self::LayerGet(_) => true,
+            Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
             Self::DraftSave(_)
             | Self::DraftGet(_)
@@ -282,7 +282,7 @@ impl CommandPolicy for Command {
     /// Late runtime cleanup allowed after cancellation; not the IPC reserved lane.
     fn runtime_allowed_while_stopping(&self) -> bool {
         match self {
-            Self::LayerList(_) | Self::LayerGet(_) => true,
+            Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
             Self::DraftSave(_)
             | Self::DraftGet(_)
@@ -403,7 +403,7 @@ impl CommandPolicy for Command {
     /// Must finish admission before the graceful-shutdown context capture?
     fn changes_context(&self) -> bool {
         match self {
-            Self::LayerList(_) | Self::LayerGet(_) => false,
+            Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => false,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => true,
             Self::DraftSave(_) | Self::DraftGet(_) | Self::DraftList(_) | Self::DraftRestore(_) => {
                 false

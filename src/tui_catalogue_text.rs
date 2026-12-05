@@ -35,6 +35,11 @@ fn operation_label_for(
         OperationId::LayerGet => {
             local!(language, "指示レイヤー · 取得", "Instruction layers · Get")
         }
+        OperationId::LayerRead => local!(
+            language,
+            "指示レイヤー · 本文",
+            "Instruction layers · Read body"
+        ),
         OperationId::LayerUpdate => local!(
             language,
             "指示レイヤー · 更新",
@@ -299,6 +304,11 @@ fn operation_meaning_for(
             language,
             "Threadの指示レイヤーを取得します。",
             "Get instruction layers for a Thread."
+        ),
+        OperationId::LayerRead => local!(
+            language,
+            "設定済み指示ファイルの現在の本文を読み取ります。",
+            "Read the current body of a configured instruction file."
         ),
         OperationId::LayerUpdate => local!(
             language,

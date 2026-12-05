@@ -512,7 +512,85 @@ fn standalone_response(response: serde_json::Value) -> ExitCode {
         ExitCode::FAILURE
     }
 }
+async fn stream_layer(
+    data_dir: &Path,
+    mut args: shellboy::protocol::LayerReadArgs,
+    operation_id: Option<String>,
+    origin: Option<Origin>,
+) -> Result<Response<serde_json::Value>, ApiError> {
+    use shellboy::protocol::{Command, LayerReadResult};
+    use std::io::Write;
+    let mut facts = None;
+    let mut instance = None;
+    loop {
+        let command = Command::LayerRead(args.clone());
+        let reply = if let Some(instance) = instance.as_deref() {
+            ipc::call_selected(data_dir, instance, command, operation_id.clone(), None).await?
+        } else {
+            let (welcome, reply) =
+                ipc::call_with_welcome(data_dir, command, operation_id.clone(), origin.clone())
+                    .await?;
+            instance = Some(welcome.instance_id);
+            reply
+        };
+        let page = serde_json::from_value::<LayerReadResult>(reply.result.ok_or_else(|| {
+            reply.error.unwrap_or_else(|| {
+                ApiError::new(
+                    ErrorCode::InvalidState,
+                    "Owner did not return an instruction layer page",
+                )
+            })
+        })?)
+        .map_err(|_| ApiError::new(ErrorCode::InvalidState, "Invalid instruction layer page"))?;
+        let expected_offset = args.cursor.as_ref().map_or(0, |cursor| cursor.offset);
+        let end = expected_offset.checked_add(page.text.len());
+        if page.offset != expected_offset
+            || facts
+                .as_ref()
+                .is_some_and(|(bytes, hash)| page.bytes != *bytes || page.hash != *hash)
+            || end.is_none_or(|end| match &page.next_cursor {
+                Some(next) => {
+                    end < page.bytes
+                        && next.offset == end
+                        && next.offset > page.offset
+                        && next.hash == page.hash
+                }
+                None => end == page.bytes,
+            })
+        {
+            return Err(ApiError::new(
+                ErrorCode::InvalidState,
+                "Inconsistent instruction layer page; restart the read",
+            ));
+        }
+        let mut stdout = std::io::stdout().lock();
+        stdout
+            .write_all(page.text.as_bytes())
+            .and_then(|_| stdout.flush())
+            .map_err(|error| {
+                ApiError::new(
+                    ErrorCode::IoFailed,
+                    format!("Cannot write instruction layer: {error}"),
+                )
+            })?;
+        let Some(next) = page.next_cursor else {
+            return Ok(Response::success(
+                reply.operation_id,
+                serde_json::Value::Null,
+            ));
+        };
+        facts = Some((page.bytes, page.hash));
+        args.cursor = Some(next);
+    }
+}
+
 async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
+    let layer_read = matches!(
+        cli.command,
+        Some(CliCommand::Layer {
+            command: shellboy::cli::LayerCommand::Read(_)
+        })
+    );
     let settings = matches!(
         cli.command,
         Some(
@@ -545,6 +623,9 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
             })
             .await?;
             match resolved {
+                shellboy::protocol::Command::LayerRead(args) => {
+                    stream_layer(&data_dir, args, cli.operation_id.clone(), caller_origin).await
+                }
                 shellboy::protocol::Command::Wait(args) => {
                     ipc::call_cli_wait(&data_dir, args, cli.operation_id.clone(), caller_origin)
                         .await
@@ -566,6 +647,18 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
         }
     }
     .await;
+    if layer_read {
+        return match result {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!(
+                    "{}",
+                    serde_json::to_string(&error).expect("layer read error JSON")
+                );
+                ExitCode::FAILURE
+            }
+        };
+    }
     match result {
         Ok(response) => {
             let code = if response.ok {

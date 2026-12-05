@@ -35,6 +35,7 @@ fn operation_result_schemas(
     result!("layer.add", LayerResult);
     result!("layer.list", Page<Value>);
     result!("layer.get", LayerResult);
+    result!("layer.read", LayerReadResult);
     result!("layer.update", LayerResult);
     result!("layer.remove", LayerResult);
     result!(

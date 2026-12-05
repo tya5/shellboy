@@ -1101,6 +1101,38 @@ impl Validate for Command {
             }
             Self::ModelList(a) => a.validate(),
             Self::ThreadList(a) => a.validate(),
+            Self::LayerRead(a) => {
+                optional_nonempty(a.thread_id.as_deref(), "thread_id")?;
+                let project = crate::instructions::ProjectLayer::select(
+                    a.thread_id.as_deref(),
+                    a.owner.as_deref().unwrap_or("user"),
+                    &a.id,
+                )
+                .map_err(invalid)?;
+                if a.launch_provided && a.thread_id.is_some() {
+                    return Err(invalid("Launch layers are global"));
+                }
+                if a.registration_id.is_some() == (a.launch_provided || project.is_some()) {
+                    return Err(invalid("Select the registration for a saved layer only"));
+                }
+                optional_nonempty(a.registration_id.as_deref(), "registration_id")?;
+                if !crate::instructions::valid_file_path(std::path::Path::new(&a.expected_path)) {
+                    return Err(invalid(
+                        "Expected layer path must be absolute UTF-8 and at most 4096 bytes",
+                    ));
+                }
+                if let Some(cursor) = &a.cursor
+                    && (cursor.offset == 0
+                        || cursor.hash.len() != 64
+                        || !cursor
+                            .hash
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+                {
+                    return Err(invalid("Invalid instruction layer continuation"));
+                }
+                Ok(())
+            }
             Self::LayerList(a) => {
                 optional_nonempty(a.thread_id.as_deref(), "thread_id")?;
                 limit(a.limit, MAX_LIST_LIMIT)

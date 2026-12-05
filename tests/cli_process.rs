@@ -2961,6 +2961,274 @@ mod launch_inputs {
     }
 
     #[tokio::test]
+    async fn layer_read_pages_core_loaded_project_body_over_ipc_and_cli() {
+        crate::test_watchdog::watchdog("configured instruction body paging", async {
+            use shellboy::protocol::{Command, LayerReadArgs, LayerReadResult};
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            let data = root.join("data");
+            std::fs::write(root.join("config.toml"), "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
+            let agents = root.join("AGENTS.md");
+            let limit = 8 * 1024 * 1024;
+            // Escape-heavy text with multibyte characters, exactly at the loader limit.
+            let mut body = "\0\u{001f}\\\"\u{00e9}\u{00e9}".repeat(limit / 8);
+            assert_eq!(body.len(), limit);
+            std::fs::write(&agents, &body).unwrap();
+            let (mut child, (_ready, _stdout)) = start(command(root, &data, &["serve"])).await;
+            let created = ok(
+                root,
+                &data,
+                &["thread", "create", "--cwd", root.to_str().unwrap(), "--agents", agents.to_str().unwrap()],
+            )
+            .await;
+            let thread = created["thread_id"].as_str().unwrap();
+            let mut args = LayerReadArgs {
+                thread_id: Some(thread.to_owned()),
+                owner: None,
+                id: "agents".into(),
+                launch_provided: false,
+                registration_id: None,
+                expected_path: agents.to_str().unwrap().into(),
+                cursor: None,
+            };
+            let call = |args| shellboy::ipc::call(&data, Command::LayerRead(args), None, None);
+            let mut offset = 0;
+            use sha2::{Digest, Sha256};
+            let hash: String = Sha256::digest(body.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect();
+            loop {
+                let reply = call(args.clone()).await.unwrap();
+                assert!(reply.ok, "{:?}", reply.error);
+                let page: LayerReadResult = serde_json::from_value(reply.result.unwrap()).unwrap();
+                assert_eq!(
+                    (page.offset, page.bytes, &page.hash),
+                    (offset, limit, &hash)
+                );
+                let end = offset + page.text.len();
+                assert_eq!(page.text, body[offset..end]);
+                offset = end;
+                let Some(next) = page.next_cursor else {
+                    break;
+                };
+                assert_eq!(next.offset, offset);
+                assert_eq!(next.hash, hash);
+                args.cursor = Some(next);
+            }
+            assert_eq!(offset, limit);
+            assert!(args.cursor.is_some(), "must use more than one IPC frame");
+            let out = command(
+                root,
+                &data,
+                &[
+                    "layer",
+                    "read",
+                    "--thread",
+                    thread,
+                    "--id",
+                    "agents",
+                    "--expected-path",
+                    agents.to_str().unwrap(),
+                ],
+            )
+            .output()
+            .await
+            .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(out.stdout, body.as_bytes());
+            assert!(out.stderr.is_empty());
+
+            body.replace_range(..1, "x");
+            std::fs::write(&agents, &body).unwrap();
+            let stale = call(args.clone()).await.unwrap();
+            assert_eq!(
+                stale.error.unwrap().code,
+                shellboy::protocol::ErrorCode::OperationConflict
+            );
+            args.cursor = None;
+            body.push('x');
+            std::fs::write(&agents, &body).unwrap();
+            let over = call(args.clone()).await.unwrap().error.unwrap();
+            assert_eq!(over.code, shellboy::protocol::ErrorCode::InputLimit);
+            assert_eq!(
+                over.message,
+                "AGENTS.md exceeds the 8 MiB instruction limit"
+            );
+            std::fs::write(&agents, [0xff]).unwrap();
+            assert_eq!(
+                call(args.clone()).await.unwrap().error.unwrap().message,
+                "AGENTS.md must contain UTF-8 text"
+            );
+            std::fs::remove_file(&agents).unwrap();
+            assert_eq!(
+                call(args).await.unwrap().error.unwrap().code,
+                shellboy::protocol::ErrorCode::NotFound
+            );
+            ok(root, &data, &["shutdown"]).await;
+            assert!(child.wait().await.unwrap().success());
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn layer_read_binds_saved_identity_and_distinguishes_launch_sources() {
+        crate::test_watchdog::watchdog("exact instruction declaration read", async {
+            use shellboy::protocol::{Command, ErrorCode, LayerReadArgs};
+            let root = tempfile::tempdir().unwrap();
+            let root = root.path();
+            let data = root.join("data");
+            std::fs::write(root.join("config.toml"), "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
+            let saved = root.join("saved.md");
+            let launch = root.join("launch.md");
+            let unrelated = root.join("unrelated.md");
+            for (path, text) in [
+                (&saved, "current \u{96ea}\r\n"),
+                (&launch, "launch"),
+                (&unrelated, "not declared"),
+            ] {
+                std::fs::write(path, text).unwrap();
+            }
+            let (mut child, (_ready, _stdout)) = start(command(
+                root,
+                &data,
+                &["serve", "--instructions", launch.to_str().unwrap()],
+            ))
+            .await;
+            let list = ok(root, &data, &["layer", "list", "--global"]).await;
+            let launched = &list["items"][0];
+            let add = [
+                "layer",
+                "add",
+                "--global",
+                "--id",
+                "saved",
+                "--file",
+                saved.to_str().unwrap(),
+            ];
+            let entry = ok(root, &data, &add).await;
+            let registration_id = entry["layer"]["registration_id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let key = LayerReadArgs {
+                thread_id: None,
+                owner: None,
+                id: "saved".into(),
+                launch_provided: false,
+                registration_id: Some(registration_id.clone()),
+                expected_path: saved.to_str().unwrap().into(),
+                cursor: None,
+            };
+            let call = |args| shellboy::ipc::call(&data, Command::LayerRead(args), None, None);
+            assert_eq!(
+                call(key.clone()).await.unwrap().result.unwrap()["text"],
+                "current \u{96ea}\r\n"
+            );
+            let mut mismatch = key.clone();
+            mismatch.expected_path = unrelated.to_str().unwrap().into();
+            assert_eq!(
+                call(mismatch).await.unwrap().error.unwrap().code,
+                ErrorCode::OperationConflict
+            );
+            let created = ok(root, &data, &["thread", "create"]).await;
+            let mut wrong_scope = key.clone();
+            wrong_scope.thread_id = Some(created["thread_id"].as_str().unwrap().into());
+            assert_eq!(
+                call(wrong_scope).await.unwrap().error.unwrap().code,
+                ErrorCode::NotFound
+            );
+            let registered_launch = LayerReadArgs {
+                id: launched["id"].as_str().unwrap().into(),
+                owner: Some(launched["owner"].as_str().unwrap().into()),
+                expected_path: launch.to_str().unwrap().into(),
+                launch_provided: true,
+                registration_id: None,
+                ..key.clone()
+            };
+            assert_eq!(
+                call(registered_launch).await.unwrap().result.unwrap()["text"],
+                "launch"
+            );
+            std::fs::write(&saved, "a".repeat(8192)).unwrap();
+            assert_eq!(
+                call(key.clone()).await.unwrap().result.unwrap()["bytes"],
+                8192
+            );
+            std::fs::write(&saved, "a".repeat(8193)).unwrap();
+            let over = call(key.clone()).await.unwrap().error.unwrap();
+            assert_eq!(over.code, ErrorCode::InputLimit);
+            assert_eq!(over.details.unwrap()["reason"], "input_limit");
+            std::fs::remove_file(&saved).unwrap();
+            std::fs::create_dir(&saved).unwrap();
+            assert_eq!(
+                call(key.clone())
+                    .await
+                    .unwrap()
+                    .error
+                    .unwrap()
+                    .details
+                    .unwrap()["reason"],
+                "not_regular_file"
+            );
+            std::fs::remove_dir(&saved).unwrap();
+            std::fs::write(&saved, "replacement").unwrap();
+            ok(
+                root,
+                &data,
+                &[
+                    "layer",
+                    "remove",
+                    "--global",
+                    "--id",
+                    "saved",
+                    "--registration",
+                    &registration_id,
+                ],
+            )
+            .await;
+            assert_eq!(
+                call(key.clone()).await.unwrap().error.unwrap().code,
+                ErrorCode::NotFound
+            );
+            ok(root, &data, &add).await;
+            assert_eq!(
+                call(key.clone()).await.unwrap().error.unwrap().code,
+                ErrorCode::OperationConflict
+            );
+            let literal = ok(
+                root,
+                &data,
+                &[
+                    "layer",
+                    "add",
+                    "--global",
+                    "--id",
+                    "literal",
+                    "--text",
+                    "literal body",
+                ],
+            )
+            .await;
+            let literal = LayerReadArgs {
+                id: "literal".into(),
+                registration_id: Some(literal["layer"]["registration_id"].as_str().unwrap().into()),
+                ..key
+            };
+            assert_eq!(
+                call(literal).await.unwrap().error.unwrap().code,
+                ErrorCode::InvalidArgument
+            );
+            ok(root, &data, &["shutdown"]).await;
+            assert!(child.wait().await.unwrap().success());
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
     async fn launch_instruction_order_and_saved_provenance_survive_restart() {
         crate::test_watchdog::watchdog("launch instruction capture and replay", async {
             let root = tempfile::tempdir().unwrap();

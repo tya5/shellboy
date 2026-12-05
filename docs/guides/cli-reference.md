@@ -404,8 +404,20 @@ removing a later replacement.
 | `layer add SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Add a declaration and return its registration ID. |
 | `layer list SCOPE [--limit N] [--cursor TOKEN]` | Page through the effective order (moved global layers, launch instruction files, other global layers, and for a Thread, read-only AGENTS.md and exact-Thread layers), with current source byte counts and fingerprints, not the last request's captured data. Pass `next_cursor` as `--cursor` in the same scope to continue. |
 | `layer get SCOPE --id LAYER [--owner OWNER]` | Read one declaration and its current source observation. |
+| `layer read SCOPE --id LAYER --expected-path PATH [--owner OWNER] [--registration-id ID \| --launch-provided]` | Stream the current contents of one configured file-backed instruction layer to stdout, with no added newline. External owner clients only. |
 | `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Replace the source and optionally the order. Returns a new registration ID. |
 | `layer remove SCOPE --id LAYER [--owner OWNER] [--registration R]` | Remove that declaration. If supplied, the registration must still match. |
+
+Use the exact path and selector from the layer declaration. Include its
+`registration_id` for a saved layer, or `--launch-provided` for a global launch
+layer. For the project file, use `--thread THREAD_ID --id agents` without
+those flags. The path is only a comparison: the owner opens its own declared
+path. Literal text is not a file-backed layer. The context loader's existing
+limits and failures apply; no separate preview limit is used. Output describes
+what Core would load now, not the contents of an earlier Turn. If the command
+fails after writing some bytes, discard the partial stdout, select the layer
+again if needed, and restart. Runtime errors are written to stderr.
+
 
 `--owner` defaults to `user`; owner and ID together identify the layer within its scope. A dynamic file source uses an absolute UTF-8 path of at most 4,096 bytes; the file content must be UTF-8 and at most 8,192 bytes. Inline text must be nonempty and at most 4,096 UTF-8 bytes. Changes apply only to newly prepared Turns, not retries or continuations of an already prepared Turn. Ask the user's confirmation before a model-origin write; the owner reports `changed_by`.
 
