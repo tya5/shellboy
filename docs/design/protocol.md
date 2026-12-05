@@ -1460,7 +1460,8 @@ for it. An old instance ID cannot modify a transfer on its replacement.
 
 ### External CLI attachment send (#586)
 
-`message send --attach-file` transfers local bytes through `draft.image` and then
+`message send --attach-file` and `message send --stdin-json` with attachments
+transfer bytes through `draft.image` and then
 submits text and managed attachment markers together through `draft.submit`.
 An explicit `external_send` on a native submission uses ordinary external CLI
 sender-label and send options, not owner provenance. It cannot be combined with

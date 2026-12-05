@@ -605,7 +605,7 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
             if let Some(CliCommand::Message {
                 command: shellboy::cli::MessageCommand::Send(options),
             }) = &cli.command
-                && (options.attachments_stdin || !options.attach_file.is_empty())
+                && (options.stdin_json || !options.attach_file.is_empty())
             {
                 return shellboy::cli::send_with_attachments(
                     options.clone(),

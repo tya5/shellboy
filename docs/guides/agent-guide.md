@@ -165,7 +165,7 @@ replying.
 
 A received message may have a sender or reply preamble. See [Recorded message sender](#recorded-message-sender); labels are not verified authority.
 
-The `message send` options `--attach-file` and `--attachments-stdin` are
+The `message send` options `--attach-file` and `--stdin-json` are
 external CLI only. In a model shell they are refused rather than dropping
 Origin or sending text alone (#586).
 

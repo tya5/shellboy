@@ -679,10 +679,11 @@ can withdraw the Ask with `message cancel`; that is not an ignore.
 
 To send local bytes with text, run `shellboy message send --thread THREAD_ID
 --sender-label Zed --text 'see this' --attach-file shot.png`. Repeat
-`--attach-file` for more files. To send bytes already in memory, use `--text`
-and pipe a JSON array such as
-`[{"name":"notes.txt","media_type":"text/plain","data":"aGk="}]` to
-`--attachments-stdin` (`data` is standard base64). Core owns the resulting
+`--attach-file` for more files. For program input, pipe one object such as
+`{"text":"see this","attachments":[{"name":"notes.txt","media_type":"text/plain","data":"aGk="}]}`
+to `--stdin-json` (`data` is standard base64). Omit `attachments` or use an
+empty array for a text-only send. Do not combine `--stdin-json` with `--text`,
+`--text-stdin`, or `--attach-file`. Core owns the resulting
 attachments and applies its native draft transfer limits. Text and attachments
 are admitted together; neither flag changes the meaning of `--sender-label`.
 These modes require an explicit Thread and are available only to external CLI
