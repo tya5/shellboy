@@ -423,7 +423,19 @@ removing a later replacement.
 | `layer get SCOPE --id LAYER [--owner OWNER]` | Read one declaration and its current source observation. |
 | `layer read SCOPE --id LAYER --expected-path PATH [--owner OWNER] [--registration-id ID \| --launch-provided]` | Stream the current contents of one configured file-backed instruction layer to stdout, with no added newline. External owner clients only. |
 | `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Replace the source and optionally the order. Returns a new registration ID. |
+| `layer update SCOPE --id LAYER [--owner OWNER] --enabled true/false` | Enable or disable the layer without replacing it. Use an external owner client. |
 | `layer remove SCOPE --id LAYER [--owner OWNER] [--registration R]` | Remove that declaration. If supplied, the registration must still match. |
+
+Disabled layers remain listed and readable. Global flags apply to all Threads;
+there is no per-Thread override for a global layer. For AGENTS.md use
+`layer update --thread THREAD_ID --id agents --enabled false`. Launch files
+can be toggled globally using their listed owner and ID. `read_only` means
+that the source and order cannot be edited, not that the layer cannot be toggled.
+`enabled` is the saved choice for the next newly prepared Turn. For
+`layer list --thread`, `applied` says whether the same layer identity was in
+that Thread's latest saved Turn snapshot, regardless of its current flag.
+An older snapshot that did not record a layer's current registration cannot
+establish `applied` for that registration.
 
 Use the exact path and selector from the layer declaration. Include its
 `registration_id` for a saved layer, or `--launch-provided` for a global launch

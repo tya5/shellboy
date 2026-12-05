@@ -670,6 +670,7 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
             file: None,
             order: None,
             registration_id,
+            enabled: None,
         };
         request(
             control,
@@ -938,6 +939,162 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
     );
     call.reply.send((200, answer("done"))).unwrap();
     completed_run(&control, &thread).await;
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn layer_enabled_respects_scope_and_the_saved_turn_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, mut receive, server) = proxy().await;
+    let owner = owner(root.path(), &url).await;
+    let control = Control::new(&owner, root.path().into());
+    let a = thread(&control).await;
+    let b = thread(&control).await;
+    let project_path = root.path().join("AGENTS.md");
+    std::fs::write(&project_path, "project enabled marker").unwrap();
+    let key = |thread_id: Option<&String>, id: &str| LayerArgs {
+        thread_id: thread_id.cloned(),
+        owner: None,
+        id: Some(id.into()),
+        file: None,
+        text: None,
+        order: None,
+        registration_id: None,
+        enabled: None,
+    };
+    let global = key(None, "notes");
+    let local = key(Some(&a), "notes");
+    let project = key(Some(&a), "agents");
+    let list = |thread_id: &String| {
+        Command::LayerList(LayerListArgs {
+            thread_id: Some(thread_id.clone()),
+            limit: 50,
+            cursor: None,
+        })
+    };
+    let facts = |reply: Value, scope, id| {
+        let row = reply["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["scope"] == scope && row["id"] == id)
+            .unwrap();
+        (
+            row["enabled"].as_bool().unwrap(),
+            row["applied"].as_bool().unwrap(),
+        )
+    };
+    let marker = |body: &Value, text: &str| {
+        body["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["role"] == "developer")
+            .any(|item| {
+                item["content"][0]["text"]
+                    .as_str()
+                    .is_some_and(|value| value.contains(text))
+            })
+    };
+    let toggle = |key: &LayerArgs, enabled| {
+        Command::LayerUpdate(LayerArgs {
+            enabled: Some(enabled),
+            ..key.clone()
+        })
+    };
+    let registration = request(
+        &control,
+        Command::LayerAdd(LayerArgs {
+            text: Some("global enabled marker".into()),
+            ..global.clone()
+        }),
+    )
+    .await["layer"]["registration_id"]
+        .clone();
+    request(
+        &control,
+        Command::LayerAdd(LayerArgs {
+            text: Some("thread enabled marker".into()),
+            ..local.clone()
+        }),
+    )
+    .await;
+    assert_eq!(
+        facts(request(&control, list(&a)).await, "global", "notes"),
+        (true, false)
+    );
+
+    send(&control, &a, "Capture all three layers").await;
+    let held = incoming(&control, &mut receive).await;
+    for text in [
+        "global enabled marker",
+        "thread enabled marker",
+        "project enabled marker",
+    ] {
+        assert!(marker(&held.body, text));
+    }
+    let updated = request(&control, toggle(&global, false)).await;
+    assert_eq!(updated["layer"]["registration_id"], registration);
+    request(&control, toggle(&local, false)).await;
+    request(&control, toggle(&project, false)).await;
+    let listed = request(&control, list(&a)).await;
+    for (scope, id) in [
+        ("global", "notes"),
+        ("thread", "notes"),
+        ("thread", "agents"),
+    ] {
+        assert_eq!(facts(listed.clone(), scope, id), (false, true));
+    }
+    let read = request(
+        &control,
+        Command::LayerRead(shellboy::protocol::LayerReadArgs {
+            thread_id: Some(a.clone()),
+            owner: None,
+            id: "agents".into(),
+            launch_provided: false,
+            registration_id: None,
+            expected_path: project_path.to_str().unwrap().into(),
+            cursor: None,
+        }),
+    )
+    .await;
+    assert_eq!(read["text"], "project enabled marker");
+    assert_eq!(
+        request(&control, Command::LayerGet(local.clone())).await["layer"]["source"]["text"],
+        "thread enabled marker"
+    );
+    held.reply.send((200, answer("done"))).unwrap();
+    completed_run(&control, &a).await;
+
+    send(&control, &b, "Check the second Thread's project scope").await;
+    let sibling = incoming(&control, &mut receive).await;
+    assert!(!marker(&sibling.body, "global enabled marker"));
+    assert!(marker(&sibling.body, "project enabled marker"));
+    assert_eq!(
+        facts(request(&control, list(&b)).await, "thread", "agents"),
+        (true, true)
+    );
+    sibling.reply.send((200, answer("done"))).unwrap();
+    completed_run(&control, &b).await;
+
+    send(&control, &a, "Capture disabled layers").await;
+    let next = incoming(&control, &mut receive).await;
+    for text in [
+        "global enabled marker",
+        "thread enabled marker",
+        "project enabled marker",
+    ] {
+        assert!(!marker(&next.body, text));
+    }
+    request(&control, toggle(&local, true)).await;
+    assert_eq!(
+        facts(request(&control, list(&a)).await, "thread", "notes"),
+        (true, false)
+    );
+    next.reply.send((200, answer("done"))).unwrap();
+    completed_run(&control, &a).await;
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
     server.abort();

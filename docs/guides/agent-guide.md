@@ -38,6 +38,10 @@ only if a short skill index needs to stay visible.
    for new Turns; keep skill bodies in Docs. See
    [instruction layers](cli-reference.md#manage-instructions-for-future-turns).
 
+Use `layer list --thread THREAD_ID` to distinguish `enabled` (the saved choice
+for the next Turn) from `applied` (included in the latest saved Turn snapshot).
+If the user wants to toggle a layer without removing it, they can use
+`layer update --enabled true` or `--enabled false` from an external owner client.
 Confirm with the user before writing an instruction layer from a model-run
 shell. For MCP bridges and team knowledge, see the
 [User Guide](user-guide.md#bring-your-skills-mcp-servers-and-team-knowledge)
