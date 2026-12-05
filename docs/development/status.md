@@ -1,5 +1,11 @@
 # Development status
 
+## CLI contract version (#592)
+
+Programs that depend on Core's documented CLI behavior can query its independent
+contract number and require an exact match before dispatch. Native IPC changes
+do not change the CLI contract unless the documented CLI behavior also changes.
+
 ## Exact-set Thread deletion CLI (#588)
 
 The CLI binds the existing exact-set owner preview and confirmation operations.
