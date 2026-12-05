@@ -109,7 +109,7 @@ pub(crate) const MIGRATION_NAMES: &[(i64, &str)] = &[
     (84, "0084_thread_instruction_layers"),
     (85, "0085_docs_registry"),
     (86, "0086_instructions_move"),
-    (87, "next_interruption_capture_headers"),
+    (87, "0087_interruption_capture_headers"),
 ];
 pub const SCHEMA_VERSION: i64 = MIGRATION_NAMES.len() as i64;
 pub const DEFAULT_QUEUE_CAPACITY: usize = 128;

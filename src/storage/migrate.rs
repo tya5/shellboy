@@ -455,7 +455,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 87,
-        sql: include_str!("../../migrations/next_interruption_capture_headers.sql"),
+        sql: include_str!("../../migrations/0087_interruption_capture_headers.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
 ];
