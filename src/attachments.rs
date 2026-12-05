@@ -174,6 +174,62 @@ pub struct AddPlan {
     pub files: Vec<PlannedAttachment>,
 }
 #[derive(Clone, Debug)]
+pub(crate) struct RegistrationBasis {
+    cwd: String,
+    protected_paths: std::collections::BTreeMap<String, String>,
+}
+
+impl RegistrationBasis {
+    fn read(db: &rusqlite::Connection, thread: &str) -> rusqlite::Result<Option<(Self, i64)>> {
+        let target = db
+            .query_row(
+                "SELECT cwd,selection_revision FROM thread WHERE id=?1 AND deleted_at IS NULL",
+                [thread],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((cwd, revision)) = target else {
+            return Ok(None);
+        };
+        let mut query = db.prepare_cached("SELECT s.attachment_id,a.absolute_path FROM attachment_selection s JOIN attachment_ref a ON a.id=s.attachment_id WHERE s.thread_id=?1 AND s.state='active' AND s.protected=1")?;
+        let protected_paths = query
+            .query_map([thread], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Some((
+            Self {
+                cwd,
+                protected_paths,
+            },
+            revision,
+        )))
+    }
+
+    pub(crate) fn validate(&self, tx: &Transaction<'_>, thread: &str) -> Result<(), ApiError> {
+        let current = Self::read(tx, thread).map_err(sql_error)?;
+        let Some((current, _)) = current else {
+            return Err(ApiError::new(
+                ErrorCode::ThreadNotFound,
+                "Attachment target Thread was not found or was deleted",
+            ));
+        };
+        // Consumption may remove protection while planning; that only reduces
+        // the charge. A different cwd or any unmeasured protected slot is stale.
+        if current.cwd != self.cwd
+            || current
+                .protected_paths
+                .iter()
+                .any(|(id, path)| self.protected_paths.get(id) != Some(path))
+        {
+            return Err(ApiError::precondition_changed(
+                "attachment_selection",
+                None,
+                "Draft attachment inputs changed; retry from the retained draft",
+            ));
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Debug)]
 struct Selected {
     id: String,
     managed_id: Option<String>,
@@ -376,6 +432,17 @@ impl AttachmentService {
     ) -> Result<AddPlan, ApiError> {
         self.plan_registration(thread_id, files, cancel, false)
             .await
+            .map(|(plan, _)| plan)
+    }
+
+    pub(crate) async fn plan_draft_add(
+        &self,
+        thread_id: &str,
+        files: Vec<AttachmentInput>,
+        cancel: CancellationToken,
+    ) -> Result<(AddPlan, RegistrationBasis), ApiError> {
+        self.plan_registration(thread_id, files, cancel, false)
+            .await
     }
 
     pub(crate) async fn plan_explicit_add(
@@ -384,7 +451,9 @@ impl AttachmentService {
         files: Vec<AttachmentInput>,
         cancel: CancellationToken,
     ) -> Result<AddPlan, ApiError> {
-        self.plan_registration(thread_id, files, cancel, true).await
+        self.plan_registration(thread_id, files, cancel, true)
+            .await
+            .map(|(plan, _)| plan)
     }
 
     async fn plan_registration(
@@ -393,14 +462,22 @@ impl AttachmentService {
         files: Vec<AttachmentInput>,
         cancel: CancellationToken,
         explicit_add: bool,
-    ) -> Result<AddPlan, ApiError> {
+    ) -> Result<(AddPlan, RegistrationBasis), ApiError> {
         let thread = thread_id.to_owned();
-        let (cwd,revision,protected)=self.database.call(move|db|{
-            let row:Option<(String,i64)>=db.query_row("SELECT cwd,selection_revision FROM thread WHERE id=?1 AND deleted_at IS NULL",[&thread],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-            let Some((cwd,revision))=row else{return Ok(None);};
-            let mut statement=db.prepare("SELECT a.absolute_path FROM attachment_selection s JOIN attachment_ref a ON a.id=s.attachment_id WHERE s.thread_id=?1 AND s.state='active' AND s.protected=1")?;
-            let paths=statement.query_map([&thread],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;Ok(Some((PathBuf::from(cwd),revision,paths)))
-        }).await.map_err(storage_error)?.ok_or_else(||ApiError::new(ErrorCode::ThreadNotFound,"Attachment target Thread was not found or was deleted").hint("Check the target with shellboy thread get --thread THREAD_ID."))?;
+        let (basis, revision) = self
+            .database
+            .call(move |db| RegistrationBasis::read(db, &thread))
+            .await
+            .map_err(storage_error)?
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::ThreadNotFound,
+                    "Attachment target Thread was not found or was deleted",
+                )
+                .hint("Check the target with shellboy thread get --thread THREAD_ID.")
+            })?;
+        let cwd = PathBuf::from(&basis.cwd);
+        let protected = basis.protected_paths.values().cloned().collect::<Vec<_>>();
         let limit = self.config.limits.attachment_request_bytes;
         let file_limit = self.config.limits.attachment_file_bytes;
         let deadline = self.deadline();
@@ -456,11 +533,14 @@ impl AttachmentService {
                 Ok(result)
             })
             .await?;
-        Ok(AddPlan {
-            thread_id: thread_id.into(),
-            selection_revision: revision,
-            files: planned,
-        })
+        Ok((
+            AddPlan {
+                thread_id: thread_id.into(),
+                selection_revision: revision,
+                files: planned,
+            },
+            basis,
+        ))
     }
     /// Register references already declared in the immutable source payload.
     /// This does not append content to an existing node.
