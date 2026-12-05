@@ -35,9 +35,9 @@ async fn external_attachment_plan_survives_result_append_but_explicit_draft_cas_
         })
         .await
         .unwrap();
-    let prepare = |operation: &str, expected_selection_revision| {
+    let prepare = |expected_selection_revision| {
         control.prepare_draft_send(
-            format!("{}:{operation}", control.store.instance_id),
+            owner.operation_epoch.mint(),
             ThreadCreateArgs {
                 agents: None,
                 cwd: None,
@@ -64,9 +64,9 @@ async fn external_attachment_plan_survives_result_append_but_explicit_draft_cas_
             },
         )
     };
-    let external = prepare("external", None).await.unwrap();
-    let fenced = prepare("fenced", Some(revision)).await.unwrap();
-    let old_plan = prepare("old-plan", None).await.unwrap();
+    let external = prepare(None).await.unwrap();
+    let fenced = prepare(Some(revision)).await.unwrap();
+    let old_plan = prepare(None).await.unwrap();
 
     owner.db.call(|db| {
         let tx = db.transaction()?;
@@ -94,7 +94,7 @@ async fn external_attachment_plan_survives_result_append_but_explicit_draft_cas_
     let read = |id: &str| {
         control.store.execute(
             Request::new(
-                format!("{}:read-{id}", control.store.instance_id),
+                owner.operation_epoch.mint(),
                 Command::HistoryRead(HistoryReadArgs {
                     node_id: id.into(),
                     node_ids: None,
@@ -121,7 +121,7 @@ async fn external_attachment_plan_survives_result_append_but_explicit_draft_cas_
         .store
         .execute(
             Request::new(
-                format!("{}:list-attachments", control.store.instance_id),
+                owner.operation_epoch.mint(),
                 Command::AttachmentList(AttachmentListArgs {
                     attachment_ids: None,
                     thread_id: Some("thread".into()),
