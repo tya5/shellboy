@@ -1,5 +1,11 @@
 # Development status
 
+## Interrupted-work startup discovery (#593)
+
+Startup now begins interrupted-work recovery from indexed pending Runs, Turns,
+recovery candidates, capture headers, and Waits instead of probing every Thread
+and scanning the event table. What counts as interrupted work is unchanged.
+
 ## CLI contract version (#592)
 
 Programs that depend on Core's documented CLI behavior can query its independent
@@ -50,7 +56,7 @@ retention, and collection; there is no new CLI command or persisted state.
 ## Current main
 
 Core v0.19.0 is published (IPC 61, owner database migration 79).
-Core main includes IPC 95 and uses owner database schema 80. See the
+Core main includes IPC 95 and uses owner database schema 87. See the
 [v0.20.0 draft release notes](../release-v0.20.0.md),
 [release readiness table](../validation/acceptance.md#core-v0200-release-readiness),
 and [effective specification](../design/effective-spec.md).
