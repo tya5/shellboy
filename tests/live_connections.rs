@@ -1047,6 +1047,22 @@ async fn layer_enabled_respects_scope_and_the_saved_turn_snapshot() {
     ] {
         assert_eq!(facts(listed.clone(), scope, id), (false, true));
     }
+    let replacement = request(
+        &control,
+        Command::LayerUpdate(LayerArgs {
+            text: Some("replacement global marker".into()),
+            ..global.clone()
+        }),
+    )
+    .await;
+    assert_ne!(replacement["layer"]["registration_id"], registration);
+    let mut page = list(&a);
+    if let Command::LayerList(args) = &mut page {
+        args.limit = 1;
+    }
+    let page = request(&control, page).await;
+    assert_eq!(facts(page.clone(), "global", "notes"), (false, false));
+    assert!(page["next_cursor"].is_string());
     let read = request(
         &control,
         Command::LayerRead(shellboy::protocol::LayerReadArgs {

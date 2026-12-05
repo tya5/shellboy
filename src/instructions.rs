@@ -660,7 +660,13 @@ impl CapturedLayer {
 #[serde(tag = "scope", rename_all = "snake_case")]
 pub(crate) enum PageLayer<'a> {
     Project,
-    Layer { thread: bool, launch: bool, owner: &'a str, id: &'a str, registration: Option<&'a str> },
+    Layer {
+        thread: bool,
+        launch: bool,
+        owner: &'a str,
+        id: &'a str,
+        registration: Option<&'a str>,
+    },
 }
 
 enum FileSnapshot<'a> {
@@ -702,12 +708,15 @@ WITH saved AS (
                           AND json_valid(substr(body,length(?4)+1))
                 THEN substr(body,length(?4)+1) END AS doc
     FROM saved
+), projected AS (
+    SELECT *, CASE WHEN bundled THEN COALESCE(json_type(doc, '$.local') = 'text',0)
+                   ELSE observed_size IS NOT NULL END AS local_present
+    FROM document
 )
 SELECT CASE WHEN bundled THEN CASE WHEN json_type(doc, '$.local_hash') = 'text'
                                   THEN doc ->> '$.local_hash' END
             WHEN observed_size IS NOT NULL THEN content_hash END,
-       CASE WHEN bundled THEN COALESCE(json_type(doc, '$.local') = 'text',0)
-            ELSE observed_size IS NOT NULL END,
+       local_present,
        CASE WHEN ?5 IS NOT NULL OR NOT bundled THEN '[]' WHEN json_type(doc, '$.extra') = 'array' THEN (
            SELECT json_group_array(CASE WHEN type = 'object' AND (value -> '$.path') IS NOT NULL THEN json_object({fields}) END)
            FROM json_each(doc, '$.extra') WHERE CASE WHEN type = 'object' THEN json_type(value, '$.path') IS NOT NULL ELSE 1 END
@@ -721,9 +730,7 @@ SELECT CASE WHEN bundled THEN CASE WHEN json_type(doc, '$.local_hash') = 'text'
        ) END,
        CASE WHEN ?5 IS NOT NULL THEN (
            SELECT json_group_array(matched) FROM (
-               SELECT CASE WHEN page.value ->> '$.scope' = 'project' THEN
-                   CASE WHEN bundled THEN COALESCE(json_type(doc, '$.local') = 'text',0)
-                        ELSE observed_size IS NOT NULL END
+               SELECT CASE WHEN page.value ->> '$.scope' = 'project' THEN local_present
                ELSE EXISTS (
                    SELECT 1 FROM json_each(doc, CASE WHEN page.value ->> '$.thread' THEN '$.components' ELSE '$.extra' END) AS entry
                    WHERE CASE WHEN entry.type = 'object' THEN
@@ -735,7 +742,7 @@ SELECT CASE WHEN bundled THEN CASE WHEN json_type(doc, '$.local_hash') = 'text'
                ) END AS matched FROM json_each(?5) AS page ORDER BY page.key
            )
        ) END
-FROM document")
+FROM projected")
     });
     let (snapshot, thread, page) = match source {
         FileSnapshot::Exact(id) => (Some(id), None, None),
@@ -745,7 +752,13 @@ FROM document")
     let row = db
         .query_row(
             &QUERY,
-            (snapshot, thread, BUNDLE_HASH_PREFIX, BUNDLE_BODY_PREFIX, page),
+            (
+                snapshot,
+                thread,
+                BUNDLE_HASH_PREFIX,
+                BUNDLE_BODY_PREFIX,
+                page,
+            ),
             |row| {
                 Ok((
                     row.get::<_, Option<String>>(0)?,
@@ -764,7 +777,11 @@ FROM document")
                 local_hash: local_hash.or_else(|| legacy_local.map(crate::digest::sha256_hex)),
                 local_present,
                 applied: match applied {
-                    Some(flags) => serde_json::from_str::<Vec<u8>>(&flags).ok()?.into_iter().map(|flag| flag != 0).collect(),
+                    Some(flags) => serde_json::from_str::<Vec<u8>>(&flags)
+                        .ok()?
+                        .into_iter()
+                        .map(|flag| flag != 0)
+                        .collect(),
                     None => Vec::new(),
                 },
                 extra: serde_json::from_str(extra.as_deref()?).ok()?,
@@ -782,7 +799,9 @@ pub(crate) fn latest_page_membership(
     thread: &str,
     page: &[PageLayer<'_>],
 ) -> rusqlite::Result<Vec<bool>> {
-    if page.is_empty() { return Ok(Vec::new()); }
+    if page.is_empty() {
+        return Ok(Vec::new());
+    }
     let keys = serde_json::to_string(page).expect("layer identities encode");
     Ok(projected_files(db, FileSnapshot::Page(thread, &keys))?
         .map_or_else(|| vec![false; page.len()], |saved| saved.applied))

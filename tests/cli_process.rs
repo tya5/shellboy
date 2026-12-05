@@ -3429,6 +3429,7 @@ mod launch_inputs {
                 "--file", ordinary.to_str().unwrap(),
             ]).await;
             let mut cursor = None;
+            let mut launch_id = None;
             for (path, launched) in [(&moved, false), (&file, true), (&missing, true), (&ordinary, false)] {
                 let mut args = vec!["layer", "list", "--global", "--limit", "1"];
                 if let Some(cursor) = cursor.as_deref() { args.extend(["--cursor", cursor]); }
@@ -3437,6 +3438,7 @@ mod launch_inputs {
                 assert_eq!(entry["source"]["path"], json!(path));
                 assert_eq!(entry["launch_provided"] == true, launched);
                 assert_eq!(entry["read_only"], launched);
+                if path == &file { launch_id = entry["id"].as_str().map(str::to_owned); }
                 cursor = page["next_cursor"].as_str().map(str::to_owned);
             }
             assert!(cursor.is_none());
@@ -3468,6 +3470,19 @@ mod launch_inputs {
                 .find(|item| item["kind"] == "run" && item["thread_id"] == thread).unwrap();
             assert_eq!(run["instruction_warning_count"], 1);
             assert!(run.get("instruction_warnings").is_none());
+            let launch_id = launch_id.unwrap();
+            ok(root, &data, &["layer", "update", "--global", "--owner", "launch", "--id", &launch_id, "--enabled", "false"]).await;
+            let another = ok(root, &data, &["thread", "create"]).await;
+            let another = another["thread_id"].as_str().unwrap();
+            ok(root, &data, &["message", "send", "--thread", another, "--text", "disabled launch witness"]).await;
+            let next = provider.recv().await.expect("loopback provider closed without the second request");
+            let developer = next.body["input"].as_array().unwrap().iter()
+                .filter(|item| item["role"] == "developer")
+                .filter_map(|item| item["content"][0]["text"].as_str())
+                .collect::<Vec<_>>().join("\n");
+            assert!(developer.contains("ordinary layer witness"));
+            assert!(!developer.contains("launch instructions"));
+            next.reply.send((200, crate::runtime_features::answer("done"))).unwrap();
             ok(root, &data, &["shutdown"]).await;
             assert!(child.wait().await.unwrap().success());
             let (mut child, (_ready, _stdout)) = start(command(root, &data, &["serve"])).await;
