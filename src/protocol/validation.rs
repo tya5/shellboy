@@ -1116,11 +1116,6 @@ impl Validate for Command {
                     return Err(invalid("Select the registration for a saved layer only"));
                 }
                 optional_nonempty(a.registration_id.as_deref(), "registration_id")?;
-                if !crate::instructions::valid_file_path(std::path::Path::new(&a.expected_path)) {
-                    return Err(invalid(
-                        "Expected layer path must be absolute UTF-8 and at most 4096 bytes",
-                    ));
-                }
                 if let Some(cursor) = &a.cursor
                     && (cursor.offset == 0
                         || cursor.hash.len() != 64

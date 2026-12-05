@@ -1112,6 +1112,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/LayerReadArgs"
+            },
+            "command": {
+              "const": "layer.read",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/LayerArgs"
             },
             "command": {
@@ -8437,6 +8453,72 @@
       },
       "type": "object"
     },
+    "LayerReadArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LayerReadCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expected_path": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "launch_provided": {
+          "default": false,
+          "type": "boolean"
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registration_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "expected_path"
+      ],
+      "type": "object"
+    },
+    "LayerReadCursor": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "offset": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset",
+        "hash"
+      ],
+      "type": "object"
+    },
     "MarkerFacts": {
       "properties": {
         "after": {
@@ -11159,6 +11241,35 @@
             },
             "command": {
               "const": "layer.get",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/LayerReadArgs"
+            },
+            "command": {
+              "const": "layer.read",
               "type": "string"
             },
             "operation_id": {
@@ -21194,6 +21305,45 @@
         "items"
       ],
       "title": "Page",
+      "type": "object"
+    },
+    "layer.read": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "bytes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LayerReadCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "offset": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "offset",
+        "bytes",
+        "hash"
+      ],
+      "title": "LayerReadResult",
       "type": "object"
     },
     "layer.remove": {

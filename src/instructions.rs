@@ -96,7 +96,7 @@ impl<'a> ProjectLayer<&'a str> {
     }
 }
 
-pub(crate) fn valid_file_path(path: &std::path::Path) -> bool {
+fn valid_file_path(path: &std::path::Path) -> bool {
     path.is_absolute() && path.to_str().is_some() && path.as_os_str().len() <= 4096
 }
 
