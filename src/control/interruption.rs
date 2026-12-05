@@ -46,6 +46,12 @@ CROSS JOIN thread t ON t.id = c.thread_id
 WHERE t.deleted_at IS NULL
 ORDER BY t.id";
 
+fn interrupted_threads(db: &Connection) -> rusqlite::Result<Vec<String>> {
+    db.prepare(THREADS_WITH_INTERRUPTED_WORK)?
+        .query_map([], |row| row.get(0))?
+        .collect()
+}
+
 const RUN_SNAPSHOT: &str = r"SELECT json_object('run_id', id,
     'request_count', (
         SELECT count(*)
@@ -441,11 +447,7 @@ fn capture_context(
     mut timings: Option<&mut crate::diagnostics::RecoveryTimings>,
 ) -> Result<Vec<crate::diagnostics::ToolRepairFailure>, StorageError> {
     let mut failures = Vec::new();
-    let discover = || -> rusqlite::Result<Vec<String>> {
-        tx.prepare(THREADS_WITH_INTERRUPTED_WORK)?
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect()
-    };
+    let discover = || interrupted_threads(tx);
     let threads = if let Some(timings) = timings.as_deref_mut() {
         timings.measure(crate::diagnostics::RecoveryStage::Discovery, discover)?
     } else {
