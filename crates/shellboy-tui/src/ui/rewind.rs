@@ -221,8 +221,8 @@ impl<H: Host> UiState<H> {
                         self,
                         i18n::local!(
                             language,
-                            "owner の結果に必要な項目がありません",
-                            "the owner's result lacks required facts"
+                            "Core の結果に必要な項目がありません",
+                            "Core's result lacks required facts"
                         )
                         .into(),
                     ),
@@ -235,8 +235,8 @@ impl<H: Host> UiState<H> {
                         self,
                         i18n::local!(
                             language,
-                            "owner の結果に枝の会話がありません",
-                            "the owner's result names no branch conversation"
+                            "Core の結果に枝の会話がありません",
+                            "Core's result names no branch conversation"
                         )
                         .into(),
                     );

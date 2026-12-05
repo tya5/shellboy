@@ -190,8 +190,8 @@ pub fn stage_text(stage: StartupStage, language: UiLanguage) -> &'static str {
         }
         StartupStage::Closing => i18n::local!(
             language,
-            "保存処理と所有者の終了を待っています",
-            "Waiting for saving and owner shutdown"
+            "保存処理と Core の終了を待っています",
+            "Waiting for Core to finish saving and shut down"
         ),
     }
 }

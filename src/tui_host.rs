@@ -464,7 +464,9 @@ impl Host for Native {
     ) -> String {
         crate::shared::operations::OperationId::from_owner_command(command)
             .map(|id| crate::tui_catalogue_text::catalogue_label(id, language))
-            .unwrap_or_else(|| "Owner shutdown".to_owned())
+            .unwrap_or_else(|| {
+                shellboy_tui::i18n::local!(language, "Core の終了", "Shut down Core").to_owned()
+            })
     }
 
     fn error_details(error: &Self::Error) -> String {

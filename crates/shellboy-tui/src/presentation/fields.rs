@@ -158,7 +158,7 @@ fn field_name(key: &str) -> &str {
         "hold_reason" => "保留理由",
         "thread_scope" => "会話内の検索範囲",
         "on_current_path" => "現在の採用経路上",
-        "current_instance" => "現在のowner instance",
+        "current_instance" => "現在の Core インスタンス",
         "instance_id" => "受付instance ID",
         "result_uncertain" => "外部副作用の結果が不確実",
         "replay_policy" => "同じ操作IDの再送規則",

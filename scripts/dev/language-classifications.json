@@ -4899,10 +4899,10 @@
     "reason": "Japanese source field labels/items are retained for Ja; English details and management report rows render display_label from the exact canonical field key, producing ASCII labels. Regression tests assert English Thread ID/Run ID and preserve original pointer/value. Production render sites: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs.",
     "source_tokens_sha256": "906a93b9b68f1ceb1417a74251acc3c1595eb951f44e91095e44fd639147e940"
   },
-  "crates/shellboy-tui/src/presentation/fields.rs:b4bc29e48af60440:1": {
+  "crates/shellboy-tui/src/presentation/fields.rs:7a2d59ada6a127a6:1": {
     "category": "a",
     "reason": "Japanese source field labels/items are retained for Ja; English details and management report rows render display_label from the exact canonical field key, producing ASCII labels. Regression tests assert English Thread ID/Run ID and preserve original pointer/value. Production render sites: crates/shellboy-tui/src/ui/details.rs and crates/shellboy-tui/src/ui/management.rs.",
-    "source_tokens_sha256": "f6966e85047e43e480160521d1da07411b7e50358beab370d97847569081a100"
+    "source_tokens_sha256": "c902e251e685637ed519a9771358e67aace602e9372ab987adb4797d248fc19a"
   },
   "crates/shellboy-tui/src/presentation/fields.rs:351513d3f94ec79e:1": {
     "category": "a",

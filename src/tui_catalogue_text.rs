@@ -278,8 +278,8 @@ fn operation_meaning_for(
         ),
         OperationId::ModelList => local!(
             language,
-            "指定接続、対象Threadの接続、所有者の既定接続の順でモデル一覧をAPIから取得します。",
-            "Fetch models from the API using the specified connection, target Thread connection, or owner default, in that order."
+            "指定接続、対象Threadの接続、Core の既定接続の順でモデル一覧をAPIから取得します。",
+            "Fetch models from the API using the specified connection, target Thread connection, or Core's default connection, in that order."
         ),
         OperationId::ThreadList => local!(
             language,
@@ -700,8 +700,8 @@ fn operation_meaning_for(
         ),
         OperationId::ConfigCheck => local!(
             language,
-            "設定ファイルと環境変数を読み、既定接続のモデル一覧を取得して設定を確認します。実行中の所有者への反映は再起動時です。",
-            "Read config and environment and fetch models from the default connection. Changes reach the running owner on restart."
+            "設定ファイルと環境変数を読み、既定接続のモデル一覧を取得して設定を確認します。変更は Core の再起動時に反映されます。",
+            "Read config and environment and fetch models from the default connection. Changes take effect when Core restarts."
         ),
         OperationId::DocsList => local!(
             language,
@@ -715,13 +715,13 @@ fn operation_meaning_for(
         ),
         OperationId::DocsSearch => local!(
             language,
-            "同梱ガイドの文字列を検索します。所有者や埋め込みAPIは不要です。",
-            "Search bundled guide text without an owner or embedding API."
+            "同梱ガイドの文字列を検索します。Core の起動や埋め込み API は不要です。",
+            "Search bundled guide text without starting Core or using an embedding API."
         ),
         OperationId::RagInit => local!(
             language,
-            "指定した独立RAGデータベースを初期化します。会話の所有者は起動しません。",
-            "Initialize the specified independent RAG database without starting the conversation owner."
+            "指定した独立RAGデータベースを初期化します。Core は起動しません。",
+            "Initialize the specified independent RAG database without starting Core."
         ),
         OperationId::RagSourceAdd => local!(
             language,
@@ -1051,8 +1051,8 @@ fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> 
         ),
         FieldId::Memory => local!(
             language,
-            "保存済み作業の条件とは併用せず、ownerのcacheとOSの現在値を観測します。",
-            "Observe current owner cache and OS values; do not combine with saved work conditions."
+            "保存済み作業の条件とは併用せず、Core のキャッシュと OSの現在値を観測します。",
+            "Observe the current Core cache and OS values; do not combine with saved work conditions."
         ),
         FieldId::CommandContains => local!(
             language,
@@ -1171,8 +1171,8 @@ fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> 
         ),
         FieldId::Timezone => local!(
             language,
-            "内訳指定時のみ。空は owner local、UTC または固定 +HH:MM/-HH:MM。",
-            "Only with a breakdown. Empty uses owner local; otherwise UTC or a fixed +HH:MM/-HH:MM offset."
+            "内訳指定時のみ。空は Core のローカル時刻、UTC または固定 +HH:MM/-HH:MM。",
+            "Only with a breakdown. Empty uses Core's local time; otherwise UTC or a fixed +HH:MM/-HH:MM offset."
         ),
         FieldId::GroupLimit => local!(
             language,
@@ -1226,8 +1226,8 @@ fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> 
         ),
         FieldId::Connection => local!(
             language,
-            "設定ファイルに定義された接続名です。model listではThread接続、所有者既定の順で選びます。",
-            "A connection defined in config. model list chooses the Thread connection and then the owner's default."
+            "設定ファイルに定義された接続名です。model listではThread接続、Core の既定接続の順で選びます。",
+            "A connection defined in config. model list chooses the Thread connection and then Core's default connection."
         ),
         FieldId::Model => local!(
             language,
@@ -2210,8 +2210,8 @@ fn origin(origin: DefaultOrigin, language: UiLanguage) -> &'static str {
         ),
         DefaultOrigin::ThreadThenOwnerConfig => local!(
             language,
-            "対象Thread、所有者の既定設定の順",
-            "The target Thread, then the owner's defaults"
+            "対象Thread、Core の既定設定の順",
+            "The target Thread, then Core's defaults"
         ),
         DefaultOrigin::ProcessCwd => {
             local!(language, "TUIの起動場所", "The TUI launch directory")
@@ -2228,8 +2228,8 @@ fn origin(origin: DefaultOrigin, language: UiLanguage) -> &'static str {
         ),
         DefaultOrigin::ParentOrOwnerDefaults => local!(
             language,
-            "親Threadまたは所有者の既定設定",
-            "The parent Thread or owner's defaults"
+            "親ThreadまたはCore の既定設定",
+            "The parent Thread or Core's defaults"
         ),
         DefaultOrigin::SavedShellEncoding => local!(
             language,

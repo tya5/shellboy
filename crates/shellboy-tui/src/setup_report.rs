@@ -93,12 +93,12 @@ impl SetupReport {
         }
         let next = match language {
             UiLanguage::En => crate::text_width::glyphs::select(
-                "Use the same --config: run shellboy config init → edit the selected file and set api_key_env → run shellboy config check → restart the owner.\n",
-                "Use the same --config: run shellboy config init > edit the selected file and set api_key_env > run shellboy config check > restart the owner.\n",
+                "Use the same --config: run shellboy config init → edit the selected file and set api_key_env → run shellboy config check → restart Core.\n",
+                "Use the same --config: run shellboy config init > edit the selected file and set api_key_env > run shellboy config check > restart Core.\n",
             ),
             UiLanguage::Ja => crate::text_width::glyphs::select(
-                "同じ --config を指定して config init → 設定を編集・環境変数を設定 → config check → owner を再起動してください。\n",
-                "同じ --config を指定して config init > 設定を編集・環境変数を設定 > config check > owner を再起動してください。\n",
+                "同じ --config を指定して config init → 設定を編集・環境変数を設定 → config check → Core を再起動してください。\n",
+                "同じ --config を指定して config init > 設定を編集・環境変数を設定 > config check > Core を再起動してください。\n",
             ),
         };
         text.push_str(next);

@@ -203,7 +203,7 @@ where
     let run_id = shell
         .run_id
         .filter(|_| shell.execution_id == *execution && shell.thread_id.as_deref() == Some(thread))
-        .ok_or_else(|| "Live output owner changed".to_owned())?;
+        .ok_or_else(|| "Core instance changed while reading live output".to_owned())?;
     let output: ShellOutput = owner
         .call(Command::ShellRead(ShellReadArgs {
             execution_id: execution.to_owned(),
