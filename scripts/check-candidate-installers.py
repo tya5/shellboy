@@ -97,8 +97,13 @@ cp "$CANDIDATE_ASSETS/${url##*/}" "$out"
         if first.returncode:
             raise AssertionError(first.stdout + first.stderr)
         binary = dest / executable
-        version = subprocess.check_output([str(binary), '--version'], text=True).strip()
-        assert version == 'shellboy ' + tag[1:]
+        schema = Path(__file__).resolve().parents[1] / 'docs/reference/protocol.schema.json'
+        protocol = json.loads(schema.read_text(encoding='utf-8'))['protocol_version']
+        assert type(protocol) is int and 0 <= protocol <= 0xffffffff, protocol
+        expected_version = f'shellboy {tag[1:]} (protocol {protocol})'
+        lines = subprocess.check_output([str(binary), '--version'], text=True).splitlines()
+        assert lines == [expected_version], lines
+        version = lines[0]
         original = binary.read_bytes()
         second = run()
         if second.returncode:
