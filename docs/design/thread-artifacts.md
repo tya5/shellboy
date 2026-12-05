@@ -12,6 +12,8 @@ Archive keeps artifacts. Fork and the rewind child copy the complete metadata sn
 
 ## Content access
 
-Core owns metadata only and does not relay artifact bytes. Consumers access
-`shellboy-app:` content through the producing service's endpoint. A client on
-the owner machine can read a local `file:` URI or absolute path directly.
+Core owns metadata only and does not relay artifact bytes. Registering a
+`shellboy-app:` URI never starts or selects a service. A client must have
+independent access to the app folder (locally or through a separately configured
+endpoint). A client on the owner machine can read a local `file:` URI or absolute
+path directly.
