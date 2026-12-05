@@ -525,11 +525,21 @@ impl Control {
                         limit + 1,
                         &launch.layers,
                     );
-                    let applied = exact
-                        .as_deref()
-                        .map(|thread| crate::instructions::latest_applied_layers(db, thread))
-                        .transpose()?;
-                    Ok(rows.map(|rows| (rows, applied)))
+                    let rows = match rows {
+                        Ok(rows) => rows,
+                        Err(error) => return Ok(Err(error)),
+                    };
+                    let applied = if let Some(thread) = exact.as_deref() {
+                        use crate::instructions::PageLayer;
+                        let page: Vec<_> = rows.iter().take(limit).map(|(stage, layer)| {
+                            if *stage == Stage::Project { PageLayer::Project } else {
+                                PageLayer::Layer { thread: stage.thread_scoped(), launch: *stage == Stage::Launch,
+                                    owner: &layer.owner, id: &layer.id, registration: layer.registration_id.as_deref() }
+                            }
+                        }).collect();
+                        Some(crate::instructions::latest_page_membership(db, thread, &page)?)
+                    } else { None };
+                    Ok(Ok((rows, applied)))
                 }
             })
             .await
@@ -564,18 +574,11 @@ impl Control {
                 let items = rows
                     .into_iter()
                     .take(limit)
-                    .map(|(stage, layer)| {
+                    .enumerate()
+                    .map(|(index, (stage, layer))| {
                         let mut item = stage.observe(&layer, exact.as_deref());
                         if let Some(applied) = &applied {
-                            item["applied"] = json!(if stage == Stage::Project {
-                                applied.project
-                            } else {
-                                applied.contains(
-                                    &layer,
-                                    stage.thread_scoped(),
-                                    stage == Stage::Launch,
-                                )
-                            });
+                            item["applied"] = json!(applied[index]);
                         }
                         item
                     })

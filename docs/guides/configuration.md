@@ -1096,7 +1096,11 @@ The process starting an owner can pass `serve --instructions FILE` and
 persisted registration. Under `launch_inputs`, owner-wide `status` counts
 launch instruction files and lists launch Docs folders;
 `layer list` and `docs source list` show them as launch-provided and read-only.
-Restart the owner with different flags to change them. See
+Restart the owner with different flags to change the declarations. An external
+owner client can use `layer update --enabled true|false` without restarting to
+change whether a launch instruction layer applies to new Turns. That choice
+persists across restarts for the same launch identity. Launch Docs sources
+have no such toggle. See
 [terminal-free owner startup](cli-reference.md#terminal-free-owner-startup-5).
 
 ## Docs source registrations
