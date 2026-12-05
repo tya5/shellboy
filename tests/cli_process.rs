@@ -2058,16 +2058,11 @@ async fn artifact_cli_round_trip_through_owner_changes_and_restart() {
 }
 
 #[tokio::test]
-async fn artifact_read_serves_a_published_app_folder_and_refuses_escapes() {
-    use base64::Engine;
+async fn artifact_metadata_keeps_cli_paths_and_owner_paging() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("config.toml"), "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
     let cwd = root.path().join("cli-cwd");
-    std::fs::create_dir_all(cwd.join("kanban")).unwrap();
-    std::fs::write(cwd.join("kanban").join("index.html"), "<script src=app.js>").unwrap();
-    std::fs::write(cwd.join("kanban").join("app.js"), "board()").unwrap();
-    std::fs::write(cwd.join("notes.txt"), "plain file").unwrap();
-    std::fs::write(cwd.join("secret"), "outside").unwrap();
+    std::fs::create_dir(&cwd).unwrap();
     let owner = DataOwner::start(
         Some(root.path().join("config.toml")),
         Some(root.path().join("data")),
@@ -2195,84 +2190,21 @@ async fn artifact_read_serves_a_published_app_folder_and_refuses_escapes() {
         actual_cwd.join("a/../b").to_str().unwrap()
     );
     #[cfg(unix)]
-    {
-        for (path, readable) in [
-            ("notes.txt", true),
-            ("notes.txt/", false),
-            ("./notes.txt/", false),
-        ] {
-            let added = ok(&[
-                "artifact",
-                "add",
-                "--thread",
-                thread,
-                "--uri",
-                path,
-                "--title",
-                "Trailing separator fixture",
-            ])
-            .await;
-            let stored = actual_cwd.join(path.trim_start_matches("./"));
-            assert_eq!(added["version"]["uri"], stored.to_str().unwrap());
-            let artifact = added["artifact_id"].as_str().unwrap();
-            let (success, _) = cli(&[
-                "artifact",
-                "read",
-                "--thread",
-                thread,
-                "--artifact",
-                artifact,
-                "--version",
-                "1",
-            ])
-            .await;
-            assert_eq!(success, readable, "{path}");
-        }
-    }
-    let read = async |version: &str, path: Option<&str>| -> (bool, Value) {
-        let mut args = vec![
+    for path in ["notes.txt", "notes.txt/", "./notes.txt/"] {
+        let added = ok(&[
             "artifact",
-            "read",
+            "add",
             "--thread",
             thread,
-            "--artifact",
-            id,
-            "--version",
-            version,
-        ];
-        if let Some(path) = path {
-            args.extend(["--path", path]);
-        }
-        cli(&args).await
-    };
-    let decode = |value: &Value| {
-        base64::engine::general_purpose::STANDARD
-            .decode(value["result"]["base64"].as_str().unwrap())
-            .unwrap()
-    };
-    for (path, expected) in [("index.html", "<script src=app.js>"), ("app.js", "board()")] {
-        let (success, value) = read("1", Some(path)).await;
-        assert!(success, "{value}");
-        assert_eq!(decode(&value), expected.as_bytes());
+            "--uri",
+            path,
+            "--title",
+            "Trailing separator fixture",
+        ])
+        .await;
+        let stored = actual_cwd.join(path.trim_start_matches("./"));
+        assert_eq!(added["version"]["uri"], stored.to_str().unwrap());
     }
-    let (success, refused) = read("1", Some("../secret")).await;
-    assert!(!success);
-    assert_eq!(refused["error"]["code"], "invalid_argument");
-    assert_eq!(refused["error"]["details"]["reason"], "path_outside_folder");
-    ok(&["artifact", "update", "--artifact", id, "--uri", "notes.txt"]).await;
-    let (success, file) = read("2", None).await;
-    assert!(success, "{file}");
-    assert_eq!(decode(&file), b"plain file");
-    let (success, refused) = read("2", Some("index.html")).await;
-    assert!(!success);
-    assert_eq!(refused["error"]["details"]["reason"], "path_not_allowed");
-    // The older folder version still resolves exactly as saved.
-    let (success, value) = read("1", Some("app.js")).await;
-    assert!(success, "{value}");
-    assert_eq!(decode(&value), b"board()");
-    let (success, missing) = read("3", None).await;
-    assert!(!success);
-    assert_eq!(missing["error"]["code"], "target_unavailable");
     ok(&[
         "artifact",
         "update",

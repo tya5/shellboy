@@ -78,7 +78,6 @@ fn operation_label_for(
         OperationId::ArtifactList => local!(language, "成果物 · 一覧", "Artifact · List"),
         OperationId::ArtifactGet => local!(language, "成果物 · 参照", "Artifact · Get"),
         OperationId::ArtifactRemove => local!(language, "成果物 · 削除", "Artifact · Remove"),
-        OperationId::ArtifactRead => local!(language, "成果物 · 内容", "Artifact · Read"),
         OperationId::ServiceAdd => local!(language, "サービス · 追加", "Service · Add"),
         OperationId::ServiceGet => local!(language, "サービス · 参照", "Service · Get"),
         OperationId::ServiceSet => local!(language, "サービス · 名前変更", "Service · Set"),
@@ -379,11 +378,6 @@ fn operation_meaning_for(
             language,
             "成果物の削除。",
             "Remove an artifact and its metadata."
-        ),
-        OperationId::ArtifactRead => local!(
-            language,
-            "成果物の版の内容を読みます。",
-            "Read one file of an artifact version."
         ),
         OperationId::ServiceAdd => local!(
             language,
@@ -848,7 +842,6 @@ fn field_label_for(id: FieldId, language: crate::shared::startup::UiLanguage) ->
         FieldId::ArtifactTitle => local!(language, "題名", "Artifact title"),
         FieldId::ArtifactMime => local!(language, "MIME", "Optional MIME"),
         FieldId::ArtifactVersion => local!(language, "版", "Version number"),
-        FieldId::ArtifactPath => local!(language, "相対パス", "Relative path"),
         FieldId::Service => local!(language, "サービスID", "Service ID"),
         FieldId::Schedule => local!(language, "予定ID", "Schedule ID"),
         FieldId::Cron => local!(language, "cron式", "Cron expression"),
@@ -1278,11 +1271,6 @@ fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> 
         FieldId::ArtifactVersion => {
             local!(language, "参照する版の番号を指定します。", "Version number")
         }
-        FieldId::ArtifactPath => local!(
-            language,
-            "フォルダ内のファイルを相対パスで指定します。",
-            "Relative path of a file inside a shellboy-app: folder"
-        ),
         FieldId::Service => local!(
             language,
             "サービスをIDで指定します。",

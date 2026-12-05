@@ -618,20 +618,6 @@ impl Control {
                 ErrorCode::IoFailed,
                 "Cannot encode service endpoint",
             ),
-            Command::ArtifactRead(args) => encode_result(
-                crate::artifacts::read(
-                    &request.operation_id,
-                    &self.store.database,
-                    &self.attachments.workers,
-                    self.store.config.limits.attachment_file_bytes,
-                    self.store.config.io.file_prepare_timeout_ms,
-                    self.stop.child_token(),
-                    args,
-                )
-                .await?,
-                ErrorCode::IoFailed,
-                "Cannot encode artifact content",
-            ),
             Command::StorageStatus(_) => {
                 let mut status = encode_result(
                     self.gc.details().await?,

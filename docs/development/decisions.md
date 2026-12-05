@@ -14,41 +14,6 @@ update verb or a notice for a skip whose time was already noticed.
   already-noticed time again, and the receipt key is unique, so that occurrence
   sends nothing instead of failing the dispatch transaction.
 
-## Artifact reads (#445)
-
-Calls the Issue left to the implementation. Recheck if a client needs files
-larger than one frame or a folder entry without naming it.
-
-- Wire and CLI output: no operation returns raw bytes outside the JSON frame,
-  so `artifact.read` carries `base64` with `raw_bytes`, and the CLI prints the
-  usual JSON envelope rather than adding a second stdout mode.
-- Bound: one effective limit, the smaller of `limits.attachment_file_bytes` and
-  the largest file whose reply to this request (envelope included) fits
-  `MAX_FRAME_BYTES`, computed in `artifacts::content::effective_limit`. Larger
-  files are refused by size before reading. With the 20 MiB default the frame
-  is the cap; no ranged read is built.
-- A folder read requires `path` (no implied `index.html`), and any `..`
-  component is refused even when it would stay inside; links are checked after
-  resolution. The check-then-open race is not closed by a new mechanism: only
-  the same local user (or the model's shell, which can read those files
-  anyway) can swap links inside the folder, so it grants nothing the path rule
-  withholds from a page or client.
-  Approved as an exception on #445 (2026-11-26), which also covers the Windows
-  type check before opening: the opened handle is still the one checked.
-- One local-path rule (`artifacts::content::local_path`, decided on #445):
-  every form is resolved to a path first (schemeless, `file:` after
-  conversion, `shellboy-app:` root, root joined with the relative path). A
-  Windows verbatim drive path is normalized before the same check (#458).
-  Remaining leading double separators, control characters and Windows device names
-  (with the `COM¹-³`/`LPT¹-³` aliases) are refused as `path_not_local` before
-  any filesystem access. `file:` authority checks (raw text, where tab/newline/
-  CR refuse the URI, and after parsing) validate the authority only.
-- Special targets: Unix opens with `O_NONBLOCK`; Windows checks the type
-  before opening.
-- Lookup on the database worker, file open and encoding on the attachment
-  blocking-file pool (`workers.attachment`), as a receipt-free runtime
-  observation; no new worker, queue or table.
-
 ## Reopened reply duties (#433)
 
 Three calls the owner rule left to the implementation. Recheck if a real flow

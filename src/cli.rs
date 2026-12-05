@@ -791,18 +791,6 @@ pub enum ArtifactCommand {
         #[arg(long = "artifact")]
         artifact_id: String,
     },
-    /// Read one file of an exact artifact version (base64 in the JSON result).
-    Read {
-        #[arg(long = "thread")]
-        thread_id: String,
-        #[arg(long = "artifact")]
-        artifact_id: String,
-        #[arg(id = "artifact_version", long = "version")]
-        version: i64,
-        /// Relative path of a file inside a shellboy-app: folder.
-        #[arg(long)]
-        path: Option<String>,
-    },
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -2965,17 +2953,6 @@ impl Cli {
                 ArtifactCommand::Remove { artifact_id } => {
                     C::ArtifactRemove(wire::ArtifactRemoveArgs { artifact_id })
                 }
-                ArtifactCommand::Read {
-                    thread_id,
-                    artifact_id,
-                    version,
-                    path,
-                } => C::ArtifactRead(wire::ArtifactReadArgs {
-                    thread_id,
-                    artifact_id,
-                    version,
-                    path,
-                }),
             },
             CliCommand::Service { command } => command.into(),
             CliCommand::Context { command } => command.into(),
