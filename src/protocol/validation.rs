@@ -356,8 +356,13 @@ impl ValidateArgument for ThreadForkArgs {
 
 impl ValidateArgument for ThreadPruneArgs {
     fn validate(&self) -> Result<(), ApiError> {
-        optional_nonempty(self.thread_id.as_deref(), "thread_id")?;
-        nonempty(&self.before_node_id, "before_node_id")
+        nonempty(self.thread_id.as_deref().unwrap_or_default(), "thread_id")?;
+        optional_nonempty(self.before_node_id.as_deref(), "before_node_id")?;
+        match (&self.preview_marker, self.dry_run) {
+            (None, true) => Ok(()),
+            (Some(marker), false) if marker.len() == 64 && marker.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) => Ok(()),
+            _ => Err(invalid("Thread prune requires --dry-run or --confirm with a preview marker")),
+        }
     }
 }
 

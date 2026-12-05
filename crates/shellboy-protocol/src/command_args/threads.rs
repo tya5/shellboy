@@ -24,7 +24,10 @@ args!(ThreadDeleteSetArgs { thread_ids: Vec<String> });
 args!(ThreadPruneArgs {
     #[serde(default)]
     thread_id: Option<String>,
-    before_node_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    before_node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preview_marker: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     dry_run: bool
 });
