@@ -726,13 +726,13 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
                     c.node.clone(),
                     Text,
                 ),
-                f("dry_run", "実行対象だけを確認", "true".into(), Boolean),
             ],
             |form, _cwd| {
                 Ok(Command::ThreadPrune(ThreadPruneArgs {
                     thread_id: Some(form.owned("thread")?),
-                    before_node_id: form.owned("before")?,
-                    dry_run: form.boolean("dry_run")?,
+                    before_node_id: form.optional("before")?,
+                    preview_marker: None,
+                    dry_run: true,
                 }))
             },
         ),

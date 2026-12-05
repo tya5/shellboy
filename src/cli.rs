@@ -650,7 +650,7 @@ pub enum ThreadCommand {
     DeleteSet(ThreadDeleteSetOptions),
     /// Release this Thread's hold on originals of summaries and spills adopted before a node (irreversible).
     #[command(
-        after_help = "Explicit only; nothing prunes automatically. Preview first, then run:\n  shellboy thread prune --thread THREAD_ID --before NODE_ID --dry-run\n  shellboy thread prune --thread THREAD_ID --before NODE_ID\n  shellboy storage collect --category history   # optional: reclaim now and read the counts\n\nOmitting --thread targets the calling Thread. Originals still held by another live Thread (a fork) are kept. After the history GC reclaims them, a summary restore, original search and `history read` of those nodes report them as pruned. GC frees pages inside the database file but does not shrink it (no automatic VACUUM). Use `history read` to read what you need before pruning."
+        after_help = "Preview with --dry-run. Read the listed originals and save any knowledge you want to keep before confirming with --confirm MARKER. A changed range requires a new preview. Paid vectors stay stored. GC makes pages reusable; physical shrink requires an explicit offline storage vacuum."
     )]
     Prune(ThreadPruneOptions),
     /// Cut this Thread's selected path back to a node; the removed part stays as a child Thread.
@@ -1577,15 +1577,18 @@ pub struct ThreadDeleteSetOptions {
 }
 #[derive(Debug, Clone, Args)]
 pub struct ThreadPruneOptions {
-    /// Target Thread; omitted means the calling Thread.
-    #[arg(long = "thread")]
+    /// Explicit target Thread.
+    #[arg(long = "thread", required = true)]
     pub thread_id: Option<String>,
-    /// Node on the selected path; summaries and spills adopted before it are pruned.
+    /// Exclusive boundary on the selected path; omit to preview all eligible replacements.
     #[arg(long = "before")]
-    pub before_node_id: String,
-    /// Report what would be pruned without changing anything.
-    #[arg(long)]
+    pub before_node_id: Option<String>,
+    /// Report exactly what can be released, without changing anything.
+    #[arg(long, conflicts_with = "confirm", required_unless_present = "confirm")]
     pub dry_run: bool,
+    /// Confirm the exact preview using its marker.
+    #[arg(long)]
+    pub confirm: Option<String>,
 }
 #[derive(Debug, Clone, Args)]
 pub struct ThreadBranchesOptions {
@@ -2754,6 +2757,7 @@ impl Cli {
                     thread_id: a.thread_id,
                     before_node_id: a.before_node_id,
                     dry_run: a.dry_run,
+                    preview_marker: a.confirm,
                 }),
                 ThreadCommand::Branches(a) => C::ThreadBranches(wire::ThreadBranchesArgs {
                     thread_id: a.thread_id,
