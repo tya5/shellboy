@@ -59,7 +59,7 @@ pub fn prune_thread(
         "SELECT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))
                 OR EXISTS(SELECT 1 FROM receipt WHERE target_thread_id=?1 AND state IN ('accepted','held'))
                 OR EXISTS(SELECT 1 FROM app_meta WHERE key IN (?2,?3))",
-        params![thread, keys.pending(), keys.inflight()], |r| r.get(0),
+        params![thread, keys.pending(), crate::compaction::CompactionKeys::new(thread).inflight()], |r| r.get(0),
     ).map_err(sql_error)?;
     if busy {
         return Err(ApiError::new(
