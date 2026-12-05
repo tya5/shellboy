@@ -33,6 +33,7 @@ pub(crate) fn cancel_tx(
         let mut item = MessageCancelItem {
             message_id: message.clone(),
             outcome: NotFound,
+            reply_state: None,
             thread_id: None,
             archive_draft_id: None,
             archive_order: None,
@@ -65,6 +66,13 @@ pub(crate) fn cancel_tx(
             item.outcome = Forbidden;
             items.push(item);
             continue;
+        }
+        if to_human
+            && reply_state
+                .as_deref()
+                .is_some_and(|reply| !super::reply::is_open(Some(reply)))
+        {
+            item.reply_state = reply_state.clone();
         }
         let archive = archive_id(message);
         if state == "cancelled" {

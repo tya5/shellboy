@@ -1674,6 +1674,7 @@ impl Store {
             Command::ThreadDeleteSetPreview(args) => {
                 MutationResult::value(crate::deletion::preview_set(tx, &args.thread_ids)?)
             }
+            Command::MessageIgnore(args) => self.ignore_reply(tx, &args.message_id, now),
             Command::MessageReply(args) => self.reply(tx, args, caller, operation_id, now),
             Command::MessageSend(args) => self.send(tx, args, caller, operation_id, now),
             Command::MessageAsk(args) => self.ask(tx, args, caller, operation_id, now),

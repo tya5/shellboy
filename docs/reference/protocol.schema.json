@@ -1864,6 +1864,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/MessageIgnoreArgs"
+            },
+            "command": {
+              "const": "message.ignore",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/MessageAskArgs"
             },
             "command": {
@@ -8658,6 +8674,12 @@
         "outcome": {
           "$ref": "#/definitions/MessageCancelOutcome"
         },
+        "reply_state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "thread_id": {
           "type": [
             "string",
@@ -8901,6 +8923,18 @@
           "type": "object"
         }
       ]
+    },
+    "MessageIgnoreArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "message_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id"
+      ],
+      "type": "object"
     },
     "MessageListArgs": {
       "additionalProperties": false,
@@ -12522,6 +12556,35 @@
             },
             "command": {
               "const": "message.reply",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/MessageIgnoreArgs"
+            },
+            "command": {
+              "const": "message.ignore",
               "type": "string"
             },
             "operation_id": {
@@ -21323,6 +21386,23 @@
         }
       ],
       "title": "MessageGetResult"
+    },
+    "message.ignore": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id",
+        "at"
+      ],
+      "title": "MessageIgnored",
+      "type": "object"
     },
     "message.list": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

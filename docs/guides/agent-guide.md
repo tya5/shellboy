@@ -322,6 +322,11 @@ external CLI reply (no model Origin) returns `invalid_state` (`reply is already
 terminal`). Never use `message reply` on your own question: the asking model
 gets `invalid_argument` (`cannot reply to a request you sent`).
 
+If you serve a named recipient and determine that no answer came, use
+`shellboy message ignore --message MESSAGE_ID` on the open Ask. This settles
+it as `ignored`, not as a decline, and does not apply to Thread recipients.
+Do not use it for your own timeout as the sender; withdraw the Ask instead.
+
 To withdraw a pending question, use `shellboy message cancel --message MESSAGE_ID`.
 
 ### Ask for structured answers

@@ -1271,6 +1271,165 @@ fn cli_call(args: &[&str]) -> String {
     tool_call(&command)
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_ignore_settles_named_ask_and_notifies_waiting_model() {
+    let mut fixture = Fixture::new().await;
+    let (active, first) = fixture.active().await;
+    first
+        .reply
+        .send(cli_call(&[
+            "message",
+            "ask",
+            "--to",
+            "claude-a",
+            "--text",
+            "Do you have an answer?",
+        ]))
+        .unwrap();
+    let id =
+        crate::test_watchdog::watchdog("named Ask ID", fixture.first_ask_message.take().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+    let conditions = json!([{"type":"reply_received","message_id":id}]).to_string();
+    model_request(&mut fixture)
+        .await
+        .reply
+        .send(cli_call(&[
+            "wait",
+            "--conditions-json",
+            &conditions,
+            "--timeout-ms",
+            "30000",
+        ]))
+        .unwrap();
+    fixture.reply_wait_issued(&id).await;
+
+    let root = fixture.root.path().to_owned();
+    let command = |args: &[&str]| {
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"));
+        child
+            .arg("--data-dir")
+            .arg(root.join("data"))
+            .args(args)
+            .current_dir(&root)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        spawn(child)
+    };
+    let output = command(&["message", "ignore", "--message", &id])
+        .await
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let ignored: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(ignored["result"]["message_id"], id);
+    crate::operation_result_schema::assert_result("message.ignore", &ignored["result"]);
+    let at = ignored["result"]["at"].as_str().unwrap();
+
+    for args in [
+        vec!["message", "ignore", "--message", &id],
+        vec![
+            "message",
+            "reply",
+            "--message",
+            &id,
+            "--text",
+            "Late answer",
+        ],
+    ] {
+        let refused = command(&args).await.unwrap();
+        assert!(!refused.status.success(), "{refused:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&refused.stdout).unwrap()["error"]["details"]["reply_state"],
+            "ignored"
+        );
+    }
+    let cancel = command(&["message", "cancel", "--message", &id])
+        .await
+        .unwrap();
+    let cancel: Value = serde_json::from_slice(&cancel.stdout).unwrap();
+    let item = &cancel["result"]["items"][0];
+    assert_eq!(item["reply_state"], "ignored");
+    assert_ne!(item["outcome"], "reply_cancelled");
+    assert_ne!(item["outcome"], "cancelled");
+
+    let mut wait_seen = false;
+    let mut notice_seen = false;
+    // The outcome may be admitted on the following Turn rather than the request
+    // that first contains the tool result. Finish that request if necessary.
+    for _ in 0..2 {
+        let request = model_request(&mut fixture).await;
+        for item in request.body["input"].as_array().unwrap() {
+            if item["type"] == "function_call_output"
+                && let Some(tool) = item["output"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                && let Some(wait) = tool["output"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<Value>(s.trim()).ok())
+                && wait["result"]["matched"] == serde_json::from_str::<Value>(&conditions).unwrap()
+            {
+                assert_eq!(tool["exit_code"], 0);
+                let snapshot = &wait["result"]["snapshot"]["conditions"][0];
+                assert_eq!(snapshot["state"], "ignored");
+                assert_eq!(snapshot["at"], at);
+                wait_seen = true;
+            }
+            if let Some(content) = item["content"].as_array() {
+                for text in content.iter().filter_map(|part| part["text"].as_str()) {
+                    if let Some(event) = text
+                        .strip_prefix("Shellboy event v1: ")
+                        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        && event["kind"] == "reply_outcome"
+                        && event["payload"]["message_id"] == id
+                    {
+                        assert_eq!(event["payload"]["state"], "ignored");
+                        notice_seen = true;
+                    }
+                }
+            }
+        }
+        request.reply.send(answer("Observed.")).unwrap();
+        if wait_seen && notice_seen {
+            break;
+        }
+    }
+    assert!(
+        wait_seen && notice_seen,
+        "wait={wait_seen}, notice={notice_seen}"
+    );
+    let thread_ask = command(&[
+        "message",
+        "ask",
+        "--thread",
+        &active.thread_id,
+        "--text",
+        "Separate Thread Ask",
+    ])
+    .await
+    .unwrap();
+    assert!(thread_ask.status.success(), "{thread_ask:?}");
+    let thread_ask: Value = serde_json::from_slice(&thread_ask.stdout).unwrap();
+    let refused = command(&[
+        "message",
+        "ignore",
+        "--message",
+        thread_ask["result"]["message_id"].as_str().unwrap(),
+    ])
+    .await
+    .unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        serde_json::from_slice::<Value>(&refused.stdout).unwrap()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Thread reply-duty rule")
+    );
+
+    fixture.close().await;
+}
+
 /// #441: exec in reply mode; the recipient asks back (`--to claude`) and ends
 /// its Run, leaving the duty `awaiting_own_ask` (#433). Returns once exec waits
 /// for that duty's reply: (exec, duty, the recipient's ask).

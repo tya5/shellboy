@@ -435,6 +435,7 @@ Legacy `extra_instructions` paths move into the leading global layers. Use
 | `message list --reply-state awaiting [--owed-by-thread THREAD or --to NAME] [--asked-by-thread THREAD] [--limit N] [--cursor C]` | Bounded read of pending replies by direction. Without a direction it lists all pending requests. Items include the credential-free saved `sender` (`MessageSender`); `asked_by` is the model Thread ID or null. `--asked-by-thread` matches only model Thread senders and combines with either other filter using AND. `--owed-by-thread` excludes named questions and cannot combine with `--to`. `thread get` returns bounded directional counts, not the list. |
 | `message list --reply-state STATE [--owed-by-thread THREAD or --to NAME] [--asked-by-thread THREAD] [--limit N] [--cursor C]` | `--awaiting` remains a shorthand for `--reply-state awaiting`. `replied`, `withdrawn`, and `ignored` require a received inbox (`--owed-by-thread` or `--to`). Each row carries the saved `reply` object as in `message get`; `withdrawn` matches `reply.state: cancelled`. |
 | `message reply --message MESSAGE (--text TEXT \| --text-stdin \| --json OBJECT \| --json-stdin \| --decline)` | Reply once to an applied pending reply request; returns `reply_to`/reply message ID and optional delivery |
+| `message ignore --message MESSAGE` | Settle an open, applied Ask to a named recipient as ignored; returns the Ask ID and settlement time |
 | `message get --message MESSAGE` | Original immutable assignment, current delivery_status, `hint` and optional live `held_by` when held, sender facts, and `expect_reply`, `reply` state/node, or `reply_to` when applicable; `end_message_node_id` remains available when present |
 | `message cancel --message MESSAGE [--message MESSAGE ...]` | Cancel 1..128 fixed message IDs. Queued input can be archived; an admitted pending reply duty returns `reply_cancelled` without removing history. Other outcomes are `cancelled`/`already_cancelled`/`already_admitted`/`not_found`/`forbidden`/`unavailable`. Does not wake the model |
 | `operation get --operation ID` | `OperationReceiptDetails`: operation_id/state/outcome, instance_id/created_at/current_instance, result_uncertain/result_expired/replay_policy/targets, target-dependent downstream. Global `--operation-id` identifies this query; `--operation` identifies its target |
@@ -1658,6 +1659,13 @@ in the asking Thread is admitted as the reply and closes the pending duty.
 A subsequent external CLI `message reply` (no model Origin) returns `invalid_state`
 with `reply is already terminal`. The asking model gets `invalid_argument`
 with `cannot reply to a request you sent`, regardless of the duty state.
+
+`message ignore --message MESSAGE_ID` records that no answer came for an open,
+applied Ask to a named recipient. It releases exact reply waits and notifies a
+model sender. It does not accept a reason or apply to Thread-recipient Asks;
+Thread recipients keep their existing Run-end policy. A sender withdrawing its
+own request uses `message cancel` instead. A refused cancellation of a settled
+named Ask reports the saved `reply_state` on its result item.
 
 For the external `reply_received` wait example and result meanings, see
 [Reply-expected delegation](#reply-expected-delegation). `thread get` includes `pending_replies` `{owed_by, asked_by}` counts (`{count, exact}`, exact through 16); `message list --reply-state awaiting` pages the duties oldest first. Cancelling a queued request cancels both input and duty;

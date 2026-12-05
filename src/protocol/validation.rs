@@ -1265,6 +1265,7 @@ impl Validate for Command {
                 }
                 Ok(())
             }
+            Self::MessageIgnore(a) => nonempty(&a.message_id, "message_id"),
             Self::MessageReply(a) => {
                 let (message_id, sender_label) = a.identity();
                 nonempty(message_id, "message_id")?;

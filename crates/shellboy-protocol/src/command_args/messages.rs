@@ -76,6 +76,7 @@ impl MessageReplyArgs {
         }
     }
 }
+args!(MessageIgnoreArgs { message_id: String });
 args!(MessageCancelArgs { message_ids: Vec<String> });
 args!(MessageTarget {
     message_id: String,

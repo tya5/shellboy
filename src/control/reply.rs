@@ -390,7 +390,103 @@ pub(crate) fn cancel_reply_tx(
     Ok(changed == 1)
 }
 
+fn ignore_tx(
+    db: &Connection,
+    message: &str,
+    sender: &str,
+    at: &str,
+    keys: &mut Vec<Key>,
+    wakes: &mut Vec<String>,
+) -> rusqlite::Result<bool> {
+    if db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','ignored','$.reply.at',?2),updated_at=?2 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending'",params![message,at])? != 1 {
+        return Ok(false);
+    }
+    keys.push(Key::Reply(message.to_owned()));
+    if let Some(thread) = outcome_tx(db, message, sender, "ignored", at)? {
+        wakes.push(thread);
+    }
+    Ok(true)
+}
+
 impl super::db::Store {
+    pub(super) fn ignore_reply(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        message: &str,
+        at: &str,
+    ) -> Result<super::db::MutationResult, crate::protocol::ApiError> {
+        use crate::protocol::*;
+        let sql = |e: rusqlite::Error| crate::app::storage_error(e.into());
+        let row = tx.query_row(
+            "SELECT target_thread_id,state,sender_json,COALESCE(json_extract(result_json,'$.to_human'),0),json_extract(result_json,'$.ask_name'),json_extract(result_json,'$.reply.state') FROM receipt WHERE message_node_id=?1",
+            [message],
+            |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?)),
+        ).optional().map_err(sql)?;
+        let Some((thread, delivery, sender, named, name, reply)) = row else {
+            return Err(ApiError::new(
+                ErrorCode::TargetUnavailable,
+                "message not found",
+            ));
+        };
+        let Some(reply) = reply else {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "message does not expect a reply",
+            ));
+        };
+        if !named || name.is_none() {
+            return Err(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "Thread-recipient Asks are ignored only by the Thread reply-duty rule",
+            ));
+        }
+        if !is_open(Some(&reply)) {
+            return Err(
+                ApiError::new(ErrorCode::InvalidState, "reply is already terminal")
+                    .details(json!({"reply_state":reply})),
+            );
+        }
+        if delivery != "applied" {
+            return Err(
+                ApiError::new(ErrorCode::InvalidState, "message has not been applied")
+                    .details(json!({"delivery_status":delivery})),
+            );
+        }
+        let mut result = super::db::MutationResult::value(MessageIgnored {
+            message_id: message.into(),
+            at: at.into(),
+        })?;
+        if !ignore_tx(
+            tx,
+            message,
+            &sender,
+            at,
+            &mut result.wait_keys,
+            &mut result.quiet_wake_threads,
+        )
+        .map_err(sql)?
+        {
+            return Err(ApiError::new(
+                ErrorCode::InvalidState,
+                "reply state changed",
+            ));
+        }
+        tx.execute(
+            "UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",
+            params![thread, at],
+        )
+        .map_err(sql)?;
+        tx.execute(
+            "UPDATE app_meta SET value=CAST(value AS INTEGER)+1 WHERE key='root_revision'",
+            [],
+        )
+        .map_err(sql)?;
+        if !result.quiet_wake_threads.contains(&thread) {
+            result.changed_threads.push(thread);
+        }
+        Ok(result)
+    }
+
     pub(super) fn reply(
         &self,
         tx: &rusqlite::Transaction<'_>,
@@ -713,8 +809,7 @@ pub(crate) fn complete_tx(
         // A reopened duty already had its one wake: the answer or outcome of
         // the ask it awaited.
         if reply.get("reminded_at").is_some() || reply.get("reopened_after").is_some() {
-            if db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','ignored','$.reply.at',?2),updated_at=?2 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending'",params![message,at])? == 1
-                { keys.push(Key::Reply(message.clone())); if let Some(thread) = outcome_tx(db, &message, &sender, "ignored", at)? { wakes.push(thread); } }
+            ignore_tx(db, &message, &sender, at, keys, wakes)?;
         } else {
             db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.reminded_at',?2,'$.reply.reminded_run_id',?3),updated_at=?2 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending'",params![message,at,run])?;
             pending.push(json!({"message_id":message,"sender":crate::protocol::sender::from_saved(Some(&sender))}));
@@ -757,8 +852,7 @@ pub(crate) fn terminal_tx(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (message, sender) in rows {
-        if db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','ignored','$.reply.at',?2),updated_at=?2 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending'",params![message,at])?==1
-            { keys.push(Key::Reply(message.clone())); if let Some(thread)=outcome_tx(db,&message,&sender,"ignored",at)? {wakes.push(thread);} }
+        ignore_tx(db, &message, &sender, at, keys, &mut wakes)?;
     }
     Ok(wakes)
 }
@@ -828,8 +922,9 @@ pub(crate) fn terminal_batch_tx(
             continue;
         }
         let terminal:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM run WHERE id=?1 AND state IN ('completed','stopped','failed'))",[run],|r|r.get(0))?;
-        if terminal && db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','ignored','$.reply.at',?2),updated_at=?2 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending'",params![message,at])?==1
-            { keys.push(Key::Reply(message.clone())); if let Some(thread)=outcome_tx(db,&message,&sender,"ignored",at)? {wakes.push(thread);} }
+        if terminal {
+            ignore_tx(db, &message, &sender, at, &mut keys, &mut wakes)?;
+        }
     }
     Ok(OutcomeBatch {
         cursor,
