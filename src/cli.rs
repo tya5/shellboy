@@ -684,7 +684,7 @@ pub enum DraftCommand {
 pub enum MessageCommand {
     /// Save an instruction; acceptance is separate from execution and answer completion.
     #[command(
-        after_help = "Submit and follow the returned assignment:\n  shellboy message send --thread THREAD_ID --text 'Summarize the findings'\n  shellboy message get --message MESSAGE_ID\n  shellboy turn get --turn TURN_ID\n  shellboy history read --node END_MESSAGE_NODE_ID --limit-bytes 65536\n\nUse only IDs returned for this request. pending has no assigned Turn yet; inspect the same message instead of sending it again. Guide: shellboy docs get --id shellboy/delegation"
+        after_help = "Submit and follow the returned assignment:\n  shellboy message send --thread THREAD_ID --text 'Summarize the findings'\n  shellboy message get --message MESSAGE_ID\n  shellboy turn get --turn TURN_ID\n  shellboy history read --node END_MESSAGE_NODE_ID --limit-bytes 65536\n\nWith --attach-file or --attachments-stdin, inspect an uncertain final submit with operation get; do not rerun the send with the old or a fresh operation ID.\n\nUse only IDs returned for this request. pending has no assigned Turn yet; inspect the same message instead of sending it again. Guide: shellboy docs get --id shellboy/delegation"
     )]
     Send(MessageSendOptions),
     /// Request a reply from a named recipient or another Thread.
@@ -2283,6 +2283,10 @@ pub async fn resolve_owner_prefix(
         "id.resolve",
     )
     .await?;
+    resolved_owner_id(response)
+}
+
+fn resolved_owner_id(response: wire::Response<serde_json::Value>) -> Result<String, ApiError> {
     if !response.ok {
         return Err(response.error.unwrap_or_else(|| {
             ApiError::new(
