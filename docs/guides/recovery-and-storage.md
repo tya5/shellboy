@@ -357,15 +357,21 @@ shellboy thread delete --thread THREAD_ID
 
 ## Releasing originals of summaries and spills
 
-Compaction keeps originals by design. When you decide you no longer need them, release them explicitly for one Thread:
+Compaction keeps originals by design. To release originals for one idle Thread, preview first:
 
 ```sh
 shellboy thread prune --thread THREAD_ID --before NODE_ID --dry-run
-shellboy thread prune --thread THREAD_ID --before NODE_ID
-shellboy storage collect --category history   # optional: reclaim now, read nodes_tombstoned / history_bytes_collected
 ```
 
-Summaries and spills adopted before `NODE_ID` (nested summaries included) lose this Thread's hold on their originals; the reachability GC reclaims whatever no other root holds. Originals that a fork or another live Thread still holds, pins, user messages with a receipt to a live Thread (reported as `kept_receipt_messages`) and attachment deliveries are kept, and replacements another live Thread holds are skipped and counted. The dry-run reports summary and spill counts separately, the raw size of the candidates, and `reclaimable_bytes: null`; the real reclaimed amount is whatever the GC reports. You lose, for that range: restoring the summary, searching the originals, cached partial summaries and rewinding into it. The summary and spill placeholders remain. Reading a pruned original reports "pruned / not retained". This cannot be undone and nothing does it automatically. The GC frees pages inside the database file but does not shrink the file (no automatic VACUUM).
+Omit `--before` to include all eligible adopted replacements. Review the exact `source_node_ids`, their time span, and the logical original-payload bytes. Read the listed originals or ask a Thread to extract useful knowledge into your project's Docs source before confirming. Shared or protected restore units are skipped. If qualification exceeds its bound, pick an earlier boundary and preview again.
+
+From an external owner client, confirm the same Thread and cut only when ready:
+
+```sh
+shellboy thread prune --thread THREAD_ID --before NODE_ID --confirm PREVIEW_MARKER
+```
+
+If the range changes, confirmation refuses without releasing anything; review a new preview. Successful release permanently removes original read/search and history-scoped RAG access, including restore and fork/rewind points into that range. Summaries and spill placeholders remain, but a released spill's original is no longer retrievable. The existing history GC reclaims the payload; optionally run `shellboy storage collect --category history` to observe reclamation. Paid vectors remain stored. GC makes pages reusable; physical shrink is separate offline `storage vacuum`.
 
 ## Reading capacity figures
 
