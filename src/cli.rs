@@ -494,7 +494,7 @@ pub enum LayerCommand {
     Get(LayerKeyOptions),
     /// Stream the current body of one exact file-backed instruction layer.
     Read(LayerReadOptions),
-    Update(LayerWriteOptions),
+    Update(LayerUpdateOptions),
     Remove(LayerRemoveOptions),
 }
 
@@ -521,6 +521,7 @@ impl LayerScopeOptions {
             text: None,
             order: None,
             registration_id: None,
+            enabled: None,
         })
     }
 }
@@ -593,6 +594,29 @@ impl LayerWriteOptions {
         args.file = self.file;
         args.text = self.text;
         args.order = self.order;
+        Ok(args)
+    }
+}
+#[derive(Debug, Clone, Args)]
+pub struct LayerUpdateOptions {
+    #[command(flatten)]
+    key: LayerKeyOptions,
+    #[arg(long, conflicts_with = "text")]
+    file: Option<String>,
+    #[arg(long)]
+    text: Option<String>,
+    #[arg(long, allow_hyphen_values = true)]
+    order: Option<i64>,
+    #[arg(long, action = clap::ArgAction::Set)]
+    enabled: Option<bool>,
+}
+impl LayerUpdateOptions {
+    fn args(self) -> Result<wire::LayerArgs, ApiError> {
+        let mut args = self.key.args()?;
+        args.file = self.file;
+        args.text = self.text;
+        args.order = self.order;
+        args.enabled = self.enabled;
         Ok(args)
     }
 }
