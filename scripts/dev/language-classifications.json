@@ -2489,10 +2489,10 @@
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection.",
     "source_tokens_sha256": "108efeb47dc01e0ec6fd856cb75d65586744bc931eca8f9829b6a2665e2cfd58"
   },
-  "src/shared/operations.rs:26444df5c6acbc81:1": {
+  "src/shared/operations.rs:fd9f7ebde7c7f5bd:1": {
     "category": "a",
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection.",
-    "source_tokens_sha256": "1840d3788a927fa13d942d86292ff944fec00e3eab2e347e731ce2a164aa3361"
+    "source_tokens_sha256": "721e42941d727be6f0b409e37becbc77af7cd99afc3863afd5bd87023fc79d05"
   },
   "src/shared/operations.rs:92ecdf93e14a9de0:1": {
     "category": "a",
@@ -2634,10 +2634,10 @@
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection.",
     "source_tokens_sha256": "5bd85904fcd47d29f99a37bd0712e3b1afc56312e1dacef1c8d25ad44d1432d3"
   },
-  "src/shared/operations.rs:43fe4393c0ebe7ab:1": {
+  "src/shared/operations.rs:ce0bbb5f8531693d:1": {
     "category": "a",
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection.",
-    "source_tokens_sha256": "2b1d0169945d660da94c0582fe5a6f2a5287eda51027deec90606c9e2b3b7133"
+    "source_tokens_sha256": "a4c523b39be5593ae63ac20c42cf9b0ce05c0d89285fa72fdab689e933a8ea35"
   },
   "src/shared/operations.rs:cbf2bcffa67a1d45:1": {
     "category": "a",
@@ -2739,10 +2739,10 @@
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection.",
     "source_tokens_sha256": "d5ca357a24283a80e87b289b6a74c515b4272472b63f7df1a1f4c4d0efba8bc5"
   },
-  "src/shared/operations.rs:038f30417243513d:1": {
+  "src/shared/operations.rs:912d157e531716d5:1": {
     "category": "a",
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection.",
-    "source_tokens_sha256": "977cc4af75ccf1fb959d07c318b72155d7f9660b5468dd8067886c021b65f2df"
+    "source_tokens_sha256": "b47851c1f206026d832f94c4c0d6dc225e5dd5fb82669296ce7704f8d57a87a4"
   },
   "src/shared/operations.rs:f5d26076757d5a58:1": {
     "category": "a",
@@ -3269,10 +3269,10 @@
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
     "source_tokens_sha256": "33e983ad8b72f12ef94bd0c9efc907c5e1b012d2d75dffc30afe2555be0526c7"
   },
-  "src/shared/operations.rs:5744c3460cee40ae:1": {
+  "src/shared/operations.rs:baf6842b4cb1c564:1": {
     "category": "a",
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
-    "source_tokens_sha256": "b29116fd1cecec2944041db43551d0f5f33683f83cb971b6636ab42d9a68b5b1"
+    "source_tokens_sha256": "5d27a096a379a13970ba74e05dc504029bd4a10244c48c19b7d1b43be02e3e05"
   },
   "src/shared/operations.rs:f5ea7ec77b2ddec8:1": {
     "category": "a",
@@ -3654,10 +3654,10 @@
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
     "source_tokens_sha256": "7b64e8134d4906a24c1bad8312c32d6b7c231a0f6794eebc3e99a714aba83254"
   },
-  "src/shared/operations.rs:44f1aea34d82bd50:1": {
+  "src/shared/operations.rs:eceb0b73f9131f6d:1": {
     "category": "a",
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
-    "source_tokens_sha256": "9809194b6bdfe9c1d9726ea42ea568980bdc2ff324adc1022fe88ad4a424c2e9"
+    "source_tokens_sha256": "40e4357b80b5a1a4d3d759fb4551fd527561a1c354844e740c8fa921676e10a2"
   },
   "src/shared/operations.rs:b6f00bd03cb429fa:1": {
     "category": "a",
@@ -3684,20 +3684,20 @@
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
     "source_tokens_sha256": "4bb8530eb5604fa8c43748fdc13dec79fefb1ae25c5435adc47bfbb2bc2dbc7e"
   },
-  "src/shared/operations.rs:eb6164a09a7e2877:1": {
+  "src/shared/operations.rs:f6e2dace912a3b74:1": {
     "category": "a",
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
-    "source_tokens_sha256": "9e8d9543bb1d4f4eacd3c7a1cd122406d0b401828854879bd1cb7ff15f3bc566"
+    "source_tokens_sha256": "3d95a2433e60563dabe9de58917725d21baf9545627ef5d915a0f278e40ff91f"
   },
   "src/shared/operations.rs:5afad421c3d7b630:1": {
     "category": "a",
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
     "source_tokens_sha256": "ae0cab4f8027e883a35f991ceed48c97c5843b0fb8501aec408c50df42b9cee0"
   },
-  "src/shared/operations.rs:fdf2ae5f8d7a359a:1": {
+  "src/shared/operations.rs:a1f10ff4e7358e87:1": {
     "category": "a",
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection. Re-reviewed for #327: AttachmentList now declares Limit and Cursor in operation metadata; the existing Japanese catalogue literals and bilingual UI projection are unchanged.",
-    "source_tokens_sha256": "a7c91c03aac4027aef2ad2af04729f5a16b9b1516a84c200ae216b5fefee3d27"
+    "source_tokens_sha256": "f200a1df3d231a6356ae553aa68104ce4bb0eeec07ca094560d857e9155365bf"
   },
   "src/shared/operations.rs:9af0a1a8ad593e5b:1": {
     "category": "a",
