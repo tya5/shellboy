@@ -508,6 +508,28 @@ impl Store {
         if let Command::Status(args) = request.command.clone() {
             return self.inspect_status(&request, caller, args).await;
         }
+        if let Command::ThreadPrune(args) = &request.command {
+            let thread = target(args.thread_id.as_deref(), caller.as_ref())?;
+            if args.dry_run {
+                let before = args.before_node_id.clone();
+                let preview = read_only(&self.database, "ThreadPrune", move |tx| {
+                    Ok(history::prune::prune_thread(
+                        tx,
+                        &thread,
+                        before.as_deref(),
+                        None,
+                    )?)
+                })
+                .await?;
+                return MutationResult::value(preview);
+            }
+            if caller.is_some() {
+                return Err(error(
+                    ErrorCode::InvalidArgument,
+                    "Only an external owner client can confirm Thread prune",
+                ));
+            }
+        }
         if let Command::CompactPreview(args) = &request.command {
             let thread = target(args.thread_id.as_deref(), caller.as_ref())?;
             let args = args.clone();
@@ -1625,9 +1647,19 @@ impl Store {
             }
             Command::ThreadPrune(args) => {
                 let id = target(args.thread_id.as_deref(), caller)?;
-                let value =
-                    history::prune::prune_thread(tx, &id, &args.before_node_id, args.dry_run)?;
-                if !args.dry_run && value["gc_job_id"].is_string() {
+                let value = history::prune::prune_thread(
+                    tx,
+                    &id,
+                    args.before_node_id.as_deref(),
+                    Some(args.preview_marker.as_deref().ok_or_else(|| {
+                        error(
+                            ErrorCode::InvalidArgument,
+                            "Thread prune needs a preview marker",
+                        )
+                    })?),
+                )?;
+                let changed = value["gc_job_id"].is_string();
+                if changed {
                     // Same signal as thread delete: wake the existing history GC
                     // (and its derived-data followers). No timing is promised.
                     self.database
@@ -1635,7 +1667,7 @@ impl Store {
                         .mark_all(&crate::maintenance::Work::DELETION);
                 }
                 let mut result = MutationResult::value(value)?;
-                if !args.dry_run {
+                if changed {
                     // Pruning tombstones originals the Thread read; observers re-read (#243).
                     result.changed_threads.push(id);
                 }

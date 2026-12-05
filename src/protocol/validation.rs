@@ -360,8 +360,17 @@ impl ValidateArgument for ThreadPruneArgs {
         optional_nonempty(self.before_node_id.as_deref(), "before_node_id")?;
         match (&self.preview_marker, self.dry_run) {
             (None, true) => Ok(()),
-            (Some(marker), false) if marker.len() == 64 && marker.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) => Ok(()),
-            _ => Err(invalid("Thread prune requires --dry-run or --confirm with a preview marker")),
+            (Some(marker), false)
+                if marker.len() == 64
+                    && marker
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) =>
+            {
+                Ok(())
+            }
+            _ => Err(invalid(
+                "Thread prune requires --dry-run or --confirm with a preview marker",
+            )),
         }
     }
 }

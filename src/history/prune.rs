@@ -21,15 +21,22 @@ fn sql_error(error: rusqlite::Error) -> ApiError {
     crate::storage::save_error(format!("prune database operation failed: {error}"))
 }
 
+#[derive(serde::Serialize)]
 struct Candidate {
     id: String,
+    output: String,
     spill: bool,
     nested: bool,
     sources: Vec<String>,
 }
 
 #[derive(serde::Serialize)]
-struct Original { bytes: u64, revision: i64, created_at: String, retained_marker: bool }
+struct Original {
+    bytes: u64,
+    revision: i64,
+    created_at: String,
+    retained_marker: bool,
+}
 
 pub fn prune_thread(
     tx: &Transaction<'_>,
@@ -54,15 +61,36 @@ pub fn prune_thread(
         params![thread, crate::compaction::CompactionKeys::new(thread).pending()], |r| r.get(0),
     ).map_err(sql_error)?;
     if busy {
-        return Err(ApiError::new(if confirm.is_some() { ErrorCode::PreviewStale } else { ErrorCode::InvalidState },
-            "Thread has unsettled work; wait for it to settle and preview again"));
+        return Err(ApiError::new(
+            if confirm.is_some() {
+                ErrorCode::PreviewStale
+            } else {
+                ErrorCode::InvalidState
+            },
+            "Thread has unsettled work; wait for it to settle and preview again",
+        ));
     }
-    let boundary = before.map(|before| {
-        tx.query_row("SELECT ordinal FROM thread_path WHERE thread_id=?1 AND node_id=?2",
-            params![thread,before], |r| r.get::<_, i64>(0)).optional().map_err(sql_error)?
-            .ok_or_else(|| ApiError::new(if confirm.is_some() { ErrorCode::PreviewStale } else { ErrorCode::InvalidArgument },
-                "--before must be on the current selected path; request a fresh preview"))
-    }).transpose()?;
+    let boundary = before
+        .map(|before| {
+            tx.query_row(
+                "SELECT ordinal FROM thread_path WHERE thread_id=?1 AND node_id=?2",
+                params![thread, before],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(sql_error)?
+            .ok_or_else(|| {
+                ApiError::new(
+                    if confirm.is_some() {
+                        ErrorCode::PreviewStale
+                    } else {
+                        ErrorCode::InvalidArgument
+                    },
+                    "--before must be on the current selected path; request a fresh preview",
+                )
+            })
+        })
+        .transpose()?;
     let already_pruned: i64 = tx
         .query_row(
             "SELECT count(*) FROM thread_replacement tr JOIN replacement r ON r.id=tr.replacement_id JOIN thread_path p ON p.thread_id=tr.thread_id AND p.node_id=r.output_node_id WHERE tr.thread_id=?1 AND r.state='pruned' AND p.ordinal<COALESCE(?2,9223372036854775807)",
@@ -97,7 +125,7 @@ pub fn prune_thread(
         }
         let held_elsewhere = held_by_other_live_threads(tx, thread, &level)?;
         let mut next: Vec<(String, String, bool)> = Vec::new();
-        for (id, _, spill) in level {
+        for (id, output, spill) in level {
             if held_elsewhere.contains(&id) {
                 if spill {
                     shared_spills += 1;
@@ -111,8 +139,21 @@ pub fn prune_thread(
                 let mut statement = tx.prepare_cached("SELECT n.id,n.payload_bytes,n.payload_revision,n.created_at,
                     n.kind IN ('summary','spill') AND EXISTS(SELECT 1 FROM replacement marker JOIN thread_replacement tr ON tr.replacement_id=marker.id WHERE marker.output_node_id=n.id AND tr.thread_id=?2)
                     FROM replacement_source s JOIN node n ON n.id=s.source_node_id WHERE s.replacement_id=?1 LIMIT ?3").map_err(sql_error)?;
-                statement.query_map(params![id,thread,edges + 1], |r| Ok((r.get::<_,String>(0)?, Original { bytes:r.get(1)?, revision:r.get(2)?, created_at:r.get(3)?, retained_marker:r.get(4)? })))
-                    .map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?
+                statement
+                    .query_map(params![id, thread, edges + 1], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            Original {
+                                bytes: r.get(1)?,
+                                revision: r.get(2)?,
+                                created_at: r.get(3)?,
+                                retained_marker: r.get(4)?,
+                            },
+                        ))
+                    })
+                    .map_err(sql_error)?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(sql_error)?
             };
             edges = edges.checked_sub(rows.len()).ok_or_else(too_large)?;
             let mut sources = Vec::with_capacity(rows.len());
@@ -127,16 +168,26 @@ pub fn prune_thread(
                     .prepare_cached("SELECT r.id,r.output_node_id,n.kind='spill' FROM replacement r JOIN thread_replacement tr ON tr.replacement_id=r.id AND tr.thread_id=?2 JOIN node n ON n.id=r.output_node_id WHERE r.output_node_id=?1 AND r.state='completed' LIMIT ?3")
                     .map_err(sql_error)?;
                 let found = statement
-                    .query_map(params![source, thread, CLOSURE_LIMIT + 1 - next.len()], |r| {
-                        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                    })
+                    .query_map(
+                        params![source, thread, CLOSURE_LIMIT + 1 - next.len()],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
                     .map_err(sql_error)?
                     .collect::<rusqlite::Result<Vec<(String, String, bool)>>>()
                     .map_err(sql_error)?;
                 next.extend(found);
-                if next.len() > CLOSURE_LIMIT { return Err(too_large()); }
+                if next.len() > CLOSURE_LIMIT {
+                    return Err(too_large());
+                }
             }
-            chosen.push(Candidate { id, spill, nested, sources });
+            sources.sort_unstable();
+            chosen.push(Candidate {
+                id,
+                output,
+                spill,
+                nested,
+                sources,
+            });
         }
         nested = true;
         level = next;
@@ -148,22 +199,38 @@ pub fn prune_thread(
     let mut kept_units = 0usize;
     let mut remaining_work = CLOSURE_LIMIT;
     loop {
-        let originals: std::collections::BTreeSet<_> = chosen.iter().flat_map(|c| &c.sources)
-            .filter(|id| !facts[*id].retained_marker).collect();
-        if originals.is_empty() { break; }
+        let originals: std::collections::BTreeSet<_> = chosen
+            .iter()
+            .flat_map(|c| &c.sources)
+            .filter(|id| !facts[*id].retained_marker)
+            .collect();
+        if originals.is_empty() {
+            break;
+        }
         let ids: Vec<_> = chosen.iter().map(|c| &c.id).collect();
-        let (visited, protected) = super::reachability::preview_prune_roots(tx,
+        let (visited, protected) = super::reachability::preview_prune_roots(
+            tx,
             &serde_json::to_string(&originals).expect("IDs encode"),
-            &serde_json::to_string(&ids).expect("IDs encode"), remaining_work).map_err(sql_error)?;
+            &serde_json::to_string(&ids).expect("IDs encode"),
+            remaining_work,
+        )
+        .map_err(sql_error)?;
         remaining_work = remaining_work.checked_sub(visited).ok_or_else(too_large)?;
-        if protected.is_empty() { break; }
+        if protected.is_empty() {
+            break;
+        }
         kept.extend(protected);
         let previous = chosen.len();
         chosen.retain(|c| !c.sources.iter().any(|id| kept.contains(id)));
         kept_units += previous - chosen.len();
     }
-    let originals: BTreeMap<_, _> = chosen.iter().flat_map(|c| &c.sources)
-        .filter(|id| !facts[*id].retained_marker).map(|id| (id, &facts[id])).collect();
+    chosen.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+    let originals: BTreeMap<_, _> = chosen
+        .iter()
+        .flat_map(|c| &c.sources)
+        .filter(|id| !facts[*id].retained_marker)
+        .map(|id| (id, &facts[id]))
+        .collect();
     let payload_bytes: u64 = originals.values().map(|f| f.bytes).sum();
     let summaries = chosen.iter().filter(|c| !c.spill).count();
     let spills = chosen.iter().filter(|c| c.spill).count();
@@ -184,11 +251,15 @@ pub fn prune_thread(
         "spill_retrieval_lost":spills != 0,
         "lost":["summary_restore","original_search","partial_summary_cache","rewind_into_range"],
     });
-    let marker = crate::digest::sha256_hex(serde_json::to_string(&(
-        "shellboy.thread.prune.v1", &result, &ids, &originals,
-    )).expect("prune plan encodes"));
+    let marker = crate::digest::sha256_hex(
+        serde_json::to_string(&("shellboy.thread.prune.v1", &result, &chosen, &originals))
+            .expect("prune plan encodes"),
+    );
     if confirm.is_some_and(|expected| expected != marker) {
-        return Err(ApiError::new(ErrorCode::PreviewStale,"Thread prune range changed; request a fresh preview"));
+        return Err(ApiError::new(
+            ErrorCode::PreviewStale,
+            "Thread prune range changed; request a fresh preview",
+        ));
     }
     result["dry_run"] = json!(confirm.is_none());
     result["preview_marker"] = json!(marker);

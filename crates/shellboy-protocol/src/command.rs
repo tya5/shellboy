@@ -395,6 +395,7 @@ impl Command {
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
             Self::OperationCancel(_) => false,
+            Self::ThreadPrune(args) => args.dry_run,
             Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
             Self::DraftGet(_) | Self::DraftList(_) | Self::DraftRestore(_) => true,
             Self::DraftSave(_) | Self::DraftSubmit(_) => false,
@@ -472,7 +473,6 @@ impl Command {
             | Self::ThreadFork(_)
             | Self::ThreadDelete(_)
             | Self::ThreadDeleteSet(_)
-            | Self::ThreadPrune(_)
             | Self::ThreadRewind(_)
             | Self::ThreadArchive(_)
             | Self::ThreadTag(_)

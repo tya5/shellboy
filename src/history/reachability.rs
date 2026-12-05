@@ -32,7 +32,10 @@ pub(super) fn preview_prune_roots(
     limit: usize,
 ) -> rusqlite::Result<(usize, Vec<String>)> {
     static QUERY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        let roots = ROOT_PREDICATE.replace("pr.state='pruned'", "(pr.state='pruned' OR pr.id IN (SELECT value FROM selected))");
+        let roots = ROOT_PREDICATE.replace(
+            "pr.state='pruned'",
+            "(pr.state='pruned' OR pr.id IN (SELECT value FROM selected))",
+        );
         format!("WITH RECURSIVE selected AS MATERIALIZED (SELECT value FROM json_each(?2)),
             consumers(source,id) AS MATERIALIZED (
                 SELECT value,value FROM json_each(?1)
@@ -46,10 +49,15 @@ pub(super) fn preview_prune_roots(
                        SELECT DISTINCT c.source FROM consumers c JOIN node n ON n.id=c.id WHERE {roots}
                    ))")
     });
-    let (visited, kept): (usize, String) = db.prepare_cached(&QUERY)?.query_row(
-        rusqlite::params![sources, replacements, limit + 1], |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    Ok((visited, serde_json::from_str(&kept).expect("JSON array of node IDs")))
+    let (visited, kept): (usize, String) = db
+        .prepare_cached(&QUERY)?
+        .query_row(rusqlite::params![sources, replacements, limit + 1], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    Ok((
+        visited,
+        serde_json::from_str(&kept).expect("JSON array of node IDs"),
+    ))
 }
 
 /// Current roots only, without the ownerless-history visibility fallback.
