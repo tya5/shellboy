@@ -20,7 +20,7 @@ Keep the returned Ask `result.message_id`. An explicit bounded `shellboy wait` w
 
 ## Services
 
-To manage a long-running command owned by a Thread, follow the Agent Guide's [service commands](agent-guide.md#services-for-long-running-commands). Use the exact Thread ID and get the person's approval before starting a service.
+To manage a long-running command owned by a Thread, follow the Agent Guide's [service commands](agent-guide.md#services-for-long-running-commands). Use the exact Thread ID.
 
 ## Install the skill
 
@@ -65,7 +65,9 @@ Merge one Stop entry into your own `~/.claude/settings.json` (or project `.claud
 {"hooks":{"Stop":[{"hooks":[{"type":"command","command":"sh '/absolute/path/to/claude-stop.sh'"}]}]}}
 ```
 
-For PowerShell, use `pwsh -NoProfile -File "/absolute/path/to/claude-stop.ps1"` as the command (escape quotes and Windows backslashes in JSON). Set `SHELLBOY_TERMINAL_INBOX` to the exact assigned name in the launch environment (`export SHELLBOY_TERMINAL_INBOX='claude-a'` or `$env:SHELLBOY_TERMINAL_INBOX = 'claude-a'`). See the [Claude Code Stop reference](https://code.claude.com/docs/en/hooks#stop).
+For PowerShell, use `pwsh -NoProfile -File "/absolute/path/to/claude-stop.ps1"` as the command (escape quotes and Windows backslashes in JSON). Set `SHELLBOY_TERMINAL_INBOX` to the exact assigned name in the launch environment (`export SHELLBOY_TERMINAL_INBOX='claude-a'` or `$env:SHELLBOY_TERMINAL_INBOX = 'claude-a'`).
+
+For a nondefault owner, also set `SHELLBOY_DATA_DIR` to that owner's data directory in the launch environment. The hook does not inherit `--data-dir` from any earlier CLI invocation. Verify the selected owner before enabling the hook; see [Common syntax and connection](cli-reference.md#common-syntax-and-connection). See the [Claude Code Stop reference](https://code.claude.com/docs/en/hooks#stop).
 
 [Codex Stop](https://developers.openai.com/codex/hooks#stop) documents `decision: "block"` with `stop_hook_active`; [Antigravity CLI Stop](https://antigravity.google/docs/hooks/) documents `decision: "continue"` with `continuationActive`. No Codex or Antigravity integration is provided or verified here. Check their inboxes manually; asks stay pending until answered or cancelled by the sender. Lifecycle hooks are not arrival notices.
 
