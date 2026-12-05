@@ -1080,12 +1080,12 @@ pub fn scheduled_command_argument_error(
         return None;
     };
     grammar.build();
-    let mut words = words.iter();
-    let work = scheduled_subcommand(&grammar, &mut words)?;
+    let mut words = words.iter().peekable();
+    let work = declared_subcommand(&grammar, &mut words)?;
     if !matches!(work.get_name(), "schedule" | "service") {
         return None;
     }
-    let add = scheduled_subcommand(work, &mut words)?;
+    let add = declared_subcommand(work, &mut words)?;
     if add.get_name() != "add" {
         return None;
     }
@@ -1095,7 +1095,7 @@ pub fn scheduled_command_argument_error(
             received.extend(words);
             break;
         }
-        if skip_scheduled_option(add, word, &mut words) {
+        if skip_declared_option(add, word, &mut words) {
             continue;
         }
         // An unknown option before any program word is a misspelled flag;
@@ -1113,24 +1113,31 @@ pub fn scheduled_command_argument_error(
     ))
 }
 
-fn scheduled_subcommand<'a>(
+/// Identify the first command for diagnostics when the invocation did not parse.
+pub fn diagnostic_subcommand(mut grammar: clap::Command, words: &[String]) -> Option<String> {
+    grammar.build();
+    declared_subcommand(&grammar, &mut words.iter().peekable())
+        .map(|command| command.get_name().to_owned())
+}
+
+fn declared_subcommand<'a>(
     command: &'a clap::Command,
-    words: &mut std::slice::Iter<'_, String>,
+    words: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
 ) -> Option<&'a clap::Command> {
     while let Some(word) = words.next() {
-        if !skip_scheduled_option(command, word, words) {
+        if !skip_declared_option(command, word, words) {
             return command.find_subcommand(word);
         }
     }
     None
 }
 
-// Scheduled Add and the global options have one value per flag. Consult Clap's
-// declarations so the error cannot accidentally echo those recognized values.
-fn skip_scheduled_option(
+// Diagnostic traversal for the CLI's single-value long options. A missing
+// value must not consume the following option or the end-of-options marker.
+fn skip_declared_option(
     command: &clap::Command,
     word: &str,
-    words: &mut std::slice::Iter<'_, String>,
+    words: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
 ) -> bool {
     let Some(long) = word.strip_prefix("--") else {
         return false;
@@ -1144,7 +1151,15 @@ fn skip_scheduled_option(
     else {
         return false;
     };
-    if !inline && arg.get_action().takes_values() {
+    if !inline
+        && arg.get_action().takes_values()
+        && words.peek().is_some_and(|next| {
+            next.as_str() != "--"
+                && (next.as_str() == "-"
+                    || !next.starts_with('-')
+                    || arg.is_allow_hyphen_values_set())
+        })
+    {
         words.next();
     }
     true

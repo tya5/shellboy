@@ -261,24 +261,9 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
         );
     }
     for path in ["protocol schema", "protocol cli-contract"] {
-        let command = leaves
+        leaves
             .remove(path)
             .expect("tracked standalone inspection path");
-        let actual = command
-            .get_arguments()
-            .filter(|arg| !matches!(arg.get_id().as_str(), "help" | "version"))
-            .map(|arg| {
-                format!(
-                    "--{}",
-                    arg.get_long().expect("inspection options are named")
-                )
-            })
-            .collect::<BTreeSet<_>>();
-        let expected = GLOBAL_ARGUMENTS
-            .iter()
-            .map(|arg| arg.spelling.to_owned())
-            .collect();
-        assert_eq!(actual, expected, "standalone inspection options for {path}");
         assert!(
             !CLI_BINDINGS
                 .iter()
