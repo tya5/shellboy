@@ -548,7 +548,7 @@ async fn stream_layer(
             || facts
                 .as_ref()
                 .is_some_and(|(bytes, hash)| page.bytes != *bytes || page.hash != *hash)
-            || end.is_none_or(|end| match &page.next_cursor {
+            || !end.is_some_and(|end| match &page.next_cursor {
                 Some(next) => {
                     end < page.bytes
                         && next.offset == end
