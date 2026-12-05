@@ -419,7 +419,7 @@ removing a later replacement.
 | Command | Purpose |
 |---|---|
 | `layer add SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Add a declaration and return its registration ID. |
-| `layer list SCOPE [--limit N] [--cursor TOKEN]` | Page through the effective order (moved global layers, launch instruction files, other global layers, and for a Thread, read-only AGENTS.md and exact-Thread layers), with current source byte counts and fingerprints, not the last request's captured data. Pass `next_cursor` as `--cursor` in the same scope to continue. |
+| `layer list SCOPE [--limit N] [--cursor TOKEN]` | Page through the effective order (moved global layers, launch instruction files, other global layers, and for a Thread, read-only AGENTS.md and exact-Thread layers), with live source byte counts and fingerprints. For exact-Thread lists, `applied` comes from the latest saved Turn snapshot. Pass `next_cursor` as `--cursor` in the same scope to continue. |
 | `layer get SCOPE --id LAYER [--owner OWNER]` | Read one declaration and its current source observation. |
 | `layer read SCOPE --id LAYER --expected-path PATH [--owner OWNER] [--registration-id ID \| --launch-provided]` | Stream the current contents of one configured file-backed instruction layer to stdout, with no added newline. External owner clients only. |
 | `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Replace the source and optionally the order. Returns a new registration ID. |

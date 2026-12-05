@@ -656,84 +656,17 @@ impl CapturedLayer {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct AppliedLayers {
-    pub(crate) project: bool,
-    global: Vec<AppliedIdentity>,
-    thread: Vec<AppliedIdentity>,
-}
-
-type AppliedIdentity = (String, String, Option<String>, bool);
-
-impl AppliedLayers {
-    pub(crate) fn contains(&self, layer: &Layer, thread: bool, launch: bool) -> bool {
-        let entries = if thread { &self.thread } else { &self.global };
-        entries.iter().any(|(owner, id, registration, launched)| {
-            *owner == layer.owner
-                && *id == layer.id
-                && *launched == launch
-                && *registration == layer.registration_id
-        })
-    }
-}
-
-pub(crate) fn latest_applied_layers(
-    db: &rusqlite::Connection,
-    thread: &str,
-) -> rusqlite::Result<AppliedLayers> {
-    use rusqlite::OptionalExtension;
-    // Project only manifest identity: instruction bodies do not cross the DB read boundary.
-    let row = db.query_row(r#"
-        WITH saved AS (
-            SELECT s.body,s.content_hash,s.observed_size
-            FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id
-            WHERE t.thread_id=?1 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1
-        ), document AS (
-            SELECT observed_size, substr(content_hash,1,length(?2))=?2 AS bundled,
-                   CASE WHEN substr(content_hash,1,length(?2))=?2 AND substr(body,1,length(?3))=?3
-                             AND json_valid(substr(body,length(?3)+1))
-                        THEN substr(body,length(?3)+1) END AS doc FROM saved
-        )
-        SELECT CASE WHEN bundled THEN COALESCE(json_type(doc,'$.local')='text',0)
-                    ELSE observed_size IS NOT NULL END,
-               (SELECT json_group_array(json_array(scope,value->>'$.owner',value->>'$.id',
-                           value->>'$.registration_id',COALESCE(value->>'$.launch_provided',0)))
-                FROM (SELECT 0 AS scope,value FROM json_each(doc,'$.extra') WHERE type='object'
-                      UNION ALL SELECT 1,value FROM json_each(doc,'$.components') WHERE type='object')
-                WHERE json_type(value,'$.owner')='text' AND json_type(value,'$.id')='text')
-        FROM document
-    "#, (thread, BUNDLE_HASH_PREFIX, BUNDLE_BODY_PREFIX), |row| {
-        Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?))
-    }).optional()?;
-    let Some((project, json)) = row else {
-        return Ok(AppliedLayers::default());
-    };
-    let entries: Vec<(i64, String, String, Option<String>, u8)> = serde_json::from_str(&json)
-        .map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(
-                1,
-                rusqlite::types::Type::Text,
-                Box::new(error),
-            )
-        })?;
-    let mut applied = AppliedLayers {
-        project,
-        ..Default::default()
-    };
-    for (scope, owner, id, registration, launch) in entries {
-        let target = if scope == 0 {
-            &mut applied.global
-        } else {
-            &mut applied.thread
-        };
-        target.push((owner, id, registration, launch != 0));
-    }
-    Ok(applied)
+#[derive(serde::Serialize)]
+#[serde(tag = "scope", rename_all = "snake_case")]
+pub(crate) enum PageLayer<'a> {
+    Project,
+    Layer { thread: bool, launch: bool, owner: &'a str, id: &'a str, registration: Option<&'a str> },
 }
 
 enum FileSnapshot<'a> {
     Exact(&'a str),
     Latest(&'a str),
+    Page(&'a str, &'a str),
 }
 
 struct ProjectedFiles {
@@ -741,6 +674,7 @@ struct ProjectedFiles {
     local_present: bool,
     extra: Vec<FileMetadata>,
     thread_files: Vec<FileMetadata>,
+    applied: Vec<bool>,
 }
 
 // Select either an exact snapshot for comparison or the latest for Thread details.
@@ -774,7 +708,7 @@ SELECT CASE WHEN bundled THEN CASE WHEN json_type(doc, '$.local_hash') = 'text'
             WHEN observed_size IS NOT NULL THEN content_hash END,
        CASE WHEN bundled THEN COALESCE(json_type(doc, '$.local') = 'text',0)
             ELSE observed_size IS NOT NULL END,
-       CASE WHEN NOT bundled THEN '[]' WHEN json_type(doc, '$.extra') = 'array' THEN (
+       CASE WHEN ?5 IS NOT NULL OR NOT bundled THEN '[]' WHEN json_type(doc, '$.extra') = 'array' THEN (
            SELECT json_group_array(CASE WHEN type = 'object' AND (value -> '$.path') IS NOT NULL THEN json_object({fields}) END)
            FROM json_each(doc, '$.extra') WHERE CASE WHEN type = 'object' THEN json_type(value, '$.path') IS NOT NULL ELSE 1 END
        ) END,
@@ -784,17 +718,34 @@ SELECT CASE WHEN bundled THEN CASE WHEN json_type(doc, '$.local_hash') = 'text'
        CASE WHEN ?1 IS NOT NULL THEN (
            SELECT json_group_array(json_object({fields})) FROM json_each(doc, '$.components')
            WHERE CASE WHEN type = 'object' THEN json_type(value, '$.path') = 'text' ELSE 0 END
+       ) END,
+       CASE WHEN ?5 IS NOT NULL THEN (
+           SELECT json_group_array(matched) FROM (
+               SELECT CASE WHEN page.value ->> '$.scope' = 'project' THEN
+                   CASE WHEN bundled THEN COALESCE(json_type(doc, '$.local') = 'text',0)
+                        ELSE observed_size IS NOT NULL END
+               ELSE EXISTS (
+                   SELECT 1 FROM json_each(doc, CASE WHEN page.value ->> '$.thread' THEN '$.components' ELSE '$.extra' END) AS entry
+                   WHERE CASE WHEN entry.type = 'object' THEN
+                       entry.value ->> '$.owner' = page.value ->> '$.owner'
+                       AND entry.value ->> '$.id' = page.value ->> '$.id'
+                       AND entry.value ->> '$.registration_id' IS page.value ->> '$.registration'
+                       AND COALESCE(entry.value ->> '$.launch_provided',0) = (page.value ->> '$.launch')
+                   ELSE 0 END
+               ) END AS matched FROM json_each(?5) AS page ORDER BY page.key
+           )
        ) END
 FROM document")
     });
-    let (snapshot, thread) = match source {
-        FileSnapshot::Exact(id) => (Some(id), None),
-        FileSnapshot::Latest(thread) => (None, Some(thread)),
+    let (snapshot, thread, page) = match source {
+        FileSnapshot::Exact(id) => (Some(id), None, None),
+        FileSnapshot::Latest(thread) => (None, Some(thread), None),
+        FileSnapshot::Page(thread, page) => (None, Some(thread), Some(page)),
     };
     let row = db
         .query_row(
             &QUERY,
-            (snapshot, thread, BUNDLE_HASH_PREFIX, BUNDLE_BODY_PREFIX),
+            (snapshot, thread, BUNDLE_HASH_PREFIX, BUNDLE_BODY_PREFIX, page),
             |row| {
                 Ok((
                     row.get::<_, Option<String>>(0)?,
@@ -802,15 +753,20 @@ FROM document")
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
                 ))
             },
         )
         .optional()?;
     Ok(row.and_then(
-        |(local_hash, local_present, extra, legacy_local, thread_files)| {
+        |(local_hash, local_present, extra, legacy_local, thread_files, applied)| {
             Some(ProjectedFiles {
                 local_hash: local_hash.or_else(|| legacy_local.map(crate::digest::sha256_hex)),
                 local_present,
+                applied: match applied {
+                    Some(flags) => serde_json::from_str::<Vec<u8>>(&flags).ok()?.into_iter().map(|flag| flag != 0).collect(),
+                    None => Vec::new(),
+                },
                 extra: serde_json::from_str(extra.as_deref()?).ok()?,
                 thread_files: thread_files
                     .as_deref()
@@ -819,6 +775,17 @@ FROM document")
             })
         },
     ))
+}
+
+pub(crate) fn latest_page_membership(
+    db: &rusqlite::Connection,
+    thread: &str,
+    page: &[PageLayer<'_>],
+) -> rusqlite::Result<Vec<bool>> {
+    if page.is_empty() { return Ok(Vec::new()); }
+    let keys = serde_json::to_string(page).expect("layer identities encode");
+    Ok(projected_files(db, FileSnapshot::Page(thread, &keys))?
+        .map_or_else(|| vec![false; page.len()], |saved| saved.applied))
 }
 
 pub(crate) fn saved_file_facts(
