@@ -147,7 +147,6 @@ struct AutomaticFault {
     release_checkpoint: Arc<tokio::sync::Notify>,
 }
 
-
 struct PreparedDraftSend {
     operation_id: String,
     args: ThreadCreateArgs,
@@ -971,7 +970,9 @@ impl Control {
         files: Vec<crate::attachments::AttachmentInput>,
         options: db::DraftSendOptions,
     ) -> Result<Value, ApiError> {
-        let prepared = self.prepare_draft_send(operation_id, args, thread_id, content, files, options).await?;
+        let prepared = self
+            .prepare_draft_send(operation_id, args, thread_id, content, files, options)
+            .await?;
         self.accept_draft_send(prepared).await
     }
 
@@ -1016,7 +1017,9 @@ impl Control {
             if options.external_send.is_some() && options.expected_selection_revision.is_none() {
                 options.registration_basis = Some(basis);
             } else {
-                options.expected_selection_revision.get_or_insert(plan.selection_revision);
+                options
+                    .expected_selection_revision
+                    .get_or_insert(plan.selection_revision);
             }
             plan.files
         } else {
@@ -1047,11 +1050,28 @@ impl Control {
                 Ok(planned)
             }).await?
         };
-        Ok(DraftSendPreparation::Ready(Box::new(PreparedDraftSend {operation_id, args, thread_id, content, files, options})))
+        Ok(DraftSendPreparation::Ready(Box::new(PreparedDraftSend {
+            operation_id,
+            args,
+            thread_id,
+            content,
+            files,
+            options,
+        })))
     }
 
-    async fn accept_draft_send(self: &Arc<Self>, prepared: DraftSendPreparation) -> Result<Value, ApiError> {
-        let PreparedDraftSend {operation_id, args, thread_id, content, files, options} = match prepared {
+    async fn accept_draft_send(
+        self: &Arc<Self>,
+        prepared: DraftSendPreparation,
+    ) -> Result<Value, ApiError> {
+        let PreparedDraftSend {
+            operation_id,
+            args,
+            thread_id,
+            content,
+            files,
+            options,
+        } = match prepared {
             DraftSendPreparation::Replay(saved) => return Ok(saved),
             DraftSendPreparation::Ready(prepared) => *prepared,
         };
