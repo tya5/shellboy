@@ -62,7 +62,6 @@ fn operation_result_schemas(
     result!("artifact.list", RecordPage<ArtifactSummary, ArtifactListFilter>);
     result!("artifact.get", ArtifactGetResult);
     result!("artifact.remove", Accepted);
-    result!("artifact.read", ArtifactContent);
     opaque!("service.get");
     opaque!("service.set");
     result!("service.endpoint", ServiceEndpoint);

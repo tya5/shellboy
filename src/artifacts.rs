@@ -1,13 +1,25 @@
-//! Thread artifacts: metadata mutations borrow the existing owner transaction;
-//! `artifact.read` applies the URI scheme contract in [`content`].
-mod content;
+//! Thread artifact metadata and version history.
 use crate::protocol::{
     ApiError, ArtifactAddArgs, ArtifactGetArgs, ArtifactGetResult, ArtifactHistory,
     ArtifactListArgs, ArtifactListFilter, ArtifactScopeFilter, ArtifactSelected, ArtifactSummary,
     ArtifactUpdateArgs, ArtifactVersion, ArtifactVersionStamp, ErrorCode, PageCursor, RecordPage,
 };
-pub(crate) use content::{APP_SCHEME, read, uri_scheme};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+
+/// Scheme used by app metadata.
+pub(crate) const APP_SCHEME: &str = "shellboy-app";
+
+/// RFC 3986 scheme: a letter, then letters, digits, `+`, `-` or `.`, then `:`.
+pub(crate) fn uri_scheme(uri: &str) -> Option<&str> {
+    let (name, _) = uri.split_once(':')?;
+    valid_scheme(name).then_some(name)
+}
+
+fn valid_scheme(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
+}
 
 type Result<T> = std::result::Result<T, ApiError>;
 const LIST: &str = "artifact.list.updated_at_desc.id_asc";
@@ -213,7 +225,7 @@ fn page<T, F>(
 }
 pub(crate) fn validate_list_scheme(a: &ArtifactListArgs) -> Result<Option<String>> {
     match a.scheme.as_deref() {
-        Some(s) if s.len() < 2048 && content::valid_scheme(s) => Ok(Some(s.to_ascii_lowercase())),
+        Some(s) if s.len() < 2048 && valid_scheme(s) => Ok(Some(s.to_ascii_lowercase())),
         Some(_) => Err(invalid(
             "artifact scheme must be a URI scheme name without a colon",
         )),

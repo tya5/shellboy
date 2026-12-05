@@ -85,8 +85,6 @@ pub enum Command {
     ArtifactGet(ArtifactGetArgs),
     #[serde(rename = "artifact.remove")]
     ArtifactRemove(ArtifactRemoveArgs),
-    #[serde(rename = "artifact.read")]
-    ArtifactRead(ArtifactReadArgs),
     #[serde(rename = "service.add")]
     ServiceAdd(ServiceAddArgs),
     #[serde(rename = "service.list")]
@@ -299,7 +297,6 @@ impl Command {
             Self::ArtifactList(_) => "artifact.list",
             Self::ArtifactGet(_) => "artifact.get",
             Self::ArtifactRemove(_) => "artifact.remove",
-            Self::ArtifactRead(_) => "artifact.read",
             Self::ServiceAdd(_) => "service.add",
             Self::ServiceList(_) => "service.list",
             Self::ServiceGet(_) => "service.get",
@@ -418,7 +415,6 @@ impl Command {
             | Self::ThreadBranches(_)
             | Self::ArtifactList(_)
             | Self::ArtifactGet(_)
-            | Self::ArtifactRead(_)
             | Self::ServiceEndpoint(_)
             | Self::ContextList(_)
             | Self::ContextGet(_)

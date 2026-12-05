@@ -59,7 +59,7 @@ macro_rules! named_jobs {
 named_jobs! {
     DraftImage => draft_image, DraftSubmit => draft_submit, DraftSave => draft_save, DraftGet => draft_get, DraftList => draft_list, DraftRestore => draft_restore, OwnerShutdown => owner_shutdown, Status => status, ModelList => model_list,
     ThreadList => thread_list, ThreadGet => thread_get, ThreadBranches => thread_branches, UsageGet => usage_get,
-    ArtifactAdd => artifact_add, ArtifactUpdate => artifact_update, ArtifactList => artifact_list, ArtifactGet => artifact_get, ArtifactRemove => artifact_remove, ArtifactRead => artifact_read,
+    ArtifactAdd => artifact_add, ArtifactUpdate => artifact_update, ArtifactList => artifact_list, ArtifactGet => artifact_get, ArtifactRemove => artifact_remove,
     ServiceAdd => service_add, ServiceList => service_list, ServiceGet => service_get, ServiceSet => service_set, ServiceEndpoint => service_endpoint, ServiceStart => service_start, ServiceStop => service_stop, ServiceRemove => service_remove,
     ContextAdd => context_add, ContextList => context_list, ContextGet => context_get, ContextSet => context_set, ContextRemove => context_remove,
     ScheduleAdd => schedule_add, ScheduleSet => schedule_set, ScheduleEnable => schedule_enable, ScheduleDisable => schedule_disable, ScheduleRemove => schedule_remove,  ScheduleList => schedule_list,
@@ -199,7 +199,6 @@ impl Kind {
             | Kind::ThreadDeleteSet
             | Kind::ModelList
             | Kind::ServiceEndpoint
-            | Kind::ArtifactRead
             | Kind::Wait
             | Kind::EventsWait
             | Kind::HistorySearch

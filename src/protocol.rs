@@ -441,7 +441,6 @@ macro_rules! args {
     };
 }
 // One regular file of an exact artifact version, base64-encoded in the reply.
-record!(ArtifactContent { artifact_id: String, version: i64, #[serde(default, skip_serializing_if = "Option::is_none")] path: Option<String>, raw_bytes: u64, base64: String });
 record!(ArtifactVersion { version: i64, uri: String, title: String, mime: Option<String>, created_at: String });
 record!(ArtifactVersionStamp {
     version: i64,

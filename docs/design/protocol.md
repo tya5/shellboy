@@ -192,8 +192,7 @@ descendants are not deleted. Neither operation has a CLI or model-tool binding.
 The v16 additions for [artifacts, retained history export/Thread import, and
 Thread-owned services](protocol-versions/16.md) retain their individual cursor
 and ownership contracts.
-`artifact.read` ([#445](protocol-versions/47.md)) is the one operation
-that opens artifact content; the version URI's scheme decides what it may read.
+Artifact operations handle metadata only; Core does not relay artifact content.
 `artifact.list` without `thread_id` lists the owner's artifacts, optionally
 filtered by the latest URI scheme. It includes archived Threads but not
 deleted artifacts, orders by newest creation time with ties by artifact ID,

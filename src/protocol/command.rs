@@ -63,8 +63,6 @@ impl CommandPolicy for Command {
             Self::ArtifactList(_) => CommandRoute::Database,
             Self::ArtifactGet(_) => CommandRoute::Database,
             Self::ArtifactRemove(_) => CommandRoute::Database,
-            // Database lookup, then a bounded blocking file read; see artifacts::content.
-            Self::ArtifactRead(_) => CommandRoute::Runtime,
             Self::ServiceAdd(_) => CommandRoute::Database,
             Self::ServiceList(_) => CommandRoute::Database,
             Self::ServiceGet(_) => CommandRoute::Database,
@@ -187,7 +185,6 @@ impl CommandPolicy for Command {
             | Self::ServiceRemove(_) => false,
             Self::Status(a) => a.memory,
             Self::ModelList(_)
-            | Self::ArtifactRead(_)
             | Self::ServiceEndpoint(_)
             | Self::IndexPreview(_)
             | Self::HistorySearch(_)
@@ -319,7 +316,6 @@ impl CommandPolicy for Command {
             | Self::ThreadBranches(_)
             | Self::ArtifactList(_)
             | Self::ArtifactGet(_)
-            | Self::ArtifactRead(_)
             | Self::ServiceEndpoint(_)
             | Self::ContextList(_)
             | Self::ContextGet(_)
@@ -460,7 +456,6 @@ impl CommandPolicy for Command {
             | Self::ThreadBranches(_)
             | Self::ArtifactList(_)
             | Self::ArtifactGet(_)
-            | Self::ArtifactRead(_)
             | Self::ServiceEndpoint(_)
             | Self::ContextList(_)
             | Self::ContextGet(_)

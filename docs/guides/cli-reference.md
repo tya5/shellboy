@@ -1764,18 +1764,11 @@ Recovery rewind is available as `shellboy thread rewind --thread THREAD_ID --nod
 
 - `shellboy artifact get --artifact ARTIFACT_ID [--limit N] [--cursor CURSOR]` returns the current artifact metadata in `result.artifact` and version stamps in `result.versions.items`, newest version first. Pass `result.versions.next_cursor` as `--cursor` on the same artifact, not as a token for `artifact list`. `--version N` is a separate exact metadata read and cannot be combined with `--limit` or `--cursor`. The artifact ID is stable across versions; a title is metadata, not a selector.
 
-- `shellboy artifact read --thread THREAD_ID --artifact ARTIFACT_ID --version N [--path RELATIVE_PATH]` reads one file of that exact version. The result carries the bytes as `base64` with their count in `raw_bytes`; decode it yourself, for example by extracting `.result.base64` from the reply with `jq -r` and passing it to `base64 -d`.
-
 On add and update, the CLI joins a relative file path, and the relative folder of `shellboy-app:./dir`, to its own current working directory before sending it. It drops `.` components lexically after joining. It does not check file existence, resolve symlinks, or normalize `..` beyond the path join. Absolute paths, URLs and other custom-scheme URIs are left unchanged. The owner stores the resulting string without resolving it against its own working directory.
 
-`artifact read` is the only command that opens artifact content, and the owner decides what it may open from the version URI:
-
-- `shellboy-app:/abs/folder` is a web app folder whose entry is `index.html`. `--path` is required and names a file inside the folder, such as `index.html` or `assets/app.js`. A path with `..`, an absolute path, or a link that resolves outside the folder is refused with `details.reason` `path_outside_folder`.
-- A local `file:` URI or an absolute path is that one file. `--path` is refused (`path_not_allowed`).
-- `http:`, `https:`, relative paths, a `file:` URI with a host other than `localhost`, and other schemes are refused (`uri_not_readable`); the owner never fetches them.
-- Whatever the form, the resolved path must be local: a network share (`\\server\share`, `//server/share`), a control character, or on Windows a device name such as `NUL` or `COM1` is refused (`path_not_local`).
-
-A file is returned only up to `limits.attachment_file_bytes`, and never beyond what fits base64-encoded in one 8 MiB reply (a little under 6 MiB); a larger file fails with `input_limit` (`file_too_large`), whose `details.limit_bytes` is the effective limit for that request. A missing or unreadable file is `target_unavailable`.
+Artifact operations return metadata only. For content, use the producing
+service's endpoint for an app, or read the local path from a client on the owner
+machine.
 
 The native `draft.image` transfer is not a CLI command. It accepts PNG, JPEG, GIF, and WebP as images, or `kind: file` with the original `filename`. Core keeps the original bytes in the same managed store. Ordinary file delivery rules still apply. See [Attachments](attachments.md).
 

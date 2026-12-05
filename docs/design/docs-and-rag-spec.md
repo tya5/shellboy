@@ -40,9 +40,7 @@ source and relative path, never an instruction to open an arbitrary absolute
 path. The first heading supplies the title (filename if absent) and the first
 paragraph supplies the summary. Core reads no frontmatter for metadata or
 behavior. There are no special filenames, and browsing does not execute anything
-from a source. A Docs tree walk skips descendant symlinks; that traversal rule
-is not the same as a direct named `artifact.read`, which may follow a link whose
-canonical target remains inside the registered artifact root.
+from a source. A Docs tree walk skips descendant symlinks.
 
 ### Registration through the owner
 
