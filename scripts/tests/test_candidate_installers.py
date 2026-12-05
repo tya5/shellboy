@@ -3,9 +3,11 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts'))
 spec = importlib.util.spec_from_file_location('candidate_installers', ROOT / 'scripts/check-candidate-installers.py')
 checks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checks)

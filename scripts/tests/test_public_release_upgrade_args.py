@@ -7,10 +7,13 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts'))
 spec = importlib.util.spec_from_file_location('release_upgrade', ROOT / 'scripts/check-release-upgrade.py')
 upgrade = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(upgrade)
@@ -18,6 +21,25 @@ spec.loader.exec_module(upgrade)
 
 class PublicUpgradeArguments(unittest.TestCase):
     base = ['--old', 'synthetic-old', '--new', 'synthetic-new', '--root', 'synthetic-not-created']
+
+    def test_upgrade_preflight_checks_legacy_old_and_selected_new_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            schema = root / 'selected.json'
+            schema.write_text('{"protocol_version": 96}', encoding='utf-8')
+            args = upgrade.parse_args(self.base + ['--root', str(root), '--expected-version', '0.24.0',
+                                                   '--protocol-schema', str(schema)])
+            for new_output, refusal in (
+                ('shellboy 0.24.0 (protocol 96)\n', FileExistsError),
+                ('shellboy 0.24.0 (protocol 95)\n', ValueError),
+                ('shellboy 0.24.0\n', ValueError),
+            ):
+                with self.subTest(new_output=new_output), patch.object(upgrade, 'parse_args', return_value=args):
+                    with patch('subprocess.check_output', side_effect=['shellboy 0.10.0\n', new_output]) as run:
+                        # A matching pair reaches the existing fixture-directory guard.
+                        with self.assertRaises(refusal):
+                            upgrade.main()
+                        self.assertEqual(run.call_count, 2)
 
     def test_public_011_same_schema_patch(self):
         args = upgrade.parse_args(self.base + ['--old-version', '0.11.0', '--expected-version', '0.12.0', '--start-schema', '42'])
