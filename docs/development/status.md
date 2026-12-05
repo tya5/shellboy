@@ -1,5 +1,11 @@
 # Development status
 
+## Release version preflight (#595)
+
+Release, candidate-installer, and upgrade checks now share an exact executable
+version verifier, using the selected source's IPC schema. The v0.24.0 tag and
+release gates are unchanged; this fix did not dispatch a release.
+
 ## Core v0.24.0 release candidate (#594)
 
 The v0.24.0 release notes and readiness record are prepared on main. This is
