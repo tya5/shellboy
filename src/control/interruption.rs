@@ -10,54 +10,41 @@ const DETAIL_ITEMS: usize = 32;
 const DETAIL_INPUT_BYTES: usize = 65_536;
 const WAIT_PREVIEW_CONDITIONS: usize = 4;
 
-const THREADS_WITH_INTERRUPTED_WORK: &str = r"SELECT id
-FROM thread t
-WHERE deleted_at IS NULL
-AND (EXISTS (
-        SELECT 1
-        FROM run r
-        WHERE r.thread_id = t.id
-        AND r.state IN ('live', 'stopping'))
-    OR EXISTS (
-        SELECT 1
-        FROM turn u
-        WHERE u.thread_id = t.id
-        AND u.state IN ('preparing', 'running', 'waiting', 'recovery_wait'))
-    OR EXISTS (
-        SELECT 1
-        FROM tool_group_recovery_candidate rc
-        CROSS JOIN tool_group g ON g.id=rc.group_id
-        JOIN turn u ON u.id=g.turn_id
-        WHERE u.thread_id=t.id)
-    OR EXISTS (
-        SELECT 1
-        FROM event e
-        WHERE e.target_thread_id = t.id
-        AND e.kind = 'context_changed'
-        AND json_extract(e.payload_ref_json, '$.kind') = 'interruption_capture_header')
-    OR EXISTS (
-        SELECT 1
-        FROM app_meta m
-        WHERE m.key LIKE 'wait.pending.%'
-        AND (json_extract(m.value, '$.caller.thread_id') = t.id
-            OR (json_extract(m.value, '$.caller') IS NULL
-                AND EXISTS (
-                    SELECT 1
-                    FROM json_each(m.value, '$.conditions') c
-                    WHERE EXISTS(SELECT 1 FROM json_each(c.value,'$.thread_ids') ids WHERE ids.value=t.id) OR json_extract(c.value, '$.run_id') IN (
-                        SELECT id
-                        FROM run
-                        WHERE thread_id = t.id)
-                    OR json_extract(c.value, '$.turn_id') IN (
-                        SELECT id
-                        FROM turn
-                        WHERE thread_id = t.id)
-                    OR json_extract(c.value, '$.execution_id') IN (
-                        SELECT s.id
-                        FROM shell_execution s
-                        JOIN run r ON r.id = s.owner_run_id
-                        WHERE r.thread_id = t.id))))))
-ORDER BY id";
+// Enumerate pending owners before touching Thread history. A wait with a
+// caller belongs only to that caller, even if its conditions name other Threads.
+const THREADS_WITH_INTERRUPTED_WORK: &str = r"WITH pending_waits(value) AS MATERIALIZED (
+    SELECT value FROM app_meta WHERE key >= 'wait.pending.' AND key < 'wait.pending/'
+), wait_conditions(value) AS MATERIALIZED (
+    SELECT c.value FROM pending_waits m
+    CROSS JOIN json_each(m.value, '$.conditions') c
+    WHERE json_extract(m.value, '$.caller') IS NULL
+), candidates(thread_id) AS (
+    SELECT thread_id FROM run INDEXED BY one_live_run WHERE state IN ('live','stopping')
+    UNION
+    SELECT thread_id FROM turn INDEXED BY one_open_turn WHERE state IN ('preparing','running','waiting','recovery_wait')
+    UNION
+    SELECT u.thread_id FROM tool_group_recovery_candidate rc
+    CROSS JOIN tool_group g ON g.id = rc.group_id
+    CROSS JOIN turn u ON u.id = g.turn_id
+    UNION
+    SELECT target_thread_id FROM event INDEXED BY interruption_capture_headers
+    WHERE kind='context_changed' AND json_extract(payload_ref_json,'$.kind')='interruption_capture_header'
+    UNION
+    SELECT json_extract(value, '$.caller.thread_id') FROM pending_waits
+    UNION
+    SELECT ids.value FROM wait_conditions c CROSS JOIN json_each(c.value, '$.thread_ids') ids
+    UNION
+    SELECT r.thread_id FROM wait_conditions c CROSS JOIN run r ON r.id = json_extract(c.value, '$.run_id')
+    UNION
+    SELECT u.thread_id FROM wait_conditions c CROSS JOIN turn u ON u.id = json_extract(c.value, '$.turn_id')
+    UNION
+    SELECT r.thread_id FROM wait_conditions c CROSS JOIN shell_execution s ON s.id = json_extract(c.value, '$.execution_id')
+    CROSS JOIN run r ON r.id = s.owner_run_id
+)
+SELECT DISTINCT t.id FROM candidates c
+CROSS JOIN thread t ON t.id = c.thread_id
+WHERE t.deleted_at IS NULL
+ORDER BY t.id";
 
 const RUN_SNAPSHOT: &str = r"SELECT json_object('run_id', id,
     'request_count', (
@@ -158,7 +145,7 @@ const WAIT_SNAPSHOT: &str = r"SELECT json_object('operation_id', json_extract(m.
     'accepted_at', json_extract(m.value, '$.accepted_at'),
     'observation_state', 'interrupted')
 FROM app_meta m
-WHERE m.key LIKE 'wait.pending.%'
+WHERE m.key >= 'wait.pending.' AND m.key < 'wait.pending/'
 AND (json_extract(m.value, '$.caller.thread_id') = ?1
     OR (json_extract(m.value, '$.caller') IS NULL
         AND EXISTS (
@@ -616,8 +603,12 @@ type ExistingCaptureNode = (
     Option<String>,
 );
 
+const STAGED_CAPTURE_THREADS: &str = "SELECT DISTINCT target_thread_id FROM event INDEXED BY interruption_capture_headers
+    WHERE kind='context_changed' AND json_extract(payload_ref_json,'$.kind')='interruption_capture_header'
+    ORDER BY target_thread_id";
+
 pub(crate) fn staged_capture_threads(db: &Connection) -> rusqlite::Result<Vec<String>> {
-    let mut statement = db.prepare("SELECT DISTINCT target_thread_id FROM event WHERE kind='context_changed' AND json_extract(payload_ref_json,'$.kind')='interruption_capture_header' ORDER BY target_thread_id")?;
+    let mut statement = db.prepare(STAGED_CAPTURE_THREADS)?;
     statement.query_map([], |row| row.get(0))?.collect()
 }
 
