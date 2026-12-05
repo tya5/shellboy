@@ -458,6 +458,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0087_interruption_capture_headers.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
+    Migration {
+        version: 88,
+        sql: include_str!("../../migrations/next_layer_enabled.sql"),
+        foreign_keys: Some(Impact::Tables(&["instruction_layer", "thread"])),
+    },
 ];
 
 pub(super) fn pending(version: i64) -> impl Iterator<Item = &'static Migration> {

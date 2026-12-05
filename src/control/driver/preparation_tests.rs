@@ -3407,6 +3407,7 @@ async fn extra_instruction_warning_survives_snapshot_replay() {
                     text: None,
                     order: Some(order as i64),
                     registration_id: None,
+                    enabled: None,
                 }),
             ))
             .await;

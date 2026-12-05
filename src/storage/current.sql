@@ -1172,3 +1172,7 @@ CREATE INDEX interruption_capture_headers ON event(target_thread_id, created_at,
  WHERE kind='context_changed' AND json_extract(payload_ref_json,'$.kind')='interruption_capture_header';
 INSERT INTO schema_migration(version,name) VALUES(87,'0087_interruption_capture_headers');
 PRAGMA user_version=87;
+ALTER TABLE instruction_layer ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1));
+ALTER TABLE thread ADD COLUMN agents_enabled INTEGER NOT NULL DEFAULT 1 CHECK(agents_enabled IN (0,1));
+INSERT INTO schema_migration(version,name) VALUES(88,'next_layer_enabled');
+PRAGMA user_version=88;
