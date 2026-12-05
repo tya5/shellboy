@@ -523,12 +523,6 @@ impl Store {
                 .await?;
                 return MutationResult::value(preview);
             }
-            if caller.is_some() {
-                return Err(error(
-                    ErrorCode::InvalidArgument,
-                    "Only an external owner client can confirm Thread prune",
-                ));
-            }
         }
         if let Command::CompactPreview(args) = &request.command {
             let thread = target(args.thread_id.as_deref(), caller.as_ref())?;
@@ -1646,6 +1640,12 @@ impl Store {
                 result
             }
             Command::ThreadPrune(args) => {
+                if caller.is_some() {
+                    return Err(error(
+                        ErrorCode::InvalidArgument,
+                        "Only an external owner client can confirm Thread prune",
+                    ));
+                }
                 let id = target(args.thread_id.as_deref(), caller)?;
                 let value = history::prune::prune_thread(
                     tx,
