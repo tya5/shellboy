@@ -109,6 +109,7 @@ fn operation_label_for(
             )
         }
         OperationId::ThreadSet => local!(language, "会話 · 設定", "Conversation · Settings"),
+        OperationId::MessageIgnore => local!(language, "依頼 · 未回答で終了", "Message · Ignore"),
         OperationId::MessageReply => local!(language, "依頼 · 返信", "Message · Reply"),
         OperationId::MessageSend => local!(language, "依頼 · 送信", "Message · Send"),
         OperationId::MessagePending => local!(
@@ -482,6 +483,11 @@ fn operation_meaning_for(
             language,
             "Threadの表示タイトル、作業場所、接続、モデル、推論設定、出力上限、指示ファイル、親Thread、自動要約設定、summary文字数上限、自動spill設定を変更します。",
             "Change a Thread's display title, working folder, connection, model, reasoning effort, output limit, instruction file, parent, proactive compaction settings, summary character limit, and automatic spill policy."
+        ),
+        OperationId::MessageIgnore => local!(
+            language,
+            "名前付き宛先への依頼を未回答で終了します。",
+            "Settle an unanswered Ask to a named recipient as ignored."
         ),
         OperationId::MessageReply => local!(
             language,

@@ -136,6 +136,8 @@ pub enum Command {
     IdResolve(IdResolveArgs),
     #[serde(rename = "message.reply")]
     MessageReply(MessageReplyArgs),
+    #[serde(rename = "message.ignore")]
+    MessageIgnore(MessageIgnoreArgs),
     #[serde(rename = "message.ask")]
     MessageAsk(MessageAskArgs),
     #[serde(rename = "message.send")]
@@ -324,6 +326,7 @@ impl Command {
             Self::ThreadSet(_) => "thread.set",
             Self::IdResolve(_) => "id.resolve",
             Self::MessageReply(_) => "message.reply",
+            Self::MessageIgnore(_) => "message.ignore",
             Self::MessageAsk(_) => "message.ask",
             Self::MessageSend(_) => "message.send",
             Self::MessageGet(_) => "message.get",
@@ -477,6 +480,7 @@ impl Command {
             | Self::ThreadUnarchive(_)
             | Self::ThreadSet(_)
             | Self::MessageReply(_)
+            | Self::MessageIgnore(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)
             | Self::MessageCancel(_)

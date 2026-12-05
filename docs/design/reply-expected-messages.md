@@ -210,10 +210,23 @@ provenance, not a distinct node kind.
 
 ### Outcomes
 
+Each Ask settles once. Core records the terminal state and time, releases
+exact reply waits, and delivers any applicable notice. The decision belongs to:
+
+| Side | Decision | Route |
+|---|---|---|
+| Recipient | Answer or decline | `message reply` |
+| Recipient side | No answer came | Thread recipient: D1. Named recipient: `message ignore --message ID` on an open, applied Ask. |
+| Sender | Withdraw the Ask, including after the sender's own timeout | `message cancel` |
+
+Core does not decide when to ignore for a named recipient. The named route
+requires no caller identity, accepts no reason, and does not apply to
+Thread-recipient Asks. A settled Ask cannot be settled again.
+
 | Outcome | Trigger | Saved where |
 |---|---|---|
 | `replied` | `message reply` commits | original `reply` object; reply node; delivery receipt for model senders |
-| `ignored` | second Run-end detection (D1) | original `reply` object; notice to a model sender |
+| `ignored` | Thread recipient: D1 or terminal Run settlement; named recipient: `message ignore` | original `reply` object; notice to a model sender |
 | `cancelled` | sender (or a human) runs `message cancel` while pending; also when the sender's Thread is deleted (`cancel_reason: sender_deleted`, decision Q4) | original `reply` object; notice to the recipient if it had already received the message |
 | `recipient_deleted` | `thread delete` of the recipient Thread while pending | original `reply` object; first 16 duties are transitioned in the deletion transaction, remaining legacy duties by existing history-GC batches; notice to a model sender is delivered after that batch commits |
 
@@ -409,6 +422,8 @@ recipient.
   when the recipient stalls (the release reasons do not include those, D6).
 
 ## Run-end rule
+
+D1 is the Thread recipient's ignore policy. The named route does not use it.
 
 Placed in `driver::next`, in the completion branch, immediately after
 `revisit::release_tx` returns no Turn (so waiting `--deliver complete` messages

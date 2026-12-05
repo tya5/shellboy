@@ -88,6 +88,7 @@ fn operation_result_schemas(
     result!("id.resolve", IdResolveResult);
     result!("message.ask", MessageAccepted);
     result!("message.reply", MessageReplied);
+    result!("message.ignore", MessageIgnored);
     result!("message.send", MessageAccepted);
     result!("message.get", MessageGetResult);
     result!("message.list", MessageListPage);

@@ -67,7 +67,7 @@ named_jobs! {
     ThreadImport => thread_import, ThreadCreate => thread_create, ThreadFork => thread_fork, ThreadDelete => thread_delete, ThreadDeleteSet => thread_delete_set,
     ThreadDeletePreview => thread_delete_preview, ThreadDeleteSetPreview => thread_delete_set_preview, ThreadPrune => thread_prune, ThreadRewind => thread_rewind, ThreadArchive => thread_archive,
     ThreadUnarchive => thread_unarchive, ThreadTag => thread_tag, ThreadTags => thread_tags, ThreadCwds => thread_cwds, ThreadSet => thread_set,
-    MessageSend => message_send, MessageAsk => message_ask, MessageReply => message_reply, MessageCancel => message_cancel, MessageGet => message_get, MessageList => message_list, MessageRecipients => message_recipients, MessagePending => message_pending, IdResolve => id_resolve,
+    MessageSend => message_send, MessageAsk => message_ask, MessageReply => message_reply, MessageIgnore => message_ignore, MessageCancel => message_cancel, MessageGet => message_get, MessageList => message_list, MessageRecipients => message_recipients, MessagePending => message_pending, IdResolve => id_resolve,
     OperationGet => operation_get, OperationCancel => operation_cancel, RunGet => run_get, RunList => run_list, RunRetry => run_retry, RunStop => run_stop,
     TurnInterrupt => turn_interrupt, ShellBackground => shell_background, TurnGet => turn_get, TurnList => turn_list, Wait => wait, EventsWait => events_wait, HistoryList => history_list, HistoryWindow => history_window, HistoryRecall => history_recall, HistoryReceived => history_received, HistoryRead => history_read,
     HistorySearch => history_search, HistoryRelations => history_relations, HistoryExport => history_export, ShellGet => shell_get,
@@ -171,6 +171,7 @@ impl Kind {
             | Kind::ScheduleEnable
             | Kind::ScheduleDisable
             | Kind::MessageReply
+            | Kind::MessageIgnore
             | Kind::ThreadPrune
             | Kind::ThreadRewind
             | Kind::ThreadArchive
@@ -312,6 +313,7 @@ mod tests {
             Kind::ArtifactUpdate,
             Kind::ArtifactRemove,
             Kind::MessageReply,
+            Kind::MessageIgnore,
             Kind::ThreadPrune,
             Kind::ThreadRewind,
             Kind::ThreadArchive,

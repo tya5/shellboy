@@ -682,6 +682,8 @@ pub enum MessageCommand {
         after_help = "Do not reply to your own Ask. If ordinary input already answered a human Ask in its Thread, a later otherwise-authorized reply returns invalid_state: reply is already terminal."
     )]
     Reply(MessageReplyOptions),
+    /// Settle an unanswered Ask to a named recipient as ignored.
+    Ignore(MessageOptions),
     /// Inspect saved delivery facts; read the original body separately with history read.
     #[command(
         after_help = "  shellboy message get --message MESSAGE_ID\n  shellboy history read --node MESSAGE_ID --limit-bytes 65536\n\nInspect delivery_status and existing context.hold_reason. terminal_before_path_admission is a held reason: the assigned Run/Turn ended before path admission, not proof of receipt termination or body loss. Saved context is not live delivery proof; history read reads retained body without resending it. A missing body is unknown/unavailable, not permission to invent it.\nA rewind does not by itself prove these inputs were lost. Explicit human resume can admit eligible old held inputs, so a fresh manual resend can duplicate their instructions. Do not automatically repair, resend or create a new sender notice.\nGuide: shellboy docs get --id shellboy/recovery-and-storage"
@@ -2750,6 +2752,9 @@ impl Cli {
                 }
                 MessageCommand::Get(a) => C::MessageGet(wire::MessageTarget {
                     source_thread_id: None,
+                    message_id: a.message_id,
+                }),
+                MessageCommand::Ignore(a) => C::MessageIgnore(wire::MessageIgnoreArgs {
                     message_id: a.message_id,
                 }),
                 MessageCommand::Cancel(a) => C::MessageCancel(wire::MessageCancelArgs {

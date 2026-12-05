@@ -222,6 +222,7 @@ record!(ThreadDetails { #[serde(default, skip_serializing_if = "Option::is_none"
 record!(ParentChange { #[serde(default)] previous_parent_id: Option<String>, #[serde(default)] live_run_id: Option<String> });
 
 record!(MessageCancelItem { message_id: String, outcome: crate::states::MessageCancelOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")] reply_state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] archive_draft_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] archive_order: Option<u32>

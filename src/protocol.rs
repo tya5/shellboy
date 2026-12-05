@@ -642,6 +642,10 @@ record!(MessageAccepted { #[serde(default, skip_serializing_if = "is_false")] to
 fn reply_delivery_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     generator.subschema_for::<MessageAccepted>()
 }
+record!(MessageIgnored {
+    message_id: String,
+    at: String
+});
 record!(MessageReplied {
     message_id: String,
     reply_to: String,

@@ -518,6 +518,12 @@ const MEANINGS: &[Meaning] = &[
         None,
     ),
     (
+        OperationId::MessageIgnore,
+        &["message", "ignore"],
+        &[("message_id", FieldId::Message)],
+        None,
+    ),
+    (
         OperationId::MessagePending,
         &["message", "pending"],
         &[("thread_ids", FieldId::PendingThreadIds)],

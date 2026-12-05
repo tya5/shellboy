@@ -87,7 +87,7 @@ impl CommandPolicy for Command {
             Self::ThreadTags(_) => CommandRoute::Database,
             Self::ThreadCwds(_) => CommandRoute::Database,
             Self::ThreadSet(_) => CommandRoute::Database,
-            Self::MessageReply(_) => CommandRoute::Database,
+            Self::MessageReply(_) | Self::MessageIgnore(_) => CommandRoute::Database,
             Self::MessageSend(_) => CommandRoute::Database,
             Self::MessageAsk(_) => CommandRoute::Database,
             Self::MessageCancel(_) => CommandRoute::Database,
@@ -240,6 +240,7 @@ impl CommandPolicy for Command {
             | Self::ThreadUnarchive(_)
             | Self::ThreadSet(_)
             | Self::MessageReply(_)
+            | Self::MessageIgnore(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)
             | Self::MessageCancel(_)
@@ -346,6 +347,7 @@ impl CommandPolicy for Command {
             | Self::ThreadUnarchive(_)
             | Self::ThreadSet(_)
             | Self::MessageReply(_)
+            | Self::MessageIgnore(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)
             | Self::MessageCancel(_)
@@ -438,6 +440,7 @@ impl CommandPolicy for Command {
             | Self::ThreadDeleteSet(_)
             | Self::ThreadSet(_)
             | Self::MessageReply(_)
+            | Self::MessageIgnore(_)
             | Self::MessageSend(_)
             | Self::MessageAsk(_)
             | Self::MessageCancel(_)

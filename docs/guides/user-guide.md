@@ -671,6 +671,12 @@ Send each request with `message ask --thread`, end the Turn, and when the
 reply arrives check its state, retrieve the original reply, and summarize the results.
 ```
 
+For a named recipient, the person or program serving that name can use
+`shellboy message ignore --message MESSAGE_ID` to settle an open Ask when no
+answer came. Exact reply waits are released and a model sender is notified.
+Thread recipients keep their existing Run-end rule. A sender who stops waiting
+can withdraw the Ask with `message cancel`; that is not an ignore.
+
 Use `message ask --thread` to request a reply. `message send` does not request a reply. `message cancel --message MESSAGE_ID` withdraws a pending reply request without removing delivered history. A model can withdraw only its own requests; the owner can withdraw any pending request.
 
 [Delegation](delegation.md) covers parent/child stopping scope, progress reports, and recovery-wait decisions.
