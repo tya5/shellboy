@@ -18,11 +18,13 @@ There is no model-tool binding or change to the deletion policy.
   the test run, so calendar aging cannot expire its retained output; product behavior
   is unchanged.
 
-## Instruction layers and external-agent guides (#582, #590)
+## Recent main landings (#582, #586, #590)
 
 - **Instruction layer reads (#582):** The CLI and owner clients can read bounded pages
   of one currently declared instruction file. Core resolves the source; this is not an
   arbitrary path read.
+- **CLI attachment sends (#586):** `message send` can include files with text in one
+  atomic submission, using the selected owner's existing transfer and limits.
 - **External terminal agents (#590):** Core bundles a guide, a thin skill entry, and
   optional shell and PowerShell Stop hooks for working with named asks. The POSIX hook
   was exercised; PowerShell and vendor sessions remain unverified.
@@ -42,7 +44,7 @@ retention, and collection; there is no new CLI command or persisted state.
 ## Current main
 
 Core v0.19.0 is published (IPC 61, owner database migration 79).
-Core main includes IPC 94 and uses owner database schema 80. See the
+Core main includes IPC 95 and uses owner database schema 80. See the
 [v0.20.0 draft release notes](../release-v0.20.0.md),
 [release readiness table](../validation/acceptance.md#core-v0200-release-readiness),
 and [effective specification](../design/effective-spec.md).
