@@ -1001,7 +1001,7 @@ impl Control {
             let request_limit = self.store.config.limits.attachment_request_bytes;
             let deadline = tokio::time::Instant::now()
                 + std::time::Duration::from_millis(self.store.config.io.file_prepare_timeout_ms);
-            let files=self.attachments.workers.execute(deadline,self.stop.child_token(),move||{
+            self.attachments.workers.execute(deadline,self.stop.child_token(),move||{
                 let mut planned=Vec::new();let mut total=0u64;
                 for file in files {
                     let path=if file.path.is_absolute(){file.path}else{cwd.join(file.path)};
@@ -1012,8 +1012,7 @@ impl Control {
                 }
                 if total>request_limit{return Err(ApiError::new(ErrorCode::InputLimit,"Protected draft attachments exceed the request raw-byte limit; reduce or split them"));}
                 Ok(planned)
-            }).await?;
-            files
+            }).await?
         };
         match self
             .store
