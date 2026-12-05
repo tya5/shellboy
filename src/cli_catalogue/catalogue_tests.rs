@@ -260,25 +260,31 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
                 .any(|arg| arg.get_id() == option && arg.is_required_set())
         );
     }
-    // Protocol schema export is a standalone machine-readable CLI path.
-    let schema = leaves
-        .remove("protocol schema")
-        .expect("tracked standalone protocol schema path");
-    assert!(
-        schema.get_arguments().all(|arg| {
-            matches!(
-                arg.get_id().as_str(),
-                "help" | "version" | "data_dir" | "config" | "operation_id"
-            )
-        }),
-        "protocol schema export takes no operation-specific arguments"
-    );
-    assert!(
-        !CLI_BINDINGS
+    for path in ["protocol schema", "protocol cli-contract"] {
+        let command = leaves
+            .remove(path)
+            .expect("tracked standalone inspection path");
+        let actual = command
+            .get_arguments()
+            .filter(|arg| !matches!(arg.get_id().as_str(), "help" | "version"))
+            .map(|arg| {
+                format!(
+                    "--{}",
+                    arg.get_long().expect("inspection options are named")
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        let expected = GLOBAL_ARGUMENTS
             .iter()
-            .any(|binding| binding.path == ["protocol", "schema"]),
-        "schema export must not be offered as a TUI form"
-    );
+            .map(|arg| arg.spelling.to_owned())
+            .collect();
+        assert_eq!(actual, expected, "standalone inspection options for {path}");
+        assert!(
+            !CLI_BINDINGS
+                .iter()
+                .any(|binding| binding.path.join(" ") == path)
+        );
+    }
     // The startup timing inspector is standalone and intentionally has no TUI operation binding.
     let startup = leaves.remove("startup").expect("tracked startup CLI path");
     let actual = startup

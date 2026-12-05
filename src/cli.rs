@@ -9,6 +9,8 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncReadExt};
 
+pub const CLI_CONTRACT_VERSION: u32 = 1;
+
 pub const MAX_STDIN_TEXT_BYTES: usize = wire::MAX_FRAME_BYTES;
 
 /// Render experimental help from the same catalogue as the protocol schema.
@@ -67,6 +69,9 @@ pub struct Cli {
     /// Request ID. Mutations replay saved outcomes; observations read current state without a receipt.
     #[arg(long, global = true)]
     pub operation_id: Option<String>,
+    /// Refuse to run unless the local CLI contract is exactly N.
+    #[arg(long, global = true, value_name = "N")]
+    pub require_cli_contract: Option<u32>,
     #[command(subcommand)]
     pub command: Option<CliCommand>,
 }
@@ -227,6 +232,8 @@ pub enum CliCommand {
 pub enum ProtocolCommand {
     /// Write the current protocol JSON Schema to standard output.
     Schema,
+    /// Print the local executable's CLI contract number.
+    CliContract,
 }
 
 #[derive(Debug, Clone, Subcommand)]

@@ -1,6 +1,6 @@
 use clap::FromArgMatches;
 use shellboy::{
-    cli::{Cli, CliCommand, command_with_stability},
+    cli::{CLI_CONTRACT_VERSION, Cli, CliCommand, ProtocolCommand, command_with_stability},
     config::{PathEnvironment, resolve_cli_data_dir},
     ipc,
     protocol::{ApiError, ErrorCode, Origin, Response},
@@ -103,19 +103,39 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(error) => {
-            if invoking("serve") {
-                return shellboy::serve::startup_error(cli_parse_error(&error));
-            }
-            if invoking("exec") {
-                let error = cli_parse_error(&error);
-                let mut outcome = shellboy::exec_client::Outcome::input(&error.message);
-                outcome.diagnostics["error"] =
-                    serde_json::to_value(error).expect("argument error JSON");
-                return emit_exec(outcome);
-            }
-            return print_error(cli_parse_error(&error), None);
+            return cli_argument_error(
+                cli_parse_error(&error),
+                invoking("serve"),
+                invoking("exec"),
+            );
         }
     };
+    if let Some(required) = cli.require_cli_contract
+        && required != CLI_CONTRACT_VERSION
+    {
+        return cli_argument_error(
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("CLI contract mismatch: required {required}, this executable supports {CLI_CONTRACT_VERSION}"),
+            )
+            .details(serde_json::json!({
+                "required_cli_contract": required,
+                "current_cli_contract": CLI_CONTRACT_VERSION,
+                "request_may_have_been_applied": false,
+            })),
+            matches!(cli.command, Some(CliCommand::Serve(_))),
+            matches!(cli.command, Some(CliCommand::Exec(_))),
+        );
+    }
+    if matches!(
+        cli.command,
+        Some(CliCommand::Protocol {
+            command: ProtocolCommand::CliContract
+        })
+    ) {
+        println!("{CLI_CONTRACT_VERSION}");
+        return ExitCode::SUCCESS;
+    }
     if matches!(cli.command, Some(CliCommand::Serve(_)))
         && cli
             .data_dir
@@ -402,7 +422,7 @@ fn main() -> ExitCode {
             Err(error) => print_error(error, None),
         },
         Some(CliCommand::Protocol {
-            command: shellboy::cli::ProtocolCommand::Schema,
+            command: ProtocolCommand::Schema,
         }) => {
             println!("{}", shellboy::protocol::schema_json());
             ExitCode::SUCCESS
@@ -472,10 +492,26 @@ fn main() -> ExitCode {
         None => run_tui(cli, runtime),
     }
 }
+fn cli_argument_error(error: ApiError, serve: bool, exec: bool) -> ExitCode {
+    if serve {
+        return shellboy::serve::startup_error(error);
+    }
+    if exec {
+        let mut outcome = shellboy::exec_client::Outcome::input(&error.message);
+        outcome.diagnostics["error"] = serde_json::to_value(error).expect("argument error JSON");
+        return emit_exec(outcome);
+    }
+    print_error(error, None)
+}
+
 fn invoking(command: &str) -> bool {
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
-        if arg == "--data-dir" || arg == "--config" || arg == "--operation-id" {
+        if arg == "--data-dir"
+            || arg == "--config"
+            || arg == "--operation-id"
+            || arg == "--require-cli-contract"
+        {
             let _ = args.next();
             continue;
         }

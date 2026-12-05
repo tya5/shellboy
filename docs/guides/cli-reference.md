@@ -4,6 +4,14 @@
 
 `chat` is the interactive line client (see [Interactive chat client](#interactive-chat-client-242)). Conversation/execution-control subcommands send local RPC to an already running owner; they never start it automatically. `shellboy` without arguments attaches its TUI to the selected local owner in an interactive terminal, or starts detached `serve` if no owner is running. The owner tables below describe the current operations and `attach` alias in `src/cli.rs` / `src/protocol.rs`. `protocol schema`, `docs`, `startup` and `rag` are standalone commands requiring no owner; see [retrieving guides](docs.md) and [document/history search](rag.md) for syntax/results. The model has one tool, shell; these commands run inside that shell.
 
+## CLI contract version
+
+`shellboy protocol cli-contract` prints the local executable's current CLI contract number as one decimal integer followed by a newline. It does not contact an owner. Add `--require-cli-contract N` to every command that depends on that exact contract, for example `shellboy --require-cli-contract 1 status`. An invalid or different number is rejected before dispatch; an older executable that does not recognize the option also refuses the command. Without the option, invocation is unchanged. The CLI and owner still require an exact native IPC match.
+
+A mismatch uses the command's usual argument-error output and exit status, with `invalid_argument` and numeric `required_cli_contract` and `current_cli_contract` error details. No command may have been applied.
+
+Bump the Core-owned number only when documented CLI behavior changes incompatibly: this includes flags, stdin/stdout shapes, result and error fields or their meaning, and exit statuses. Additive CLI changes and native-only IPC changes do not bump it. Every Core change touching the CLI surface must state whether it changes the CLI contract so review can check the decision.
+
 ## Output framing
 
 | Mode | What to read |
