@@ -49,13 +49,12 @@ pub(super) fn preview_prune_roots(
                        SELECT DISTINCT c.source FROM consumers c JOIN node n ON n.id=c.id WHERE {roots}
                    ))")
     });
-    let (visited, kept): (usize, String) = db
-        .prepare_cached(&QUERY)?
-        .query_row(rusqlite::params![sources, replacements, limit + 1], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
+    let (visited, kept): (i64, String) = db.prepare_cached(&QUERY)?.query_row(
+        rusqlite::params![sources, replacements, (limit + 1) as i64],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
     Ok((
-        visited,
+        visited as usize,
         serde_json::from_str(&kept).expect("JSON array of node IDs"),
     ))
 }

@@ -32,7 +32,7 @@ struct Candidate {
 
 #[derive(serde::Serialize)]
 struct Original {
-    bytes: u64,
+    bytes: i64,
     revision: i64,
     created_at: String,
     retained_marker: bool,
@@ -54,11 +54,12 @@ pub fn prune_thread(
     if !exists {
         return Err(ApiError::new(ErrorCode::ThreadNotFound, "Thread not found"));
     }
+    let keys = crate::compaction::CompactionKeys::new(thread);
     let busy: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))
                 OR EXISTS(SELECT 1 FROM receipt WHERE target_thread_id=?1 AND state IN ('accepted','held'))
-                OR EXISTS(SELECT 1 FROM app_meta WHERE key=?2)",
-        params![thread, crate::compaction::CompactionKeys::new(thread).pending()], |r| r.get(0),
+                OR EXISTS(SELECT 1 FROM app_meta WHERE key IN (?2,?3))",
+        params![thread, keys.pending(), keys.inflight()], |r| r.get(0),
     ).map_err(sql_error)?;
     if busy {
         return Err(ApiError::new(
@@ -136,11 +137,11 @@ pub fn prune_thread(
             }
             // Facts and closure in one pass; the limit trips as sources arrive.
             let rows = {
-                let mut statement = tx.prepare_cached("SELECT n.id,n.payload_bytes,n.payload_revision,n.created_at,
+                let mut statement = tx.prepare_cached("SELECT n.id,COALESCE(octet_length(n.payload_json),0),n.payload_revision,n.created_at,
                     n.kind IN ('summary','spill') AND EXISTS(SELECT 1 FROM replacement marker JOIN thread_replacement tr ON tr.replacement_id=marker.id WHERE marker.output_node_id=n.id AND tr.thread_id=?2)
                     FROM replacement_source s JOIN node n ON n.id=s.source_node_id WHERE s.replacement_id=?1 LIMIT ?3").map_err(sql_error)?;
                 statement
-                    .query_map(params![id, thread, edges + 1], |r| {
+                    .query_map(params![id, thread, (edges + 1) as i64], |r| {
                         Ok((
                             r.get::<_, String>(0)?,
                             Original {
@@ -169,7 +170,7 @@ pub fn prune_thread(
                     .map_err(sql_error)?;
                 let found = statement
                     .query_map(
-                        params![source, thread, CLOSURE_LIMIT + 1 - next.len()],
+                        params![source, thread, (CLOSURE_LIMIT + 1 - next.len()) as i64],
                         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                     )
                     .map_err(sql_error)?
@@ -231,7 +232,7 @@ pub fn prune_thread(
         .filter(|id| !facts[*id].retained_marker)
         .map(|id| (id, &facts[id]))
         .collect();
-    let payload_bytes: u64 = originals.values().map(|f| f.bytes).sum();
+    let payload_bytes: i64 = originals.values().map(|f| f.bytes).sum();
     let summaries = chosen.iter().filter(|c| !c.spill).count();
     let spills = chosen.iter().filter(|c| c.spill).count();
     let nested_count = chosen.iter().filter(|c| c.nested).count();
@@ -251,9 +252,17 @@ pub fn prune_thread(
         "spill_retrieval_lost":spills != 0,
         "lost":["summary_restore","original_search","partial_summary_cache","rewind_into_range"],
     });
+    let revision =
+        super::selection_revision(tx, thread, super::ThreadScope::Live).map_err(sql_error)?;
     let marker = crate::digest::sha256_hex(
-        serde_json::to_string(&("shellboy.thread.prune.v1", &result, &chosen, &originals))
-            .expect("prune plan encodes"),
+        serde_json::to_string(&(
+            "shellboy.thread.prune.v1",
+            revision,
+            &result,
+            &chosen,
+            &originals,
+        ))
+        .expect("prune plan encodes"),
     );
     if confirm.is_some_and(|expected| expected != marker) {
         return Err(ApiError::new(
