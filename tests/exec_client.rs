@@ -1298,10 +1298,17 @@ async fn external_ignore_settles_named_ask_and_notifies_waiting_model() {
         fixture.owner.operation_epoch.current(),
         uuid::Uuid::new_v4()
     );
-    model_request(&mut fixture)
-        .await
-        .reply
-        .send(cli_call(&[
+    let wait_call = if cfg!(windows) {
+        let exe = env!("CARGO_BIN_EXE_shellboy").replace('\'', "''");
+        // Windows PowerShell's legacy argument binder strips JSON's double quotes.
+        // Pass a literal Windows argv tail, escaping quotes for the native parser.
+        let json_arg = conditions_json.replace('"', r#"\""#);
+        tool_call(&format!(
+            r#"& '{exe}' --% --operation-id {operation} wait --conditions-json "{json_arg}" --timeout-ms 600000
+exit $LASTEXITCODE"#
+        ))
+    } else {
+        cli_call(&[
             "--operation-id",
             &operation,
             "wait",
@@ -1309,7 +1316,12 @@ async fn external_ignore_settles_named_ask_and_notifies_waiting_model() {
             &conditions_json,
             "--timeout-ms",
             "600000",
-        ]))
+        ])
+    };
+    model_request(&mut fixture)
+        .await
+        .reply
+        .send(wait_call)
         .unwrap();
     let root = fixture.root.path().to_owned();
     let command = |args: &[&str]| {
@@ -1325,24 +1337,32 @@ async fn external_ignore_settles_named_ask_and_notifies_waiting_model() {
         spawn(child)
     };
     // A projected wait exists only after the owner subscribes and registers it.
-    crate::test_watchdog::wait_for_condition("owner registered exact named Ask wait", async || {
-        let output = command(&["shell", "list", "--thread", &active.thread_id])
-            .await
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let listed: Value = serde_json::from_slice(&output.stdout).unwrap();
-        listed["result"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| {
-                item["wait"]["operation_id"] == operation
-                    && item["wait"]["first_condition"] == conditions[0]
-            })
-            .then_some(())
-    })
-    .await
-    .unwrap();
+    let registered = crate::test_watchdog::wait_for_condition(
+        "owner registered exact named Ask wait",
+        async || {
+            let output = command(&["shell", "list", "--thread", &active.thread_id])
+                .await
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let listed: Value = serde_json::from_slice(&output.stdout).unwrap();
+            listed["result"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| {
+                    item["wait"]["operation_id"] == operation
+                        && item["wait"]["first_condition"] == conditions[0]
+                })
+                .then_some(())
+        },
+    );
+    tokio::select! {
+        result = registered => result.unwrap(),
+        early = fixture.incoming.recv() => panic!(
+            "model wait returned before settlement: {}",
+            early.expect("model request after wait").body["input"]
+        ),
+    }
 
     let output = command(&["message", "ignore", "--message", &id])
         .await
