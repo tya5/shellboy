@@ -221,6 +221,7 @@ async fn dry_run_counts_summaries_and_spills_separately_and_changes_nothing() {
     // The real run reports the same counts and enqueues a normal history job.
     let real = f.prune("tail", false).await.unwrap();
     assert_eq!(real["replacements"], value["replacements"]);
+    assert_eq!(real["preview_marker"], value["preview_marker"]);
     assert!(real["gc_job_id"].is_string());
     // Boundary: only replacements strictly before NODE; s1 (ordinal 0) is before sp.
     let f2 = Fixture::new(basic()).await;
@@ -412,6 +413,40 @@ async fn a_new_pin_stales_the_preview_and_unpin_does_not_release_a_skipped_unit(
 }
 
 #[tokio::test]
+async fn changing_an_original_without_changing_counts_or_bytes_stales_confirmation() {
+    let f = Fixture::new(basic()).await;
+    let previous = f.prune("tail", true).await.unwrap();
+    f.db.call(|db| {
+        db.execute("UPDATE node SET payload_json=replace(payload_json,'a-body','x-body'),payload_revision=payload_revision+1 WHERE id='a'", [])?;
+        Ok(())
+    }).await.unwrap();
+    let current = f.prune("tail", true).await.unwrap();
+    for field in [
+        "source_node_ids",
+        "releasable_payload_bytes",
+        "replacements",
+    ] {
+        assert_eq!(previous[field], current[field]);
+    }
+    assert_ne!(previous["preview_marker"], current["preview_marker"]);
+    f.db.call(move |db| {
+        let tx = db.transaction()?;
+        let error = prune_thread(
+            &tx,
+            "live",
+            Some("tail"),
+            previous["preview_marker"].as_str(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::PreviewStale);
+        assert_eq!(scalar(&tx, "SELECT count(*) FROM gc_job")?, 0);
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn a_gc_job_in_progress_before_the_prune_is_conservative_and_the_next_job_reclaims() {
     let f = Fixture::new(basic()).await;
     f.db.call(|db| {
@@ -470,7 +505,7 @@ async fn fetching_a_pruned_original_fails_clearly_before_and_after_collection() 
 }
 
 #[tokio::test]
-async fn a_pruned_original_held_by_another_thread_stays_readable() {
+async fn an_original_held_by_another_thread_is_not_pruned_and_stays_readable() {
     let script = [
         nodes(&[("a", "message"), ("s1", "summary"), ("tail", "message")]),
         path("live", &["s1", "tail"]),
@@ -593,6 +628,7 @@ async fn command_requires_an_explicit_thread_and_signals_the_existing_gc() {
         .await
         .unwrap();
     assert!(real.result["gc_job_id"].is_string());
+    assert_eq!(real.changed_threads, ["live"]);
     let marked = store.database.signals().take();
     for work in shellboy::maintenance::Work::DELETION {
         assert!(marked.contains(work), "{work:?} not signalled by prune");
