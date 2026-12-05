@@ -37,7 +37,7 @@ fn missing() -> ApiError {
 const STORED_LAYER_ORDER: &str = "moved_prefix DESC,layer_order,id,owner";
 
 pub(crate) fn scoped_layers(db: &Connection, thread: Option<&str>) -> rusqlite::Result<Vec<Layer>> {
-    let mut stmt = db.prepare(&format!("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 ORDER BY {STORED_LAYER_ORDER}"))?;
+    let mut stmt = db.prepare(&format!("SELECT id,owner,layer_order,source_json,registration_id,enabled FROM instruction_layer WHERE thread_id IS ?1 ORDER BY {STORED_LAYER_ORDER}"))?;
     stmt.query_map([thread], read_layer)?.collect()
 }
 
@@ -48,10 +48,14 @@ pub(super) fn capture_globals(
     let mut rows = Vec::new();
     for stage in Stage::stages(None) {
         match stage {
-            Stage::Launch => rows.extend(launch.iter().cloned().map(|layer| CaptureLayer {
-                layer,
-                launch_provided: true,
-            })),
+            Stage::Launch => {
+                for layer in launch {
+                    rows.push(CaptureLayer {
+                        layer: launch_layer(db, layer)?,
+                        launch_provided: true,
+                    });
+                }
+            }
             Stage::Moved | Stage::Global => rows.extend(
                 stored_segment(db, None, stage, None, -1)?
                     .into_iter()
@@ -73,18 +77,28 @@ fn read_layer(row: &rusqlite::Row<'_>) -> rusqlite::Result<Layer> {
         order: row.get(2)?,
         source,
         registration_id: row.get(4)?,
+        enabled: row.get(5)?,
     })
 }
 
-fn agents(db: &Connection, thread: &str) -> Result<PathBuf, ApiError> {
+fn launch_layer(db: &Connection, layer: &Layer) -> rusqlite::Result<Layer> {
+    let mut layer = layer.clone();
+    layer.enabled = db.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM launch_instruction_disabled WHERE id=?1)",
+        [&layer.id],
+        |row| row.get(0),
+    )?;
+    Ok(layer)
+}
+
+fn agents(db: &Connection, thread: &str) -> Result<(PathBuf, bool), ApiError> {
     db.query_row(
-        "SELECT agents_path FROM thread WHERE id=?1 AND deleted_at IS NULL",
+        "SELECT agents_path,agents_enabled FROM thread WHERE id=?1 AND deleted_at IS NULL",
         [thread],
-        |row| row.get::<_, String>(0),
+        |row| Ok((PathBuf::from(row.get::<_, String>(0)?), row.get(1)?)),
     )
     .optional()
     .map_err(storage_failure)?
-    .map(PathBuf::from)
     .ok_or_else(|| fail(ErrorCode::ThreadNotFound, "Thread not found"))
 }
 
@@ -146,7 +160,7 @@ impl Stage {
         let thread = self.scope(exact);
         let mut value = json!({"id":layer.id,"owner":layer.owner,"order":layer.order,"source":layer.source,
             "scope":if thread.is_some() { "thread" } else { "global" }, "thread_id":thread,
-            "read_only":matches!(self, Self::Project | Self::Launch), "registration_id":layer.registration_id});
+            "read_only":matches!(self, Self::Project | Self::Launch), "enabled":layer.enabled, "registration_id":layer.registration_id});
         if self == Self::Launch {
             value["launch_provided"] = true.into();
         }
@@ -190,20 +204,31 @@ fn point(
     let id = args.id.as_deref().expect("validated layer ID");
     let project = thread.map(|thread| agents(tx, thread)).transpose()?;
     let mut reply = result();
+    if let Some(entry) = ProjectLayer::select(thread, owner, id)
+        .map_err(|message| fail(ErrorCode::InvalidArgument, message))?
+    {
+        let (path, enabled) = project.expect("exact Thread path");
+        if action == Action::Get {
+            return Ok((
+                reply,
+                Some(PointRead {
+                    layer: entry.declaration(path, enabled),
+                    project: Some(entry.into_owned()),
+                }),
+            ));
+        }
+        let enabled = args.enabled.expect("validated project toggle");
+        tx.execute(
+            "UPDATE thread SET agents_enabled=?2 WHERE id=?1",
+            params![entry.thread, enabled],
+        )
+        .map_err(storage_failure)?;
+        reply.layer = Some(Stage::Project.declaration(&entry.declaration(path, enabled), thread));
+        return Ok((reply, None));
+    }
     match action {
         Action::Get => {
-            if let Some(entry) = ProjectLayer::select(thread, owner, id)
-                .map_err(|message| fail(ErrorCode::InvalidArgument, message))?
-            {
-                return Ok((
-                    reply,
-                    Some(PointRead {
-                        layer: entry.declaration(project.expect("exact Thread path")),
-                        project: Some(entry.into_owned()),
-                    }),
-                ));
-            }
-            let layer = tx.query_row("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3", params![thread,owner,id], read_layer)
+            let layer = tx.query_row("SELECT id,owner,layer_order,source_json,registration_id,enabled FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3", params![thread,owner,id], read_layer)
                 .optional().map_err(storage_failure)?.ok_or_else(missing)?;
             return Ok((
                 reply,
@@ -217,20 +242,34 @@ fn point(
             reply.removed = Some(tx.execute("DELETE FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3 AND (?4 IS NULL OR registration_id=?4)", params![thread,owner,id,args.registration_id]).map_err(storage_failure)? != 0);
         }
         Action::Add | Action::Update => {
-            let source = crate::protocol::validation::layer_source(args)?;
-            let source_json = serde_json::to_string(&source).expect("validated source encodes");
-            let registration = uuid::Uuid::new_v4().to_string();
-            let sql = if action == Action::Add {
-                "INSERT INTO instruction_layer(thread_id,owner,id,registration_id,layer_order,source_json) VALUES (?1,?2,?3,?4,COALESCE(?5,0),?6) ON CONFLICT DO NOTHING RETURNING layer_order"
+            let source = if args.file.is_some() || args.text.is_some() {
+                Some(crate::protocol::validation::layer_source(args)?)
             } else {
-                "UPDATE instruction_layer SET registration_id=?4,layer_order=COALESCE(?5,layer_order),source_json=?6 WHERE thread_id IS ?1 AND owner=?2 AND id=?3 RETURNING layer_order"
+                None
             };
-            let order = tx
-                .query_row(
-                    sql,
-                    params![thread, owner, id, registration, args.order, source_json],
-                    |row| row.get(0),
-                )
+            let source_json = source
+                .as_ref()
+                .map(|source| serde_json::to_string(source).expect("validated source encodes"));
+            // A toggle alone does not replace the registration or invalidate a selected file read.
+            let registration = source.as_ref().map(|_| uuid::Uuid::new_v4().to_string());
+            let sql = if action == Action::Add {
+                "INSERT INTO instruction_layer(thread_id,owner,id,registration_id,layer_order,source_json) VALUES (?1,?2,?3,?4,COALESCE(?5,0),?6) ON CONFLICT DO NOTHING RETURNING id,owner,layer_order,source_json,registration_id,enabled"
+            } else {
+                "UPDATE instruction_layer SET registration_id=COALESCE(?4,registration_id),layer_order=COALESCE(?5,layer_order),source_json=COALESCE(?6,source_json),enabled=COALESCE(?7,enabled) WHERE thread_id IS ?1 AND owner=?2 AND id=?3 RETURNING id,owner,layer_order,source_json,registration_id,enabled"
+            };
+            let mut stmt = tx.prepare_cached(sql).map_err(storage_failure)?;
+            let args = params![
+                thread,
+                owner,
+                id,
+                registration,
+                args.order,
+                source_json,
+                args.enabled
+            ];
+            let count = stmt.parameter_count();
+            let layer = stmt
+                .query_row(&args[..count], read_layer)
                 .optional()
                 .map_err(storage_failure)?
                 .ok_or_else(|| {
@@ -243,13 +282,6 @@ fn point(
                         missing()
                     }
                 })?;
-            let layer = Layer {
-                id: id.into(),
-                owner: owner.into(),
-                order,
-                source,
-                registration_id: Some(registration),
-            };
             reply.layer = Some(Stage::saved(thread).declaration(&layer, thread));
         }
     }
@@ -263,19 +295,47 @@ impl Control {
         args: LayerArgs,
         caller: Option<&Origin>,
     ) -> Result<Value, ApiError> {
+        if args.enabled.is_some() && caller.is_some() {
+            return Err(fail(
+                ErrorCode::InvalidArgument,
+                "Changing enabled requires external owner access",
+            ));
+        }
         let thread = args.thread_id.clone();
         if thread.is_none()
             && let Some(layer) = self.launch.layers.iter().find(|layer| {
                 args.owner.as_deref() == Some(&layer.owner) && args.id.as_deref() == Some(&layer.id)
             })
         {
+            let layer = layer.clone();
+            if action == Action::Update && args.file.is_none() && args.text.is_none() {
+                let enabled = args.enabled.expect("validated launch toggle");
+                let layer = self.store.database.call(move |db| {
+                    let sql = if enabled {
+                        "DELETE FROM launch_instruction_disabled WHERE id=?1"
+                    } else {
+                        "INSERT INTO launch_instruction_disabled(id) VALUES(?1) ON CONFLICT DO NOTHING"
+                    };
+                    db.execute(sql, [&layer.id])?;
+                    Ok(Layer { enabled, ..layer })
+                }).await.map_err(crate::app::storage_error)?;
+                let mut reply = result();
+                reply.layer = Some(Stage::Launch.declaration(&layer, None));
+                reply.changed_by = caller.map(Origin::identity);
+                return encode(reply);
+            }
             if action != Action::Get {
                 return Err(fail(
                     ErrorCode::OperationConflict,
                     "Launch instruction files are read-only",
                 ));
             }
-            let layer = layer.clone();
+            let layer = self
+                .store
+                .database
+                .call(move |db| Ok(launch_layer(db, &layer)?))
+                .await
+                .map_err(crate::app::storage_error)?;
             let mut reply = result();
             reply.layer = Some(
                 self.store
@@ -452,20 +512,25 @@ impl Control {
             .transpose()?;
         let exact = args.thread_id;
         let limit = args.limit as usize;
-        let rows = self
+        let (rows, applied) = self
             .store
             .database
             .call({
                 let exact = exact.clone();
                 let launch = self.launch.clone();
                 move |db| {
-                    Ok(layer_page(
+                    let rows = layer_page(
                         db,
                         exact.as_deref(),
                         anchor.as_ref(),
                         limit + 1,
                         &launch.layers,
-                    ))
+                    );
+                    let applied = exact
+                        .as_deref()
+                        .map(|thread| crate::instructions::latest_applied_layers(db, thread))
+                        .transpose()?;
+                    Ok(rows.map(|rows| (rows, applied)))
                 }
             })
             .await
@@ -500,7 +565,21 @@ impl Control {
                 let items = rows
                     .into_iter()
                     .take(limit)
-                    .map(|(stage, layer)| stage.observe(&layer, exact.as_deref()))
+                    .map(|(stage, layer)| {
+                        let mut item = stage.observe(&layer, exact.as_deref());
+                        if let Some(applied) = &applied {
+                            item["applied"] = json!(if stage == Stage::Project {
+                                applied.project
+                            } else {
+                                applied.contains(
+                                    &layer,
+                                    stage.thread_scoped(),
+                                    stage == Stage::Launch,
+                                )
+                            });
+                        }
+                        item
+                    })
                     .collect();
                 Ok(Page { items, next_cursor })
             })
@@ -574,7 +653,7 @@ fn layer_page(
     launch: &[Layer],
 ) -> Result<Vec<(Stage, Layer)>, ApiError> {
     let project = ProjectLayer::for_thread(exact)
-        .map(|entry| agents(db, entry.thread).map(|path| entry.declaration(path)))
+        .map(|entry| agents(db, entry.thread).map(|path| entry.declaration(path.0, path.1)))
         .transpose()?;
     let mut page = Vec::with_capacity(fetch);
     // Segments preserve effective order without sorting or reading the other scopes.
@@ -587,14 +666,13 @@ fn layer_page(
         }
         match stage {
             Stage::Launch => {
-                page.extend(
-                    launch
-                        .iter()
-                        .filter(|layer| after.is_none_or(|key| layer.order > key.1))
-                        .take(left)
-                        .cloned()
-                        .map(|layer| (stage, layer)),
-                );
+                for layer in launch
+                    .iter()
+                    .filter(|layer| after.is_none_or(|key| layer.order > key.1))
+                    .take(left)
+                {
+                    page.push((stage, launch_layer(db, layer).map_err(storage_failure)?));
+                }
             }
             Stage::Project => {
                 if after.is_none()
@@ -626,7 +704,7 @@ fn stored_segment(
     let (order, id, owner) = after.map_or((i64::MIN, "", ""), |key| {
         (key.1, key.2.as_str(), key.3.as_str())
     });
-    let mut stmt = db.prepare_cached(&format!("SELECT id,owner,layer_order,source_json,registration_id FROM instruction_layer WHERE thread_id IS ?1 AND moved_prefix=?2 AND (layer_order,id,owner)>(?3,?4,?5) ORDER BY {STORED_LAYER_ORDER} LIMIT ?6"))?;
+    let mut stmt = db.prepare_cached(&format!("SELECT id,owner,layer_order,source_json,registration_id,enabled FROM instruction_layer WHERE thread_id IS ?1 AND moved_prefix=?2 AND (layer_order,id,owner)>(?3,?4,?5) ORDER BY {STORED_LAYER_ORDER} LIMIT ?6"))?;
     stmt.query_map(
         params![
             stage.scope(exact),

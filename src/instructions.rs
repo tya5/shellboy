@@ -22,6 +22,7 @@ pub struct Layer {
     pub id: String,
     pub owner: String,
     pub order: i64,
+    pub enabled: bool,
     pub source: LayerSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registration_id: Option<String>,
@@ -73,7 +74,7 @@ impl<'a> ProjectLayer<&'a str> {
         }
         if (owner, id) == Self::KEY {
             return Self::for_thread(get_thread).map(Some).ok_or(
-                "AGENTS.md is a read-only instruction layer available for exact-Thread get",
+                "AGENTS.md is a read-only instruction layer available only in an exact Thread",
             );
         }
         Ok(None)
@@ -85,11 +86,12 @@ impl<'a> ProjectLayer<&'a str> {
         }
     }
 
-    pub(crate) fn declaration(self, path: PathBuf) -> Layer {
+    pub(crate) fn declaration(self, path: PathBuf, enabled: bool) -> Layer {
         Layer {
             id: Self::KEY.1.into(),
             owner: Self::KEY.0.into(),
             order: 0,
+            enabled,
             registration_id: None,
             source: LayerSource::File { path },
         }
@@ -141,6 +143,7 @@ pub(crate) fn static_layers(paths: &[PathBuf]) -> Vec<CaptureLayer> {
             id: format!("static-{i}"),
             owner: "user".into(),
             order: i as i64,
+            enabled: true,
             source: LayerSource::File { path: path.clone() },
             registration_id: None,
         })
@@ -218,6 +221,7 @@ impl InstructionLoader {
         &self,
         cwd: PathBuf,
         source_path: PathBuf,
+        project_enabled: bool,
         extra: Vec<CaptureLayer>,
         components: Vec<Layer>,
         preamble: &str,
@@ -228,7 +232,12 @@ impl InstructionLoader {
         ),
         ApiError,
     > {
-        let local = self.prepare(cwd, source_path).await?;
+        let local = if project_enabled {
+            self.prepare(cwd, source_path).await?
+        } else {
+            self.file_work(move || validate_cwd(&cwd)).await?;
+            None
+        };
         let mut head = CapturedHead {
             preamble: Some(preamble.into()),
             local_hash: local.as_ref().map(|s| s.hash.clone()),
@@ -252,15 +261,20 @@ impl InstructionLoader {
     }
 }
 
-pub(crate) fn load_project(
-    cwd: &std::path::Path,
-    source_path: PathBuf,
-) -> Result<Option<InstructionSnapshot>, ApiError> {
+fn validate_cwd(cwd: &std::path::Path) -> Result<(), ApiError> {
     let meta = std::fs::metadata(cwd)
         .map_err(|_| failed("Thread cwd is missing or unreadable; change cwd then retry"))?;
     if !meta.is_dir() {
         return Err(failed("Thread cwd is not a directory"));
     }
+    Ok(())
+}
+
+pub(crate) fn load_project(
+    cwd: &std::path::Path,
+    source_path: PathBuf,
+) -> Result<Option<InstructionSnapshot>, ApiError> {
+    validate_cwd(cwd)?;
     let meta = match std::fs::metadata(&source_path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -295,6 +309,9 @@ fn capture_layers(
                  layer,
                  launch_provided,
              }| {
+                if !layer.enabled {
+                    return None;
+                }
                 let launch_provided = launch_provided.then_some(true);
                 let path = match &layer.source {
                     LayerSource::File { path } => Some(path.clone()),
@@ -306,6 +323,7 @@ fn capture_layers(
                             id: Some(layer.id),
                             owner: Some(layer.owner),
                             order: Some(layer.order),
+                            registration_id: layer.registration_id,
                             hash: crate::digest::sha256_hex(&body),
                             bytes: body.len(),
                             path,
@@ -550,6 +568,8 @@ file_metadata! {
     owner: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     order: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    registration_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -634,6 +654,81 @@ impl CapturedLayer {
     pub(crate) fn path(&self) -> Option<&std::path::Path> {
         self.metadata.path.as_deref()
     }
+}
+
+#[derive(Default)]
+pub(crate) struct AppliedLayers {
+    pub(crate) project: bool,
+    global: Vec<AppliedIdentity>,
+    thread: Vec<AppliedIdentity>,
+}
+
+type AppliedIdentity = (String, String, Option<String>, bool);
+
+impl AppliedLayers {
+    pub(crate) fn contains(&self, layer: &Layer, thread: bool, launch: bool) -> bool {
+        let entries = if thread { &self.thread } else { &self.global };
+        entries.iter().any(|(owner, id, registration, launched)| {
+            *owner == layer.owner
+                && *id == layer.id
+                && *launched == launch
+                && *registration == layer.registration_id
+        })
+    }
+}
+
+pub(crate) fn latest_applied_layers(
+    db: &rusqlite::Connection,
+    thread: &str,
+) -> rusqlite::Result<AppliedLayers> {
+    use rusqlite::OptionalExtension;
+    // Project only manifest identity: instruction bodies do not cross the DB read boundary.
+    let row = db.query_row(r#"
+        WITH saved AS (
+            SELECT s.body,s.content_hash,s.observed_size
+            FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id
+            WHERE t.thread_id=?1 ORDER BY t.created_at DESC,t.rowid DESC LIMIT 1
+        ), document AS (
+            SELECT observed_size, substr(content_hash,1,length(?2))=?2 AS bundled,
+                   CASE WHEN substr(content_hash,1,length(?2))=?2 AND substr(body,1,length(?3))=?3
+                             AND json_valid(substr(body,length(?3)+1))
+                        THEN substr(body,length(?3)+1) END AS doc FROM saved
+        )
+        SELECT CASE WHEN bundled THEN COALESCE(json_type(doc,'$.local')='text',0)
+                    ELSE observed_size IS NOT NULL END,
+               (SELECT json_group_array(json_array(scope,value->>'$.owner',value->>'$.id',
+                           value->>'$.registration_id',COALESCE(value->>'$.launch_provided',0)))
+                FROM (SELECT 0 AS scope,value FROM json_each(doc,'$.extra') WHERE type='object'
+                      UNION ALL SELECT 1,value FROM json_each(doc,'$.components') WHERE type='object')
+                WHERE json_type(value,'$.owner')='text' AND json_type(value,'$.id')='text')
+        FROM document
+    "#, (thread, BUNDLE_HASH_PREFIX, BUNDLE_BODY_PREFIX), |row| {
+        Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?))
+    }).optional()?;
+    let Some((project, json)) = row else {
+        return Ok(AppliedLayers::default());
+    };
+    let entries: Vec<(i64, String, String, Option<String>, u8)> = serde_json::from_str(&json)
+        .map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                1,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?;
+    let mut applied = AppliedLayers {
+        project,
+        ..Default::default()
+    };
+    for (scope, owner, id, registration, launch) in entries {
+        let target = if scope == 0 {
+            &mut applied.global
+        } else {
+            &mut applied.thread
+        };
+        target.push((owner, id, registration, launch != 0));
+    }
+    Ok(applied)
 }
 
 enum FileSnapshot<'a> {
@@ -768,11 +863,13 @@ async fn released_bundle_compares_equal_until_a_file_changes() {
         loader.prepare_head(
             root.path().into(),
             local.clone(),
+            true,
             vec![
                 Layer {
                     id: "user.migrated-0".into(),
                     owner: "user".into(),
                     registration_id: None,
+                    enabled: true,
                     order: 0,
                     source: LayerSource::File {
                         path: global.clone(),
@@ -822,6 +919,7 @@ async fn thread_details_project_the_latest_global_file_metadata_without_bodies()
         .prepare_head(
             root.path().into(),
             root.path().join("AGENTS.md"),
+            true,
             static_layers(std::slice::from_ref(&common)),
             vec![],
             "preamble",
@@ -860,6 +958,7 @@ mod extra_tests {
                 owner: "user".into(),
                 registration_id: None,
                 order: i as i64,
+                enabled: true,
                 source: LayerSource::File { path },
             })
             .map(CaptureLayer::from)
@@ -880,6 +979,7 @@ mod extra_tests {
             .prepare_head(
                 root.path().into(),
                 local.clone(),
+                true,
                 vec![],
                 vec![],
                 "preamble",
@@ -892,6 +992,7 @@ mod extra_tests {
             .prepare_head(
                 root.path().into(),
                 local.clone(),
+                true,
                 layers(vec![one.clone(), two.clone()]),
                 vec![],
                 "preamble",
@@ -903,6 +1004,7 @@ mod extra_tests {
             .prepare_head(
                 root.path().into(),
                 local.clone(),
+                true,
                 layers(vec![one.clone(), two.clone()]),
                 vec![],
                 "preamble",
@@ -920,6 +1022,7 @@ mod extra_tests {
             .prepare_head(
                 root.path().into(),
                 local.clone(),
+                true,
                 layers(vec![one.clone(), two]),
                 vec![],
                 "preamble",
@@ -935,6 +1038,7 @@ mod extra_tests {
             .prepare_head(
                 root.path().into(),
                 local,
+                true,
                 layers(vec![one]),
                 vec![],
                 "preamble",
@@ -959,6 +1063,7 @@ mod extra_tests {
             .prepare_head(
                 root.path().into(),
                 path("AGENTS.md"),
+                true,
                 layers(vec![
                     path("missing"),
                     path("one"),
