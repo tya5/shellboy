@@ -461,11 +461,8 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 88,
         sql: include_str!("../../migrations/next_layer_enabled.sql"),
-        foreign_keys: Some(Impact::Tables(&[
-            "instruction_layer",
-            "thread",
-            "launch_instruction_disabled",
-        ])),
+        // The new flags and standalone launch table do not change any FK edges.
+        foreign_keys: Some(Impact::IndexOnly),
     },
 ];
 
