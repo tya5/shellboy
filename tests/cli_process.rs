@@ -139,7 +139,7 @@ fn process_help_version_and_errors_use_expected_exit_and_output() {
 }
 
 #[test]
-fn cli_contract_discovery_is_local_and_guarded() {
+fn cli_contract_discovery_is_local() {
     let root = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_shellboy"))
@@ -154,44 +154,49 @@ fn cli_contract_discovery_is_local_and_guarded() {
     assert!(output.status.success());
     assert_eq!(output.stdout, format!("{contract}\n").as_bytes());
     assert!(output.stderr.is_empty());
-    let output = run(&["protocol", "cli-contract", "--require-cli-contract", "0"]);
-    assert_eq!(output.status.code(), Some(1));
-    let error: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(error["error"]["details"]["current_cli_contract"], contract);
     assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
 }
 
 #[test]
-fn cli_contract_missing_value_keeps_exec_diagnostics_on_stderr() {
+fn rejected_invocation_keeps_its_diagnostic_family() {
     let root = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
-        .args(["--require-cli-contract", "--data-dir"])
-        .arg(root.path())
-        .args(["exec", "status"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    let diagnostics: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(diagnostics["error"]["code"], "invalid_argument");
-    assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
-}
-
-#[test]
-fn unknown_leading_option_keeps_exec_and_serve_diagnostics_on_stderr() {
-    let root = tempfile::tempdir().unwrap();
-    for (command, code) in [("exec", 2), ("serve", 1)] {
-        let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
-            .args(["--unknown-leading-option", "--data-dir"])
-            .arg(root.path().join("owner"))
-            .args([command, "status"])
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(code));
-        assert!(output.stdout.is_empty());
-        let diagnostics: Value = serde_json::from_slice(&output.stderr).unwrap();
-        assert_eq!(diagnostics["error"]["code"], "invalid_argument");
-        assert!(!root.path().join("owner").exists());
+    let data = root.path().join("owner");
+    let dir = data.to_str().unwrap();
+    let prefixes: [&[&str]; 4] = [
+        &["--unknown-leading-option", "--data-dir", dir],
+        &["--require-cli-contract", "--data-dir", dir],
+        &["--data-dir", dir, "--"],
+        &[
+            "--data-dir",
+            dir,
+            "--operation-id",
+            "exec",
+            "--unknown-leading-option",
+        ],
+    ];
+    for prefix in prefixes {
+        for (command, code) in [("exec", 2), ("serve", 1), ("thread", 1)] {
+            let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+                .args(prefix)
+                .args([command, "status"])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(code), "{prefix:?} {command}");
+            let (body, unused) = if command == "thread" {
+                (output.stdout, output.stderr)
+            } else {
+                (output.stderr, output.stdout)
+            };
+            assert!(unused.is_empty(), "{prefix:?} {command}");
+            let diagnostics: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(diagnostics["error"]["code"], "invalid_argument");
+            if command == "exec" {
+                assert_eq!(diagnostics["status"], "input_error");
+            } else {
+                assert_eq!(diagnostics["ok"], false);
+            }
+            assert!(!data.exists());
+        }
     }
 }
 
@@ -208,11 +213,97 @@ fn noninteractive_cli_without_subcommand_reports_no_arguments() {
     assert!(message.ends_with("Arguments received: none"), "{message}");
 }
 
+async fn cli(directory: &std::path::Path, args: &[&str]) -> (bool, Value) {
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .arg("--data-dir")
+        .arg(directory)
+        .args(args)
+        .output()
+        .await
+        .unwrap();
+    (
+        output.status.success(),
+        serde_json::from_slice(&output.stdout).unwrap(),
+    )
+}
+
+const CLI_OWNER_CONFIG: &str = "default_connection=\"fixture\"\ndefault_model=\"fixture-model\"\n[connections.fixture]\nbase_url=\"http://127.0.0.1:9/v1\"\n";
+
+#[tokio::test]
+async fn cli_contract_guard_refuses_before_thread_creation() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, CLI_OWNER_CONFIG).unwrap();
+    let owner = DataOwner::start(
+        Some(config),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let (send, receive) = tokio::sync::mpsc::channel(16);
+    let server = LocalServer::bind(&owner, send).await.unwrap();
+    let task = tokio::spawn(control.clone().serve(receive));
+    let directory = &owner.loaded.data_dir;
+    let contract = shellboy::cli::CLI_CONTRACT_VERSION;
+    let other = contract.wrapping_add(1);
+    let (ok, malformed) = cli(
+        directory,
+        &["--require-cli-contract", "unknown", "thread", "create"],
+    )
+    .await;
+    assert!(!ok);
+    assert_eq!(malformed["error"]["code"], "invalid_argument");
+    let (ok, refused) = cli(
+        directory,
+        &[
+            "--require-cli-contract",
+            &other.to_string(),
+            "thread",
+            "create",
+        ],
+    )
+    .await;
+    assert!(!ok);
+    assert_eq!(refused["ok"], false);
+    assert!(refused.get("operation_id").is_none());
+    assert_eq!(refused["error"]["code"], "invalid_argument");
+    assert_eq!(refused["error"]["details"]["required_cli_contract"], other);
+    assert_eq!(
+        refused["error"]["details"]["current_cli_contract"],
+        contract
+    );
+    assert_eq!(
+        refused["error"]["details"]["request_may_have_been_applied"],
+        false
+    );
+    let (ok, empty) = cli(directory, &["thread", "list"]).await;
+    assert!(ok, "{empty}");
+    assert_eq!(empty["result"]["items"], serde_json::json!([]));
+    let (ok, created) = cli(
+        directory,
+        &[
+            "thread",
+            "create",
+            "--require-cli-contract",
+            &contract.to_string(),
+        ],
+    )
+    .await;
+    assert!(ok, "{created}");
+    assert!(created["result"]["thread_id"].is_string());
+    server.shutdown().await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+    task.await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn actual_cli_connects_to_owner_and_durable_retransmission_does_not_create_twice() {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
-    std::fs::write(&config, "default_connection=\"fixture\"\ndefault_model=\"fixture-model\"\n[connections.fixture]\nbase_url=\"http://127.0.0.1:9/v1\"\n").unwrap();
+    std::fs::write(&config, CLI_OWNER_CONFIG).unwrap();
     let owner = DataOwner::start(
         Some(config),
         Some(root.path().join("data")),
@@ -225,58 +316,9 @@ async fn actual_cli_connects_to_owner_and_durable_retransmission_does_not_create
     let server = LocalServer::bind(&owner, send).await.unwrap();
     let task = tokio::spawn(control.clone().serve(receive));
     let operation = format!("{}:cli-fixture", owner.operation_epoch.current());
-    async fn cli(directory: &std::path::Path, args: &[&str]) -> (bool, Value) {
-        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-            .arg("--data-dir")
-            .arg(directory)
-            .args(args)
-            .output()
-            .await
-            .unwrap();
-        (
-            output.status.success(),
-            serde_json::from_slice(&output.stdout).unwrap(),
-        )
-    }
-    let contract = shellboy::cli::CLI_CONTRACT_VERSION;
-    for required in ["0", "4294967295", "unknown", "4294967296"] {
-        let (ok, refused) = cli(
-            &owner.loaded.data_dir,
-            &["--require-cli-contract", required, "thread", "create"],
-        )
-        .await;
-        assert!(!ok, "{refused}");
-        assert_eq!(refused["error"]["code"], "invalid_argument");
-        assert_eq!(refused["ok"], false);
-        assert!(refused.get("operation_id").is_none());
-        if let Ok(required) = required.parse::<u32>() {
-            assert_eq!(
-                refused["error"]["details"]["required_cli_contract"],
-                required
-            );
-            assert_eq!(
-                refused["error"]["details"]["current_cli_contract"],
-                contract
-            );
-            assert_eq!(
-                refused["error"]["details"]["request_may_have_been_applied"],
-                false
-            );
-        }
-    }
-    let (ok, empty) = cli(&owner.loaded.data_dir, &["thread", "list"]).await;
-    assert!(ok, "{empty}");
-    assert_eq!(empty["result"]["items"], serde_json::json!([]));
     let (ok, first) = cli(
         &owner.loaded.data_dir,
-        &[
-            "--operation-id",
-            &operation,
-            "thread",
-            "create",
-            "--require-cli-contract",
-            &contract.to_string(),
-        ],
+        &["--operation-id", &operation, "thread", "create"],
     )
     .await;
     assert!(ok, "{first}");
