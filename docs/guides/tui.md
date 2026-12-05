@@ -12,7 +12,7 @@ Simplified display does not delete saved source. Details and typed action forms 
 
 ## Owner connection and saved state
 
-Use the [two-terminal walkthrough](user-guide.md#run-the-owner-separately-optional)
+Use the [two-terminal walkthrough](user-guide.md#run-core-separately-optional)
 to attach to an already running owner. A disconnected TUI stays open and shows
 why the owner is unavailable. Try `/reconnect` for the same instance; if it has
 exited or been replaced, quit and relaunch instead. The TUI neither restarts
