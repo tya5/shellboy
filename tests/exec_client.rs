@@ -1291,19 +1291,40 @@ async fn external_ignore_settles_named_ask_and_notifies_waiting_model() {
             .await
             .unwrap()
             .unwrap();
-    let conditions = json!([{"type":"reply_received","message_id":id}]).to_string();
+    let conditions = json!([{"type":"reply_received","message_id":id}]);
+    let conditions_json = conditions.to_string();
+    let operation = format!(
+        "{}:{}",
+        fixture.owner.operation_epoch.current(),
+        uuid::Uuid::new_v4()
+    );
     model_request(&mut fixture)
         .await
         .reply
         .send(cli_call(&[
+            "--operation-id",
+            &operation,
             "wait",
             "--conditions-json",
-            &conditions,
+            &conditions_json,
             "--timeout-ms",
             "30000",
         ]))
         .unwrap();
-    fixture.reply_wait_issued(&id).await;
+    // The owner saves the pending observation after installing its exact-key subscription.
+    let key = format!("wait.pending.{operation}");
+    crate::test_watchdog::wait_for_condition("owner registered exact named Ask wait", async || {
+        let key = key.clone();
+        let conditions_json = conditions_json.clone();
+        fixture.owner.db.call(move |db| {
+            let registered: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key=?1 AND json_extract(value,'$.conditions')=json(?2))",
+                rusqlite::params![key, conditions_json],
+                |row| row.get(0),
+            )?;
+            Ok(registered.then_some(()))
+        }).await.unwrap()
+    }).await.unwrap();
 
     let root = fixture.root.path().to_owned();
     let command = |args: &[&str]| {
@@ -1356,49 +1377,45 @@ async fn external_ignore_settles_named_ask_and_notifies_waiting_model() {
 
     let mut wait_seen = false;
     let mut notice_seen = false;
-    // The outcome may be admitted on the following Turn rather than the request
-    // that first contains the tool result. Finish that request if necessary.
-    for _ in 0..2 {
-        let request = model_request(&mut fixture).await;
-        for item in request.body["input"].as_array().unwrap() {
-            if item["type"] == "function_call_output"
-                && let Some(tool) = item["output"]
-                    .as_str()
-                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                && let Some(wait) = tool["output"]
-                    .as_str()
-                    .and_then(|s| serde_json::from_str::<Value>(s.trim()).ok())
-                && wait["result"]["matched"] == serde_json::from_str::<Value>(&conditions).unwrap()
-            {
-                assert_eq!(tool["exit_code"], 0);
-                let snapshot = &wait["result"]["snapshot"]["conditions"][0];
-                assert_eq!(snapshot["state"], "ignored");
-                assert_eq!(snapshot["at"], at);
-                wait_seen = true;
-            }
-            if let Some(content) = item["content"].as_array() {
-                for text in content.iter().filter_map(|part| part["text"].as_str()) {
-                    if let Some(event) = text
-                        .strip_prefix("Shellboy event v1: ")
+    crate::test_watchdog::watchdog("named Ask wait result and sender notice", async {
+        while !(wait_seen && notice_seen) {
+            let request = fixture.incoming.recv().await.expect("model request");
+            for item in request.body["input"].as_array().unwrap() {
+                if item["type"] == "function_call_output"
+                    && let Some(tool) = item["output"]
+                        .as_str()
                         .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                        && event["kind"] == "reply_outcome"
-                        && event["payload"]["message_id"] == id
-                    {
-                        assert_eq!(event["payload"]["state"], "ignored");
-                        notice_seen = true;
+                    && let Some(wait) = tool["output"]
+                        .as_str()
+                        .and_then(|s| serde_json::from_str::<Value>(s.trim()).ok())
+                    && wait["result"]["matched"] == conditions
+                {
+                    assert_eq!(tool["exit_code"], 0);
+                    assert_eq!(wait["operation_id"], operation);
+                    let snapshot = &wait["result"]["snapshot"]["conditions"][0];
+                    assert_eq!(snapshot["state"], "ignored");
+                    assert_eq!(snapshot["at"], at);
+                    wait_seen = true;
+                }
+                if let Some(content) = item["content"].as_array() {
+                    for text in content.iter().filter_map(|part| part["text"].as_str()) {
+                        if let Some(event) = text
+                            .strip_prefix("Shellboy event v1: ")
+                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                            && event["kind"] == "reply_outcome"
+                            && event["payload"]["message_id"] == id
+                        {
+                            assert_eq!(event["payload"]["state"], "ignored");
+                            notice_seen = true;
+                        }
                     }
                 }
             }
+            request.reply.send(answer("Observed.")).unwrap();
         }
-        request.reply.send(answer("Observed.")).unwrap();
-        if wait_seen && notice_seen {
-            break;
-        }
-    }
-    assert!(
-        wait_seen && notice_seen,
-        "wait={wait_seen}, notice={notice_seen}"
-    );
+    })
+    .await
+    .unwrap_or_else(|_| panic!("named Ask {id}: wait={wait_seen}, notice={notice_seen}"));
     let thread_ask = command(&[
         "message",
         "ask",
@@ -1420,12 +1437,15 @@ async fn external_ignore_settles_named_ask_and_notifies_waiting_model() {
     .await
     .unwrap();
     assert!(!refused.status.success(), "{refused:?}");
-    assert!(
-        serde_json::from_slice::<Value>(&refused.stdout).unwrap()["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("Thread reply-duty rule")
-    );
+    let refusal: Response<Value> = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(refusal.error.unwrap().code, ErrorCode::InvalidArgument);
+    let thread_ask_id = thread_ask["result"]["message_id"].as_str().unwrap();
+    let saved = command(&["message", "get", "--message", thread_ask_id])
+        .await
+        .unwrap();
+    assert!(saved.status.success(), "{saved:?}");
+    let saved: Value = serde_json::from_slice(&saved.stdout).unwrap();
+    assert_eq!(saved["result"]["reply"]["state"], "pending");
 
     fixture.close().await;
 }
