@@ -771,6 +771,14 @@ then preview unwanted conversations with `shellboy thread delete-preview --threa
 before `shellboy thread delete --thread THREAD_ID`. Collection respects protection and sharing;
 preview is read-only and does not estimate reclaimable bytes. See [Recovery and storage](recovery-and-storage.md).
 
+To delete several conversations together, run
+`shellboy thread delete-set --preview THREAD_A THREAD_B`. Read the targets and
+blockers, and confirm only if they match what you intend to delete. Use
+`shellboy thread delete-set --confirm PREVIEW_MARKER_JSON THREAD_A THREAD_B`,
+replacing `PREVIEW_MARKER_JSON` with the saved `result.preview_marker` JSON
+object quoted as one argument. Unlisted descendants are not deleted. See
+[Delete an exact Thread set](cli-reference.md#delete-an-exact-thread-set).
+
 To clear old diagnostic logs, check `rotated_log_bytes` in `shellboy storage status`.
 Then stop the owner and explicitly run `shellboy storage clear --logs` for the
 same data directory. It refuses while the owner lock is held, keeps the

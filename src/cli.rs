@@ -588,6 +588,8 @@ pub enum ThreadCommand {
     Create(ThreadCreateOptions),
     Fork(ThreadForkOptions),
     Delete(ThreadDeleteOptions),
+    /// Preview or confirm deletion of an exact set of Threads.
+    DeleteSet(ThreadDeleteSetOptions),
     /// Release this Thread's hold on originals of summaries and spills adopted before a node (irreversible).
     #[command(
         after_help = "Explicit only; nothing prunes automatically. Preview first, then run:\n  shellboy thread prune --thread THREAD_ID --before NODE_ID --dry-run\n  shellboy thread prune --thread THREAD_ID --before NODE_ID\n  shellboy storage collect --category history   # optional: reclaim now and read the counts\n\nOmitting --thread targets the calling Thread. Originals still held by another live Thread (a fork) are kept. After the history GC reclaims them, a summary restore, original search and `history read` of those nodes report them as pruned. GC frees pages inside the database file but does not shrink it (no automatic VACUUM). Use `history read` to read what you need before pruning."
@@ -1470,6 +1472,19 @@ pub struct ThreadDeleteOptions {
     pub thread_id: String,
     #[arg(long)]
     pub descendants: bool,
+}
+#[derive(Debug, Clone, Args)]
+#[command(group(clap::ArgGroup::new("delete_set_action").required(true).args(["preview", "confirm"])))]
+pub struct ThreadDeleteSetOptions {
+    /// Show which Threads would be deleted without changing anything.
+    #[arg(long)]
+    pub preview: bool,
+    /// Confirm with the exact preview_marker JSON object returned by --preview.
+    #[arg(long, value_name = "PREVIEW_MARKER_JSON")]
+    pub confirm: Option<String>,
+    /// Exact Thread IDs; descendants are not added.
+    #[arg(required = true, value_name = "THREAD_ID")]
+    pub thread_ids: Vec<String>,
 }
 #[derive(Debug, Clone, Args)]
 pub struct ThreadPruneOptions {
@@ -2611,6 +2626,18 @@ impl Cli {
                     thread_id: a.thread_id,
                     descendants: a.descendants,
                 }),
+                ThreadCommand::DeleteSet(a) => match a.confirm {
+                    Some(marker) => C::ThreadDeleteSet(wire::ThreadDeleteSetCommitArgs {
+                        thread_ids: a.thread_ids,
+                        preview_marker: serde_json::from_str(&marker).map_err(|_| {
+                            invalid("confirm must be the preview_marker JSON object from --preview")
+                        })?,
+                    }),
+                    None if a.preview => C::ThreadDeleteSetPreview(wire::ThreadDeleteSetArgs {
+                        thread_ids: a.thread_ids,
+                    }),
+                    None => return Err(invalid("delete-set requires --preview or --confirm")),
+                },
                 ThreadCommand::Prune(a) => C::ThreadPrune(wire::ThreadPruneArgs {
                     thread_id: a.thread_id,
                     before_node_id: a.before_node_id,

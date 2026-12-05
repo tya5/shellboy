@@ -1,5 +1,11 @@
 # Development status
 
+## Exact-set Thread deletion CLI (#588)
+
+The CLI binds the existing exact-set owner preview and confirmation operations.
+The literal IDs and saved marker cross the existing IPC boundary unchanged.
+There is no model-tool binding or change to the deletion policy.
+
 ## Native draft file transfer (#573)
 
 The existing native transfer accepts named files as well as images. It commits
