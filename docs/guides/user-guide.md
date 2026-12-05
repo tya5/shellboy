@@ -691,7 +691,7 @@ These modes require an explicit Thread and are available only to external CLI
 callers, not model shells (#586). If the final submit is uncertain, inspect
 `operation get --operation ID` instead of rerunning the attachment command.
 
-Use `message ask --thread` to request a reply. `message send` does not request a reply. `message cancel --message MESSAGE_ID` withdraws a pending reply request without removing delivered history. A model can withdraw only its own requests; Core can withdraw any pending request.
+Use `message ask --thread` to request a reply. `message send` does not request a reply. `message cancel --message MESSAGE_ID` withdraws a pending reply request without removing delivered history. A model can withdraw only its own requests; a person using the CLI can withdraw any pending request.
 
 [Delegation](delegation.md) covers parent/child stopping scope, progress reports, and recovery-wait decisions.
 
