@@ -147,6 +147,21 @@ struct AutomaticFault {
     release_checkpoint: Arc<tokio::sync::Notify>,
 }
 
+
+struct PreparedDraftSend {
+    operation_id: String,
+    args: ThreadCreateArgs,
+    thread_id: Option<String>,
+    content: crate::attachments::DraftContent,
+    files: Vec<crate::attachments::PlannedAttachment>,
+    options: db::DraftSendOptions,
+}
+
+enum DraftSendPreparation {
+    Replay(Value),
+    Ready(Box<PreparedDraftSend>),
+}
+
 pub struct Control {
     #[cfg(test)]
     memory_samples: std::sync::atomic::AtomicUsize,
@@ -954,8 +969,22 @@ impl Control {
         thread_id: Option<String>,
         content: crate::attachments::DraftContent,
         files: Vec<crate::attachments::AttachmentInput>,
-        mut options: db::DraftSendOptions,
+        options: db::DraftSendOptions,
     ) -> Result<Value, ApiError> {
+        let prepared = self.prepare_draft_send(operation_id, args, thread_id, content, files, options).await?;
+        self.accept_draft_send(prepared).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn prepare_draft_send(
+        self: &Arc<Self>,
+        operation_id: String,
+        args: ThreadCreateArgs,
+        thread_id: Option<String>,
+        content: crate::attachments::DraftContent,
+        files: Vec<crate::attachments::AttachmentInput>,
+        mut options: db::DraftSendOptions,
+    ) -> Result<DraftSendPreparation, ApiError> {
         if self.stop.is_cancelled() {
             return Err(ApiError::new(
                 ErrorCode::InvalidState,
@@ -969,7 +998,7 @@ impl Control {
             .replay_draft_send(&operation_id, &fingerprint)
             .await?
         {
-            return Ok(saved.result);
+            return Ok(DraftSendPreparation::Replay(saved.result));
         }
         crate::protocol::validate_new_delivery(options.deliver)?;
         options.request_fingerprint = Some(fingerprint);
@@ -984,7 +1013,11 @@ impl Control {
                 .attachments
                 .plan_draft_add(thread, files, self.stop.child_token())
                 .await?;
-            options.bind_attachment_plan(plan.selection_revision, basis);
+            if options.external_send.is_some() && options.expected_selection_revision.is_none() {
+                options.registration_basis = Some(basis);
+            } else {
+                options.expected_selection_revision.get_or_insert(plan.selection_revision);
+            }
             plan.files
         } else {
             let cwd = args
@@ -1013,6 +1046,14 @@ impl Control {
                 if total>request_limit{return Err(ApiError::new(ErrorCode::InputLimit,"Protected draft attachments exceed the request raw-byte limit; reduce or split them"));}
                 Ok(planned)
             }).await?
+        };
+        Ok(DraftSendPreparation::Ready(Box::new(PreparedDraftSend {operation_id, args, thread_id, content, files, options})))
+    }
+
+    async fn accept_draft_send(self: &Arc<Self>, prepared: DraftSendPreparation) -> Result<Value, ApiError> {
+        let PreparedDraftSend {operation_id, args, thread_id, content, files, options} = match prepared {
+            DraftSendPreparation::Replay(saved) => return Ok(saved),
+            DraftSendPreparation::Ready(prepared) => *prepared,
         };
         match self
             .store

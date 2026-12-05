@@ -223,7 +223,7 @@ impl RegistrationBasis {
             return Err(ApiError::precondition_changed(
                 "attachment_selection",
                 None,
-                "Draft attachment inputs changed; retry from the retained draft",
+                "External message was not sent because its attachment inputs changed",
             ));
         }
         Ok(())
