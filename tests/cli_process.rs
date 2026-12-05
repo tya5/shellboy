@@ -3145,7 +3145,11 @@ mod launch_inputs {
 async fn cli_delete_set_previews_and_deletes_only_the_confirmed_threads() {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
-    std::fs::write(&config, "").unwrap();
+    std::fs::write(
+        &config,
+        "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:9/v1'\n",
+    )
+    .unwrap();
     let data = root.path().join("data");
     let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into())
         .await
@@ -3154,7 +3158,7 @@ async fn cli_delete_set_previews_and_deletes_only_the_confirmed_threads() {
     control.start().await.unwrap();
     let (send, receive) = tokio::sync::mpsc::channel(16);
     let server = LocalServer::bind(&owner, send).await.unwrap();
-    let serving = tokio::spawn(control.serve(receive));
+    let serving = tokio::spawn(control.clone().serve(receive));
     let cli = async |args: &[&str], success: bool| {
         let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
             .kill_on_drop(true)
@@ -3223,6 +3227,7 @@ async fn cli_delete_set_previews_and_deletes_only_the_confirmed_threads() {
     .await
     .unwrap();
     server.shutdown().await.unwrap();
-    serving.await.unwrap();
+    control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
+    serving.await.unwrap();
 }
