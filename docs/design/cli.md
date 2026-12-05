@@ -15,7 +15,7 @@ shellboy thread create [--cwd PATH] [--connection PROFILE] [--model ID] [--effor
 shellboy thread fork --thread ID --node ID [--cwd PATH]
 shellboy thread delete-preview --thread ID [--descendants]
 shellboy thread delete --thread ID [--descendants]
-shellboy thread prune [--thread ID] --before NODE [--dry-run]
+shellboy thread prune --thread ID [--before NODE] (--dry-run | --confirm MARKER)
 shellboy thread rewind [--thread ID] --node NODE
 shellboy thread branches [--thread ID] [--limit 50] [--cursor TOKEN]
 shellboy thread archive [--thread ID]... [--descendants]

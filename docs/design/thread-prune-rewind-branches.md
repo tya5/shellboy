@@ -122,30 +122,32 @@ and T's identity is lost.
 2. **GC rule.** Four SQL sites skip `state='pruned'`: `provenance_step`'s replacement lookup, the consumers CTE in `gc/history.rs` (twice), and `reachability::searchable`. Root rule 2 gains one `NOT EXISTS`: Turn ownership does not protect a node that is a source of a pruned replacement held by that same Thread. Every other holder still works, because path, provenance from unpruned replacements, receipts, attachments and pins are all separate rules.
 3. **Reason.** `tombstone_node` records `pruned_unreachable` when the node is a source of a pruned replacement, using one indexed `EXISTS`. Otherwise it keeps `thread_deleted_unreachable`.
 
-The rest is reused unchanged: batches, budgets, resume, pin revalidation, index-vector deletion, the `SummaryCache` sweep (map parts whose sources are now tombstoned are collected) and storage status. `search_scope` already filters on `completed`, so pruned sources drop out of Thread scope. No table, worker or queue is added.
+The rest is reused unchanged: batches, budgets, resume, pin revalidation, paid-vector retention, the `SummaryCache` sweep (map parts whose sources are now tombstoned are collected) and storage status. `search_scope` already filters on `completed`, so pruned sources drop out of Thread scope. No table, worker or queue is added.
 
-### Command
+### Command (#598)
+
 ```text
-shellboy thread prune --thread T --before NODE [--dry-run]
+shellboy thread prune --thread T [--before NODE] (--dry-run | --confirm MARKER)
 ```
-- `NODE` must be on T's path.
-- The prune selects replacements whose output is at an ordinal below `NODE`'s ordinal. To prune all of them, pass the head.
-- Spill replacements (output kind `spill`) are **excluded** (see the open questions).
-- It runs while a Run is live. Pins and per-node revalidation already make the destructive step safe, so the model can prune its own Thread.
-- It refuses while a `context.edit` (restore or summary) for T is queued or running. This reuses the existing per-Thread edit ordering.
 
-Result and dry-run fields are all facts from bounded indexed queries:
-- `replacements_pruned`
-- `replacements_shared_kept` (held by another live Thread)
-- `source_nodes` (in the closure)
-- `source_nodes_on_other_live_paths` (will survive)
-- `branch_anchor_skipped` (see §5)
-- `candidate_payload_bytes`: the sum of `octet_length(payload_json)` of candidate sources. This is a fact, not a promise of how much will be reclaimed.
-- `reclaimable_bytes: null` with a reason, as in delete-preview
-- `gc_job_id`
-- `affected_markers`: up to 50 marker IDs and excerpts, plus a count
+The preview is read-only. One bounded planner follows completed adopted
+replacements strictly before NODE on the current path (or the entire current
+path when omitted), including nested provenance. Units held by other live
+Threads, or with a protected original under the existing GC roots, are not
+released. A release cannot leave an unselected reachable consumer pointing to a
+lost original. Unsettled Runs, deliveries, or compaction edits block planning.
 
-The closure is bounded at 65,536 nodes, the restore provenance budget. If it is larger, the prune refuses and suggests an earlier `--before`.
+The result exposes exact original node IDs, time span, and logical payload
+bytes, with separate summary/spill counts and kept counts. Spill placeholders
+stay visible but their original retrieval is lost for released spills. If
+qualification or the response exceeds its bound, return `input_limit` without
+a marker and suggest an earlier `--before`.
+
+External owner confirmation re-plans in the same write transaction that marks
+the replacements, advances the root revision, and records the normal history
+GC job. The marker binds the Thread/path revision, cut, accepted identities,
+original payload revisions, and shown effects. A mismatch refuses with
+`preview_stale`; nothing is released. There is no durable preview reservation.
 
 ### What is lost, and stated as such
 - `compact --restore` for pruned markers. It is refused with `invalid_state` and reason `pruned`, and `compact list` shows the state.
