@@ -3140,3 +3140,89 @@ mod launch_inputs {
         }).await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn cli_delete_set_previews_and_deletes_only_the_confirmed_threads() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let data = root.path().join("data");
+    let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into())
+        .await
+        .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    control.start().await.unwrap();
+    let (send, receive) = tokio::sync::mpsc::channel(16);
+    let server = LocalServer::bind(&owner, send).await.unwrap();
+    let serving = tokio::spawn(control.serve(receive));
+    let cli = async |args: &[&str], success: bool| {
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .kill_on_drop(true)
+            .env_clear()
+            .current_dir(root.path())
+            .arg("--config")
+            .arg(&config)
+            .arg("--data-dir")
+            .arg(&data)
+            .args(args)
+            .output()
+            .await
+            .unwrap();
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.success(), success, "{args:?}: {value}");
+        assert_eq!(value["ok"], success, "{args:?}: {value}");
+        value
+    };
+    let create = async |args: &[&str]| {
+        cli(args, true).await["result"]["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    crate::test_watchdog::watchdog("exact-set deletion through the CLI", async {
+        let a = create(&["thread", "create"]).await;
+        let b = create(&["thread", "create"]).await;
+        let child = create(&["thread", "create", "--parent-thread", &a]).await;
+        let mut selected = [&a, &b];
+        selected.sort_unstable();
+        let preview = cli(&["thread", "delete-set", "--preview", &b, &a], true).await;
+        let result = &preview["result"];
+        assert_eq!(result["thread_ids"], serde_json::json!(selected));
+        let ids: Vec<_> = result["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|target| target["thread_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, selected);
+        assert_eq!(result["deletable_now"], true);
+        let marker = result["preview_marker"].to_string();
+        let prefix = cli(&["thread", "delete-set", "--preview", &a[..8]], false).await;
+        assert_eq!(prefix["error"]["code"], "thread_not_found");
+        let duplicate = cli(&["thread", "delete-set", "--preview", &a, &a], false).await;
+        assert_eq!(duplicate["error"]["code"], "invalid_argument");
+        let stale = cli(
+            &["thread", "delete-set", "--confirm", &marker, &a, &child],
+            false,
+        )
+        .await;
+        assert_eq!(stale["error"]["code"], "preview_stale");
+        let existing = cli(&["thread", "list"], true).await;
+        assert_eq!(existing["result"]["items"].as_array().unwrap().len(), 3);
+        let confirmed = cli(
+            &["thread", "delete-set", "--confirm", &marker, &a, &b],
+            true,
+        )
+        .await;
+        assert_eq!(confirmed["result"]["accepted"], true);
+        let remaining = cli(&["thread", "list"], true).await;
+        let threads = remaining["result"]["items"].as_array().unwrap();
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0]["thread_id"], child);
+    })
+    .await
+    .unwrap();
+    server.shutdown().await.unwrap();
+    serving.await.unwrap();
+    owner.shutdown().await.unwrap();
+}

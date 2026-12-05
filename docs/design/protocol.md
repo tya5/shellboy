@@ -187,7 +187,7 @@ scheduled executions, with at most 50 entries of each kind per Thread.
 the whole set. Otherwise the owner disables the selected Threads' schedules,
 requests stops and waits, then rechecks the marker and Runs before deleting
 the exact set atomically. Success returns `{ "accepted": true }`; unlisted
-descendants are not deleted. Neither operation has a CLI or model-tool binding.
+descendants are not deleted. [CLI bindings](../guides/cli-reference.md#delete-an-exact-thread-set) pass the literal IDs and owner marker without changing the IPC contract. Neither operation has a model-tool binding.
 
 The v16 additions for [artifacts, retained history export/Thread import, and
 Thread-owned services](protocol-versions/16.md) retain their individual cursor
