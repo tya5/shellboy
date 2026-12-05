@@ -116,6 +116,12 @@ setting is added; explicit rebuild mode is saved with its space. See
 
 ## Explicit instruction references (#51)
 
+People can enable or disable instruction layers through `layer update --enabled`.
+The owner database stores the enabled flag at the layer's own scope. This includes
+per-Thread AGENTS.md and global launch instruction files (by launch identity).
+Disabled layers remain inspectable but are not read into newly prepared Turns.
+An existing Turn, including a retry, keeps its saved instruction snapshot.
+
 The [per-Thread instruction reference contract](agents-reference.md) supersedes
 previous fixed-reference wording: explicit create/set/fork selection is allowed,
 while cwd changes alone never rediscover instructions and same-Turn retry

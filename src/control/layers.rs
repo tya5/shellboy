@@ -253,7 +253,7 @@ fn point(
             // A toggle alone does not replace the registration or invalidate a selected file read.
             let registration = source.as_ref().map(|_| uuid::Uuid::new_v4().to_string());
             let sql = if action == Action::Add {
-                "INSERT INTO instruction_layer(thread_id,owner,id,registration_id,layer_order,source_json) VALUES (?1,?2,?3,?4,COALESCE(?5,0),?6) ON CONFLICT DO NOTHING RETURNING id,owner,layer_order,source_json,registration_id,enabled"
+                "INSERT INTO instruction_layer(thread_id,owner,id,registration_id,layer_order,source_json,enabled) VALUES (?1,?2,?3,?4,COALESCE(?5,0),?6,COALESCE(?7,1)) ON CONFLICT DO NOTHING RETURNING id,owner,layer_order,source_json,registration_id,enabled"
             } else {
                 "UPDATE instruction_layer SET registration_id=COALESCE(?4,registration_id),layer_order=COALESCE(?5,layer_order),source_json=COALESCE(?6,source_json),enabled=COALESCE(?7,enabled) WHERE thread_id IS ?1 AND owner=?2 AND id=?3 RETURNING id,owner,layer_order,source_json,registration_id,enabled"
             };
@@ -267,9 +267,8 @@ fn point(
                 source_json,
                 args.enabled
             ];
-            let count = stmt.parameter_count();
             let layer = stmt
-                .query_row(&args[..count], read_layer)
+                .query_row(args, read_layer)
                 .optional()
                 .map_err(storage_failure)?
                 .ok_or_else(|| {
@@ -731,6 +730,79 @@ fn encode(value: impl serde::Serialize) -> Result<Value, ApiError> {
 mod layer_read_tests {
     use super::*;
     use crate::ipc;
+
+    #[tokio::test]
+    async fn launch_layer_enabled_survives_restart_and_omission() {
+        let root = tempfile::tempdir().unwrap();
+        let cwd = root.path();
+        let config = cwd.join("config.toml");
+        let data = cwd.join("data");
+        let file = cwd.join("launch.md");
+        std::fs::write(&config, "").unwrap();
+        std::fs::write(&file, "launch marker").unwrap();
+        let mut saved_id = None;
+        for paths in [vec![file.clone()], vec![], vec![file.clone()]] {
+            let launched = !paths.is_empty();
+            let owner = crate::app::DataOwner::start_with_localized_progress(
+                Some(config.clone()),
+                Some(data.clone()),
+                cwd.into(),
+                None,
+                crate::cli::ServeArgs {
+                    instructions: paths,
+                    docs_source: vec![],
+                },
+                |_, _| Ok(()),
+                |_, _, _| {},
+            )
+            .await
+            .unwrap();
+            let control = Control::new(&owner, cwd.into());
+            let list = || {
+                control.layer_list(LayerListArgs {
+                    thread_id: None,
+                    limit: 50,
+                    cursor: None,
+                })
+            };
+            let listed = list().await.unwrap();
+            let items = listed["items"].as_array().unwrap();
+            if !launched {
+                assert!(items.is_empty());
+            } else if let Some(id) = &saved_id {
+                assert_eq!(items[0]["id"], *id);
+                assert_eq!(items[0]["enabled"], false);
+                assert_eq!(items[0]["bytes"], "launch marker".len());
+            } else {
+                assert_eq!(items[0]["enabled"], true);
+                let id = items[0]["id"].as_str().unwrap().to_owned();
+                let response = control
+                    .request(Request::new(
+                        format!(
+                            "{}:{}",
+                            control.store.operation_epoch.current(),
+                            uuid::Uuid::new_v4()
+                        ),
+                        Command::LayerUpdate(LayerArgs {
+                            thread_id: None,
+                            id: Some(id.clone()),
+                            owner: Some("launch".into()),
+                            file: None,
+                            text: None,
+                            order: None,
+                            registration_id: None,
+                            enabled: Some(false),
+                        }),
+                    ))
+                    .await;
+                assert!(response.ok, "{:?}", response.error);
+                assert_eq!(list().await.unwrap()["items"][0]["enabled"], false);
+                saved_id = Some(id);
+            }
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }
+    }
 
     #[tokio::test]
     async fn layer_read_refuses_issued_shell_origin_that_can_read_metadata() {

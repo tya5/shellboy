@@ -8443,6 +8443,12 @@
     "LayerArgs": {
       "additionalProperties": false,
       "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "file": {
           "type": [
             "string",
