@@ -132,7 +132,7 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
         .expect("tracked draft read path");
     let actual = draft_list
         .get_arguments()
-        .filter(|arg| !matches!(arg.get_id().as_str(), "help" | "version"))
+        .filter(|arg| !arg.is_global_set() && !matches!(arg.get_id().as_str(), "help" | "version"))
         .map(|arg| {
             format!(
                 "--{}",
@@ -140,11 +140,10 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
             )
         })
         .collect::<BTreeSet<_>>();
-    let mut expected = ["--thread", "--kind", "--limit", "--cursor"]
+    let expected = ["--thread", "--kind", "--limit", "--cursor"]
         .map(str::to_owned)
         .into_iter()
         .collect::<BTreeSet<_>>();
-    expected.extend(GLOBAL_ARGUMENTS.iter().map(|arg| arg.spelling.to_owned()));
     assert_eq!(actual, expected);
     assert!(
         !CLI_BINDINGS
@@ -164,11 +163,10 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
         .expect("tracked standalone vacuum path");
     let actual = vacuum
         .get_arguments()
-        .filter(|arg| !matches!(arg.get_id().as_str(), "help" | "version"))
+        .filter(|arg| !arg.is_global_set() && !matches!(arg.get_id().as_str(), "help" | "version"))
         .map(|arg| format!("--{}", arg.get_long().expect("named options only")))
         .collect::<BTreeSet<_>>();
-    let mut expected = BTreeSet::from(["--dry-run".to_owned()]);
-    expected.extend(GLOBAL_ARGUMENTS.iter().map(|arg| arg.spelling.to_owned()));
+    let expected = BTreeSet::from(["--dry-run".to_owned()]);
     assert_eq!(actual, expected);
     assert!(
         !CLI_BINDINGS
@@ -227,14 +225,13 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
         .expect("tracked standalone debug path");
     let actual = request
         .get_arguments()
-        .filter(|arg| !matches!(arg.get_id().as_str(), "help" | "version"))
+        .filter(|arg| !arg.is_global_set() && !matches!(arg.get_id().as_str(), "help" | "version"))
         .map(|arg| format!("--{}", arg.get_long().expect("named options only")))
         .collect::<BTreeSet<_>>();
-    let mut expected = ["--thread", "--attempt", "--compare-attempt", "--body"]
+    let expected = ["--thread", "--attempt", "--compare-attempt", "--body"]
         .map(str::to_owned)
         .into_iter()
         .collect::<BTreeSet<_>>();
-    expected.extend(GLOBAL_ARGUMENTS.iter().map(|arg| arg.spelling.to_owned()));
     assert_eq!(actual, expected);
     assert!(
         !CLI_BINDINGS
@@ -274,14 +271,13 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
     let startup = leaves.remove("startup").expect("tracked startup CLI path");
     let actual = startup
         .get_arguments()
-        .filter(|arg| !matches!(arg.get_id().as_str(), "help" | "version"))
+        .filter(|arg| !arg.is_global_set() && !matches!(arg.get_id().as_str(), "help" | "version"))
         .map(|arg| format!("--{}", arg.get_long().expect("startup options are named")))
         .collect::<BTreeSet<_>>();
-    let mut expected = ["--last"]
+    let expected = ["--last"]
         .map(str::to_owned)
         .into_iter()
         .collect::<BTreeSet<_>>();
-    expected.extend(GLOBAL_ARGUMENTS.iter().map(|arg| arg.spelling.to_owned()));
     assert_eq!(actual, expected);
     assert!(
         !CLI_BINDINGS

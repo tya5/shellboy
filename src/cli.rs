@@ -1081,11 +1081,11 @@ pub fn scheduled_command_argument_error(
     };
     grammar.build();
     let mut words = words.iter().peekable();
-    let work = declared_subcommand(&grammar, &mut words)?;
+    let work = declared_subcommand(&grammar, &mut words, true)?;
     if !matches!(work.get_name(), "schedule" | "service") {
         return None;
     }
-    let add = declared_subcommand(work, &mut words)?;
+    let add = declared_subcommand(work, &mut words, true)?;
     if add.get_name() != "add" {
         return None;
     }
@@ -1113,19 +1113,41 @@ pub fn scheduled_command_argument_error(
     ))
 }
 
-/// Identify the first command for diagnostics when the invocation did not parse.
-pub fn diagnostic_subcommand(mut grammar: clap::Command, words: &[String]) -> Option<String> {
-    grammar.build();
-    declared_subcommand(&grammar, &mut words.iter().peekable())
-        .map(|command| command.get_name().to_owned())
+pub enum DiagnosticFamily {
+    Json,
+    Exec,
+    Serve,
+}
+
+impl DiagnosticFamily {
+    /// Select framing only; Clap already rejected this invocation.
+    pub fn rejected(mut grammar: clap::Command, words: &[String]) -> Self {
+        grammar.build();
+        match declared_subcommand(&grammar, &mut words.iter().peekable(), false)
+            .map(clap::Command::get_name)
+        {
+            Some("serve") => Self::Serve,
+            Some("exec") => Self::Exec,
+            _ => Self::Json,
+        }
+    }
+
+    pub fn parsed(command: Option<&CliCommand>) -> Self {
+        match command {
+            Some(CliCommand::Serve(_)) => Self::Serve,
+            Some(CliCommand::Exec(_)) => Self::Exec,
+            _ => Self::Json,
+        }
+    }
 }
 
 fn declared_subcommand<'a>(
     command: &'a clap::Command,
     words: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
+    stop_at_terminator: bool,
 ) -> Option<&'a clap::Command> {
     while let Some(word) = words.next() {
-        if word == "--" {
+        if stop_at_terminator && word == "--" {
             return None;
         }
         if skip_declared_option(command, word, words) || word.starts_with('-') {

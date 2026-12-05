@@ -1,6 +1,9 @@
 use clap::FromArgMatches;
 use shellboy::{
-    cli::{CLI_CONTRACT_VERSION, Cli, CliCommand, ProtocolCommand, command_with_stability},
+    cli::{
+        CLI_CONTRACT_VERSION, Cli, CliCommand, DiagnosticFamily, ProtocolCommand,
+        command_with_stability,
+    },
     config::{PathEnvironment, resolve_cli_data_dir},
     ipc,
     protocol::{ApiError, ErrorCode, Origin, Response},
@@ -101,11 +104,9 @@ fn main() -> ExitCode {
                 .skip(1)
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect();
-            let command = shellboy::cli::diagnostic_subcommand(command_with_stability(), &words);
             return cli_argument_error(
                 cli_parse_error(&error, &words),
-                command.as_deref() == Some("serve"),
-                command.as_deref() == Some("exec"),
+                DiagnosticFamily::rejected(command_with_stability(), &words),
             );
         }
     };
@@ -122,8 +123,7 @@ fn main() -> ExitCode {
                 "current_cli_contract": CLI_CONTRACT_VERSION,
                 "request_may_have_been_applied": false,
             })),
-            matches!(cli.command, Some(CliCommand::Serve(_))),
-            matches!(cli.command, Some(CliCommand::Exec(_))),
+            DiagnosticFamily::parsed(cli.command.as_ref()),
         );
     }
     if matches!(
@@ -491,16 +491,17 @@ fn main() -> ExitCode {
         None => run_tui(cli, runtime),
     }
 }
-fn cli_argument_error(error: ApiError, serve: bool, exec: bool) -> ExitCode {
-    if serve {
-        return shellboy::serve::startup_error(error);
+fn cli_argument_error(error: ApiError, family: DiagnosticFamily) -> ExitCode {
+    match family {
+        DiagnosticFamily::Serve => shellboy::serve::startup_error(error),
+        DiagnosticFamily::Exec => {
+            let mut outcome = shellboy::exec_client::Outcome::input(&error.message);
+            outcome.diagnostics["error"] =
+                serde_json::to_value(error).expect("argument error JSON");
+            emit_exec(outcome)
+        }
+        DiagnosticFamily::Json => print_error(error, None),
     }
-    if exec {
-        let mut outcome = shellboy::exec_client::Outcome::input(&error.message);
-        outcome.diagnostics["error"] = serde_json::to_value(error).expect("argument error JSON");
-        return emit_exec(outcome);
-    }
-    print_error(error, None)
 }
 
 fn emit_exec(outcome: shellboy::exec_client::Outcome) -> ExitCode {
