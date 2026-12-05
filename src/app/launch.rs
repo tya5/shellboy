@@ -14,17 +14,24 @@ pub(crate) struct LaunchInputs {
 
 impl LaunchInputs {
     pub(super) fn prepare(options: crate::cli::ServeArgs, cwd: &Path) -> Result<Self, ApiError> {
+        let mut occurrences = std::collections::HashMap::new();
         let layers = options
             .instructions
             .into_iter()
             .enumerate()
             .map(|(i, path)| {
-                let source = LayerSource::File { path };
+                let source = LayerSource::File { path: path.clone() };
                 source
                     .validate()
                     .map_err(|message| ApiError::new(ErrorCode::InvalidArgument, message))?;
+                let digest =
+                    crate::digest::sha256_hex(path.to_str().expect("validated UTF-8 path"));
+                let occurrence = occurrences.entry(digest.clone()).or_insert(0);
+                let id = format!("launch-{digest}-{occurrence}");
+                *occurrence += 1;
                 Ok(Layer {
-                    id: format!("launch-{}", uuid::Uuid::new_v4()),
+                    id,
+                    enabled: true,
                     owner: "launch".into(),
                     order: i as i64,
                     source,

@@ -528,6 +528,7 @@ mod extra_instruction_request_tests {
                 .prepare_head(
                     root.path().into(),
                     path.clone(),
+                    true,
                     static_layers(&[client.clone(), common.clone()]),
                     vec![],
                     CORE_PREAMBLE,
