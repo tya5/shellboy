@@ -343,6 +343,19 @@ startup is the recovery path if shutdown did not finish. Consumption publishes
 the snapshot and removes its staging rows and header atomically. See #364 for
 staging left behind by a deleted Thread or an invalid path cursor.
 
+Discovery reads the existing partial Run/Turn indexes, the tool-group recovery
+candidate table, and the `wait.pending.` primary-key range. Waits with a caller
+belong only to that Thread; callerless waits can name Threads or reference a
+Run, Turn, or shell execution. Deduplicate candidates and look up non-deleted
+Threads by ID. Existing staged headers are discovered separately for
+consumption, including headers on deleted Threads.
+
+Migration `next_interruption_capture_headers` builds a partial index for capture
+headers. The existing context index has a different predicate and includes
+ordinary context changes, so it cannot supply this bounded read. Building the
+index once scans the event table and evaluates the header predicate; only
+matching headers occupy the index. Settlement and staging writes are unchanged.
+
 Thread deletion removes that Thread's unpublished capture rows and header in
 the deletion transaction, leaving published history alone. At recovery, a
 deleted target's remaining staging is discarded without publication. A live

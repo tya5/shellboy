@@ -1134,3 +1134,6 @@ mod stop_reason_review_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod discovery_tests;
