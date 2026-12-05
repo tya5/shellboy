@@ -531,14 +531,29 @@ impl Control {
                     };
                     let applied = if let Some(thread) = exact.as_deref() {
                         use crate::instructions::PageLayer;
-                        let page: Vec<_> = rows.iter().take(limit).map(|(stage, layer)| {
-                            if *stage == Stage::Project { PageLayer::Project } else {
-                                PageLayer::Layer { thread: stage.thread_scoped(), launch: *stage == Stage::Launch,
-                                    owner: &layer.owner, id: &layer.id, registration: layer.registration_id.as_deref() }
-                            }
-                        }).collect();
-                        Some(crate::instructions::latest_page_membership(db, thread, &page)?)
-                    } else { None };
+                        let page: Vec<_> = rows
+                            .iter()
+                            .take(limit)
+                            .map(|(stage, layer)| {
+                                if *stage == Stage::Project {
+                                    PageLayer::Project
+                                } else {
+                                    PageLayer::Layer {
+                                        thread: stage.thread_scoped(),
+                                        launch: *stage == Stage::Launch,
+                                        owner: &layer.owner,
+                                        id: &layer.id,
+                                        registration: layer.registration_id.as_deref(),
+                                    }
+                                }
+                            })
+                            .collect();
+                        Some(crate::instructions::latest_page_membership(
+                            db, thread, &page,
+                        )?)
+                    } else {
+                        None
+                    };
                     Ok(Ok((rows, applied)))
                 }
             })
