@@ -729,18 +729,31 @@ SELECT CASE WHEN bundled THEN CASE WHEN json_type(doc, '$.local_hash') = 'text'
            WHERE CASE WHEN type = 'object' THEN json_type(value, '$.path') = 'text' ELSE 0 END
        ) END,
        CASE WHEN ?5 IS NOT NULL THEN (
-           SELECT json_group_array(matched) FROM (
-               SELECT CASE WHEN page.value ->> '$.scope' = 'project' THEN local_present
-               ELSE EXISTS (
-                   SELECT 1 FROM json_each(doc, CASE WHEN page.value ->> '$.thread' THEN '$.components' ELSE '$.extra' END) AS entry
-                   WHERE CASE WHEN entry.type = 'object' THEN
-                       entry.value ->> '$.owner' = page.value ->> '$.owner'
-                       AND entry.value ->> '$.id' = page.value ->> '$.id'
-                       AND entry.value ->> '$.registration_id' IS page.value ->> '$.registration'
-                       AND COALESCE(entry.value ->> '$.launch_provided',0) = (page.value ->> '$.launch')
-                   ELSE 0 END
-               ) END AS matched FROM json_each(?5) AS page ORDER BY page.key
+           WITH page_keys AS MATERIALIZED (
+               SELECT key AS position, value ->> '$.scope' AS scope,
+                      value ->> '$.thread' AS thread, value ->> '$.owner' AS owner,
+                      value ->> '$.id' AS id, value ->> '$.registration' AS registration,
+                      value ->> '$.launch' AS launch
+               FROM json_each(?5)
+           ), sections(thread, path) AS (VALUES (0, '$.extra'), (1, '$.components')),
+           matches AS MATERIALIZED (
+               -- Keep the manifest walks outside the page-key lookup.
+               SELECT DISTINCT page.position
+               FROM sections
+               CROSS JOIN json_each(doc, sections.path) AS entry
+               CROSS JOIN page_keys AS page
+               WHERE entry.type = 'object'
+                 AND page.thread = sections.thread
+                 AND page.owner = entry.value ->> '$.owner'
+                 AND page.id = entry.value ->> '$.id'
+                 AND page.registration IS entry.value ->> '$.registration_id'
+                 AND page.launch = COALESCE(entry.value ->> '$.launch_provided',0)
            )
+           SELECT json_group_array(
+               CASE WHEN page.scope = 'project' THEN local_present ELSE matches.position IS NOT NULL END
+               ORDER BY page.position
+           )
+           FROM page_keys AS page LEFT JOIN matches USING (position)
        ) END
 FROM projected")
     });
