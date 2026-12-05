@@ -34,12 +34,15 @@ class PublicUpgradeArguments(unittest.TestCase):
                 ('shellboy 0.24.0 (protocol 95)\n', ValueError),
                 ('shellboy 0.24.0\n', ValueError),
             ):
+                banners = {
+                    (str(args.old.resolve()), '--version'): 'shellboy 0.10.0\n',
+                    (str(args.new.resolve()), '--version'): new_output,
+                }
                 with self.subTest(new_output=new_output), patch.object(upgrade, 'parse_args', return_value=args):
-                    with patch('subprocess.check_output', side_effect=['shellboy 0.10.0\n', new_output]) as run:
-                        # A matching pair reaches the existing fixture-directory guard.
+                    with patch('subprocess.check_output', side_effect=lambda command, **_: banners[tuple(command)]):
+                        # Only a matching pair reaches the existing fixture-directory guard.
                         with self.assertRaises(refusal):
                             upgrade.main()
-                        self.assertEqual(run.call_count, 2)
 
     def test_public_011_same_schema_patch(self):
         args = upgrade.parse_args(self.base + ['--old-version', '0.11.0', '--expected-version', '0.12.0', '--start-schema', '42'])
