@@ -23,40 +23,57 @@ pub(crate) fn released_by_prune(db: &rusqlite::Connection, id: &str) -> rusqlite
 
 const CONSUMERS: &str = "WITH RECURSIVE consumers(id) AS(SELECT ?1 UNION SELECT r.output_node_id FROM consumers c JOIN replacement_source s ON s.source_node_id=c.id JOIN replacement r ON r.id=s.replacement_id AND r.state<>'pruned')";
 
-/// Evaluate the same retention rules with a proposed set of replacement releases.
-/// The result includes a work count so the caller can bound repeated qualification.
-pub(super) fn preview_prune_roots(
+/// Evaluate the shared retention predicate after a proposed release. Charge
+/// both visited nodes and reverse edges before admitting them to the walk.
+pub(super) fn preview_prune_roots<'a>(
     db: &rusqlite::Connection,
-    sources: &str,
-    replacements: &str,
-    limit: usize,
-) -> rusqlite::Result<(usize, Vec<String>)> {
-    static QUERY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    sources: impl IntoIterator<Item = &'a str>,
+    selected: &std::collections::HashSet<&str>,
+    selected_sources: &std::collections::HashSet<&str>,
+    thread: &str,
+    budget: &mut usize,
+) -> rusqlite::Result<Option<Vec<String>>> {
+    static ROOTS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         let roots = ROOT_PREDICATE.replace(
-            "pr.state='pruned'",
-            "(pr.state='pruned' OR pr.id IN (SELECT value FROM selected))",
+            "AND NOT EXISTS(SELECT 1 FROM replacement_source ps",
+            "AND (?2 IS NULL OR t.id<>?2) AND NOT EXISTS(SELECT 1 FROM replacement_source ps",
         );
-        format!("WITH RECURSIVE selected AS MATERIALIZED (SELECT value FROM json_each(?2)),
-            consumers(source,id) AS MATERIALIZED (
-                SELECT value,value FROM json_each(?1)
-                UNION SELECT c.source,r.output_node_id FROM consumers c
-                JOIN replacement_source s ON s.source_node_id=c.id
-                JOIN replacement r ON r.id=s.replacement_id AND r.state<>'pruned'
-                WHERE r.id NOT IN (SELECT value FROM selected) LIMIT ?3
-            )
-            SELECT (SELECT count(*) FROM consumers),
-                   (SELECT json_group_array(source) FROM (
-                       SELECT DISTINCT c.source FROM consumers c JOIN node n ON n.id=c.id WHERE {roots}
-                   ))")
+        format!("SELECT EXISTS(SELECT 1 FROM node n WHERE n.id=?1 AND ({roots}))")
     });
-    let (visited, kept): (i64, String) = db.prepare_cached(&QUERY)?.query_row(
-        rusqlite::params![sources, replacements, (limit + 1) as i64],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    Ok((
-        visited as usize,
-        serde_json::from_str(&kept).expect("JSON array of node IDs"),
-    ))
+    let mut root = db.prepare_cached(&ROOTS)?;
+    let mut reverse = db.prepare_cached("SELECT r.id,r.output_node_id FROM replacement_source s INDEXED BY replacement_source_reverse JOIN replacement r ON r.id=s.replacement_id WHERE s.source_node_id=?1 AND r.state<>'pruned'")?;
+    let mut kept = Vec::new();
+    for source in sources {
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![source.to_owned()];
+        while let Some(node) = stack.pop() {
+            if !seen.insert(node.clone()) {
+                continue;
+            }
+            let Some(left) = budget.checked_sub(1) else {
+                return Ok(None);
+            };
+            *budget = left;
+            let released_owner = selected_sources.contains(node.as_str()).then_some(thread);
+            if root.query_row(rusqlite::params![node, released_owner], |r| {
+                r.get::<_, bool>(0)
+            })? {
+                kept.push(source.to_owned());
+                break;
+            }
+            let mut edges = reverse.query([node])?;
+            while let Some(row) = edges.next()? {
+                let Some(left) = budget.checked_sub(1) else {
+                    return Ok(None);
+                };
+                *budget = left;
+                if !selected.contains(row.get::<_, String>(0)?.as_str()) {
+                    stack.push(row.get(1)?);
+                }
+            }
+        }
+    }
+    Ok(Some(kept))
 }
 
 /// Current roots only, without the ownerless-history visibility fallback.

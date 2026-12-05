@@ -198,7 +198,7 @@ pub fn prune_thread(
     // can restore a provenance root for other units, so requalify the remaining set.
     let mut kept = HashSet::new();
     let mut kept_units = 0usize;
-    let mut remaining_work = CLOSURE_LIMIT;
+    let mut remaining_work = CLOSURE_LIMIT * 2;
     loop {
         let originals: std::collections::BTreeSet<_> = chosen
             .iter()
@@ -208,15 +208,21 @@ pub fn prune_thread(
         if originals.is_empty() {
             break;
         }
-        let ids: Vec<_> = chosen.iter().map(|c| &c.id).collect();
-        let (visited, protected) = super::reachability::preview_prune_roots(
+        let ids = chosen.iter().map(|c| c.id.as_str()).collect();
+        let selected_sources = chosen
+            .iter()
+            .flat_map(|c| c.sources.iter().map(String::as_str))
+            .collect();
+        let protected = super::reachability::preview_prune_roots(
             tx,
-            &serde_json::to_string(&originals).expect("IDs encode"),
-            &serde_json::to_string(&ids).expect("IDs encode"),
-            remaining_work,
+            originals.into_iter().map(String::as_str),
+            &ids,
+            &selected_sources,
+            thread,
+            &mut remaining_work,
         )
-        .map_err(sql_error)?;
-        remaining_work = remaining_work.checked_sub(visited).ok_or_else(too_large)?;
+        .map_err(sql_error)?
+        .ok_or_else(too_large)?;
         if protected.is_empty() {
             break;
         }
@@ -301,6 +307,12 @@ pub fn prune_thread(
     }
     result["dry_run"] = json!(confirm.is_none());
     result["preview_marker"] = json!(marker);
+    // Leave room for the response envelope and the eventual job ID.
+    if serde_json::to_vec(&result).expect("result encodes").len()
+        > crate::protocol::MAX_FRAME_BYTES - 8 * crate::protocol::MAX_OPAQUE_TOKEN_BYTES
+    {
+        return Err(too_large());
+    }
     let mut gc_job_id = Value::Null;
     if confirm.is_some() && !ids.is_empty() {
         let ids: Vec<_> = ids.into_iter().collect();
