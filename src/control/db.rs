@@ -79,6 +79,7 @@ pub struct DraftSendOptions {
     /// Control's canonical preflight-independent request hash; never a wire field.
     #[doc(hidden)]
     pub request_fingerprint: Option<String>,
+    pub(crate) registration_basis: Option<crate::attachments::RegistrationBasis>,
 }
 
 /// Original human draft request identity, available before filesystem planning.
@@ -851,6 +852,9 @@ impl Store {
                             Some(json!(revision)),
                             "Draft attachment selection changed; retry from the retained draft",
                         ));
+                    }
+                    if let Some(basis) = &options.registration_basis {
+                        basis.validate(tx, &target)?;
                     }
                     let external = options.external_send.as_ref();
                     let human = external.is_none();

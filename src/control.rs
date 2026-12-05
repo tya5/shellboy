@@ -979,12 +979,19 @@ impl Control {
                 .prepare_draft_submission(&operation_id, thread_id.as_deref(), submission, None)
                 .await?;
         }
-        let (files, revision) = if let Some(thread) = &thread_id {
-            let plan = self
+        let files = if let Some(thread) = &thread_id {
+            let (plan, basis) = self
                 .attachments
-                .plan_add(thread, files, self.stop.child_token())
+                .plan_draft_add(thread, files, self.stop.child_token())
                 .await?;
-            (plan.files, Some(plan.selection_revision))
+            if options.external_send.is_some() && options.expected_selection_revision.is_none() {
+                options.registration_basis = Some(basis);
+            } else {
+                options
+                    .expected_selection_revision
+                    .get_or_insert(plan.selection_revision);
+            }
+            plan.files
         } else {
             let cwd = args
                 .cwd
@@ -1012,9 +1019,8 @@ impl Control {
                 if total>request_limit{return Err(ApiError::new(ErrorCode::InputLimit,"Protected draft attachments exceed the request raw-byte limit; reduce or split them"));}
                 Ok(planned)
             }).await?;
-            (files, None)
+            files
         };
-        options.expected_selection_revision = options.expected_selection_revision.or(revision);
         match self
             .store
             .send_draft_content(operation_id, args, thread_id, content, files, options)
@@ -1068,6 +1074,7 @@ impl Control {
             expected_selection_revision,
             expected_source_message: args.expected_source_message,
             request_fingerprint: None,
+            registration_basis: None,
         };
         if let Some(edit) = edit {
             self.edit_ordered_request(
