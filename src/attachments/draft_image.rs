@@ -98,6 +98,11 @@ impl AttachmentService {
                 "Image upload targets a different owner instance",
             ));
         }
+        if matches!(args.action, DraftImageAction::Limits) {
+            return Ok(DraftImageResult::Limits {
+                request_bytes: self.config.limits.attachment_request_bytes,
+            });
+        }
         let mut state = self.draft_images.lock().await;
         if state
             .transfer
@@ -107,6 +112,7 @@ impl AttachmentService {
             state.transfer = None;
         }
         match args.action {
+            DraftImageAction::Limits => unreachable!("limits do not touch transfer state"),
             DraftImageAction::Begin {
                 encoded_bytes,
                 filename,

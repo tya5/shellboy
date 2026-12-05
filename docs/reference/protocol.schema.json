@@ -3828,6 +3828,19 @@
         {
           "additionalProperties": false,
           "properties": {
+            "type": {
+              "const": "limits",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "encoded_bytes": {
               "format": "uint64",
               "minimum": 0,
@@ -20529,6 +20542,24 @@
     "draft.image": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "oneOf": [
+        {
+          "properties": {
+            "request_bytes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "limits",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_bytes"
+          ],
+          "type": "object"
+        },
         {
           "properties": {
             "type": {

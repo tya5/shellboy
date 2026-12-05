@@ -465,7 +465,7 @@ impl Command {
             | Self::DocsSourceGet(_)
             | Self::DocsSourceList(_)
             | Self::ConfigGet(_) => true,
-            Self::DraftImage(_) => false,
+            Self::DraftImage(args) => matches!(args.action, DraftImageAction::Limits),
             Self::OwnerShutdown(_)
             | Self::ThreadImport(_)
             | Self::ThreadCreate(_)

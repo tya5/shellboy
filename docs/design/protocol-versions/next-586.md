@@ -9,4 +9,8 @@ message to an existing Thread. It carries `sender_label`, `max_model_requests`,
 and `resume_recovery`; absent `external_send` keeps the owner composer's
 behavior. No model Origin is allowed on native draft transfer or submit.
 
+`draft.image` adds a native `limits` action that returns the selected owner's
+loaded raw attachment batch `request_bytes`. It does not use the draft ID
+to find a transfer, change transfer state, or create an operation receipt.
+
 See [External CLI attachment send](../protocol.md#external-cli-attachment-send-586).

@@ -576,6 +576,7 @@ pub const DRAFT_IMAGE_CHUNK_BYTES: usize = 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DraftImageResult {
+    Limits { request_bytes: u64 },
     Begun { upload_id: String },
     Appended { received_bytes: u64 },
     Committed { attachment: DraftImageAttachment },
