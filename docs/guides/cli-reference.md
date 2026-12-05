@@ -1780,9 +1780,10 @@ Recovery rewind is available as `shellboy thread rewind --thread THREAD_ID --nod
 
 On add and update, the CLI joins a relative file path, and the relative folder of `shellboy-app:./dir`, to its own current working directory before sending it. It drops `.` components lexically after joining. It does not check file existence, resolve symlinks, or normalize `..` beyond the path join. Absolute paths, URLs and other custom-scheme URIs are left unchanged. The owner stores the resulting string without resolving it against its own working directory.
 
-Artifact operations return metadata only. For content, use the producing
-service's endpoint for an app, or read the local path from a client on the owner
-machine.
+Artifact operations return metadata only. Registering a folder does not serve it
+or bind it to a service. App content must be reachable separately, through a
+supported local folder reader or an independently configured service endpoint.
+A client on the owner machine can read a local file path directly.
 
 The native `draft.image` transfer is not a CLI command. It accepts PNG, JPEG, GIF, and WebP as images, or `kind: file` with the original `filename`. Core keeps the original bytes in the same managed store. Ordinary file delivery rules still apply. See [Attachments](attachments.md).
 
