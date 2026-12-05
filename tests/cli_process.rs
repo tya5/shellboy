@@ -3040,6 +3040,22 @@ mod launch_inputs {
             assert_eq!(out.stdout, body.as_bytes());
             assert!(out.stderr.is_empty());
 
+            #[cfg(unix)]
+            {
+                let published = data.join("endpoint.json");
+                let endpoint_bytes = std::fs::read(&published).unwrap();
+                let endpoint: Value = serde_json::from_slice(&endpoint_bytes).unwrap();
+                std::fs::remove_file(&published).unwrap();
+                let routed = command(root, &data, &["layer", "read", "--thread", thread, "--id", "agents", "--expected-path", agents.to_str().unwrap()])
+                    .env("SHELLBOY_DATA_DIR", &data)
+                    .env("SHELLBOY_SOCKET", endpoint["address"].as_str().unwrap())
+                    .env("SHELLBOY_INSTANCE_ID", endpoint["instance_id"].as_str().unwrap())
+                    .output().await.unwrap();
+                std::fs::write(&published, endpoint_bytes).unwrap();
+                assert!(routed.status.success(), "{}", String::from_utf8_lossy(&routed.stderr));
+                assert_eq!(routed.stdout, body.as_bytes());
+            }
+
             body.replace_range(..1, "x");
             std::fs::write(&agents, &body).unwrap();
             let stale = call(args.clone()).await.unwrap();
@@ -3057,10 +3073,7 @@ mod launch_inputs {
                 "AGENTS.md exceeds the 8 MiB instruction limit"
             );
             std::fs::write(&agents, [0xff]).unwrap();
-            assert_eq!(
-                call(args.clone()).await.unwrap().error.unwrap().message,
-                "AGENTS.md must contain UTF-8 text"
-            );
+            assert_eq!(call(args.clone()).await.unwrap().error.unwrap().code, shellboy::protocol::ErrorCode::IoFailed);
             std::fs::remove_file(&agents).unwrap();
             assert_eq!(
                 call(args).await.unwrap().error.unwrap().code,

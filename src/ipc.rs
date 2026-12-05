@@ -454,6 +454,28 @@ pub async fn call(
         .map(|(_, response)| response)
 }
 
+/// Select the owner endpoint once for a sequence of read requests. Each
+/// connection validates the selected instance before sending its request.
+pub struct ReadEndpoint(Endpoint);
+
+impl ReadEndpoint {
+    pub async fn select(data_dir: &Path) -> Result<Self, ApiError> {
+        Ok(Self(match environment_endpoint(data_dir)? {
+            Some(endpoint) => endpoint,
+            None => read_endpoint(data_dir).await?,
+        }))
+    }
+
+    pub async fn call(
+        &self,
+        command: Command,
+        operation_id: Option<String>,
+        origin: Option<Origin>,
+    ) -> Result<Response<Value>, ApiError> {
+        connect(self.0.clone(), command, operation_id, origin).await
+    }
+}
+
 /// Return the validated Welcome and response from the same request connection.
 pub async fn call_with_welcome(
     data_dir: &Path,

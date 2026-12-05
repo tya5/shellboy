@@ -395,9 +395,8 @@ impl Control {
         args: LayerReadArgs,
         operation_id: &str,
     ) -> Result<Value, ApiError> {
-        let declaration = self.read_declaration(args.clone()).await?;
-        let (path, cwd) = declaration.clone();
         let cursor = args.cursor.clone();
+        let (path, cwd) = self.read_declaration(args).await?;
         let operation_id = operation_id.to_owned();
         let page = self
             .store
@@ -426,12 +425,6 @@ impl Control {
                 )
             })
             .await?;
-        if self.read_declaration(args).await? != declaration {
-            return Err(fail(
-                ErrorCode::OperationConflict,
-                "Instruction layer declaration changed; select it again",
-            ));
-        }
         encode(page)
     }
 

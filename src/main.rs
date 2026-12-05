@@ -520,19 +520,16 @@ async fn stream_layer(
 ) -> Result<Response<serde_json::Value>, ApiError> {
     use shellboy::protocol::{Command, LayerReadResult};
     use std::io::Write;
+    let endpoint = ipc::ReadEndpoint::select(data_dir).await?;
     let mut facts = None;
-    let mut instance = None;
     loop {
-        let command = Command::LayerRead(args.clone());
-        let reply = if let Some(instance) = instance.as_deref() {
-            ipc::call_selected(data_dir, instance, command, operation_id.clone(), None).await?
-        } else {
-            let (welcome, reply) =
-                ipc::call_with_welcome(data_dir, command, operation_id.clone(), origin.clone())
-                    .await?;
-            instance = Some(welcome.instance_id);
-            reply
-        };
+        let reply = endpoint
+            .call(
+                Command::LayerRead(args.clone()),
+                operation_id.clone(),
+                origin.clone(),
+            )
+            .await?;
         let page = serde_json::from_value::<LayerReadResult>(reply.result.ok_or_else(|| {
             reply.error.unwrap_or_else(|| {
                 ApiError::new(
