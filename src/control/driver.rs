@@ -656,13 +656,18 @@ async fn turn_instructions(
     }
     let thread = snapshot.thread.clone();
     let launch = control.launch.clone();
-    let (global, components) = control
+    let (global, components, project_enabled) = control
         .store
         .database
         .call(move |db| {
             Ok((
                 super::layers::capture_globals(db, &launch.layers)?,
                 super::layers::scoped_layers(db, Some(&thread))?,
+                db.query_row(
+                    "SELECT agents_enabled FROM thread WHERE id=?1",
+                    [&thread],
+                    |r| r.get(0),
+                )?,
             ))
         })
         .await
@@ -673,6 +678,7 @@ async fn turn_instructions(
         .prepare_head(
             snapshot.cwd.clone(),
             snapshot.agents.clone(),
+            project_enabled,
             global,
             components,
             request::CORE_PREAMBLE,

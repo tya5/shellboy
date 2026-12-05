@@ -1150,16 +1150,29 @@ impl Validate for Command {
                     a.id.as_deref()
                         .ok_or_else(|| invalid("Layer ID is required"))?;
                 let owner = a.owner.as_deref().unwrap_or("user");
-                let project_scope = if matches!(self, Self::LayerGet(_)) {
+                let write = matches!(self, Self::LayerAdd(_) | Self::LayerUpdate(_));
+                let update = matches!(self, Self::LayerUpdate(_));
+                let toggle_only = update
+                    && a.enabled.is_some()
+                    && a.file.is_none()
+                    && a.text.is_none()
+                    && a.order.is_none();
+                let project_scope = if matches!(self, Self::LayerGet(_)) || toggle_only {
                     a.thread_id.as_deref()
                 } else {
                     None
                 };
                 crate::instructions::ProjectLayer::select(project_scope, owner, id)
                     .map_err(invalid)?;
-                if matches!(self, Self::LayerAdd(_) | Self::LayerUpdate(_)) {
+                if a.enabled.is_some() && !update {
+                    return Err(invalid("Only layer update accepts enabled"));
+                }
+                if write {
                     if a.registration_id.is_some() {
                         return Err(invalid("A registration selector is only for removal"));
+                    }
+                    if toggle_only {
+                        return Ok(());
                     }
                     layer_source(a)?.validate().map_err(invalid)
                 } else if a.text.is_some()
