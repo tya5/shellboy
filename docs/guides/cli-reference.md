@@ -130,6 +130,12 @@ The local owner handshake exposes `protocol_version` (use `shellboy protocol sch
 
 `--operation-id` is accepted by every command. Standalone commands ignore it, and multi-RPC clients such as `exec` and `chat` use their own per-step IDs. Without an explicit ID, a single owner RPC gets an instance-specific operation ID. For mutations/wait, resending `--operation-id` with the same ID, content, and caller retrieves retained results; changed content yields `operation_conflict`. Reads reobserve under the same ID and create no receipt for themselves. Message acceptance and receipt share one transaction. An accepted side-effect intent with unknown outcome may return pending: **this does not justify reissuing it under another ID**. Inspect `operation get --operation ID` `state` / `outcome` and target state. Old-instance IDs query saved receipts, never execute as new operations. Mutation replay of an unsaved old ID or expired outcome yields `operation_expired`; querying a missing receipt yields `operation_not_found`. Current-instance terminal outcomes may be collected after 24 hours during maintenance or under pressure, retaining expiry metadata to prevent reexecution. Pending and unapplied references remain protected. Check `result_expired` / `replay_policy`; do not blindly repeat a mutation under a new ID after its result disappears.
 
+**Exception — `message send` with attachments.** `--attach-file` and
+`--attachments-stdin` upload first and use `--operation-id` only for the final
+submit. Re-running the command uploads a new draft and cannot replay the saved
+submission. If submit is uncertain, use `operation get --operation ID` with the
+final submit ID, not another attachment send under either the same or a fresh ID.
+
 For important changes, explicitly retain an ID in the already known same-instance form `INSTANCE:YOUR_UNIQUE_NONCE` so acceptance can be investigated after disconnection. The instance component matches an operation_id returned by that owner. Do not reuse Run/Turn/message/node IDs as operation IDs.
 
 For a received ask, History's `provenance.message.expect_reply: true` identifies the ask, and its `node_id` is the message ID even after a reply. Read current reply state with `shellboy message get --message MESSAGE_ID`; History does not report reply state or the reply node for the ask.

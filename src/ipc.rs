@@ -518,7 +518,8 @@ pub async fn call_selected(
     if endpoint.instance_id != instance {
         return Err(endpoint_mismatch());
     }
-    connect_with_capability(endpoint, command, operation_id, None, None, announce)
+    let required = matches!(command, Command::IdResolve(_)).then_some("id.resolve");
+    connect_with_capability(endpoint, command, operation_id, None, required, announce)
         .await
         .map(|(_, response)| response)
 }

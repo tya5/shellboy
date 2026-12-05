@@ -1,11 +1,14 @@
-use super::{MessageSendOptions, read_text, resolve_conversation_ids};
+use super::{
+    ConversationIds, MessageSendOptions, read_text, resolve_id_arguments, resolved_owner_id,
+};
 use crate::{
-    attachments::{ImageFormat, clipboard::MAX_CLIPBOARD_RGBA_BYTES},
+    attachments::ImageFormat,
     ipc,
     protocol::{
-        ApiError, AttachmentKind, Command, DRAFT_IMAGE_CHUNK_BYTES, DraftExternalSend,
-        DraftImageAction, DraftImageArgs, DraftImageResult, DraftSubmitArgs, ErrorCode, Origin,
-        Response, ThreadCreateArgs, Validate, sender::validate_sender_label,
+        ApiError, AttachmentKind, Command, ConfigGetArgs, DRAFT_IMAGE_CHUNK_BYTES,
+        DraftExternalSend, DraftImageAction, DraftImageArgs, DraftImageResult, DraftSubmitArgs,
+        ErrorCode, IdResolveArgs, Origin, Response, ThreadCreateArgs, Validate,
+        sender::validate_sender_label,
     },
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -15,7 +18,21 @@ use shellboy_protocol::draft::{DraftSnapshot, MARKER, UiAttachment};
 use std::{io::Cursor, path::Path};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-const STDIN_LIMIT: usize = MAX_CLIPBOARD_RGBA_BYTES.div_ceil(3) * 4 + 1024 * 1024;
+// Envelope, names, MIME, whitespace, and independent padding for each item.
+const STDIN_OVERHEAD: u64 = 1024 * 1024;
+
+fn stdin_limit(batch_bytes: u64) -> Result<u64, ApiError> {
+    batch_bytes
+        .div_ceil(3)
+        .checked_mul(4)
+        .and_then(|bytes| bytes.checked_add(STDIN_OVERHEAD + 1))
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::InputLimit,
+                "Owner attachment budget cannot be represented as attachment JSON",
+            )
+        })
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -201,19 +218,50 @@ async fn send_with_input(
         ));
     }
     validate_sender_label(options.sender_label.as_deref())?;
-    let mut thread_id = options.thread_id;
+    let thread_id = options.thread_id;
     if thread_id.as_deref().is_none_or(str::is_empty) {
         return Err(invalid("Attachment input requires --thread"));
     }
+    let endpoint = ipc::read_endpoint(data_dir).await?;
+    let selected =
+        |command| ipc::call_selected(data_dir, &endpoint.instance_id, command, None, None);
+    let thread_id = resolve_id_arguments(
+        ConversationIds {
+            thread_id,
+            parent_thread_id: None,
+        },
+        |kind, prefix| {
+            let request = selected(Command::IdResolve(IdResolveArgs {
+                kind,
+                prefix,
+                include_pending_duties: false,
+            }));
+            async move { resolved_owner_id(request.await?) }
+        },
+    )
+    .await?
+    .thread_id;
     let text = read_text(options.text, stdin).await?;
     let mut inline = Vec::new();
     let records = if options.attachments_stdin {
+        let config = selected(Command::ConfigGet(ConfigGetArgs {})).await?;
+        if !config.ok {
+            return Err(config.error.unwrap_or_else(invalid_reply));
+        }
+        let batch_bytes = config
+            .result
+            .as_ref()
+            .and_then(|config| {
+                config["loaded"]["values"]["limits"]["attachment_request_bytes"].as_u64()
+            })
+            .ok_or_else(|| invalid("Owner did not report its attachment request budget"))?;
+        let read_limit = stdin_limit(batch_bytes)?;
         stdin
-            .take(STDIN_LIMIT as u64 + 1)
+            .take(read_limit)
             .read_to_end(&mut inline)
             .await
             .map_err(|_| read_failed())?;
-        if inline.len() > STDIN_LIMIT {
+        if inline.len() as u64 == read_limit {
             return Err(ApiError::new(
                 ErrorCode::InputLimit,
                 "Attachment JSON exceeds the CLI byte limit",
@@ -222,6 +270,19 @@ async fn send_with_input(
         let records: Vec<InlineAttachment<'_>> = serde_json::from_slice(&inline).map_err(|_| {
             invalid("Expected an attachment JSON array with name, media_type and base64 data")
         })?;
+        let payload_chars: u64 = records
+            .iter()
+            .map(|item| {
+                // Reserve up to a quartet per entry in the envelope budget for padding.
+                item.data.len().saturating_sub(4) as u64
+            })
+            .sum();
+        if (inline.len() as u64).saturating_sub(payload_chars) > STDIN_OVERHEAD {
+            return Err(ApiError::new(
+                ErrorCode::InputLimit,
+                "Attachment JSON envelope exceeds the CLI byte limit",
+            ));
+        }
         if records.is_empty() {
             return Err(invalid(
                 "Attachment JSON must contain at least one attachment",
@@ -231,8 +292,6 @@ async fn send_with_input(
     } else {
         Vec::new()
     };
-    let endpoint = ipc::read_endpoint(data_dir).await?;
-    resolve_conversation_ids(data_dir, None, &mut thread_id, &mut None).await?;
     let mut draft = DraftSnapshot {
         text,
         ..Default::default()
@@ -345,7 +404,10 @@ fn add(draft: &mut DraftSnapshot, mut attachment: UiAttachment) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::TextOptions;
+    use crate::{
+        cli::TextOptions,
+        protocol::{AttachmentListArgs, HistoryListArgs, HistoryReadArgs},
+    };
 
     #[tokio::test]
     async fn external_attachment_send_clap_does_not_allow_two_stdin_consumers() {
@@ -390,48 +452,64 @@ mod tests {
             let native = |command| ipc::call(&data, command, None, None);
             let created = native(Command::ThreadCreate(create)).await.unwrap().result.unwrap();
             let thread_id = created["thread_id"].as_str().unwrap();
-            let options = |inline, files| MessageSendOptions {
+            let history = || native(Command::HistoryList(HistoryListArgs {
+                thread_id: thread_id.into(), limit: 10, cursor: None, excerpt_chars: 256,
+                run_id: None, since: None, shell_state: None,
+            }));
+            let before = history().await.unwrap().result.unwrap();
+            let options = |inline, files, text: &str| MessageSendOptions {
                 max_model_requests: None, resume_recovery: false,
-                sender_label: Some("Zed".into()), thread_id: Some(thread_id.into()), deliver: None,
+                sender_label: Some("Zed".into()), thread_id: Some(thread_id[..8].into()), deliver: None,
                 attach_file: files, attachments_stdin: inline,
-                text: TextOptions { text: Some("check these".into()), text_stdin: false },
+                text: TextOptions { text: Some(text.into()), text_stdin: false },
             };
             let batch = serde_json::to_vec(&serde_json::json!([
                 {"name":"payload.txt","media_type":"text/plain","data":STANDARD.encode(b"first\r\n")},
                 {"name":"broken.png","media_type":"image/png","data":STANDARD.encode(b"not PNG")},
             ])).unwrap();
-            let refusal = send_with_input(options(true, vec![]), &data, None, None, &mut batch.as_slice()).await.unwrap_err();
+            let refusal = send_with_input(options(true, vec![], "must not admit text alone"), &data, None, None, &mut batch.as_slice()).await.unwrap_err();
             assert_eq!(refusal.code, ErrorCode::InvalidArgument, "{refusal:?}");
+            let after = history().await.unwrap().result.unwrap();
+            assert_eq!(before["items"], after["items"], "A refused batch added History");
             let send = |filename: &str, data: &[u8]| serde_json::to_vec(&serde_json::json!([
                 {"name":filename,"media_type":"text/plain","data":STANDARD.encode(data)},
             ])).unwrap();
             let batch = send("exact.txt", b"first\r\n");
-            let response = send_with_input(options(true, vec![]), &data, None, None, &mut batch.as_slice()).await.unwrap();
+            let response = send_with_input(options(true, vec![], "read the file"), &data, None, None, &mut batch.as_slice()).await.unwrap();
             assert!(response.ok, "{:?}", response.error);
             let first = response.result.unwrap()["message_id"].as_str().unwrap().to_owned();
             let file = root.path().join("local.gif");
             let image = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
             std::fs::write(&file, image).unwrap();
-            let response = send_with_input(options(false, vec![file]), &data, None, None, &mut tokio::io::empty()).await.unwrap();
+            let response = send_with_input(options(false, vec![file.clone()], "inspect the image"), &data, None, None, &mut tokio::io::empty()).await.unwrap();
             assert!(response.ok, "{:?}", response.error);
             let second = response.result.unwrap()["message_id"].as_str().unwrap().to_owned();
-            let saved = owner.db.call(move |db| {
-                let mut query = db.prepare("SELECT source_node_id, input_kind, absolute_path, ownership FROM attachment_ref ORDER BY input_kind")?;
-                let refs = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                assert_eq!(refs.len(), 2);
-                assert_eq!((&refs[0].0, refs[0].1.as_str()), (&first, "file"));
-                assert_eq!((&refs[1].0, refs[1].1.as_str()), (&second, "image"));
-                assert!(refs.iter().all(|row| row.3 == "managed_clipboard"));
-                assert_eq!(std::fs::read(&refs[0].2).unwrap(), b"first\r\n");
-                assert_eq!(std::fs::read(&refs[1].2).unwrap(), image);
-                Ok((first, second))
-            }).await.unwrap();
-            for message_id in [saved.0, saved.1] {
-                let message = native(Command::MessageGet(crate::protocol::MessageTarget {message_id, source_thread_id: None})).await.unwrap();
-                assert!(message.ok, "{:?}", message.error);
-                let result = message.result.unwrap();
-                assert_eq!(result["sender"]["label"], "Zed", "{result}");
-                assert_eq!(result["sender"]["kind"], "external_cli", "{result}");
+            let attachments = native(Command::AttachmentList(AttachmentListArgs {
+                attachment_ids: None, thread_id: Some(thread_id.into()), limit: 10, cursor: None,
+            })).await.unwrap();
+            assert!(attachments.ok, "{:?}", attachments.error);
+            let attachments = attachments.result.unwrap();
+            let attachments = attachments["items"].as_array().unwrap();
+            assert_eq!(attachments.len(), 2);
+            for (node_id, text, kind, expected_bytes) in [
+                (first, "read the file", "file", b"first\r\n".as_slice()),
+                (second, "inspect the image", "image", image.as_slice()),
+            ] {
+                let body = native(Command::HistoryRead(HistoryReadArgs {
+                    node_id: node_id.clone(), node_ids: None, excerpt_chars: None, display: None,
+                    end_message_only: false, parts: false, limit_bytes: 4096,
+                    cursor: None, encoding: "utf-8".into(),
+                })).await.unwrap();
+                assert!(body.ok, "{:?}", body.error);
+                let body = body.result.unwrap();
+                assert_eq!(body["text"], text, "{body}");
+                assert_eq!(body["provenance"]["sender"]["label"], "Zed", "{body}");
+                assert_eq!(body["provenance"]["sender"]["kind"], "external_cli", "{body}");
+                let attachment = attachments.iter().find(|item| item["source_node_id"] == node_id).unwrap();
+                assert_eq!(attachment["kind"], kind);
+                let path = attachment["path"].as_str().unwrap();
+                assert_ne!(Path::new(path), file);
+                assert_eq!(std::fs::read(path).unwrap(), expected_bytes);
             }
             server.shutdown().await.unwrap();
             control.shutdown().await.unwrap();
