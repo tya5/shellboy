@@ -953,6 +953,13 @@ stored key record it at the stored change (only a stored key's presence is repor
 `config.get`, so replacing or re-setting a key does not mark); refused and no-op writes do not. Readers use `config.get` to reread both on-disk and loaded values. The marker
 contains no config values or diff and adds no event path, persistence, cache, or poller. Successful layer writes publish the same hint after commit, including enable/disable and Thread-scoped writes; readers refresh the layer view they display. There is no scope field, so clients must not infer the affected Thread from the hint.
 
+Successful `layer.add`, `layer.update`, and `layer.remove` return `outcome` as
+`changed` or `unchanged`. A same-value enable or disable, update, or unmatched
+removal is `unchanged` and emits no hint. Refused writes still return an error.
+Layer content replacement is last-writer-wins; enable and disable set the value
+without an expected-registration fence. Only a committed `changed` result emits
+`config_changed`.
+
 `index_changed` and `retention_changed` (#311) are required marks of the same kind,
 also retained as the newest sequence only. The index service records `index_changed`
 after any committed change to saved index state, including the profile pause

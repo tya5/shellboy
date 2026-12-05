@@ -8,6 +8,7 @@ use crate::{
     },
 };
 use rusqlite::{Connection, OptionalExtension, params};
+use shellboy_protocol::layer::LayerMutationOutcome;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
@@ -19,6 +20,7 @@ pub(super) enum Action {
 
 fn result() -> LayerResult {
     LayerResult {
+        outcome: None,
         layer: None,
         removed: None,
         changed_by: None,
@@ -207,22 +209,25 @@ fn point(
     if let Some(entry) = ProjectLayer::select(thread, owner, id)
         .map_err(|message| fail(ErrorCode::InvalidArgument, message))?
     {
-        let (path, enabled) = project.expect("exact Thread path");
+        let (path, was_enabled) = project.expect("exact Thread path");
         if action == Action::Get {
             return Ok((
                 reply,
                 Some(PointRead {
-                    layer: entry.declaration(path, enabled),
+                    layer: entry.declaration(path, was_enabled),
                     project: Some(entry.into_owned()),
                 }),
             ));
         }
         let enabled = args.enabled.expect("validated project toggle");
-        tx.execute(
-            "UPDATE thread SET agents_enabled=?2 WHERE id=?1",
-            params![entry.thread, enabled],
-        )
-        .map_err(storage_failure)?;
+        if enabled != was_enabled {
+            tx.execute(
+                "UPDATE thread SET agents_enabled=?2 WHERE id=?1",
+                params![entry.thread, enabled],
+            )
+            .map_err(storage_failure)?;
+        }
+        reply.outcome = Some((enabled != was_enabled).into());
         reply.layer = Some(Stage::Project.declaration(&entry.declaration(path, enabled), thread));
         return Ok((reply, None));
     }
@@ -239,7 +244,9 @@ fn point(
             ));
         }
         Action::Remove => {
-            reply.removed = Some(tx.execute("DELETE FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3 AND (?4 IS NULL OR registration_id=?4)", params![thread,owner,id,args.registration_id]).map_err(storage_failure)? != 0);
+            let removed = tx.execute("DELETE FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3 AND (?4 IS NULL OR registration_id=?4)", params![thread,owner,id,args.registration_id]).map_err(storage_failure)? != 0;
+            reply.removed = Some(removed);
+            reply.outcome = Some(removed.into());
         }
         Action::Add | Action::Update => {
             let source = if args.file.is_some() || args.text.is_some() {
@@ -247,6 +254,18 @@ fn point(
             } else {
                 None
             };
+            if action == Action::Update {
+                let saved = tx.query_row("SELECT id,owner,layer_order,source_json,registration_id,enabled FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3", params![thread,owner,id], read_layer)
+                    .optional().map_err(storage_failure)?.ok_or_else(missing)?;
+                if source.as_ref().is_none_or(|source| source == &saved.source)
+                    && args.order.is_none_or(|order| order == saved.order)
+                    && args.enabled.is_none_or(|enabled| enabled == saved.enabled)
+                {
+                    reply.layer = Some(Stage::saved(thread).declaration(&saved, thread));
+                    reply.outcome = Some(LayerMutationOutcome::Unchanged);
+                    return Ok((reply, None));
+                }
+            }
             let source_json = source
                 .as_ref()
                 .map(|source| serde_json::to_string(source).expect("validated source encodes"));
@@ -281,6 +300,7 @@ fn point(
                         missing()
                     }
                 })?;
+            reply.outcome = Some(LayerMutationOutcome::Changed);
             reply.layer = Some(Stage::saved(thread).declaration(&layer, thread));
         }
     }
@@ -310,18 +330,20 @@ impl Control {
             if action == Action::Update && args.file.is_none() && args.text.is_none() {
                 let enabled = args.enabled.expect("validated launch toggle");
                 let clock = self.change_clock.clone();
-                let layer = self.store.database.call(move |db| {
+                let (layer, changed) = self.store.database.call(move |db| {
                     let sql = if enabled {
                         "DELETE FROM launch_instruction_disabled WHERE id=?1"
                     } else {
                         "INSERT INTO launch_instruction_disabled(id) VALUES(?1) ON CONFLICT DO NOTHING"
                     };
-                    if db.execute(sql, [&layer.id])? != 0 {
+                    let changed = db.execute(sql, [&layer.id])? != 0;
+                    if changed {
                         clock.record_config_changed();
                     }
-                    Ok(Layer { enabled, ..layer })
+                    Ok((Layer { enabled, ..layer }, changed))
                 }).await.map_err(crate::app::storage_error)?;
                 let mut reply = result();
+                reply.outcome = Some(changed.into());
                 reply.layer = Some(Stage::Launch.declaration(&layer, None));
                 reply.changed_by = caller.map(Origin::identity);
                 return encode(reply);
@@ -356,7 +378,7 @@ impl Control {
                 let reply = point(&tx, action, &args);
                 if let Ok((result, _)) = &reply {
                     tx.commit()?;
-                    if action != Action::Get && result.removed != Some(false) {
+                    if result.outcome == Some(LayerMutationOutcome::Changed) {
                         clock.record_config_changed();
                     }
                 }
@@ -883,16 +905,31 @@ mod layer_read_tests {
             enabled: Some(false),
             ..key.clone()
         };
+        let position = || control.change_clock.snapshot(&[], false, false).0;
         let mut event = observe(None).await;
         for (command, ok, mark, enabled) in [
             (Command::LayerAdd(add.clone()), true, true, Some(true)),
             (Command::LayerAdd(add), false, false, Some(true)),
-            (Command::LayerUpdate(toggle), true, true, Some(false)),
+            (
+                Command::LayerUpdate(toggle.clone()),
+                true,
+                true,
+                Some(false),
+            ),
+            (Command::LayerUpdate(toggle), true, false, Some(false)),
             (Command::LayerRemove(key.clone()), true, true, None),
             (Command::LayerRemove(key.clone()), true, false, None),
         ] {
+            let before = position();
             let response = read(command).await;
+            assert_eq!(position(), before + u64::from(mark));
             assert_eq!(response.ok, ok, "{:?}", response.error);
+            if ok {
+                assert_eq!(
+                    response.result.unwrap()["outcome"],
+                    if mark { "changed" } else { "unchanged" }
+                );
+            }
             event = observe(cursor(&event)).await;
             assert_eq!(event["config_changed"], mark);
             let saved = read(Command::LayerGet(key.clone())).await;
@@ -902,6 +939,33 @@ mod layer_read_tests {
             );
             assert_eq!(observe(cursor(&event)).await["config_changed"], false);
         }
+        // The trigger permits INSERT and RETURNING, but the missing parent
+        // makes COMMIT fail. Exercise the runtime handler directly so this
+        // injected storage failure does not shut down the IPC fixture.
+        control.store.database.call(|db| {
+            db.execute_batch("CREATE TEMP TABLE layer_parent(id INTEGER PRIMARY KEY);
+                 CREATE TEMP TABLE layer_child(id INTEGER REFERENCES layer_parent(id) DEFERRABLE INITIALLY DEFERRED);
+                 CREATE TEMP TRIGGER layer_commit_refusal AFTER INSERT ON main.instruction_layer
+                 BEGIN INSERT INTO layer_child VALUES(1); END;")?;
+            Ok(())
+        }).await.unwrap();
+        let before = position();
+        let failure = control
+            .layer_command(
+                Action::Add,
+                LayerArgs {
+                    text: Some("must roll back".into()),
+                    ..key.clone()
+                },
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, ErrorCode::SaveFailed);
+        assert!(failure.message.contains("FOREIGN KEY constraint failed"));
+        assert_eq!(position(), before);
+        assert_eq!(observe(cursor(&event)).await["config_changed"], false);
+        assert!(!read(Command::LayerGet(key)).await.ok);
         server.shutdown().await.unwrap();
         dispatch.await.unwrap();
         control.shutdown().await.unwrap();
