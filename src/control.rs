@@ -984,13 +984,7 @@ impl Control {
                 .attachments
                 .plan_draft_add(thread, files, self.stop.child_token())
                 .await?;
-            if options.external_send.is_some() && options.expected_selection_revision.is_none() {
-                options.registration_basis = Some(basis);
-            } else {
-                options
-                    .expected_selection_revision
-                    .get_or_insert(plan.selection_revision);
-            }
+            options.bind_attachment_plan(plan.selection_revision, basis);
             plan.files
         } else {
             let cwd = args

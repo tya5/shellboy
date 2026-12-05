@@ -193,3 +193,14 @@ shared fact is `reason: spilled`, `ref: original_node_id`, no recorded
 `fingerprint`, and `retained: true` until history prune reclaims the original.
 The `read` action is `shellboy history read --node ORIGINAL_NODE_ID`. This is a
 documentation mapping, not a change to serialization or a migration.
+
+## External draft send planning fence (#600)
+
+An external attachment submission without a caller revision validates the
+inputs that determined its file plan in the owner write transaction: the
+live Thread's cwd and the identities and paths of still-protected attachments.
+Protection falling away after consumption only reduces the budget already
+measured; a new or changed protected input invalidates the plan. Appending a
+Run result to the selected history alone does not invalidate the file plan.
+Explicit draft revisions, atomic sender/attachment registration, and receipt
+replay keep their existing rules. No CLI or IPC shape changes.

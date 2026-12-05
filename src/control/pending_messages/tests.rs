@@ -19,6 +19,103 @@ async fn store() -> (tempfile::TempDir, Store) {
     }).await.unwrap();
     (root, store)
 }
+#[tokio::test]
+async fn external_attachment_plan_survives_result_append_but_explicit_draft_cas_does_not() {
+    let (root, store) = store().await;
+    let attachments = crate::attachments::AttachmentService::new(
+        store.database.clone(),
+        &store.config,
+        root.path().into(),
+        "fixture".into(),
+    );
+    let path = root.path().join("test.txt");
+    std::fs::write(&path, "synthetic attachment").unwrap();
+    let (plan, basis) = attachments
+        .plan_draft_add(
+            "t",
+            vec![crate::attachments::AttachmentInput {
+                path,
+                kind: AttachmentKind::File,
+            }],
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let revision = plan.selection_revision;
+    let mut external = DraftSendOptions {
+        external_send: Some(DraftExternalSend {
+            sender_label: Some("Editor".into()),
+            max_model_requests: None,
+            resume_recovery: false,
+        }),
+        ..Default::default()
+    };
+    let mut fenced = DraftSendOptions {
+        expected_selection_revision: Some(revision),
+        ..external.clone()
+    };
+    external.bind_attachment_plan(revision, basis.clone());
+    fenced.bind_attachment_plan(revision, basis);
+
+    // Save the result in the live Run and advance its selected tail through
+    // the production History append, after planning and before either send.
+    store.database.call(move |db| {
+        let tx = db.transaction()?;
+        tx.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json) VALUES('answer','u','assistant','1','{}')", [])?;
+        assert_eq!(crate::history::append_existing_nodes(&tx, "t", revision as u64, &["answer".into()], "1")?, 1);
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let args = ThreadCreateArgs {
+        agents: None,
+        cwd: None,
+        parent_thread_id: None,
+        connection: None,
+        model: None,
+        effort: None,
+    };
+    let send = |operation: &str, options| {
+        store.send_draft_content(
+            format!("fixture.0:{operation}"),
+            args.clone(),
+            Some("t".into()),
+            crate::attachments::DraftContent::appended("send".into(), 1),
+            plan.files.clone(),
+            options,
+        )
+    };
+    let Err(error) = send("fenced", fenced).await else {
+        panic!("stale explicit fence admitted")
+    };
+    assert_eq!(error.code, ErrorCode::OperationConflict);
+    let accepted = send("external", external).await.unwrap();
+    let message = accepted.result["message_id"].as_str().unwrap().to_owned();
+    store
+        .database
+        .call(move |db| {
+            let node: String =
+                db.query_row("SELECT node_id FROM thread_path WHERE ordinal=0", [], |r| {
+                    r.get(0)
+                })?;
+            assert_eq!(node, "answer");
+            let attached: i64 = db.query_row(
+                "SELECT count(*) FROM attachment_ref WHERE source_node_id=?1",
+                [&message],
+                |r| r.get(0),
+            )?;
+            assert_eq!(attached, 1);
+            let admitted: i64 = db.query_row(
+                "SELECT count(*) FROM receipt WHERE message_node_id=?1",
+                [&message],
+                |r| r.get(0),
+            )?;
+            assert_eq!(admitted, 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
 fn origin(thread: &str) -> Origin {
     Origin {
         instance_id: "fixture".into(),

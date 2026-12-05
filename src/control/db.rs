@@ -82,6 +82,20 @@ pub struct DraftSendOptions {
     pub(crate) registration_basis: Option<crate::attachments::RegistrationBasis>,
 }
 
+impl DraftSendOptions {
+    pub(crate) fn bind_attachment_plan(
+        &mut self,
+        revision: i64,
+        basis: crate::attachments::RegistrationBasis,
+    ) {
+        if self.external_send.is_some() && self.expected_selection_revision.is_none() {
+            self.registration_basis = Some(basis);
+        } else {
+            self.expected_selection_revision.get_or_insert(revision);
+        }
+    }
+}
+
 /// Original human draft request identity, available before filesystem planning.
 /// Derived revisions/observations never change whether a saved request replays.
 pub(crate) fn draft_send_fingerprint(
