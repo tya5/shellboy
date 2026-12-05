@@ -349,6 +349,7 @@ impl Control {
                 file: None,
                 text: None,
                 registration_id: None,
+                enabled: None,
             };
             self.store
                 .database
@@ -691,6 +692,7 @@ mod layer_read_tests {
             text: None,
             order: None,
             registration_id: None,
+            enabled: None,
         };
         let added = ipc::call(&data, Command::LayerAdd(key.clone()), None, None)
             .await

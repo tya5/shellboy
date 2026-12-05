@@ -493,6 +493,7 @@ async fn moved_and_dynamic_global_layers_apply_in_order() {
                 file: None,
                 order: Some(i64::MIN),
                 registration_id: None,
+                enabled: None,
             }),
         )
         .await;
@@ -504,6 +505,7 @@ async fn moved_and_dynamic_global_layers_apply_in_order() {
             file: None,
             order: None,
             registration_id: None,
+            enabled: None,
         };
         let original = request(&control, Command::LayerAdd(LayerArgs {
             file: Some(existing_file.to_str().unwrap().into()),
@@ -808,6 +810,7 @@ async fn thread_layer_file_is_listed_and_sent_after_project_instructions() {
         text: None,
         order: None,
         registration_id: None,
+        enabled: None,
     };
     request(
         &control,
