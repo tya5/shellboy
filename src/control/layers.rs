@@ -309,13 +309,16 @@ impl Control {
             let layer = layer.clone();
             if action == Action::Update && args.file.is_none() && args.text.is_none() {
                 let enabled = args.enabled.expect("validated launch toggle");
+                let clock = self.change_clock.clone();
                 let layer = self.store.database.call(move |db| {
                     let sql = if enabled {
                         "DELETE FROM launch_instruction_disabled WHERE id=?1"
                     } else {
                         "INSERT INTO launch_instruction_disabled(id) VALUES(?1) ON CONFLICT DO NOTHING"
                     };
-                    db.execute(sql, [&layer.id])?;
+                    if db.execute(sql, [&layer.id])? != 0 {
+                        clock.record_config_changed();
+                    }
                     Ok(Layer { enabled, ..layer })
                 }).await.map_err(crate::app::storage_error)?;
                 let mut reply = result();
@@ -344,14 +347,18 @@ impl Control {
             );
             return encode(reply);
         }
+        let clock = self.change_clock.clone();
         let (mut reply, read) = self
             .store
             .database
             .call(move |db| {
                 let tx = db.transaction()?;
                 let reply = point(&tx, action, &args);
-                if reply.is_ok() {
+                if let Ok((result, _)) = &reply {
                     tx.commit()?;
+                    if action != Action::Get && result.removed != Some(false) {
+                        clock.record_config_changed();
+                    }
                 }
                 Ok(reply)
             })
@@ -820,6 +827,85 @@ mod layer_read_tests {
             control.shutdown().await.unwrap();
             owner.shutdown().await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn layer_writes_publish_config_hint_only_after_commit() {
+        let root = tempfile::tempdir().unwrap();
+        let cwd = root.path();
+        let config = cwd.join("config.toml");
+        let data = cwd.join("data");
+        std::fs::write(&config, "").unwrap();
+        let owner = crate::app::DataOwner::start(Some(config), Some(data.clone()), cwd.into())
+            .await
+            .unwrap();
+        let control = Control::new(&owner, cwd.into());
+        let (send, receive) = tokio::sync::mpsc::channel(4);
+        let server = ipc::LocalServer::bind(&owner, send).await.unwrap();
+        let dispatch = tokio::spawn(control.clone().serve(receive));
+        let data = &data;
+        let observe = |change_cursor| async move {
+            ipc::call(
+                data,
+                Command::EventsWait(crate::protocol::EventsWaitArgs {
+                    change_cursor,
+                    thread_ids: vec![],
+                    timeout_ms: 0,
+                    include_text: false,
+                    include_reasoning_activity: false,
+                    include_output: false,
+                }),
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+            .result
+            .unwrap()
+        };
+        let read = |command| async move { ipc::call(data, command, None, None).await.unwrap() };
+        let cursor = |event: &Value| Some(event["change_cursor"].as_str().unwrap().to_owned());
+        let key = LayerArgs {
+            thread_id: None,
+            id: Some("fixture".into()),
+            owner: None,
+            file: None,
+            text: None,
+            order: None,
+            registration_id: None,
+            enabled: None,
+        };
+        let add = LayerArgs {
+            text: Some("test instructions".into()),
+            ..key.clone()
+        };
+        let toggle = LayerArgs {
+            enabled: Some(false),
+            ..key.clone()
+        };
+        let mut event = observe(None).await;
+        for (command, ok, mark, enabled) in [
+            (Command::LayerAdd(add.clone()), true, true, Some(true)),
+            (Command::LayerAdd(add), false, false, Some(true)),
+            (Command::LayerUpdate(toggle), true, true, Some(false)),
+            (Command::LayerRemove(key.clone()), true, true, None),
+            (Command::LayerRemove(key.clone()), true, false, None),
+        ] {
+            let response = read(command).await;
+            assert_eq!(response.ok, ok, "{:?}", response.error);
+            event = observe(cursor(&event)).await;
+            assert_eq!(event["config_changed"], mark);
+            let saved = read(Command::LayerGet(key.clone())).await;
+            assert_eq!(
+                saved.result.and_then(|v| v["layer"]["enabled"].as_bool()),
+                enabled
+            );
+            assert_eq!(observe(cursor(&event)).await["config_changed"], false);
+        }
+        server.shutdown().await.unwrap();
+        dispatch.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
     }
 
     #[tokio::test]
