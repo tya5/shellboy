@@ -2409,6 +2409,11 @@
     "reason": "App-authored browser resync notice. Browser::changed sends complete Japanese and English sentences together; ThreadBrowser::notice_for_language selects the current UI language. Tests preserve Japanese, require ASCII English, and keep raw notices untranslated.",
     "source_tokens_sha256": "b19577163373022a78041657f1a33f4fb96511b422de15069e2ae5e9aad4db7c"
   },
+  "src/shared/operations.rs:984078230f14c419:1": {
+    "category": "a",
+    "reason": "Japanese side of the CLI contract global-option catalogue entry; its matching English label and meaning are explicit in english.",
+    "source_tokens_sha256": "b412bba58cffa5e9fd84ca86744d9634ada17688409e6da7aa8bd9a21ecbab80"
+  },
   "src/shared/operations.rs:a4a98a7c181b4ba7:1": {
     "category": "a",
     "reason": "Shared Japanese Thread list order help for the catalogue and the Japanese TUI projection. The English TUI and CLI help are separate.",
@@ -2513,6 +2518,11 @@
     "category": "a",
     "reason": "Japanese is the intentional TUI operation-catalogue source, not model input. Labels and meanings render through crates/shellboy-tui/src/ui/operations.rs::catalogue_label/catalogue_meaning -> crates/shellboy-tui/src/ui/operations/metadata.rs::text_for; field labels/help use text_for with field_label_for/field_help_for; global options use global_argument_text. The owner decision and consumer audit are recorded in docs/development/decisions.md. Re-reviewed for S6a Thread spill policy: adding SpillPolicy to the operation catalogue invalidates the enclosing FIELD_SPECS/SPECS scope fingerprint; this unchanged Japanese literal remains UI-only under the existing bilingual catalogue projection.",
     "source_tokens_sha256": "c30263a21bd03518247561f0f1d7bdfae46b85c89e6f5d6e86d585bf4b0ba59e"
+  },
+  "src/shared/operations.rs:ab15394da76b50e8:1": {
+    "category": "a",
+    "reason": "Japanese side of the CLI contract global-option catalogue entry; its matching English label and meaning are explicit in english.",
+    "source_tokens_sha256": "f0c45627934a8cbe62d7dedb410e696fe65ce206880b70bf85c3bb7b8bd7b2c5"
   },
   "src/shared/operations.rs:f2d90a0be0cb1b6e:1": {
     "category": "a",

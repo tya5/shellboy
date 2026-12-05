@@ -487,6 +487,15 @@ pub(crate) const GLOBAL_ARGUMENTS: &[GlobalArgument] = &[
             "Identifies an owner-operation resend or lookup. Not available for exec or standalone config/docs/RAG; operation get uses --operation for its target.",
         ),
     },
+    GlobalArgument {
+        spelling: "--require-cli-contract",
+        label: "CLI 契約番号",
+        meaning: "実行ファイルの CLI 契約番号が完全に一致する場合だけコマンドを実行します。",
+        english: (
+            "CLI contract number",
+            "Run the command only if this executable has the exact CLI contract number.",
+        ),
+    },
 ];
 pub(crate) const RAG_DB_ARGUMENT: GlobalArgument = GlobalArgument {
     spelling: "--db",

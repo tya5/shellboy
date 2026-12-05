@@ -139,6 +139,29 @@ fn process_help_version_and_errors_use_expected_exit_and_output() {
 }
 
 #[test]
+fn cli_contract_discovery_is_local_and_guarded() {
+    let root = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .arg("--data-dir")
+            .arg(root.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let contract = shellboy::cli::CLI_CONTRACT_VERSION;
+    let output = run(&["protocol", "cli-contract"]);
+    assert!(output.status.success());
+    assert_eq!(output.stdout, format!("{contract}\n").as_bytes());
+    assert!(output.stderr.is_empty());
+    let output = run(&["protocol", "cli-contract", "--require-cli-contract", "0"]);
+    assert_eq!(output.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(error["error"]["details"]["current_cli_contract"], contract);
+    assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
+#[test]
 fn noninteractive_cli_without_subcommand_reports_no_arguments() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
         .output()
@@ -181,9 +204,45 @@ async fn actual_cli_connects_to_owner_and_durable_retransmission_does_not_create
             serde_json::from_slice(&output.stdout).unwrap(),
         )
     }
+    let contract = shellboy::cli::CLI_CONTRACT_VERSION;
+    for required in ["0", "4294967295", "unknown", "4294967296"] {
+        let (ok, refused) = cli(
+            &owner.loaded.data_dir,
+            &["--require-cli-contract", required, "thread", "create"],
+        )
+        .await;
+        assert!(!ok, "{refused}");
+        assert_eq!(refused["error"]["code"], "invalid_argument");
+        assert_eq!(refused["ok"], false);
+        assert!(refused.get("operation_id").is_none());
+        if let Ok(required) = required.parse::<u32>() {
+            assert_eq!(
+                refused["error"]["details"]["required_cli_contract"],
+                required
+            );
+            assert_eq!(
+                refused["error"]["details"]["current_cli_contract"],
+                contract
+            );
+            assert_eq!(
+                refused["error"]["details"]["request_may_have_been_applied"],
+                false
+            );
+        }
+    }
+    let (ok, empty) = cli(&owner.loaded.data_dir, &["thread", "list"]).await;
+    assert!(ok, "{empty}");
+    assert_eq!(empty["result"]["items"], serde_json::json!([]));
     let (ok, first) = cli(
         &owner.loaded.data_dir,
-        &["--operation-id", &operation, "thread", "create"],
+        &[
+            "--operation-id",
+            &operation,
+            "thread",
+            "create",
+            "--require-cli-contract",
+            &contract.to_string(),
+        ],
     )
     .await;
     assert!(ok, "{first}");
