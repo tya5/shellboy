@@ -466,7 +466,7 @@ impl AttachmentService {
         let thread = thread_id.to_owned();
         let (basis, revision) = self
             .database
-            .call(move |db| RegistrationBasis::read(db, &thread))
+            .call(move |db| Ok(RegistrationBasis::read(db, &thread)?))
             .await
             .map_err(storage_error)?
             .ok_or_else(|| {
