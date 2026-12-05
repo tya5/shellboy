@@ -251,10 +251,12 @@ A launcher can repeat `serve --instructions FILE` with absolute UTF-8 paths,
 and repeat `--docs-source NAME=PATH` for named folders. These are in-memory
 owner-lifetime declarations. [Launch preparation](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/app/launch.rs#L10-L36)
 Owner-wide `status` counts launch instruction files and lists launch Docs folders; `layer list` and `docs source list` mark
-the corresponding entries as launch-provided and read-only. Do not try to edit
-them with `config set`, `layer`, or `docs source`; they change only on owner
-restart with different flags. Use persisted layers or Docs registrations for
-user-requested declarations that should survive owner restarts.
+the corresponding entries as launch-provided and read-only. Restart with different
+flags to change the declarations. To enable or disable a launch instruction
+layer, use `layer update --enabled true|false` from an external owner client;
+that choice persists for the same launch identity across restarts. This does
+not apply to launch Docs sources. Use persisted layers or Docs registrations
+for declarations that should survive owner restarts.
 
 
 Use global layers for guidance shared across Threads. On upgrade an owner
