@@ -36,8 +36,27 @@ pub struct LayerListArgs {
     pub cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerMutationOutcome {
+    Changed,
+    Unchanged,
+}
+
+impl From<bool> for LayerMutationOutcome {
+    fn from(changed: bool) -> Self {
+        if changed {
+            Self::Changed
+        } else {
+            Self::Unchanged
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LayerResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<LayerMutationOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layer: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

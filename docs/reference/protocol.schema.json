@@ -8521,6 +8521,13 @@
       },
       "type": "object"
     },
+    "LayerMutationOutcome": {
+      "enum": [
+        "changed",
+        "unchanged"
+      ],
+      "type": "string"
+    },
     "LayerReadArgs": {
       "additionalProperties": false,
       "properties": {
@@ -21386,6 +21393,16 @@
           ]
         },
         "layer": true,
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LayerMutationOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "removed": {
           "type": [
             "boolean",
@@ -21410,6 +21427,16 @@
           ]
         },
         "layer": true,
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LayerMutationOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "removed": {
           "type": [
             "boolean",
@@ -21493,6 +21520,16 @@
           ]
         },
         "layer": true,
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LayerMutationOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "removed": {
           "type": [
             "boolean",
@@ -21517,6 +21554,16 @@
           ]
         },
         "layer": true,
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LayerMutationOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "removed": {
           "type": [
             "boolean",
