@@ -348,8 +348,8 @@ fn operation_meaning_for(
         ),
         OperationId::ThreadPrune => local!(
             language,
-            "指定ノードより前で採用済みの要約・spillの原文を、このThreadの保持から外します。回収は既存の到達性GCが行い、元に戻せません。",
-            "Release this Thread's hold on originals of summaries and spills adopted before the node. The existing reachability GC reclaims them; this cannot be undone."
+            "このThreadで解放できる原文を確認します。確定は外部のオーナーCLIから行います。",
+            "Preview this Thread's releasable originals. Confirm separately from an external owner CLI."
         ),
         OperationId::ThreadRewind => local!(
             language,

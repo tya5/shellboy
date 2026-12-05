@@ -746,6 +746,8 @@ See [recovery](recovery-and-storage.md#terminal-closure-and-operating-system-exi
 
 Next, explore [Attachments](attachments.md), [History and search](history-and-search.md), and the [CLI reference](cli-reference.md).
 
+To shrink history without deleting the Thread, [preview and release compacted originals](recovery-and-storage.md#releasing-originals-of-summaries-and-spills). Read or extract useful knowledge from the previewed nodes before you confirm.
+
 Before deleting, use F8's “会話 | 削除影響” (deletion impact) to inspect live Runs, descendants, sharing, provenance, and attachment references. Preview does not delete anything or estimate reclaimed capacity. Actual deletion clears saved drafts and views together with the Thread; if saving fails, none of those changes is applied. If you lose an acceptance or compaction result, query its operation using F8's “操作 | 受付結果” (operation receipt), then check downstream state. See [Recovery and storage](recovery-and-storage.md).
 
 ### Recovery without token guesses

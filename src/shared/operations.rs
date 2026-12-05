@@ -1842,11 +1842,11 @@ pub(crate) const SPECS: &[OperationSpec] = &[
     OperationSpec {
         id: OperationId::ThreadPrune,
         label: "会話 · 原文の解放",
-        meaning: "指定ノードより前で採用済みの要約・spillの原文を、このThreadの保持から外します。回収は既存の到達性GCが行い、元に戻せません。",
-        effect: Effect::SavedMutation,
+        meaning: "このThreadで解放できる原文を確認します。確定は外部のオーナーCLIから行います。",
+        effect: Effect::Inspect,
         confirmation: Confirmation::None,
         route: Route::Owner,
-        fields: &[FieldId::Thread, FieldId::Before, FieldId::DryRun],
+        fields: &[FieldId::Thread, FieldId::Before],
     },
     OperationSpec {
         id: OperationId::ThreadRewind,
