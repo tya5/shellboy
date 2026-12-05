@@ -1,5 +1,11 @@
 # Development status
 
+## Core v0.24.0 release candidate (#594)
+
+The v0.24.0 release notes and readiness record are prepared on main. This is
+not a published release: candidate CI, packages, installation, upgrade,
+rollback, and physical-host checks remain outstanding.
+
 ## Interrupted-work startup discovery (#593)
 
 Startup now begins interrupted-work recovery from indexed pending Runs, Turns,
