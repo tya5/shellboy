@@ -508,6 +508,11 @@ mod tests {
             let response = send_with_input(options(false, vec![file.clone()], "inspect the image"), &data, None, None, &mut tokio::io::empty()).await.unwrap();
             assert!(response.ok, "{:?}", response.error);
             let second = response.result.unwrap()["message_id"].as_str().unwrap().to_owned();
+            let text_only = "plain JSON text\n  with exact whitespace";
+            let envelope = serde_json::to_vec(&serde_json::json!({"text":text_only})).unwrap();
+            let response = send_with_input(options(true, vec![], ""), &data, None, None, &mut envelope.as_slice()).await.unwrap();
+            assert!(response.ok, "{:?}", response.error);
+            let third = response.result.unwrap()["message_id"].as_str().unwrap().to_owned();
             let attachments = native(Command::AttachmentList(AttachmentListArgs {
                 attachment_ids: None, thread_id: Some(thread_id.into()), limit: 10, cursor: None,
             })).await.unwrap();
@@ -515,13 +520,14 @@ mod tests {
             let attachments = attachments.result.unwrap();
             let attachments = attachments["items"].as_array().unwrap();
             assert_eq!(attachments.len(), 2);
-            for (node_id, text, kind, expected_bytes) in [
-                (first, exact_text.as_str(), "file", b"first\r\n".as_slice()),
-                (second, "inspect the image", "image", image.as_slice()),
+            for (node_id, text, expected_attachment) in [
+                (first, exact_text.as_str(), Some(("file", b"first\r\n".as_slice()))),
+                (second, "inspect the image", Some(("image", image.as_slice()))),
+                (third, text_only, None),
             ] {
                 let mut cursor = None;
                 let mut actual = String::new();
-                for _ in 0..3 {
+                loop {
                     let body = native(Command::HistoryRead(HistoryReadArgs {
                         node_id: node_id.clone(), node_ids: None, excerpt_chars: None, display: None,
                         end_message_only: false, parts: false, limit_bytes: 65536,
@@ -535,13 +541,17 @@ mod tests {
                     cursor = body["next_cursor"].as_str().map(str::to_owned);
                     if cursor.is_none() { break; }
                 }
-                assert!(cursor.is_none());
                 assert!(actual == text, "History text differs ({} vs {} bytes)", actual.len(), text.len());
-                let attachment = attachments.iter().find(|item| item["source_node_id"] == node_id).unwrap();
-                assert_eq!(attachment["kind"], kind);
-                let path = attachment["path"].as_str().unwrap();
-                assert_ne!(Path::new(path), file);
-                assert_eq!(std::fs::read(path).unwrap(), expected_bytes);
+                let attachment = attachments.iter().find(|item| item["source_node_id"] == node_id);
+                if let Some((kind, expected_bytes)) = expected_attachment {
+                    let attachment = attachment.unwrap();
+                    assert_eq!(attachment["kind"], kind);
+                    let path = attachment["path"].as_str().unwrap();
+                    assert_ne!(Path::new(path), file);
+                    assert_eq!(std::fs::read(path).unwrap(), expected_bytes);
+                } else {
+                    assert!(attachment.is_none());
+                }
             }
             server.shutdown().await.unwrap();
             control.shutdown().await.unwrap();
