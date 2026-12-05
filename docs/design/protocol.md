@@ -1449,7 +1449,9 @@ revision's pins; refusal does neither. Explicit `release` applies only to an
 unbound pin owned by the named draft. Shutdown drops remaining transfers and
 pins. No transfer rows or staging files are created.
 
-All four actions are writes, but only commit has a durable operation receipt.
+The four transfer actions are writes, but only commit has a durable operation receipt.
+The native `limits` action reads only the loaded `request_bytes` aggregate budget;
+it does not read the config file, touch any transfer, or create a receipt.
 After uncertain commit delivery, inspect that receipt rather than replaying the
 upload. After an uncertain begin or append, a new begin for the same draft
 replaces its own unfinished transfer. A different draft cannot replace it.

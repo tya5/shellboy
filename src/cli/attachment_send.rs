@@ -5,10 +5,9 @@ use crate::{
     attachments::ImageFormat,
     ipc,
     protocol::{
-        ApiError, AttachmentKind, Command, ConfigGetArgs, DRAFT_IMAGE_CHUNK_BYTES,
-        DraftExternalSend, DraftImageAction, DraftImageArgs, DraftImageResult, DraftSubmitArgs,
-        ErrorCode, IdResolveArgs, Origin, Response, ThreadCreateArgs, Validate,
-        sender::validate_sender_label,
+        ApiError, AttachmentKind, Command, DRAFT_IMAGE_CHUNK_BYTES, DraftExternalSend,
+        DraftImageAction, DraftImageArgs, DraftImageResult, DraftSubmitArgs, ErrorCode,
+        IdResolveArgs, Origin, Response, ThreadCreateArgs, Validate, sender::validate_sender_label,
     },
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -242,20 +241,24 @@ async fn send_with_input(
     .await?
     .thread_id;
     let text = read_text(options.text, stdin).await?;
+    let mut draft = DraftSnapshot {
+        text,
+        ..Default::default()
+    };
+    let draft_id = draft.draft_id.clone();
+    let transfer = Transfer {
+        data_dir,
+        instance: &endpoint.instance_id,
+        draft_id: &draft_id,
+    };
     let mut inline = Vec::new();
     let records = if options.attachments_stdin {
-        let config = selected(Command::ConfigGet(ConfigGetArgs {})).await?;
-        if !config.ok {
-            return Err(config.error.unwrap_or_else(invalid_reply));
-        }
-        let batch_bytes = config
-            .result
-            .as_ref()
-            .and_then(|config| {
-                config["loaded"]["values"]["limits"]["attachment_request_bytes"].as_u64()
-            })
-            .ok_or_else(|| invalid("Owner did not report its attachment request budget"))?;
-        let read_limit = stdin_limit(batch_bytes)?;
+        let DraftImageResult::Limits { request_bytes } =
+            transfer.call(DraftImageAction::Limits).await?
+        else {
+            return Err(invalid_reply());
+        };
+        let read_limit = stdin_limit(request_bytes)?;
         stdin
             .take(read_limit)
             .read_to_end(&mut inline)
@@ -291,16 +294,6 @@ async fn send_with_input(
         records
     } else {
         Vec::new()
-    };
-    let mut draft = DraftSnapshot {
-        text,
-        ..Default::default()
-    };
-    let draft_id = draft.draft_id.clone();
-    let transfer = Transfer {
-        data_dir,
-        instance: &endpoint.instance_id,
-        draft_id: &draft_id,
     };
     let upload = async {
         for path in &options.attach_file {
@@ -457,6 +450,12 @@ mod tests {
                 run_id: None, since: None, shell_state: None,
             }));
             let before = history().await.unwrap().result.unwrap();
+            // The running owner's limits remain usable even when the editor cannot read its file.
+            let config = root.path().join("config.toml");
+            std::fs::remove_file(&config).unwrap();
+            std::fs::create_dir(&config).unwrap();
+            let config_read = native(Command::ConfigGet(crate::protocol::ConfigGetArgs {})).await.unwrap();
+            assert_eq!(config_read.error.unwrap().code, ErrorCode::IoFailed);
             let options = |inline, files, text: &str| MessageSendOptions {
                 max_model_requests: None, resume_recovery: false,
                 sender_label: Some("Zed".into()), thread_id: Some(thread_id[..8].into()), deliver: None,

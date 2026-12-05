@@ -953,6 +953,7 @@ impl Validate for Command {
                 nonempty(&a.instance_id, "instance_id")?;
                 nonempty(&a.draft_id, "draft_id")?;
                 match &a.action {
+                    super::DraftImageAction::Limits => Ok(()),
                     super::DraftImageAction::Begin {
                         encoded_bytes,
                         kind,

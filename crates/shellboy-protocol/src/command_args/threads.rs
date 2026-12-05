@@ -128,6 +128,7 @@ args!(DraftSaveArgs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DraftImageAction {
+    Limits,
     Begin {
         encoded_bytes: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
