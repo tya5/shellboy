@@ -1,5 +1,14 @@
 # Validation record
 
+## Configured instruction layer content (#582)
+
+On macOS, the focused owner IPC and CLI tests passed: an exact 8 MiB project
+body round-tripped across multiple frames and streamed byte-for-byte to stdout;
+changed content, a stale registration, a wrong Thread or path, non-file and
+invalid UTF-8 sources, and loader limits were refused. An issued shell origin
+could observe metadata but not read the body. Hosted and other-OS evidence was
+not collected locally.
+
 ## Native draft attachment transfer (#571, #573)
 
 | Check | Evidence |
