@@ -200,8 +200,8 @@ pub fn config_confirmation(language: UiLanguage) -> [Line<'static>; 2] {
         )),
         Line::from(i18n::local!(
             language,
-            "現在の所有者の設定は変えません。編集した設定の反映は再起動時です。",
-            "The running owner's settings do not change. Edited configuration takes effect on restart."
+            "稼働中の Core の設定は変えません。編集した設定の反映は再起動時です。",
+            "This does not change the settings of the running Core process. Edits take effect when Core restarts."
         )),
     ]
 }

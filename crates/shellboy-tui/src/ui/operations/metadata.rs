@@ -162,7 +162,7 @@ impl<H: Host> Form<H> {
             lines.extend([
                 Line::from(local!(language, "このフォームの入力合計は1MiBまでです。ファイル入力の上限は各操作の既存規則に従います。", "Total form input is limited to 1 MiB. Each operation's existing file-input limit also applies.")),
                 Line::from(local!(language, "相対パスはTUI起動場所が基準です。現在のThread cwdで暗黙に解決しません。", "Relative paths use the TUI launch directory, not the current Thread cwd.")),
-                Line::from(local!(language, "config/data-dirは起動時の選択を使用します。設定の変更は現在の所有者へ即時反映しません。", "Config and data-dir are fixed at launch. Configuration changes do not immediately update the running owner.")),
+                Line::from(local!(language, "config/data-dirは起動時の選択を使用します。設定の変更は稼働中の Core へ即時反映しません。", "Config and data-dir are fixed at launch. Configuration changes do not immediately update the running Core process.")),
             ]);
             if self.operation == OpKind::Exec {
                 lines.push(Line::from(local!(language, "依頼本文は所有する入力欄から渡します。CLIの--text-stdin相当でも端末stdinは読みません。Schemaと依頼の合計は128KiBまでです。", "The request text comes from this form, not terminal stdin. The schema and request together are limited to 128 KiB.")));
@@ -192,8 +192,8 @@ impl<H: Host> Form<H> {
         lines.push(Line::from(""));
         lines.push(Line::from(local!(
             language,
-            "所有者・設定のパスは、このTUIを起動したときの選択に固定されています。",
-            "Owner and configuration paths are fixed to the selection used to start this TUI."
+            "Core のデータディレクトリと設定ファイルのパスは、このTUIを起動したときの選択に固定されています。",
+            "The Core data directory and configuration path are fixed to the selection used to start this TUI."
         )));
         lines.extend(help.globals.into_iter().map(|(spelling, label, meaning)| {
             Line::from(crate::command_diagnostics::global_argument_help(

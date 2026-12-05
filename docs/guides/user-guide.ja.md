@@ -34,7 +34,7 @@ Core と、それに接続するクライアントやサービスは一緒に更
 クライアントのプロトコルに対応した Core を使用してください。Core がクライアントに
 同梱されている場合は、そのクライアントから更新してください。
 `shellboy --version` で手元のビルドとプロトコル、`shellboy status` で起動中の
-オーナーのビルドとプロトコルを確認できます。
+Core のビルドとプロトコルを確認できます。
 
 ## UI の表示言語と診断
 
@@ -53,7 +53,7 @@ language = "ja" # 日本語。英語は "en"
 
 指定できる値は `en` と `ja` だけです。起動時は設定 worker が表示言語を
 読み込むまで英語で表示します。その後は起動中や起動失敗時の見出しに設定した
-言語を使います。オーナーの起動診断に含まれる理由、パスのラベル、次に取るべき
+言語を使います。Core の起動診断に含まれる理由、パスのラベル、次に取るべき
 操作の案内は英語で表示します。設定を読み込む前の端末接続エラーも英語です。
 
 言語設定の対象は UI の見出し、説明、コマンド診断、アプリが生成した状態通知です。
@@ -121,20 +121,20 @@ shellboy config check
 shellboy
 ```
 
-環境変数を設定する代わりに、起動中のownerにkeyを保存させることもできます。
+環境変数を設定する代わりに、起動中の Core にkeyを保存させることもできます。
 `printf %s "$KEY" | shellboy credentials set --connection proxy`で、設定ファイルと同じ
 フォルダーの`credentials.toml`に平文で保存します（値のある環境変数が優先されます）。
 `shellboy connection test --connection proxy`は接続先にモデル一覧を問い合わせ、応答の
 有無を示します。[keyの保存と接続確認](configuration.md#store-a-key-and-check-a-connection)を参照してください。
 
 既存の設定ファイルは上書きしません。独自の設定ファイルを使う場合は、`config init`、
-`config check`、ownerの起動に同じ`--config PATH`を指定してください。`connection test`や
-`credentials set`など起動中のownerに対する操作では`--config`を省き、独自のデータ
-ディレクトリを使っている場合はownerと同じ`--data-dir`を指定します。
-`check`はownerなしで使え、モデル一覧だけを要求し、会話の要求は
+`config check`、Core の起動に同じ`--config PATH`を指定してください。`connection test`や
+`credentials set`など起動中の Core に対する操作では`--config`を省き、独自のデータ
+ディレクトリを使っている場合は Core と同じ`--data-dir`を指定します。
+`check`は Core なしで使え、モデル一覧だけを要求し、会話の要求は
 送りません。`base_url`は`https://proxy.example/v1`のようなAPI rootまでで、
 `.../v1/responses`までは書きません。[初回設定](configuration.md#first-setup-without-an-owner)
-にOS別の場所、資格情報とkeyなしのローカル接続の例があります。起動済みownerには
+にOS別の場所、資格情報とkeyなしのローカル接続の例があります。起動済み Core には
 設定は自動反映されません。[保存先と反映時期](#保存先と反映時期)を参照してください。
 
 
@@ -157,7 +157,7 @@ shellboy
 shellboy --config /path/to/config.toml --data-dir /path/to/shellboy-data
 ```
 
-引数なしの起動には対話端末が必要です。同じdata-dirではownerを二重起動できません。別ターミナルからのサブコマンドは起動済みownerを使い、ownerを自動起動しません。独立した環境が必要なら別のdata-dirを選びます。
+引数なしの起動には対話端末が必要です。同じdata-dirでは Core を二重起動できません。別ターミナルからのサブコマンドは起動済み Core を使い、Core を自動起動しません。独立した環境が必要なら別のdata-dirを選びます。
 
 ### 保存先と反映時期
 
@@ -165,54 +165,54 @@ shellboy --config /path/to/config.toml --data-dir /path/to/shellboy-data
 
 | 変更・確認したこと | 次に確認することと理由 |
 |---|---|
-| `config.toml`を手編集した | `config get`で保存値とownerが読み込んだ値を比較します。ownerはファイルを監視せず、読み取りだけでは取り込みません。 |
+| `config.toml`を手編集した | `config get`で保存値と Core が読み込んだ値を比較します。Core はファイルを監視せず、読み取りだけでは取り込みません。 |
 | `config set`で変更した | `applied_to_running_owner`と`restart_required`を確認します。取り込まれても進行中の作業の入力は変わりません。TUIだけの設定ならTUIを開き直します。 |
 | 名前を指定して接続をテストした | `connection test`は保存済みの接続定義を先に読みます。手編集の直後に成功しても、その定義を会話で使用中とは限りません。 |
 
 反映時期は設定を使う側で決まります。会話では取り込み済みの接続定義を原則として次のRunから使い、準備済みTurnの再試行では捕捉済みの入力を使います。すべての設定の保存値・実効値・反映時期を一括で返す機能はまだありません。分類の全表と現在の例外は[状態ポリシー](../design/state-policy.md)を参照してください。
 
-### オーナーを別の端末で起動する（任意）
+### Core を別の端末で起動する（任意）
 
-オーナーは会話を保存し、モデル・コマンド・スケジュールを実行します。TUI はそのクライアントです。
+Core は会話を保存し、モデル・コマンド・スケジュールを実行します。TUI はそのクライアントです。
 別々に起動する場合は、両方で同じデータディレクトリを使います。接続にはプロトコルのバージョンが
 完全に一致している必要があります。両方で同じ Shellboy ビルドを使うことをおすすめします。
-TUI がオーナーを起動する場合に備え、独自の設定ファイルは両方に指定します。
-接続しても稼働中のオーナーの設定は変わりません。
+TUI が Core を起動する場合に備え、独自の設定ファイルは両方に指定します。
+接続しても稼働中の Core の設定は変わりません。
 
 ```sh
-# 端末1: オーナーを起動したままにし、JSON の "event":"ready" を確認。
+# 端末1: Core を起動したままにし、JSON の "event":"ready" を確認。
 shellboy --data-dir /path/to/shellboy-data --config /path/to/config.toml serve
 # 端末2: 作業フォルダーから TUI を接続。
 shellboy --data-dir /path/to/shellboy-data --config /path/to/config.toml
 ```
 
-TUI だけを起動した場合も、まず接続を試みます。接続可能なオーナーのエンドポイントがなく、
-オーナーロックが空いていれば、同じ実行ファイルで端末から独立した `serve` の起動を試みます。
-ロックの確認は、オーナーのプロセスが存在しないことの確認ではありません。
+TUI だけを起動した場合も、まず接続を試みます。接続可能な Core のエンドポイントがなく、
+データディレクトリのロックが空いていれば、同じ実行ファイルで端末から独立した `serve` の起動を試みます。
+ロックの確認は、Core のプロセスが存在しないことの確認ではありません。
 バージョン不一致などで接続が拒否された場合は `serve` を起動しません。
 明示的に起動した `serve` の端末を閉じることと、TUI の端末を閉じることは別です。
 
-起動時にオーナーロックが使用中と表示された場合、最後に記録されたオーナーの PID、コマンド、
+起動時にデータディレクトリのロックが使用中と表示された場合、最後に記録された Core の PID、コマンド、
 Core のバージョン、起動時刻 (UTC) が表示されることがあります。Windows の
 タスク マネージャーなどで、終了する前に対象のプロセスを確認してください。
 記録された PID だけでは、プロセスの稼働や同一性は確認できません。保持者が
 表示されない場合も二重起動は拒否されます。ロックファイルは削除しないでください。
 
-サポートに共有する場合は構造化されたownerログ（`logs/shellboy.log`）の該当箇所を使ってください。clientが保存した`owner.log`などのクラッシュ時のstderrはローカルの生ログであり、そのまま共有しないでください。
+サポートに共有する場合は構造化された Core ログ（`logs/shellboy.log`）の該当箇所を使ってください。クライアントが保存した`owner.log`などのクラッシュ時のstderrはローカルの生ログであり、そのまま共有しないでください。
 
 Windowsでは、ローカルNTFSへリダイレクトされたフォルダーや、ローカルに保存されたOneDriveフォルダーを利用できます。SQLiteのWALにはローカルストレージが必要なため、UNC共有やネットワークドライブは `details.reason=network_data_directory` で拒否されます。`shellboy --data-dir PATH` でローカルの保存先を指定してください。保存先の最後のパス要素をシンボリックリンクにすることはできません。モデルが使うシェルについては [Windowsのシェル](shell.md#windows-shell-notes) を参照してください。
 
-起動中に Esc / Ctrl+C / Ctrl+Q を押すとクライアントの待機をやめます。オーナーを停止したり、
+起動中に Esc / Ctrl+C / Ctrl+Q を押すとクライアントの待機をやめます。Core を停止したり、
 開始済みの DB 更新を巻き戻したりする操作ではありません。移行の段数は起動全体の進捗率や所要時間を
 示しません。起動に失敗した場合は表示された理由を確認し、Enter か Esc で閉じます。
 
-更新前に古いownerを停止し、データ保存先全体をバックアップしてください。新しい版の起動時、影響範囲を確認済みの移行では、影響を受けるテーブルの外部キーを検証します。影響範囲が不明な移行では全体を検証します。前回の終了が正常でなかった場合は、別途SQLiteの整合性検査が行われることがあります。移行専用のコマンドは不要です。記録済みの起動時間は [`shellboy startup --last 5`](cli-reference.md#standalone-commands) で確認できます。
+更新前に古い Core を停止し、データ保存先全体をバックアップしてください。新しい版の起動時、影響範囲を確認済みの移行では、影響を受けるテーブルの外部キーを検証します。影響範囲が不明な移行では全体を検証します。前回の終了が正常でなかった場合は、別途SQLiteの整合性検査が行われることがあります。移行専用のコマンドは不要です。記録済みの起動時間は [`shellboy startup --last 5`](cli-reference.md#standalone-commands) で確認できます。
 
 ### 旧設定の Docs と指示を TOML から移す
 
-v0.23.0 で初めて起動した後、同じ owner に対して `shellboy config get` または owner 全体の
+v0.23.0 で初めて起動した後、同じ Core に対して `shellboy config get` または Core 全体の
 `shellboy status` を実行し、`extra_instructions_move` と `docs_source_move` を確認します。
-Core は移行対象を owner の DB にコピーし、`config.toml` は書き換えません。
+Core は移行対象を Core の DB にコピーし、`config.toml` は書き換えません。
 `moved_remove_from_config` が出た場合は `config_path` のファイルから、対応する旧設定だけ
 （トップレベルの `extra_instructions` キー、または `[[docs.sources]]` の登録）を手動で削除します。
 [通知の状態とファイルの指定](https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/src/config/retired.rs#L55-L95)
@@ -223,10 +223,10 @@ Core は移行対象を owner の DB にコピーし、`config.toml` は書き�
 旧設定を残し、報告された問題を解消してから再起動して移行をやり直します。
 [移行結果の状態](https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/src/config/retired.rs#L55-L95)
 
-### owner の起動時にファイルとフォルダーを指定する
+### Core の起動時にファイルとフォルダーを指定する
 
 指示ファイルの絶対パス（UTF-8）を `shellboy serve --instructions FILE` で、名前付き Docs
-フォルダーを `--docs-source NAME=PATH` で指定します。どちらも繰り返し指定でき、その owner
+フォルダーを `--docs-source NAME=PATH` で指定します。どちらも繰り返し指定でき、その Core
 プロセスのメモリにのみ保持される読み取り専用の宣言です。変更するにはフラグを変えて再起動します。
 新しい Turn は移行済みの旧指示の後、他のグローバルレイヤーの前に、起動時の指示を指定順で読みます。
 [起動時の宣言](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/app/launch.rs#L10-L36)・[指示の順序](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L101-L132)
@@ -237,7 +237,7 @@ Core は移行対象を owner の DB にコピーし、`config.toml` は書き�
 
 接続の既定は `api = "responses"` です。OpenAI 互換の Chat エンドポイントには
 `api = "chat_completions"`、Anthropic のネイティブ Messages API に直接接続するには
-`api = "anthropic_messages"` を指定します。設定ファイルを編集したら owner を再起動します。
+`api = "anthropic_messages"` を指定します。設定ファイルを編集したら Core を再起動します。
 [形式のガイド](configuration.md#conversation-api-dialect)
 に**未検証**のGemini例と使えない機能を記載しています。Responsesの推論項目・暗号化
 推論はChatへ持ち回さず、vendorの`reasoning_content`も使いません。確認したのは
@@ -285,9 +285,9 @@ Threadごとに下書きと閲覧位置を持ちます。切替は実行停止�
 ### CLI の一覧で対象を選ぶ
 
 一覧コマンドは TUI で選択中の Thread を参照しません。通常の端末では、
-`status`、`artifact list`、`shell list` はオーナー全体が対象です。
+`status`、`artifact list`、`shell list` は Core 全体が対象です。
 `--thread THREAD` で絞り込めます。モデルのシェルでは `status` の既定は
-呼び出し元 Thread ですが、成果物とシェルの一覧はオーナー全体のままです。
+呼び出し元 Thread ですが、成果物とシェルの一覧は Core 全体のままです。
 スケジュール、サービス、コンテキストの一覧は、端末では `--thread` が必須で、
 モデルからは省略すると呼び出し元 Thread が対象になります。スケジュールと
 サービスはその Thread の全件を返し、コンテキスト、成果物、シェルの一覧は
@@ -309,7 +309,7 @@ Threadごとに下書きと閲覧位置を持ちます。切替は実行停止�
 意味ではありません。履歴を確認するか、会話にタイトルを設定してください。
 この表示で保存済みのタイトルを書き換えることはありません。
 
-モデルが起動したshellはownerの環境変数を引き継ぐため、そこに設定したAPIキーも
+モデルが起動したshellは Core の環境変数を引き継ぐため、そこに設定したAPIキーも
 引き継ぎます。環境変数を設定せずに`shellboy credentials set`で保存すれば、キーは
 環境変数からは渡りませんが、shellは同じOSユーザーで動くため`credentials.toml`を
 読めます。どちらの方法でも、キーをshellから隠すことはできません。
@@ -396,7 +396,7 @@ F8は「この会話で」「よく使う」「その他の操作」に分かれ
 操作の意味・人向け名・CLI名・関連するslashで絞り込めます。[変更]は保存データの変更、
 [制御]は処理の開始や制御です。フォームには作用、IDの種類、初期値の出所、探し方を表示し、
 F1で説明を確認できます。Enterは操作に応じて表示・実行・送信になります。
-保存状態が変わっても編集中の値は保持します。owner操作に加え、docs/config/RAG/execの
+保存状態が変わっても編集中の値は保持します。Core 操作に加え、docs/config/RAG/execの
 独立クライアントも選べ、費用が発生しうる処理は明示確認してから実行します。
 結果は項目と値で表示します。
 
@@ -432,7 +432,7 @@ F1で説明を確認できます。Enterは操作に応じて表示・実行・�
 
 接続名は UTF-8 で 256 バイトまでです。古い設定を読み込めない場合は、[接続名を変更する手順](configuration.md#connection-names)を参照してください。
 
-同じ LiteLLM proxy を Responses と Anthropic Messages で使い分ける場合は、接続ごとに `models.include = ["gpt-*"]` または `models.include = ["claude-*"]` を設定して一覧を絞れます。`models.exclude = ["*-preview"]` で一致するIDを除外できます。CLI・TUI・IPC clientで同じ一覧を表示しますが、一覧にないIDも直接指定できます。設定変更の結果に owner の再起動が必要かどうかが表示されます。[設定ガイド](configuration.md)も参照してください。
+同じ LiteLLM proxy を Responses と Anthropic Messages で使い分ける場合は、接続ごとに `models.include = ["gpt-*"]` または `models.include = ["claude-*"]` を設定して一覧を絞れます。`models.exclude = ["*-preview"]` で一致するIDを除外できます。CLI・TUI・IPC clientで同じ一覧を表示しますが、一覧にないIDも直接指定できます。設定変更の結果に Core の再起動が必要かどうかが表示されます。[設定ガイド](configuration.md)も参照してください。
 
 変更は以後の要求に反映され、既に送信済みの通信を書き換えません。接続・モデル変更では推論の送信epochも変わり、元モデルへ戻しても古いopaque reasoningを自動復活しません。会話原文は残ります。
 
@@ -493,7 +493,7 @@ offはコンパクション全体を止めません。意図された動作で�
    `SKILL.md` と関連ファイルを含むスキルのフォルダーを、スキル用ディレクトリに
    コピーします。すべてのスキルのフォルダーをこの一か所にまとめ、一時的な
    チェックアウト先や展開先は登録しません。
-2. **稼働中の owner にディレクトリを一度だけ登録する。** `DIR` をその
+2. **稼働中の Core にディレクトリを一度だけ登録する。** `DIR` をその
    ディレクトリに置き換えて、`shellboy docs source add --name skills --path DIR`
    を実行します。その後は登録済みのディレクトリに追加し、スキルごとの登録はしません。
 3. **必要なスキルだけを探して読む。**
@@ -502,7 +502,7 @@ offはコンパクション全体を止めません。意図された動作で�
    で読みます。Docs は `SKILL.md` を Markdown として扱い、スクリプトを実行しません。
    手順で求められた場合にだけ、シェルからスクリプトを実行します。
 4. **必要なら短い索引を常に見せる。** よく使うスキルについて、別ファイルに
-   `名前 — 使う場面 — Docs ID` を一行ずつ書きます。その owner の全 Thread に
+   `名前 — 使う場面 — Docs ID` を一行ずつ書きます。その Core の全 Thread に
    適用するなら `shellboy layer add --global --id skills-index --file FILE`、
    一つの Thread だけなら
    `shellboy layer add --thread THREAD_ID --id skills-index --file FILE`
@@ -534,8 +534,8 @@ offはコンパクション全体を止めません。意図された動作で�
 | --- | --- | --- |
 | Thread内のモデル | 利用者（既定の `human`） | `shellboy message ask --text TEXT` |
 | Thread内のモデル | 名前で指定した宛先 | `shellboy message ask --to NAME --text TEXT`。名前はThread IDではありません。 |
-| Thread内のモデル | 同じownerの別Thread | `shellboy message ask --thread THREAD_ID --text TEXT`。子Threadでなくても指定できます。 |
-| TUIまたはCLIを使う人 | 同じownerのThread | TUIでは `/ask --thread THREAD_ID --text "Question"`、CLIでは `shellboy message ask --thread THREAD_ID --text TEXT`。 |
+| Thread内のモデル | 同じ Core の別Thread | `shellboy message ask --thread THREAD_ID --text TEXT`。子Threadでなくても指定できます。 |
+| TUIまたはCLIを使う人 | 同じ Core のThread | TUIでは `/ask --thread THREAD_ID --text "Question"`、CLIでは `shellboy message ask --thread THREAD_ID --text TEXT`。 |
 
 `human` や名前で指定した宛先への質問には、Thread内のモデルが必要です。
 通常の端末やTUIからはこれらの宛先に質問できません。スクリプトやスケジュールからの
@@ -558,7 +558,7 @@ Send と Ask は共通の `MessageAccepted` を返します。受け付けた入
 
 訂正を送った後は `shellboy wait --conditions-json '[{"type":"message_delivered","message_id":"MESSAGE_ID"}]' --timeout-ms 30000` で、その入力が適用されたか確認できます。一致しても回答が届いたとは限りません。時間切れなら `message get` の `held_by` を読みます。`foreground_shell` の場合だけ、必要に応じてそこにある正確な ID で `shellboy shell background --execution EXECUTION_ID` を実行し、元の入力を再確認します。別のシェルを推測したり訂正を再送したりしません。
 
-Send や Ask の応答を見失った場合、エラーの `details.next_operation.command` が `operation.get` のときだけ、指定された ID で同じ owner に `shellboy operation get --operation ID` を実行します。受付結果が見つからなくても、実行されなかった証拠にはなりません。[CLI の操作証拠](cli-reference.md#operation-evidence)を参照してください。
+Send や Ask の応答を見失った場合、エラーの `details.next_operation.command` が `operation.get` のときだけ、指定された ID で同じ Core に `shellboy operation get --operation ID` を実行します。受付結果が見つからなくても、実行されなかった証拠にはなりません。[CLI の操作証拠](cli-reference.md#operation-evidence)を参照してください。
 
 ## 5. 子へ委譲する
 
@@ -579,8 +579,8 @@ Threadの`AGENTS.md`参照先は作業上の指示です。新しいルートThr
 
 ### TUIを使わずに話す
 
-`shellboy chat` は、起動中のownerが持つ会話へ行単位で話しかける簡易クライアントです。
-先に `shellboy serve --data-dir DIR`（またはTUI）でownerを起動し、
+`shellboy chat` は、起動中の Core が持つ会話へ行単位で話しかける簡易クライアントです。
+先に `shellboy serve --data-dir DIR`（またはTUI）で Core を起動し、
 `shellboy --data-dir DIR chat` を実行します（既存の会話は `--thread THREAD`）。
 メッセージを入力してEnterで送信し、行末の `\` で次の行へ続けます。進行は
 `[turn] running` や `[tool] ...` の1行表示で、完了後に最終メッセージを
@@ -600,9 +600,9 @@ shellboy message send --thread THREAD_ID --max-model-requests 8 --text 'Review t
 
 ### バッチ処理で JSON の結果を受け取る
 
-実行中のオーナーに対して `shellboy --data-dir DIR exec --schema result.schema.json "Summarize the notes as JSON"` を使います。通常の会話と同様に作業が保存され、モデルはツールを使えます。標準出力は結果、標準エラー出力は状態と ID です。待機がタイムアウトしても作業は停止しません。再送前に返された ID を確認してください。[終了コードと結果モード](cli-reference.md#noninteractive-work-with-a-json-result)を参照してください。
+実行中の Core に対して `shellboy --data-dir DIR exec --schema result.schema.json "Summarize the notes as JSON"` を使います。通常の会話と同様に作業が保存され、モデルはツールを使えます。標準出力は結果、標準エラー出力は状態と ID です。待機がタイムアウトしても作業は停止しません。再送前に返された ID を確認してください。[終了コードと結果モード](cli-reference.md#noninteractive-work-with-a-json-result)を参照してください。
 
-### 保存済みの履歴を別のオーナーへ移す
+### 保存済みの履歴を別の Core へ移す
 
 [エクスポートとインポート](history-and-search.md#move-retained-history-without-restarting-work)を使います。インポート先に新しい会話が作られますが、作業は再開しません。書き出したファイルには非公開の会話データが含まれることがあるため、そのまま共有しないでください。
 
@@ -615,11 +615,11 @@ Ctrl+Cは現在会話のRunと所有する背景処理の停止です。Escは�
 詳しくは [TUI の待機操作](tui.md#cancelling-observation-versus-interrupting-its-target) を参照してください。
 
 Ctrl+Q または `/quit` は端末クライアントだけを終了します。通常終了ではクライアントの保存を
-待ちます。TUI の端末だけを失った場合も、オーナーの Run やスケジュールは続きますが、強制終了では
+待ちます。TUI の端末だけを失った場合も、Core の Run やスケジュールは続きますが、強制終了では
 未保存の編集が失われることがあります。同じ設定とデータディレクトリで開き直すと、保存済みの Thread、
-下書きと添付、閲覧位置または末尾追従の状態を復元します。オーナーとの接続が切れた場合は画面に理由が
-表示されます。`/reconnect` は元のインスタンスを確認するだけで、別のオーナーに接続したり、結果不明の
-操作を再送したりしません。元のオーナーが終了した場合は TUI を開き直してください。オーナー自体を
+下書きと添付、閲覧位置または末尾追従の状態を復元します。Core との接続が切れた場合は画面に理由が
+表示されます。`/reconnect` は元のインスタンスを確認するだけで、別の Core に接続したり、結果不明の
+操作を再送したりしません。元の Core が終了した場合は TUI を開き直してください。Core 自体を
 終了するには `shellboy shutdown --data-dir DIR` を使います。
 
 次に使う機能は[添付](attachments.md)、[履歴と検索](history-and-search.md)、[全CLI参照](cli-reference.md)から確認できます。
@@ -628,7 +628,7 @@ Ctrl+Q または `/quit` は端末クライアントだけを終了します。�
 
 ### 推定に頼らない復旧
 
-`usage_limit_reached` の解除時刻が保存されていれば、owner はその時刻に1回だけ再試行します。停止中に時刻を過ぎていれば、次回起動時に再試行します。解除前の再送はしません。一度に受け付ける保留メッセージは128件までなので、残りがあれば復旧待ちのまま手動の再試行を待ちます。手動だけにするには `[recovery]` の `auto_retry_usage_limit = false` を設定し、owner を再起動してください。
+`usage_limit_reached` の解除時刻が保存されていれば、Core はその時刻に1回だけ再試行します。停止中に時刻を過ぎていれば、次回起動時に再試行します。解除前の再送はしません。一度に受け付ける保留メッセージは128件までなので、残りがあれば復旧待ちのまま手動の再試行を待ちます。手動だけにするには `[recovery]` の `auto_retry_usage_limit = false` を設定し、Core を再起動してください。
 
 復旧待ちではF8のRun/Turn詳細で失敗と再試行の記録を確認します。
 添付の形式が拒否された場合、`/attachments` で対象を確認し、`/detach ATTACHMENT_ID` で送信対象から外してから `/retry` できます。ファイル自体は削除しません。外部ファイルを一時的に移動する代替策と注意点は[復旧・保存](recovery-and-storage.md)を参照してください。
@@ -649,7 +649,7 @@ Ctrl+Q または `/quit` は端末クライアントだけを終了します。�
 
 ### コマンドを常駐させる
 
-Run とは独立して監視コマンドを動かすには、`shellboy service add --thread THREAD --command 'my-watcher'` を使います。`service list --thread THREAD` で状態と直近の結果を確認できます。`service stop --service ID` で停止と無効化、`service start --service ID` で再開、`service remove --service ID` で停止と削除を行います。有効なサービスはオーナーの起動時に開始します。予期しない終了や起動失敗では、自動再起動せず、無効化して `service:<id>` から通知します。コマンドからは `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT` でスレッドに入力を送れます。
+Run とは独立して監視コマンドを動かすには、`shellboy service add --thread THREAD --command 'my-watcher'` を使います。`service list --thread THREAD` で状態と直近の結果を確認できます。`service stop --service ID` で停止と無効化、`service start --service ID` で再開、`service remove --service ID` で停止と削除を行います。有効なサービスは Core の起動時に開始します。予期しない終了や起動失敗では、自動再起動せず、無効化して `service:<id>` から通知します。コマンドからは `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT` でスレッドに入力を送れます。
 
 ### サービスの状態を調べ、名前を変える
 
@@ -686,7 +686,7 @@ shellの生出力と管理されたファイル（クリップボード画像や
 回収後も履歴の参照と読めない理由は残りますが、生の内容は復元できません。
 管理されたファイル（画像を含む）は `<data_dir>/managed/clipboard/` にありますが、絶対 `path` は恒久保存先ではありません。GCは外部の原本を消しません。
 
-ownerの動作中にGCが自動で動き、処理後およそ1分で次の回収を始めます。
+Core の動作中にGCが自動で動き、処理後およそ1分で次の回収を始めます。
 生出力・履歴のDB処理は最大128件単位で進み、1分に128件という上限ではありません。
 回収で空いたSQLiteのページは再利用します。自動VACUUMでDBファイルを縮めることはありません。縮めたいときは、Shellboyを終了してから `shellboy storage vacuum --dry-run` で縮む量と必要な空き容量を確認し、`shellboy storage vacuum` を実行します（明示したときだけ動きます）。
 容量を減らすには `shellboy storage status` → `shellboy storage collect` で確認・回収し、
@@ -695,8 +695,8 @@ ownerの動作中にGCが自動で動き、処理後およそ1分で次の回収
 previewは読取りだけで回収容量を見積もりません。詳しくは[復旧・保存](recovery-and-storage.md)を参照してください。
 
 古い診断ログを削除するには、`shellboy storage status` の `rotated_log_bytes` を確認します。
-次に owner を停止し、同じデータディレクトリに対して `shellboy storage clear --logs` を明示的に実行します。
-owner のロックが保持されている間は実行を拒否し、現在の `shellboy.log` は残します。
+次に Core を停止し、同じデータディレクトリに対して `shellboy storage clear --logs` を明示的に実行します。
+データディレクトリのロックが保持されている間は実行を拒否し、現在の `shellboy.log` は残します。
 削除できなかったファイルは個別に報告します。このコマンドで設定・認証情報の書き込み途中のファイル、
 VACUUM の一時ファイル、インストーラーの一時ファイルやロールバック用のコピーは削除できません。
 
@@ -704,20 +704,20 @@ Ready の接続先情報を公開する際の一時ファイルについては�
 
 RAMの `[cache]` の上限は既定で `body_bytes` 32MiB、`layout_bytes` 16MiB、
 `history_bytes` 32MiB、`attachment_base64_bytes` 64MiBです。
-設定を小さくしてownerを再起動できます。`0` は保持cacheを無効にしますが、
+設定を小さくして Core を再起動できます。`0` は保持cacheを無効にしますが、
 処理中の作業メモリや保存済み履歴はなくさず、プロセス全体のメモリ上限でもありません。
-`shellboy status --memory` でownerのcache内訳とOSのプロセスメモリをその場で確認できます。
+`shellboy status --memory` で Core のcache内訳とOSのプロセスメモリをその場で確認できます。
 不明値は0でなくnullです。cacheの値をfootprint/RSSに足してはいけません。
 設定は[Configuration](configuration.md#all-sections-and-defaults)、観測の詳細は[CLI参照](cli-reference.md)を参照してください。
 
-`events wait` でカーソルが owner の現在位置より先にあるため拒否された場合は、
+`events wait` でカーソルが Core の現在位置より先にあるため拒否された場合は、
 `--change-cursor` を省略して新しい基準位置を取得してください。
 
 #### メンテナンス用の一時ファイルを確認・削除する
 
 `storage status` の `scratch` にグループ別のサイズとパスが表示されます。一覧は読み取り専用で、
 バイト数は観測時のファイル長です。回収可能な容量ではありません。インストーラーのパスは
-オーナーの一時ディレクトリと `SHELLBOY_INSTALL_DIR`（未指定なら OS の既定値）に従います。
+Core の一時ディレクトリと `SHELLBOY_INSTALL_DIR`（未指定なら OS の既定値）に従います。
 削除時も同じ場所を指定してください。一覧の項目は自動削除されません。
 `storage clear` の実行中に、同じユーザーとして動く別のプロセスが同じディレクトリ内の
 ファイルを差し替えるケースは、Shellboy の保護対象外です。
@@ -726,8 +726,8 @@ Unix では、グループや他のユーザーが書き込めるのにスティ
 
 | 明示的なコマンド | 削除条件 |
 | --- | --- |
-| `shellboy storage clear vacuum` | 対象のデータディレクトリでオーナーが動作中なら拒否します。停止後、既存のオーナーロックを保持して VACUUM 専用の一時ディレクトリだけを削除します。 |
-| `shellboy storage clear staging --file PATH` | 一時ファイルのパスを一つ正確に指定します。一覧で省略されたパスも指定できます。唯一の復旧用コピーかもしれないので、先に保存して内容を確認してください。書き込み元が動作中、または停止を確認できなければ削除しません。オーナーと同じ `--config` と `--data-dir` を選んでください。 |
+| `shellboy storage clear vacuum` | 対象のデータディレクトリで Core が動作中なら拒否します。停止後、既存のデータディレクトリのロックを保持して VACUUM 専用の一時ディレクトリだけを削除します。 |
+| `shellboy storage clear staging --file PATH` | 一時ファイルのパスを一つ正確に指定します。一覧で省略されたパスも指定できます。唯一の復旧用コピーかもしれないので、先に保存して内容を確認してください。書き込み元が動作中、または停止を確認できなければ削除しません。Core と同じ `--config` と `--data-dir` を選んでください。 |
 | `shellboy storage clear installer --confirm-no-install` | ダウンロードと配置用の一時ファイルを先に確認します。コマンドは残存する子プロセスを判定できないため、インストーラーも子プロセスも使っていないと確認した場合だけフラグを指定します。PID が生存中、または確認不能なら拒否します。 |
 | `shellboy storage clear rollbacks` | 現在の実行ファイルは対象外で、インストーラーのバックアップだけの削除を試みます。インストーラーの PID が生存中なら拒否します。Windows では OS が削除可否を判断し、使用中のイメージの削除を拒否します。Unix では名前を削除しても実行中のプロセスに影響せず、プロセスはイメージを保持します。 |
 
@@ -740,7 +740,7 @@ Unix では、グループや他のユーザーが書き込めるのにスティ
 ツール行の説明はモデルが書いたもので、コマンドとの一致は検証されません。
 実際に動いたコマンドは、行を選ぶか F6 で確かめてください。
 
-**前提。** モデルの道具は汎用のshellだけです。コマンドは既定ではownerと同じ
+**前提。** モデルの道具は汎用のshellだけです。コマンドは既定では Core と同じ
 OSユーザーの権限と引き継いだ環境で動き、Shellboyはコマンドごとの確認を挟みません。
 Shellboyはファイル・ネットワークのsandboxやコマンド禁止一覧を持ちません。
 cwdは開始場所であって境界ではなく、会話やworktreeを分けても権限は分離しません。
@@ -765,8 +765,8 @@ VMを使い、そこでファイルやネットワークの権限を絞ってく
 macOSのSeatbelt、Linuxのbubblewrap／Landlock、Windowsの専用ユーザー・
 NTFS権限・Windows Firewallがあります。[OS sandbox wrapper](shell.md#os-sandbox-wrappers)
 に検証済みのmacOS例と、Linux・Windowsで未検証の範囲を記載しています。
-ownerの権限も考慮が必要です。モデルのshellだけを包んでも、`attachment add`
-などowner経由の読み取りは制限されません。不要な秘密を環境変数や読める
+Core の権限も考慮が必要です。モデルのshellだけを包んでも、`attachment add`
+など Core 経由の読み取りは制限されません。不要な秘密を環境変数や読める
 ファイルに置かず、そのOSユーザーが使える資格情報はコマンドからも見えると
 考えてください。会話や選択したファイル・toolの内容は設定したAPI接続先（embeddingを有効に
 している場合はその接続先も）へ送られ得て、data-dirにも会話が保存されます。

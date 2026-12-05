@@ -31,7 +31,7 @@ refuses a different protocol version: the error names both versions and which
 side is older. Update the client to a build for Core's protocol, or use a Core
 build for the client's protocol. If a client bundles Core, update it through
 that client. Use `shellboy --version` for the local build and protocol, and
-`shellboy status` for the running owner's build and protocol.
+`shellboy status` for the running Core's build and protocol.
 
 ## UI language and diagnostics
 
@@ -54,7 +54,7 @@ that language, including the failure heading. Owner startup diagnostics such as
 the reason, path labels, and suggested next step are shown in English.
 Before configuration is available, terminal-adapter failures also use English.
 
-For startup diagnostics without connecting to the owner, see [recorded startup timings](cli-reference.md#standalone-commands).
+For startup diagnostics without connecting to Core, see [recorded startup timings](cli-reference.md#standalone-commands).
 
 For support, share relevant entries from the structured owner log (`logs/shellboy.log`); raw local crash stderr, such as an `owner.log` captured by a client, is not safe to share as is.
 
@@ -123,17 +123,17 @@ shellboy config check
 shellboy
 ```
 
-Instead of exporting the variable, a running owner can keep the key for you:
+Instead of exporting the variable, a running Core process can keep the key for you:
 `printf %s "$KEY" | shellboy credentials set --connection proxy` stores it as plain text in `credentials.toml` next to the
 configuration file (a variable that is set still takes priority), and `shellboy connection test --connection proxy`
 asks the endpoint for its model list so you can see whether it answers. See
 [store a key and check a connection](configuration.md#store-a-key-and-check-a-connection).
 
 This works in PowerShell too. Existing config files are never overwritten. Use
-the same `--config PATH` for `config init`, `config check`, and starting the owner when using a custom file. For owner commands such as `connection test` or `credentials set`, omit `--config` and pass the owner's `--data-dir` if custom. Check uses only the model catalog, not a conversation request; no owner is required.
+the same `--config PATH` for `config init`, `config check`, and starting Core when using a custom file. For commands that need Core to be running, such as `connection test` or `credentials set`, omit `--config` and pass Core's `--data-dir` if custom. Check uses only the model catalog, not a conversation request; Core does not need to be running.
 For `base_url`, write the API root (`https://proxy.example/v1`), **not**
 `.../v1/responses`. See [first setup](configuration.md#first-setup-without-an-owner)
-for OS paths, credentials and a keyless local-endpoint example. If an owner was already running, it does not adopt a hand edit on its own.
+for OS paths, credentials and a keyless local-endpoint example. If a Core process was already running, it does not adopt a hand edit on its own.
 See [when changes apply](#where-changes-are-saved-and-when-they-apply).
 
 
@@ -156,7 +156,7 @@ To choose configuration and data explicitly:
 shellboy --config /path/to/config.toml --data-dir /path/to/shellboy-data
 ```
 
-Starting without a subcommand requires an interactive terminal. You cannot run two owners against the same data-dir. Subcommands from another terminal use the running owner; they do not start one automatically. Choose a different data-dir for an independent environment.
+Starting without a subcommand requires an interactive terminal. You cannot run two Core processes for the same data directory. Subcommands from another terminal connect to the running Core process; they do not start one automatically. Choose a different data-dir for an independent environment.
 
 On Windows, local NTFS redirection and locally stored OneDrive folders are
 supported. SQLite WAL needs local storage; UNC shares and mapped network drives
@@ -170,46 +170,47 @@ Ask **who changes it** to find where it is stored, then **what would break if it
 
 | After changing something… | What to check and why |
 |---|---|
-| Edited `config.toml` | Run `config get` to compare saved and loaded values. The owner does not watch the file; reading it does not apply the edit. |
+| Edited `config.toml` | Run `config get` to compare saved and loaded values. Core does not watch the file; reading it does not apply the edit. |
 | Used `config set` | Check `applied_to_running_owner` and `restart_required`. Adoption is not the same as changing the inputs of work already in progress. For TUI-only settings, reopen the TUI. |
 | Tested a named connection | `connection test` checks the saved definition first. Success after a hand edit does not show that conversations are using the edit. |
 
 For exact activation boundaries and current exceptions, see the [standing state policy](../design/state-policy.md). Adopted connection edits normally apply to the next **conversation Run**, not to an already captured Run. No command reports saved, effective, and applies-at values for every setting.
 
-### Run the owner separately (optional)
+<a id="run-the-owner-separately-optional"></a>
 
-The owner saves conversations and runs models, commands, and schedules. The
+### Run Core separately (optional)
+
+Core saves conversations and runs models, commands, and schedules. The
 TUI is a client. To start them separately, use two terminals and the same
 data directory. Use the same Shellboy build for both when possible; attachment
 requires an exact protocol version match. Use the same custom config if the TUI
-may have to start the owner itself. Attaching does not change a running
-owner's config:
+may have to start Core. Attaching does not change a Core process's configuration:
 
 ```sh
-# Terminal 1: leave this owner running. Wait for the JSON "event":"ready" row.
+# Terminal 1: leave Core running. Wait for the JSON "event":"ready" row.
 shellboy --data-dir /path/to/shellboy-data --config /path/to/config.toml serve
 # Terminal 2, from your project directory: attach the TUI.
 shellboy --data-dir /path/to/shellboy-data --config /path/to/config.toml
 ```
 
 You can also start the TUI on its own: it tries to attach first. If it finds no
-reachable owner endpoint and the owner lock is free, it tries to start a detached
-`serve` using the same executable. The lock check does not verify that no owner
+reachable Core endpoint and the data-directory lock is free, it tries to start a detached
+`serve` using the same executable. The lock check does not verify that no Core process
 process exists. An attach refusal, such as a version mismatch, does not launch `serve`.
 Esc, Ctrl+C, or Ctrl+Q during startup ends the client's wait;
-it does not stop the owner or roll back work. Explicit `serve` runs in its own
+it does not stop Core or roll back work. Explicit `serve` runs in its own
 terminal; closing that terminal is not the same as closing an attached TUI.
 
-If startup reports that the owner lock is held, it may show the last recorded
-owner's PID, command, Core version, and UTC startup time. Use that information to identify
-the owner in your system process viewer (Task Manager on Windows). Verify the
+If startup reports that the data-directory lock is held, it may show the last recorded
+PID, command, Core version, and UTC startup time. Use that information to identify
+Core in your system process viewer (Task Manager on Windows). Verify the
 process before ending it; the recorded PID alone does not prove liveness or
-identity. If no holder is shown, the lock still prevents a second owner from
+identity. If no holder is shown, the lock still prevents a second Core process from
 starting. Do not remove the lock file.
 
 The startup migration markers count schema upgrade steps, not the fraction of startup time or work completed. A long step can remain on the same marker; no remaining time is estimated. When there is not enough room for the markers, only the step count is shown.
 
-When upgrading, stop the old owner and back up the whole data directory before
+When upgrading, stop the old Core process and back up the whole data directory before
 starting the new version. Startup checks the foreign-key tables affected by
 audited migrations; migrations whose impact is unknown still get a full check.
 An unclean previous shutdown can also trigger a separate SQLite integrity
@@ -220,9 +221,9 @@ A new root Thread uses the startup directory as its cwd. Opening a saved Thread 
 
 ### Move older Docs and instruction settings out of TOML
 
-After the first startup on v0.23.0, run `shellboy config get` or owner-wide
-`shellboy status` for the same owner. Look for `extra_instructions_move` and
-`docs_source_move`. Core copies eligible entries into the owner DB; it does
+After the first startup on v0.23.0, run `shellboy config get` or Core-wide
+`shellboy status` for the same data directory. Look for `extra_instructions_move` and
+`docs_source_move`. Core copies eligible entries into the Core database; it does
 not rewrite `config.toml`. If a notice says `moved_remove_from_config`, remove
 only the corresponding legacy declaration from the file named in `config_path`:
 the top-level `extra_instructions` key or the `[[docs.sources]]` entries.
@@ -237,11 +238,11 @@ that move. See [instruction layers](configuration.md#global-and-thread-instructi
 and [Docs registrations](configuration.md#docs-source-registrations).
 [Move outcome codes](https://github.com/tya5/shellboy/blob/95730e57a8ad8b1cdf5c1e4a1a70f0146b1c3b25/src/config/retired.rs#L55-L95)
 
-### Supply files and folders for one owner launch
+### Supply files and folders for one Core launch
 
 Pass repeatable `shellboy serve --instructions FILE` flags with absolute UTF-8
 paths to instruction files, and repeat `--docs-source NAME=PATH` for named Docs
-folders. Both declarations are read-only and in memory for that owner process;
+folders. Both declarations are read-only and in memory for that Core process;
 restart with different flags to change them. Fresh Turns read launch instructions
 in flag order after moved legacy files and before other global layers.
 [Launch declarations](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/app/launch.rs#L10-L36) · [Instruction order](https://github.com/tya5/shellboy/blob/c0b388251a2c58095d9312ee1925d99566c65fc6/src/control/layers.rs#L101-L132)
@@ -250,7 +251,7 @@ in flag order after moved legacy files and before other global layers.
 
 Connections default to `api = "responses"`. Set `api = "chat_completions"` for
 an OpenAI-compatible Chat endpoint or `api = "anthropic_messages"` to use
-Anthropic's native Messages API directly. Restart the owner after editing the
+Anthropic's native Messages API directly. Restart Core after editing the
 configuration file. The [dialect guide](configuration.md#conversation-api-dialect)
 contains an **unverified** Gemini example and the unavailable features. Responses
 reasoning/encrypted replay is not sent to Chat, and vendor reasoning content is
@@ -315,9 +316,9 @@ filter value. Use the spelling returned by `thread cwds`.
 ### Choose the scope of a CLI list
 
 A list does not follow the selected TUI Thread. From an ordinary terminal,
-`status`, `artifact list`, and `shell list` cover the owner unless you pass
+`status`, `artifact list`, and `shell list` cover the whole data directory unless you pass
 `--thread THREAD`. From a model shell, `status` defaults to the calling Thread,
-but artifact and shell discovery still cover the owner. Schedule, service, and
+but artifact and shell discovery still cover the whole data directory. Schedule, service, and
 context lists need an explicit Thread from the terminal and default to the
 calling Thread from a model. Schedule and service lists are complete for that
 Thread; context, artifact, and shell discovery may require another page.
@@ -338,7 +339,7 @@ that earlier source evidence exceeded the header's bounded read. Messages still
 exist; inspect history or assign an explicit conversation title. The display does
 not rewrite the saved title.
 
-Model-started shells inherit the owner's environment, including any API keys
+Model-started shells inherit Core's environment, including any API keys
 exported there. `shellboy credentials set` keeps the key out of the inherited
 environment if you leave the variable unset, but the shell runs as your OS user
 and can also read `credentials.toml`. Neither method hides the key from the shell.
@@ -433,7 +434,7 @@ meaning, human-facing name, CLI name or related slash command. [変更] marks
 saved-data changes and [制御] marks processing/control. Forms explain their
 effect, ID types, initial-value sources and discovery routes (F1); Enter displays,
 executes or sends according to that operation. An edited form keeps its entered
-values while saved state changes. The catalogue includes owner operations and
+values while saved state changes. The catalogue includes operations that need Core and
 standalone docs/config/RAG/exec clients; potentially costly work requires its
 explicit confirmation. Results use field/value presentation.
 
@@ -492,7 +493,7 @@ base_url = "https://proxy.example/v1"
 models.include = ["claude-*"]
 ```
 
-The CLI, TUI, and IPC clients receive the same filtered list. An unlisted model can still be named directly on its connection. The configuration response reports whether an owner restart is required. See [configuration](configuration.md) for pattern limits and syntax.
+The CLI, TUI, and IPC clients receive the same filtered list. An unlisted model can still be named directly on its connection. The configuration response reports whether a Core process restart is required. See [configuration](configuration.md) for pattern limits and syntax.
 
 ### Output limits
 
@@ -556,7 +557,7 @@ only if a short skill index needs to stay visible.
    `SKILL.md` and supporting files, from the repository or unpacked archive into
    your skills directory. Keep all skill folders under that one directory. Never
    register a temporary checkout or extraction path.
-2. **Register the directory once with the running owner.** Run
+2. **Register the directory once with Core.** Run
    `shellboy docs source add --name skills --path DIR`, replacing `DIR` with that
    directory. Later imports go into the same registered directory; do not
    register each skill separately.
@@ -568,7 +569,7 @@ only if a short skill index needs to stay visible.
 4. **Optionally keep a short index visible.** For frequently used skills, write
    one `name — when to use — docs id` line per skill in a separate file. Register
    it with `shellboy layer add --global --id skills-index --file FILE` for every
-   Thread under that owner, or
+   Thread using that data directory, or
    `shellboy layer add --thread THREAD_ID --id skills-index --file FILE` for one
    Thread. Replace `FILE` with the absolute path to the index. The layer is read
    for new Turns; keep skill bodies in Docs. See
@@ -621,8 +622,8 @@ is linked to it. This does not require a parent-child relationship.
 | --- | --- | --- |
 | Model in a Thread | You (the default `human` recipient) | `shellboy message ask --text TEXT` |
 | Model in a Thread | A named recipient | `shellboy message ask --to NAME --text TEXT`; the name is not a Thread ID. |
-| Model in a Thread | Another Thread on the same owner | `shellboy message ask --thread THREAD_ID --text TEXT`, including a Thread that is not a child. |
-| Person using the TUI or CLI | A Thread on the same owner | `/ask --thread THREAD_ID --text "Question"` in the TUI, or `shellboy message ask --thread THREAD_ID --text TEXT` in the CLI. |
+| Model in a Thread | Another Thread on the same Core instance | `shellboy message ask --thread THREAD_ID --text TEXT`, including a Thread that is not a child. |
+| Person using the TUI or CLI | A Thread on the same Core instance | `/ask --thread THREAD_ID --text "Question"` in the TUI, or `shellboy message ask --thread THREAD_ID --text TEXT` in the CLI. |
 
 Asks to `human` or another named recipient require a model inside a Thread;
 invoking `message ask` from a regular terminal or the TUI cannot use those routes.
@@ -657,7 +658,7 @@ Send and Ask return a flat `MessageAccepted`; keep the input's `message_id`. Rep
 
 For example, after sending a worker a correction, observe that message with `shellboy wait --conditions-json '[{"type":"message_delivered","message_id":"MESSAGE_ID"}]' --timeout-ms 30000`. A match for that ID confirms application, not an answer. If it times out, read `message get`; only a `foreground_shell` `held_by` identifies a shell that can be targeted for Background. If you need the worker to continue while that shell runs, use `shellboy shell background --execution EXECUTION_ID` with that exact ID, then check the original message again. Do not resend the correction or choose a different shell from a list. See the [worked intervention](agent-guide.md#observe-application-and-identify-an-exact-blocker).
 
-If instead you lost the Send or Ask response, look up the original receipt with `shellboy operation get --operation ID` only when the typed error directs you there. Use the supplied ID on the same owner data directory. The receipt may give you the exact message to inspect; a missing receipt does not prove that nothing happened. See [Operation evidence](cli-reference.md#operation-evidence).
+If instead you lost the Send or Ask response, look up the original receipt with `shellboy operation get --operation ID` only when the typed error directs you there. Use the supplied ID on the same data directory. The receipt may give you the exact message to inspect; a missing receipt does not prove that nothing happened. See [Operation evidence](cli-reference.md#operation-evidence).
 
 ## 5. Delegate to a child
 
@@ -690,7 +691,7 @@ These modes require an explicit Thread and are available only to external CLI
 callers, not model shells (#586). If the final submit is uncertain, inspect
 `operation get --operation ID` instead of rerunning the attachment command.
 
-Use `message ask --thread` to request a reply. `message send` does not request a reply. `message cancel --message MESSAGE_ID` withdraws a pending reply request without removing delivered history. A model can withdraw only its own requests; the owner can withdraw any pending request.
+Use `message ask --thread` to request a reply. `message send` does not request a reply. `message cancel --message MESSAGE_ID` withdraws a pending reply request without removing delivered history. A model can withdraw only its own requests; Core can withdraw any pending request.
 
 [Delegation](delegation.md) covers parent/child stopping scope, progress reports, and recovery-wait decisions.
 
@@ -698,7 +699,7 @@ A Thread's `AGENTS.md` reference points to working instructions. A new root Thre
 
 ### Talking without the TUI
 
-`shellboy chat` is a plain line client for a conversation owned by a running owner: start
+`shellboy chat` is a plain line client for a conversation owned by a running Core process: start
 one with `shellboy serve --data-dir DIR` (or keep the TUI open), then run
 `shellboy --data-dir DIR chat` (add `--thread THREAD` to continue a conversation). Type a
 message and press Enter; end a line with a backslash to continue it on the next line. Chat prints
@@ -711,14 +712,14 @@ and the `--json` line format.
 
 ### Get a JSON result from a batch request
 
-With an owner already running, use
+With a Core process already running, use
 `shellboy --data-dir DIR exec --schema result.schema.json "Summarize the notes as JSON"`.
 This saves ordinary conversation work and allows model tools. Read the result
 from stdout and IDs and diagnostics from stderr. If waiting times out, work may
 continue; inspect the returned IDs before resending. See
 [result modes and exit codes](cli-reference.md#noninteractive-work-with-a-json-result).
 
-### Move saved history to another owner
+### Move saved history to another Core instance
 
 Use [export and import](history-and-search.md#move-retained-history-without-restarting-work)
 to create a new conversation without resuming work. Keep the export private;
@@ -733,14 +734,14 @@ observation. Lowercase w or `/cancel-wait` also ends observation without
 stopping the target. See [TUI wait controls](tui.md#cancelling-observation-versus-interrupting-its-target).
 
 Ctrl+Q or `/quit` closes only the terminal client and drains pending client
-saves on a normal exit. Losing just the TUI terminal also leaves the owner,
+saves on a normal exit. Losing just the TUI terminal also leaves Core,
 Runs, and schedules running; a forced exit can lose edits not yet saved.
 Relaunch with the same configuration and data directory to restore the saved
 Thread, draft text and attachments, and reading position or follow mode.
-If the owner connection drops, the TUI stays open and reports the reason.
-`/reconnect` checks the original owner instance; it does not replay writes or
-attach to a replacement process. If the owner has exited, quit and relaunch.
-Use `shellboy shutdown --data-dir DIR` only to stop the owner itself.
+If the connection to Core drops, the TUI stays open and reports the reason.
+`/reconnect` checks the original Core instance; it does not replay writes or
+attach to a replacement process. If Core has exited, quit and relaunch.
+Use `shellboy shutdown --data-dir DIR` only to stop Core.
 See [recovery](recovery-and-storage.md#terminal-closure-and-operating-system-exit).
 
 Next, explore [Attachments](attachments.md), [History and search](history-and-search.md), and the [CLI reference](cli-reference.md).
@@ -749,11 +750,11 @@ Before deleting, use F8's “会話 | 削除影響” (deletion impact) to inspe
 
 ### Recovery without token guesses
 
-For a saved `usage_limit_reached` reset, the owner retries once at the reset,
+For a saved `usage_limit_reached` reset, Core retries once at the reset,
 or when it next starts if the reset passed while it was offline. It does not
 resend early. If more than 128 held messages need admission, the one retry
 still leaves the Run parked for another manual retry. To keep recovery manual,
-set `auto_retry_usage_limit = false` under `[recovery]` and restart the owner.
+set `auto_retry_usage_limit = false` under `[recovery]` and restart Core.
 
 For an attachment rejected during recovery, inspect `/attachments`, use `/detach ATTACHMENT_ID`, then `/retry`. Exclusion does not delete the file. See [Recovery and storage](recovery-and-storage.md) for the CLI and file-move alternative.
 
@@ -782,7 +783,7 @@ Live shells, pins, selected managed attachments and saved drafts protect content
 Collection leaves history references and unavailability reasons, not recoverable raw content.
 Managed files live under `<data_dir>/managed/clipboard/`; their absolute `path` is not permanent storage. GC never deletes external originals.
 
-While the owner runs, GC starts automatically and repeats about one minute after each pass;
+While Core runs, GC starts automatically and repeats about one minute after each pass;
 raw/history DB work uses batches of up to 128 records, not a 128-per-minute quota.
 SQLite pages freed by collection are reused; no automatic VACUUM shrinks the DB file. To shrink it, quit Shellboy, check `shellboy storage vacuum --dry-run` (reclaimable bytes and the free space needed), then run `shellboy storage vacuum`; it only runs when you ask.
 To reduce logical storage, inspect `shellboy storage status`, run `shellboy storage collect`,
@@ -799,8 +800,8 @@ object quoted as one argument. Unlisted descendants are not deleted. See
 [Delete an exact Thread set](cli-reference.md#delete-an-exact-thread-set).
 
 To clear old diagnostic logs, check `rotated_log_bytes` in `shellboy storage status`.
-Then stop the owner and explicitly run `shellboy storage clear --logs` for the
-same data directory. It refuses while the owner lock is held, keeps the
+Then stop Core and explicitly run `shellboy storage clear --logs` for the
+same data directory. It refuses while the data-directory lock is held, keeps the
 current `shellboy.log`, and reports any file it could not remove. This command
 does not remove config or credential staging files, VACUUM temp files, installer
 scratch, or installer rollback copies.
@@ -809,20 +810,20 @@ For unfinished Ready endpoint publications, see the [storage command reference](
 
 For RAM, `[cache]` budgets are `body_bytes` (32MiB), `layout_bytes` (16MiB),
 `history_bytes` (32MiB), and `attachment_base64_bytes` (64MiB) by default.
-Lower them in the configuration file and restart the owner; `0` disables retained caching,
+Lower them in the configuration file and restart Core; `0` disables retained caching,
 not active working memory or saved history. These are not a whole-process memory cap.
-`shellboy status --memory` shows on-demand owner cache accounting and native process memory;
+`shellboy status --memory` shows on-demand Core cache accounting and native process memory;
 unknown values are null, not zero, and cache figures must not be added to footprint/RSS.
 See [Configuration](configuration.md#all-sections-and-defaults) for settings and [CLI reference](cli-reference.md) for observation details.
 
-If `events wait` rejects a cursor because it is ahead of the owner, omit
+If `events wait` rejects a cursor because it is ahead of Core, omit
 `--change-cursor` to take a fresh baseline.
 
 #### Inspect and remove maintenance scratch
 
 `storage status` reports `scratch` group sizes and paths. Listing is read-only;
 bytes are observed file lengths, not a promise of space you can reclaim. The
-installer paths reflect the owner process's temp directory and
+installer paths reflect the Core process's temp directory and
 `SHELLBOY_INSTALL_DIR` (or the platform defaults). Use the same roots when
 clearing. Nothing in this inventory is deleted automatically.
 Shellboy does not guard against another process running as your user replacing a
@@ -833,8 +834,8 @@ by a user other than you or root.
 
 | Explicit command | Removal rule |
 | --- | --- |
-| `shellboy storage clear vacuum` | Stops if the selected data directory is owned. With the owner stopped, removes only named VACUUM scratch under its existing owner lock. |
-| `shellboy storage clear staging --file PATH` | Name one exact staging path, even if status omitted it. Preserve and inspect it first: it may be the only copy. A live or unverified writer blocks removal, even with the exact path. Use the same `--config` and `--data-dir` selections as the owner. |
+| `shellboy storage clear vacuum` | Stops if the selected data directory is owned. With Core stopped, removes only named VACUUM scratch under its existing owner lock. |
+| `shellboy storage clear staging --file PATH` | Name one exact staging path, even if status omitted it. Preserve and inspect it first: it may be the only copy. A live or unverified writer blocks removal, even with the exact path. Use the same `--config` and `--data-dir` selections as the running Core process. |
 | `shellboy storage clear installer --confirm-no-install` | Inspect installer downloads and destination stages first. The command cannot rule out a surviving child: pass the flag only after confirming no installer or child still uses the scratch. A live or unverified installer PID still blocks removal. |
 | `shellboy storage clear rollbacks` | Explicitly attempts to delete old installer backups, not the current executable. It refuses a live installer PID. On Windows the OS decides whether the image can be deleted and refuses an in-use image. On Unix, unlinking a running backup does not affect the process; its open image remains available to it. |
 
@@ -848,7 +849,7 @@ Tool-row descriptions are written by the model, not verified against the command
 select the row or press F6 to check the actual command that ran.
 
 **What you grant.** The model's only tool is a general-purpose shell. Commands
-inherit the owner's OS account and environment by default. Shellboy does not
+inherit Core's OS account and environment by default. Shellboy does not
 insert a per-command approval prompt. Shellboy supplies no filesystem/network sandbox
 and no command denylist; a conversation's cwd is a starting directory, not a
 fence. Separate conversations and worktrees do not isolate permissions.
@@ -875,8 +876,8 @@ work); those are not a per-command security gate.
 OS account, container or VM and restrict file/network access there. OS options
 include macOS Seatbelt, Linux bubblewrap/Landlock, and a dedicated Windows user
 with NTFS permissions and Windows Firewall. See [OS sandbox wrappers](shell.md#os-sandbox-wrappers)
-for the tested macOS example and the explicitly unverified Linux/Windows remainder. Include the owner's privileges in your design: wrapping only the
-model shell does not restrict owner-mediated reads such as `attachment add`.
+for the tested macOS example and the explicitly unverified Linux/Windows remainder. Include Core's privileges in your design: wrapping only the
+model shell does not restrict Core-mediated reads such as `attachment add`.
 Keep unrelated secrets out of the environment/readable files; assume commands
 can inspect credentials accessible to that account. Conversations and selected
 file/tool content can go to configured API endpoints (including embeddings when
@@ -983,7 +984,7 @@ Use `shellboy shell read --execution EXECUTION_ID --tail` to see the recent end 
 
 ### Keep a command running
 
-Use `shellboy service add --thread THREAD --command 'my-watcher'` for a command that should run independently of a Run. `service list --thread THREAD` shows its status and latest result. Use `service stop --service ID` to stop and disable it, `service start --service ID` to enable and start it again, and `service remove --service ID` to stop and delete it. Enabled services start when the owner starts. An unexpected exit or spawn failure disables the service and sends a `service:<id>` notice instead of restarting it. The command can send input with `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT`.
+Use `shellboy service add --thread THREAD --command 'my-watcher'` for a command that should run independently of a Run. `service list --thread THREAD` shows its status and latest result. Use `service stop --service ID` to stop and disable it, `service start --service ID` to enable and start it again, and `service remove --service ID` to stop and delete it. Enabled services start when Core starts. An unexpected exit or spawn failure disables the service and sends a `service:<id>` notice instead of restarting it. The command can send input with `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT`.
 
 Use `shellboy service get --service ID` to inspect one entry, or
 `shellboy service set --service ID --name NAME` to rename it.
@@ -1008,15 +1009,15 @@ the change; add a new schedule. `schedule remove --schedule ID` stops and delete
 `schedule add --description TEXT` and `schedule set --schedule ID --description TEXT`
 attach a description.
 
-Cron uses the owner's local time. At a daylight-saving gap, a fixed-time entry
+Cron uses Core's local time. At a daylight-saving gap, a fixed-time entry
 runs at the first valid time after the gap; interval entries skip nonexistent
 times. During a repeated hour, a fixed-time entry uses the first occurrence,
 while interval entries may run in both halves. When several occurrences are
-already past, the owner runs at most one and schedules the next future occurrence.
+already past, Core runs at most one and schedules the next future occurrence.
 
-After a forced owner exit, a recovered terminal execution record does not prove
+After a forced Core exit, a recovered terminal execution record does not prove
 that a surviving OS child stopped. If a schedule or Thread deletion was
-interrupted before its final commit, issue a new delete to finish it; the owner
+interrupted before its final commit, issue a new delete to finish it; Core
 does not resume the interrupted deletion on startup.
 
 To send a message to the owning Thread only when a flag file exists (POSIX shell):
@@ -1050,6 +1051,6 @@ an unexpected-exit notice before deciding whether to restart the service.
 
 ## Thread artifacts
 
-Artifacts keep named, versioned references with a Thread. Use `shellboy artifact list --thread T` to find them and `shellboy artifact get --artifact A --version N` to retrieve an older reference. Clients choose how to show an artifact. Registering a folder does not serve it or bind it to a service. The client needs independent access to the content, such as a supported local path on the owner machine or a separately configured service endpoint. A saved reference alone is not proof the client can open it. Core does not relay the bytes. Archive retains the references; deleting the Thread or removing the artifact deletes only metadata, not the files or other targets.
+Artifacts keep named, versioned references with a Thread. Use `shellboy artifact list --thread T` to find them and `shellboy artifact get --artifact A --version N` to retrieve an older reference. Clients choose how to show an artifact. Registering a folder does not serve it or bind it to a service. The client needs independent access to the content, such as a supported local path on the machine running Core or a separately configured service endpoint. A saved reference alone is not proof the client can open it. Core does not relay the bytes. Archive retains the references; deleting the Thread or removing the artifact deletes only metadata, not the files or other targets.
 
 To remove only the saved reference, use `shellboy artifact remove --artifact ID`; this does not delete the target.
