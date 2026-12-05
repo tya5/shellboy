@@ -737,3 +737,35 @@ async fn docs_registry_changes_invalidate_independent_clients() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn external_agent_exports_match_the_bundled_files_without_an_owner() {
+    let root = tempfile::tempdir().unwrap();
+    for (id, source) in [
+        (
+            "shellboy/external-agent-skill",
+            include_str!("../docs/guides/external-agent/SKILL.md"),
+        ),
+        (
+            "shellboy/external-agent-stop-sh",
+            include_str!("../docs/guides/external-agent/claude-stop.sh"),
+        ),
+        (
+            "shellboy/external-agent-stop-ps1",
+            include_str!("../docs/guides/external-agent/claude-stop.ps1"),
+        ),
+    ] {
+        let (ok, doc) = offline_docs(root.path(), &["get", "--id", id]).await;
+        assert!(ok, "{doc}");
+        assert_eq!(doc["result"]["text"], source);
+        assert!(doc["result"]["next_cursor"].is_null());
+    }
+    let (ok, doc) = offline_docs(root.path(), &["get", "--id", "shellboy/external-agent"]).await;
+    assert!(ok, "{doc}");
+    for link in doc["result"]["links"].as_array().unwrap() {
+        if link["kind"] == "bundled" {
+            assert_eq!(link["resolved"], true, "{link}");
+        }
+    }
+    assert!(!root.path().join("uncreated").exists());
+}

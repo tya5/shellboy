@@ -8,6 +8,7 @@ Operation guides for people using Shellboy and models working inside it. Start w
 | --- | --- |
 | Start, send a message, or switch conversations | [User Guide](user-guide.md) |
 | Learn to operate Shellboy as a model | [Agent Guide](agent-guide.md) |
+| Join a team from an existing Claude Code, Codex, or Antigravity CLI session | [External terminal agents](external-agent.md) |
 | Browse, search, and retrieve bundled guides | [Finding guides](docs.md) |
 | Find exact text, use semantic search, or estimate historical backfill | [Search without embeddings](rag.md#search-one-conversation-without-embedding) · [Semantic search](rag.md#semantic-search-and-multiple-scopes) · [Index and cost previews](history-and-search.md#index-management-and-cost-previews) |
 | Configure an API connection, models, storage, or key bindings | [Configuration](configuration.md) |
