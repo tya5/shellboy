@@ -1125,9 +1125,13 @@ fn declared_subcommand<'a>(
     words: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
 ) -> Option<&'a clap::Command> {
     while let Some(word) = words.next() {
-        if !skip_declared_option(command, word, words) {
-            return command.find_subcommand(word);
+        if word == "--" {
+            return None;
         }
+        if skip_declared_option(command, word, words) || word.starts_with('-') {
+            continue;
+        }
+        return command.find_subcommand(word);
     }
     None
 }

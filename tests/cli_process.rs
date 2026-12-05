@@ -178,6 +178,24 @@ fn cli_contract_missing_value_keeps_exec_diagnostics_on_stderr() {
 }
 
 #[test]
+fn unknown_leading_option_keeps_exec_and_serve_diagnostics_on_stderr() {
+    let root = tempfile::tempdir().unwrap();
+    for (command, code) in [("exec", 2), ("serve", 1)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .args(["--unknown-leading-option", "--data-dir"])
+            .arg(root.path().join("owner"))
+            .args([command, "status"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code));
+        assert!(output.stdout.is_empty());
+        let diagnostics: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(diagnostics["error"]["code"], "invalid_argument");
+        assert!(!root.path().join("owner").exists());
+    }
+}
+
+#[test]
 fn noninteractive_cli_without_subcommand_reports_no_arguments() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
         .output()
