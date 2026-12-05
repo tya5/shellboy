@@ -1,5 +1,19 @@
 # Validation record
 
+## Core v0.24.0 release readiness
+
+The release preparation branch `task/core-release-024` uses Core `main` source
+cut `39022f986699074ee870a94d9f9a4f30de595b46`. Record results against the
+immutable candidate SHA; source-cut evidence does not qualify the candidate.
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| Source candidate | Untagged | Native IPC 95, owner DB schema 87, CLI contract 1. |
+| Hosted CI on the source cut | Passed | [Run 47516142208](https://github.com/tya5/shellboy/actions/runs/47516142208): Ubuntu, Windows, and both macOS shards on `39022f9`. |
+| Hosted CI on the release candidate | Pending | No candidate run recorded. |
+| Published packages, installation, upgrade and rollback | Not run | No package, installed binary, real-data upgrade, or rollback verified. |
+| Physical-host checks | Not run | Work-PC startup and real Windows logoff and shutdown were not observed. |
+
 ## Configured instruction layer content (#582)
 
 On macOS, the focused owner IPC and CLI tests passed: an exact 8 MiB project
