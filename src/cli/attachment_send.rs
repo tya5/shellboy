@@ -1,5 +1,6 @@
 use super::{
-    ConversationIds, MessageSendOptions, read_text, resolve_id_arguments, resolved_owner_id,
+    ConversationIds, MAX_STDIN_TEXT_BYTES, MessageSendOptions, inline_text, read_text,
+    resolve_id_arguments, resolved_owner_id,
 };
 use crate::{
     attachments::ImageFormat,
@@ -24,7 +25,9 @@ fn stdin_limit(batch_bytes: u64) -> Result<u64, ApiError> {
     batch_bytes
         .div_ceil(3)
         .checked_mul(4)
-        .and_then(|bytes| bytes.checked_add(STDIN_OVERHEAD + 1))
+        .and_then(|bytes| {
+            bytes.checked_add(STDIN_OVERHEAD + (MAX_STDIN_TEXT_BYTES as u64 * 6) + 2 + 1)
+        })
         .ok_or_else(|| {
             ApiError::new(
                 ErrorCode::InputLimit,
@@ -40,6 +43,15 @@ struct InlineAttachment<'a> {
     media_type: String,
     #[serde(borrow)]
     data: std::borrow::Cow<'a, str>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StdinMessage<'a> {
+    #[serde(borrow)]
+    text: &'a serde_json::value::RawValue,
+    #[serde(borrow, default)]
+    attachments: Vec<InlineAttachment<'a>>,
 }
 
 struct Transfer<'a> {
@@ -240,11 +252,7 @@ async fn send_with_input(
     )
     .await?
     .thread_id;
-    let text = read_text(options.text, stdin).await?;
-    let mut draft = DraftSnapshot {
-        text,
-        ..Default::default()
-    };
+    let mut draft = DraftSnapshot::default();
     let draft_id = draft.draft_id.clone();
     let transfer = Transfer {
         data_dir,
@@ -252,7 +260,7 @@ async fn send_with_input(
         draft_id: &draft_id,
     };
     let mut inline = Vec::new();
-    let records = if options.attachments_stdin {
+    let records = if options.stdin_json {
         let DraftImageResult::Limits { request_bytes } =
             transfer.call(DraftImageAction::Limits).await?
         else {
@@ -267,32 +275,54 @@ async fn send_with_input(
         if inline.len() as u64 == read_limit {
             return Err(ApiError::new(
                 ErrorCode::InputLimit,
-                "Attachment JSON exceeds the CLI byte limit",
+                "Message JSON exceeds the CLI byte limit",
             ));
         }
-        let records: Vec<InlineAttachment<'_>> = serde_json::from_slice(&inline).map_err(|_| {
-            invalid("Expected an attachment JSON array with name, media_type and base64 data")
+        let input: StdinMessage<'_> = serde_json::from_slice(&inline).map_err(|_| {
+            invalid("Expected a message JSON object with text and optional attachments")
         })?;
-        let payload_chars: u64 = records
+        let text: String = serde_json::from_str(input.text.get())
+            .map_err(|_| invalid("Message JSON text must be a string"))?;
+        draft.text = inline_text(text)?;
+        let payload_chars: u64 = input
+            .attachments
             .iter()
             .map(|item| {
-                // Reserve up to a quartet per entry in the envelope budget for padding.
+                // Allow independent padding for each item within the envelope budget.
                 item.data.len().saturating_sub(4) as u64
             })
             .sum();
-        if (inline.len() as u64).saturating_sub(payload_chars) > STDIN_OVERHEAD {
+        if (inline.len() as u64).saturating_sub(payload_chars + input.text.get().len() as u64)
+            > STDIN_OVERHEAD
+        {
             return Err(ApiError::new(
                 ErrorCode::InputLimit,
-                "Attachment JSON envelope exceeds the CLI byte limit",
+                "Message JSON envelope exceeds the CLI byte limit",
             ));
         }
-        if records.is_empty() {
-            return Err(invalid(
-                "Attachment JSON must contain at least one attachment",
-            ));
+        if input.attachments.is_empty() {
+            let command = Command::MessageSend(crate::protocol::MessageSendArgs {
+                max_model_requests: options.max_model_requests,
+                human: false,
+                resume_recovery: options.resume_recovery,
+                sender_label: options.sender_label,
+                thread_id,
+                text: draft.text,
+                deliver: options.deliver.unwrap_or_default(),
+            });
+            command.validate()?;
+            return ipc::call_selected(
+                data_dir,
+                &endpoint.instance_id,
+                command,
+                operation_id,
+                None,
+            )
+            .await;
         }
-        records
+        input.attachments
     } else {
+        draft.text = read_text(options.text, stdin).await?;
         Vec::new()
     };
     let upload = async {
@@ -409,17 +439,11 @@ mod tests {
         let parse = |suffix: &[&str]| {
             crate::cli::Cli::try_parse_from(prefix.into_iter().chain(suffix.iter().copied()))
         };
-        assert!(parse(&["--text-stdin", "--attachments-stdin"]).is_err());
-        assert!(
-            parse(&[
-                "--text",
-                "hi",
-                "--attachments-stdin",
-                "--attach-file",
-                "a.txt"
-            ])
-            .is_err()
-        );
+        assert!(parse(&["--text-stdin", "--stdin-json"]).is_err());
+        assert!(parse(&["--text", "hi", "--stdin-json"]).is_err());
+        assert!(parse(&["--stdin-json", "--attach-file", "a.txt"]).is_err());
+        assert!(parse(&["--stdin-json"]).is_ok());
+        assert!(parse(&["--text", "hi", "--stdin-json", "--attach-file", "a.txt"]).is_err());
         let parsed = parse(&[
             "--text",
             "hi",
@@ -456,23 +480,24 @@ mod tests {
             std::fs::create_dir(&config).unwrap();
             let config_read = native(Command::ConfigGet(crate::protocol::ConfigGetArgs {})).await.unwrap();
             assert_eq!(config_read.error.unwrap().code, ErrorCode::IoFailed);
-            let options = |inline, files, text: &str| MessageSendOptions {
+            let options = |inline: bool, files, text: &str| MessageSendOptions {
                 max_model_requests: None, resume_recovery: false,
                 sender_label: Some("Zed".into()), thread_id: Some(thread_id[..8].into()), deliver: None,
-                attach_file: files, attachments_stdin: inline,
-                text: TextOptions { text: Some(text.into()), text_stdin: false },
+                attach_file: files, stdin_json: inline,
+                text: TextOptions { text: (!inline).then(|| text.into()), text_stdin: false },
             };
-            let batch = serde_json::to_vec(&serde_json::json!([
+            let batch = serde_json::to_vec(&serde_json::json!({"text":"must not admit text alone", "attachments":[
                 {"name":"payload.txt","media_type":"text/plain","data":STANDARD.encode(b"first\r\n")},
                 {"name":"broken.png","media_type":"image/png","data":STANDARD.encode(b"not PNG")},
-            ])).unwrap();
+            ]})).unwrap();
             let refusal = send_with_input(options(true, vec![], "must not admit text alone"), &data, None, None, &mut batch.as_slice()).await.unwrap_err();
             assert_eq!(refusal.code, ErrorCode::InvalidArgument, "{refusal:?}");
             let after = history().await.unwrap().result.unwrap();
             assert_eq!(before["items"], after["items"], "A refused batch added History");
-            let send = |filename: &str, data: &[u8]| serde_json::to_vec(&serde_json::json!([
+            let exact_text = format!("read the file\n{}\0end", "a".repeat(140 * 1024));
+            let send = |filename: &str, data: &[u8]| serde_json::to_vec(&serde_json::json!({"text":exact_text, "attachments":[
                 {"name":filename,"media_type":"text/plain","data":STANDARD.encode(data)},
-            ])).unwrap();
+            ]})).unwrap();
             let batch = send("exact.txt", b"first\r\n");
             let response = send_with_input(options(true, vec![], "read the file"), &data, None, None, &mut batch.as_slice()).await.unwrap();
             assert!(response.ok, "{:?}", response.error);
@@ -491,19 +516,27 @@ mod tests {
             let attachments = attachments["items"].as_array().unwrap();
             assert_eq!(attachments.len(), 2);
             for (node_id, text, kind, expected_bytes) in [
-                (first, "read the file", "file", b"first\r\n".as_slice()),
+                (first, exact_text.as_str(), "file", b"first\r\n".as_slice()),
                 (second, "inspect the image", "image", image.as_slice()),
             ] {
-                let body = native(Command::HistoryRead(HistoryReadArgs {
-                    node_id: node_id.clone(), node_ids: None, excerpt_chars: None, display: None,
-                    end_message_only: false, parts: false, limit_bytes: 4096,
-                    cursor: None, encoding: "utf-8".into(),
-                })).await.unwrap();
-                assert!(body.ok, "{:?}", body.error);
-                let body = body.result.unwrap();
-                assert_eq!(body["text"], text, "{body}");
-                assert_eq!(body["provenance"]["sender"]["label"], "Zed", "{body}");
-                assert_eq!(body["provenance"]["sender"]["kind"], "external_cli", "{body}");
+                let mut cursor = None;
+                let mut actual = String::new();
+                for _ in 0..3 {
+                    let body = native(Command::HistoryRead(HistoryReadArgs {
+                        node_id: node_id.clone(), node_ids: None, excerpt_chars: None, display: None,
+                        end_message_only: false, parts: false, limit_bytes: 65536,
+                        cursor, encoding: "utf-8".into(),
+                    })).await.unwrap();
+                    assert!(body.ok, "{:?}", body.error);
+                    let body = body.result.unwrap();
+                    assert_eq!(body["provenance"]["sender"]["label"], "Zed");
+                    assert_eq!(body["provenance"]["sender"]["kind"], "external_cli");
+                    actual.push_str(body["text"].as_str().unwrap());
+                    cursor = body["next_cursor"].as_str().map(str::to_owned);
+                    if cursor.is_none() { break; }
+                }
+                assert!(cursor.is_none());
+                assert!(actual == text, "History text differs ({} vs {} bytes)", actual.len(), text.len());
                 let attachment = attachments.iter().find(|item| item["source_node_id"] == node_id).unwrap();
                 assert_eq!(attachment["kind"], kind);
                 let path = attachment["path"].as_str().unwrap();

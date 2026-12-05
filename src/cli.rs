@@ -684,7 +684,7 @@ pub enum DraftCommand {
 pub enum MessageCommand {
     /// Save an instruction; acceptance is separate from execution and answer completion.
     #[command(
-        after_help = "Submit and follow the returned assignment:\n  shellboy message send --thread THREAD_ID --text 'Summarize the findings'\n  shellboy message get --message MESSAGE_ID\n  shellboy turn get --turn TURN_ID\n  shellboy history read --node END_MESSAGE_NODE_ID --limit-bytes 65536\n\nWith --attach-file or --attachments-stdin, inspect an uncertain final submit with operation get; do not rerun the send with the old or a fresh operation ID.\n\nUse only IDs returned for this request. pending has no assigned Turn yet; inspect the same message instead of sending it again. Guide: shellboy docs get --id shellboy/delegation"
+        after_help = "Submit and follow the returned assignment:\n  shellboy message send --thread THREAD_ID --text 'Summarize the findings'\n  shellboy message get --message MESSAGE_ID\n  shellboy turn get --turn TURN_ID\n  shellboy history read --node END_MESSAGE_NODE_ID --limit-bytes 65536\n\nWith attachments from --attach-file or --stdin-json, inspect an uncertain final submit with operation get; do not rerun the send with the old or a fresh operation ID.\n\nUse only IDs returned for this request. pending has no assigned Turn yet; inspect the same message instead of sending it again. Guide: shellboy docs get --id shellboy/delegation"
     )]
     Send(MessageSendOptions),
     /// Request a reply from a named recipient or another Thread.
@@ -1609,11 +1609,16 @@ pub struct MessageSendOptions {
     #[arg(long, value_parser = deliver_parser())]
     pub deliver: Option<wire::Deliver>,
     /// Transfer a local regular file with this message (repeatable; external CLI only).
-    #[arg(long, requires = "thread_id", conflicts_with = "attachments_stdin")]
+    #[arg(long, requires = "thread_id", conflicts_with = "stdin_json")]
     pub attach_file: Vec<std::path::PathBuf>,
-    /// Read a bounded JSON array of {name, media_type, data} attachments from stdin.
-    #[arg(long, requires = "thread_id", conflicts_with_all = ["text_stdin", "attach_file"])]
-    pub attachments_stdin: bool,
+    /// Read a bounded JSON object with text and optional base64 attachments from stdin.
+    #[arg(
+        long,
+        requires = "thread_id",
+        group = "TextOptions",
+        conflicts_with = "attach_file"
+    )]
+    pub stdin_json: bool,
     #[command(flatten)]
     pub text: TextOptions,
 }
@@ -2721,7 +2726,7 @@ impl Cli {
                 cursor,
             }),
             CliCommand::Message { command } => match command {
-                MessageCommand::Send(a) if a.attachments_stdin || !a.attach_file.is_empty() => {
+                MessageCommand::Send(a) if a.stdin_json || !a.attach_file.is_empty() => {
                     return Err(invalid(
                         "Attachment input requires the external CLI transfer (#586)",
                     ));

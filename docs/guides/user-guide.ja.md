@@ -568,7 +568,7 @@ Send や Ask の応答を見失った場合、エラーの `details.next_operati
 まず shellboy docs get --id shellboy/agent-guide と
 shellboy docs get --id shellboy/delegation をshellで読んでください。
 その手順で子Threadを作り、調査だけを委譲してください。
-ローカルファイルのバイト列を本文と同時に送るには、`shellboy message send --thread THREAD_ID --sender-label Zed --text 'see this' --attach-file shot.png` を使います。`--attach-file` は複数指定できます。メモリ上にある添付データは `--text` と `--attachments-stdin` を使い、標準入力に `[{"name":"notes.txt","media_type":"text/plain","data":"aGk="}]` の形式で渡します。`data` は標準 Base64 です。Core が添付を管理し、本文と添付をまとめて受け付けます。どちらも Thread の明示指定が必要で、モデルシェルからは利用できません (#586)。
+ローカルファイルのバイト列を本文と同時に送るには、`shellboy message send --thread THREAD_ID --sender-label Zed --text 'see this' --attach-file shot.png` を使います。`--attach-file` は複数指定できます。メモリ上にある添付データは `--stdin-json` を使い、標準入力に `{"text":"see this","attachments":[{"name":"notes.txt","media_type":"text/plain","data":"aGk="}]}` の形式で渡します。`data` は標準 Base64 です。Core が添付を管理し、本文と添付をまとめて受け付けます。どちらも Thread の明示指定が必要で、モデルシェルからは利用できません (#586)。
 
 子への依頼は `message ask --thread` を使ってTurnを終え、返信が届いたら返信状態と原文を確認して結果をまとめてください。
 ```
