@@ -18,6 +18,10 @@ A terminal agent can send updates and make Asks to an explicitly named **Thread 
 
 Keep the returned Ask `result.message_id`. An explicit bounded `shellboy wait` with `reply_received` for that exact ID observes settlement, not delivery or a Run ending. See [the CLI reference exact Ask wait](cli-reference.md#reply-expected-delegation). On release, read `message get` for the same ID: only `reply.state: replied` is an answer or decline. Read the typed answer/action or the complete saved reply node using History pagination. A wait timeout neither cancels nor settles the Ask; do not resend. There is no named-inbox arrival wait.
 
+## Services
+
+To manage a long-running command owned by a Thread, follow the Agent Guide's [service commands](agent-guide.md#services-for-long-running-commands). Use the exact Thread ID and get the person's approval before starting a service.
+
 ## Install the skill
 
 Create a `shellboy-terminal-agent/` subdirectory in one of these skill directories:
