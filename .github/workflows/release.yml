@@ -217,11 +217,20 @@ jobs:
                   bundle.add(stage, arcname=name)
           print(archive)
           PY
+      - name: Check out release verification tools
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          sparse-checkout: scripts
+          persist-credentials: false
       - name: Extract and smoke-test the packaged native executable
         run: |
           python - <<'PY'
-          import hashlib, json, os, subprocess, tarfile, tempfile, zipfile
+          import hashlib, os, subprocess, sys, tarfile, tempfile, zipfile
           from pathlib import Path
+          sys.path.insert(0, str(Path('.release-workflow/scripts').resolve()))
+          from release_version import verify_version
           archive, = Path('dist').iterdir()
           root = Path(tempfile.mkdtemp(prefix='shellboy-packaged-'))
           if archive.suffix == '.zip':
@@ -232,19 +241,14 @@ jobs:
                   bundle.extractall(root, filter='data')
           stage, = root.iterdir()
           binary = stage / os.environ['RELEASE_EXECUTABLE']
-          # Read the expected protocol from the selected source, not the executable being checked.
-          protocol = json.loads(Path('docs/reference/protocol.schema.json').read_text(encoding='utf-8'))['protocol_version']
-          assert type(protocol) is int and 0 <= protocol <= 0xffffffff, protocol
-          expected_version = f"shellboy {os.environ['RELEASE_TAG'][1:]} (protocol {protocol})"
-          version = subprocess.check_output([str(binary), '--version'], text=True).splitlines()
-          assert version == [expected_version], version
+          version = verify_version(binary, os.environ['RELEASE_TAG'][1:], Path('docs/reference/protocol.schema.json'))
           subprocess.run([str(binary), '--help'], check=True, stdout=subprocess.DEVNULL)
           subprocess.run([str(binary), 'docs', 'list'], check=True, stdout=subprocess.DEVNULL)
           assert all((stage / name).is_file() for name in ['LICENSE', 'README.md', 'config.example.toml'])
           notices = Path('THIRD-PARTY-NOTICES.html').read_bytes()
           assert notices and (stage / 'THIRD-PARTY-NOTICES.html').read_bytes() == notices
           assert (stage / 'docs/guides/user-guide.md').is_file()
-          print('packaged native smoke:', version[0], os.environ['RELEASE_TARGET'])
+          print('packaged native smoke:', version, os.environ['RELEASE_TARGET'])
           print('binary_sha256:', hashlib.sha256(binary.read_bytes()).hexdigest())
           PY
       - uses: actions/upload-artifact@v4
@@ -362,6 +366,13 @@ jobs:
         with:
           name: candidate-assets
           path: candidate-dist
+      - name: Check out release verification tools
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          sparse-checkout: scripts
+          persist-credentials: false
       - name: Verify stamped scripts and isolated native installation
         shell: bash
         env:
@@ -370,9 +381,9 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$INSTALLER_SHELL" == sh ]]; then
-            python scripts/check-candidate-installers.py --assets candidate-dist --tag "$RELEASE_TAG" --report candidate-installer-result.json
+            python .release-workflow/scripts/check-candidate-installers.py --assets candidate-dist --tag "$RELEASE_TAG" --schema docs/reference/protocol.schema.json --report candidate-installer-result.json
           else
-            python scripts/check-candidate-installers.py --assets candidate-dist --tag "$RELEASE_TAG" --powershell "$INSTALLER_SHELL" --report candidate-installer-result.json
+            python .release-workflow/scripts/check-candidate-installers.py --assets candidate-dist --tag "$RELEASE_TAG" --schema docs/reference/protocol.schema.json --powershell "$INSTALLER_SHELL" --report candidate-installer-result.json
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -479,13 +490,25 @@ jobs:
         with:
           ref: ${{ format('refs/tags/{0}', inputs.release_tag) }}
           persist-credentials: false
+      - name: Check out release verification tools
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Verify published installer, install, and check replacement and failure paths
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           python3 - <<'PY'
-          import hashlib, json, os, pathlib, re, subprocess, tempfile
+          import hashlib, os, pathlib, re, subprocess, sys, tempfile
+          sys.path.insert(0, str(pathlib.Path('.release-workflow/scripts').resolve()))
+          from release_version import verify_version
           tag = os.environ['RELEASE_TAG']
           assert re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag), 'Expected a stable release tag'
           base = f'https://github.com/tya5/shellboy/releases/download/{tag}'
@@ -496,9 +519,6 @@ jobs:
           expected = [line.split()[0].lower() for line in sums if len(line.split()) == 2 and line.split()[1] == 'install.sh']
           assert expected == [hashlib.sha256(source).hexdigest()], 'Invalid checksum for install.sh'
           source = source.decode()
-          protocol = json.loads(pathlib.Path('docs/reference/protocol.schema.json').read_text(encoding='utf-8'))['protocol_version']
-          assert type(protocol) is int and 0 <= protocol <= 0xffffffff, protocol
-          expected_version = f'shellboy {tag[1:]} (protocol {protocol})'
           with tempfile.TemporaryDirectory(prefix='shellboy-installer-') as root:
               root = pathlib.Path(root)
               dest = root / 'install dir'
@@ -512,9 +532,7 @@ jobs:
                   return result.stdout + result.stderr
               run()
               binary = dest / 'shellboy'
-              version = subprocess.check_output([str(binary), '--version'], text=True).splitlines()
-              assert version == [expected_version], version
-              print(version[0], flush=True)
+              print(verify_version(binary, tag[1:], pathlib.Path('docs/reference/protocol.schema.json')), flush=True)
               original = binary.read_bytes()
               # Reinstall with the explicit version form (without the v prefix).
               run(environment=dict(env, SHELLBOY_VERSION=tag[1:]))
@@ -565,6 +583,16 @@ jobs:
         with:
           ref: ${{ format('refs/tags/{0}', inputs.release_tag) }}
           persist-credentials: false
+      - name: Check out release verification tools
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Verify published installer, install, and check replacement and failure paths
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -574,17 +602,9 @@ jobs:
           $env:SHELLBOY_INSTALL_DIR = Join-Path $root 'install dir'
           $tag = $env:RELEASE_TAG
           if ($tag -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected a stable release tag' }
-          $protocol = (Get-Content -LiteralPath 'docs/reference/protocol.schema.json' -Raw -Encoding UTF8 | ConvertFrom-Json).protocol_version
-          if (($protocol -isnot [int] -and $protocol -isnot [long]) -or $protocol -lt 0 -or $protocol -gt [uint32]::MaxValue) {
-              throw 'Invalid protocol version in the tagged schema'
-          }
-          $expectedVersion = 'shellboy {0} (protocol {1})' -f $tag.Substring(1), $protocol
           function Assert-Version([string]$path) {
-              $version = & $path --version
-              if ($LASTEXITCODE -ne 0 -or $version -isnot [string] -or $version -cne $expectedVersion) {
-                  throw "Wrong version: expected '$expectedVersion', got '$version'"
-              }
-              Write-Output $version
+              python .release-workflow/scripts/release_version.py --binary $path --expected-version ($tag.Substring(1)) --schema docs/reference/protocol.schema.json
+              if ($LASTEXITCODE -ne 0) { throw 'Release version verification failed' }
           }
           $base = "https://github.com/tya5/shellboy/releases/download/$tag"
           Remove-Item Env:SHELLBOY_VERSION -ErrorAction SilentlyContinue

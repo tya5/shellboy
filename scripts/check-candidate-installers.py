@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import tempfile
 
+from release_version import verify_version
+
 TARGETS = {
     'Darwin': ('aarch64-apple-darwin', 'tar.gz', 'shellboy'),
     'Linux': ('x86_64-unknown-linux-gnu', 'tar.gz', 'shellboy'),
@@ -46,7 +48,7 @@ def verify_assets(assets, tag):
     return entries
 
 
-def check(assets, tag, powershell=None):
+def check(assets, tag, schema, powershell=None):
     import platform
     entries = verify_assets(assets, tag)
     target, suffix, executable = TARGETS[platform.system()]
@@ -97,13 +99,7 @@ cp "$CANDIDATE_ASSETS/${url##*/}" "$out"
         if first.returncode:
             raise AssertionError(first.stdout + first.stderr)
         binary = dest / executable
-        schema = Path(__file__).resolve().parents[1] / 'docs/reference/protocol.schema.json'
-        protocol = json.loads(schema.read_text(encoding='utf-8'))['protocol_version']
-        assert type(protocol) is int and 0 <= protocol <= 0xffffffff, protocol
-        expected_version = f'shellboy {tag[1:]} (protocol {protocol})'
-        lines = subprocess.check_output([str(binary), '--version'], text=True).splitlines()
-        assert lines == [expected_version], lines
-        version = lines[0]
+        version = verify_version(binary, tag[1:], schema)
         original = binary.read_bytes()
         second = run()
         if second.returncode:
@@ -138,10 +134,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--assets', required=True, type=Path)
     parser.add_argument('--tag', required=True)
+    parser.add_argument('--schema', required=True, type=Path)
     parser.add_argument('--powershell', choices=['powershell', 'pwsh'])
     parser.add_argument('--report', type=Path)
     args = parser.parse_args()
-    report = check(args.assets.resolve(), args.tag, args.powershell)
+    report = check(args.assets.resolve(), args.tag, args.schema, args.powershell)
     text = json.dumps(report, indent=2) + '\n'
     print(text)
     if args.report:

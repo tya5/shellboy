@@ -20,6 +20,8 @@ import subprocess
 import threading
 import time
 
+from release_version import verify_version
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CARGO_VERSION = next(line.split('"')[1] for line in (ROOT / 'Cargo.toml').read_text(encoding='utf-8').splitlines() if line.startswith('version = '))
@@ -394,6 +396,8 @@ def parse_args(argv=None):
     parser.add_argument('--start-schema', type=int, choices=(14, *range(16, CURRENT_SCHEMA_VERSION + 1)), default=None,
                         help='defaults to the public old schema; 16/17 can stage derived indexes on a stopped schema 14 copy')
     parser.add_argument('--expected-version', default=CARGO_VERSION, help='defaults to the Cargo.toml package version')
+    parser.add_argument('--protocol-schema', type=Path, default=ROOT / 'docs/reference/protocol.schema.json',
+                        help='protocol schema from the new binary source (defaults to this checkout)')
     parser.add_argument('--expected-new-schema', type=int, choices=(14, 15, *range(17, CURRENT_SCHEMA_VERSION + 1)), default=CURRENT_SCHEMA_VERSION,
                         help='defaults to the current registered schema; each version is named by its migrations/ file')
     args = parser.parse_args(argv)
@@ -410,7 +414,7 @@ def main():
     public_schema = PUBLIC_SCHEMA[args.old_version]
     old, new = args.old.resolve(), args.new.resolve()
     assert subprocess.check_output([str(old), '--version'], text=True).strip() == 'shellboy ' + args.old_version
-    assert subprocess.check_output([str(new), '--version'], text=True).strip() == 'shellboy ' + args.expected_version
+    verify_version(new, args.expected_version, args.protocol_schema)
     root = args.root.resolve()
     root.mkdir()  # Existing fixture/user paths are never overwritten.
     work = root / 'work'
