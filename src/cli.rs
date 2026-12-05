@@ -2299,7 +2299,7 @@ pub async fn resolve_conversation_ids(
     Ok(())
 }
 
-/// Resolve every target ID in typed CLI input before sending it over the wire.
+/// Resolve target ID prefixes in typed CLI input, except for exact deletion sets.
 pub async fn resolve_id_arguments<T, F, Fut>(input: T, mut resolve_prefix: F) -> Result<T, ApiError>
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
@@ -2308,9 +2308,16 @@ where
 {
     let mut value = serde_json::to_value(&input)
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "Cannot inspect CLI target IDs"))?;
+    let command = value.get("command").and_then(serde_json::Value::as_str);
+    // The owner validates the literal IDs and binds the preview marker to that set.
+    if matches!(
+        command,
+        Some("thread.delete_set" | "thread.delete_set_preview")
+    ) {
+        return Ok(input);
+    }
     let mut slots = Vec::new();
     // Typed application data is not a source of target IDs.
-    let command = value.get("command").and_then(serde_json::Value::as_str);
     let opaque_arg = crate::typed_ask::PAYLOADS
         .iter()
         .find(|payload| command == Some(payload.command))

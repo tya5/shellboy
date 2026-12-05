@@ -3187,18 +3187,28 @@ async fn cli_delete_set_previews_and_deletes_only_the_confirmed_threads() {
         let a = create(&["thread", "create"]).await;
         let b = create(&["thread", "create"]).await;
         let child = create(&["thread", "create", "--parent-thread", &a]).await;
-        let mut selected = [&a, &b];
+        let sorted_ids = |items: &Value, field: Option<&str>| {
+            let mut ids: Vec<_> = items
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| {
+                    field
+                        .map_or(item, |key| &item[key])
+                        .as_str()
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+        let mut selected = [a.clone(), b.clone()];
         selected.sort_unstable();
         let preview = cli(&["thread", "delete-set", "--preview", &b, &a], true).await;
         let result = &preview["result"];
-        assert_eq!(result["thread_ids"], serde_json::json!(selected));
-        let ids: Vec<_> = result["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|target| target["thread_id"].as_str().unwrap())
-            .collect();
-        assert_eq!(ids, selected);
+        assert_eq!(sorted_ids(&result["thread_ids"], None), selected);
+        assert_eq!(sorted_ids(&result["targets"], Some("thread_id")), selected);
         assert_eq!(result["deletable_now"], true);
         let marker = result["preview_marker"].to_string();
         let prefix = cli(&["thread", "delete-set", "--preview", &a[..8]], false).await;
@@ -3212,7 +3222,12 @@ async fn cli_delete_set_previews_and_deletes_only_the_confirmed_threads() {
         .await;
         assert_eq!(stale["error"]["code"], "preview_stale");
         let existing = cli(&["thread", "list"], true).await;
-        assert_eq!(existing["result"]["items"].as_array().unwrap().len(), 3);
+        let mut all = [a.clone(), b.clone(), child.clone()];
+        all.sort_unstable();
+        assert_eq!(
+            sorted_ids(&existing["result"]["items"], Some("thread_id")),
+            all
+        );
         let confirmed = cli(
             &["thread", "delete-set", "--confirm", &marker, &a, &b],
             true,

@@ -532,29 +532,20 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
                 .into_command(cwd)
                 .await?
                 .ok_or_else(|| ApiError::new(ErrorCode::InvalidArgument, "Missing command"))?;
-            use shellboy::protocol::Command;
-            let exact_set = matches!(
-                command,
-                Command::ThreadDeleteSet(_) | Command::ThreadDeleteSetPreview(_)
-            );
-            let resolved = if exact_set {
-                // These commands bind and validate the literal ID set at the owner.
-                command
-            } else {
-                let include_pending_duties = matches!(command, Command::MessageReply(_));
-                shellboy::cli::resolve_id_arguments(command, |kind, prefix| {
-                    shellboy::cli::resolve_owner_prefix(
-                        &data_dir,
-                        caller_origin.as_ref(),
-                        kind,
-                        prefix,
-                        include_pending_duties,
-                    )
-                })
-                .await?
-            };
+            let include_pending_duties =
+                matches!(command, shellboy::protocol::Command::MessageReply(_));
+            let resolved = shellboy::cli::resolve_id_arguments(command, |kind, prefix| {
+                shellboy::cli::resolve_owner_prefix(
+                    &data_dir,
+                    caller_origin.as_ref(),
+                    kind,
+                    prefix,
+                    include_pending_duties,
+                )
+            })
+            .await?;
             match resolved {
-                Command::Wait(args) => {
+                shellboy::protocol::Command::Wait(args) => {
                     ipc::call_cli_wait(&data_dir, args, cli.operation_id.clone(), caller_origin)
                         .await
                 }
