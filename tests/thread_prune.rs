@@ -195,7 +195,7 @@ async fn dry_run_counts_summaries_and_spills_separately_and_changes_nothing() {
         json!({"summaries":0,"spills":0})
     );
     assert_eq!(value["source_nodes"], 3);
-    assert_eq!(value["source_nodes_on_other_live_paths"], 0);
+    assert_eq!(value["source_node_ids"], json!(["a", "b", "big"]));
     let expected =
         f.db.call(|db| {
             Ok(scalar(
@@ -205,8 +205,8 @@ async fn dry_run_counts_summaries_and_spills_separately_and_changes_nothing() {
         })
         .await
         .unwrap();
-    assert_eq!(value["candidate_payload_bytes"], expected);
-    assert!(value["reclaimable_bytes"].is_null());
+    assert_eq!(value["releasable_payload_bytes"], expected);
+    assert_eq!(value["spill_retrieval_lost"], true);
     assert!(value["gc_job_id"].is_null());
     f.db.call(|db| {
         assert_eq!(
@@ -296,19 +296,19 @@ async fn shared_replacement_and_shared_originals_survive_and_are_counted() {
     let value = f.prune("tail", true).await.unwrap();
     assert_eq!(
         value["replacements"],
-        json!({"summaries":1,"spills":0,"nested":0})
+        json!({"summaries":0,"spills":0,"nested":0})
     );
     assert_eq!(
         value["shared_replacements_kept"],
         json!({"summaries":1,"spills":0})
     );
-    assert_eq!(value["source_nodes_on_other_live_paths"], 1);
+    assert_eq!(value["protected_source_nodes_kept"], 1);
     f.prune("tail", false).await.unwrap();
     f.collect().await;
-    // r1 is shared: a and b survive. r2 pruned: c survives on the fork's path, d goes.
+    // r1 is shared; the fork holding c also protects all of r2.
     assert_eq!(
         f.alive(&["a", "b", "c", "d"]).await,
-        [true, true, true, false]
+        [true, true, true, true]
     );
     assert_eq!(f.alive(&["s1", "s2"]).await, [true, true]);
 }
@@ -374,18 +374,33 @@ async fn nested_inner_summary_held_by_a_fork_keeps_its_originals() {
 }
 
 #[tokio::test]
-async fn a_pinned_original_survives_a_prune_until_released() {
+async fn a_new_pin_stales_the_preview_and_unpin_does_not_release_a_skipped_unit() {
     let f = Fixture::new(basic()).await;
+    let preview = f.prune("tail", true).await.unwrap();
+    let marker = preview["preview_marker"].as_str().unwrap().to_owned();
     f.db.call(|db| {
         db.execute_batch("INSERT INTO runtime_pin VALUES('pin','fixture','node','a',0,'now');")?;
         Ok(())
     })
     .await
     .unwrap();
+    f.db.call(move |db| {
+        let tx = db.transaction()?;
+        let error = prune_thread(&tx, "live", Some("tail"), Some(&marker)).unwrap_err();
+        assert_eq!(error.code, ErrorCode::PreviewStale);
+        assert_eq!(scalar(&tx, "SELECT count(*) FROM gc_job")?, 0);
+        assert_eq!(
+            scalar(&tx, "SELECT count(*) FROM replacement WHERE state='pruned'")?,
+            0
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
     f.prune("tail", false).await.unwrap();
     f.collect().await;
-    assert_eq!(f.alive(&["a", "b", "big"]).await, [true, false, false]);
-    // Releasing the pin lets the next explicit pass reclaim it.
+    assert_eq!(f.alive(&["a", "b", "big"]).await, [true, true, false]);
+    // Unpinning alone does not release an unconfirmed restore unit.
     f.db.call(|db| {
         db.execute_batch("DELETE FROM runtime_pin; INSERT INTO gc_job VALUES('again','history',(SELECT CAST(value AS INTEGER) FROM app_meta WHERE key='root_revision'),NULL,'pending',NULL)")?;
         Ok(())
@@ -393,7 +408,7 @@ async fn a_pinned_original_survives_a_prune_until_released() {
     .await
     .unwrap();
     f.collect().await;
-    assert_eq!(f.alive(&["a"]).await, [false]);
+    assert_eq!(f.alive(&["a", "b"]).await, [true, true]);
 }
 
 #[tokio::test]
@@ -609,21 +624,12 @@ async fn messages_with_a_live_receipt_are_reported_apart_and_survive() {
     .concat();
     let f = Fixture::new(Box::leak(script.into_boxed_str())).await;
     let value = f.prune("tail", true).await.unwrap();
-    assert_eq!(value["source_nodes"], 1);
-    assert_eq!(value["kept_receipt_messages"], 1);
-    let expected =
-        f.db.call(|db| {
-            Ok(scalar(
-                db,
-                "SELECT octet_length(payload_json) FROM node WHERE id='a'",
-            )?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(value["candidate_payload_bytes"], expected);
+    assert_eq!(value["source_nodes"], 0);
+    assert_eq!(value["protected_source_nodes_kept"], 1);
+    assert_eq!(value["releasable_payload_bytes"], 0);
     f.prune("tail", false).await.unwrap();
     f.collect().await;
-    assert_eq!(f.alive(&["a", "msg"]).await, [false, true]);
+    assert_eq!(f.alive(&["a", "msg"]).await, [true, true]);
 }
 
 #[tokio::test]

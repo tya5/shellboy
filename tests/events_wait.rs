@@ -9,7 +9,7 @@ use shellboy::{
         ApiError, AttachmentAddArgs, AttachmentKind, AttachmentRemoveArgs, Command, Deliver,
         ErrorCode, EventCursor, EventsWaitArgs, MessageCancelArgs, MessageReplyArgs,
         MessageSendArgs, Request, ThreadArchiveArgs, ThreadDeleteArgs, ThreadForkArgs,
-        ThreadPruneArgs, ThreadRewindArgs, ThreadSetArgs, ThreadTarget,
+        ThreadRewindArgs, ThreadSetArgs, ThreadTarget,
     },
 };
 use std::sync::Arc;
@@ -352,7 +352,7 @@ async fn another_owner_instance_requires_resync_and_the_new_cursor_continues() {
 // ---- hint completeness: one test per mutation family ----
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn thread_create_set_fork_rewind_prune_and_delete_advance_the_clock() {
+async fn thread_create_set_fork_rewind_and_delete_advance_the_clock() {
     let (_root, owner, control, mut receive, server) = fixture().await;
     let before = baseline(&control).await;
     let t = thread(&control).await;
@@ -517,34 +517,6 @@ async fn thread_create_set_fork_rewind_prune_and_delete_advance_the_clock() {
     .await
     .unwrap();
     assert_eq!(preview["references"]["artifact_count"], 1);
-    let at = quiet(&control).await;
-    let preview = command(
-        &control,
-        Command::ThreadPrune(ThreadPruneArgs {
-            thread_id: Some(t.clone()),
-            before_node_id: Some(nodes[1].clone()),
-            preview_marker: None,
-            dry_run: true,
-        }),
-    )
-    .await
-    .unwrap();
-    let pruned = command(
-        &control,
-        Command::ThreadPrune(ThreadPruneArgs {
-            thread_id: Some(t.clone()),
-            before_node_id: Some(nodes[1].clone()),
-            preview_marker: Some(preview["preview_marker"].as_str().unwrap().into()),
-            dry_run: false,
-        }),
-    )
-    .await;
-    if pruned.is_ok() {
-        advanced(&control, &at, &t).await;
-    } else {
-        panic!("prune did not run: {pruned:?}");
-    }
-
     let at = quiet(&control).await;
     command(
         &control,

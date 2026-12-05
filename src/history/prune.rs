@@ -223,6 +223,35 @@ pub fn prune_thread(
         kept.extend(protected);
         let previous = chosen.len();
         chosen.retain(|c| !c.sources.iter().any(|id| kept.contains(id)));
+        // A nested unit is selected only through a surviving top-level unit.
+        let mut by_output = HashMap::<&str, Vec<usize>>::new();
+        let mut frontier = Vec::new();
+        for (index, unit) in chosen.iter().enumerate() {
+            by_output.entry(&unit.output).or_default().push(index);
+            if !unit.nested {
+                frontier.push(index);
+            }
+        }
+        let mut reachable = HashSet::new();
+        while let Some(index) = frontier.pop() {
+            if !reachable.insert(index) {
+                continue;
+            }
+            remaining_work = remaining_work
+                .checked_sub(chosen[index].sources.len())
+                .ok_or_else(too_large)?;
+            for source in &chosen[index].sources {
+                if let Some(nested) = by_output.remove(source.as_str()) {
+                    frontier.extend(nested);
+                }
+            }
+        }
+        let mut index = 0;
+        chosen.retain(|_| {
+            let keep = reachable.contains(&index);
+            index += 1;
+            keep
+        });
         kept_units += previous - chosen.len();
     }
     chosen.sort_unstable_by(|a, b| a.id.cmp(&b.id));
