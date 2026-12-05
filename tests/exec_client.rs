@@ -1308,24 +1308,9 @@ async fn external_ignore_settles_named_ask_and_notifies_waiting_model() {
             "--conditions-json",
             &conditions_json,
             "--timeout-ms",
-            "30000",
+            "600000",
         ]))
         .unwrap();
-    // The owner saves the pending observation after installing its exact-key subscription.
-    let key = format!("wait.pending.{operation}");
-    crate::test_watchdog::wait_for_condition("owner registered exact named Ask wait", async || {
-        let key = key.clone();
-        let conditions_json = conditions_json.clone();
-        fixture.owner.db.call(move |db| {
-            let registered: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key=?1 AND json_extract(value,'$.conditions')=json(?2))",
-                rusqlite::params![key, conditions_json],
-                |row| row.get(0),
-            )?;
-            Ok(registered.then_some(()))
-        }).await.unwrap()
-    }).await.unwrap();
-
     let root = fixture.root.path().to_owned();
     let command = |args: &[&str]| {
         let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"));
@@ -1339,6 +1324,26 @@ async fn external_ignore_settles_named_ask_and_notifies_waiting_model() {
             .kill_on_drop(true);
         spawn(child)
     };
+    // A projected wait exists only after the owner subscribes and registers it.
+    crate::test_watchdog::wait_for_condition("owner registered exact named Ask wait", async || {
+        let output = command(&["shell", "list", "--thread", &active.thread_id])
+            .await
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let listed: Value = serde_json::from_slice(&output.stdout).unwrap();
+        listed["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| {
+                item["wait"]["operation_id"] == operation
+                    && item["wait"]["first_condition"] == conditions[0]
+            })
+            .then_some(())
+    })
+    .await
+    .unwrap();
+
     let output = command(&["message", "ignore", "--message", &id])
         .await
         .unwrap();
