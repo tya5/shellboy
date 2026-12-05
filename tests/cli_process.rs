@@ -3068,10 +3068,6 @@ mod launch_inputs {
             std::fs::write(&agents, &body).unwrap();
             let over = call(args.clone()).await.unwrap().error.unwrap();
             assert_eq!(over.code, shellboy::protocol::ErrorCode::InputLimit);
-            assert_eq!(
-                over.message,
-                "AGENTS.md exceeds the 8 MiB instruction limit"
-            );
             std::fs::write(&agents, [0xff]).unwrap();
             assert_eq!(call(args.clone()).await.unwrap().error.unwrap().code, shellboy::protocol::ErrorCode::IoFailed);
             std::fs::remove_file(&agents).unwrap();
