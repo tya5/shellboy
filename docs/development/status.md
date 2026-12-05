@@ -6,6 +6,18 @@ The CLI binds the existing exact-set owner preview and confirmation operations.
 The literal IDs and saved marker cross the existing IPC boundary unchanged.
 There is no model-tool binding or change to the deletion policy.
 
+## Recent main landings (#587, #588, #589, #591)
+
+- **Named asks (#587):** A named recipient can explicitly ignore an ask; the existing
+  Thread reply behavior is unchanged.
+- **Exact-set Thread deletion (#588):** The CLI previews and confirms deletion of the
+  same literal Thread ID set; details are recorded above.
+- **Artifact content (#589):** Core no longer relays artifact contents, while artifact
+  metadata remains available.
+- **Shell readback test (#591):** The exact IPC witness now uses timestamps relative to
+  the test run, so calendar aging cannot expire its retained output; product behavior
+  is unchanged.
+
 ## Native draft file transfer (#573)
 
 The existing native transfer accepts named files as well as images. It commits
