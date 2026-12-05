@@ -23,6 +23,35 @@ pub(crate) fn released_by_prune(db: &rusqlite::Connection, id: &str) -> rusqlite
 
 const CONSUMERS: &str = "WITH RECURSIVE consumers(id) AS(SELECT ?1 UNION SELECT r.output_node_id FROM consumers c JOIN replacement_source s ON s.source_node_id=c.id JOIN replacement r ON r.id=s.replacement_id AND r.state<>'pruned')";
 
+/// Evaluate the same retention rules with a proposed set of replacement releases.
+/// The result includes a work count so the caller can bound repeated qualification.
+pub(super) fn preview_prune_roots(
+    db: &rusqlite::Connection,
+    sources: &str,
+    replacements: &str,
+    limit: usize,
+) -> rusqlite::Result<(usize, Vec<String>)> {
+    static QUERY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let roots = ROOT_PREDICATE.replace("pr.state='pruned'", "(pr.state='pruned' OR pr.id IN (SELECT value FROM selected))");
+        format!("WITH RECURSIVE selected AS MATERIALIZED (SELECT value FROM json_each(?2)),
+            consumers(source,id) AS MATERIALIZED (
+                SELECT value,value FROM json_each(?1)
+                UNION SELECT c.source,r.output_node_id FROM consumers c
+                JOIN replacement_source s ON s.source_node_id=c.id
+                JOIN replacement r ON r.id=s.replacement_id AND r.state<>'pruned'
+                WHERE r.id NOT IN (SELECT value FROM selected) LIMIT ?3
+            )
+            SELECT (SELECT count(*) FROM consumers),
+                   (SELECT json_group_array(source) FROM (
+                       SELECT DISTINCT c.source FROM consumers c JOIN node n ON n.id=c.id WHERE {roots}
+                   ))")
+    });
+    let (visited, kept): (usize, String) = db.prepare_cached(&QUERY)?.query_row(
+        rusqlite::params![sources, replacements, limit + 1], |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok((visited, serde_json::from_str(&kept).expect("JSON array of node IDs")))
+}
+
 /// Current roots only, without the ownerless-history visibility fallback.
 /// `seed` is a SQL expression supplied by the caller, never an external value.
 pub(crate) fn live_root_sql(seed: &str) -> String {
