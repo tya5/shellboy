@@ -88,7 +88,13 @@ async fn external_attachment_plan_survives_result_append_but_explicit_draft_cas_
         panic!("stale explicit fence admitted")
     };
     assert_eq!(error.code, ErrorCode::OperationConflict);
-    let accepted = send("external", external).await.unwrap();
+    let accepted = send("external", external.clone()).await.unwrap();
+    // The accepted send installs a protected reference that was not part of
+    // the measured plan. That same plan cannot admit another operation.
+    let Err(error) = send("old-plan", external).await else {
+        panic!("plan missing a new protected reference admitted")
+    };
+    assert_eq!(error.code, ErrorCode::OperationConflict);
     let message = accepted.result["message_id"].as_str().unwrap().to_owned();
     store
         .database
