@@ -1,8 +1,11 @@
 //! SQLite declarations for global and exact-Thread instruction layers.
 use super::*;
 use crate::{
-    instructions::{CaptureLayer, Layer, ProjectLayer},
-    protocol::{LayerArgs, LayerListArgs, LayerResult, Page, PageCursor},
+    instructions::{CaptureLayer, Layer, LayerSource, ProjectLayer},
+    protocol::{
+        LayerArgs, LayerListArgs, LayerReadArgs, LayerReadCursor, LayerReadResult, LayerResult,
+        MAX_FRAME_BYTES, Page, PageCursor,
+    },
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -316,6 +319,122 @@ impl Control {
         encode(reply)
     }
 
+    async fn read_declaration(
+        &self,
+        args: LayerReadArgs,
+    ) -> Result<(PathBuf, Option<PathBuf>), ApiError> {
+        let stale = || {
+            fail(
+                ErrorCode::OperationConflict,
+                "Instruction layer declaration changed; select it again",
+            )
+        };
+        let layer = if args.launch_provided {
+            let owner = args.owner.as_deref().unwrap_or("user");
+            (
+                self.launch
+                    .layers
+                    .iter()
+                    .find(|layer| layer.owner == owner && layer.id == args.id)
+                    .cloned()
+                    .ok_or_else(missing)?,
+                None,
+            )
+        } else {
+            let key = LayerArgs {
+                thread_id: args.thread_id,
+                owner: args.owner,
+                id: Some(args.id),
+                order: None,
+                file: None,
+                text: None,
+                registration_id: None,
+            };
+            self.store
+                .database
+                .call(move |db| {
+                    Ok((|| {
+                        let (_, read) = point(db, Action::Get, &key)?;
+                        let read = read.expect("layer get resolves one declaration");
+                        let cwd = read
+                            .project
+                            .map(|entry| {
+                                db.query_row(
+                                    "SELECT cwd FROM thread WHERE id=?1 AND deleted_at IS NULL",
+                                    [&entry.thread],
+                                    |row| row.get::<_, String>(0),
+                                )
+                                .map(PathBuf::from)
+                                .map_err(storage_failure)
+                            })
+                            .transpose()?;
+                        Ok::<_, ApiError>((read.layer, cwd))
+                    })())
+                })
+                .await
+                .map_err(crate::app::storage_error)??
+        };
+        let (layer, cwd) = layer;
+        if layer.registration_id != args.registration_id {
+            return Err(stale());
+        }
+        let LayerSource::File { path } = layer.source else {
+            return Err(fail(
+                ErrorCode::InvalidArgument,
+                "Instruction layer is not file-backed",
+            ));
+        };
+        if path.to_str() != Some(args.expected_path.as_str()) {
+            return Err(stale());
+        }
+        Ok((path, cwd))
+    }
+
+    pub(super) async fn layer_read(
+        &self,
+        args: LayerReadArgs,
+        operation_id: &str,
+    ) -> Result<Value, ApiError> {
+        let declaration = self.read_declaration(args.clone()).await?;
+        let (path, cwd) = declaration.clone();
+        let cursor = args.cursor.clone();
+        let operation_id = operation_id.to_owned();
+        let page = self
+            .store
+            .instructions
+            .file_work(move || {
+                if let Some(cwd) = cwd {
+                    let loaded =
+                        crate::instructions::load_project(&cwd, path)?.ok_or_else(missing)?;
+                    return layer_read_page(&loaded.body, loaded.hash, cursor, &operation_id);
+                }
+                let body = LayerSource::File { path }.observe().map_err(|reason| {
+                    use shellboy_protocol::thread_reply::InstructionWarningReason as Reason;
+                    let code = match reason {
+                        Reason::NotFound => ErrorCode::NotFound,
+                        Reason::InputLimit => ErrorCode::InputLimit,
+                        _ => ErrorCode::IoFailed,
+                    };
+                    fail(code, "Core could not load this instruction layer")
+                        .details(json!({"reason":reason}))
+                })?;
+                layer_read_page(
+                    &body,
+                    crate::digest::sha256_hex(&body),
+                    cursor,
+                    &operation_id,
+                )
+            })
+            .await?;
+        if self.read_declaration(args).await? != declaration {
+            return Err(fail(
+                ErrorCode::OperationConflict,
+                "Instruction layer declaration changed; select it again",
+            ));
+        }
+        encode(page)
+    }
+
     pub(super) async fn layer_list(&self, args: LayerListArgs) -> Result<Value, ApiError> {
         let scope = format!("layer.list:{}", args.thread_id.as_deref().unwrap_or(""));
         let expired = || {
@@ -394,6 +513,63 @@ impl Control {
             .await?;
         encode(page)
     }
+}
+
+fn layer_read_page(
+    body: &str,
+    hash: String,
+    cursor: Option<LayerReadCursor>,
+    operation_id: &str,
+) -> Result<LayerReadResult, ApiError> {
+    let offset = if let Some(cursor) = cursor {
+        if cursor.hash != hash {
+            return Err(fail(
+                ErrorCode::OperationConflict,
+                "Instruction layer content changed; restart at the first page",
+            ));
+        }
+        if cursor.offset >= body.len() || !body.is_char_boundary(cursor.offset) {
+            return Err(fail(
+                ErrorCode::InvalidArgument,
+                "Invalid instruction layer byte offset",
+            ));
+        }
+        cursor.offset
+    } else {
+        0
+    };
+    let mut page = LayerReadResult {
+        text: String::new(),
+        offset,
+        bytes: body.len(),
+        hash: hash.clone(),
+        next_cursor: Some(LayerReadCursor {
+            offset: body.len(),
+            hash,
+        }),
+    };
+    // Six encoded bytes per input byte cover JSON's longest escape, including controls.
+    let overhead = serde_json::to_vec(&Response::success(operation_id, &page))
+        .expect("layer envelope encodes")
+        .len();
+    let capacity = MAX_FRAME_BYTES.saturating_sub(overhead) / 6;
+    let mut end = body.len().min(offset + capacity);
+    while !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end == offset && offset < body.len() {
+        return Err(fail(
+            ErrorCode::InvalidArgument,
+            "Operation ID leaves no space for an instruction layer page",
+        ));
+    }
+    page.text = body[offset..end].to_owned();
+    if end == body.len() {
+        page.next_cursor = None;
+    } else if let Some(next) = &mut page.next_cursor {
+        next.offset = end;
+    }
+    Ok(page)
 }
 
 fn layer_page(
@@ -477,4 +653,89 @@ fn encode(value: impl serde::Serialize) -> Result<Value, ApiError> {
         ErrorCode::InvalidState,
         "Cannot encode instruction layers",
     )
+}
+
+#[cfg(test)]
+mod layer_read_tests {
+    use super::*;
+    use crate::ipc;
+
+    #[tokio::test]
+    async fn layer_read_refuses_issued_shell_origin_that_can_read_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let cwd = root.path();
+        let config = cwd.join("config.toml");
+        let file = cwd.join("owner.md");
+        let data = cwd.join("data");
+        std::fs::write(&config, "").unwrap();
+        std::fs::write(&file, "owner-only instruction body").unwrap();
+        let owner = crate::app::DataOwner::start(Some(config), Some(data.clone()), cwd.into())
+            .await
+            .unwrap();
+        let control = Control::new(&owner, cwd.into());
+        let (send, receive) = tokio::sync::mpsc::channel(4);
+        let server = ipc::LocalServer::bind(&owner, send).await.unwrap();
+        let dispatch = tokio::spawn(control.clone().serve(receive));
+        let origin = Origin {
+            instance_id: owner.instance_id.clone(),
+            thread_id: "fixture-thread".into(),
+            run_id: "fixture-run".into(),
+            turn_id: "fixture-turn".into(),
+            execution_id: "fixture-shell".into(),
+            token: "issued-test-token".into(),
+        };
+        // Exercise the owner IPC policy with a token already issued to a shell.
+        control
+            .origins
+            .lock()
+            .await
+            .insert(origin.token.clone(), origin.clone());
+        let mut key = LayerArgs {
+            thread_id: None,
+            id: Some("fixture".into()),
+            owner: None,
+            file: Some(file.to_str().unwrap().into()),
+            text: None,
+            order: None,
+            registration_id: None,
+        };
+        let added = ipc::call(&data, Command::LayerAdd(key.clone()), None, None)
+            .await
+            .unwrap();
+        assert!(added.ok, "{:?}", added.error);
+        key.file = None;
+        let observed = ipc::call(&data, Command::LayerGet(key), None, Some(origin.clone()))
+            .await
+            .unwrap();
+        assert!(observed.ok, "{:?}", observed.error);
+        let registration_id = observed.result.unwrap()["layer"]["registration_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let refusal = ipc::call(
+            &data,
+            Command::LayerRead(LayerReadArgs {
+                thread_id: None,
+                id: "fixture".into(),
+                owner: None,
+                launch_provided: false,
+                registration_id: Some(registration_id),
+                expected_path: file.to_str().unwrap().into(),
+                cursor: None,
+            }),
+            None,
+            Some(origin),
+        )
+        .await
+        .unwrap();
+        assert!(refusal.result.is_none());
+        assert_eq!(
+            refusal.error.unwrap().message,
+            "Instruction layer bodies require external owner access"
+        );
+        server.shutdown().await.unwrap();
+        dispatch.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
 }

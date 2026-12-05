@@ -673,6 +673,15 @@ impl Control {
                     .await
             }
             Command::LayerList(args) => self.layer_list(args).await,
+            Command::LayerRead(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Instruction layer bodies require external owner access",
+                    ));
+                }
+                self.layer_read(args, &request.operation_id).await
+            }
             Command::LayerGet(args) => {
                 self.layer_command(super::layers::Action::Get, args, caller.as_ref())
                     .await

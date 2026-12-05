@@ -96,7 +96,7 @@ impl<'a> ProjectLayer<&'a str> {
     }
 }
 
-fn valid_file_path(path: &std::path::Path) -> bool {
+pub(crate) fn valid_file_path(path: &std::path::Path) -> bool {
     path.is_absolute() && path.to_str().is_some() && path.as_os_str().len() <= 4096
 }
 
@@ -210,36 +210,8 @@ impl InstructionLoader {
         cwd: PathBuf,
         source_path: PathBuf,
     ) -> Result<Option<InstructionSnapshot>, ApiError> {
-        self.file_work(move || {
-            let meta = std::fs::metadata(&cwd).map_err(|_| {
-                failed("Thread cwd is missing or unreadable; change cwd then retry")
-            })?;
-            if !meta.is_dir() {
-                return Err(failed("Thread cwd is not a directory"));
-            }
-            let meta = match std::fs::metadata(&source_path) {
-                Ok(meta) => meta,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    return Ok(None);
-                }
-                Err(_) => {
-                    return Err(failed(
-                        "AGENTS.md exists but cannot be inspected; fix access then retry",
-                    ));
-                }
-            };
-            if !meta.is_file() {
-                return Err(failed("AGENTS.md is not a readable regular file"));
-            }
-            if meta.len() > MAX_INSTRUCTION_BYTES {
-                return Err(ApiError::new(
-                    ErrorCode::InputLimit,
-                    "AGENTS.md exceeds the 8 MiB instruction limit",
-                ));
-            }
-            read_snapshot(source_path, meta).map(Some)
-        })
-        .await
+        self.file_work(move || load_project(&cwd, source_path))
+            .await
     }
     /// Compose all explicitly configured files in the existing bounded file lane.
     pub(crate) async fn prepare_head(
@@ -278,6 +250,38 @@ impl InstructionLoader {
         })
         .await
     }
+}
+
+pub(crate) fn load_project(
+    cwd: &std::path::Path,
+    source_path: PathBuf,
+) -> Result<Option<InstructionSnapshot>, ApiError> {
+    let meta = std::fs::metadata(cwd)
+        .map_err(|_| failed("Thread cwd is missing or unreadable; change cwd then retry"))?;
+    if !meta.is_dir() {
+        return Err(failed("Thread cwd is not a directory"));
+    }
+    let meta = match std::fs::metadata(&source_path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        Err(_) => {
+            return Err(failed(
+                "AGENTS.md exists but cannot be inspected; fix access then retry",
+            ));
+        }
+    };
+    if !meta.is_file() {
+        return Err(failed("AGENTS.md is not a readable regular file"));
+    }
+    if meta.len() > MAX_INSTRUCTION_BYTES {
+        return Err(ApiError::new(
+            ErrorCode::InputLimit,
+            "AGENTS.md exceeds the 8 MiB instruction limit",
+        ));
+    }
+    read_snapshot(source_path, meta).map(Some)
 }
 
 fn capture_layers(

@@ -44,6 +44,36 @@ pub struct LayerResult {
     pub changed_by: Option<OriginIdentity>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayerReadArgs {
+    pub thread_id: Option<String>,
+    pub owner: Option<String>,
+    pub id: String,
+    #[serde(default)]
+    pub launch_provided: bool,
+    pub registration_id: Option<String>,
+    pub expected_path: String,
+    pub cursor: Option<LayerReadCursor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayerReadCursor {
+    pub offset: usize,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct LayerReadResult {
+    pub text: String,
+    pub offset: usize,
+    pub bytes: usize,
+    pub hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<LayerReadCursor>,
+}
+
 fn list_limit() -> u32 {
     crate::DEFAULT_LIST_LIMIT
 }

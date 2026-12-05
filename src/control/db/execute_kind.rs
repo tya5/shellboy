@@ -76,7 +76,7 @@ named_jobs! {
     Compact => compact, ContextEdit => context_edit, IndexStatus => index_status,
     IndexPreview => index_preview, IndexBackfill => index_backfill, IndexRetry => index_retry,
     IndexRebuild => index_rebuild, IndexProbe => index_probe, IndexShrink => index_shrink, IndexRemove => index_remove, StorageStatus => storage_status,
-    LayerAdd => layer_add, LayerList => layer_list, LayerGet => layer_get, LayerUpdate => layer_update, LayerRemove => layer_remove,
+    LayerAdd => layer_add, LayerList => layer_list, LayerGet => layer_get, LayerRead => layer_read, LayerUpdate => layer_update, LayerRemove => layer_remove,
     StorageCollect => storage_collect, ConfigGet => config_get, ConfigSet => config_set, ConfigAdopt => config_adopt,
     DocsSourceList => docs_source_list, DocsSourceGet => docs_source_get, DocsSourceAdd => docs_source_add, DocsSourceUpdate => docs_source_update, DocsSourceRemove => docs_source_remove,
     CredentialsSet => credentials_set, CredentialsClear => credentials_clear, ConnectionTest => connection_test,
@@ -225,6 +225,7 @@ impl Kind {
             | Kind::LayerAdd
             | Kind::LayerList
             | Kind::LayerGet
+            | Kind::LayerRead
             | Kind::LayerUpdate
             | Kind::LayerRemove
             | Kind::ConfigSet

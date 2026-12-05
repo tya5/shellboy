@@ -333,6 +333,12 @@ const MEANINGS: &[Meaning] = &[
         None,
     ),
     (
+        OperationId::LayerRead,
+        &["layer", "read"],
+        &[("thread_id", FieldId::Thread)],
+        None,
+    ),
+    (
         OperationId::LayerUpdate,
         &["layer", "update"],
         &[("thread_id", FieldId::Thread)],

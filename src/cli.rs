@@ -485,6 +485,8 @@ pub enum LayerCommand {
     Add(LayerWriteOptions),
     List(LayerListOptions),
     Get(LayerKeyOptions),
+    /// Stream the current body of one exact file-backed instruction layer.
+    Read(LayerReadOptions),
     Update(LayerWriteOptions),
     Remove(LayerRemoveOptions),
 }
@@ -540,6 +542,31 @@ impl LayerKeyOptions {
         args.id = Some(self.id);
         args.owner = self.owner;
         Ok(args)
+    }
+}
+#[derive(Debug, Clone, Args)]
+pub struct LayerReadOptions {
+    #[command(flatten)]
+    key: LayerKeyOptions,
+    #[arg(long)]
+    expected_path: String,
+    #[arg(long)]
+    registration_id: Option<String>,
+    #[arg(long)]
+    launch_provided: bool,
+}
+impl LayerReadOptions {
+    fn args(self) -> Result<wire::LayerReadArgs, ApiError> {
+        let key = self.key.args()?;
+        Ok(wire::LayerReadArgs {
+            thread_id: key.thread_id,
+            owner: key.owner,
+            id: key.id.expect("CLI layer ID"),
+            expected_path: self.expected_path,
+            registration_id: self.registration_id,
+            launch_provided: self.launch_provided,
+            cursor: None,
+        })
     }
 }
 #[derive(Debug, Clone, Args)]
@@ -2536,6 +2563,7 @@ impl Cli {
                     cursor: a.cursor,
                 }),
                 LayerCommand::Get(a) => C::LayerGet(a.args()?),
+                LayerCommand::Read(a) => C::LayerRead(a.args()?),
                 LayerCommand::Update(a) => C::LayerUpdate(a.args()?),
                 LayerCommand::Remove(a) => {
                     let mut args = a.key.args()?;
