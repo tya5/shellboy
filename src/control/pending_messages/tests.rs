@@ -21,105 +21,129 @@ async fn store() -> (tempfile::TempDir, Store) {
 }
 #[tokio::test]
 async fn external_attachment_plan_survives_result_append_but_explicit_draft_cas_does_not() {
-    let (root, store) = store().await;
-    let attachments = crate::attachments::AttachmentService::new(
-        store.database.clone(),
-        &store.config,
-        root.path().into(),
-        "fixture".into(),
-    );
+    let (root, owner, control) = crate::tui_attached_fixture::unbound_fixture("en").await;
     let path = root.path().join("test.txt");
     std::fs::write(&path, "synthetic attachment").unwrap();
-    let (plan, basis) = attachments
-        .plan_draft_add(
-            "t",
-            vec![crate::attachments::AttachmentInput {
-                path,
-                kind: AttachmentKind::File,
-            }],
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    let revision = plan.selection_revision;
-    let mut external = DraftSendOptions {
-        external_send: Some(DraftExternalSend {
-            sender_label: Some("Editor".into()),
-            max_model_requests: None,
-            resume_recovery: false,
-        }),
-        ..Default::default()
-    };
-    let mut fenced = DraftSendOptions {
-        expected_selection_revision: Some(revision),
-        ..external.clone()
-    };
-    external.bind_attachment_plan(revision, basis.clone());
-    fenced.bind_attachment_plan(revision, basis);
-
-    // Save the result in the live Run and advance its selected tail through
-    // the production History append, after planning and before either send.
-    store.database.call(move |db| {
-        let tx = db.transaction()?;
-        tx.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json) VALUES('answer','u','assistant','1','{}')", [])?;
-        assert_eq!(crate::history::append_existing_nodes(&tx, "t", revision as u64, &["answer".into()], "1")?, 1);
-        tx.commit()?;
-        Ok(())
-    }).await.unwrap();
-    let args = ThreadCreateArgs {
-        agents: None,
-        cwd: None,
-        parent_thread_id: None,
-        connection: None,
-        model: None,
-        effort: None,
-    };
-    let send = |operation: &str, options| {
-        store.send_draft_content(
-            format!("fixture.0:{operation}"),
-            args.clone(),
-            Some("t".into()),
-            crate::attachments::DraftContent::appended("send".into(), 1),
-            plan.files.clone(),
-            options,
-        )
-    };
-    let Err(error) = send("fenced", fenced).await else {
-        panic!("stale explicit fence admitted")
-    };
-    assert_eq!(error.code, ErrorCode::OperationConflict);
-    let accepted = send("external", external.clone()).await.unwrap();
-    // The accepted send installs a protected reference that was not part of
-    // the measured plan. That same plan cannot admit another operation.
-    let Err(error) = send("old-plan", external).await else {
-        panic!("plan missing a new protected reference admitted")
-    };
-    assert_eq!(error.code, ErrorCode::OperationConflict);
-    let message = accepted.result["message_id"].as_str().unwrap().to_owned();
-    store
-        .database
-        .call(move |db| {
-            let node: String =
-                db.query_row("SELECT node_id FROM thread_path WHERE ordinal=0", [], |r| {
-                    r.get(0)
-                })?;
-            assert_eq!(node, "answer");
-            let attached: i64 = db.query_row(
-                "SELECT count(*) FROM attachment_ref WHERE source_node_id=?1",
-                [&message],
-                |r| r.get(0),
-            )?;
-            assert_eq!(attached, 1);
-            let admitted: i64 = db.query_row(
-                "SELECT count(*) FROM receipt WHERE message_node_id=?1",
-                [&message],
-                |r| r.get(0),
-            )?;
-            assert_eq!(admitted, 1);
-            Ok(())
+    let revision = owner
+        .db
+        .call(|db| {
+            Ok(crate::history::selection_revision(
+                db,
+                "thread",
+                crate::history::ThreadScope::Live,
+            )?)
         })
         .await
         .unwrap();
+    let prepare = |operation: &str, expected_selection_revision| {
+        control.prepare_draft_send(
+            format!("{}:{operation}", control.store.instance_id),
+            ThreadCreateArgs {
+                agents: None,
+                cwd: None,
+                parent_thread_id: None,
+                connection: None,
+                model: None,
+                effort: None,
+            },
+            Some("thread".into()),
+            crate::attachments::DraftContent::appended("send this attachment".into(), 1),
+            vec![crate::attachments::AttachmentInput {
+                path: path.clone(),
+                kind: AttachmentKind::File,
+            }],
+            DraftSendOptions {
+                deliver: Deliver::Next,
+                external_send: Some(DraftExternalSend {
+                    sender_label: Some("Editor".into()),
+                    max_model_requests: None,
+                    resume_recovery: false,
+                }),
+                expected_selection_revision,
+                ..Default::default()
+            },
+        )
+    };
+    let external = prepare("external", None).await.unwrap();
+    let fenced = prepare("fenced", Some(revision)).await.unwrap();
+    let old_plan = prepare("old-plan", None).await.unwrap();
+
+    owner.db.call(|db| {
+        let tx = db.transaction()?;
+        crate::history::append_node(&tx, "thread", "answer", Some("target-run"), "assistant_response", &json!({
+            "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"saved Run result"}]}]
+        }), "2026-11-24T00:00:01Z")?;
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let error = control.accept_draft_send(fenced).await.unwrap_err();
+    assert_eq!(
+        error.details.as_ref().unwrap()["reason"],
+        "expected_thread_revision_changed"
+    );
+    let accepted = control.accept_draft_send(external).await.unwrap();
+    let message = accepted["message_id"].as_str().unwrap();
+    let error = control.accept_draft_send(old_plan).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::OperationConflict);
+    assert!(error.message.contains("was not sent"));
+    assert_eq!(
+        error.details.as_ref().unwrap()["request_may_have_been_applied"],
+        false
+    );
+
+    let read = |id: &str| {
+        control.store.execute(
+            Request::new(
+                format!("{}:read-{id}", control.store.instance_id),
+                Command::HistoryRead(HistoryReadArgs {
+                    node_id: id.into(),
+                    node_ids: None,
+                    excerpt_chars: None,
+                    display: None,
+                    end_message_only: false,
+                    parts: false,
+                    limit_bytes: 4096,
+                    cursor: None,
+                    encoding: "utf-8".into(),
+                }),
+            ),
+            None,
+        )
+    };
+    assert_eq!(
+        read("answer").await.unwrap().result["text"],
+        "saved Run result"
+    );
+    let body = read(message).await.unwrap().result;
+    assert_eq!(body["text"], "send this attachment");
+    assert_eq!(body["provenance"]["sender"]["label"], "Editor");
+    let listed = control
+        .store
+        .execute(
+            Request::new(
+                format!("{}:list-attachments", control.store.instance_id),
+                Command::AttachmentList(AttachmentListArgs {
+                    attachment_ids: None,
+                    thread_id: Some("thread".into()),
+                    limit: 10,
+                    cursor: None,
+                }),
+            ),
+            None,
+        )
+        .await
+        .unwrap()
+        .result;
+    let attachments = listed["items"].as_array().unwrap();
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(attachments[0]["source_node_id"], message);
+    assert_eq!(attachments[0]["kind"], "file");
+    assert_eq!(
+        std::fs::read(attachments[0]["path"].as_str().unwrap()).unwrap(),
+        b"synthetic attachment"
+    );
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
 }
 
 fn origin(thread: &str) -> Origin {
