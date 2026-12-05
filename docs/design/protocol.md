@@ -942,7 +942,7 @@ returns on a matching change, timeout, caller disconnect or owner shutdown, and 
 cancellable by the shared runtime-observation wrapper. Models may call it.
 
 Protocol 7 adds required `config_changed: bool` to the strict `EventsWaitResult`.
-`ChangeClock` retains only the newest global config-file write sequence, separately
+`ChangeClock` retains only the newest global config change sequence, separately
 from its bounded per-Thread entries. Every caller compares that entry with its own
 cursor; no waiter consumes it. It ignores the Thread filter, has no Thread ID, and
 can yield `status: changed` with an empty `changes` array. Baseline and resync return
@@ -951,7 +951,7 @@ successful file write, including a restart-required write, and `credentials.set`
 newly stores a key for a connection that had none and a `credentials.clear` that removed a
 stored key record it at the stored change (only a stored key's presence is reported by
 `config.get`, so replacing or re-setting a key does not mark); refused and no-op writes do not. Readers use `config.get` to reread both on-disk and loaded values. The marker
-contains no config values or diff and adds no event path, persistence, cache, or poller.
+contains no config values or diff and adds no event path, persistence, cache, or poller. Successful layer writes publish the same hint after commit, including enable/disable and Thread-scoped writes; readers refresh the layer view they display. There is no scope field, so clients must not infer the affected Thread from the hint.
 
 `index_changed` and `retention_changed` (#311) are required marks of the same kind,
 also retained as the newest sequence only. The index service records `index_changed`

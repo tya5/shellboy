@@ -693,7 +693,7 @@ on a timer and read them only after a hint.
 | `change_cursor` | Opaque; pass it as `--change-cursor` next time. Keep it even on `timeout`. Never parse it |
 | `changes` | Up to 64 `{thread_id, seq}`, ordered by `seq` ascending. One entry per Thread: repeated changes merge into the latest |
 | `more` | `true` means further matching changes exist already; call again at once with `change_cursor` |
-| `config_changed` | A global config file write, a `credentials set` that newly stores a key or a `credentials clear` that removed one is newer than this caller's cursor; reread with `config get`. This mark has no Thread ID and does not depend on the Thread filter |
+| `config_changed` | A global config file write, a `credentials set` that newly stores a key or a `credentials clear` that removed one, or a committed instruction layer change is newer than this caller's cursor; reread with `config get` or the displayed `layer list` / `layer get`. This mark has no Thread ID and does not depend on the Thread filter |
 | `index_changed` | Saved index state or the index pause changed after this cursor; reread with `index status`. Same kind of global mark as `config_changed` |
 | `retention_changed` | GC made saved data unavailable (history source, raw shell output or a managed file) after this cursor; reread what you display. Same kind of global mark |
 | `output` | Only with `--output`; up to 64 `{thread_id, execution_id, output_at, seq}`, one per shell execution whose output was committed after the cursor (latest only). `output_at` is the saved time of that output (`last_output_at` in `shell get`). Never the output itself; read it with `shell read` |
