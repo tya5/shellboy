@@ -32,7 +32,7 @@ fn print_error(error: ApiError, operation: Option<String>) -> ExitCode {
     println!("{}", serde_json::to_string(&value).expect("error JSON"));
     ExitCode::FAILURE
 }
-fn cli_parse_error(error: &clap::Error) -> ApiError {
+fn cli_parse_error(error: &clap::Error, words: &[String]) -> ApiError {
     use clap::error::{ContextKind, ContextValue};
     use std::collections::BTreeSet;
     fn names(command: &clap::Command, output: &mut BTreeSet<String>) {
@@ -67,14 +67,8 @@ fn cli_parse_error(error: &clap::Error) -> ApiError {
         .map(ToString::to_string)
         .or_else(|| Some(command_with_stability().render_usage().to_string()));
     let kind = format!("{:?}", error.kind());
-    let scheduled = shellboy::cli::scheduled_command_argument_error(
-        command_with_stability(),
-        error,
-        &std::env::args_os()
-            .skip(1)
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>(),
-    );
+    let scheduled =
+        shellboy::cli::scheduled_command_argument_error(command_with_stability(), error, words);
     let hint = match &usage {
         Some(usage) => format!("{usage}\nUse shellboy <command> --help for available arguments"),
         None => "Run shellboy --help or shellboy <command> --help for syntax".into(),
@@ -103,10 +97,15 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(error) => {
+            let words: Vec<_> = std::env::args_os()
+                .skip(1)
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            let command = shellboy::cli::diagnostic_subcommand(command_with_stability(), &words);
             return cli_argument_error(
-                cli_parse_error(&error),
-                invoking("serve"),
-                invoking("exec"),
+                cli_parse_error(&error, &words),
+                command.as_deref() == Some("serve"),
+                command.as_deref() == Some("exec"),
             );
         }
     };
@@ -504,24 +503,6 @@ fn cli_argument_error(error: ApiError, serve: bool, exec: bool) -> ExitCode {
     print_error(error, None)
 }
 
-fn invoking(command: &str) -> bool {
-    let mut args = std::env::args_os().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--data-dir"
-            || arg == "--config"
-            || arg == "--operation-id"
-            || arg == "--require-cli-contract"
-        {
-            let _ = args.next();
-            continue;
-        }
-        if arg.to_string_lossy().starts_with('-') {
-            continue;
-        }
-        return arg == command;
-    }
-    false
-}
 fn emit_exec(outcome: shellboy::exec_client::Outcome) -> ExitCode {
     use std::io::Write;
     let mut code = outcome.code;

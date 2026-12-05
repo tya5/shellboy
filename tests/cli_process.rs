@@ -162,6 +162,22 @@ fn cli_contract_discovery_is_local_and_guarded() {
 }
 
 #[test]
+fn cli_contract_missing_value_keeps_exec_diagnostics_on_stderr() {
+    let root = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .args(["--require-cli-contract", "--data-dir"])
+        .arg(root.path())
+        .args(["exec", "status"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let diagnostics: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(diagnostics["error"]["code"], "invalid_argument");
+    assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
+#[test]
 fn noninteractive_cli_without_subcommand_reports_no_arguments() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
         .output()
