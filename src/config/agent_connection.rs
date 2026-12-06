@@ -72,8 +72,15 @@ mod tests {
         .unwrap();
         let agent = cfg.connections["local_agent"].agent.as_ref().unwrap();
         assert_eq!(agent.command(), ["test-handler", "", "literal argument"]);
-        let serialized = toml::to_string(&cfg.connections["local_agent"]).unwrap();
-        let restored = Config::parse(&format!("[connections.restored]\n{serialized}")).unwrap();
+        #[derive(Serialize)]
+        struct Fixture<'a> {
+            connections: BTreeMap<&'a str, &'a Connection>,
+        }
+        let serialized = toml::to_string(&Fixture {
+            connections: BTreeMap::from([("restored", &cfg.connections["local_agent"])]),
+        })
+        .unwrap();
+        let restored = Config::parse(&serialized).unwrap();
         assert!(restored.connections["restored"].agent.as_ref() == Some(agent));
     }
 
