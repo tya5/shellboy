@@ -41,6 +41,13 @@ pub(crate) fn committed_attempt_bindings<'a>(
     Ok(bindings)
 }
 
+pub(super) fn frame_limit() -> ApiError {
+    ApiError::new(
+        ErrorCode::InputLimit,
+        "Selected window exceeds the frame limit; request a smaller window",
+    )
+}
+
 struct ItemWindowRow {
     node_id: String,
     kind: String,
@@ -182,9 +189,19 @@ fn window_projected(
                 },
             )
             .map_err(sql_error)?;
-        mapped
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(sql_error)?
+        let mut admitted = Vec::new();
+        let mut cwd_bytes = 0usize;
+        for row in mapped {
+            let row = row.map_err(sql_error)?;
+            if let Some(cwd) = &row.cwd {
+                cwd_bytes += "\"cwd\":".len() + super::message_budget::encoded_len(cwd)? + 1;
+                if cwd_bytes > crate::protocol::MAX_FRAME_BYTES {
+                    return Err(frame_limit());
+                }
+            }
+            admitted.push(row);
+        }
+        admitted
     };
 
     let mut response_projection_bytes = 0usize;

@@ -51,17 +51,6 @@ impl Store {
                 )
             })?;
             let value = history::rpc::finish("history.window", &operation, value)?;
-            if !history::fits_response_frame(&operation, &value).map_err(|_| {
-                error(
-                    ErrorCode::InvalidState,
-                    "History observation serialization failed",
-                )
-            })? {
-                return Err(error(
-                    ErrorCode::InputLimit,
-                    "Selected observation exceeds the frame limit; request a smaller window",
-                ));
-            }
             MutationResult::value(value)
         })
         .await?

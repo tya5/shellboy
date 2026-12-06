@@ -1,5 +1,5 @@
 //! Public history result assembly over the caller's existing DB snapshot.
-use super::{list_nodes, message_budget, read_node, window};
+use super::{list::list_nodes_for_operation, message_budget, read_node, window};
 use crate::protocol::{
     ApiError, ErrorCode, HistoryListArgs, HistoryReadArgs, HistoryWindowArgs, Response,
 };
@@ -123,7 +123,11 @@ pub(crate) fn list(
     args: &HistoryListArgs,
     operation: &str,
 ) -> Result<Value, ApiError> {
-    finish("history.list", operation, serialize(list_nodes(db, args)?)?)
+    finish(
+        "history.list",
+        operation,
+        serialize(list_nodes_for_operation(db, args, operation)?)?,
+    )
 }
 
 pub(crate) fn selected_window(
@@ -147,6 +151,11 @@ pub(crate) fn finish(command: &str, operation: &str, result: Value) -> Result<Va
     let mut response = Response::success(operation, result);
     fit_response(command, &mut response)
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "History provenance budget failed"))?;
+    if command == "history.window"
+        && message_budget::encoded_len(&response)? > crate::protocol::MAX_FRAME_BYTES
+    {
+        return Err(super::window::frame_limit());
+    }
     Ok(response.result.expect("success response owns its result"))
 }
 
@@ -161,4 +170,71 @@ pub(crate) fn fit_response(
         _ => return Ok(()),
     };
     message_budget::fit(response, slots)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn history_frame_preserves_full_cwd_and_continuation() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now');
+            INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now');").unwrap();
+        // The encoded JSON string is six times the raw length for these valid path characters.
+        let cwd = format!("/{}", "\u{0001}".repeat(200_000));
+        let tx = db.transaction().unwrap();
+        tx.execute("UPDATE turn SET cwd=?1 WHERE id='u'", [&cwd])
+            .unwrap();
+        for i in 0..9 {
+            super::super::append_node(
+                &tx,
+                "t",
+                &format!("n{i}"),
+                Some("u"),
+                "assistant_response",
+                &json!({"text": "body"}),
+                "2026-11-01T00:00:00Z",
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        let mut args: HistoryListArgs =
+            serde_json::from_value(json!({"thread_id":"t", "limit":9, "excerpt_chars":0})).unwrap();
+        let mut ids = Vec::new();
+        loop {
+            let page = list(&db, &args, "frame-test").unwrap();
+            assert!(message_budget::fits_complete("frame-test", &page).unwrap());
+            let items = page["items"].as_array().unwrap();
+            assert!(!items.is_empty());
+            for row in items {
+                assert_eq!(row["cwd"].as_str(), Some(cwd.as_str()));
+                ids.push(row["node_id"].as_str().unwrap().to_owned());
+            }
+            args.cursor = page
+                .get("next_cursor")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            assert!(ids.len() <= 9);
+            if args.cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(ids, (0..9).map(|i| format!("n{i}")).collect::<Vec<_>>());
+        let mut args: HistoryWindowArgs = serde_json::from_value(
+            json!({"thread_id":"t", "before":8, "after":0, "excerpt_chars":0}),
+        )
+        .unwrap();
+        assert_eq!(
+            selected_window(&db, &args, "frame-test").unwrap_err().code,
+            ErrorCode::InputLimit
+        );
+        args.before = 0;
+        let window = selected_window(&db, &args, "frame-test").unwrap();
+        assert!(message_budget::fits_complete("frame-test", &window).unwrap());
+        assert_eq!(window["items"][0]["cwd"].as_str(), Some(cwd.as_str()));
+    }
 }

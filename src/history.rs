@@ -42,7 +42,6 @@ pub fn reachability_for_tests(db: &Connection, id: &str) -> rusqlite::Result<boo
     reachability::searchable(db, id)
 }
 mod message_budget;
-pub(crate) use message_budget::fits_complete as fits_response_frame;
 mod message_provenance;
 pub(crate) mod notification;
 pub(crate) mod recall;
