@@ -1,45 +1,145 @@
 //! Current roots shared by GC and history visibility.
+macro_rules! saved_reply_node {
+    () => { "CASE WHEN json_valid(r.result_json) THEN CASE WHEN json_type(r.result_json,'$.reply.node_id')='text' THEN json_extract(r.result_json,'$.reply.node_id') END END" };
+}
+
+// Eligibility is shared; Thread attribution and single-node probes choose
+// their joins and lookup keys independently.
+macro_rules! live_thread {
+    ($alias:literal) => {
+        concat!($alias, ".deleted_at IS NULL")
+    };
+}
+
+macro_rules! live_attachment_delivery {
+    () => {
+        concat!("d.status IN ('accepted','held') AND ", live_thread!("t"))
+    };
+}
+
+macro_rules! receipt_pending {
+    () => {
+        "json_extract(r.result_json,'$.reply.state')='pending'"
+    };
+}
+
+macro_rules! live_model_sender {
+    () => {
+        concat!(
+            "sender.id=json_extract(r.sender_json,'$.thread_id') AND ",
+            live_thread!("sender"),
+            " AND json_extract(r.sender_json,'$.kind')='model'"
+        )
+    };
+}
+
+macro_rules! receipt_sender {
+    () => {
+        concat!(
+            " FROM receipt r JOIN thread t ON t.id=r.target_thread_id JOIN thread sender ON ",
+            live_model_sender!(),
+            " WHERE t.deleted_at IS NOT NULL AND (",
+            receipt_pending!(),
+            ") IS NOT TRUE"
+        )
+    };
+}
+
+macro_rules! unpruned_turn_node {
+    ($node:literal) => { concat!("NOT EXISTS(SELECT 1 FROM replacement_source ps INDEXED BY replacement_source_reverse
+        CROSS JOIN replacement pr ON pr.id=ps.replacement_id
+        CROSS JOIN thread_replacement tr ON tr.replacement_id=pr.id AND tr.thread_id=u.thread_id WHERE ps.source_node_id=", $node, " AND pr.state='pruned')") };
+}
+
+// Bind a measured Thread before composing the attribution branches.
+macro_rules! root_key {
+    (all, $thread:literal) => {
+        ""
+    };
+    (thread, $thread:literal) => {
+        concat!(" AND ", $thread, "=?1")
+    };
+}
+
+macro_rules! live_thread_roots {
+    ($key:ident) => { concat!(
+        "SELECT p.thread_id AS thread_id,p.node_id AS node_id FROM thread_path p JOIN thread t ON t.id=p.thread_id WHERE ", live_thread!("t"), root_key!($key,"p.thread_id"),
+        " UNION ALL SELECT u.thread_id,v.id FROM node v JOIN turn u ON u.id=v.turn_id JOIN thread t ON t.id=u.thread_id WHERE ", live_thread!("t"), " AND ", unpruned_turn_node!("v.id"), root_key!($key,"u.thread_id"),
+        " UNION ALL SELECT r.target_thread_id,r.message_node_id FROM receipt r JOIN thread t ON t.id=r.target_thread_id WHERE ", live_thread!("t"), root_key!($key,"r.target_thread_id"),
+        " UNION ALL SELECT r.target_thread_id,", saved_reply_node!(), " FROM receipt r JOIN thread t ON t.id=r.target_thread_id WHERE ", live_thread!("t"), root_key!($key,"r.target_thread_id"),
+        " UNION ALL SELECT sender.id,r.message_node_id", receipt_sender!(), root_key!($key,"sender.id"),
+        " UNION ALL SELECT sender.id,", saved_reply_node!(), receipt_sender!(), root_key!($key,"sender.id"),
+        " UNION ALL SELECT d.thread_id,d.node_id FROM attachment_delivery d JOIN thread t ON t.id=d.thread_id WHERE ", live_attachment_delivery!(), root_key!($key,"d.thread_id"),
+        " UNION ALL SELECT tr.thread_id,r.output_node_id FROM thread_replacement tr JOIN replacement r ON r.id=tr.replacement_id JOIN thread t ON t.id=tr.thread_id WHERE ", live_thread!("t"), root_key!($key,"tr.thread_id")
+    ) };
+}
+
+pub(crate) const LIVE_THREAD_ROOTS: &str = live_thread_roots!(all);
+pub(crate) const MEASURED_THREAD_ROOTS: &str = live_thread_roots!(thread);
+
+macro_rules! receipt_retained {
+    () => {
+        concat!(
+            live_thread!("t"),
+            " OR ",
+            receipt_pending!(),
+            " OR EXISTS(SELECT 1 FROM thread sender WHERE ",
+            live_model_sender!(),
+            ")"
+        )
+    };
+}
+
 // Each arm seeks by the node's identity and emits one row per holder, with
 // eligibility in the projection. GC can stop at the first true row. Preview
 // charges the same raw rows, including rejected holders, before testing them.
 macro_rules! root_holders {
-    ($owner_retained:literal, $node:literal, $turn:literal) => {
+    ($owner_retained:literal, $node:literal, $reply_key:literal, $turn:literal) => {
         concat!(
-            "SELECT t.deleted_at IS NULL AS retained FROM thread_path p INDEXED BY thread_path_node CROSS JOIN thread t ON t.id=p.thread_id WHERE p.node_id=", $node, "
-             UNION ALL SELECT t.deleted_at IS NULL AND ", $owner_retained,
-            " AND NOT EXISTS(SELECT 1 FROM replacement_source ps INDEXED BY replacement_source_reverse
-                   CROSS JOIN replacement pr ON pr.id=ps.replacement_id
-                   CROSS JOIN thread_replacement ptr ON ptr.replacement_id=pr.id AND ptr.thread_id=t.id
-                   WHERE ps.source_node_id=", $node, " AND pr.state='pruned')
-             FROM turn u CROSS JOIN thread t ON t.id=u.thread_id WHERE u.id=", $turn, "
-             UNION ALL SELECT (r.message_node_id=", $node, " OR json_extract(r.result_json,'$.reply.node_id')=", $node, ")
-                 AND (t.deleted_at IS NULL OR json_extract(r.result_json,'$.reply.state')='pending'
-                      OR EXISTS(SELECT 1 FROM thread sender WHERE sender.id=json_extract(r.sender_json,'$.thread_id') AND json_extract(r.sender_json,'$.kind')='model' AND sender.deleted_at IS NULL))
-             FROM receipt r INDEXED BY receipt_message_node CROSS JOIN thread t ON t.id=r.target_thread_id
-             WHERE r.message_node_id IN (", $node, ",CASE WHEN ", $node, " GLOB 'reply-*' THEN substr(", $node, ",7) ELSE ", $node, " END)
-             UNION ALL SELECT d.status IN ('accepted','held') AND t.deleted_at IS NULL
-             FROM attachment_delivery d CROSS JOIN thread t ON t.id=d.thread_id WHERE d.node_id=", $node, "
-             UNION ALL SELECT TRUE FROM runtime_pin INDEXED BY pins_resource WHERE resource_kind IN ('node','history_node','source_node') AND resource_id=", $node, "
-             UNION ALL SELECT t.id IS NOT NULL AND t.deleted_at IS NULL FROM replacement r INDEXED BY replacement_output_node
+            "SELECT ", live_thread!("t"), " AS retained FROM thread_path p INDEXED BY thread_path_node CROSS JOIN thread t ON t.id=p.thread_id WHERE p.node_id=", $node,
+            " UNION ALL SELECT ", live_thread!("t"), " AND ", $owner_retained, " AND ", unpruned_turn_node!($node),
+            " FROM turn u CROSS JOIN thread t ON t.id=u.thread_id WHERE u.id=", $turn,
+            " UNION ALL SELECT ", receipt_retained!(),
+            " FROM receipt r INDEXED BY receipt_message_node CROSS JOIN thread t ON t.id=r.target_thread_id WHERE r.message_node_id=", $node,
+            " UNION ALL SELECT ", receipt_retained!(),
+            " FROM receipt r INDEXED BY receipt_reply_node_lookup CROSS JOIN thread t ON t.id=r.target_thread_id WHERE ", saved_reply_node!(), "=", $reply_key,
+            // The message arm already emitted this holder if both keys match.
+            " AND r.message_node_id IS NOT ", $node,
+            " UNION ALL SELECT ", live_attachment_delivery!(),
+            " FROM attachment_delivery d CROSS JOIN thread t ON t.id=d.thread_id WHERE d.node_id=", $node,
+            " UNION ALL SELECT TRUE FROM runtime_pin INDEXED BY pins_resource WHERE resource_kind IN ('node','history_node','source_node') AND resource_id=", $node,
+            " UNION ALL SELECT t.id IS NOT NULL AND ", live_thread!("t"),
+            " FROM replacement r INDEXED BY replacement_output_node
              LEFT JOIN thread_replacement tr INDEXED BY thread_replacement_reverse ON tr.replacement_id=r.id
-             LEFT JOIN thread t ON t.id=tr.thread_id WHERE r.output_node_id=", $node, ""
+             LEFT JOIN thread t ON t.id=tr.thread_id WHERE r.output_node_id=", $node
         )
     };
 }
 pub(crate) const ROOT_PREDICATE: &str = concat!(
     "EXISTS(SELECT 1 FROM (",
-    root_holders!("TRUE", "n.id", "n.turn_id"),
+    // Strip affinity from n.id so SQLite can seek the saved-reply expression index.
+    root_holders!("TRUE", "n.id", "+n.id", "n.turn_id"),
     ") WHERE retained)"
 );
 const PREVIEW_ROOT_SQL: &str = root_holders!(
     "(?2 IS NULL OR t.id<>?2)",
+    "?1",
     "?1",
     "(SELECT turn_id FROM node WHERE id=?1)"
 );
 
 // Use alias `r` for the replacement in each traversal. The preview charges
 // every raw reverse edge before applying this predicate or the release overlay.
-pub(crate) const RETAINED_PROVENANCE: &str = "r.state<>'pruned'";
+macro_rules! retained_provenance {
+    () => {
+        "r.state<>'pruned'"
+    };
+}
+pub(crate) const RETAINED_PROVENANCE: &str = retained_provenance!();
+pub(crate) const RETAINED_EDGES: &str = concat!(
+    "SELECT s.source_node_id AS source,r.output_node_id AS output FROM replacement_source s JOIN replacement r ON r.id=s.replacement_id WHERE ",
+    retained_provenance!()
+);
 macro_rules! consumers {
     () => {
         "WITH RECURSIVE consumers(id) AS(SELECT {seed} UNION SELECT r.output_node_id FROM consumers c JOIN replacement_source s ON s.source_node_id=c.id JOIN replacement r ON r.id=s.replacement_id AND {retained})"
@@ -199,6 +299,33 @@ mod tests {
             preview_prune_roots(&db, ["source"], &none, &none, "thread", &mut budget).unwrap(),
             Some(vec![])
         );
+    }
+
+    #[test]
+    fn preview_charges_distinct_receipt_holders_once() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch(r#"INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,deleted_at) VALUES
+            ('live','/','','p','m','now',NULL),('deleted','/','','p','m','now','now');
+            INSERT INTO node(id,kind,created_at) VALUES ('duplicate-node','user','now'),('message','user','now'),('c341ea65-0f37-4bcc-883a-06acc79da2d7','user','now');
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES
+            ('duplicate','duplicate','{}','deleted','duplicate-node','applied','now','{"reply":{"state":"replied","node_id":"duplicate-node"}}'),
+            ('uuid','uuid','{}','live','message','applied','now','{"reply":{"state":"replied","node_id":"c341ea65-0f37-4bcc-883a-06acc79da2d7"}}');"#).unwrap();
+        let none = std::collections::HashSet::new();
+        let mut budget = 2;
+        assert_eq!(
+            preview_prune_roots(&db, ["duplicate-node"], &none, &none, "live", &mut budget)
+                .unwrap(),
+            Some(vec![])
+        );
+        assert_eq!(budget, 0);
+        let uuid = "c341ea65-0f37-4bcc-883a-06acc79da2d7";
+        let mut budget = 2;
+        assert_eq!(
+            preview_prune_roots(&db, [uuid], &none, &none, "live", &mut budget).unwrap(),
+            Some(vec![uuid.to_owned()])
+        );
+        assert_eq!(budget, 0);
     }
 
     // Random replacement graphs (chains, fan-in, cycles) with live/deleted
