@@ -364,10 +364,11 @@ impl LiveRegistry {
             )
         });
         move |requested, run| match &binding {
-            _ if requested != thread => Err(()),
-            Some((captured, execution)) if captured == run => execution.clone(),
-            Some(_) => Err(()),
-            None => Ok(None),
+            Some((captured, execution)) if requested == thread && captured == run => {
+                execution.clone()
+            }
+            // Without a matching Run, absence of a foreground shell wasn't observed.
+            _ => Err(()),
         }
     }
 
@@ -859,6 +860,21 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn selected_foreground_capture_qualifies_absence_by_run() {
+        let registry = LiveRegistry::default();
+        let before = registry.capture_foreground("thread".into()).await;
+        let stop = CancellationToken::new();
+        let _slot = registry
+            .register_or_nudge_driver("thread", "new-run".into(), &stop)
+            .await
+            .unwrap();
+        assert_eq!(before("thread", "new-run"), Err(()));
+        let after = registry.capture_foreground("thread".into()).await;
+        assert_eq!(after("thread", "old-run"), Err(()));
+        assert_eq!(after("thread", "new-run"), Ok(None));
     }
 
     #[tokio::test]
