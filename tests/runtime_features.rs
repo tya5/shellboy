@@ -3564,6 +3564,26 @@ async fn compact_attempt(control: &Arc<Control>, thread: &str, attempt: &str) ->
         .cloned()
 }
 
+async fn wait_for_compact_attempt(control: &Arc<Control>, thread: &str, attempt: &str) -> Value {
+    let mut changes = control.subscribe();
+    crate::test_watchdog::watchdog("threshold compact list settlement", async {
+        loop {
+            let record = compact_attempt(control, thread, attempt)
+                .await
+                .expect("exact threshold attempt remains listed");
+            if record["state"] != "unknown" {
+                break record;
+            }
+            match changes.recv().await {
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(error) => panic!("threshold settlement notifications closed: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
 async fn automatic_attempt_record(control: &Arc<Control>, attempt: String) -> Value {
     let id = attempt.clone();
     let thread: String = control
@@ -5171,25 +5191,11 @@ async fn proactive_threshold_compacts_once_at_the_next_boundary() {
         .as_str()
         .expect("threshold report attempt id")
         .to_owned();
-    let mut changes = control.subscribe();
-    let finish = crate::test_watchdog::watchdog("threshold compact list settlement", async {
-        loop {
-            let record = compact_attempt(&control, &thread, &original_attempt_id)
-                .await
-                .expect("exact threshold attempt remains listed");
-            if record["state"] != "unknown" {
-                break record;
-            }
-            match changes.recv().await {
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(error) => panic!("threshold settlement notifications closed: {error}"),
-            }
-        }
-    });
+    let finish = wait_for_compact_attempt(&control, &thread, &original_attempt_id);
     tokio::pin!(finish);
     let finished_record = loop {
         tokio::select! {
-            record = &mut finish => break record.unwrap(),
+            record = &mut finish => break record,
             incoming = receive.recv() => {
                 let incoming = incoming.expect("threshold provider remains available through settlement");
                 assert_eq!(incoming.kind(), ProviderRequestKind::Summary);
@@ -5389,12 +5395,28 @@ async fn thread_auto_compact_override_replaces_the_connection_threshold_for_that
         .reply
         .send((200, answer("## 目的\nSummarized")))
         .unwrap();
-    settled(&control, &thread).await;
-    automatic_report_finished(&control, attempt).await;
+    let finished = async {
+        let (_, record) = tokio::join!(
+            settled(&control, &thread),
+            wait_for_compact_attempt(&control, &thread, attempt),
+        );
+        record
+    };
+    tokio::pin!(finished);
+    let record = loop {
+        tokio::select! {
+            biased;
+            incoming = receive.recv() => {
+                let incoming = incoming.expect("provider remains available through settlement");
+                assert_ne!(incoming.kind(), ProviderRequestKind::Summary, "unexpected second summary POST");
+                incoming.reply.send((200, answer_with_usage("done", 10))).unwrap();
+            }
+            record = &mut finished => break record,
+        }
+    };
     assert_eq!(
-        summary_request_count_for_thread(&control, &thread).await,
-        1,
-        "clearing restores the connection threshold"
+        record["metrics"]["model_requests"], 1,
+        "clearing restores the connection threshold: {record}"
     );
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
