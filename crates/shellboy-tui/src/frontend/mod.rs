@@ -544,6 +544,47 @@ async fn load_failed_at<H: Host>(
     .await;
 }
 
+pub(crate) fn preview_page_updates<E, F>(
+    page: &shellboy_protocol::event_reply::EventsWaitResult,
+    thread: &str,
+    generation: u64,
+) -> Vec<UiUpdate<E, F>> {
+    use shellboy_protocol::event_reply::EventsWaitStatus;
+
+    let ended = page
+        .attempt_ends
+        .iter()
+        .flatten()
+        .filter(|end| end.thread_id == thread)
+        .map(|end| (end.attempt_id.clone(), end.outcome))
+        .collect::<Vec<_>>();
+    let mut updates = Vec::new();
+    if page.status == EventsWaitStatus::ResyncRequired {
+        updates.push(UiUpdate::PreviewGap {
+            thread_id: thread.into(),
+            generation,
+            attempt_id: None,
+        });
+    }
+    for live in page.live_text.iter().flatten().filter(|live| {
+        live.thread_id == thread && live.gap && !ended.iter().any(|(id, _)| id == &live.attempt_id)
+    }) {
+        updates.push(UiUpdate::PreviewGap {
+            thread_id: thread.into(),
+            generation,
+            attempt_id: Some(live.attempt_id.clone()),
+        });
+    }
+    if !ended.is_empty() {
+        updates.push(UiUpdate::PreviewEnded {
+            thread_id: thread.into(),
+            generation,
+            attempts: ended,
+        });
+    }
+    updates
+}
+
 async fn stream_commits<E, F>(
     updates: &(impl UpdateTarget<E, F> + ?Sized),
     thread: &str,
@@ -3149,42 +3190,25 @@ where
                 let (thread, generation) = preview_scope.as_ref().expect("guarded selected Thread");
                 match event {
                     Ok(page) => {
+                        for change in preview_page_updates(&page, thread, *generation) {
+                            match &change {
+                                UiUpdate::PreviewGap { attempt_id: None, .. } => {
+                                    streams.clear();
+                                    stream_retry = None;
+                                }
+                                UiUpdate::PreviewGap { attempt_id: Some(attempt), .. } => streams.retire(thread, attempt),
+                                UiUpdate::PreviewEnded { attempts, .. } => {
+                                    for (attempt, _) in attempts { streams.retire(thread, attempt); }
+                                }
+                                _ => unreachable!("preview controls only"),
+                            }
+                            dirty_threads.insert(thread.clone());
+                            update(&updates, change).await;
+                        }
+                        let ended = page.attempt_ends.unwrap_or_default();
                         let live_text = page.live_text.unwrap_or_default();
-                        let resync = page.status == shellboy_protocol::event_reply::EventsWaitStatus::ResyncRequired;
-                        if resync {
-                            streams.clear();
-                            stream_retry = None;
-                            dirty_threads.insert(thread.clone());
-                            update(&updates, UiUpdate::PreviewGap {
-                                thread_id: thread.clone(), generation: *generation, attempt_id: None,
-                            }).await;
-                        }
-                        let ended = page.attempt_ends.unwrap_or_default().into_iter()
-                            .filter(|end| &end.thread_id == thread).map(|end| (end.attempt_id, end.outcome))
-                            .collect::<Vec<_>>();
-                        for live in live_text.iter().filter(|live| {
-                            &live.thread_id == thread && live.gap
-                                && !ended.iter().any(|(id, _)| id == &live.attempt_id)
-                        }) {
-                            streams.retire(thread, &live.attempt_id);
-                            dirty_threads.insert(thread.clone());
-                            update(&updates, UiUpdate::PreviewGap {
-                                thread_id: thread.clone(), generation: *generation,
-                                attempt_id: Some(live.attempt_id.clone()),
-                            }).await;
-                        }
-                        for (attempt, _) in &ended {
-                            streams.retire(thread, attempt);
-                        }
-                        if !ended.is_empty() {
-                            dirty_threads.insert(thread.clone());
-                            update(&updates, UiUpdate::PreviewEnded {
-                                thread_id: thread.clone(), generation: *generation,
-                                attempts: ended.clone(),
-                            }).await;
-                        }
                         for live in live_text.into_iter().filter(|live| &live.thread_id == thread) {
-                            if ended.iter().any(|(attempt, _)| attempt == &live.attempt_id) {
+                            if ended.iter().any(|end| &end.thread_id == thread && end.attempt_id == live.attempt_id) {
                                 continue;
                             }
                             let source = crate::presentation::PreviewSource {

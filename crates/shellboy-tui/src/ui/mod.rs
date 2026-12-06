@@ -8139,16 +8139,23 @@ mod tool_refresh_tests {
         };
         ui.apply(stream());
         frame(&mut ui, 1);
-        // One event page can carry a gap for the newer attempt and an
-        // adopted end for the older one. Paint each ordered delivery.
-        ui.apply(UiUpdate::PreviewGap {
-            thread_id: "t".into(),
-            generation,
-            attempt_id: Some("newer".into()),
-        });
-        frame(&mut ui, 1);
-        ui.apply(end(Adopted));
-        frame(&mut ui, 1);
+        let page = serde_json::from_value(serde_json::json!({
+            "status":"changed", "change_cursor":"cursor", "changes":[],
+            "more":false, "config_changed":false, "index_changed":false,
+            "retention_changed":false,
+            "live_text":[{"thread_id":"t", "attempt_id":"newer", "gap":true, "deltas":[]}],
+            "attempt_ends":[{"thread_id":"t", "attempt_id":"attempt", "outcome":"adopted", "seq":1}]
+        }))
+        .unwrap();
+        let updates = crate::frontend::preview_page_updates(&page, "t", generation);
+        assert!(matches!(updates.as_slice(), [
+            UiUpdate::PreviewGap { attempt_id: Some(id), .. },
+            UiUpdate::PreviewEnded { attempts, .. },
+        ] if id == "newer" && attempts.as_slice() == [("attempt".into(), Adopted)]));
+        for update in updates {
+            ui.apply(update);
+            frame(&mut ui, 1);
+        }
         ui.apply(UiUpdate::StreamCommitted {
             thread_id: "t".into(),
             generation,
