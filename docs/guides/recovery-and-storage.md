@@ -371,7 +371,7 @@ From an external owner client, confirm the same Thread and cut only when ready:
 shellboy thread prune --thread THREAD_ID --before NODE_ID --confirm PREVIEW_MARKER
 ```
 
-If the range changes, confirmation refuses without releasing anything; review a new preview. Successful release permanently removes original read/search and history-scoped RAG access, including restore and fork/rewind points into that range. Summaries and spill placeholders remain, but a released spill's original is no longer retrievable. The existing history GC reclaims the payload; optionally run `shellboy storage collect --category history` to observe reclamation. Paid vectors remain stored. GC makes pages reusable; physical shrink is separate offline `storage vacuum`.
+A `preview_stale` refusal means nothing was released; review a new preview. If the confirm reply is lost or the outcome is uncertain, follow the typed recovery instructions and check the original receipt with `shellboy operation get --operation OPERATION_ID`. Do not re-preview and resend to resolve an uncertain outcome. Successful release permanently removes original read/search and history-scoped RAG access, including restore and fork/rewind points into that range. Summaries and spill placeholders remain, but a released spill's original is no longer retrievable. The existing history GC reclaims the payload; optionally run `shellboy storage collect --category history` to observe reclamation. Prune retains paid vectors. Removing an entire eligible index space is a separate, explicit `index remove --space SPACE_ID` preview and confirmation. GC makes pages reusable; physical shrink is separate offline `storage vacuum`.
 
 ## Reading capacity figures
 

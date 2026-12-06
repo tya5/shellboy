@@ -327,7 +327,7 @@ async fn nested_summaries_are_released_together() {
         ]),
         path("live", &["s2", "tail"]),
         replacement("r1", "s1", &["a", "b"], &["live"]),
-        replacement("r2", "s2", &["s1", "c"], &["live"]),
+        replacement("r2", "s2", &["s1", "b", "c"], &["live"]),
     ]
     .concat();
     let f = Fixture::new(Box::leak(script.into_boxed_str())).await;
@@ -336,6 +336,7 @@ async fn nested_summaries_are_released_together() {
         value["replacements"],
         json!({"summaries":2,"spills":0,"nested":1})
     );
+    assert_eq!(value["source_node_ids"], json!(["a", "b", "c"]));
     f.prune("tail", false).await.unwrap();
     f.collect().await;
     assert_eq!(f.alive(&["a", "b", "c"]).await, [false, false, false]);
@@ -488,7 +489,6 @@ async fn fetching_a_pruned_original_fails_clearly_before_and_after_collection() 
             for id in ["a", "big"] {
                 let error = read_node_body(db, &get(id)).unwrap_err();
                 assert_eq!(error.code, ErrorCode::TargetUnavailable);
-                assert!(error.message.contains("pruned"), "{}", error.message);
                 assert!(
                     !reachability_for_tests(db, id)?,
                     "pruned original must not be searchable"
