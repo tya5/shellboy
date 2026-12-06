@@ -2026,6 +2026,7 @@ impl Store {
             .clone()
             .or_else(|| inherited.as_ref().map(|p| p.3.clone()))
             .or_else(|| config.default_model.clone())
+            .or_else(|| connection.agent.as_ref().map(|_| String::new()))
             .ok_or_else(|| {
                 crate::config_setup::enrich(
                     config,
