@@ -33,7 +33,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
                         assert!(held.send(invocation).await.is_ok());
                         continue;
                     }
-                    if matches!(invocation.request.command, Command::HistoryWindow(_))
+                    if matches!(invocation.request.command, Command::ConversationObserve(_))
                         && let Some(held) = gate.lock().unwrap().as_mut()
                     {
                         held.push(invocation);

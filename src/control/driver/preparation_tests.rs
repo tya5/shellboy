@@ -3729,6 +3729,7 @@ async fn selected_reply_adoption_cut(limited: bool, large: bool) {
             },
             control.message_holds(),
             "reply-cut-witness",
+            false,
         )
     };
     let producer = control
@@ -3968,6 +3969,7 @@ async fn selected_reply_replacement_fences_late_adoption() {
             },
             control.message_holds(),
             "reply-replacement-witness",
+            false,
         )
         .await
         .unwrap()
@@ -4024,7 +4026,7 @@ async fn selected_reply_stop_retires_without_successor_or_provider_outcome() {
         serde_json::from_value(json!({"thread_id":snapshot.thread,"before":0,"after":0,"painted":{
             "instance_id":control.store.instance_id,"thread_id":snapshot.thread,"reply_id":reply_id,
             "start":0,"end":4,"sha256":crate::digest::sha256_hex(b"live")
-        }})).unwrap(), control.message_holds(), "reply-stop-witness")
+        }})).unwrap(), control.message_holds(), "reply-stop-witness", false)
     };
     assert_eq!(observe().await.unwrap().result["painted"]["state"], "live");
     control
