@@ -61,6 +61,9 @@ impl Fixture {
         })
         .await
         .unwrap();
+        Self::from_open_db(temp, db)
+    }
+    fn from_open_db(temp: tempfile::TempDir, db: DbWorker) -> Self {
         let config = Config::default();
         let attachments = Arc::new(AttachmentService::new(
             db.clone(),
@@ -79,6 +82,15 @@ impl Fixture {
             db,
             gc,
         }
+    }
+    async fn reopen(self) -> Self {
+        let Self { _temp, db, gc } = self;
+        drop(gc);
+        db.shutdown().await.unwrap();
+        let reopened = DbWorker::open(_temp.path().join("shellboy.db"))
+            .await
+            .unwrap();
+        Self::from_open_db(_temp, reopened)
     }
     async fn prune(
         &self,
@@ -462,12 +474,16 @@ async fn a_gc_job_in_progress_before_the_prune_is_conservative_and_the_next_job_
             break;
         }
     }
-    // Prune lands between mark and sweep: this job already marked the originals.
-    f.prune("tail", false).await.unwrap();
+    // Confirmation lands between mark and sweep: the older job already marked the originals.
+    let confirmed = f.prune("tail", false).await.unwrap();
+    let confirmed_job = confirmed["gc_job_id"].as_str().unwrap();
     while !f.gc.history_step(&job).await.unwrap().complete {}
     assert_eq!(f.alive(&["a", "b", "big"]).await, [true, true, true]);
-    // The prune's own job (not yet run) now sees the released holds.
-    f.collect().await;
+    let f = f.reopen().await;
+    // Startup's normal job selection must recover the exact durable confirmation job.
+    let resumed = f.gc.start_history().await.unwrap().unwrap();
+    assert_eq!(resumed, confirmed_job);
+    while !f.gc.history_step(&resumed).await.unwrap().complete {}
     assert_eq!(f.alive(&["a", "b", "big"]).await, [false, false, false]);
 }
 
