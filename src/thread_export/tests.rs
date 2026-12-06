@@ -1,5 +1,4 @@
 use super::*;
-use sha2::{Digest, Sha256};
 use std::future::ready;
 
 #[tokio::test]
@@ -67,10 +66,7 @@ async fn thread_export_trailer_counts_and_hashes_exact_written_lines() {
     );
     assert_eq!(
         trailer.sha256,
-        format!(
-            "{:x}",
-            Sha256::digest([header, node_line, tombstone_line].concat())
-        )
+        crate::digest::sha256_hex([header, node_line, tombstone_line].concat())
     );
     assert_eq!(
         serde_json::from_slice::<Value>(lines.next().unwrap()).unwrap(),
