@@ -297,6 +297,9 @@ pub struct ConnectionTestOptions {
     /// Also send one paid synthetic conversation POST to this model; never retried.
     #[arg(long)]
     pub post_model: Option<String>,
+    /// Send one small prompt to a saved agent connection; may use quota.
+    #[arg(long, requires = "connection", conflicts_with = "post_model")]
+    pub try_reply: bool,
 }
 const MAX_STDIN_KEY_BYTES: usize = 8 * 1024;
 /// One line from standard input; a single trailing line break is dropped.
@@ -2642,6 +2645,7 @@ impl Cli {
                     api_key_header: a.api_key_header,
                     ssl_verify: a.no_ssl_verify.then_some(false),
                     post_model: a.post_model,
+                    try_reply: a.try_reply,
                 })
             }
             CliCommand::Config { .. } if self.config.is_some() => {

@@ -795,8 +795,18 @@ impl Control {
                             "Agent connection check requires a native caller and no model POST",
                         ));
                     }
-                    self.check_agent_connection(connection, generation, request.operation_id)
+                    let stage = if args.try_reply {
+                        shellboy_protocol::agent::CheckStage::Reply
+                    } else {
+                        shellboy_protocol::agent::CheckStage::Handshake
+                    };
+                    self.check_agent_connection(connection, generation, request.operation_id, stage)
                         .await
+                } else if args.try_reply {
+                    Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "try_reply requires a saved agent connection",
+                    ))
                 } else {
                     self.connection_test(args, disconnected).await
                 }

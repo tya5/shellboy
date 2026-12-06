@@ -308,6 +308,15 @@ supported settings and errors at use time.
 `config get` adds `credential_source` (`env`, `stored` or `none` per connection) and `credentials_file`. The key is plain
 text in `credentials.toml`: see [configuration](configuration.md#store-a-key-and-check-a-connection).
 
+For a saved agent connection, the default `connection test --connection NAME`
+only checks launch, handshake, and authorization status. Use
+`connection test --connection NAME --try-reply` to authorize one tiny prompt,
+which may consume quota. An `uncertain` reply check is not retried. An exact
+replay with the same operation ID and stage returns its disposition; it does
+not authorize a second prompt. Handler IPC carries the stage in both the
+check grant and the `agent.check.finish` report. Only a `reply` grant carries
+a prompt.
+
 ### Standalone configuration (2 commands)
 
 | Command | Behavior |

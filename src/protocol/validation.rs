@@ -625,6 +625,11 @@ impl ValidateArgument for CredentialsSetArgs {
 const MAX_TEST_URL_BYTES: usize = 2048;
 impl ValidateArgument for ConnectionTestArgs {
     fn validate(&self) -> Result<(), ApiError> {
+        if self.try_reply && (self.connection.is_none() || self.post_model.is_some()) {
+            return Err(invalid(
+                "try_reply requires a saved agent connection and no post_model",
+            ));
+        }
         if let Some(model) = &self.post_model
             && (model.trim().is_empty() || model.len() > 256 || model.chars().any(char::is_control))
         {

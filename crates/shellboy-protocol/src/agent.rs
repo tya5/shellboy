@@ -88,13 +88,34 @@ pub struct CheckFinishArgs {
     pub report: CheckReport,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStage {
+    Handshake,
+    Reply,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CheckReport {
-    pub launchable: bool,
-    pub protocol_supported: bool,
-    pub auth: AuthState,
-    pub capabilities: Capabilities,
+#[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CheckReport {
+    Handshake {
+        launchable: bool,
+        protocol_supported: bool,
+        auth: AuthState,
+        capabilities: Capabilities,
+    },
+    Reply {
+        received_reply: bool,
+    },
+}
+
+impl CheckReport {
+    pub fn stage(&self) -> CheckStage {
+        match self {
+            Self::Handshake { .. } => CheckStage::Handshake,
+            Self::Reply { .. } => CheckStage::Reply,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

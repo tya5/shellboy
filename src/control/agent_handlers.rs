@@ -5,13 +5,14 @@ use crate::{
     shell::{ShellCompletion, ShellExecution, ShellHandle},
 };
 use driver::delegated::{Terminal, TurnCall, TurnLane};
-use shellboy_protocol::agent::{CheckFinishArgs, CheckReport, HandlerKey};
+use shellboy_protocol::agent::{CheckFinishArgs, CheckReport, CheckStage, HandlerKey};
 use std::collections::VecDeque;
 use tokio::sync::watch;
 
 #[derive(Default)]
 pub(super) struct AgentHandlers {
     entries: Mutex<HashMap<String, Handler>>,
+    checks: Mutex<HashMap<String, Check>>,
 }
 
 struct Handler {
@@ -19,7 +20,6 @@ struct Handler {
     token: String,
     handle: ShellHandle,
     completion: watch::Receiver<Option<ShellCompletion>>,
-    check: Option<Check>,
     turns: Vec<TurnLane>,
     retired: RetiredTurns,
 }
@@ -87,11 +87,36 @@ impl RetiredTurns {
 
 struct Check {
     id: String,
-    requester: String,
+    connection: String,
+    stage: CheckStage,
+    handler_token: String,
+    deadline: tokio::time::Instant,
     pull: Option<String>,
-    finish_operation: Option<String>,
-    report: watch::Sender<Option<CheckReport>>,
+    finish: Option<(String, CheckReport)>,
+    result: watch::Sender<Option<Value>>,
 }
+
+impl Check {
+    fn retire(&self) {
+        if self.result.borrow().is_none() {
+            let disposition = if self.stage == CheckStage::Reply && self.pull.is_some() {
+                "uncertain"
+            } else {
+                "unavailable"
+            };
+            self.result
+                .send_replace(Some(json!({"stage":self.stage,"disposition":disposition})));
+        }
+    }
+
+    fn expire(&self) {
+        if self.deadline <= tokio::time::Instant::now() {
+            self.retire();
+        }
+    }
+}
+
+const REPLY_CHECK_PROMPT: &str = "Reply with OK.";
 
 fn failure(message: &'static str) -> ApiError {
     ApiError::new(ErrorCode::InvalidState, message)
@@ -211,7 +236,6 @@ impl Control {
                     token,
                     handle,
                     completion,
-                    check: None,
                     turns: Vec::new(),
                     retired: RetiredTurns::default(),
                 },
@@ -227,45 +251,96 @@ impl Control {
         connection: &str,
         generation: AgentGeneration,
         requester: String,
+        stage: CheckStage,
     ) -> Result<Value, ApiError> {
-        let (mut result, mut completion) = {
+        let (mut result, mut completion, deadline) = {
             let mut entries = self.agent_handlers.entries.lock().await;
-            let handler = self
-                .ensure_agent_handler(&mut entries, connection, generation)
-                .await?;
-            if let Some(check) = &handler.check
-                && check.requester != requester
-                && check.report.borrow().is_none()
-            {
-                return Err(failure("A connection check is already pending"));
-            }
-            if handler
-                .check
-                .as_ref()
-                .is_none_or(|check| check.requester != requester)
-            {
-                handler.check = Some(Check {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    requester,
-                    pull: None,
-                    finish_operation: None,
-                    report: watch::channel(None).0,
+            let mut checks = self.agent_handlers.checks.lock().await;
+            if let Some(check) = checks.get(&requester) {
+                if check.connection != connection || check.stage != stage {
+                    return Err(ApiError::new(
+                        ErrorCode::OperationConflict,
+                        "Agent check changed on replay",
+                    ));
+                }
+                check.expire();
+                let current = entries.get(connection).filter(|handler| {
+                    handler.token == check.handler_token
+                        && handler.generation.same_generation(&generation)
+                        && handler.completion.borrow().is_none()
+                        && handler.completion.has_changed().is_ok()
                 });
+                if current.is_none() {
+                    check.retire();
+                }
+                if let Some(saved) = check.result.borrow().clone() {
+                    return Ok(saved);
+                }
+                (
+                    check.result.subscribe(),
+                    current
+                        .expect("pending check has a handler")
+                        .completion
+                        .clone(),
+                    check.deadline,
+                )
+            } else {
+                self.store.operation_epoch.validate_new(
+                    &requester,
+                    "This check ID can no longer be admitted; a reply check requires fresh consent",
+                )?;
+                let handler = self
+                    .ensure_agent_handler(&mut entries, connection, generation)
+                    .await?;
+                for check in checks
+                    .values()
+                    .filter(|check| check.connection == connection)
+                {
+                    check.expire();
+                    if check.handler_token != handler.token {
+                        check.retire();
+                    }
+                    if check.result.borrow().is_none() {
+                        return Err(failure("A connection check is already pending"));
+                    }
+                }
+                let deadline = tokio::time::Instant::now()
+                    + std::time::Duration::from_millis(crate::protocol::DEFAULT_WAIT_TIMEOUT_MS);
+                let (send, receive) = watch::channel(None);
+                checks.insert(
+                    requester.clone(),
+                    Check {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        connection: connection.into(),
+                        stage,
+                        handler_token: handler.token.clone(),
+                        deadline,
+                        pull: None,
+                        finish: None,
+                        result: send,
+                    },
+                );
+                (receive, handler.completion.clone(), deadline)
             }
-            (
-                handler.check.as_ref().unwrap().report.subscribe(),
-                handler.completion.clone(),
-            )
         };
         self.waits.keyed.publish([wake(connection)]);
         tokio::select! {
             biased;
-            report = result.wait_for(Option::is_some) => report
-                .map_err(|_| failure("Agent connection check retired"))
-                .and_then(|report| runtime::encode_result(report.as_ref().unwrap(), ErrorCode::IoFailed, "Cannot encode agent check report")),
-            _ = completion.wait_for(Option::is_some) => Err(failure("Agent handler stopped before reporting check result")),
-            _ = tokio::time::sleep(std::time::Duration::from_millis(crate::protocol::DEFAULT_WAIT_TIMEOUT_MS)) => Err(failure("Agent connection check timed out")),
+            settled = result.wait_for(Option::is_some) => {
+                return settled.map_err(|_| failure("Agent connection check retired")).map(|value| value.as_ref().unwrap().clone());
+            },
+            _ = completion.wait_for(Option::is_some) => {},
+            _ = tokio::time::sleep_until(deadline) => {},
         }
+        let checks = self.agent_handlers.checks.lock().await;
+        let check = &checks[&requester];
+        check.retire();
+        let disposition = check
+            .result
+            .borrow()
+            .clone()
+            .expect("check disposition published");
+        Ok(disposition)
     }
 
     pub(super) async fn publish_agent_turn(
@@ -390,12 +465,31 @@ impl Control {
                 drop(entries);
                 return driver::delegated::call(&sender, TurnCall::Grant(pull)).await;
             }
-            if let Some(check) = &mut handler.check
-                && check.report.borrow().is_none()
-                && check.pull.as_ref().is_none_or(|previous| previous == &pull)
             {
-                check.pull = Some(pull);
-                return Ok(json!({"kind":"check","check_id":check.id}));
+                let mut checks = self.agent_handlers.checks.lock().await;
+                let pull_digest = crate::digest::sha256_hex(&pull);
+                let owned = |check: &Check| {
+                    check.connection == key.connection && check.handler_token == key.token
+                };
+                if let Some(check) = checks
+                    .values()
+                    .find(|check| owned(check) && check.pull.as_ref() == Some(&pull_digest))
+                {
+                    check.expire();
+                    if let Some(result) = check.result.borrow().as_ref() {
+                        return Ok(
+                            json!({"kind":"check_retired","check_id":check.id,"result":result}),
+                        );
+                    }
+                    return Ok(check_grant(check));
+                }
+                if let Some(check) = checks.values_mut().find(|check| {
+                    check.expire();
+                    owned(check) && check.pull.is_none() && check.result.borrow().is_none()
+                }) {
+                    check.pull = Some(pull_digest);
+                    return Ok(check_grant(check));
+                }
             }
             if let Some(turn) = handler.turns.iter_mut().find(|turn| {
                 turn.pull.is_none() && !turn.cancel.is_cancelled() && !turn.commands.is_closed()
@@ -420,35 +514,66 @@ impl Control {
         operation: String,
     ) -> Result<Value, ApiError> {
         let mut entries = self.agent_handlers.entries.lock().await;
+        let mut checks = self.agent_handlers.checks.lock().await;
+        let check = checks
+            .values_mut()
+            .find(|check| {
+                check.id == args.check_id
+                    && check.connection == args.handler.connection
+                    && check.handler_token == args.handler.token
+                    && check.pull.is_some()
+            })
+            .ok_or_else(|| failure("Agent check was not granted to this handler"))?;
+        let operation = crate::digest::sha256_hex(operation);
+        if check.stage != args.report.stage()
+            || check
+                .finish
+                .as_ref()
+                .is_some_and(|(id, report)| *id != operation || *report != args.report)
+        {
+            return Err(ApiError::new(
+                ErrorCode::OperationConflict,
+                "Agent check result changed on replay",
+            ));
+        }
+        if check.finish.is_some() {
+            return Ok(json!({"kind":"reported"}));
+        }
+        check.expire();
+        if check.result.borrow().is_some() {
+            return Err(failure("Agent check is retired"));
+        }
         let handler = exact_handler(&mut entries, &args.handler)?;
         self.require_agent_generation(&args.handler.connection, &handler.generation)?;
-        let check = handler
-            .check
-            .as_mut()
-            .filter(|check| check.id == args.check_id && check.pull.is_some())
-            .ok_or_else(|| failure("Agent check was not granted to this handler"))?;
-        let previously_reported = check.report.borrow().clone();
-        match previously_reported {
-            Some(report)
-                if report != args.report || check.finish_operation.as_ref() != Some(&operation) =>
-            {
-                return Err(ApiError::new(
-                    ErrorCode::OperationConflict,
-                    "Agent check result changed on replay",
-                ));
-            }
-            Some(_) => {}
-            None => {
-                handler.generation.set_capabilities(
-                    (args.report.launchable && args.report.protocol_supported)
-                        .then(|| args.report.capabilities.clone()),
-                );
-                check.finish_operation = Some(operation);
-                check.report.send_replace(Some(args.report));
-            }
+        if let CheckReport::Handshake {
+            launchable,
+            protocol_supported,
+            capabilities,
+            ..
+        } = &args.report
+        {
+            handler.generation.set_capabilities(
+                (*launchable && *protocol_supported).then(|| capabilities.clone()),
+            );
         }
+        let mut result = runtime::encode_result(
+            &args.report,
+            ErrorCode::IoFailed,
+            "Cannot encode agent check report",
+        )?;
+        result["disposition"] = json!("reported");
+        check.finish = Some((operation, args.report));
+        check.result.send_replace(Some(result));
         Ok(json!({"kind":"reported"}))
     }
+}
+
+fn check_grant(check: &Check) -> Value {
+    let mut grant = json!({"kind":"check","check_id":check.id,"stage":check.stage});
+    if check.stage == CheckStage::Reply {
+        grant["prompt"] = json!(REPLY_CHECK_PROMPT);
+    }
+    grant
 }
 
 fn exact_handler<'a>(
@@ -531,25 +656,42 @@ mod tests {
                 .result
                 .unwrap();
                 assert_eq!(first["kind"], "check");
+                let report = match first["stage"].as_str() {
+                    Some("reply") => {
+                        assert_eq!(first["prompt"], REPLY_CHECK_PROMPT);
+                        CheckReport::Reply {
+                            received_reply: true,
+                        }
+                    }
+                    Some("handshake") => {
+                        assert!(first.get("prompt").is_none());
+                        CheckReport::Handshake {
+                            launchable: true,
+                            protocol_supported: true,
+                            auth: AuthState::Unknown,
+                            capabilities: Capabilities::default(),
+                        }
+                    }
+                    _ => panic!("unknown check stage"),
+                };
                 let args = CheckFinishArgs {
                     handler: key,
                     check_id: first["check_id"].as_str().unwrap().into(),
-                    report: CheckReport {
-                        launchable: true,
-                        protocol_supported: true,
-                        auth: AuthState::Unknown,
-                        capabilities: Capabilities {
-                            cwd_change: false,
-                            ..Default::default()
-                        },
-                    },
+                    report,
                 };
-                let reply = crate::ipc::call(&data, Command::AgentCheckFinish(args), None, None)
-                    .await
-                    .unwrap()
-                    .result
-                    .unwrap();
-                assert_eq!(reply["kind"], "reported");
+                let submit = |args, operation| {
+                    crate::ipc::call(&data, Command::AgentCheckFinish(args), operation, None)
+                };
+                let first = submit(args.clone(), None).await.unwrap();
+                assert_eq!(first.result.unwrap()["kind"], "reported");
+                assert_eq!(
+                    submit(args, Some(first.operation_id))
+                        .await
+                        .unwrap()
+                        .result
+                        .unwrap()["kind"],
+                    "reported"
+                );
             });
     }
 
@@ -1154,20 +1296,22 @@ mod tests {
                     refuse(set("fixture", created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
                     assert_eq!(control.agent_handlers.entries.lock().await["fixture"].token, previous.as_deref().unwrap());
                 }
-                let reply = crate::ipc::call(
-                    &data,
-                    Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
-                        connection: Some("fixture".into()),
-                        ..Default::default()
-                    }),
-                    None,
-                    None,
-                )
-                .await
-                .unwrap();
+                let check = |try_reply| Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
+                    connection: Some("fixture".into()), try_reply, ..Default::default()
+                });
+                let reply = crate::ipc::call(&data, check(index == 1), None, None).await.unwrap();
+                let operation = reply.operation_id;
                 let report = reply.result.unwrap_or_else(|| panic!("{:?}", reply.error));
-                assert_eq!(report["auth"], "unknown");
-                assert_eq!(report["capabilities"]["cwd_change"], false);
+                assert_eq!(report["disposition"], "reported");
+                if index == 1 {
+                    assert_eq!(report["stage"], "reply");
+                    assert_eq!(report["received_reply"], true);
+                    assert!(report.get("auth").is_none());
+                } else {
+                    assert_eq!(report["stage"], "handshake");
+                    assert_eq!(report["auth"], "unknown");
+                    assert_eq!(report["capabilities"]["cwd_change"], false);
+                }
                 if index == 0 {
                     refuse(set("fixture", &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidArgument, "agent_capability_unsupported");
                     let switched = set("model", &other_cwd, "model settings").await.unwrap();
@@ -1200,6 +1344,11 @@ mod tests {
                     assert_eq!(old.error.unwrap().code, ErrorCode::InvalidState);
                 }
                 assert!(confirm_cleanup(completion).await);
+                let replay = crate::ipc::call(&data, check(index == 1), Some(operation.clone()), None).await.unwrap();
+                assert_eq!(replay.result.unwrap(), report);
+                let changed = crate::ipc::call(&data, check(index != 1), Some(operation), None).await.unwrap();
+                assert_eq!(changed.error.unwrap().code, ErrorCode::OperationConflict);
+
             }
             let saved = owner.db.call(move |db| {
                 Ok(db.query_row("SELECT profile_id,cwd,title FROM thread WHERE id=?1", [&thread], |r| Ok((r.get::<_, String>(0)?,r.get::<_, String>(1)?,r.get::<_, String>(2)?)))?)

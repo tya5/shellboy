@@ -104,6 +104,9 @@ pub struct ConnectionTestArgs {
     /// Opt in to one paid synthetic conversation POST after the catalog GET.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_model: Option<String>,
+    /// Explicit consent for one tiny reply check on a saved agent connection.
+    #[serde(default, skip_serializing_if = "crate::wire_defaults::is_false")]
+    pub try_reply: bool,
 }
 
 impl IndexStatusArgs {
@@ -179,6 +182,7 @@ impl std::fmt::Debug for ConnectionTestArgs {
             .field("api_key_header", &self.api_key_header)
             .field("ssl_verify", &self.ssl_verify)
             .field("post_model", &self.post_model)
+            .field("try_reply", &self.try_reply)
             .finish()
     }
 }
