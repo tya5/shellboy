@@ -58,6 +58,8 @@ pub struct ThreadView<H: Host> {
     pub total_nodes: u64,
     saved_tail: Option<(u64, u64, Option<String>)>,
     unconfirmed_preview: Option<UiNode>,
+    staged_preview_gap: bool,
+    preview_retirement: Option<(String, Option<String>)>,
     notice_anchor: Option<(u64, u64, String)>,
     pub status: String,
     pub pending: BTreeMap<u64, PendingSend>,
@@ -392,6 +394,8 @@ impl<H: Host> ThreadView<H> {
             total_nodes: 0,
             saved_tail: None,
             unconfirmed_preview: None,
+            staged_preview_gap: false,
+            preview_retirement: None,
             notice_anchor: None,
             status: crate::ui::i18n::local!(language, "入力できます", "Ready for input").into(),
             pending: BTreeMap::new(),
@@ -608,6 +612,13 @@ impl<H: Host> ThreadView<H> {
                     .as_ref()
                     .is_none_or(|staged| staged.node_id != frame.node_id)
             {
+                if self
+                    .unconfirmed_preview
+                    .as_ref()
+                    .is_none_or(|staged| staged.node_id != frame.node_id)
+                {
+                    self.staged_preview_gap = false;
+                }
                 self.unconfirmed_preview = Some(frame);
             }
             return self
@@ -645,6 +656,7 @@ impl<H: Host> ThreadView<H> {
 
     pub(super) fn clear_unconfirmed_preview(&mut self) {
         self.unconfirmed_preview = None;
+        self.staged_preview_gap = false;
     }
 
     fn clear_unconfirmed_attempt(&mut self, attempt: &str) {
@@ -673,57 +685,68 @@ impl<H: Host> ThreadView<H> {
             .filter(|frame| frame.node_id != visible)
     }
 
-    pub(super) fn preview_settlement(
-        &self,
-        attempt_id: String,
-    ) -> Option<UiAction<H::ClientOperation>> {
-        Some(UiAction::PreviewSettled {
+    pub(super) fn preview_cursor_lost(&mut self) -> Option<UiAction<H::ClientOperation>> {
+        let attempt_id = self.visible_preview_id()?.to_owned();
+        self.staged_preview_gap |= self.preview_handoff(&attempt_id).is_some();
+        Some(UiAction::ResyncPreview {
             thread_id: self.thread_id.clone()?,
             generation: self.generation,
             attempt_id,
         })
     }
 
+    pub(super) fn finish_preview_retirement(
+        &mut self,
+        actions: &mut Vec<UiAction<H::ClientOperation>>,
+    ) {
+        let Some((attempt_id, successor)) = self.preview_retirement.take() else {
+            return;
+        };
+        let Some(thread_id) = self.thread_id.clone() else {
+            return;
+        };
+        actions.push(UiAction::PreviewSettled {
+            thread_id: thread_id.clone(),
+            generation: self.generation,
+            attempt_id,
+        });
+        actions.extend(self.reconcile_saved_preview());
+        if let Some(attempt_id) = successor.filter(|id| {
+            self.visible_preview_id() == Some(id)
+                || self
+                    .unconfirmed_preview
+                    .as_ref()
+                    .is_some_and(|frame| &frame.node_id == id)
+        }) {
+            actions.push(UiAction::ResyncPreview {
+                thread_id,
+                generation: self.generation,
+                attempt_id,
+            });
+        }
+    }
+
     pub(super) fn reject_live_preview(
         &mut self,
         attempt: &str,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
-    ) {
-        let visible = self.visible_preview_id() == Some(attempt);
-        if visible && self.preview_handoff(attempt).is_some() {
-            return; // The accepted History frame owns this handoff.
-        }
-        actions.extend(self.settle_stream(attempt));
-        if visible && self.visible_preview_id() != Some(attempt) {
-            actions.extend(self.preview_settlement(attempt.to_owned()));
-        }
+    ) -> Option<UiAction<H::ClientOperation>> {
+        self.committed_nodes.remove(attempt);
+        self.remove_stream(attempt, true)
     }
 
     pub(super) fn accept_preview_outcome(
         &mut self,
         entry: &shellboy_protocol::history_reply::HistoryAttemptObservation,
-    ) -> bool {
+    ) {
         use shellboy_protocol::history_reply::HistoryAttemptOutcome;
         let attempt = &entry.attempt_id;
-        match &entry.outcome {
-            HistoryAttemptOutcome::Adopted { node_id: saved } => {
-                self.visible_preview_id() != Some(attempt)
-                    && self.nodes.iter().any(|node| {
-                        &node.node_id == saved
-                            && !node.presentation.body_evicted
-                            && (node.total_chars == 0 || !node.text.is_empty())
-                    })
-            }
-            HistoryAttemptOutcome::NotAdopted | HistoryAttemptOutcome::UnknownAttempt
-                if self.visible_preview_id() == Some(attempt)
-                    && (entry.outcome == HistoryAttemptOutcome::NotAdopted
-                        || self.preview_handoff(attempt).is_some()) =>
-            {
-                self.committed_nodes.remove(attempt);
-                let _ = self.remove_stream(attempt, false);
-                true
-            }
-            _ => false,
+        if self.visible_preview_id() == Some(attempt)
+            && (entry.outcome == HistoryAttemptOutcome::NotAdopted
+                || (entry.outcome == HistoryAttemptOutcome::UnknownAttempt
+                    && self.preview_handoff(attempt).is_some()))
+        {
+            self.committed_nodes.remove(attempt);
+            let _ = self.remove_stream(attempt, false);
         }
     }
 
@@ -1170,20 +1193,44 @@ impl<H: Host> ThreadView<H> {
         self.remove_committed_previews(retired)
     }
     fn remove_committed_previews(&mut self, retired: Vec<String>) -> bool {
-        for attempt in &retired {
-            self.provisional_nodes.remove(attempt);
-            self.nodes.retain(|node| &node.node_id != attempt);
-            self.committed_nodes.remove(attempt);
-            if self
-                .navigation
-                .committed_preview
-                .as_ref()
-                .is_some_and(|(id, _)| id == attempt)
-            {
-                self.navigation.committed_preview = None;
-            }
+        let mut changed = false;
+        for attempt in retired {
+            changed |= self.retire_preview(&attempt).is_some();
         }
-        !retired.is_empty()
+        changed
+    }
+
+    // Every visible attempt exits through this transition, including saved
+    // replacement. Recovery of a staged successor follows the predecessor's settlement.
+    fn retire_preview(&mut self, attempt: &str) -> Option<(usize, UiNode)> {
+        let index = self.nodes.iter().position(|node| node.node_id == attempt)?;
+        if !self.provisional_nodes.remove(attempt) {
+            return None;
+        }
+        let node = self.nodes.remove(index);
+        self.committed_nodes.remove(attempt);
+        self.clear_unconfirmed_attempt(attempt);
+        if self
+            .navigation
+            .committed_preview
+            .as_ref()
+            .is_some_and(|(id, _)| id == attempt)
+        {
+            self.navigation.committed_preview = None;
+        }
+        if node.role != "received_response" {
+            let successor = self
+                .staged_preview_gap
+                .then(|| {
+                    self.unconfirmed_preview
+                        .as_ref()
+                        .map(|frame| frame.node_id.clone())
+                })
+                .flatten();
+            self.staged_preview_gap = false;
+            self.preview_retirement = Some((attempt.to_owned(), successor));
+        }
+        Some((index, node))
     }
     fn rebase_preview(&mut self) -> Option<UiAction<H::ClientOperation>> {
         if self.navigation.is_rebasing() {
@@ -2279,18 +2326,7 @@ impl<H: Host> ThreadView<H> {
         if self.committed_nodes.contains_key(attempt) {
             return None;
         }
-        if !self.provisional_nodes.remove(attempt) {
-            return None;
-        }
-        if self
-            .navigation
-            .committed_preview
-            .as_ref()
-            .is_some_and(|(id, _)| id == attempt)
-        {
-            self.navigation.committed_preview = None;
-        }
-        self.nodes.retain(|node| node.node_id != attempt);
+        self.retire_preview(attempt)?;
         self.mark_source_changed();
         if self.navigation.anchor.node_id.as_deref() != Some(attempt) {
             return None;
@@ -3004,18 +3040,16 @@ mod completion_notice_tests {
 impl<H: Host> ThreadView<H> {
     pub(super) fn retain_incomplete_stream(&mut self, attempt: &str, source: String, kind: &str) {
         self.committed_nodes.remove(attempt);
-        if self.nodes.iter().any(|n| n.node_id == source) {
-            self.provisional_nodes.remove(attempt);
-            self.nodes.retain(|n| n.node_id != attempt);
-            if self.navigation.anchor.node_id.as_deref() == Some(attempt) {
-                self.navigation.anchor.node_id = Some(source);
-                self.navigation.anchor.char_offset = 0;
+        let existing = self.nodes.iter().any(|n| n.node_id == source);
+        if let Some((index, mut node)) = self.retire_preview(attempt) {
+            if existing {
+                if self.navigation.anchor.node_id.as_deref() == Some(attempt) {
+                    self.navigation.anchor.node_id = Some(source);
+                    self.navigation.anchor.char_offset = 0;
+                }
+                self.mark_source_changed();
+                return;
             }
-            self.mark_source_changed();
-            return;
-        }
-        if let Some(node) = self.nodes.iter_mut().find(|n| n.node_id == attempt) {
-            self.provisional_nodes.remove(attempt);
             self.provisional_nodes.insert(source.clone());
             if self.navigation.anchor.node_id.as_deref() == Some(attempt) {
                 self.navigation.anchor.node_id = Some(source.clone());
@@ -3049,6 +3083,7 @@ impl<H: Host> ThreadView<H> {
                 block.source_exact = false;
             }
             node.presentation.projection_stamp = None;
+            self.nodes.insert(index, node);
             self.mark_source_changed();
         }
     }

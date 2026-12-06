@@ -891,6 +891,7 @@ impl<H: Host> UiState<H> {
     }
     /// Collect deferred actions using the caller's monotonic observation time.
     pub fn take_deferred_actions_at(&mut self, now: Instant) -> Vec<UiAction<H::ClientOperation>> {
+        self.finish_preview_retirements();
         let generation = self.thread_browser.generation();
         let browser_visible = self.top_overlay() == Some(overlay::Overlay::Threads);
         // Only the latest bounded visibility/filter observation is useful. A
@@ -972,6 +973,15 @@ impl<H: Host> UiState<H> {
         std::mem::take(&mut self.terminal_requests)
     }
     pub fn apply(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
+        self.apply_frame(update);
+        self.finish_preview_retirements();
+    }
+    fn finish_preview_retirements(&mut self) {
+        for view in self.views.values_mut() {
+            view.finish_preview_retirement(&mut self.deferred_actions);
+        }
+    }
+    fn apply_frame(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
         if let UiUpdate::CurrentView {
             generation,
             details,
@@ -1202,14 +1212,9 @@ impl<H: Host> UiState<H> {
         }
         self.apply_inner(history);
         if let Some(view) = self.view_for(&thread, generation) {
-            let mut actions = Vec::new();
-            for entry in attempt_outcomes {
-                if view.accept_preview_outcome(&entry) {
-                    actions.extend(view.preview_settlement(entry.attempt_id));
-                    actions.extend(view.reconcile_saved_preview());
-                }
+            for entry in &attempt_outcomes {
+                view.accept_preview_outcome(entry);
             }
-            self.deferred_actions.extend(actions);
         }
         if let Some(received) = received {
             self.apply_inner(*received);
@@ -2087,12 +2092,8 @@ impl<H: Host> UiState<H> {
                     } else {
                         // Cursor loss says nothing about which visible body was adopted.
                         view.activity.clear_receive_observation();
-                        if let Some(attempt_id) = view.visible_preview_id().map(str::to_owned) {
-                            self.deferred_actions.push(UiAction::ResyncPreview {
-                                thread_id,
-                                generation,
-                                attempt_id,
-                            });
+                        if let Some(action) = view.preview_cursor_lost() {
+                            self.deferred_actions.push(action);
                         }
                     }
                 }
@@ -2110,7 +2111,7 @@ impl<H: Host> UiState<H> {
                         if outcome
                             == shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted
                         {
-                            view.reject_live_preview(&attempt, &mut actions);
+                            actions.extend(view.reject_live_preview(&attempt));
                         }
                     }
                     self.deferred_actions.extend(actions);
