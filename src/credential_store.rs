@@ -89,7 +89,6 @@ pub(crate) struct Inspection {
 /// Inspect the opened file, not a later lookup of the path. A mode warning is
 /// advisory even if parsing fails independently.
 pub(crate) fn inspect(path: &Path) -> Inspection {
-    use std::io::Read;
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) => {
@@ -120,21 +119,14 @@ pub(crate) fn inspect(path: &Path) -> Inspection {
     };
     #[cfg(not(unix))]
     let warning = None;
-    let names = (|| {
-        let mut bytes = Vec::new();
-        file.take(MAX_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| StoreError::Unreadable)?;
-        if bytes.len() as u64 > MAX_FILE_BYTES {
-            return Err(StoreError::TooLarge);
-        }
-        Ok(parse(&bytes)?
+    let names = read_bounded(file).map(|stored| {
+        stored
             .connections
             .into_iter()
             .filter(|(_, entry)| !entry.api_key.trim().is_empty())
             .map(|(name, _)| name)
-            .collect())
-    })();
+            .collect()
+    });
     Inspection {
         present: true,
         names,
@@ -153,16 +145,26 @@ pub fn has_key(path: &Path, name: &str) -> Result<bool, ApiError> {
         .map_err(|error| invalid_file(error, path))
 }
 
-/// Read the exact key once on the control-file worker during guarded preparation.
-pub(crate) fn capture_key(path: &Path, name: &str) -> Result<Option<String>, StoreError> {
-    let state = read_state(path).map_err(|_| StoreError::Unreadable)?;
-    if !state.present {
-        return Ok(None);
-    }
-    if state.bytes.len() as u64 > MAX_FILE_BYTES {
+fn read_bounded(file: std::fs::File) -> Result<Stored, StoreError> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| StoreError::Unreadable)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(StoreError::TooLarge);
     }
-    Ok(parse(&state.bytes)?
+    parse(&bytes)
+}
+
+/// Read the exact key once on the control-file worker during guarded preparation.
+pub(crate) fn capture_key(path: &Path, name: &str) -> Result<Option<String>, StoreError> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(StoreError::Unreadable),
+    };
+    Ok(read_bounded(file)?
         .connections
         .remove(name)
         .map(|entry| entry.api_key))

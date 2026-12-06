@@ -95,12 +95,16 @@ struct TimedUsageLimit {
 }
 pub(crate) const WIRE_BODY_UNAVAILABLE: &str = "wire_body_unavailable";
 
+/// Private, request-local headers and their diagnostic redaction inputs.
+#[derive(Clone)]
+pub(crate) struct PreparedHeaders(HeaderMap, Vec<String>);
+
 #[derive(Clone)]
 pub struct HttpModelClient {
     pool: Arc<RwLock<ClientPool>>,
     connection: Connection,
     connection_name: String,
-    captured_key: Option<Option<String>>,
+    prepared_headers: Option<PreparedHeaders>,
     usage_limit: Arc<std::sync::Mutex<Option<TimedUsageLimit>>>,
     rate_gate: rate_gate::RateGate,
     diagnostics: Arc<std::sync::OnceLock<crate::diagnostics::Diagnostics>>,
@@ -206,7 +210,7 @@ impl HttpModelClient {
             })),
             connection,
             connection_name: name.into(),
-            captured_key: None,
+            prepared_headers: None,
             usage_limit: Arc::new(std::sync::Mutex::new(None)),
             rate_gate,
             diagnostics: Arc::new(std::sync::OnceLock::new()),
@@ -376,15 +380,12 @@ impl HttpModelClient {
     }
     /// The stored key (#269), read when a request starts so a new key applies to the
     /// next request. The environment wins, and then the file is not opened.
-    pub(crate) fn with_captured_key(mut self, key: Option<Option<String>>) -> Self {
-        self.captured_key = key;
+    pub(crate) fn with_prepared_headers(mut self, headers: Option<PreparedHeaders>) -> Self {
+        self.prepared_headers = headers;
         self
     }
 
     async fn stored_key(&self) -> Result<Option<String>, ModelError> {
-        if let Some(key) = &self.captured_key {
-            return Ok(key.clone());
-        }
         let env_supplies = self
             .connection
             .api_key_env
@@ -404,14 +405,26 @@ impl HttpModelClient {
             .await
             .map_err(|error| ModelError::new("config_invalid", error.to_string()))
     }
-    async fn headers(
-        &self,
-        shadowed: impl FnMut(&str) -> bool,
-    ) -> Result<(HeaderMap, Vec<String>), ModelError> {
-        let stored = self.stored_key().await?;
-        let credentials = self
-            .connection
-            .credentials_for_request(|name| std::env::var(name).ok(), stored.as_deref(), shadowed)
+    pub(crate) fn resolve_headers(
+        connection: &Connection,
+        stored: Option<&str>,
+        endpoint: ApiEndpoint,
+        has_session: bool,
+    ) -> Result<PreparedHeaders, ModelError> {
+        let inference = matches!(endpoint, ApiEndpoint::Responses);
+        let anthropic_version =
+            inference && connection.api == crate::config::Api::AnthropicMessages;
+        let shadowed = |name: &str| {
+            (anthropic_version && name.eq_ignore_ascii_case("anthropic-version"))
+                || (inference
+                    && has_session
+                    && connection
+                        .session_header_names
+                        .iter()
+                        .any(|configured| configured.eq_ignore_ascii_case(name)))
+        };
+        let credentials = connection
+            .credentials_for_request(|name| std::env::var(name).ok(), stored, shadowed)
             .map_err(|error| {
                 let kind = if matches!(error, crate::config::ConfigError::InvalidEnv { .. }) {
                     "config_invalid"
@@ -436,38 +449,7 @@ impl HttpModelClient {
             headers.insert(name, header);
             body::register_secret(&mut secrets, value);
         }
-        secrets.push(self.connection.base_url.clone());
-        Ok((headers, secrets))
-    }
-    async fn send(
-        &self,
-        endpoint: ApiEndpoint,
-        method: reqwest::Method,
-        request: Option<&Value>,
-        cancel: &CancellationToken,
-        deadline: &Deadline,
-        session_header: Option<&HeaderValue>,
-    ) -> Result<(Response, Vec<String>, HttpObservation), ModelError> {
-        if cancel.is_cancelled() {
-            return Err(cancelled());
-        }
-        // The stored-key read is part of the header wait: it obeys cancellation and the deadline.
-        let inference = matches!(endpoint, ApiEndpoint::Responses);
-        let anthropic_version =
-            inference && self.connection.api == crate::config::Api::AnthropicMessages;
-        let shadowed = |name: &str| {
-            (anthropic_version && name.eq_ignore_ascii_case("anthropic-version"))
-                || (inference
-                    && session_header.is_some()
-                    && self
-                        .connection
-                        .session_header_names
-                        .iter()
-                        .any(|configured| configured.eq_ignore_ascii_case(name)))
-        };
-        let (mut headers, mut secrets) = deadline
-            .wait_headers(cancel, self.headers(shadowed))
-            .await??;
+        secrets.push(connection.base_url.clone());
         if anthropic_version {
             // The API requires this header; Shellboy fixes it and never infers it.
             headers.insert(
@@ -476,7 +458,7 @@ impl HttpModelClient {
             );
         }
         if matches!(endpoint, ApiEndpoint::Responses) {
-            for (name, value) in &self.connection.extra_headers {
+            for (name, value) in &connection.extra_headers {
                 let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
                     ModelError::new("config_invalid", "Invalid configured extra header name")
                 })?;
@@ -503,6 +485,34 @@ impl HttpModelClient {
                 }
             }
         }
+        Ok(PreparedHeaders(headers, secrets))
+    }
+    async fn send(
+        &self,
+        endpoint: ApiEndpoint,
+        method: reqwest::Method,
+        request: Option<&Value>,
+        cancel: &CancellationToken,
+        deadline: &Deadline,
+        session_header: Option<&HeaderValue>,
+    ) -> Result<(Response, Vec<String>, HttpObservation), ModelError> {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        let PreparedHeaders(mut headers, mut secrets) = deadline
+            .wait_headers(cancel, async {
+                if let Some(headers) = &self.prepared_headers {
+                    return Ok(headers.clone());
+                }
+                let stored = self.stored_key().await?;
+                Self::resolve_headers(
+                    &self.connection,
+                    stored.as_deref(),
+                    endpoint,
+                    session_header.is_some(),
+                )
+            })
+            .await??;
         if matches!(endpoint, ApiEndpoint::Responses)
             && let Some(value) = session_header
         {

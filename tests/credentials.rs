@@ -57,16 +57,26 @@ impl Drop for Mock {
         self.task.abort();
     }
 }
+type CatalogGate = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
 async fn mock() -> Mock {
+    mock_with_catalog_gate(None).await
+}
+
+async fn mock_with_catalog_gate(gate: Option<CatalogGate>) -> Mock {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let required = Arc::new(Mutex::new(None::<String>));
     let (log, rule) = (seen.clone(), required.clone());
+    let gate = Arc::new(Mutex::new(gate));
     let task = tokio::spawn(async move {
         loop {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let (log, rule) = (log.clone(), rule.clone());
+            let (log, rule, gate) = (log.clone(), rule.clone(), gate.clone());
             tokio::spawn(async move {
                 let mut bytes = Vec::new();
                 let mut chunk = [0; 4096];
@@ -117,6 +127,13 @@ async fn mock() -> Mock {
                     authorization: authorization.clone(),
                     x_api_key,
                 });
+                if method == "GET" && path.ends_with("/models") {
+                    let pause = gate.lock().unwrap().take();
+                    if let Some((seen, resume)) = pause {
+                        let _ = seen.send(());
+                        let _ = resume.await;
+                    }
+                }
                 let wanted = rule.lock().unwrap().clone();
                 let (status, body) = if wanted.as_ref().is_some_and(|key| {
                     authorization.as_deref() != Some(format!("Bearer {key}").as_str())
@@ -1700,6 +1717,20 @@ async fn settings_precondition_rejects_replaced_targets_at_the_native_owner() {
         std::fs::write(&config_path, &before).unwrap();
         reject(invoke(clear(token(&second))).await.unwrap());
 
+        // An unguarded CAS also records B even though nothing is written.
+        let before_cas = read().await;
+        std::fs::write(&config_path, config(&replacement.url)).unwrap();
+        let conflict = invoke(Command::ConfigSet(ConfigSetArgs {
+            settings_precondition: None,
+            expected_hash: before_cas["file"]["content_hash"].as_str().map(str::to_owned),
+            changes: vec![shellboy::protocol::ConfigChange {
+                field: "default_model".into(), value: Some(json!("different")),
+            }],
+        })).await.unwrap().error.unwrap();
+        assert_eq!(conflict.details.unwrap()["reason"], "expected_hash_changed");
+        std::fs::write(&config_path, &before).unwrap();
+        reject(invoke(clear(token(&before_cas))).await.unwrap());
+
         let before_aba = read().await;
         assert!(
             invoke(edit(None, "connections.proxy", None))
@@ -1720,6 +1751,54 @@ async fn settings_precondition_rejects_replaced_targets_at_the_native_owner() {
         assert!(invoke(clear(token(&read().await))).await.unwrap().ok);
         server.shutdown().await.unwrap();
         dispatch.await.unwrap();
+        owner.shutdown().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_precondition_freezes_auth_before_reply_dispatch() {
+    crate::test_watchdog::watchdog("prepared Settings Check", async {
+        let root = tempfile::tempdir().unwrap();
+        let (entered, catalog_seen) = tokio::sync::oneshot::channel();
+        let (resume, paused) = tokio::sync::oneshot::channel();
+        let fixture = mock_with_catalog_gate(Some((entered, paused))).await;
+        fixture.require(Some(KEY));
+        write_config(root.path(), &proxy_config(&fixture.url, ""));
+        let (owner, control) = start(root.path()).await;
+        call(&control, set("proxy", KEY)).await.unwrap();
+        let view = call(&control, Command::ConfigGet(ConfigGetArgs {}))
+            .await
+            .unwrap();
+        let command = Command::ConnectionTest(ConnectionTestArgs {
+            connection: Some("proxy".into()),
+            post_model: Some("model-a".into()),
+            settings_precondition: view["settings_precondition"].as_str().map(str::to_owned),
+            ..Default::default()
+        });
+        let (result, ()) = tokio::join!(call(&control, command), async {
+            catalog_seen.await.unwrap();
+            // The owner must be able to change the key while provider I/O is in flight.
+            call(&control, set("proxy", OTHER_KEY)).await.unwrap();
+            resume.send(()).unwrap();
+        });
+        let check = result.unwrap();
+        assert_eq!(check["ok"], true, "{check:?}");
+        assert_eq!(check["conversation"]["ok"], true, "{check:?}");
+        let seen = fixture.seen();
+        assert_eq!(
+            seen.iter()
+                .map(|entry| entry.method.as_str())
+                .collect::<Vec<_>>(),
+            ["GET", "POST"]
+        );
+        assert!(
+            seen.iter()
+                .all(|entry| entry.authorization.as_deref()
+                    == Some(format!("Bearer {KEY}").as_str()))
+        );
+        control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
     })
     .await

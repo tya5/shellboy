@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     config::{ApiEndpoint, Connection, KeySource},
     credential_store,
-    model::http::HttpModelClient,
+    model::http::{HttpModelClient, PreparedHeaders},
     protocol::{ConnectionTestArgs, CredentialsClearArgs, CredentialsSetArgs},
 };
 use std::path::Path;
@@ -235,7 +235,7 @@ impl Control {
         let Ok(client) = HttpModelClient::for_connection(name, test.connection.clone()) else {
             return Ok(test.failed("invalid_configuration", None, false));
         };
-        let client = client.with_captured_key(test.captured_key.clone());
+        let client = client.with_prepared_headers(test.catalog_headers.clone());
         let mut catalog = match client.models_with_status(CancellationToken::new()).await {
             Ok((status, models)) => test.succeeded(status, models),
             Err(failure) => {
@@ -248,7 +248,7 @@ impl Control {
         };
         if let Some(model) = post_model {
             catalog["conversation"] =
-                conversation_probe(name, test.connection, &model, test.captured_key).await;
+                conversation_probe(name, test.connection, &model, test.reply_headers).await;
         }
         Ok(catalog)
     }
@@ -259,7 +259,7 @@ async fn conversation_probe(
     name: &str,
     mut connection: Connection,
     model: &str,
-    captured_key: Option<Option<String>>,
+    headers: Option<PreparedHeaders>,
 ) -> Value {
     connection
         .extra_body
@@ -270,7 +270,7 @@ async fn conversation_probe(
     let Ok(client) = HttpModelClient::for_connection(name, connection) else {
         return json!({"sent":false,"ok":false,"failure":"invalid_configuration","http_status":null});
     };
-    let client = client.with_captured_key(captured_key);
+    let client = client.with_prepared_headers(headers);
     let mut request = crate::model::response_request(
         model,
         vec![json!({"role":"user","content":"Reply OK."})],
@@ -357,7 +357,8 @@ pub(super) enum PreparedCheck {
 }
 
 pub(super) struct Test {
-    captured_key: Option<Option<String>>,
+    catalog_headers: Option<PreparedHeaders>,
+    reply_headers: Option<PreparedHeaders>,
     name: Option<String>,
     connection: Connection,
     source: &'static str,
@@ -389,7 +390,8 @@ impl Test {
             env_name,
             env_set,
             credentials_file_error,
-            captured_key: None,
+            catalog_headers: None,
+            reply_headers: None,
         }
     }
     fn base(&self) -> Value {
@@ -446,40 +448,30 @@ fn prepare_test(
             })?,
         };
         let credentials = config_path.map(credential_store::path_beside);
-        let mut captured_key = None;
-        let (present, file_error) = if observed.is_some() {
-            let key = credentials
-                .as_deref()
-                .map(|path| credential_store::capture_key(path, name))
-                .transpose();
-            match key {
-                Ok(key) => {
-                    let key = key.flatten().filter(|value| !value.trim().is_empty());
-                    let present = key.is_some();
-                    captured_key = Some(key);
-                    (present, None)
-                }
-                Err(error) => {
-                    captured_key = Some(None);
-                    (false, Some(error.to_string()))
-                }
-            }
-        } else {
-            match credentials.as_deref().map(credential_store::stored_names) {
-                Some(Ok(names)) => (names.contains(name), None),
-                Some(Err(error)) => (false, Some(error.to_string())),
-                None => (false, None),
-            }
+        if observed.is_some() {
+            return prepare_http_auth(
+                Test::new(Some(name.clone()), connection, "none", None),
+                credentials.as_deref(),
+                args.post_model.is_some(),
+            );
+        }
+        let (present, file_error) = match credentials.as_deref().map(credential_store::stored_names)
+        {
+            Some(Ok(names)) => (names.contains(name), None),
+            Some(Err(error)) => (false, Some(error.to_string())),
+            None => (false, None),
         };
         connection.credentials_file = credentials;
         // A private registry: a clone of the loaded connection must not share the owner's.
         connection.stored_keys = crate::config::StoredKeys::default();
         connection.stored_keys.set(name, present);
         let source = source_name(connection.key_source(env_value, present));
-        let mut test = Test::new(Some(name.clone()), connection, source, file_error);
-        // Only the selected source may supply a key; do not bypass auth-header rules.
-        test.captured_key = captured_key.map(|key| if source == "stored" { key } else { None });
-        return Ok(test);
+        return Ok(Test::new(
+            Some(name.clone()),
+            connection,
+            source,
+            file_error,
+        ));
     }
     let refused = |field: &str| {
         ApiError::new(
@@ -520,8 +512,58 @@ fn prepare_test(
     } else {
         source_name(connection.key_source(env_value, false))
     };
-    Ok(Test::new(None, connection, source, None))
+    let test = Test::new(None, connection, source, None);
+    if observed.is_some() {
+        prepare_http_auth(test, None, args.post_model.is_some())
+    } else {
+        Ok(test)
+    }
 }
+/// Resolve both endpoints' complete auth input before allowing dispatch. The
+/// reply probe has different header precedence (session, dialect, extra headers).
+fn prepare_http_auth(
+    mut test: Test,
+    credentials: Option<&Path>,
+    reply: bool,
+) -> Result<Test, ApiError> {
+    let uncaptured = |_| {
+        ApiError::new(
+            ErrorCode::ConfigInvalid,
+            "Could not prepare connection credentials",
+        )
+    };
+    let needs_store = test.connection.key_source(env_value, false) != KeySource::Env
+        && test.connection.stored_key_allowed();
+    let key = match (needs_store, credentials, test.name.as_deref()) {
+        (true, Some(path), Some(name)) => credential_store::capture_key(path, name)
+            .map_err(uncaptured)?
+            .filter(|key| !key.trim().is_empty()),
+        _ => None,
+    };
+    if test.name.is_some() {
+        test.source = source_name(test.connection.key_source(env_value, key.is_some()));
+    }
+    let resolve = |endpoint, session| {
+        HttpModelClient::resolve_headers(&test.connection, key.as_deref(), endpoint, session)
+            .map_err(|_| {
+                ApiError::new(
+                    ErrorCode::ConfigInvalid,
+                    "Could not prepare connection headers",
+                )
+            })
+    };
+    if !test.url_invalid {
+        test.catalog_headers = Some(resolve(ApiEndpoint::Models, false)?);
+        if reply {
+            test.reply_headers = Some(resolve(
+                ApiEndpoint::Responses,
+                test.connection.session_header,
+            )?);
+        }
+    }
+    Ok(test)
+}
+
 fn source_name(source: KeySource) -> &'static str {
     match source {
         KeySource::Env => "env",

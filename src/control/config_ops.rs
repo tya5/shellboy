@@ -84,7 +84,7 @@ impl Control {
                     changes.as_deref(),
                     &config,
                     &clients,
-                    settings.as_deref().map(|token| (token, &mut *revision)),
+                    Some((settings.as_deref(), revision)),
                 )?;
                 // Publish under the write guard even if the caller has stopped waiting.
                 if applied.written || applied.applied_to_running_owner {

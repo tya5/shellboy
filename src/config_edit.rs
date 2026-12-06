@@ -956,7 +956,7 @@ pub(crate) fn apply_live(
     changes: Option<&[ConfigChange]>,
     loaded: &Config,
     clients: &crate::model::http::HttpClients,
-    settings: Option<(&str, &mut SettingsRevision)>,
+    settings: Option<(Option<&str>, &mut SettingsRevision)>,
 ) -> Result<Applied, ApiError> {
     apply_runtime(
         path,
@@ -976,11 +976,14 @@ fn apply_runtime(
     before_replace: impl FnOnce(&Path) -> std::io::Result<()>,
     replace: impl FnOnce(&Path, &Path, bool) -> std::io::Result<()>,
     runtime: Option<(&Config, &crate::model::http::HttpClients)>,
-    mut settings: Option<(&str, &mut SettingsRevision)>,
+    mut settings: Option<(Option<&str>, &mut SettingsRevision)>,
 ) -> Result<Applied, ApiError> {
     let state = read_state(path)?;
     if let Some((token, revision)) = &mut settings {
-        revision.check(token, &state)?;
+        revision.observe(&state);
+        if let Some(token) = token {
+            revision.check(token, &state)?;
+        }
     }
     if expected_hash.is_some_and(|expected| state.hash != expected) {
         return Err(conflict(&state.hash));
@@ -1114,16 +1117,22 @@ fn apply_runtime(
         .details(json!({"config_path":path,"written":false})));
     }
     if written {
-        receipt.warning =
-            replace_atomically(path, &state, edited.as_bytes(), before_replace, replace).map_err(
-                |error| {
-                    if settings.is_some() && error.code == ErrorCode::OperationConflict {
-                        settings_changed()
-                    } else {
-                        error
+        receipt.warning = replace_observed(
+            path,
+            &state,
+            edited.as_bytes(),
+            before_replace,
+            replace,
+            |current| {
+                if let Some((token, revision)) = &mut settings {
+                    revision.observe(current);
+                    if let Some(token) = token {
+                        revision.check(token, current)?;
                     }
-                },
-            )?;
+                }
+                Ok(())
+            },
+        )?;
     }
     if let (Some((_, clients)), Some(candidate)) = (runtime, candidate)
         && applied
@@ -1131,7 +1140,10 @@ fn apply_runtime(
         if !written {
             let current = read_state(path)?;
             if let Some((token, revision)) = &mut settings {
-                revision.check(token, &current)?;
+                revision.observe(&current);
+                if let Some(token) = token {
+                    revision.check(token, &current)?;
+                }
             }
             if current.hash != state.hash {
                 return Err(conflict(&current.hash));
@@ -1863,6 +1875,17 @@ pub(crate) fn replace_atomically(
     before_replace: impl FnOnce(&Path) -> std::io::Result<()>,
     replace: impl FnOnce(&Path, &Path, bool) -> std::io::Result<()>,
 ) -> Result<Option<&'static str>, ApiError> {
+    replace_observed(path, state, bytes, before_replace, replace, |_| Ok(()))
+}
+
+fn replace_observed(
+    path: &Path,
+    state: &FileState,
+    bytes: &[u8],
+    before_replace: impl FnOnce(&Path) -> std::io::Result<()>,
+    replace: impl FnOnce(&Path, &Path, bool) -> std::io::Result<()>,
+    observe: impl FnOnce(&FileState) -> Result<(), ApiError>,
+) -> Result<Option<&'static str>, ApiError> {
     let target = &state.target;
     let parent = target
         .parent()
@@ -1891,6 +1914,7 @@ pub(crate) fn replace_atomically(
         .and_then(|()| {
             // The last look shrinks the race with another editor to this one step.
             let again = read_state(path)?;
+            observe(&again)?;
             if again.hash != state.hash {
                 return Err(conflict(&again.hash));
             }
