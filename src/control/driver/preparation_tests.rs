@@ -3536,6 +3536,7 @@ async fn backend_session_is_atomic_with_answer_adoption() {
                         definition,
                         session.into(),
                     )),
+                    tool_approvals: Default::default(),
                     tool_results: vec![adoption::DelegatedToolResult {
                         call_id: "external-call".into(),
                         output: result.into(),

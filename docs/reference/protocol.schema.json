@@ -11243,6 +11243,14 @@
       ],
       "type": "object"
     },
+    "PolicyDecision": {
+      "description": "An automatic handler policy observation, not authorization from Core.",
+      "enum": [
+        "allowed",
+        "denied"
+      ],
+      "type": "string"
+    },
     "ProcessIssueArgs": {
       "additionalProperties": false,
       "properties": {
@@ -19365,6 +19373,27 @@
             "call_id",
             "name",
             "arguments"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string"
+            },
+            "decision": {
+              "$ref": "#/definitions/PolicyDecision"
+            },
+            "kind": {
+              "const": "tool_approval",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "call_id",
+            "decision"
           ],
           "type": "object"
         },

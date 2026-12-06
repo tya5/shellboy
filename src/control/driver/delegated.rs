@@ -1,8 +1,11 @@
 //! The ordinary Thread driver owns the granted attempt and its settlement.
 use super::*;
 use crate::model::http::AgentGeneration;
-use shellboy_protocol::agent::{AttemptUsage, Outcome, Update};
-use std::{collections::HashMap, sync::OnceLock};
+use shellboy_protocol::agent::{AttemptUsage, Outcome, PolicyDecision, Update};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::OnceLock,
+};
 use tokio::sync::oneshot;
 
 const MAX_UPDATES: usize = 512;
@@ -91,6 +94,7 @@ fn digest(value: &Update) -> String {
 struct Output {
     items: Vec<Value>,
     tool_results: Vec<adoption::DelegatedToolResult>,
+    tool_approvals: BTreeMap<String, PolicyDecision>,
     appends: HashMap<String, String>,
     byte_count: usize,
     text_chars: u64,
@@ -154,6 +158,18 @@ impl Output {
                     return Err(invalid_update());
                 }
                 self.items.push(json!({"type":"function_call","call_id":call_id,"name":name,"arguments":arguments}));
+            }
+            Update::ToolApproval { call_id, decision } => {
+                if !self.items.iter().any(|item| item["call_id"] == call_id)
+                    || self.tool_approvals.contains_key(&call_id)
+                    || self
+                        .tool_results
+                        .iter()
+                        .any(|result| result.call_id == call_id)
+                {
+                    return Err(invalid_update());
+                }
+                self.tool_approvals.insert(call_id, decision);
             }
             Update::ToolResult { call_id, output } => {
                 if !self.items.iter().any(|item| item["call_id"] == call_id)
@@ -386,6 +402,7 @@ pub(super) async fn drive(
                                     )
                                 }),
                                 tool_results: output.tool_results.clone(),
+                                tool_approvals: output.tool_approvals.clone(),
                             }),
                         };
                         match adoption::adopt_answer(

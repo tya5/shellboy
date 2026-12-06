@@ -34,6 +34,8 @@ pub(super) struct DelegatedFinish {
     pub(super) operation: String,
     pub(super) backend_session: Option<crate::config::AgentSession>,
     pub(super) tool_results: Vec<DelegatedToolResult>,
+    pub(super) tool_approvals:
+        std::collections::BTreeMap<String, shellboy_protocol::agent::PolicyDecision>,
 }
 
 /// An external tool observation has no native shell execution identity.
@@ -147,7 +149,7 @@ pub(super) async fn adopt_answer(
         let digest = crate::digest::sha256_hex(
             json!({
                 "response":response.raw,"backend_session":finish.backend_session,
-                "tool_results":finish.tool_results,
+                "tool_results":finish.tool_results,"tool_approvals":finish.tool_approvals,
             })
             .to_string(),
         );
@@ -201,7 +203,11 @@ pub(super) async fn adopt_answer(
                 history::append_node(&tx,&current.thread,&id(),Some(&current.turn),"event",notice,&now())?;
             }
             let node=id();
-            let payload = json!({"output":output,"reasoning_epoch":current.epoch,"group_id":group_id});
+            let mut payload = json!({"output":output,"reasoning_epoch":current.epoch,"group_id":group_id});
+            if let Some((finish, _, _)) = &delegated && !finish.tool_approvals.is_empty() {
+                // History metadata, separate from provider-facing output items.
+                payload["tool_approvals"] = json!(finish.tool_approvals);
+            }
             history::append_node(&tx,&current.thread,&node,Some(&current.turn),"assistant_response",&payload,&now())?;
             tx.execute("UPDATE node SET cwd=?2 WHERE id=?1",params![node,current.cwd.to_string_lossy()])?;
             if is_output_limited {

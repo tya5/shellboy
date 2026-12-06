@@ -1091,23 +1091,73 @@ mod tests {
                         .code,
                         ErrorCode::OperationConflict
                     );
-                    for update in [
-                        Update::ToolCall {
-                            call_id: "external".into(),
+                    use shellboy_protocol::agent::PolicyDecision;
+                    let approval = |call_id: &str, decision| Update::ToolApproval {
+                        call_id: call_id.into(),
+                        decision,
+                    };
+                    let refused =
+                        invoke(append(approval("external", PolicyDecision::Allowed)), None)
+                            .await
+                            .unwrap();
+                    assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
+                    for (call_id, decision, output) in [
+                        ("external", PolicyDecision::Allowed, "delegated tool result"),
+                        (
+                            "denied",
+                            PolicyDecision::Denied,
+                            "not executed by handler policy",
+                        ),
+                    ] {
+                        let call = Update::ToolCall {
+                            call_id: call_id.into(),
                             name: "fixture".into(),
                             arguments: "{}".into(),
-                        },
-                        Update::ToolResult {
-                            call_id: "external".into(),
-                            output: "delegated tool result".into(),
-                        },
-                    ] {
-                        let response = invoke(append(update), None).await.unwrap();
+                        };
+                        assert!(invoke(append(call), None).await.unwrap().ok);
+                        let approved = append(approval(call_id, decision));
+                        let receipt = invoke(approved.clone(), None).await.unwrap();
+                        assert_eq!(receipt.result.unwrap()["kind"], "accepted");
                         assert_eq!(
-                            response
+                            invoke(approved.clone(), Some(receipt.operation_id.clone()))
+                                .await
+                                .unwrap()
                                 .result
-                                .unwrap_or_else(|| panic!("{:?}", response.error))["kind"],
+                                .unwrap()["kind"],
                             "accepted"
+                        );
+                        let changed = if decision == PolicyDecision::Allowed {
+                            PolicyDecision::Denied
+                        } else {
+                            PolicyDecision::Allowed
+                        };
+                        assert_eq!(
+                            invoke(
+                                append(approval(call_id, changed)),
+                                Some(receipt.operation_id)
+                            )
+                            .await
+                            .unwrap()
+                            .error
+                            .unwrap()
+                            .code,
+                            ErrorCode::OperationConflict
+                        );
+                        assert_eq!(
+                            invoke(approved, None).await.unwrap().error.unwrap().code,
+                            ErrorCode::InvalidArgument
+                        );
+                        assert!(
+                            invoke(
+                                append(Update::ToolResult {
+                                    call_id: call_id.into(),
+                                    output: output.into()
+                                }),
+                                None
+                            )
+                            .await
+                            .unwrap()
+                            .ok
                         );
                     }
                     let finish = Command::AgentTurnFinish(FinishArgs {
@@ -1231,10 +1281,15 @@ mod tests {
             }).await.unwrap();
             assert_eq!(ask_witness, (2, 1, 2));
             let witness = owner.db.call(move |db| {
-                Ok(db.query_row("SELECT r.state,json_extract(t.backend_session,'$.session'),json_extract(a.payload_json,'$.output[0].content[0].text'),json_extract(o.payload_json,'$.item.output'),m.usage_json FROM run r JOIN thread t ON t.id=r.thread_id JOIN turn u ON u.run_id=r.id JOIN node a ON a.id=u.answer_node_id JOIN model_attempt m ON m.turn_id=u.id JOIN node o ON o.turn_id=u.id AND o.kind='tool_result' WHERE r.id=?1 AND t.id=?2", rusqlite::params![run,thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?, r.get::<_,String>(4)?)))?)
+                Ok(db.query_row("SELECT r.state,json_extract(t.backend_session,'$.session'),json_extract(a.payload_json,'$.output[0].content[0].text'),json_extract(o.payload_json,'$.item.output'),m.usage_json,json_extract(a.payload_json,'$.tool_approvals') FROM run r JOIN thread t ON t.id=r.thread_id JOIN turn u ON u.run_id=r.id JOIN node a ON a.id=u.answer_node_id JOIN model_attempt m ON m.turn_id=u.id JOIN node o ON o.turn_id=u.id AND o.kind='tool_result' AND json_extract(o.payload_json,'$.item.call_id')='external' WHERE r.id=?1 AND t.id=?2", rusqlite::params![run,thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?, r.get::<_,String>(4)?,r.get::<_,String>(5)?)))?)
             }).await.unwrap();
             assert_eq!((witness.0, witness.1, witness.2, witness.3), ("completed".into(), "fixture-session".into(), "delegated answer".into(), "delegated tool result".into()));
             assert_eq!(serde_json::from_str::<Value>(&witness.4).unwrap(), json!({"input_tokens":11,"output_tokens":3,"input_tokens_details":{"cached_tokens":0}}));
+            let approvals: std::collections::BTreeMap<String, shellboy_protocol::agent::PolicyDecision> = serde_json::from_str(&witness.5).unwrap();
+            assert_eq!(approvals, std::collections::BTreeMap::from([
+                ("external".into(), shellboy_protocol::agent::PolicyDecision::Allowed),
+                ("denied".into(), shellboy_protocol::agent::PolicyDecision::Denied),
+            ]));
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();

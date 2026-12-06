@@ -177,6 +177,11 @@ ordinary origin tuple and token for the agent process environment. Keep the
 launch tuple fixed across Turns. After the process exits, report that exact
 `launch_id` with `agent.process.retire`. Exact replay cannot revive a retired
 launch. The token is not a shell record and must not be logged.
+Use `agent.turn.append` with `kind: "tool_approval"`, the existing `call_id`,
+and `decision: "allowed"` or `"denied"` to record an automatic handler policy
+outcome between the tool call and its result. Core records it with the adopted
+answer, keyed by call ID. This neither authorizes tool execution nor represents
+human consent. Route human decisions through ordinary Thread questions and replies.
 A settled pull replays its disposition, not another grant. The handler launch
 retains full replay facts for its 256 most recently retired claims. An older
 pull returns `operation_expired` rather than accepting new work under that ID.

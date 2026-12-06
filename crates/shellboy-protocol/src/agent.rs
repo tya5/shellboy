@@ -59,10 +59,22 @@ pub enum Update {
         name: String,
         arguments: String,
     },
+    ToolApproval {
+        call_id: String,
+        decision: PolicyDecision,
+    },
     ToolResult {
         call_id: String,
         output: String,
     },
+}
+
+/// An automatic handler policy observation, not authorization from Core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyDecision {
+    Allowed,
+    Denied,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
