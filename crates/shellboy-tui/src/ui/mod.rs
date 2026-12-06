@@ -1200,16 +1200,12 @@ impl<H: Host> UiState<H> {
         self.apply_inner(history);
         if let Some(view) = self.view_for(&thread, generation) {
             use shellboy_protocol::history_reply::HistoryAttemptOutcome;
-            self.deferred_actions.extend(
-                attempt_outcomes
-                    .into_iter()
-                    .filter_map(|entry| {
-                        matches!(entry.outcome, HistoryAttemptOutcome::NotAdopted)
-                            .then(|| view.settle_stream(&entry.attempt_id))
-                            .flatten()
-                    })
-                    .collect::<Vec<_>>(),
-            );
+            let actions = attempt_outcomes
+                .into_iter()
+                .filter(|entry| entry.outcome == HistoryAttemptOutcome::NotAdopted)
+                .filter_map(|entry| view.settle_stream(&entry.attempt_id))
+                .collect::<Vec<_>>();
+            self.deferred_actions.extend(actions);
         }
         if let Some(received) = received {
             self.apply_inner(*received);
