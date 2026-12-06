@@ -221,7 +221,7 @@ The artifact entry describes a separate cutover.
 Calls per refresh for one page or visible row set, **when each nonempty
 exact-ID batch fits in one request** (skip empty batches):
 
-- **Studio Apps (#176):** one scheme `artifact.list` page, then one exact Thread
+- **Client app pages (#176):** one scheme `artifact.list` page, then one exact Thread
   batch. Keep artifact order and continuation, even when a title is missing.
   The TUI has no Apps title consumer to change.
 - **TUI Watch:** one exact `thread.list` for the detail rows and activity IDs,
@@ -230,13 +230,12 @@ exact-ID batch fits in one request** (skip empty batches):
   calls for detail refresh. Existing discovery pages or a separate row-only
   refresh are additional and unchanged. Refused enrichment is distinct from an
   omitted result and does not discard the base rows or successful independent
-  reads. Studio adds no Watch reads and continues its existing panel reads.
+  reads.
 - **TUI Running:** one `shell.list` page, at most one exact Shell batch for
   shown executions and shell-condition targets, at most one Run and one Turn
   batch for wait targets, then at most one exact Thread batch for labels: at
   most five calls. Refused batches leave the base rows and independent targets
-  intact; a refused or omitted target is not actionable. Studio has no
-  `target_thread_id` label consumer; its ordinary Shell reads are unchanged.
+  intact; a refused or omitted target is not actionable.
 
 Deduplicate IDs, bound both request cardinality and response bytes, and use
 indexed exact lookups. If a derived batch exceeds its reader's request bound,
@@ -253,8 +252,9 @@ retain `ShellWait` itself or change other projections under audit in #488.
 
 Authenticated local clients call `service.endpoint` by exact `service_id` or
 by explicit `thread_id` and `name`. The caller’s own Thread does not restrict
-local reads; Studio AppHost separately limits pages to their owning Thread. This read
-returns `{port, token}` only for the current running execution; do not persist or
+local reads. A client that hosts app pages separately scopes their name lookups
+to their owning Thread. This read returns `{port, token}` only for the current
+running execution; do not persist or
 log it. The endpoint is not included in `service.list` or `service.get` and does
 not create an operation receipt. See [#462](protocol-versions/49.md) for
 arguments and typed refusals.
