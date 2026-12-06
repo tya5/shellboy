@@ -1057,9 +1057,9 @@ impl<H: Host> UiState<H> {
 
         let history_trace = self.history_trace_before(&update);
         let retains = update.needs_retention();
-        let mut outputs = Vec::new();
+        let mut outputs = view::FrameEffects::default();
         self.apply_inner(update, &mut outputs);
-        self.deferred_actions.extend(outputs);
+        self.install_preview_frame(outputs);
         self.record_history_trace(history_trace);
         self.retention_pending |= retains;
         if !self.batching_updates {
@@ -1183,7 +1183,7 @@ impl<H: Host> UiState<H> {
         }
         // Children have all been checked before any mutation. Retain paid stream
         // bindings before the canonical page and trim once after the whole frame.
-        let mut outputs = Vec::new();
+        let mut outputs = view::FrameEffects::default();
         self.apply_inner(
             UiUpdate::Thread {
                 generation,
@@ -1209,33 +1209,15 @@ impl<H: Host> UiState<H> {
                 &mut outputs,
             );
         }
-        // Apply negative exact facts before any staged frame can qualify from
-        // this page. Adoption still requires the accepted saved body.
-        if let Some(view) = self.view_for(&thread, generation) {
-            for entry in &attempt_outcomes {
-                if !matches!(
-                    entry.outcome,
-                    shellboy_protocol::history_reply::HistoryAttemptOutcome::Adopted { .. }
-                ) {
-                    view.accept_preview_outcome(entry, &mut outputs);
-                }
-            }
-        }
         self.apply_inner(history, &mut outputs);
         if let Some(view) = self.view_for(&thread, generation) {
             for entry in &attempt_outcomes {
-                if matches!(
-                    entry.outcome,
-                    shellboy_protocol::history_reply::HistoryAttemptOutcome::Adopted { .. }
-                ) {
-                    view.accept_preview_outcome(entry, &mut outputs);
-                }
+                view.accept_preview_outcome(entry, &mut outputs);
             }
-            view.reconcile_saved_preview(&mut outputs);
         }
-        self.deferred_actions.extend(outputs);
+        self.install_preview_frame(outputs);
         if let Some(received) = received {
-            self.apply_inner(*received, &mut Vec::new());
+            self.apply_inner(*received, &mut view::FrameEffects::default());
         }
         if let Some(observation) = tool_facts
             && let Some(view) = self.view_for(&thread, generation)
@@ -1249,10 +1231,18 @@ impl<H: Host> UiState<H> {
         }
         self.dirty = true;
     }
+    fn install_preview_frame(&mut self, mut outputs: view::FrameEffects<H::ClientOperation>) {
+        if let Some((thread, generation)) = outputs.preview.scope.take()
+            && let Some(view) = self.view_for(&thread, generation)
+        {
+            view.install_preview_frame(outputs.preview, &mut outputs.actions);
+        }
+        self.deferred_actions.extend(outputs.actions);
+    }
     fn apply_inner(
         &mut self,
         update: UiUpdate<H::Error, H::ContentFilterFacts>,
-        outputs: &mut Vec<UiAction<H::ClientOperation>>,
+        outputs: &mut view::FrameEffects<H::ClientOperation>,
     ) {
         let language = H::language(&self.config);
         if let UiUpdate::ProgramStatus(snapshot) = update {
@@ -2006,7 +1996,7 @@ impl<H: Host> UiState<H> {
                 view.pending_messages = pending;
                 view.reconcile_saved_inputs();
                 if !append {
-                    view.reconcile_saved_preview(outputs);
+                    view.qualify_preview(outputs);
                 }
             }
             UiUpdate::StreamCommitted {
@@ -2021,9 +2011,9 @@ impl<H: Host> UiState<H> {
                 if let Some(action) =
                     view.commit_stream_node(outputs, attempt_id, node_id, thread_id, generation)
                 {
-                    outputs.push(action);
+                    outputs.actions.push(action);
                 }
-                view.reconcile_saved_preview(outputs);
+                view.qualify_preview(outputs);
             }
             UiUpdate::Stream {
                 thread_id,
@@ -2134,7 +2124,7 @@ impl<H: Host> UiState<H> {
                             view.reject_live_preview(&attempt, outputs);
                         }
                     }
-                    view.reconcile_saved_preview(outputs);
+                    view.qualify_preview(outputs);
                 }
             }
             UiUpdate::StreamSettled {
@@ -2151,9 +2141,9 @@ impl<H: Host> UiState<H> {
                     if let Some((source, kind)) = received_source {
                         view.retain_incomplete_stream(outputs, &attempt_id, source, &kind);
                     } else if let Some(action) = view.settle_stream(outputs, &attempt_id) {
-                        outputs.push(action);
+                        outputs.actions.push(action);
                     }
-                    view.reconcile_saved_preview(outputs);
+                    view.qualify_preview(outputs);
                 }
             }
             UiUpdate::ViewState {
@@ -2188,7 +2178,7 @@ impl<H: Host> UiState<H> {
                     .filter(|view| view.navigation.view_revision == view_revision)
                 {
                     view.on_node_window(outputs, view_revision, node);
-                    view.reconcile_saved_preview(outputs);
+                    view.qualify_preview(outputs);
                 }
             }
             UiUpdate::DraftStatus { draft_id, text } => {
@@ -2384,7 +2374,7 @@ impl<H: Host> UiState<H> {
                         window_reply.is_some(),
                     );
                     if !refresh_tail {
-                        view.reconcile_saved_preview(outputs);
+                        view.qualify_preview(outputs);
                     }
                     if refresh_tail {
                         self.deferred_actions.push(UiAction::LoadHistory {
@@ -5187,7 +5177,7 @@ cursor: None,
         }
         self.autosave.forget_views(&evicted);
         let mut evicted_bodies = 0;
-        let mut outputs = Vec::new();
+        let mut outputs = view::FrameEffects::default();
         let view = self.active_view_mut();
         if retained > budget {
             let protected = view
@@ -5231,8 +5221,8 @@ cursor: None,
             retained = retained.saturating_sub(freed);
         }
         view.trim_page_edges(&mut outputs, &working, &mut retained, budget);
-        view.reconcile_saved_preview(&mut outputs);
-        self.deferred_actions.extend(outputs);
+        view.qualify_preview(&mut outputs);
+        self.install_preview_frame(outputs);
         if evicted_bodies > 0 {
             let view = self.view();
             self.trace_history(crate::ui_diagnostics::UiHistoryTrace {

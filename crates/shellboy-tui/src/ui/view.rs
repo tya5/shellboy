@@ -18,16 +18,43 @@ struct StagedPreview {
     needs_recovery: bool,
 }
 
+#[derive(Default)]
+pub(super) struct PreviewEvidence {
+    pub(super) scope: Option<(String, u64)>,
+    visible_retired: Option<String>,
+    staged_retired: bool,
+    qualify: bool,
+}
+
+pub(super) struct FrameEffects<C> {
+    pub(super) actions: Vec<UiAction<C>>,
+    pub(super) preview: PreviewEvidence,
+}
+
+impl<C> Default for FrameEffects<C> {
+    fn default() -> Self {
+        Self {
+            actions: Vec::new(),
+            preview: PreviewEvidence::default(),
+        }
+    }
+}
+
 enum PreviewEvent<'a> {
-    Stage(UiNode),
+    Stream {
+        frame: UiNode,
+        qualified: bool,
+    },
     Gap(Option<&'a str>),
-    Retire(&'a str),
-    Publish,
+    Accepted {
+        evidence: PreviewEvidence,
+        qualified: bool,
+    },
 }
 
 #[derive(Default)]
 struct PreviewEffects {
-    settled: Option<String>,
+    settled: [Option<String>; 2],
     recover: Option<String>,
     publish: Option<UiNode>,
 }
@@ -39,17 +66,33 @@ fn transition_preview(
 ) -> (Option<StagedPreview>, PreviewEffects) {
     let mut effects = PreviewEffects::default();
     match event {
-        PreviewEvent::Stage(frame) => {
+        PreviewEvent::Stream { frame, qualified } => {
+            let key = &frame.node_id;
+            if visible == Some(key) {
+                if qualified && !frame.text.is_empty() {
+                    effects.publish = Some(frame);
+                }
+                return (staged, effects);
+            }
             let same = staged
                 .as_ref()
-                .is_some_and(|slot| slot.frame.node_id == frame.node_id);
-            if visible.is_some() && !same && staged.is_none() {
+                .is_some_and(|slot| &slot.frame.node_id == key);
+            let recover = staged.as_ref().is_some_and(|slot| slot.needs_recovery);
+            if !same && let Some(old) = staged.take() {
+                effects.settled[1] = Some(old.frame.node_id);
+                if visible.is_none() && recover {
+                    effects.recover = Some(key.clone());
+                }
+            } else if !same && visible.is_some() {
                 effects.recover = visible.map(str::to_owned);
             }
-            if !same || !frame.text.is_empty() {
+            if visible.is_none() && qualified {
+                staged = None;
+                effects.publish = Some(frame);
+            } else if !same || !frame.text.is_empty() {
                 staged = Some(StagedPreview {
                     frame,
-                    needs_recovery: same && staged.is_some_and(|slot| slot.needs_recovery),
+                    needs_recovery: recover,
                 });
             }
         }
@@ -69,23 +112,26 @@ fn transition_preview(
                     .map(|slot| slot.frame.node_id.clone());
             }
         }
-        PreviewEvent::Retire(key) => {
-            let staged_match = staged
-                .as_ref()
-                .is_some_and(|slot| slot.frame.node_id == key);
-            if staged_match {
-                staged = None;
+        PreviewEvent::Accepted {
+            evidence,
+            qualified,
+        } => {
+            effects.settled[0] = evidence.visible_retired;
+            if evidence.staged_retired {
+                effects.settled[1] = staged.take().map(|slot| slot.frame.node_id);
             }
-            if visible == Some(key) || staged_match {
-                effects.settled = Some(key.to_owned());
-            }
-            if visible == Some(key) {
-                effects.recover = staged.as_mut().and_then(|slot| {
-                    std::mem::take(&mut slot.needs_recovery).then(|| slot.frame.node_id.clone())
-                });
+            if visible.is_none() {
+                if effects.settled[0].is_some() {
+                    effects.recover = staged
+                        .as_ref()
+                        .filter(|slot| slot.needs_recovery)
+                        .map(|slot| slot.frame.node_id.clone());
+                }
+                if qualified {
+                    effects.publish = staged.take().map(|slot| slot.frame);
+                }
             }
         }
-        PreviewEvent::Publish => effects.publish = staged.take().map(|slot| slot.frame),
     }
     (staged, effects)
 }
@@ -685,11 +731,8 @@ impl<H: Host> ThreadView<H> {
             self.on_stream(frame);
         }
         if let Some(thread_id) = &self.thread_id {
-            if let Some(attempt_id) = effects.settled {
-                // A later exact outcome in the same accepted History frame can
-                // retire the staged slot before its recovery is issued.
-                actions.retain(|action| !matches!(action, UiAction::ResyncPreview {thread_id: thread, generation, attempt_id: attempt}
-                    if thread == thread_id && *generation == self.generation && attempt == &attempt_id));
+            for attempt_id in effects.settled.into_iter().flatten() {
+                self.committed_nodes.remove(&attempt_id);
                 actions.push(UiAction::PreviewSettled {
                     thread_id: thread_id.clone(),
                     generation: self.generation,
@@ -707,29 +750,13 @@ impl<H: Host> ThreadView<H> {
     }
 
     pub(super) fn observe_preview(&mut self, frame: UiNode) -> Vec<UiAction<H::ClientOperation>> {
-        let visible = self.visible_preview_id();
-        if frame.text.is_empty() && visible == Some(&frame.node_id) {
-            return Vec::new();
-        }
+        let qualified = frame
+            .presentation
+            .preview_source
+            .as_ref()
+            .is_none_or(|source| self.accepts_preview(source));
         let mut actions = Vec::new();
-        if visible.is_some_and(|id| id != frame.node_id)
-            || frame
-                .presentation
-                .preview_source
-                .as_ref()
-                .is_some_and(|source| !self.accepts_preview(source))
-        {
-            self.preview_event(PreviewEvent::Stage(frame), &mut actions);
-        } else {
-            if self
-                .unconfirmed_preview
-                .as_ref()
-                .is_some_and(|slot| slot.frame.node_id == frame.node_id)
-            {
-                self.unconfirmed_preview = None;
-            }
-            self.on_stream(frame);
-        }
+        self.preview_event(PreviewEvent::Stream { frame, qualified }, &mut actions);
         actions
     }
 
@@ -746,25 +773,25 @@ impl<H: Host> ThreadView<H> {
     pub(super) fn preview_cursor_lost(
         &mut self,
         key: Option<&str>,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
     ) {
-        self.preview_event(PreviewEvent::Gap(key), actions);
+        self.preview_event(PreviewEvent::Gap(key), &mut effects.actions);
     }
 
     pub(super) fn reject_live_preview(
         &mut self,
         attempt: &str,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
     ) {
         self.committed_nodes.remove(attempt);
-        let rebase = self.remove_stream(actions, attempt, true);
-        actions.extend(rebase);
+        let rebase = self.remove_stream(effects, attempt, true);
+        effects.actions.extend(rebase);
     }
 
     pub(super) fn accept_preview_outcome(
         &mut self,
         entry: &shellboy_protocol::history_reply::HistoryAttemptObservation,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
     ) {
         use shellboy_protocol::history_reply::HistoryAttemptOutcome;
         let attempt = &entry.attempt_id;
@@ -774,14 +801,14 @@ impl<H: Host> ThreadView<H> {
                     self.committed_nodes
                         .insert(attempt.clone(), node_id.clone());
                     if self.saved_body_ready(node_id) {
-                        self.retire_preview(actions, attempt);
+                        self.retire_preview(effects, attempt);
                         self.mark_source_changed();
                     }
                 }
             }
             HistoryAttemptOutcome::NotAdopted => {
                 self.committed_nodes.remove(attempt);
-                let _ = self.remove_stream(actions, attempt, false);
+                let _ = self.remove_stream(effects, attempt, false);
             }
             HistoryAttemptOutcome::UnknownAttempt
                 if self.visible_preview_id() == Some(attempt)
@@ -791,7 +818,7 @@ impl<H: Host> ThreadView<H> {
                         .is_some_and(|slot| slot.frame.node_id != *attempt) =>
             {
                 self.committed_nodes.remove(attempt);
-                let _ = self.remove_stream(actions, attempt, false);
+                let _ = self.remove_stream(effects, attempt, false);
             }
             _ => {}
         }
@@ -813,22 +840,37 @@ impl<H: Host> ThreadView<H> {
         })
     }
 
-    pub(super) fn reconcile_saved_preview(
+    fn scope_preview(&self, evidence: &mut PreviewEvidence) {
+        if evidence.scope.is_none() {
+            evidence.scope = self.thread_id.clone().map(|id| (id, self.generation));
+        }
+    }
+
+    pub(super) fn qualify_preview(&self, effects: &mut FrameEffects<H::ClientOperation>) {
+        self.scope_preview(&mut effects.preview);
+        effects.preview.qualify = true;
+    }
+
+    pub(super) fn install_preview_frame(
         &mut self,
+        evidence: PreviewEvidence,
         actions: &mut Vec<UiAction<H::ClientOperation>>,
     ) {
-        if self.unconfirmed_preview.as_ref().is_some_and(|slot| {
-            let frame = &slot.frame;
-            self.visible_preview_id()
-                .is_none_or(|id| id == frame.node_id)
-                && frame
+        let qualified = evidence.qualify
+            && self.unconfirmed_preview.as_ref().is_some_and(|slot| {
+                slot.frame
                     .presentation
                     .preview_source
                     .as_ref()
                     .is_none_or(|source| self.accepts_preview(source))
-        }) {
-            self.preview_event(PreviewEvent::Publish, actions);
-        }
+            });
+        self.preview_event(
+            PreviewEvent::Accepted {
+                evidence,
+                qualified,
+            },
+            actions,
+        );
     }
 
     fn observe_saved_tail(&mut self, nodes: &[UiNode], first: u64, revision: u64, total: u64) {
@@ -959,7 +1001,7 @@ impl<H: Host> ThreadView<H> {
     }
     pub(super) fn on_history(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         mut nodes: Vec<UiNode>,
         before_cursor: Option<String>,
         append: bool,
@@ -995,7 +1037,7 @@ impl<H: Host> ThreadView<H> {
         }
         let mut source_changed = false;
         if self.navigation.follow() && !self.navigation.is_rebasing() {
-            source_changed |= self.retire_committed_preview(actions, &nodes);
+            source_changed |= self.retire_committed_preview(effects, &nodes);
         }
         let previous_tail = self.nodes.last().map(|node| node.node_id.clone());
         if self.navigation.is_rebasing() {
@@ -1195,7 +1237,7 @@ impl<H: Host> ThreadView<H> {
     }
     pub(super) fn commit_stream_node(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         attempt_id: String,
         node_id: String,
         thread_id: String,
@@ -1206,7 +1248,7 @@ impl<H: Host> ThreadView<H> {
         }
         if !self.provisional_nodes.contains(&attempt_id) {
             if self.saved_body_ready(&node_id) {
-                self.retire_preview(actions, &attempt_id);
+                self.retire_preview(effects, &attempt_id);
             } else {
                 self.committed_nodes.insert(attempt_id, node_id);
             }
@@ -1246,14 +1288,14 @@ impl<H: Host> ThreadView<H> {
                 ..Default::default()
             })
             .collect::<Vec<_>>();
-        if self.retire_committed_preview(actions, &ready) {
+        if self.retire_committed_preview(effects, &ready) {
             self.mark_source_changed();
         }
         self.rebase_committed_stream(thread_id, generation)
     }
     fn retire_committed_preview(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         incoming: &[UiNode],
     ) -> bool {
         let retired = self
@@ -1268,17 +1310,17 @@ impl<H: Host> ThreadView<H> {
             })
             .map(|(attempt, _)| attempt.clone())
             .collect::<Vec<_>>();
-        self.remove_committed_previews(actions, retired)
+        self.remove_committed_previews(effects, retired)
     }
     fn remove_committed_previews(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         retired: Vec<String>,
     ) -> bool {
         let mut changed = false;
         for attempt in retired {
             changed |= self.preview_has_key(&attempt);
-            self.retire_preview(actions, &attempt);
+            self.retire_preview(effects, &attempt);
         }
         changed
     }
@@ -1287,10 +1329,22 @@ impl<H: Host> ThreadView<H> {
     // replacement. Recovery of a staged successor follows the predecessor's settlement.
     fn retire_preview(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         attempt: &str,
     ) -> Option<(usize, UiNode)> {
-        self.preview_event(PreviewEvent::Retire(attempt), actions);
+        if self.visible_preview_id() == Some(attempt) {
+            self.scope_preview(&mut effects.preview);
+            effects.preview.visible_retired = Some(attempt.to_owned());
+            effects.preview.qualify = true;
+        }
+        if self
+            .unconfirmed_preview
+            .as_ref()
+            .is_some_and(|slot| slot.frame.node_id == attempt)
+        {
+            self.scope_preview(&mut effects.preview);
+            effects.preview.staged_retired = true;
+        }
         self.committed_nodes.remove(attempt);
         if self
             .navigation
@@ -1372,7 +1426,7 @@ impl<H: Host> ThreadView<H> {
     }
     pub(super) fn on_node_window(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         view_revision: u64,
         mut node: UiNode,
     ) {
@@ -1412,7 +1466,7 @@ impl<H: Host> ThreadView<H> {
                 .filter(|(_, saved)| *saved == &node_id_for_reply)
                 .map(|(attempt, _)| attempt.clone())
                 .collect::<Vec<_>>();
-            if self.remove_committed_previews(actions, retired) {
+            if self.remove_committed_previews(effects, retired) {
                 self.mark_source_changed();
             }
         }
@@ -1458,7 +1512,7 @@ impl<H: Host> ThreadView<H> {
     /// Returns true when a non-tail snapshot requires the ordinary latest page.
     pub(super) fn on_history_window(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         mut nodes: Vec<UiNode>,
         mut first_ordinal: u64,
         selection_revision: u64,
@@ -1504,7 +1558,7 @@ impl<H: Host> ThreadView<H> {
             // separately fenced audit reply decides membership.
             let received = self.take_received_previews(&received_bindings);
             self.on_history(
-                actions,
+                effects,
                 nodes,
                 None,
                 false,
@@ -1519,7 +1573,7 @@ impl<H: Host> ThreadView<H> {
         let received = self.take_received_previews(&received_bindings);
         // Rebase is an ordinal update, not proof that a committed stream's
         // canonical body was fetched. Retire only verified loaded sources.
-        self.retire_committed_preview(actions, &nodes);
+        self.retire_committed_preview(effects, &nodes);
         let previews = self
             .nodes
             .drain(..)
@@ -2024,7 +2078,7 @@ impl<H: Host> ThreadView<H> {
     /// retaining an empty attempt-ID stub would make later hydration impossible.
     pub(super) fn discard_committed_previews_except(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         protected: &[String],
     ) -> usize {
         let before = self.retained_body_bytes(protected);
@@ -2034,7 +2088,7 @@ impl<H: Host> ThreadView<H> {
             .filter(|id| !protected.contains(id))
             .cloned()
             .collect::<Vec<_>>();
-        if self.remove_committed_previews(actions, retired) {
+        if self.remove_committed_previews(effects, retired) {
             self.mark_source_changed();
         }
         before.saturating_sub(self.retained_body_bytes(protected))
@@ -2050,7 +2104,7 @@ impl<H: Host> ThreadView<H> {
     }
     pub(super) fn trim_page_edges(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         working: &[String],
         retained: &mut usize,
         budget: usize,
@@ -2078,7 +2132,7 @@ impl<H: Host> ThreadView<H> {
                 *retained =
                     retained.saturating_sub(expanded_id_bytes(&id) + expanded_id_bytes(saved));
             }
-            let (removed, selected) = match self.retire_preview(actions, &id) {
+            let (removed, selected) = match self.retire_preview(effects, &id) {
                 Some((_, node)) => (node, false),
                 None => (self.nodes.remove(index), true),
             };
@@ -2357,7 +2411,7 @@ mod owner_tests {
             .map(|n| format!("source line {n:02} 日本語 words for wrapping\n"))
             .collect::<String>();
         view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![UiNode {
                 node_id: "source".into(),
                 role: "assistant".into(),
@@ -2409,15 +2463,15 @@ mod owner_tests {
 impl<H: Host> ThreadView<H> {
     pub(super) fn settle_stream(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         attempt: &str,
     ) -> Option<UiAction<H::ClientOperation>> {
-        self.remove_stream(actions, attempt, true)
+        self.remove_stream(effects, attempt, true)
     }
 
     fn remove_stream(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         attempt: &str,
         rebase: bool,
     ) -> Option<UiAction<H::ClientOperation>> {
@@ -2425,7 +2479,7 @@ impl<H: Host> ThreadView<H> {
         if self.committed_nodes.contains_key(attempt) {
             return None;
         }
-        self.retire_preview(actions, attempt)?;
+        self.retire_preview(effects, attempt)?;
         self.mark_source_changed();
         if self.navigation.anchor.node_id.as_deref() != Some(attempt) {
             return None;
@@ -2495,7 +2549,7 @@ mod stream_refresh_tests {
         view.thread_id = Some("thread".into());
         view.on_stream(stream("前半"));
         assert_eq!(view.provisional_sources()[0].node_id, "attempt");
-        view.on_history(&mut Vec::new(), vec![], None, false, 0, 0, 0);
+        view.on_history(&mut FrameEffects::default(), vec![], None, false, 0, 0, 0);
         assert_eq!(view.nodes()[0].text, "前半");
         view.on_stream(stream("前半後半"));
         assert_eq!(view.nodes()[0].text, "前半後半");
@@ -2507,7 +2561,9 @@ mod stream_refresh_tests {
             node_id: Some("attempt".into()),
             char_offset: 2,
         };
-        let action = view.settle_stream(&mut Vec::new(), "attempt").unwrap();
+        let action = view
+            .settle_stream(&mut FrameEffects::default(), "attempt")
+            .unwrap();
         assert!(view.nodes().is_empty());
         assert!(view.navigation.anchor.node_id.is_none());
         assert!(matches!(
@@ -2543,13 +2599,29 @@ mod identical_projection_tests {
         let mut view =
             crate::ui::new_thread_view::<TestHost>(&Facts::default(), std::env::temp_dir());
         let node = prepared(&"unchanged body\n".repeat(200));
-        view.on_history(&mut Vec::new(), vec![node.clone()], None, false, 0, 1, 1);
+        view.on_history(
+            &mut FrameEffects::default(),
+            vec![node.clone()],
+            None,
+            false,
+            0,
+            1,
+            1,
+        );
         let mut cache = HistoryLayoutCache::default();
         let budget = 1024 * 1024;
         let first = view.history_layout("owner", &mut cache, budget, 80, 20);
         let revision = view.history_revision();
         for _ in 0..10 {
-            view.on_history(&mut Vec::new(), vec![node.clone()], None, false, 0, 1, 1);
+            view.on_history(
+                &mut FrameEffects::default(),
+                vec![node.clone()],
+                None,
+                false,
+                0,
+                1,
+                1,
+            );
             let next = view.history_layout("owner", &mut cache, budget, 80, 20);
             assert!(Arc::ptr_eq(&first, &next));
         }
@@ -2584,7 +2656,15 @@ mod identical_projection_tests {
                 }
                 crate::received_projection::seal_node(&mut changed);
             }
-            view.on_history(&mut Vec::new(), vec![changed], None, false, 0, 1, 1);
+            view.on_history(
+                &mut FrameEffects::default(),
+                vec![changed],
+                None,
+                false,
+                0,
+                1,
+                1,
+            );
             view.history_layout("owner", &mut cache, budget, 80, 20);
         }
         assert_eq!(cache.builds, 5);
@@ -2887,7 +2967,7 @@ mod completion_notice_tests {
             node_id: Some("saved".into()),
             char_offset: 200,
         };
-        view.on_history_window(&mut Vec::new(), vec![node], 0, 0, 1, old, true);
+        view.on_history_window(&mut FrameEffects::default(), vec![node], 0, 0, 1, old, true);
         assert_eq!(
             view.navigation.anchor.char_offset, 100,
             "late reply must not undo cached movement"
@@ -2916,7 +2996,15 @@ mod completion_notice_tests {
             node_id: Some("saved".into()),
             char_offset: 200,
         };
-        view.on_history_window(&mut Vec::new(), vec![node], 0, 0, 1, mapped, true);
+        view.on_history_window(
+            &mut FrameEffects::default(),
+            vec![node],
+            0,
+            0,
+            1,
+            mapped,
+            true,
+        );
         assert_eq!(view.navigation.anchor.char_offset, 200);
     }
     #[test]
@@ -3139,14 +3227,14 @@ mod completion_notice_tests {
 impl<H: Host> ThreadView<H> {
     pub(super) fn retain_incomplete_stream(
         &mut self,
-        actions: &mut Vec<UiAction<H::ClientOperation>>,
+        effects: &mut FrameEffects<H::ClientOperation>,
         attempt: &str,
         source: String,
         kind: &str,
     ) {
         self.committed_nodes.remove(attempt);
         let existing = self.nodes.iter().any(|n| n.node_id == source);
-        if let Some((index, mut node)) = self.retire_preview(actions, attempt) {
+        if let Some((index, mut node)) = self.retire_preview(effects, attempt) {
             if existing {
                 if self.navigation.anchor.node_id.as_deref() == Some(attempt) {
                     self.navigation.anchor.node_id = Some(source);
@@ -3484,7 +3572,12 @@ mod received_tests {
         view.nodes = vec![paid, node("n1")];
         view.provisional_nodes.insert("paid".into());
         let mut retained = usize::MAX;
-        view.trim_page_edges(&mut Vec::new(), &["n1".into()], &mut retained, 0);
+        view.trim_page_edges(
+            &mut FrameEffects::default(),
+            &["n1".into()],
+            &mut retained,
+            0,
+        );
         assert_eq!(view.first_ordinal, 10, "a preview has no canonical ordinal");
         assert_eq!(view.selected_node_count(), 1);
         assert!(!view.provisional_nodes.contains("paid"));
@@ -3664,7 +3757,7 @@ mod received_tests {
                     });
                     ui.view_mut().provisional_nodes.insert("attempt-raw".into());
                     ui.view_mut().retain_incomplete_stream(
-                        &mut Vec::new(),
+                        &mut FrameEffects::default(),
                         "attempt-raw",
                         "source-raw".into(),
                         kind,
@@ -3783,7 +3876,7 @@ mod committed_correspondence_tests {
         ] {
             view.on_stream(source(attempt, paid, paid.chars().count()));
             view.commit_stream_node(
-                &mut Vec::new(),
+                &mut FrameEffects::default(),
                 attempt.into(),
                 saved.into(),
                 "thread".into(),
@@ -3792,7 +3885,7 @@ mod committed_correspondence_tests {
         }
         assert_eq!(view.committed_nodes.len(), 2);
         view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![source("saved-a", "", 7), source("saved-b", "", 7)],
             None,
             false,
@@ -3805,7 +3898,11 @@ mod committed_correspondence_tests {
         assert!(view.nodes().iter().any(|node| node.text == "paid B"));
 
         let revision = view.navigation.view_revision;
-        view.on_node_window(&mut Vec::new(), revision, source("saved-b", "final B", 7));
+        view.on_node_window(
+            &mut FrameEffects::default(),
+            revision,
+            source("saved-b", "final B", 7),
+        );
         assert_eq!(view.committed_nodes.len(), 1);
         assert!(view.committed_nodes.contains_key("attempt-a"));
         assert!(view.nodes().iter().any(|node| node.text == "paid A"));
@@ -3817,7 +3914,11 @@ mod committed_correspondence_tests {
                 .count(),
             1
         );
-        view.on_node_window(&mut Vec::new(), revision, source("saved-b", "final B", 7));
+        view.on_node_window(
+            &mut FrameEffects::default(),
+            revision,
+            source("saved-b", "final B", 7),
+        );
         assert_eq!(
             view.nodes()
                 .iter()
@@ -3827,7 +3928,11 @@ mod committed_correspondence_tests {
         );
         assert!(view.nodes().iter().any(|node| node.text == "paid A"));
 
-        view.on_node_window(&mut Vec::new(), revision, source("saved-a", "final A", 7));
+        view.on_node_window(
+            &mut FrameEffects::default(),
+            revision,
+            source("saved-a", "final A", 7),
+        );
         assert!(view.committed_nodes.is_empty());
         assert!(view.provisional_nodes.is_empty());
         assert_eq!(view.nodes().len(), 2);
@@ -3866,14 +3971,14 @@ mod evicted_committed_source_tests {
             ..Default::default()
         });
         view.commit_stream_node(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             "attempt".into(),
             "saved".into(),
             "thread".into(),
             0,
         );
         view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![UiNode {
                 node_id: "saved".into(),
                 total_chars: 10,
@@ -3890,7 +3995,7 @@ mod evicted_committed_source_tests {
         // waits: generation/view_revision stay valid, but its slot is gone.
         view.nodes.retain(|node| node.node_id != "saved");
         view.on_node_window(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             pending_revision,
             UiNode {
                 node_id: "saved".into(),
@@ -3905,7 +4010,7 @@ mod evicted_committed_source_tests {
         assert!(view.committed_nodes.contains_key("attempt"));
         assert!(view.provisional_nodes.contains("attempt"));
         view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![UiNode {
                 node_id: "saved".into(),
                 role: "assistant".into(),
@@ -4083,7 +4188,7 @@ mod retention_regressions {
         for hydrated in [false, true] {
             let mut following = view();
             following.on_history(
-                &mut Vec::new(),
+                &mut FrameEffects::default(),
                 if hydrated { window(11..61) } else { vec![] },
                 None,
                 false,
@@ -4092,7 +4197,7 @@ mod retention_regressions {
                 61,
             );
             let fallback = following.on_history_window(
-                &mut Vec::new(),
+                &mut FrameEffects::default(),
                 window(0..50),
                 0,
                 1,
@@ -4114,7 +4219,7 @@ mod retention_regressions {
 
             let mut paused = view();
             paused.on_history(
-                &mut Vec::new(),
+                &mut FrameEffects::default(),
                 if hydrated { window(11..61) } else { vec![] },
                 None,
                 false,
@@ -4128,7 +4233,7 @@ mod retention_regressions {
                 char_offset: 0,
             };
             assert!(!paused.on_history_window(
-                &mut Vec::new(),
+                &mut FrameEffects::default(),
                 window(0..50),
                 0,
                 1,
@@ -4144,7 +4249,7 @@ mod retention_regressions {
     fn follow_window_keeps_paid_stream_until_canonical_body_is_installed() {
         let mut view = view();
         view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![node("old", "previous Turn", 1)],
             None,
             false,
@@ -4154,7 +4259,7 @@ mod retention_regressions {
         );
         view.on_stream(node("attempt", "current paid response", 0));
         view.commit_stream_node(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             "attempt".into(),
             "saved".into(),
             "thread".into(),
@@ -4163,7 +4268,7 @@ mod retention_regressions {
         let mut unloaded = node("saved", "", 2);
         unloaded.total_chars = 21;
         assert!(!view.on_history_window(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![node("old", "previous Turn", 2), unloaded],
             0,
             2,
@@ -4179,7 +4284,7 @@ mod retention_regressions {
         );
         assert!(view.committed_nodes.contains_key("attempt"));
         view.on_history_window(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![
                 node("old", "previous Turn", 3),
                 node("saved", "current paid response", 3),
@@ -4202,7 +4307,7 @@ mod retention_regressions {
     fn disjoint_visible_and_current_working_regions_keep_both_page_edges() {
         let mut view = view();
         view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             (0..8)
                 .map(|i| node(&format!("n{i}"), "cached body", 1))
                 .collect(),
@@ -4214,7 +4319,7 @@ mod retention_regressions {
         );
         let mut retained = usize::MAX / 2;
         view.trim_page_edges(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             &["n0".into(), "n7".into()],
             &mut retained,
             0,
@@ -4226,7 +4331,7 @@ mod retention_regressions {
     fn only_offscreen_committed_previews_are_discarded_as_complete_units() {
         let mut view = view();
         view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![node("base", "saved", 1)],
             None,
             false,
@@ -4237,7 +4342,7 @@ mod retention_regressions {
         for (attempt, saved) in [("shown", "saved-shown"), ("offscreen", "saved-offscreen")] {
             view.on_stream(node(attempt, "paid output", 0));
             view.commit_stream_node(
-                &mut Vec::new(),
+                &mut FrameEffects::default(),
                 attempt.into(),
                 saved.into(),
                 "thread".into(),
@@ -4246,7 +4351,7 @@ mod retention_regressions {
         }
         view.on_stream(node("inflight", "uncommitted output", 0));
         view.discard_committed_previews_except(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             &["shown".into(), "inflight".into()],
         );
         assert!(
@@ -4267,7 +4372,7 @@ mod retention_regressions {
         for total in [2, 3] {
             let mut view = view();
             view.on_history(
-                &mut Vec::new(),
+                &mut FrameEffects::default(),
                 vec![node("a", "first", 1), node("b", "second", 1)],
                 None,
                 false,
@@ -4277,7 +4382,7 @@ mod retention_regressions {
             );
             view.on_stream(node("live", "paid uncommitted stream", 0));
             view.on_history_window(
-                &mut Vec::new(),
+                &mut FrameEffects::default(),
                 vec![node("a", "first", 2), node("b", "second", 2)],
                 0,
                 1,
@@ -4298,7 +4403,7 @@ mod retention_regressions {
     fn following_non_tail_anchor_reply_retains_current_frame_and_requests_tail() {
         let mut view = view();
         view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![node("latest", "current Turn tool", 10)],
             None,
             false,
@@ -4308,7 +4413,7 @@ mod retention_regressions {
         );
         view.on_stream(node("stream", "visible stream", 0));
         let refresh = view.on_history_window(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![node("old", "old Turn", 11)],
             0,
             1,
@@ -4325,7 +4430,7 @@ mod retention_regressions {
     fn node_hydration_order_is_separate_from_queue_age_and_navigation_intent() {
         let mut view = view();
         view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![node("n", "new window", 10)],
             None,
             false,
@@ -4334,21 +4439,29 @@ mod retention_regressions {
             1,
         );
         view.delivery_read_revision = 100;
-        view.on_node_window(&mut Vec::new(), 0, node("n", "stale window", 5));
+        view.on_node_window(
+            &mut FrameEffects::default(),
+            0,
+            node("n", "stale window", 5),
+        );
         assert_eq!(view.nodes[0].text, "new window");
-        view.on_node_window(&mut Vec::new(), 0, node("n", "needed hydration", 11));
+        view.on_node_window(
+            &mut FrameEffects::default(),
+            0,
+            node("n", "needed hydration", 11),
+        );
         assert_eq!(view.nodes[0].text, "needed hydration");
         assert_eq!(view.delivery_read_revision, 100);
         view.navigation.select_reading();
         view.navigation.set_request(Some((0, Some("n".into()))));
         let mut navigation = node("n", "earlier source offset", 4);
         navigation.base_char_offset = 42;
-        view.on_node_window(&mut Vec::new(), 0, navigation);
+        view.on_node_window(&mut FrameEffects::default(), 0, navigation);
         assert_eq!(view.nodes[0].base_char_offset, 0);
         assert_eq!(view.nodes[0].text, "needed hydration");
         let mut retry = node("n", "earlier source offset", 12);
         retry.base_char_offset = 42;
-        view.on_node_window(&mut Vec::new(), 0, retry);
+        view.on_node_window(&mut FrameEffects::default(), 0, retry);
         assert_eq!(view.nodes[0].base_char_offset, 42);
         assert_eq!(view.nodes[0].presentation.read_revision, 12);
     }
@@ -4367,7 +4480,15 @@ mod retention_regressions {
                 text: "visible paid tail".into(),
                 ..Default::default()
             }];
-            view.on_history(&mut Vec::new(), vec![saved], None, false, 0, 1, 1);
+            view.on_history(
+                &mut FrameEffects::default(),
+                vec![saved],
+                None,
+                false,
+                0,
+                1,
+                1,
+            );
             view.navigation.seed_rebasing(rebase);
             let mut failed = node("tool", "same canonical source", read);
             failed.presentation.kind = PresentationKind::ToolResult;
@@ -4376,7 +4497,15 @@ mod retention_regressions {
                 value: "IoFailed".into(),
                 ..Default::default()
             }];
-            view.on_history(&mut Vec::new(), vec![failed], None, false, 0, 1, 1);
+            view.on_history(
+                &mut FrameEffects::default(),
+                vec![failed],
+                None,
+                false,
+                0,
+                1,
+                1,
+            );
             assert!(
                 view.nodes[0]
                     .presentation
@@ -4392,7 +4521,7 @@ mod retention_regressions {
         ui.view_mut().thread_id = Some("thread".into());
         ui.view_mut().navigation.select_reading();
         ui.view_mut().on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![node("n", "body", 20)],
             None,
             false,
@@ -4447,7 +4576,7 @@ mod received_window_retention_tests {
         let mut view = crate::ui::new_thread_view::<TestHost>(&Facts::default(), PathBuf::new());
         view.thread_id = Some("thread".into());
         view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![
                 node("a", "assistant"),
                 node("b", "assistant"),
@@ -4488,7 +4617,7 @@ mod received_window_retention_tests {
         let mut view = view(follow);
         let anchor = view.navigation.anchor.clone();
         assert!(!view.on_history_window(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![
                 node("a", "assistant"),
                 node("b", "assistant"),
@@ -4531,7 +4660,7 @@ mod received_window_retention_tests {
     fn ordinary_tail_refresh_keeps_audits_at_their_anchors_and_drops_missing_anchors() {
         let mut view = view(true);
         assert!(view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![
                 node("a", "assistant"),
                 node("b", "assistant"),
@@ -4550,7 +4679,7 @@ mod received_window_retention_tests {
         );
         assert!(view.navigation.follow());
         assert!(view.on_history(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![node("tail", "assistant"), node("new-tail", "assistant")],
             None,
             false,
@@ -4570,7 +4699,7 @@ mod received_window_retention_tests {
             .map(str::to_owned)
             .collect::<Vec<_>>();
         assert!(following.on_history_window(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![node("a", "assistant"), node("b", "assistant")],
             0,
             1,
@@ -4592,7 +4721,7 @@ mod received_window_retention_tests {
         let mut paused = view(false);
         let anchor = paused.navigation.anchor.clone();
         assert!(!paused.on_history_window(
-            &mut Vec::new(),
+            &mut FrameEffects::default(),
             vec![node("b", "assistant"), node("tail", "assistant")],
             1,
             1,

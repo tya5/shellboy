@@ -296,7 +296,7 @@ mod committed_source_tests {
         // independently of another full history page.
         let revision = ui.view().navigation.view_revision;
         ui.active_view_mut().on_node_window(
-            &mut Vec::new(),
+            &mut super::view::FrameEffects::default(),
             revision,
             UiNode {
                 node_id: "saved".into(),

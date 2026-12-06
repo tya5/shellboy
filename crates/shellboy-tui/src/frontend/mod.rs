@@ -705,7 +705,7 @@ where
     let mut live_output = live_output::Observation::default();
     let mut control_tasks = JoinSet::new();
     let mut streams = streaming::Display::default();
-    let mut preview_resync: Option<(String, u64, String)> = None;
+    let mut preview_request: Option<(String, u64, String)> = None;
     let mut stream_inflight = false;
     let mut stream_retry: Option<Box<streaming::Prepared>> = None;
     let mut stream_next = tokio::time::Instant::now();
@@ -839,13 +839,21 @@ where
             refreshing.insert(thread.clone());
             selection.refresh_started(&thread, tokio::time::Instant::now());
             let tool_scope = visible.then(|| selection.tool_scope.clone()).flatten();
-            let attempt_ids = preview_resync
-                .as_ref()
-                .filter(|(owner, active_generation, _)| {
-                    visible && owner == &thread && Some(*active_generation) == generation
-                })
-                .map(|(_, _, attempt)| vec![attempt.clone()])
-                .unwrap_or_default();
+            let attempt_ids =
+                if preview_request
+                    .as_ref()
+                    .is_some_and(|(owner, request_generation, _)| {
+                        visible && owner == &thread && Some(*request_generation) == generation
+                    })
+                {
+                    // Once admitted, only this worker's query owns the request.
+                    preview_request
+                        .take()
+                        .map(|(_, _, attempt)| vec![attempt])
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
             let known = known_submissions.get(&thread).cloned().unwrap_or_default();
             read_workers.spawn(refresh::run::<H>(
                 refresh::Query {
@@ -1913,7 +1921,7 @@ where
                         }
                     }
                     UiAction::ActivateDraft { draft_id } => {
-                        preview_resync = None;
+                        preview_request = None;
                         selection.activate_draft(draft_id);
                         draft_pause_dirty = true;
                         streams.clear();
@@ -1926,7 +1934,7 @@ where
                         known_view,
 
                     } => {
-                        preview_resync = None;
+                        preview_request = None;
                         selection.select_thread(thread_id.clone(), generation);
                         streams.clear();
                         stream_retry = None;
@@ -2033,13 +2041,13 @@ where
                     UiAction::ResyncPreview {thread_id,generation,attempt_id} => {
                         if selection.active_thread.as_deref() == Some(&thread_id)
                             && selection.generations.get(&thread_id) == Some(&generation) {
-                            let pending = preview_resync.get_or_insert_with(|| (thread_id.clone(), generation, attempt_id.clone()));
-                            if pending.2 == attempt_id { dirty_threads.insert(thread_id); }
+                            preview_request = Some((thread_id.clone(), generation, attempt_id));
+                            dirty_threads.insert(thread_id);
                         }
                     }
                     UiAction::PreviewSettled {thread_id,generation,attempt_id} => {
-                        if preview_resync.as_ref() == Some(&(thread_id, generation, attempt_id)) {
-                            preview_resync = None;
+                        if preview_request.as_ref() == Some(&(thread_id, generation, attempt_id)) {
+                            preview_request = None;
                         }
                     }
                     UiAction::RefreshTools {
