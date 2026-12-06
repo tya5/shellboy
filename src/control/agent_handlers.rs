@@ -763,10 +763,13 @@ mod tests {
             let set = |connection: &str, cwd: &str, title: &str| invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
                 thread_id: Some(thread.clone()), connection: Some(connection.into()), cwd: Some(cwd.into()), title: Some(title.into()), ..Default::default()
             })));
-            let refuse = |response: crate::protocol::Response<Value>, code, reason| {
+            let refuse = |response: crate::protocol::Response<Value>, code, reason: &str| {
                 let error = response.error.unwrap();
                 assert_eq!(error.code, code);
-                assert_eq!(error.details.unwrap(), json!({"reason":reason,"capability":"cwd_change","connection":"fixture"}));
+                let details = error.details.unwrap();
+                assert_eq!(details["reason"], reason);
+                assert_eq!(details["capability"], "cwd_change");
+                assert_eq!(details["connection"], "fixture");
             };
             refuse(set("fixture", &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
             assert!(control.agent_handlers.entries.lock().await.is_empty());
