@@ -111,6 +111,7 @@ impl CommandPolicy for Command {
             Self::HistoryWindow(_) => CommandRoute::Database,
             Self::HistoryRecall(_) => CommandRoute::Database,
             Self::HistoryReceived(_) => CommandRoute::Database,
+            Self::FileRead(_) => CommandRoute::Runtime,
             Self::HistoryRead(_) => CommandRoute::Database,
             Self::HistorySearch(_) => CommandRoute::Runtime,
             Self::HistoryExport(_) => CommandRoute::Database,
@@ -205,6 +206,7 @@ impl CommandPolicy for Command {
             | Self::ConnectionTest(_)
             | Self::DocsSourceGet(_)
             | Self::DocsSourceList(_)
+            | Self::FileRead(_)
             | Self::ConfigGet(_) => true,
             Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
             Self::DraftImage(_) => false,
@@ -261,6 +263,7 @@ impl CommandPolicy for Command {
             | Self::HistoryWindow(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
+            | Self::FileRead(_)
             | Self::HistoryRead(_)
             | Self::HistoryExport(_)
             | Self::HistoryRelations(_)
@@ -368,6 +371,7 @@ impl CommandPolicy for Command {
             | Self::HistoryWindow(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
+            | Self::FileRead(_)
             | Self::HistoryRead(_)
             | Self::HistorySearch(_)
             | Self::ThreadSize(_)
@@ -494,6 +498,7 @@ impl CommandPolicy for Command {
             | Self::HistoryWindow(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
+            | Self::FileRead(_)
             | Self::HistoryRead(_)
             | Self::HistorySearch(_)
             | Self::ThreadSize(_)

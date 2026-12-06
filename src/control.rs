@@ -10,6 +10,7 @@ pub(crate) mod interruption;
 mod layers;
 #[cfg(test)]
 pub(crate) use layers::scoped_layers;
+mod file_transfer;
 mod live;
 mod live_admission;
 mod memory;
@@ -20,7 +21,8 @@ pub(crate) mod pending_messages;
 mod request_admission;
 mod runtime;
 mod schedule;
-mod file_transfer;
+#[doc(hidden)]
+pub use file_transfer::{FILE_READ_CHILD_ARG, run_file_read_child};
 pub(crate) mod service_endpoint;
 pub(crate) mod submission_retention;
 #[cfg(test)]
