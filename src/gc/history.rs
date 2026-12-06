@@ -279,7 +279,7 @@ fn provenance_step(
         }
         *candidate.lock().expect("history candidate") = Some(node.clone());
         let replacement: Option<(i64,String)> = tx.query_row(
-            "SELECT rowid,id FROM replacement WHERE output_node_id=?1 AND rowid>?2 AND state<>'pruned' ORDER BY rowid LIMIT 1",
+            &format!("SELECT r.rowid,r.id FROM replacement r WHERE r.output_node_id=?1 AND r.rowid>?2 AND {} ORDER BY r.rowid LIMIT 1", crate::history::reachability::RETAINED_PROVENANCE),
             params![node,replacement_cursor], |r| Ok((r.get(0)?,r.get(1)?)),
         ).optional().map_err(sql_error)?;
         let Some((replacement_rowid, replacement_id)) = replacement else {
