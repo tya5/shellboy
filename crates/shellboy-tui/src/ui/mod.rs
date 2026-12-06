@@ -973,6 +973,7 @@ impl<H: Host> UiState<H> {
     }
     pub fn apply(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
         if let UiUpdate::CurrentView {
+            reply,
             generation,
             details,
             context_usage,
@@ -988,7 +989,7 @@ impl<H: Host> UiState<H> {
                 *history,
                 received,
                 tool_facts,
-                committed,
+                (committed, reply),
             );
             return;
         }
@@ -1119,10 +1120,13 @@ impl<H: Host> UiState<H> {
         &mut self,
         generation: u64,
         (details, context_usage): (ThreadDetails, ContextUsage),
-        history: UiUpdate<H::Error, H::ContentFilterFacts>,
+        mut history: UiUpdate<H::Error, H::ContentFilterFacts>,
         received: Option<Box<UiUpdate<H::Error, H::ContentFilterFacts>>>,
         tool_facts: Option<ToolObservation>,
-        committed: Vec<(String, String)>,
+        (committed, reply): (
+            Vec<(String, String)>,
+            Option<Box<crate::ui_update::ReplyCut>>,
+        ),
     ) {
         let thread = details.thread_id.clone();
         let UiUpdate::History {
@@ -1175,6 +1179,17 @@ impl<H: Host> UiState<H> {
         let settled = view.turn_id.is_some()
             && (view.turn_id != details.turn_id || details.recovery_reason.is_some());
         let read_revision = *read_revision;
+        if let Some(cut) = &reply {
+            if !self.view().matches(&thread, generation) {
+                return;
+            }
+            let UiUpdate::History { nodes, .. } = &mut history else {
+                unreachable!()
+            };
+            if !self.active_view_mut().prepare_reply_cut(cut, nodes) {
+                return;
+            }
+        }
         // Children have all been checked before any mutation. Retain paid stream
         // bindings before the canonical page and trim once after the whole frame.
         self.apply_inner(UiUpdate::Thread {
@@ -1204,6 +1219,16 @@ impl<H: Host> UiState<H> {
             && let Some(view) = self.view_for(&thread, generation)
         {
             view.apply_tool_observation(observation, read_revision);
+        }
+        if let Some(mut cut) = reply {
+            let applied = cut.applied.take();
+            let view = self.active_view_mut();
+            view.finish_reply_cut(*cut);
+            if let Some(applied) = applied
+                && let Some(sender) = applied.lock().expect("reply acknowledgement mutex").take()
+            {
+                let _ = sender.send(view.painted_reply.clone());
+            }
         }
         self.record_history_trace(history_trace);
         self.retention_pending = true;
@@ -3174,6 +3199,7 @@ impl<H: Host> UiState<H> {
             self.deferred_actions.push(action);
         }
         self.active_view_mut().cancel_navigation();
+        self.active_view_mut().clear_painted_reply();
         if let Some(key) = thread_id
             .strip_prefix("draft:")
             .filter(|key| self.views.contains_key(*key))
@@ -3254,6 +3280,7 @@ impl<H: Host> UiState<H> {
             self.deferred_actions.push(action);
         }
         self.active_view_mut().cancel_navigation();
+        self.active_view_mut().clear_painted_reply();
         let mut actions = self.persist_active();
         let mut view = new_thread_view::<H>(&self.config, self.startup_cwd.clone());
         view.palette = self.palette;
@@ -7946,6 +7973,7 @@ mod tool_refresh_tests {
         facts: Option<ToolObservation>,
     ) -> UiUpdate<super::test_host::TestError, crate::ui::test_host::FilterFacts> {
         UiUpdate::CurrentView {
+            reply: None,
             generation: ui.view().generation,
             details: details(),
             context_usage: Default::default(),
@@ -7966,6 +7994,203 @@ mod tool_refresh_tests {
             committed: vec![],
         }
     }
+    fn reply_frame(
+        ui: &UiState<TestHost>,
+        sequence: u64,
+        requested: crate::ui_update::AppliedReply,
+        disposition: Option<shellboy_protocol::history_reply::ReplyDisposition>,
+        live: Option<(&str, &str)>,
+        saved: Vec<UiNode>,
+    ) -> TestUpdate {
+        let mut result = frame(ui, sequence, None);
+        let UiUpdate::CurrentView { reply, history, .. } = &mut result else {
+            unreachable!()
+        };
+        let successor = live.map(|(id, text)| {
+            let stamp = shellboy_protocol::command_args::PaintedReply {
+                instance_id: "owner".into(),
+                thread_id: "t".into(),
+                reply_id: id.into(),
+                start: 0,
+                end: text.chars().count() as u64,
+                sha256: format!("digest:{text}"),
+            };
+            (stamp, reply_node(id, text))
+        });
+        *reply = Some(Box::new(crate::ui_update::ReplyCut {
+            requested,
+            applied: None,
+            disposition,
+            successor,
+        }));
+        let UiUpdate::History {
+            nodes,
+            first_ordinal,
+            total_nodes,
+            ..
+        } = history.as_mut()
+        else {
+            unreachable!()
+        };
+        *first_ordinal = 0;
+        *total_nodes = saved.len() as u64;
+        *nodes = saved;
+        result
+    }
+
+    fn reply_node(id: &str, text: &str) -> UiNode {
+        UiNode {
+            node_id: id.into(),
+            role: "assistant".into(),
+            text: text.into(),
+            total_chars: text.chars().count(),
+            presentation: crate::presentation::project_stream_window(text, 0, &[], 80),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn selected_reply_draw_preserves_one_row_through_save_and_failed_refresh() {
+        use shellboy_protocol::history_reply::ReplyDisposition;
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        ui.view_mut().navigation.request_tail();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
+        let mut render = |ui: &mut UiState<TestHost>| {
+            terminal
+                .draw(|frame| draw(frame, ui))
+                .unwrap()
+                .buffer
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        ui.apply(reply_frame(
+            &ui,
+            1,
+            None,
+            None,
+            Some(("A", "painted prose")),
+            vec![],
+        ));
+        assert_eq!(render(&mut ui).matches("painted prose").count(), 1);
+        let painted = ui.view().painted_reply.clone();
+        ui.apply(UiUpdate::LoadFailed {
+            thread_id: "t".into(),
+            generation: ui.view().generation,
+            view_revision: None,
+            message: "fixture refresh failed".into(),
+        });
+        assert_eq!(render(&mut ui).matches("painted prose").count(), 1);
+        let mut evicted = reply_node("A", "");
+        evicted.presentation.body_evicted = true;
+        ui.apply(reply_frame(
+            &ui,
+            2,
+            painted,
+            Some(ReplyDisposition::Saved {
+                ordinal: 0,
+                window_matches: true,
+            }),
+            None,
+            vec![evicted],
+        ));
+        assert_eq!(render(&mut ui).matches("painted prose").count(), 1);
+        ui.apply(reply_frame(
+            &ui,
+            3,
+            None,
+            None,
+            None,
+            vec![reply_node("A", "painted prose saved")],
+        ));
+        let latest = render(&mut ui);
+        assert_eq!(latest.matches("painted prose").count(), 1);
+        assert!(latest.contains("painted prose saved"));
+        ui.apply(reply_frame(
+            &ui,
+            4,
+            None,
+            None,
+            Some(("B", "initial wording")),
+            vec![reply_node("A", "painted prose saved")],
+        ));
+        assert_eq!(render(&mut ui).matches("initial wording").count(), 1);
+        let painted = ui.view().painted_reply.clone();
+        ui.apply(reply_frame(
+            &ui,
+            5,
+            painted,
+            Some(ReplyDisposition::Saved {
+                ordinal: 1,
+                window_matches: false,
+            }),
+            None,
+            vec![
+                reply_node("A", "painted prose saved"),
+                reply_node("B", "canonical wording"),
+            ],
+        ));
+        let latest = render(&mut ui);
+        assert_eq!(latest.matches("canonical wording").count(), 1);
+        assert!(!latest.contains("initial wording"));
+    }
+
+    #[test]
+    fn selected_reply_draw_rejects_late_predecessor_and_never_stages_successor() {
+        use shellboy_protocol::history_reply::ReplyDisposition;
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        ui.view_mut().navigation.request_tail();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
+        let mut render = |ui: &mut UiState<TestHost>| {
+            terminal
+                .draw(|frame| draw(frame, ui))
+                .unwrap()
+                .buffer
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        ui.apply(reply_frame(
+            &ui,
+            1,
+            None,
+            None,
+            Some(("A", "predecessor prose")),
+            vec![],
+        ));
+        assert!(render(&mut ui).contains("predecessor prose"));
+        let painted = ui.view().painted_reply.clone();
+        let late = reply_frame(
+            &ui,
+            2,
+            painted.clone(),
+            Some(ReplyDisposition::NotKept),
+            Some(("B", "obsolete prose")),
+            vec![],
+        );
+        ui.apply(reply_frame(
+            &ui,
+            3,
+            painted,
+            Some(ReplyDisposition::NotKept),
+            Some(("C", "successor prose")),
+            vec![],
+        ));
+        for late in [None, Some(late)] {
+            if let Some(update) = late {
+                ui.apply(update);
+            }
+            let frame = render(&mut ui);
+            assert_eq!(frame.matches("successor prose").count(), 1);
+            assert!(!frame.contains("predecessor prose"));
+            assert!(!frame.contains("obsolete prose"));
+        }
+    }
+
     fn paused() -> UiState<TestHost> {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
