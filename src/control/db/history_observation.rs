@@ -33,26 +33,17 @@ impl Store {
         }
         let instance_id = self.instance_id.clone();
         let clock = self.change_clock.clone();
-        let observer = self.database.clone();
-        let queued_at = std::time::Instant::now();
-        let (mut reply, proof) = inspection_work(move || {
-            let mut db = open_inspection(observer.path())?;
-            observer.observe_inspection(
-                &mut db,
-                "ConversationObserve",
-                queued_at,
-                Some(if shell { "shell" } else { "external" }),
-                |db| {
+        let foreground = holds.capture_foreground(args.thread_id.clone()).await;
+        let requester = Some(if shell { "shell" } else { "external" });
+        let (mut reply, proof) = self
+            .database
+            .call_with_requester(requester, move |db| {
+                Ok((|| {
                     let tx = db.transaction().map_err(sql_error)?;
+                    // The writer orders the stamp, live membership and saved window
+                    // against admission, replacement and settlement.
                     let read_sequence = next_read_sequence();
-                    // Sample before the first SQL read. Retirement follows commit, so
-                    // absence here cannot hide a Saved row behind an older WAL snapshot.
                     let live = clock.observe_reply(&args.thread_id);
-                    let saved_live = live
-                        .as_ref()
-                        .map(|row| saved_reply(&tx, &args.thread_id, &row.reply_id))
-                        .transpose()?
-                        .flatten();
                     let anchor_is_painted = args.painted.as_ref().is_some_and(|painted| {
                         args.node_id.as_ref() == Some(&painted.reply_id)
                             && painted.instance_id == instance_id
@@ -68,14 +59,7 @@ impl Store {
                             {
                                 return Ok::<_, ApiError>(ReplyDisposition::Unavailable);
                             }
-                            let selected = if live
-                                .as_ref()
-                                .is_some_and(|row| row.reply_id == painted.reply_id)
-                            {
-                                saved_live
-                            } else {
-                                saved_reply(&tx, &args.thread_id, &painted.reply_id)?
-                            };
+                            let selected = saved_reply(&tx, &args.thread_id, &painted.reply_id)?;
                             if let Some((ordinal, rowid)) = selected {
                                 let limit =
                                     shellboy_protocol::wire_defaults::MAX_BODY_BYTES as usize;
@@ -136,13 +120,10 @@ impl Store {
                         &tx,
                         &window,
                         &args.observe_node_ids,
-                        &holds,
+                        &foreground,
                         read_sequence,
                     )?);
                     tx.commit().map_err(sql_error)?;
-                    // A save can commit between sampling live and establishing the
-                    // snapshot. Do not offer that already-saved ID as a successor.
-                    let live = live.filter(|_| saved_live.is_none());
                     Ok::<_, ApiError>((
                         ConversationObservation {
                             instance_id,
@@ -153,10 +134,10 @@ impl Store {
                         },
                         proof,
                     ))
-                },
-            )
-        })
-        .await??;
+                })())
+            })
+            .await
+            .map_err(StorageError::into_api_error)??;
         if let (Some(ReplyDisposition::Saved { window_matches, .. }), Some((json, painted))) =
             (&mut reply.painted, proof)
         {
@@ -305,7 +286,7 @@ fn read_observed_window(
         &tx,
         &window,
         &args.observe_node_ids,
-        holds,
+        &|thread, run| holds.inspect_foreground(thread, run),
         sequence,
     )?);
     tx.commit().map_err(sql_error)?;
@@ -316,7 +297,7 @@ fn observe(
     db: &Connection,
     window: &HistoryWindow,
     extra: &[String],
-    holds: &MessageHolds,
+    foreground: &impl Fn(&str, &str) -> std::result::Result<Option<String>, ()>,
     read_sequence: u64,
 ) -> Result<HistoryWindowObservation> {
     let committed_attempts = history::committed_attempt_bindings(
@@ -414,7 +395,7 @@ fn observe(
     Ok(HistoryWindowObservation {
         read_sequence,
         observed_at: chrono::Utc::now().to_rfc3339(),
-        pending: pending(db, &window.thread_id, holds).map_err(sql_error)?,
+        pending: pending(db, &window.thread_id, foreground).map_err(sql_error)?,
         committed_attempts,
         ended_turn_ids: ended_turn_ids(db, window).map_err(sql_error)?,
         activity: activity(db, &window.thread_id)?,
@@ -505,7 +486,7 @@ pub(super) fn pending_by_thread(
 fn pending(
     db: &Connection,
     thread: &str,
-    holds: &MessageHolds,
+    foreground: &impl Fn(&str, &str) -> std::result::Result<Option<String>, ()>,
 ) -> rusqlite::Result<HistoryWindowPending> {
     let mut rows = db.prepare_cached(PENDING_PREFIX_SQL)?;
     let mut candidates = Vec::with_capacity(PENDING_LIMIT * 2);
@@ -585,7 +566,11 @@ fn pending(
             held_by: None,
         });
     }
-    let blockers = holds.read(db, items.iter().map(|item| item.message_id.as_str()))?;
+    let blockers = MessageHolds::read_with(
+        db,
+        items.iter().map(|item| item.message_id.as_str()),
+        foreground,
+    )?;
     for (item, held_by) in items.iter_mut().zip(blockers) {
         item.held_by = held_by;
     }
@@ -682,7 +667,7 @@ mod queue_tests {
                 sender,
                 false,
             );
-            let pending = pending(&db, "thread", &MessageHolds::fixture()).unwrap();
+            let pending = pending(&db, "thread", &|_, _| Ok(None)).unwrap();
             let item = pending
                 .items
                 .iter()
@@ -693,7 +678,7 @@ mod queue_tests {
         }
         db.execute("UPDATE receipt SET hold_reason='run_completion',result_json='{\"deliver\":\"complete\"}' WHERE message_node_id='external'", []).unwrap();
         let completion = |db: &Connection| {
-            pending(db, "thread", &MessageHolds::fixture())
+            pending(db, "thread", &|_, _| Ok(None))
                 .unwrap()
                 .items
                 .into_iter()
@@ -764,7 +749,7 @@ mod queue_tests {
         );
         db.execute("INSERT INTO thread_path VALUES('thread','selected')", [])
             .unwrap();
-        let before = pending(&db, "thread", &MessageHolds::fixture()).unwrap();
+        let before = pending(&db, "thread", &|_, _| Ok(None)).unwrap();
         assert_eq!(
             before
                 .items
@@ -786,7 +771,7 @@ mod queue_tests {
         let tx = db.unchecked_transaction().unwrap();
         tx.execute("INSERT INTO thread_path VALUES('thread','z-first')", [])
             .unwrap();
-        let after = pending(&tx, "thread", &MessageHolds::fixture()).unwrap();
+        let after = pending(&tx, "thread", &|_, _| Ok(None)).unwrap();
         let selected: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM thread_path WHERE node_id='z-first')",
@@ -811,7 +796,7 @@ mod queue_tests {
                 false,
             );
         }
-        let queue = pending(&db, "thread", &MessageHolds::fixture()).unwrap();
+        let queue = pending(&db, "thread", &|_, _| Ok(None)).unwrap();
         assert!(!queue.total_exact);
         assert!(queue.total >= queue.items.len() as u64 && queue.total <= 130);
         assert_eq!(queue.items.len(), 128);
