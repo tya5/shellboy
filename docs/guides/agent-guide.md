@@ -700,8 +700,8 @@ Threads call it directly: `shellboy service endpoint --thread HUB_THREAD --name
 tracker` returns the live loopback port and token. Consume the JSON privately
 in the calling program, then call the service; do not relay it through a model
 turn, log it, or save it. A lookup never starts a stopped service. This applies
-to authenticated local shells, not app pages: Studio AppHost limits an app
-page's name lookup to the app's owning Thread.
+to authenticated local shells, not app pages: a client that hosts app pages
+limits an app page's name lookup to the app's owning Thread.
 
 To observe a particular service execution, take its latest `execution_id` from
 `service list --thread THREAD` (not the service ID). Use `shell get --execution
