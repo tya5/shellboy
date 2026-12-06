@@ -12,6 +12,7 @@ pub(crate) enum Key {
     Run(String),
     ThreadSettled(String),
     ThreadUnavailable(String),
+    AgentHandler(String),
     ShellTerminal(String),
     ShellOutput(String),
     CallerInput(String),

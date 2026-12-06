@@ -745,7 +745,47 @@ impl Control {
             }
             Command::CredentialsSet(args) => self.credentials_set(args, caller.as_ref()).await,
             Command::CredentialsClear(args) => self.credentials_clear(args, caller.as_ref()).await,
-            Command::ConnectionTest(args) => self.connection_test(args, disconnected).await,
+            Command::ConnectionTest(args) => {
+                if let Some(connection) = args.connection.as_deref()
+                    && let Some(definition) = self
+                        .store
+                        .clients
+                        .snapshot()
+                        .connections
+                        .get(connection)
+                        .and_then(|entry| entry.agent.clone())
+                {
+                    if args.post_model.is_some() || caller.is_some() {
+                        return Err(ApiError::new(
+                            ErrorCode::InvalidArgument,
+                            "Agent connection check requires a native caller and no model POST",
+                        ));
+                    }
+                    self.check_agent_connection(connection, definition, request.operation_id)
+                        .await
+                } else {
+                    self.connection_test(args, disconnected).await
+                }
+            }
+            Command::AgentTurnWait(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.wait_agent_handler(args.handler, request.operation_id)
+                    .await
+            }
+            Command::AgentCheckFinish(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.finish_agent_check(args, request.operation_id).await
+            }
             Command::HistorySearch(args) => encode_result(
                 self.index.search_report(&args, disconnected).await?,
                 ErrorCode::InvalidState,

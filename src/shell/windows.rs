@@ -601,7 +601,6 @@ impl ShellSupervisor {
                 resolve_program(&self.config, &cwd, &entries)?,
                 arguments(self.config.shell.kind, script),
             ),
-            #[cfg(test)]
             SpawnProgram::Handler {
                 executable,
                 arguments,

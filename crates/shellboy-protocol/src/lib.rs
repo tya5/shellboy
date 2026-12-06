@@ -10,6 +10,7 @@ pub use api::Api;
 pub use command::Command;
 
 pub mod activity;
+pub mod agent;
 pub mod attachment_reply;
 pub mod compaction_marker;
 pub mod execution;

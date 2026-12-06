@@ -1,6 +1,7 @@
 //! Independent operation admission and per-Thread drivers on one async runtime.
 #[cfg(test)]
 mod agent_delegation;
+mod agent_handlers;
 mod change_clock;
 pub(crate) use change_clock::{ChangeClock, Mark as ChangeMark};
 mod compact;
@@ -180,6 +181,7 @@ pub struct Control {
     compact_tasks: Mutex<HashMap<String, CancellationToken>>,
     boundaries: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     shell: ShellSupervisor,
+    agent_handlers: agent_handlers::AgentHandlers,
     replay: replay::ReplayCache,
     data_dir: PathBuf,
     endpoint: Arc<std::sync::RwLock<Option<crate::app::Endpoint>>>,
@@ -474,6 +476,7 @@ impl Control {
             boundaries: Mutex::new(HashMap::new()),
             compact_tasks: Mutex::new(HashMap::new()),
             shell: ShellSupervisor::new(&config),
+            agent_handlers: agent_handlers::AgentHandlers::default(),
             replay: replay::ReplayCache::new(config.cache.history_bytes),
             data_dir: owner.loaded.data_dir.clone(),
             endpoint: owner.endpoint.clone(),
@@ -1738,6 +1741,7 @@ impl Control {
         {
             workers.shutdown().await;
         }
+        let agent_cleanup = self.agent_handlers.shutdown().await;
         self.live.stop_shells().await;
         self.live.cancel_join_proactive_jobs().await;
         loop {
@@ -1805,7 +1809,7 @@ impl Control {
             })
             .await
             .map_err(storage_error)?;
-        context_result?;
+        context_result.and(agent_cleanup)?;
         if self.storage_failed.load(Ordering::Acquire) {
             return Err(ApiError::new(
                 ErrorCode::SaveFailed,

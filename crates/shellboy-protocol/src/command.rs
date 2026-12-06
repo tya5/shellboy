@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "command", content = "args")]
 pub enum Command {
+    #[serde(rename = "agent.turn.wait")]
+    AgentTurnWait(crate::agent::WaitArgs),
+    #[serde(rename = "agent.check.finish")]
+    AgentCheckFinish(crate::agent::CheckFinishArgs),
     #[serde(rename = "draft.image")]
     DraftImage(DraftImageArgs),
     #[serde(rename = "owner.shutdown")]
@@ -273,6 +277,8 @@ impl Command {
             Self::DraftSubmit(_) => "draft.submit",
             Self::Status(_) => "status",
             Self::ModelList(_) => "model.list",
+            Self::AgentTurnWait(_) => "agent.turn.wait",
+            Self::AgentCheckFinish(_) => "agent.check.finish",
             Self::ThreadList(_) => "thread.list",
             Self::ThreadGet(_) => "thread.get",
             Self::LayerAdd(_) => "layer.add",
@@ -394,7 +400,7 @@ impl Command {
         match self {
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
-            Self::OperationCancel(_) => false,
+            Self::OperationCancel(_) | Self::AgentTurnWait(_) | Self::AgentCheckFinish(_) => false,
             Self::ThreadPrune(args) => args.dry_run,
             Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
             Self::DraftGet(_) | Self::DraftList(_) | Self::DraftRestore(_) => true,
