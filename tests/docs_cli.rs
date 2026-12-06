@@ -54,6 +54,23 @@ async fn offline_docs(root: &Path, args: &[&str]) -> (bool, Value) {
 }
 
 #[tokio::test]
+async fn fresh_docs_search_finds_readme_companions() {
+    let root = tempfile::tempdir().unwrap();
+    for query in ["services", "acp", "studio"] {
+        let (ok, hits) = offline_docs(root.path(), &["search", "--query", query]).await;
+        assert!(ok, "{hits}");
+        let hit = hits["result"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|hit| hit["id"] == "shellboy/readme")
+            .unwrap_or_else(|| panic!("README missing for {query}: {hits}"));
+        assert_advertised_docs_read(root.path(), hit, "Shellboy Services").await;
+    }
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
 async fn docs_search_ref_opens_the_matching_section() {
     let root = tempfile::tempdir().unwrap();
     let (ok, hits) = offline_docs(
