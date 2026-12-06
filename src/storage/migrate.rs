@@ -464,6 +464,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         // The new flags and standalone launch table do not change any FK edges.
         foreign_keys: Some(Impact::IndexOnly),
     },
+    Migration {
+        version: 89,
+        sql: include_str!("../../migrations/next_thread_replacement_reverse.sql"),
+        foreign_keys: Some(Impact::IndexOnly),
+    },
 ];
 
 pub(super) fn pending(version: i64) -> impl Iterator<Item = &'static Migration> {
