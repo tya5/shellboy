@@ -264,7 +264,7 @@ enum BackgroundResult<E, F> {
         thread_id: String,
         epoch: u64,
         generation: u64,
-        pause_notification_epoch: u64,
+        initial_pause_epoch: Option<u64>,
         result: Box<Result<ActivityProjection<F>, E>>,
     },
     SendStarted {
@@ -786,7 +786,6 @@ where
                     generation,
                     visible,
                     epoch: selection.progress_epoch,
-                    pause_notification_epoch: selection.pause_notification_epoch,
                     render_width,
                     known,
                     tool_scope,
@@ -1906,7 +1905,7 @@ where
                                                     thread_id: target,
                                                     epoch,
                                                     generation,
-                                                    pause_notification_epoch,
+                                                    initial_pause_epoch: Some(pause_notification_epoch),
                                                     result: Box::new(result),
                                                 })
                                                 .await;
@@ -2754,9 +2753,13 @@ where
                     result,
                     epoch,
                     generation,
-                    pause_notification_epoch,
+                    initial_pause_epoch,
                 }) => {
-                    selection::handle_initial_activity(&mut selection, &updates, &mut dirty_threads, (thread_id, generation, epoch, pause_notification_epoch), *result).await;
+                    if let Some(pause_epoch) = initial_pause_epoch {
+                        selection::handle_initial_activity(&mut selection, &updates, &mut dirty_threads, (thread_id, generation, epoch, pause_epoch), *result).await;
+                    } else {
+                        selection::publish_activity(&mut selection, &updates, thread_id, generation, epoch, *result).await;
+                    }
                 }
                 Some(BackgroundResult::SendStarted { thread, submission }) => {
                     if !actions.is_closing() {

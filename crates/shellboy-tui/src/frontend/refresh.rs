@@ -17,7 +17,6 @@ pub(super) struct Query {
     pub generation: Option<u64>,
     pub visible: bool,
     pub epoch: u64,
-    pub pause_notification_epoch: u64,
     pub render_width: u16,
     pub tool_scope: Option<ToolObservation>,
     pub known: Vec<KnownSubmission>,
@@ -216,7 +215,6 @@ pub(super) async fn run<H: Host<Error: Clone>>(
         generation,
         visible,
         epoch,
-        pause_notification_epoch,
         render_width,
         tool_scope,
         known,
@@ -237,7 +235,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
             if let Some(revision)=tool_revision {
                 update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
             }
-            let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,pause_notification_epoch,result:Box::new(Err(error))}).await;
+            let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,initial_pause_epoch:None,result:Box::new(Err(error))}).await;
             let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts}).await;
             return;
         };
@@ -286,7 +284,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
         };
         // Activity is owner evidence, not an acknowledgement of the reply cut.
         // Keep the refresh slot held until apply without withholding activity.
-        let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,pause_notification_epoch,result:Box::new(progress)}).await;
+        let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,initial_pause_epoch:None,result:Box::new(progress)}).await;
         if let Some(received_apply) = received_apply { let _ = received_apply.await; }
         let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts}).await;
     }=>{}}
