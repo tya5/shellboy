@@ -1805,6 +1805,48 @@ async fn search_filters_precede_knn_even_beyond_four_hundred_nearer_chunks() {
     f.close().await;
 }
 #[tokio::test]
+async fn history_search_stops_returning_an_indexed_original_after_prune() {
+    let f = Fixture::new(Config::default()).await;
+    f.node("original", "cat source").await;
+    f.payload("summary", "summary", json!({"text":"cat summary"}))
+        .await;
+    f.db.call(|db| {
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('prune-thread','/','','p','m','now');
+            INSERT INTO thread_path VALUES('prune-thread',0,'summary');
+            INSERT INTO replacement VALUES('prune-replacement','summary','prune-key','1','1','completed','now');
+            INSERT INTO replacement_source VALUES('prune-replacement',0,'original',0,NULL);
+            INSERT INTO thread_replacement(thread_id,replacement_id) VALUES('prune-thread','prune-replacement');")?;
+        Ok(())
+    }).await.unwrap();
+    f.service.enqueue_new(&["original".into()]).await.unwrap();
+    f.drain().await;
+    let mut args = search_args("cat", 10);
+    args.thread_id = Some("prune-thread".into());
+    let before = f.service.search_filtered(&args).await.unwrap();
+    assert!(before.iter().any(|hit| hit.node_id == "original"));
+    f.db.call(|db| {
+        use shellboy::history::prune::prune_thread;
+        let tx = db.transaction()?;
+        let preview = prune_thread(&tx, "prune-thread", None, None).unwrap();
+        assert_eq!(preview["source_node_ids"], json!(["original"]));
+        prune_thread(
+            &tx,
+            "prune-thread",
+            None,
+            preview["preview_marker"].as_str(),
+        )
+        .unwrap();
+        tx.commit()?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let after = f.service.search_filtered(&args).await.unwrap();
+    assert!(after.iter().all(|hit| hit.node_id != "original"));
+    f.close().await;
+}
+
+#[tokio::test]
 async fn search_scope_is_selected_path_plus_transitive_completed_replacement_sources() {
     let f = Fixture::new(Config::default()).await;
     for id in [
