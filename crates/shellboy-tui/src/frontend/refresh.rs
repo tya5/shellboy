@@ -82,9 +82,14 @@ async fn read_current<H: Host>(
                 .collect()
         })
         .unwrap_or_default();
+    let anchor = tool_scope.as_ref().and_then(|scope| scope.anchor.as_ref());
+    let (window_anchor, before, after) = match anchor.and_then(|anchor| anchor.node_id.clone()) {
+        Some(node) => (Anchor::Node(node), 24, 25),
+        None => (Anchor::Tail, 49, 0),
+    };
     let cut = owner
         .conversation(
-            history_reader::window_args(thread, Anchor::Tail, 49, 0, pinned),
+            history_reader::window_args(thread, window_anchor, before, after, pinned),
             painted.clone(),
         )
         .await?;
@@ -107,7 +112,13 @@ async fn read_current<H: Host>(
             cut.window,
             None,
             |items| 0..items.len(),
-            |_| shellboy_protocol::command_args::HistoryDisplayPosition::Tail,
+            |source| match anchor.filter(|anchor| anchor.node_id.as_ref() == Some(&source.node_id))
+            {
+                Some(anchor) => shellboy_protocol::command_args::HistoryDisplayPosition::Absolute {
+                    offset: anchor.char_offset as u64,
+                },
+                None => shellboy_protocol::command_args::HistoryDisplayPosition::Tail,
+            },
         )
         .await?;
     let page =
@@ -281,6 +292,7 @@ mod tests {
         let scope = ToolObservation {
             revision: 7,
             view_revision: 3,
+            anchor: None,
             nodes: (0..129)
                 .map(|n| UiNode {
                     node_id: format!("source-{n}"),

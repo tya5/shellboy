@@ -94,6 +94,7 @@ mod refresh_scope_tests {
         ToolObservation {
             revision,
             view_revision,
+            anchor: None,
             nodes: vec![UiNode {
                 node_id: "call".into(),
                 role: "assistant".into(),

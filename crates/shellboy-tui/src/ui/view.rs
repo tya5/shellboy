@@ -66,7 +66,7 @@ pub struct ThreadView<H: Host> {
     pub delivery_read_revision: u64,
     pub(super) tool_refresh: Option<u64>,
     pub(super) tool_refresh_dirty: bool,
-    pub(super) tool_observation_scope: Option<(u64, Vec<String>)>,
+    pub(super) tool_observation_scope: Option<(u64, Option<ViewAnchor>, Vec<String>)>,
     tool_observation_clock: u64,
     tool_observation_checked: Option<(u64, u64)>,
     pub save_retry: bool,
@@ -274,7 +274,11 @@ impl<H: Host> ThreadView<H> {
             })
             .map(|node| node.node_id.clone())
             .collect::<Vec<_>>();
-        let scope = (self.navigation.view_revision, ids);
+        let anchor = self.painted_reply.as_ref().and_then(|_| {
+            self.navigation.anchor.node_id.as_ref()?;
+            Some(self.navigation.anchor.clone())
+        });
+        let scope = (self.navigation.view_revision, anchor.clone(), ids);
         let changed = self.tool_observation_scope.as_ref() != Some(&scope);
         if self.tool_refresh.is_some() {
             self.tool_refresh_dirty |= changed;
@@ -284,7 +288,7 @@ impl<H: Host> ThreadView<H> {
             return None;
         }
         self.tool_refresh_dirty = false;
-        if scope.1.is_empty() {
+        if scope.1.is_none() && scope.2.is_empty() {
             return self.clear_tool_observation();
         }
         let nodes = self.nodes[start..end]
@@ -300,6 +304,7 @@ impl<H: Host> ThreadView<H> {
             generation: self.generation,
             revision,
             view_revision: self.navigation.view_revision,
+            anchor,
             nodes,
         })
     }
@@ -595,6 +600,7 @@ impl<H: Host> ThreadView<H> {
         &mut self,
         cut: &crate::ui_update::ReplyCut,
         nodes: &mut [UiNode],
+        first_ordinal: u64,
     ) -> bool {
         use shellboy_protocol::history_reply::ReplyDisposition;
         if self.painted_reply != cut.requested {
@@ -615,10 +621,25 @@ impl<H: Host> ThreadView<H> {
                     return false;
                 }
             }
-            Some(ReplyDisposition::Saved { window_matches, .. }) => {
-                let Some(saved) = nodes.iter_mut().find(|node| node.node_id == id) else {
+            Some(ReplyDisposition::Saved {
+                ordinal,
+                window_matches,
+            }) => {
+                let Some(saved) = ordinal
+                    .checked_sub(first_ordinal)
+                    .and_then(|index| usize::try_from(index).ok())
+                    .and_then(|index| nodes.get_mut(index))
+                else {
+                    if self.navigation.follow() && !self.navigation.is_rebasing() {
+                        // The tail moved past a saved row; do not append it as live.
+                        self.clear_painted_reply();
+                        return true;
+                    }
                     return false;
                 };
+                if saved.node_id != id {
+                    return false;
+                }
                 if saved.presentation.body_evicted {
                     if !window_matches {
                         return false;
@@ -652,7 +673,17 @@ impl<H: Host> ThreadView<H> {
                 let _ = self.settle_stream(&id);
                 self.painted_reply = None;
             }
-            _ => return false,
+            Some(ReplyDisposition::Unavailable) => {
+                self.status = crate::ui::i18n::local!(
+                    self.language,
+                    "応答の状態を確認できません",
+                    "Cannot verify reply status"
+                )
+                .into();
+                self.promote_status_notice(history_interaction::NoticeKind::Failure);
+                return false;
+            }
+            None => return false,
         }
         true
     }
@@ -672,6 +703,7 @@ impl<H: Host> ThreadView<H> {
                 "Reply not kept"
             )
             .into();
+            self.promote_status_notice(history_interaction::NoticeKind::Info);
         }
         if let Some((stamp, node)) = cut.successor
             && self.navigation.follow()
@@ -2071,7 +2103,10 @@ impl<H: Host> ThreadView<H> {
             bytes += node_storage_bytes(node) + size_of::<UiNode>();
         }
         if let Some(scope) = &self.tool_observation_scope {
-            bytes += string_vec_bytes(&scope.1);
+            bytes += string_vec_bytes(&scope.2);
+            if let Some(anchor) = &scope.1 {
+                bytes += opt_string_bytes(&anchor.node_id);
+            }
         }
         if let Some(item) = &self.history_focus_item {
             bytes += size_of::<history_items::ItemRegion>()

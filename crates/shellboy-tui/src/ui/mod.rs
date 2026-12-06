@@ -1180,13 +1180,30 @@ impl<H: Host> UiState<H> {
             && (view.turn_id != details.turn_id || details.recovery_reason.is_some());
         let read_revision = *read_revision;
         if let Some(cut) = &reply {
-            if !self.view().matches(&thread, generation) {
+            if !self.view().matches(&thread, generation)
+                || tool_facts.as_ref().is_some_and(|facts| {
+                    facts.anchor.as_ref().is_some_and(|anchor| {
+                        self.view().navigation.follow()
+                            || self.view().navigation.view_revision != facts.view_revision
+                            || &self.view().navigation.anchor != anchor
+                    })
+                })
+            {
                 return;
             }
-            let UiUpdate::History { nodes, .. } = &mut history else {
+            let UiUpdate::History {
+                nodes,
+                first_ordinal,
+                ..
+            } = &mut history
+            else {
                 unreachable!()
             };
-            if !self.active_view_mut().prepare_reply_cut(cut, nodes) {
+            if !self
+                .active_view_mut()
+                .prepare_reply_cut(cut, nodes, *first_ordinal)
+            {
+                self.dirty = true;
                 return;
             }
         }
@@ -8191,6 +8208,153 @@ mod tool_refresh_tests {
         }
     }
 
+    #[test]
+    fn selected_reply_draw_recovers_when_saved_reply_has_left_the_tail_window() {
+        use shellboy_protocol::history_reply::ReplyDisposition;
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        ui.view_mut().navigation.request_tail();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
+        let mut render = |ui: &mut UiState<TestHost>| {
+            terminal
+                .draw(|frame| draw(frame, ui))
+                .unwrap()
+                .buffer
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        ui.apply(reply_frame(
+            &ui,
+            1,
+            None,
+            None,
+            Some(("A", "painted former tail")),
+            vec![],
+        ));
+        assert_eq!(render(&mut ui).matches("painted former tail").count(), 1);
+        let painted = ui.view().painted_reply.clone();
+        ui.apply(reply_frame(
+            &ui,
+            2,
+            painted.clone(),
+            Some(ReplyDisposition::Unavailable),
+            Some(("B", "unqualified successor")),
+            vec![],
+        ));
+        let failed = render(&mut ui);
+        assert_eq!(failed.matches("painted former tail").count(), 1);
+        assert!(!failed.contains("unqualified successor"));
+        assert!(failed.contains("Cannot verify reply status"));
+        let mut recovered = reply_frame(
+            &ui,
+            3,
+            painted,
+            Some(ReplyDisposition::Saved {
+                ordinal: 0,
+                window_matches: false,
+            }),
+            Some(("C", "new live tail")),
+            vec![reply_node("last", "new saved tail")],
+        );
+        let UiUpdate::CurrentView { history, .. } = &mut recovered else {
+            unreachable!()
+        };
+        let UiUpdate::History {
+            first_ordinal,
+            total_nodes,
+            ..
+        } = history.as_mut()
+        else {
+            unreachable!()
+        };
+        *first_ordinal = 50;
+        *total_nodes = 51;
+        ui.apply(recovered);
+        let latest = render(&mut ui);
+        assert_eq!(latest.matches("new saved tail").count(), 1);
+        assert_eq!(latest.matches("new live tail").count(), 1);
+        assert!(!latest.contains("painted former tail"));
+        assert!(!latest.contains("Reply not kept"));
+    }
+
+    #[test]
+    fn selected_reply_draw_keeps_paused_anchor_when_centered_cut_saves_it() {
+        use shellboy_protocol::history_reply::ReplyDisposition;
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        ui.view_mut().navigation.request_tail();
+        ui.apply(reply_frame(
+            &ui,
+            1,
+            None,
+            None,
+            Some(("A", "paused painted reply")),
+            vec![],
+        ));
+        let painted = ui.view().painted_reply.clone();
+        let anchor = ViewAnchor {
+            node_id: Some("A".into()),
+            char_offset: 0,
+        };
+        ui.view_mut().navigation.select_reading();
+        ui.view_mut().navigation.anchor = anchor.clone();
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
+        let mut render = |ui: &mut UiState<TestHost>| {
+            terminal
+                .draw(|frame| draw(frame, ui))
+                .unwrap()
+                .buffer
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        assert_eq!(render(&mut ui).matches("paused painted reply").count(), 1);
+        let mut saved = reply_frame(
+            &ui,
+            2,
+            painted,
+            Some(ReplyDisposition::Saved {
+                ordinal: 25,
+                window_matches: false,
+            }),
+            Some(("C", "unseen live tail")),
+            vec![reply_node("A", "paused saved reply")],
+        );
+        let UiUpdate::CurrentView {
+            history,
+            tool_facts,
+            ..
+        } = &mut saved
+        else {
+            unreachable!()
+        };
+        let UiUpdate::History {
+            first_ordinal,
+            total_nodes,
+            ..
+        } = history.as_mut()
+        else {
+            unreachable!()
+        };
+        *first_ordinal = 25;
+        *total_nodes = 100;
+        *tool_facts = Some(ToolObservation {
+            revision: 1,
+            view_revision: ui.view().navigation.view_revision,
+            anchor: Some(ui.view().navigation.anchor.clone()),
+            nodes: vec![],
+        });
+        ui.apply(saved);
+        let latest = render(&mut ui);
+        assert_eq!(latest.matches("paused saved reply").count(), 1);
+        assert!(!latest.contains("paused painted reply"));
+        assert!(!latest.contains("unseen live tail"));
+        assert_eq!(ui.view().navigation.anchor, anchor);
+    }
+
     fn paused() -> UiState<TestHost> {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
@@ -8218,6 +8382,7 @@ mod tool_refresh_tests {
         ToolObservation {
             revision: *revision,
             view_revision: *view_revision,
+            anchor: None,
             nodes: nodes.clone(),
         }
     }
