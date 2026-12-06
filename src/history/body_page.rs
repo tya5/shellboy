@@ -103,7 +103,7 @@ pub(super) fn projected(
 
 /// SQLite's incremental I/O returns the saved UTF-8 JSON directly without
 /// materializing the TEXT column, including for late byte-cursor positions.
-pub(super) fn saved_json(
+pub(crate) fn saved_json(
     db: &Connection,
     rowid: i64,
     start: usize,

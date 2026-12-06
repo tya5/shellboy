@@ -96,6 +96,8 @@ struct Inner {
 }
 
 struct ReplyPermit {
+    run: String,
+    turn: String,
     attempt: String,
     id: String,
 }
@@ -331,13 +333,22 @@ impl ChangeClock {
     }
     // Called by the database worker after admission commits, before another
     // admission, adoption, or selected observation can run.
-    pub(crate) fn reserve_reply(&self, thread: &str, attempt: &str, id: String) {
+    pub(crate) fn reserve_reply(
+        &self,
+        thread: &str,
+        run: &str,
+        turn: &str,
+        attempt: &str,
+        id: String,
+    ) {
         let mut inner = self.lock();
         inner.reasoning_activity.remove(thread);
         inner.text.remove(thread);
         inner.replies.insert(
             thread.into(),
             ReplyPermit {
+                run: run.into(),
+                turn: turn.into(),
                 attempt: attempt.into(),
                 id,
             },
@@ -356,7 +367,7 @@ impl ChangeClock {
     pub(super) fn observe_reply(
         &self,
         thread: &str,
-    ) -> Option<(String, shellboy_protocol::history_reply::LiveReply)> {
+    ) -> Option<shellboy_protocol::history_reply::LiveReply> {
         let inner = self.lock();
         let permit = inner.replies.get(thread)?;
         let entry = inner
@@ -383,19 +394,37 @@ impl ChangeClock {
                 reply.text.push_str(&delta.text);
             }
         }
-        Some((permit.attempt.clone(), reply))
+        Some(reply)
     }
 
     pub(crate) fn retire_reply(&self, thread: &str, attempt: &str) {
+        self.retire_replies(|id, permit| id == thread && permit.attempt == attempt);
+    }
+
+    pub(crate) fn retire_run_reply(&self, run: &str) {
+        self.retire_replies(|_, permit| permit.run == run);
+    }
+
+    pub(super) fn retire_turn_reply(&self, thread: &str, turn: &str) {
+        self.retire_replies(|id, permit| id == thread && permit.turn == turn);
+    }
+
+    pub(super) fn retire_thread_reply(&self, thread: &str) {
+        self.retire_replies(|id, _| id == thread);
+    }
+
+    fn retire_replies(&self, matches: impl Fn(&str, &ReplyPermit) -> bool) {
         let mut inner = self.lock();
-        if inner
+        let removed: Vec<_> = inner
             .replies
-            .get(thread)
-            .is_some_and(|permit| permit.attempt == attempt)
-        {
-            inner.replies.remove(thread);
-            inner.reasoning_activity.remove(thread);
-            inner.text.remove(thread);
+            .iter()
+            .filter(|(thread, permit)| matches(thread, permit))
+            .map(|(thread, _)| thread.clone())
+            .collect();
+        for thread in removed {
+            inner.replies.remove(&thread);
+            inner.reasoning_activity.remove(&thread);
+            inner.text.remove(&thread);
         }
     }
 

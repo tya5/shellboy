@@ -628,6 +628,7 @@ pub(crate) async fn execute_request<C: RequestCaller>(
             .as_ref()
             .map(|_| uuid::Uuid::new_v4().to_string());
         let reply_thread = thread.clone();
+        let reply_run = scope.run.map(str::to_owned);
         let token = cancel.clone();
         let run = scope.run.map(str::to_owned).filter(|_| prepared.is_ok());
         let committed = scope
@@ -657,6 +658,7 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                             let tx = db.transaction()?;
                             state::admit_run_stop_tx(&tx, &run, RunStopAdmission::ModelRequestCeilingReached)?;
                             tx.commit()?;
+                            if let Some(clock) = &reply_clock { clock.retire_run_reply(&run); }
                             return Ok(Admission::RunCeilingReached);
                         }
                         Some((Some(_), _, true)) => {
@@ -667,13 +669,14 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 if let Some(limit) = saved_output_limit {
                     row.manifest["output_limit"] = limit;
                 }
+                let reply_turn = row.scope.turn.clone();
                 admit_attempt(&tx, &saved, row)?;
                 if let Some(link) = link {
                     link(&tx, &saved)?;
                 }
                 tx.commit()?;
-                if let Some((clock, reply_id)) = reply_clock.zip(reply_id) {
-                    clock.reserve_reply(&reply_thread, &saved, reply_id);
+                if let Some((((clock, reply_id), run), turn)) = reply_clock.zip(reply_id).zip(reply_run).zip(reply_turn) {
+                    clock.reserve_reply(&reply_thread, &run, &turn, &saved, reply_id);
                 }
                 Ok(Admission::Committed)
             })

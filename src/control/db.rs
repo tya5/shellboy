@@ -172,6 +172,7 @@ pub struct ReceiptPass {
 
 #[derive(Clone)]
 pub struct Store {
+    pub(super) change_clock: Arc<super::ChangeClock>,
     pub(crate) clients: Arc<crate::model::http::HttpClients>,
     pub database: DbWorker,
     pub config: Arc<Config>,
@@ -228,7 +229,9 @@ impl Store {
         instance_id: String,
     ) -> Self {
         let clients = config.live_connections.clients(&config);
+        let change_clock = Arc::new(super::ChangeClock::new(database.wait_wakes()));
         Self {
+            change_clock,
             index: crate::index::IndexService::with_clients(
                 database.clone(),
                 config.clone(),
@@ -1061,6 +1064,7 @@ impl Store {
     ) -> Result<MutationResult> {
         let instance = self.instance_id.clone();
         let wakes = self.database.wait_wakes();
+        let clock = self.change_clock.clone();
         self.database
             .call(move |db| {
                 let tx = db.transaction()?;
@@ -1084,6 +1088,9 @@ impl Store {
                 save_runtime_outcome(&tx, &instance, &operation_id, &response)?;
                 tx.commit()?;
                 if let Ok(result) = &mut outcome {
+                    for thread in &result.deleted_threads {
+                        clock.retire_thread_reply(thread);
+                    }
                     wakes.publish(std::mem::take(&mut result.wait_keys));
                 }
                 Ok(outcome)
@@ -1352,6 +1359,12 @@ impl Store {
         tx.execute("UPDATE operation_receipt SET state=?2,result_ref_json=?3,reserved_bytes=0 WHERE operation_id=?1",params![operation_id,if saved.error.is_none(){"completed"}else{"failed"},serde_json::to_string(&saved).unwrap()]).map_err(sql_error)?;
         tx.commit().map_err(sql_error)?;
         if let Ok(result) = &mut outcome {
+            for run in &result.stop_runs {
+                self.change_clock.retire_run_reply(run);
+            }
+            for thread in &result.deleted_threads {
+                self.change_clock.retire_thread_reply(thread);
+            }
             self.database
                 .wait_wakes()
                 .publish(std::mem::take(&mut result.wait_keys));
