@@ -592,17 +592,17 @@ impl RequestCaller for ConversationCaller<'_, '_> {
     fn unsuccessful_attempt_committed(
         &mut self,
         attempt: &str,
+        saved_state: &str,
+        error_kind: &str,
         output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     ) {
-        if let Some(limit) = output_limit {
-            self.output_limit = Some(limit);
+        if let Some(outcome) =
+            super::state::saved_attempt_adoption(saved_state, None, Some(error_kind))
+        {
+            self.control
+                .record_attempt_end(&self.snapshot.thread, attempt, outcome, None);
         } else {
-            self.control.record_attempt_end(
-                &self.snapshot.thread,
-                attempt,
-                shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted,
-                None,
-            );
+            self.output_limit = output_limit;
         }
     }
 

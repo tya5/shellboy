@@ -111,6 +111,22 @@ pub(crate) enum AttemptTransition {
     Obsolete,
 }
 
+/// Interpret saved attempt facts for both live delivery and History recovery.
+pub(crate) fn saved_attempt_adoption(
+    state: &str,
+    adoption: Option<&str>,
+    error_kind: Option<&str>,
+) -> Option<shellboy_protocol::event_reply::EventAttemptOutcome> {
+    use shellboy_protocol::event_reply::EventAttemptOutcome::*;
+    match (adoption, state, error_kind) {
+        (Some("adopted"), _, _) => Some(Adopted),
+        (Some("not_adopted"), _, _) | (_, "failed" | "cancelled", _) => Some(NotAdopted),
+        (_, "incomplete", Some("output_limit")) => None,
+        (_, "incomplete", _) => Some(NotAdopted),
+        _ => None,
+    }
+}
+
 pub(super) fn adopt_attempt(
     db: &Connection,
     attempt: &str,

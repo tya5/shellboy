@@ -112,6 +112,7 @@ pub(crate) async fn persist_received_attempt(
         &CancellationToken::new(),
     )
     .await
+    .map(|(usage, _)| usage)
 }
 
 async fn persist_outcome(
@@ -122,7 +123,7 @@ async fn persist_outcome(
     facts: ResponseFacts,
     retry_wait_ms: u64,
     cancel: &CancellationToken,
-) -> Result<StandardUsage, StorageError> {
+) -> Result<(StandardUsage, &'static str), StorageError> {
     let mut rate = facts.rate_metadata();
     rate["applied_wait_ms"] = json!(
         facts
@@ -136,19 +137,21 @@ async fn persist_outcome(
     let cancel = cancel.clone();
     database
         .call(move |db| {
-            write_outcome(
+            let state = if cancel.is_cancelled() {
+                "cancelled"
+            } else {
+                state
+            };
+            let usage = write_outcome(
                 db,
                 &id,
                 &body,
-                if cancel.is_cancelled() {
-                    "cancelled"
-                } else {
-                    state
-                },
+                state,
                 &crate::control::state::now(),
                 Some(rate),
                 http,
-            )
+            )?;
+            Ok((usage, state))
         })
         .await
 }
@@ -512,6 +515,8 @@ pub(crate) trait RequestCaller: Send {
     fn unsuccessful_attempt_committed(
         &mut self,
         _attempt: &str,
+        _saved_state: &str,
+        _error_kind: &str,
         _output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     ) {
     }
@@ -701,7 +706,7 @@ pub(crate) async fn execute_request<C: RequestCaller>(
             } else {
                 "completed"
             };
-            let usage = persist_outcome(
+            let (usage, _) = persist_outcome(
                 scope.database,
                 &attempt,
                 state,
@@ -788,7 +793,7 @@ pub(crate) async fn execute_request<C: RequestCaller>(
             } else {
                 "incomplete"
             };
-            let usage = persist_outcome(
+            let (usage, saved_state) = persist_outcome(
                 scope.database,
                 &attempt,
                 state,
@@ -801,9 +806,9 @@ pub(crate) async fn execute_request<C: RequestCaller>(
             .map_err(storage_error)?;
             caller.unsuccessful_attempt_committed(
                 &attempt,
-                output_limit
-                    .filter(|_| failure.error.kind == "output_limit")
-                    .map(AdmittedOutputLimit::stopped),
+                saved_state,
+                &failure.error.kind,
+                output_limit.map(AdmittedOutputLimit::stopped),
             );
             caller.received(usage);
             if partial && !cancelled && scope.kind == AttemptKind::Conversation {

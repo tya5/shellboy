@@ -273,22 +273,25 @@ fn attempt_outcomes(
                     ))
                 })
                 .optional()?;
+            use shellboy_protocol::event_reply::EventAttemptOutcome;
             let outcome = match saved {
                 None => UnknownAttempt,
-                Some((_, Some(adoption), _)) if adoption == "adopted" => {
-                    match adopted_node.query_row([id], |row| row.get(0)).optional()? {
-                        Some(node_id) => Adopted { node_id },
+                Some((state, adoption, error)) => {
+                    match crate::control::state::saved_attempt_adoption(
+                        &state,
+                        adoption.as_deref(),
+                        error.as_deref(),
+                    ) {
+                        Some(EventAttemptOutcome::Adopted) => {
+                            match adopted_node.query_row([id], |row| row.get(0)).optional()? {
+                                Some(node_id) => Adopted { node_id },
+                                None => Live,
+                            }
+                        }
+                        Some(EventAttemptOutcome::NotAdopted) => NotAdopted,
                         None => Live,
                     }
                 }
-                Some((_, Some(adoption), _)) if adoption == "not_adopted" => NotAdopted,
-                Some((state, _, error))
-                    if matches!(state.as_str(), "failed" | "cancelled")
-                        || (state == "incomplete" && error.as_deref() != Some("output_limit")) =>
-                {
-                    NotAdopted
-                }
-                Some(_) => Live,
             };
             Ok(HistoryAttemptObservation {
                 attempt_id: id.clone(),
