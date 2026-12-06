@@ -648,9 +648,9 @@ pub enum ThreadCommand {
     Delete(ThreadDeleteOptions),
     /// Preview or confirm deletion of an exact set of Threads.
     DeleteSet(ThreadDeleteSetOptions),
-    /// Release this Thread's hold on originals of summaries and spills adopted before a node (irreversible).
+    /// Release originals of eligible summaries and spills in this Thread (irreversible).
     #[command(
-        after_help = "Preview with --dry-run. Read the listed originals and save any knowledge you want to keep before confirming with --confirm MARKER. A changed range requires a new preview. Paid vectors stay stored. GC makes pages reusable; physical shrink requires an explicit offline storage vacuum."
+        after_help = "Preview with --dry-run. Omit --before to include all eligible replacements; otherwise the node is an exclusive cut on the current path. Read the listed originals and save any knowledge you want to keep before confirming with --confirm MARKER. A changed range requires a new preview. Paid vectors stay stored. GC makes pages reusable; physical shrink requires an explicit offline storage vacuum."
     )]
     Prune(ThreadPruneOptions),
     /// Cut this Thread's selected path back to a node; the removed part stays as a child Thread.
