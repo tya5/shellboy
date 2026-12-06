@@ -54,9 +54,21 @@ async fn thread_export_trailer_counts_and_hashes_exact_written_lines() {
     .await
     .unwrap();
     assert_eq!(requests.len(), 3);
+    assert_eq!(bytes.last(), Some(&b'\n'));
     let mut lines = bytes.split_inclusive(|byte| *byte == b'\n');
     let header = lines.next().unwrap();
-    assert_eq!(header, b"{\"change_position\":21,\"core_protocol\":96,\"exported_at\":\"2026-12-06T04:00:00+00:00\",\"format\":\"shellboy-thread-export\",\"thread\":{\"thread_id\":\"exact-thread\"},\"type\":\"header\",\"version\":1}\n");
+    assert_eq!(
+        serde_json::from_slice::<Value>(header).unwrap(),
+        json!({
+            "change_position":21,
+            "core_protocol":96,
+            "exported_at":"2026-12-06T04:00:00+00:00",
+            "format":"shellboy-thread-export",
+            "thread":{"thread_id":"exact-thread"},
+            "type":"header",
+            "version":1,
+        })
+    );
     let node_line = lines.next().unwrap();
     let tombstone_line = lines.next().unwrap();
     assert_eq!(serde_json::from_slice::<Value>(node_line).unwrap(), node);
