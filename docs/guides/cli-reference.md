@@ -176,10 +176,10 @@ separate relay from any concurrent requests. Omit that field to pull work.
 To launch a Thread's agent process, call `agent.process.issue` with the live
 claim's `attempt_id` and a new plain UUID `launch_id`. The relay qualifies both
 IDs on the issue request's connection. The successful response includes the
-ordinary origin tuple and token plus the qualified `result.launch_id`. Keep
-that launch ID fixed across Turns and use it for exact issue replay and
-`agent.process.retire` after the process exits. Exact replay cannot revive a
-retired launch. The token is not a shell record and must not be logged.
+ordinary origin tuple and token plus the qualified `result.launch_id`. Use
+that launch ID for exact issue replay and `agent.process.retire` after process
+exit. Core also retires the origin when the issuing attempt is cancelled or
+retired. Do not use it for later Turns; exact replay cannot revive it. The token is not a shell record and must not be logged.
 If the exchange fails before qualification, the relay returns the incoming
 operation ID and indicates that nothing was sent. If delivery is uncertain,
 it returns the qualified operation ID and, for a process operation, the

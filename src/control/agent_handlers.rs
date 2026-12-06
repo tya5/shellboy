@@ -47,11 +47,15 @@ pub(super) struct OriginOwner {
     connection: String,
     generation: AgentGeneration,
     completion: watch::Receiver<Option<ShellCompletion>>,
+    cancel: CancellationToken,
+    terminal: Arc<std::sync::OnceLock<Arc<Terminal>>>,
 }
 
 impl OriginOwner {
     pub(super) fn is_current(&self, control: &Control) -> bool {
-        self.completion.borrow().is_none()
+        !self.cancel.is_cancelled()
+            && self.terminal.get().is_none()
+            && self.completion.borrow().is_none()
             && self.completion.has_changed().is_ok()
             && control
                 .require_agent_generation(&self.connection, &self.generation)
@@ -539,13 +543,22 @@ impl Control {
                     .split_once(':')
                     .is_some_and(|(prefix, _)| prefix == epoch)
         });
+        let lane = handler.turns.iter().find(|lane| {
+            lane.attempt == args.attempt_id
+                && lane.admitted.load(std::sync::atomic::Ordering::Acquire)
+                && !lane.cancel.is_cancelled()
+                && lane.terminal.get().is_none()
+                && !lane.commands.is_closed()
+        });
         if let Some(process) = handler.processes.get(&args.launch_id) {
             return match process {
-                Some(process) if process.attempt == args.attempt_id => runtime::encode_result(
-                    &process.origin,
-                    ErrorCode::IoFailed,
-                    "Cannot encode process origin",
-                ),
+                Some(process) if process.attempt == args.attempt_id && lane.is_some() => {
+                    runtime::encode_result(
+                        &process.origin,
+                        ErrorCode::IoFailed,
+                        "Cannot encode process origin",
+                    )
+                }
                 _ => Err(ApiError::new(
                     ErrorCode::OperationConflict,
                     "Agent process launch identity is no longer available",
@@ -555,16 +568,7 @@ impl Control {
         self.store
             .operation_epoch
             .validate_new(&args.launch_id, "Agent launch identity has expired")?;
-        let lane = handler
-            .turns
-            .iter()
-            .find(|lane| {
-                lane.attempt == args.attempt_id
-                    && lane.admitted.load(std::sync::atomic::Ordering::Acquire)
-                    && !lane.cancel.is_cancelled()
-                    && lane.terminal.get().is_none()
-                    && !lane.commands.is_closed()
-            })
+        let lane = lane
             .ok_or_else(|| failure("A live claimed Turn is required to launch an agent process"))?;
         let [thread, run, turn] = &lane.scope;
         if handler
@@ -586,6 +590,8 @@ impl Control {
                     connection: args.handler.connection,
                     generation: handler.generation.clone(),
                     completion: handler.completion.clone(),
+                    cancel: lane.cancel.clone(),
+                    terminal: lane.terminal.clone(),
                 }),
             )
             .await;
@@ -632,6 +638,15 @@ impl Control {
         {
             let lane = handler.turns.remove(index);
             handler.retired.insert(lane);
+            for process in handler.processes.values_mut() {
+                if process
+                    .as_ref()
+                    .is_some_and(|process| process.attempt == attempt)
+                    && let Some(process) = process.take()
+                {
+                    self.retire_execution_origin(&process.origin.token).await;
+                }
+            }
         }
     }
 
@@ -1783,32 +1798,36 @@ mod tests {
                 (asked["message_id"].as_str().unwrap().to_owned(), reminder)
             };
             let reply = |message_id: String| Command::MessageReply(crate::protocol::MessageReplyArgs::Text {
-                message_id, text: "reply after launch Turn settled".into(), sender_label: None,
+                message_id, text: "reply from the attempt".into(), sender_label: None,
             });
             let duty = |message_id: String| Command::MessageGet(crate::protocol::MessageTarget {
                 message_id, source_thread_id: None,
             });
             let (message, reminder) = ask("reply with the live process").await;
-            let response = crate::ipc::call(&data, reply(message.clone()), None, Some(origin.clone())).await.unwrap();
+            let refused = crate::ipc::call(&data, reply(message.clone()), None, Some(origin)).await.unwrap();
+            assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
+            assert_eq!(invoke(duty(message.clone()), None).await.0["reply"]["state"], "pending");
+            let live_issue = ProcessIssueArgs {
+                handler: handler.clone(), attempt_id: reminder["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint(),
+            };
+            let (live, _) = invoke(Command::AgentProcessIssue(live_issue.clone()), None).await;
+            let live: Origin = serde_json::from_value(live).unwrap();
+            let response = crate::ipc::call(&data, reply(message.clone()), None, Some(live.clone())).await.unwrap();
             assert!(response.ok, "{:?}", response.error);
             let receipt = invoke(Command::OperationGet(crate::protocol::OperationTarget { operation_id: response.operation_id }), None).await.0;
             assert_eq!(receipt["outcome"]["result"], response.result.unwrap());
-            assert_eq!(invoke(duty(message), None).await.0["reply"]["state"], "replied");
-            assert_eq!(invoke(finish(&reminder, Outcome::Completed), None).await.0["kind"], "reported");
-            wait_run(reminder["run_id"].as_str().unwrap().into()).await;
-            let (message, reminder) = ask("must remain open after process exit").await;
-            let retire = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: issue.launch_id.clone() });
+            assert_eq!(invoke(duty(message.clone()), None).await.0["reply"]["state"], "replied");
+            let retire = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: live_issue.launch_id.clone() });
             let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
             let bytes = serde_json::to_vec(&crate::protocol::Request::new("retire-launch", retire.clone())).unwrap();
             let retired = crate::ipc::relay_line(Ok(&endpoint), &bytes).await;
             let op = retired.operation_id;
             let mut retired = retired.result.unwrap();
-            assert_eq!(retired.as_object_mut().unwrap().remove("launch_id").unwrap(), issue.launch_id);
+            assert_eq!(retired.as_object_mut().unwrap().remove("launch_id").unwrap(), live_issue.launch_id);
             assert_eq!(retired["kind"], "retired");
             assert_eq!(invoke(retire, Some(op)).await.0, retired);
-            let refused = crate::ipc::call(&data, reply(message.clone()), None, Some(origin)).await.unwrap();
+            let refused = crate::ipc::call(&data, reply(message), None, Some(live)).await.unwrap();
             assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
-            assert_eq!(invoke(duty(message), None).await.0["reply"]["state"], "pending");
             let stale = crate::ipc::call(&data, Command::AgentProcessIssue(issue), None, None).await.unwrap();
             assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
             assert_eq!(invoke(finish(&reminder, Outcome::Completed), None).await.0["kind"], "reported");
@@ -1816,6 +1835,9 @@ mod tests {
             let stopped_run = send(&quiet_thread, "stop with counters").await;
             let (stopped, _) = invoke(pull(None), None).await;
             assert_eq!(stopped["run_id"], stopped_run);
+            let cancelled_issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: stopped["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint() };
+            let (stopped_origin, _) = invoke(Command::AgentProcessIssue(cancelled_issue.clone()), None).await;
+            let stopped_origin: Origin = serde_json::from_value(stopped_origin).unwrap();
             let interrupted = invoke(Command::TurnInterrupt(crate::protocol::TurnTarget {
                 turn_id: stopped["turn_id"].as_str().unwrap().into(),
             }), None).await.0;
@@ -1833,6 +1855,10 @@ mod tests {
             let id = stopped["attempt_id"].as_str().unwrap().to_owned();
             let (cancelled, _) = invoke(pull(Some(id.clone())), None).await;
             assert_eq!(cancelled["kind"], "cancelled");
+            let refused = crate::ipc::call(&data, Command::ThreadGet(crate::protocol::ThreadGetArgs { thread_id: Some(quiet_thread.clone()), display: false }), None, Some(stopped_origin)).await.unwrap();
+            assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
+            let stale = crate::ipc::call(&data, Command::AgentProcessIssue(cancelled_issue), None, None).await.unwrap();
+            assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
             let finish_stopped = finish(&stopped, Outcome::Cancelled);
             let (first, finish_id) = invoke(finish_stopped.clone(), None).await;
             assert_eq!(first, cancelled);
