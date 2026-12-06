@@ -581,7 +581,7 @@ record!(DraftSaveResult {
 
 pub use shellboy_protocol::{Command, command_args::*};
 mod command;
-pub(crate) use command::{CommandPolicy, CommandRoute};
+pub(crate) use command::{CommandPolicy, CommandRoute, ObservationCancellation};
 
 pub(crate) mod validation;
 pub use validation::Validate;
