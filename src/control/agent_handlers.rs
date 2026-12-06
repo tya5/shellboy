@@ -450,7 +450,7 @@ mod tests {
                             let edited = invoke(
                                 Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
                                     thread_id: grant["thread_id"].as_str().map(str::to_owned),
-                                    agents: Some(String::new()),
+                                    title: Some("unrelated title edit".into()),
                                     ..Default::default()
                                 })),
                                 None,
@@ -719,7 +719,7 @@ mod tests {
             let quiet_witness = owner.db.call(move |db| {
                 Ok(db.query_row("SELECT u.state,u.answer_node_id IS NULL,a.state,json_extract(u.recovery_reason_json,'$.code') IS NULL FROM turn u JOIN model_attempt a ON a.turn_id=u.id WHERE u.run_id=?1", [&quiet_run], |r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?)))?)
             }).await.unwrap();
-            assert_eq!(quiet_witness, ("stopped".into(), true, "cancelled".into(), true));
+            assert_eq!(quiet_witness, ("stopped".into(), true, "cancelled".into(), true), "{}", std::fs::read_to_string(data.join("turn-child-panic.txt")).unwrap_or_default());
             let crash = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "fixture crash".into() })).await.unwrap();
             let crash = crash.result.unwrap_or_else(|| panic!("{:?}", crash.error));
             let crash_run = crash["run_id"].as_str().unwrap().to_owned();
