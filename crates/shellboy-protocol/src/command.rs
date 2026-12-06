@@ -33,6 +33,8 @@ pub enum Command {
     ThreadList(ThreadListArgs),
     #[serde(rename = "thread.get")]
     ThreadGet(ThreadGetArgs),
+    #[serde(rename = "thread.size")]
+    ThreadSize(ThreadSizeArgs),
     #[serde(rename = "layer.add")]
     LayerAdd(LayerArgs),
     #[serde(rename = "layer.list")]
@@ -275,6 +277,7 @@ impl Command {
             Self::ModelList(_) => "model.list",
             Self::ThreadList(_) => "thread.list",
             Self::ThreadGet(_) => "thread.get",
+            Self::ThreadSize(_) => "thread.size",
             Self::LayerAdd(_) => "layer.add",
             Self::LayerList(_) => "layer.list",
             Self::LayerGet(_) => "layer.get",
@@ -419,6 +422,7 @@ impl Command {
             | Self::ModelList(_)
             | Self::ThreadList(_)
             | Self::ThreadGet(_)
+            | Self::ThreadSize(_)
             | Self::ThreadBranches(_)
             | Self::ArtifactList(_)
             | Self::ArtifactGet(_)

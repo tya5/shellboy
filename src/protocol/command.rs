@@ -36,6 +36,7 @@ impl CommandPolicy for Command {
             Self::ModelList(_) => CommandRoute::Runtime,
             Self::ThreadList(_) => CommandRoute::Database,
             Self::ThreadGet(_) => CommandRoute::Database,
+            Self::ThreadSize(_) => CommandRoute::Runtime,
             Self::LayerAdd(_) => CommandRoute::Runtime,
             Self::LayerList(_) => CommandRoute::Runtime,
             Self::LayerGet(_) | Self::LayerRead(_) => CommandRoute::Runtime,
@@ -188,6 +189,7 @@ impl CommandPolicy for Command {
             | Self::ServiceEndpoint(_)
             | Self::IndexPreview(_)
             | Self::HistorySearch(_)
+            | Self::ThreadSize(_)
             | Self::ShellGet(_)
             | Self::ShellRead(_)
             | Self::AttachmentReload(_)
@@ -368,6 +370,7 @@ impl CommandPolicy for Command {
             | Self::HistoryReceived(_)
             | Self::HistoryRead(_)
             | Self::HistorySearch(_)
+            | Self::ThreadSize(_)
             | Self::HistoryExport(_)
             | Self::HistoryRelations(_)
             | Self::ShellGet(_)
@@ -493,6 +496,7 @@ impl CommandPolicy for Command {
             | Self::HistoryReceived(_)
             | Self::HistoryRead(_)
             | Self::HistorySearch(_)
+            | Self::ThreadSize(_)
             | Self::HistoryExport(_)
             | Self::HistoryRelations(_)
             | Self::ShellGet(_)

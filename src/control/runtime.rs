@@ -238,7 +238,8 @@ impl Control {
         } else {
             let (send, receive) = tokio::sync::watch::channel(None);
             let cancel_observation =
-                matches!(request.command, Command::Wait(_)).then(CancellationToken::new);
+                matches!(request.command, Command::Wait(_) | Command::ThreadSize(_))
+                    .then(CancellationToken::new);
             operations.insert(
                 request.operation_id.clone(),
                 RuntimeOperation {
@@ -790,6 +791,17 @@ impl Control {
                 self.index.retry(args).await?;
                 Ok(json!({"accepted":true}))
             }
+            Command::ThreadSize(args) => encode_result(
+                super::thread_size::measure(
+                    &self.store.database,
+                    args.thread_id,
+                    disconnected,
+                    cancel_observation.expect("thread.size admitted as a cancellable observation"),
+                )
+                .await?,
+                ErrorCode::InvalidState,
+                "Cannot encode Thread storage measurement",
+            ),
             Command::EventsWait(args) => self.runtime_events_wait(args, disconnected).await,
             Command::Wait(args) => {
                 self.runtime_wait(

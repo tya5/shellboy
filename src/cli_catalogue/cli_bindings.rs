@@ -311,6 +311,12 @@ const MEANINGS: &[Meaning] = &[
         None,
     ),
     (
+        OperationId::ThreadSize,
+        &["thread", "size"],
+        &[("thread_id", FieldId::Thread)],
+        None,
+    ),
+    (
         OperationId::LayerAdd,
         &["layer", "add"],
         &[("thread_id", FieldId::Thread)],

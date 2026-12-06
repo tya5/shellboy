@@ -25,6 +25,11 @@ fn operation_label_for(
         OperationId::UsageGet => local!(language, "使用量 · 合計", "Usage · Total"),
         OperationId::ModelList => local!(language, "モデル · 一覧", "Models · List"),
         OperationId::ThreadList => local!(language, "会話 · 一覧", "Conversations · List"),
+        OperationId::ThreadSize => local!(
+            language,
+            "会話 · 保存領域の測定",
+            "Conversation · Measure storage"
+        ),
         OperationId::ThreadGet => local!(language, "会話 · 詳細", "Conversation · Details"),
         OperationId::LayerAdd => {
             local!(language, "指示レイヤー · 追加", "Instruction layers · Add")
@@ -285,6 +290,11 @@ fn operation_meaning_for(
             language,
             "保存された会話のタイトル、親子関係、現在の状態を絞り込んで表示します。",
             "Filter saved conversation titles, parent-child relationships, and current states."
+        ),
+        OperationId::ThreadSize => local!(
+            language,
+            "指定したThreadの保存データを測定し、共有分を分けて表示します。",
+            "Measure storage for one Thread and report shared data separately."
         ),
         OperationId::ThreadGet => local!(
             language,
