@@ -191,6 +191,45 @@ impl Control {
         disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
         debug_assert!(!request.command.requires_receipt());
+        if let Command::ThreadSize(args) = request.command {
+            let id = request.operation_id;
+            let cancel = self.stop.child_token();
+            let (_keep_open, receive) = tokio::sync::watch::channel(None);
+            {
+                use std::collections::hash_map::Entry;
+                match self.runtime_operations.lock().await.entry(id.clone()) {
+                    Entry::Occupied(_) => {
+                        return Err(ApiError::new(
+                            ErrorCode::OperationConflict,
+                            "Operation ID is already in use with different arguments",
+                        ));
+                    }
+                    Entry::Vacant(entry) => {
+                        // Register for public cancellation without reserving a durable receipt.
+                        entry.insert(RuntimeOperation {
+                            fingerprint: json!({"command":Command::ThreadSize(args),"caller":caller}),
+                            deferred_shell_stop: None,
+                            receive,
+                            observation_cancel: ObservationCancel::Active(cancel.clone()),
+                        });
+                    }
+                }
+            }
+            let result = super::thread_size::measure(
+                &self.store.database,
+                args.thread_id,
+                disconnected,
+                cancel,
+            )
+            .await;
+            self.runtime_operations.lock().await.remove(&id);
+            self.changed.notify_waiters();
+            return encode_result(
+                result?,
+                ErrorCode::InvalidState,
+                "Cannot encode Thread storage measurement",
+            );
+        }
         if !request.command.runtime_cancellable() {
             // IndexStatus is an already queued finite DB read, as before.
             return self
@@ -238,8 +277,7 @@ impl Control {
         } else {
             let (send, receive) = tokio::sync::watch::channel(None);
             let cancel_observation =
-                matches!(request.command, Command::Wait(_) | Command::ThreadSize(_))
-                    .then(CancellationToken::new);
+                matches!(request.command, Command::Wait(_)).then(CancellationToken::new);
             operations.insert(
                 request.operation_id.clone(),
                 RuntimeOperation {
@@ -791,17 +829,6 @@ impl Control {
                 self.index.retry(args).await?;
                 Ok(json!({"accepted":true}))
             }
-            Command::ThreadSize(args) => encode_result(
-                super::thread_size::measure(
-                    &self.store.database,
-                    args.thread_id,
-                    disconnected,
-                    cancel_observation.expect("thread.size admitted as a cancellable observation"),
-                )
-                .await?,
-                ErrorCode::InvalidState,
-                "Cannot encode Thread storage measurement",
-            ),
             Command::EventsWait(args) => self.runtime_events_wait(args, disconnected).await,
             Command::Wait(args) => {
                 self.runtime_wait(

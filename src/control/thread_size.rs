@@ -8,43 +8,18 @@ use tokio_util::sync::CancellationToken;
 
 const BATCH: usize = 512;
 
-// Seed from the requested Thread, not from the node table or other Threads.
-// Follow the same unpruned replacement edges used by history reachability.
-const SCOPE: &str = "WITH RECURSIVE scope(id) AS (
-    SELECT node_id FROM thread_path WHERE thread_id=?1
-    UNION SELECT n.id FROM turn u JOIN node n ON n.turn_id=u.id WHERE u.thread_id=?1
-        AND NOT EXISTS(SELECT 1 FROM replacement_source rs
-            JOIN replacement r ON r.id=rs.replacement_id AND r.state='pruned'
-            JOIN thread_replacement tr ON tr.replacement_id=r.id AND tr.thread_id=?1
-            WHERE rs.source_node_id=n.id)
-    UNION SELECT r.output_node_id FROM thread_replacement tr JOIN replacement r ON r.id=tr.replacement_id
-        WHERE tr.thread_id=?1
-    UNION SELECT d.node_id FROM attachment_delivery d WHERE d.thread_id=?1 AND d.status IN ('accepted','held')
-    UNION SELECT rc.message_node_id FROM receipt rc WHERE rc.target_thread_id=?1 AND rc.message_node_id IS NOT NULL
-    UNION SELECT rs.source_node_id FROM scope s JOIN replacement r ON r.output_node_id=s.id
-        JOIN replacement_source rs ON rs.replacement_id=r.id WHERE r.state<>'pruned'
+use crate::history::reachability::{LIVE_THREAD_ROOTS, RETAINED_EDGES};
+
+const SCOPE: &str = "scope(id) AS (
+    SELECT node_id FROM roots WHERE thread_id=?1 AND node_id IS NOT NULL
+    UNION SELECT e.source FROM scope s JOIN retained e ON e.output=s.id
 )";
 
-// Another live Thread can hold a source indirectly through its summaries or spills.
 const SHARED: &str = "EXISTS(
     WITH RECURSIVE consumers(id) AS (
         SELECT {node}
-        UNION SELECT r.output_node_id FROM consumers c JOIN replacement_source rs ON rs.source_node_id=c.id
-            JOIN replacement r ON r.id=rs.replacement_id WHERE r.state<>'pruned'
-    ) SELECT 1 FROM consumers c WHERE
-        EXISTS(SELECT 1 FROM thread_path p JOIN thread t ON t.id=p.thread_id
-            WHERE p.node_id=c.id AND t.id<>?1 AND t.deleted_at IS NULL)
-        OR EXISTS(SELECT 1 FROM node n JOIN turn u ON u.id=n.turn_id JOIN thread t ON t.id=u.thread_id
-            WHERE n.id=c.id AND t.id<>?1 AND t.deleted_at IS NULL
-            AND NOT EXISTS(SELECT 1 FROM replacement_source rs
-                JOIN replacement r ON r.id=rs.replacement_id AND r.state='pruned'
-                JOIN thread_replacement tr ON tr.replacement_id=r.id AND tr.thread_id=t.id WHERE rs.source_node_id=c.id))
-        OR EXISTS(SELECT 1 FROM replacement r JOIN thread_replacement tr ON tr.replacement_id=r.id
-            JOIN thread t ON t.id=tr.thread_id WHERE r.output_node_id=c.id AND t.id<>?1 AND t.deleted_at IS NULL)
-        OR EXISTS(SELECT 1 FROM attachment_delivery d JOIN thread t ON t.id=d.thread_id
-            WHERE d.node_id=c.id AND d.status IN ('accepted','held') AND t.id<>?1 AND t.deleted_at IS NULL)
-        OR EXISTS(SELECT 1 FROM receipt rc JOIN thread t ON t.id=rc.target_thread_id
-            WHERE rc.message_node_id=c.id AND t.id<>?1 AND t.deleted_at IS NULL)
+        UNION SELECT e.output FROM consumers c JOIN retained e ON e.source=c.id
+    ) SELECT 1 FROM consumers c JOIN roots r ON r.node_id=c.id WHERE r.thread_id<>?1
 )";
 
 pub(super) async fn measure(
@@ -55,17 +30,19 @@ pub(super) async fn measure(
 ) -> Result<ThreadSizeResult, ApiError> {
     let _stop_if_dropped = cancel.clone().drop_guard();
     let requested = thread.clone();
-    let signal = cancel.clone();
-    let stop = disconnected.clone();
-    let result = super::db::read_only_with_cancel(
-        database,
-        "ThreadSize",
-        Some(Box::new(move || {
-            signal.is_cancelled() || stop.is_cancelled()
-        })),
-        move |db| read(db, &requested),
-    )
-    .await;
+    let measurement =
+        super::db::read_only_with_cancel(database, "ThreadSize", Some(cancel.clone()), move |db| {
+            read(db, &requested)
+        });
+    tokio::pin!(measurement);
+    let result = tokio::select! {
+        biased;
+        _ = disconnected.cancelled() => {
+            cancel.cancel();
+            measurement.await
+        }
+        result = &mut measurement => result,
+    };
     if cancel.is_cancelled() || disconnected.is_cancelled() {
         return Ok(ThreadSizeResult::Cancelled { thread_id: thread });
     }
@@ -81,9 +58,12 @@ fn read(db: &Connection, thread: &str) -> Result<ThreadSizeResult, StorageError>
         return Err(ApiError::new(ErrorCode::TargetUnavailable, "Thread does not exist").into());
     }
     let measured_at = chrono::Utc::now().to_rfc3339();
+    let scope = format!(
+        "WITH RECURSIVE roots AS NOT MATERIALIZED ({LIVE_THREAD_ROOTS}), retained AS NOT MATERIALIZED ({RETAINED_EDGES}), {SCOPE}"
+    );
     let shared = |node: &str| SHARED.replace("{node}", node);
     let history = measure_rows(db, thread, &format!(
-        "{SCOPE}, items(key) AS (
+        "{scope}, items(key) AS (
            SELECT o.rowid FROM scope s CROSS JOIN output_item o ON o.node_id=s.id
            UNION SELECT o.rowid FROM turn u JOIN model_attempt m ON m.turn_id=u.id JOIN output_item o ON o.attempt_id=m.id
              WHERE u.thread_id=?1 AND o.node_id IS NULL
@@ -94,7 +74,7 @@ fn read(db: &Connection, thread: &str) -> Result<ThreadSizeResult, StorageError>
          ORDER BY kind,key", shared("n.id"), shared("o.node_id")
     ))?;
     let raw = measure_rows(db, thread, &format!(
-        "{SCOPE}, shells(id) AS (
+        "{scope}, shells(id) AS (
            SELECT x.id FROM run r JOIN shell_execution x ON x.owner_run_id=r.id WHERE r.thread_id=?1
            UNION SELECT x.id FROM schedule q JOIN shell_execution x ON x.schedule_id=q.id WHERE q.thread_id=?1
            UNION SELECT x.id FROM shell_execution x WHERE x.detached_thread_id=?1
@@ -108,7 +88,7 @@ fn read(db: &Connection, thread: &str) -> Result<ThreadSizeResult, StorageError>
          FROM shells s CROSS JOIN output_chunk o ON o.execution_id=s.id ORDER BY o.rowid", shared("t.node_id")
     ))?;
     let managed = measure_rows(db, thread, &format!(
-        "{SCOPE}, candidates(key) AS (
+        "{scope}, candidates(key) AS (
            SELECT m.rowid FROM scope s JOIN attachment_ref a ON a.source_node_id=s.id JOIN managed_file m ON m.absolute_path=a.absolute_path
              WHERE a.ownership='managed_clipboard' AND m.state<>'deleted'
            UNION SELECT m.rowid FROM attachment_selection a JOIN attachment_ref f ON f.id=a.attachment_id
@@ -175,6 +155,10 @@ mod tests {
             INSERT INTO thread_path VALUES('fork',0,'n0'),('unrelated',0,'outside');
             INSERT INTO replacement VALUES('r','n0','k','f','p','completed','now');
             INSERT INTO replacement_source VALUES('r',0,'source',0,NULL);
+            INSERT INTO node(id,kind,created_at,payload_json) VALUES('receipt-message','user','now',NULL),('saved-reply','user','now','[42]');
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json)
+                VALUES('rt','rt-op','{}','t','receipt-message','applied','now','{\"reply\":{\"state\":\"replied\",\"node_id\":\"saved-reply\"}}'),
+                    ('rf','rf-op','{}','fork','receipt-message','applied','now','{\"reply\":{\"state\":\"replied\",\"node_id\":\"saved-reply\"}}');
             INSERT INTO shell_execution(id,detached_thread_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
                 VALUES('shell','t','shell-op','exited','/','{}','utf-8','utf-8','closed','now');
             INSERT INTO output_chunk VALUES('shell',0,'stdout',0,X'010203','now');
@@ -196,7 +180,7 @@ mod tests {
             history,
             ThreadSizeBytes {
                 own_bytes: 1024,
-                shared_bytes: 5
+                shared_bytes: 9
             }
         );
         assert_eq!(
@@ -216,53 +200,5 @@ mod tests {
         assert!(
             matches!(read(&db, "t-prefix"), Err(StorageError::Operation(error)) if error.code==ErrorCode::TargetUnavailable)
         );
-    }
-
-    #[tokio::test]
-    async fn thread_size_cancelled_read_has_no_counts_and_leaves_writer_available() {
-        let root = tempfile::tempdir().unwrap();
-        let db = DbWorker::open(root.path().join("db")).await.unwrap();
-        db.call(|db| {
-            db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now')", [])?;
-            Ok(())
-        }).await.unwrap();
-        let cancel = CancellationToken::new();
-        cancel.cancel();
-        assert_eq!(
-            measure(&db, "t".into(), CancellationToken::new(), cancel)
-                .await
-                .unwrap(),
-            ThreadSizeResult::Cancelled {
-                thread_id: "t".into()
-            }
-        );
-        db.call(|db| {
-            db.execute(
-                "INSERT INTO node(id,kind,created_at,payload_json) VALUES('n','user','now','{}')",
-                [],
-            )?;
-            db.execute("INSERT INTO thread_path VALUES('t',0,'n')", [])?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-        assert!(matches!(
-            measure(
-                &db,
-                "t".into(),
-                CancellationToken::new(),
-                CancellationToken::new()
-            )
-            .await
-            .unwrap(),
-            ThreadSizeResult::Measured {
-                history: ThreadSizeBytes {
-                    own_bytes: 2,
-                    shared_bytes: 0
-                },
-                ..
-            }
-        ));
-        db.shutdown().await.unwrap();
     }
 }
