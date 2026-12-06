@@ -412,6 +412,7 @@ pub enum UiUpdate<E, F> {
     PreviewGap {
         thread_id: String,
         generation: u64,
+        attempt_id: Option<String>,
     },
     StreamSettled {
         thread_id: String,

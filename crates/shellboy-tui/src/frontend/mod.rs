@@ -3151,19 +3151,28 @@ where
                     Ok(page) => {
                         let live_text = page.live_text.unwrap_or_default();
                         let resync = page.status == shellboy_protocol::event_reply::EventsWaitStatus::ResyncRequired;
-                        if resync || live_text.iter().any(|live| &live.thread_id == thread && live.gap) {
-                            // With no frame in flight, this ordered update retires any
-                            // already displayed preview before a retained suffix can arrive.
+                        if resync {
                             streams.clear();
                             stream_retry = None;
                             dirty_threads.insert(thread.clone());
                             update(&updates, UiUpdate::PreviewGap {
-                                thread_id: thread.clone(), generation: *generation,
+                                thread_id: thread.clone(), generation: *generation, attempt_id: None,
                             }).await;
                         }
                         let ended = page.attempt_ends.unwrap_or_default().into_iter()
                             .filter(|end| &end.thread_id == thread).map(|end| (end.attempt_id, end.outcome))
                             .collect::<Vec<_>>();
+                        for live in live_text.iter().filter(|live| {
+                            &live.thread_id == thread && live.gap
+                                && !ended.iter().any(|(id, _)| id == &live.attempt_id)
+                        }) {
+                            streams.retire(thread, &live.attempt_id);
+                            dirty_threads.insert(thread.clone());
+                            update(&updates, UiUpdate::PreviewGap {
+                                thread_id: thread.clone(), generation: *generation,
+                                attempt_id: Some(live.attempt_id.clone()),
+                            }).await;
+                        }
                         for (attempt, _) in &ended {
                             streams.retire(thread, attempt);
                         }

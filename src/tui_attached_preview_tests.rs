@@ -417,15 +417,18 @@ async fn preview_gap(still_live: bool) {
         };
         loop {
             let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-            let gap = matches!(&update, UiUpdate::PreviewGap { thread_id, generation }
-                if thread_id == "thread" && *generation == ui.view().generation);
+            let gap = matches!(&update, UiUpdate::PreviewGap { thread_id, generation, attempt_id }
+                if thread_id == "thread" && *generation == ui.view().generation
+                    && attempt_id.as_deref() == still_live.then_some("fixture-attempt"));
             ui.apply(update);
             if gap {
-                assert!(
-                    !ui.view()
+                assert_eq!(
+                    ui.view()
                         .nodes()
                         .iter()
-                        .any(|node| node.node_id == "fixture-attempt")
+                        .any(|node| node.node_id == "fixture-attempt"),
+                    !still_live,
+                    "only an exact gap invalidates the visible attempt"
                 );
                 break;
             }

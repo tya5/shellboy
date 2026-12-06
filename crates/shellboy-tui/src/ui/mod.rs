@@ -2072,13 +2072,20 @@ impl<H: Host> UiState<H> {
             UiUpdate::PreviewGap {
                 thread_id,
                 generation,
+                attempt_id,
             } => {
                 let view = self.active_view_mut();
                 if view.matches(&thread_id, generation) {
-                    view.activity.clear_receive_observation();
-                    view.clear_unconfirmed_preview();
-                    let retired = view.settle_other_streams("");
-                    self.deferred_actions.extend(retired);
+                    if let Some(attempt) = attempt_id {
+                        view.activity.clear_receive_for(&attempt);
+                        if let Some(action) = view.settle_stream(&attempt) {
+                            self.deferred_actions.push(action);
+                        }
+                    } else {
+                        // Cursor loss says nothing about which visible body was adopted.
+                        view.activity.clear_receive_observation();
+                        view.clear_unconfirmed_preview();
+                    }
                 }
             }
             UiUpdate::PreviewEnded {
@@ -8131,6 +8138,14 @@ mod tool_refresh_tests {
             attempts: vec![("attempt".into(), outcome)],
         };
         ui.apply(stream());
+        frame(&mut ui, 1);
+        // One event page can carry a gap for the newer attempt and an
+        // adopted end for the older one. Paint each ordered delivery.
+        ui.apply(UiUpdate::PreviewGap {
+            thread_id: "t".into(),
+            generation,
+            attempt_id: Some("newer".into()),
+        });
         frame(&mut ui, 1);
         ui.apply(end(Adopted));
         frame(&mut ui, 1);

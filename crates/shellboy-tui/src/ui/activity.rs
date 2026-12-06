@@ -208,6 +208,17 @@ impl<F: PartialEq> ActivityView<F> {
         self.early_receive = None;
     }
 
+    pub(super) fn clear_receive_for(&mut self, attempt: &str) {
+        for candidate in [&mut self.receive, &mut self.early_receive] {
+            if candidate
+                .as_ref()
+                .is_some_and(|observation| observation.attempt == attempt)
+            {
+                *candidate = None;
+            }
+        }
+    }
+
     /// Headers and any body bytes are liveness observations, not assistant text.
     /// Keep one candidate when an observation precedes its saved projection.
     pub fn receive_at(&mut self, attempt: &str, at: Instant) -> bool {
