@@ -911,6 +911,8 @@ fn field_label_for(id: FieldId, language: crate::shared::startup::UiLanguage) ->
         FieldId::EndMessageOnly => local!(language, "終了メッセージのみ", "End message only"),
         FieldId::Parts => local!(language, "要約partの一覧", "Summary parts"),
         FieldId::Display => local!(language, "表示ソースの末尾", "Display source tail"),
+        FieldId::FileOffset => local!(language, "バイト位置", "Byte offset"),
+        FieldId::FileIdentity => local!(language, "ファイルの識別情報", "File identity"),
         FieldId::DisplayOffset => local!(language, "表示ソースの位置", "Display source offset"),
         FieldId::DisplayFromEnd => local!(
             language,
@@ -1473,6 +1475,16 @@ fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> 
             language,
             "原文ではなく表示ソースの末尾を取得します。最初の頁は型付きの概要を含みます。位置・要約part・終了メッセージとは同時に指定できません。",
             "Read the display-source tail rather than original text; the first page includes a typed outline. Do not combine with an offset, summary parts or end message only."
+        ),
+        FieldId::FileOffset => local!(
+            language,
+            "前のページの次の位置を指定します。",
+            "Use the next offset from the previous page."
+        ),
+        FieldId::FileIdentity => local!(
+            language,
+            "前のページの識別情報をJSONで指定します。",
+            "Use the previous page’s identity JSON object."
         ),
         FieldId::DisplayOffset => local!(
             language,

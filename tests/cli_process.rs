@@ -3673,3 +3673,130 @@ fn welcome_banner_matches_the_binary_product_version() {
     let (product, _) = version.split_once(" (protocol ").unwrap();
     assert_eq!(shellboy_tui::welcome::version_banner().content, product);
 }
+
+#[tokio::test]
+async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use shellboy::protocol::{Command as Wire, FilePage, FileReadArgs, MAX_FILE_PAGE_BYTES};
+    use std::{io::Write, process::Stdio};
+    use tokio::io::BufReader;
+
+    crate::test_watchdog::watchdog("native file.read pages", async {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, "").unwrap();
+        let cli = || {
+            let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"));
+            cmd.env_clear()
+                .kill_on_drop(true)
+                .current_dir(root.path())
+                .arg("--data-dir")
+                .arg(&data)
+                .arg("--config")
+                .arg(&config);
+            cmd
+        };
+        let mut owner = cli()
+            .arg("serve")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = BufReader::new(owner.stdout.take().unwrap());
+        crate::serve_stdout::wait_for_serve_ready(&mut stdout).await;
+
+        let work = root.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let path = work.join("bytes.bin");
+        let bytes: Vec<_> = (0..MAX_FILE_PAGE_BYTES).map(|i| (i % 251) as u8).collect();
+        let tail = b"\x00\xffend";
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(&bytes).unwrap();
+        file.write_all(tail).unwrap();
+        drop(file);
+        let created = cli()
+            .args(["thread", "create", "--cwd"])
+            .arg(&work)
+            .output()
+            .await
+            .unwrap();
+        assert!(created.status.success(), "{created:?}");
+        let created: Value = serde_json::from_slice(&created.stdout).unwrap();
+        let thread = created["result"]["thread_id"].as_str().unwrap();
+        let first = cli()
+            .args(["file", "read", "bytes.bin", "--thread", thread])
+            .output()
+            .await
+            .unwrap();
+        assert!(first.status.success(), "{}", first.status);
+        let response: shellboy::protocol::Response<FilePage> =
+            serde_json::from_slice(&first.stdout).unwrap();
+        let page = response.result.unwrap();
+        assert_eq!(page.identity.size, (bytes.len() + tail.len()) as u64);
+        assert_eq!(page.next_offset, Some(bytes.len() as u64));
+        assert!(STANDARD.decode(&page.bytes_base64).unwrap() == bytes);
+
+        let args = FileReadArgs {
+            path: path.to_str().unwrap().to_owned(),
+            offset: page.next_offset.unwrap(),
+            expected: Some(page.identity.clone()),
+        };
+        let call = |args| shellboy::ipc::call(&data, Wire::FileRead(args), None, None);
+        let reply = call(args.clone()).await.unwrap();
+        let last: FilePage = serde_json::from_value(reply.result.unwrap()).unwrap();
+        assert_eq!(last.identity, page.identity);
+        assert_eq!(last.next_offset, None);
+        assert_eq!(STANDARD.decode(last.bytes_base64).unwrap(), tail);
+
+        // Replacement has the same size. The path now names a different file.
+        let replacement = work.join("replacement");
+        std::fs::File::create(&replacement)
+            .unwrap()
+            .set_len(page.identity.size)
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        let conflict = call(args.clone()).await.unwrap().error.unwrap();
+        assert_eq!(
+            conflict.code,
+            shellboy::protocol::ErrorCode::OperationConflict
+        );
+        assert_eq!(conflict.details.unwrap()["reason"], "file_changed");
+        let refusal = call(FileReadArgs {
+            path: work.to_str().unwrap().into(),
+            offset: 0,
+            expected: None,
+        })
+        .await
+        .unwrap()
+        .error
+        .unwrap();
+        assert_eq!(
+            refusal.code,
+            shellboy::protocol::ErrorCode::TargetUnavailable
+        );
+        let invalid = call(FileReadArgs {
+            expected: None,
+            ..args
+        })
+        .await
+        .unwrap()
+        .error
+        .unwrap();
+        assert_eq!(invalid.code, shellboy::protocol::ErrorCode::InvalidArgument);
+
+        assert!(
+            cli()
+                .arg("shutdown")
+                .output()
+                .await
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(owner.wait().await.unwrap().success());
+    })
+    .await
+    .unwrap();
+}
