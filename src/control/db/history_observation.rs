@@ -85,7 +85,11 @@ impl Store {
                 "Conversation observation serialization failed",
             )
         })?;
-        MutationResult::value(history::rpc::finish("conversation.observe", operation, value)?)
+        MutationResult::value(history::rpc::finish(
+            "conversation.observe",
+            operation,
+            value,
+        )?)
     }
 
     pub(in crate::control) async fn observe_history_window(
