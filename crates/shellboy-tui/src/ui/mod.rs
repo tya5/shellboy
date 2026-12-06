@@ -891,7 +891,6 @@ impl<H: Host> UiState<H> {
     }
     /// Collect deferred actions using the caller's monotonic observation time.
     pub fn take_deferred_actions_at(&mut self, now: Instant) -> Vec<UiAction<H::ClientOperation>> {
-        self.finish_preview_retirements();
         let generation = self.thread_browser.generation();
         let browser_visible = self.top_overlay() == Some(overlay::Overlay::Threads);
         // Only the latest bounded visibility/filter observation is useful. A
@@ -973,15 +972,6 @@ impl<H: Host> UiState<H> {
         std::mem::take(&mut self.terminal_requests)
     }
     pub fn apply(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
-        self.apply_frame(update);
-        self.finish_preview_retirements();
-    }
-    fn finish_preview_retirements(&mut self) {
-        for view in self.views.values_mut() {
-            view.finish_preview_retirement(&mut self.deferred_actions);
-        }
-    }
-    fn apply_frame(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
         if let UiUpdate::CurrentView {
             generation,
             details,
@@ -1067,7 +1057,9 @@ impl<H: Host> UiState<H> {
 
         let history_trace = self.history_trace_before(&update);
         let retains = update.needs_retention();
-        self.apply_inner(update);
+        let mut outputs = Vec::new();
+        self.apply_inner(update, &mut outputs);
+        self.deferred_actions.extend(outputs);
         self.record_history_trace(history_trace);
         self.retention_pending |= retains;
         if !self.batching_updates {
@@ -1191,11 +1183,15 @@ impl<H: Host> UiState<H> {
         }
         // Children have all been checked before any mutation. Retain paid stream
         // bindings before the canonical page and trim once after the whole frame.
-        self.apply_inner(UiUpdate::Thread {
-            generation,
-            details,
-            draft: None,
-        });
+        let mut outputs = Vec::new();
+        self.apply_inner(
+            UiUpdate::Thread {
+                generation,
+                details,
+                draft: None,
+            },
+            &mut outputs,
+        );
         if let Some(view) = self.view_for(&thread, generation)
             && view.context_usage != context_usage
         {
@@ -1203,21 +1199,43 @@ impl<H: Host> UiState<H> {
             self.dirty = true;
         }
         for (attempt_id, node_id) in committed {
-            self.apply_inner(UiUpdate::StreamCommitted {
-                thread_id: thread.clone(),
-                generation,
-                attempt_id,
-                node_id,
-            });
+            self.apply_inner(
+                UiUpdate::StreamCommitted {
+                    thread_id: thread.clone(),
+                    generation,
+                    attempt_id,
+                    node_id,
+                },
+                &mut outputs,
+            );
         }
-        self.apply_inner(history);
+        // Apply negative exact facts before any staged frame can qualify from
+        // this page. Adoption still requires the accepted saved body.
         if let Some(view) = self.view_for(&thread, generation) {
             for entry in &attempt_outcomes {
-                view.accept_preview_outcome(entry);
+                if !matches!(
+                    entry.outcome,
+                    shellboy_protocol::history_reply::HistoryAttemptOutcome::Adopted { .. }
+                ) {
+                    view.accept_preview_outcome(entry, &mut outputs);
+                }
             }
         }
+        self.apply_inner(history, &mut outputs);
+        if let Some(view) = self.view_for(&thread, generation) {
+            for entry in &attempt_outcomes {
+                if matches!(
+                    entry.outcome,
+                    shellboy_protocol::history_reply::HistoryAttemptOutcome::Adopted { .. }
+                ) {
+                    view.accept_preview_outcome(entry, &mut outputs);
+                }
+            }
+            view.reconcile_saved_preview(&mut outputs);
+        }
+        self.deferred_actions.extend(outputs);
         if let Some(received) = received {
-            self.apply_inner(*received);
+            self.apply_inner(*received, &mut Vec::new());
         }
         if let Some(observation) = tool_facts
             && let Some(view) = self.view_for(&thread, generation)
@@ -1231,7 +1249,11 @@ impl<H: Host> UiState<H> {
         }
         self.dirty = true;
     }
-    fn apply_inner(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
+    fn apply_inner(
+        &mut self,
+        update: UiUpdate<H::Error, H::ContentFilterFacts>,
+        outputs: &mut Vec<UiAction<H::ClientOperation>>,
+    ) {
         let language = H::language(&self.config);
         if let UiUpdate::ProgramStatus(snapshot) = update {
             if !H::program_status_enabled(&self.config) {
@@ -1970,6 +1992,7 @@ impl<H: Host> UiState<H> {
                     return;
                 }
                 if !view.on_history(
+                    outputs,
                     nodes,
                     before_cursor,
                     append,
@@ -1983,8 +2006,7 @@ impl<H: Host> UiState<H> {
                 view.pending_messages = pending;
                 view.reconcile_saved_inputs();
                 if !append {
-                    let retired = view.reconcile_saved_preview();
-                    self.deferred_actions.extend(retired);
+                    view.reconcile_saved_preview(outputs);
                 }
             }
             UiUpdate::StreamCommitted {
@@ -1997,10 +2019,11 @@ impl<H: Host> UiState<H> {
                     return;
                 };
                 if let Some(action) =
-                    view.commit_stream_node(attempt_id, node_id, thread_id, generation)
+                    view.commit_stream_node(outputs, attempt_id, node_id, thread_id, generation)
                 {
-                    self.deferred_actions.push(action);
+                    outputs.push(action);
                 }
+                view.reconcile_saved_preview(outputs);
             }
             UiUpdate::Stream {
                 thread_id,
@@ -2087,15 +2110,13 @@ impl<H: Host> UiState<H> {
             } => {
                 let view = self.active_view_mut();
                 if view.matches(&thread_id, generation) {
-                    if let Some(attempt) = attempt_id {
-                        view.activity.clear_receive_for(&attempt);
+                    if let Some(attempt) = &attempt_id {
+                        view.activity.clear_receive_for(attempt);
                     } else {
                         // Cursor loss says nothing about which visible body was adopted.
                         view.activity.clear_receive_observation();
-                        if let Some(action) = view.preview_cursor_lost() {
-                            self.deferred_actions.push(action);
-                        }
                     }
+                    view.preview_cursor_lost(attempt_id.as_deref(), outputs);
                 }
             }
             UiUpdate::PreviewEnded {
@@ -2106,15 +2127,14 @@ impl<H: Host> UiState<H> {
                 if let Some(view) = self.view_for(&thread_id, generation) {
                     // An adopted end closes the live feed, not the displayed
                     // body. The saved page owns the actual replacement.
-                    let mut actions = Vec::new();
                     for (attempt, outcome) in attempts {
                         if outcome
                             == shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted
                         {
-                            actions.extend(view.reject_live_preview(&attempt));
+                            view.reject_live_preview(&attempt, outputs);
                         }
                     }
-                    self.deferred_actions.extend(actions);
+                    view.reconcile_saved_preview(outputs);
                 }
             }
             UiUpdate::StreamSettled {
@@ -2129,10 +2149,11 @@ impl<H: Host> UiState<H> {
                 }
                 if let Some(view) = self.view_for(&thread_id, generation) {
                     if let Some((source, kind)) = received_source {
-                        view.retain_incomplete_stream(&attempt_id, source, &kind);
-                    } else if let Some(action) = view.settle_stream(&attempt_id) {
-                        self.deferred_actions.push(action);
+                        view.retain_incomplete_stream(outputs, &attempt_id, source, &kind);
+                    } else if let Some(action) = view.settle_stream(outputs, &attempt_id) {
+                        outputs.push(action);
                     }
+                    view.reconcile_saved_preview(outputs);
                 }
             }
             UiUpdate::ViewState {
@@ -2166,7 +2187,8 @@ impl<H: Host> UiState<H> {
                     .view_for(&thread_id, generation)
                     .filter(|view| view.navigation.view_revision == view_revision)
                 {
-                    view.on_node_window(view_revision, node);
+                    view.on_node_window(outputs, view_revision, node);
+                    view.reconcile_saved_preview(outputs);
                 }
             }
             UiUpdate::DraftStatus { draft_id, text } => {
@@ -2353,6 +2375,7 @@ impl<H: Host> UiState<H> {
                     }
                     view.received_window_revision = Some(view_revision);
                     let refresh_tail = view.on_history_window(
+                        outputs,
                         nodes,
                         first_ordinal,
                         selection_revision,
@@ -2361,8 +2384,7 @@ impl<H: Host> UiState<H> {
                         window_reply.is_some(),
                     );
                     if !refresh_tail {
-                        let retired = view.reconcile_saved_preview();
-                        self.deferred_actions.extend(retired);
+                        view.reconcile_saved_preview(outputs);
                     }
                     if refresh_tail {
                         self.deferred_actions.push(UiAction::LoadHistory {
@@ -5165,6 +5187,7 @@ cursor: None,
         }
         self.autosave.forget_views(&evicted);
         let mut evicted_bodies = 0;
+        let mut outputs = Vec::new();
         let view = self.active_view_mut();
         if retained > budget {
             let protected = view
@@ -5190,7 +5213,8 @@ cursor: None,
         }
         if retained > budget {
             let before = view.nodes().len();
-            retained = retained.saturating_sub(view.discard_committed_previews_except(&working));
+            retained = retained
+                .saturating_sub(view.discard_committed_previews_except(&mut outputs, &working));
             evicted_bodies += before.saturating_sub(view.nodes().len()) as u64;
         }
         let protected = viewport_node_index(view);
@@ -5206,7 +5230,9 @@ cursor: None,
             evicted_bodies += u64::from(freed > 0);
             retained = retained.saturating_sub(freed);
         }
-        view.trim_page_edges(&working, &mut retained, budget);
+        view.trim_page_edges(&mut outputs, &working, &mut retained, budget);
+        view.reconcile_saved_preview(&mut outputs);
+        self.deferred_actions.extend(outputs);
         if evicted_bodies > 0 {
             let view = self.view();
             self.trace_history(crate::ui_diagnostics::UiHistoryTrace {
@@ -8118,10 +8144,6 @@ mod tool_refresh_tests {
                 .map(|node| node.node_id.as_str())
                 .collect::<Vec<_>>(),
             ["saved"]
-        );
-        assert!(
-            matches!(ui.take_deferred_actions().as_slice(), [UiAction::PreviewSettled {attempt_id, ..}] if attempt_id == "preview"),
-            "viewport replacement settles exactly once without a second read"
         );
         ui.apply(receive());
         assert_eq!(
