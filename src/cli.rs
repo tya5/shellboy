@@ -86,6 +86,12 @@ pub struct ServeArgs {
 }
 
 #[derive(Debug, Clone, Subcommand)]
+pub enum HandlerCommand {
+    /// Read one native request per stdin line and write one response per stdout line.
+    Connect,
+}
+
+#[derive(Debug, Clone, Subcommand)]
 pub enum CliCommand {
     /// Start an owner without a terminal; requires an explicit --data-dir.
     Serve(ServeArgs),
@@ -121,6 +127,11 @@ pub enum CliCommand {
     Connection {
         #[command(subcommand)]
         command: ConnectionCommand,
+    },
+    /// Relay handler JSONL requests to the launching owner.
+    Handler {
+        #[command(subcommand)]
+        command: HandlerCommand,
     },
     /// Read saved model usage and separate timing totals; no model call.
     Usage {
@@ -2571,6 +2582,7 @@ impl Cli {
             }
             CliCommand::Serve(_)
             | CliCommand::Shutdown
+            | CliCommand::Handler { .. }
             | CliCommand::Chat(_)
             | CliCommand::Exec(_)
             | CliCommand::Docs { .. }

@@ -3673,3 +3673,105 @@ fn welcome_banner_matches_the_binary_product_version() {
     let (product, _) = version.split_once(" (protocol ").unwrap();
     assert_eq!(shellboy_tui::welcome::version_banner().content, product);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handler_connect_relays_native_envelopes_in_order() {
+    use shellboy::protocol::{ApiError, Command, ErrorCode, Request, Response};
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let owner = DataOwner::start(
+        Some(config),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    let (send, mut incoming) = tokio::sync::mpsc::channel(4);
+    let server = LocalServer::bind(&owner, send).await.unwrap();
+    let endpoint: shellboy::app::Endpoint = serde_json::from_slice(
+        &std::fs::read(owner.loaded.data_dir.join("endpoint.json")).unwrap(),
+    )
+    .unwrap();
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .args(["handler", "connect"])
+        .env("SHELLBOY_DATA_DIR", &owner.loaded.data_dir)
+        .env("SHELLBOY_INSTANCE_ID", &endpoint.instance_id)
+        .env_remove("SHELLBOY_SOCKET")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut replies = BufReader::new(child.stdout.take().unwrap()).lines();
+    let expected = Request::new(
+        "relay-append",
+        Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
+            handler: shellboy_protocol::agent::HandlerKey {
+                connection: "fixture".into(),
+                token: "test-token".into(),
+            },
+            attempt_id: "attempt".into(),
+            update: shellboy_protocol::agent::Update::Text {
+                delta: "one\ntwo".into(),
+            },
+        }),
+    );
+    let mut wrong_version = expected.clone();
+    wrong_version.protocol_version += 1;
+    wrong_version.operation_id = "version-check".into();
+    let peer = async {
+        let item: shellboy::ipc::Invocation = incoming.recv().await.unwrap();
+        assert_eq!(item.request, expected);
+        item.reply
+            .send(Response::success(
+                "relay-append",
+                serde_json::json!({"kind":"accepted"}),
+            ))
+            .unwrap();
+        let item = incoming.recv().await.unwrap();
+        assert_eq!(item.request, expected);
+        item.reply
+            .send(Response::failure(
+                "relay-append",
+                ApiError::new(ErrorCode::OperationConflict, "fixture refusal"),
+            ))
+            .unwrap();
+    };
+    let handler = async {
+        input.write_all(b"{\n").await.unwrap();
+        for request in [&wrong_version, &expected, &expected] {
+            input
+                .write_all(&serde_json::to_vec(request).unwrap())
+                .await
+                .unwrap();
+            input.write_all(b"\n").await.unwrap();
+        }
+        drop(input);
+        let mut read = async || -> Response<Value> {
+            serde_json::from_str(&replies.next_line().await.unwrap().unwrap()).unwrap()
+        };
+        assert_eq!(read().await.error.unwrap().code, ErrorCode::InvalidArgument);
+        let version = read().await;
+        assert_eq!(version.operation_id, "version-check");
+        assert_eq!(version.error.unwrap().code, ErrorCode::ProtocolMismatch);
+        assert_eq!(read().await.result.unwrap()["kind"], "accepted");
+        let refused = read().await;
+        assert_eq!(refused.operation_id, "relay-append");
+        assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
+        assert!(replies.next_line().await.unwrap().is_none());
+        assert!(child.wait().await.unwrap().success());
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        tokio::join!(peer, handler);
+    })
+    .await
+    .expect("handler relay did not complete");
+    assert!(incoming.try_recv().is_err());
+    server.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}

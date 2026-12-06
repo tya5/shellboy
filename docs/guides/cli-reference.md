@@ -18,6 +18,7 @@ Bump the Core-owned number only when documented CLI behavior changes incompatibl
 | --- | --- |
 | Ordinary owner RPC | One JSON response on stdout per invocation, including typed errors. Check `ok` before consuming `result`; there is no `--json` switch to enable this. |
 | `chat` / `chat --json` | Human-readable text by default; with `--json`, a stream of one JSON event per line, not one RPC response for the session. |
+| `handler connect` | One native request per stdin line, one native response per stdout line. |
 | `protocol schema` | The JSON schema itself on stdout, not a `result` envelope. |
 | `exec` | The validated result on stdout when available, JSON diagnostics on stderr, and `exec`-specific exit codes. Do not look for an RPC envelope in its output. |
 
@@ -152,6 +153,25 @@ For important changes, explicitly retain an ID in the already known same-instanc
 For a received ask, History's `provenance.message.expect_reply: true` identifies the ask, and its `node_id` is the message ID even after a reply. Read current reply state with `shellboy message get --message MESSAGE_ID`; History does not report reply state or the reply node for the ask.
 
 `message send` `delivery_status=accepted|held|applied|cancelled` describes acceptance/application. `assignment=new_run|new_turn|existing_turn` includes both run_id and turn_id; saved assignment never changes. `assignment=pending` has neither; query `message get` later for initial assignment. A successful send does not mean the recipient has replied. For reply-expected messages inspect `reply.state` and retrieve `reply.node_id` when replied; acceptance is not a reply. For non-reply completion observations, `end_message_node_id` remains available for source retrieval when present.
+
+### Handler stdio relay
+
+An owner-launched native agent handler can spawn `shellboy handler connect`
+with piped stdin and stdout. It uses the owner selected by the inherited
+`SHELLBOY_DATA_DIR` and `SHELLBOY_INSTANCE_ID`; it never starts an owner or
+follows a replacement. Use a matching Shellboy executable.
+
+Send one compact JSON object per line, using the native request envelope
+(`protocol_version`, `operation_id`, `command`, `args`, optional `origin`).
+Use the launch-provided `SHELLBOY_AGENT_CONNECTION` and
+`SHELLBOY_AGENT_HANDLER_TOKEN` in `args.handler`. The relay forwards
+`agent.turn.wait`, `agent.turn.append`, `agent.turn.finish`, and
+`agent.check.finish` in order. Read each response before sending the next
+request. Use a fresh operation ID for new work and reuse the same ID and
+payload for an exact replay. The relay does not retry or rewrite requests.
+Check `ok` on every response; if a line cannot be decoded far enough to
+identify its operation, the error has an empty `operation_id`. Close stdin
+to end the relay. Do not log tokens or raw handler frames.
 
 ### Send operation IDs
 
