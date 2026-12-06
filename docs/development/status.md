@@ -1,9 +1,8 @@
 # Development status
 
-## Main update since the previous status checkpoint
+## External agent delegation (#612)
 
-No Core Issues landed between the previous status update and main `f97f064a3`. The v0.25.0 release-candidate preparation is recorded in the release notes and readiness table; it is not a published release.
-
+A person can configure an external agent connection for a Thread and delegate one Turn at a time. Core retains ownership of the Thread, Run, Turn, History, and reply duty; the handler manages the native agent session and reports its work through Core.
 
 ## Recent main landings (#597, #598, #603, #611)
 
