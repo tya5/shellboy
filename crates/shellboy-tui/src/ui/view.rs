@@ -245,6 +245,20 @@ impl<H: Host> ThreadView<H> {
             generation: self.generation,
         })
     }
+    pub(super) fn reply_viewport(&self) -> crate::ui_update::ReplyViewport {
+        crate::ui_update::ReplyViewport {
+            revision: self.navigation.view_revision,
+            anchor: (!self.navigation.follow()).then(|| self.navigation.anchor.clone()),
+        }
+    }
+
+    pub(super) fn publish_reply_viewport(&self) {
+        self.reply_demand
+            .lock()
+            .expect("reply demand mutex")
+            .viewport = self.reply_viewport();
+    }
+
     pub(super) fn request_tool_refresh(&mut self) -> Option<UiAction<H::ClientOperation>> {
         if self.navigation.follow() {
             return self.clear_tool_observation();
@@ -671,7 +685,7 @@ impl<H: Host> ThreadView<H> {
                 self.painted_reply = None;
             }
             Some(ReplyDisposition::NotKept) => {
-                let _ = self.settle_stream(&id);
+                self.remove_reply_row(&id);
                 self.painted_reply = None;
             }
             Some(ReplyDisposition::Unavailable) => {
@@ -691,7 +705,7 @@ impl<H: Host> ThreadView<H> {
 
     pub(super) fn clear_painted_reply(&mut self) {
         if let Some(painted) = self.painted_reply.take() {
-            let _ = self.settle_stream(&painted.reply_id);
+            self.remove_reply_row(&painted.reply_id);
         }
     }
 
@@ -2052,28 +2066,11 @@ mod owner_tests {
 }
 
 impl<H: Host> ThreadView<H> {
-    pub(super) fn settle_stream(&mut self, attempt: &str) -> Option<UiAction<H::ClientOperation>> {
-        if !self.provisional_nodes.remove(attempt) {
-            return None;
+    fn remove_reply_row(&mut self, reply: &str) {
+        if self.provisional_nodes.remove(reply) {
+            self.nodes.retain(|node| node.node_id != reply);
+            self.mark_source_changed();
         }
-        self.nodes.retain(|node| node.node_id != attempt);
-        self.mark_source_changed();
-        if self.navigation.anchor.node_id.as_deref() != Some(attempt) {
-            return None;
-        }
-        // A transient stream position is not a canonical source offset.
-        self.navigation.anchor = ViewAnchor::default();
-        if self.navigation.follow() {
-            self.navigation.on_event(NavEvent::SourceInvalidated);
-            return None;
-        }
-        self.start_rebase_navigation();
-        Some(UiAction::RebaseHistory {
-            thread_id: self.thread_id.clone()?,
-            generation: self.generation,
-            view_revision: self.navigation.view_revision,
-            anchor: self.navigation.anchor.clone(),
-        })
     }
 }
 
@@ -2133,24 +2130,8 @@ mod stream_refresh_tests {
         let revision = view.history_revision();
         view.on_stream(stream("前半後半"));
         assert_eq!(view.history_revision(), revision);
-        view.navigation.select_reading();
-        view.navigation.anchor = ViewAnchor {
-            node_id: Some("attempt".into()),
-            char_offset: 2,
-        };
-        let action = view.settle_stream("attempt").unwrap();
+        view.remove_reply_row("attempt");
         assert!(view.nodes().is_empty());
-        assert!(view.navigation.anchor.node_id.is_none());
-        assert!(matches!(
-            action,
-            UiAction::RebaseHistory {
-                anchor: ViewAnchor {
-                    node_id: None,
-                    char_offset: 0
-                },
-                ..
-            }
-        ));
     }
 }
 
