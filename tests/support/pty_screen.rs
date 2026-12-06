@@ -9,6 +9,7 @@ pub struct Screen {
     boundary: Vec<u8>,
     pub raw: Vec<u8>,
     pub completed: String,
+    pub completed_cursor_visible: bool,
     pub frames: usize,
 }
 
@@ -19,6 +20,7 @@ impl Screen {
             boundary: Vec::new(),
             raw: Vec::new(),
             completed: String::new(),
+            completed_cursor_visible: false,
             frames: 0,
         }
     }
@@ -40,6 +42,7 @@ impl Screen {
             // across draws, but never accept a marker from a half-written frame.
             if self.boundary.ends_with(b"\x1b[?25l") || self.boundary.ends_with(b"\x1b[?25h") {
                 self.completed = self.parser.screen().contents();
+                self.completed_cursor_visible = !self.parser.screen().hide_cursor();
                 self.frames += 1;
             }
         }
