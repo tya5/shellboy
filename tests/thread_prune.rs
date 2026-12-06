@@ -527,7 +527,7 @@ async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
         let mut lines = BufReader::new(first.stdout.take().unwrap()).lines();
         let job = loop {
             let line = lines.next_line().await.unwrap().expect("confirmation child exited before its receipt");
-            if let Some(job) = line.strip_prefix("prune-confirmed:") { break job.to_owned(); }
+            if let Some((_, job)) = line.split_once("prune-confirmed:") { break job.to_owned(); }
         };
         first.kill().await.unwrap();
         assert!(!first.wait().await.unwrap().success());
