@@ -763,7 +763,7 @@ mod tests {
             let set = |connection: &str, cwd: &str, title: &str| invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
                 thread_id: Some(thread.clone()), connection: Some(connection.into()), cwd: Some(cwd.into()), title: Some(title.into()), ..Default::default()
             })));
-            let refuse = |response: crate::protocol::Response, code, reason| {
+            let refuse = |response: crate::protocol::Response<Value>, code, reason| {
                 let error = response.error.unwrap();
                 assert_eq!(error.code, code);
                 assert_eq!(error.details.unwrap(), json!({"reason":reason,"capability":"cwd_change","connection":"fixture"}));
