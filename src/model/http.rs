@@ -3,7 +3,9 @@ use super::ModelError;
 use crate::config::{ApiEndpoint, Config, Connection};
 mod body;
 mod clients;
-pub(crate) use clients::{ClientSnapshot, EmbeddingSelection, HttpClients, StartupEmbedding};
+pub(crate) use clients::{
+    AgentGeneration, ClientSnapshot, EmbeddingSelection, HttpClients, StartupEmbedding,
+};
 mod deadline;
 mod observation;
 mod rate_gate;

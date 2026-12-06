@@ -1,7 +1,7 @@
 //! Owner-local handler children and the connection-check part of the pull lane.
 use super::*;
 use crate::{
-    config::AgentConnection,
+    model::http::AgentGeneration,
     shell::{ShellCompletion, ShellExecution, ShellHandle},
 };
 use shellboy_protocol::agent::{CheckFinishArgs, CheckReport, HandlerKey};
@@ -13,7 +13,7 @@ pub(super) struct AgentHandlers {
 }
 
 struct Handler {
-    definition: AgentConnection,
+    generation: AgentGeneration,
     token: String,
     handle: ShellHandle,
     completion: watch::Receiver<Option<ShellCompletion>>,
@@ -66,22 +66,45 @@ impl AgentHandlers {
 }
 
 impl Control {
+    fn require_agent_generation(
+        &self,
+        connection: &str,
+        expected: &AgentGeneration,
+    ) -> Result<(), ApiError> {
+        if self
+            .store
+            .clients
+            .snapshot()
+            .agent(connection)
+            .is_some_and(|current| current.same_generation(expected))
+        {
+            return Ok(());
+        }
+        Err(ApiError::new(
+            ErrorCode::OperationConflict,
+            "Agent connection definition is no longer current",
+        ))
+    }
+
     async fn ensure_agent_handler<'a>(
         &self,
         entries: &'a mut HashMap<String, Handler>,
         connection: &str,
-        definition: AgentConnection,
+        generation: AgentGeneration,
     ) -> Result<&'a mut Handler, ApiError> {
         if self.shell.starts_closed() {
             return Err(failure("Owner is shutting down"));
         }
+        self.require_agent_generation(connection, &generation)?;
         if let Some(prior) = entries.get(connection) {
-            if prior.definition != definition {
-                return Err(failure(
-                    "Agent connection changed while its handler is owned",
-                ));
+            let replaced = !prior.generation.same_generation(&generation);
+            if replaced {
+                prior.handle.stop();
             }
-            if prior.completion.borrow().is_some() || prior.completion.has_changed().is_err() {
+            if replaced
+                || prior.completion.borrow().is_some()
+                || prior.completion.has_changed().is_err()
+            {
                 if !confirm_cleanup(prior.completion.clone()).await {
                     return Err(failure("Prior agent handler cleanup was not confirmed"));
                 }
@@ -89,6 +112,7 @@ impl Control {
             }
         }
         if !entries.contains_key(connection) {
+            self.require_agent_generation(connection, &generation)?;
             let mut env = driver::shell_output::cli_environment(self, "");
             let token = uuid::Uuid::new_v4().to_string();
             env.insert("SHELLBOY_AGENT_HANDLER_TOKEN".into(), token.clone());
@@ -102,7 +126,7 @@ impl Control {
                 .spawn_handler(
                     uuid::Uuid::new_v4().to_string(),
                     self.store.startup_cwd.clone(),
-                    definition.command(),
+                    generation.definition.command(),
                     env,
                 )
                 .await?;
@@ -115,7 +139,7 @@ impl Control {
             entries.insert(
                 connection.into(),
                 Handler {
-                    definition,
+                    generation,
                     token,
                     handle,
                     completion,
@@ -131,13 +155,13 @@ impl Control {
     pub(super) async fn check_agent_connection(
         &self,
         connection: &str,
-        definition: AgentConnection,
+        generation: AgentGeneration,
         requester: String,
     ) -> Result<Value, ApiError> {
         let (mut result, mut completion) = {
             let mut entries = self.agent_handlers.entries.lock().await;
             let handler = self
-                .ensure_agent_handler(&mut entries, connection, definition)
+                .ensure_agent_handler(&mut entries, connection, generation)
                 .await?;
             if let Some(check) = &handler.check
                 && check.requester != requester
@@ -186,6 +210,7 @@ impl Control {
             let mut completion = {
                 let mut entries = self.agent_handlers.entries.lock().await;
                 let handler = exact_handler(&mut entries, &key)?;
+                self.require_agent_generation(&key.connection, &handler.generation)?;
                 if let Some(check) = &mut handler.check
                     && check.report.borrow().is_none()
                     && check.pull.as_ref().is_none_or(|previous| previous == &pull)
@@ -210,6 +235,7 @@ impl Control {
     ) -> Result<Value, ApiError> {
         let mut entries = self.agent_handlers.entries.lock().await;
         let handler = exact_handler(&mut entries, &args.handler)?;
+        self.require_agent_generation(&args.handler.connection, &handler.generation)?;
         let check = handler
             .check
             .as_mut()
@@ -340,8 +366,58 @@ mod tests {
             let dispatch = tokio::spawn(control.clone().serve(receive));
             control.start().await.unwrap();
             assert!(control.agent_handlers.entries.lock().await.is_empty());
+            let fixture_config = |argv: &[String]| {
+                format!(
+                    "[connections.fixture]\nkind='agent'\nhandler.command={}\n",
+                    serde_json::to_string(argv).unwrap()
+                )
+            };
             let mut previous = None;
-            for _ in 0..2 {
+            for index in 0..3 {
+                let prior_generation = control
+                    .store
+                    .clients
+                    .snapshot()
+                    .agent("fixture")
+                    .unwrap()
+                    .clone();
+                match index {
+                    1 => {
+                        control.store.clients.adopt(&control.store.config);
+                        assert!(
+                            control
+                                .store
+                                .clients
+                                .snapshot()
+                                .agent("fixture")
+                                .unwrap()
+                                .same_generation(&prior_generation)
+                        );
+                    }
+                    2 => {
+                        let replacement = argv
+                            .iter()
+                            .cloned()
+                            .chain(["--nocapture".into()])
+                            .collect::<Vec<_>>();
+                        let mut changed = (*control.store.config).clone();
+                        changed.connections =
+                            crate::config::Config::parse(&fixture_config(&replacement))
+                                .unwrap()
+                                .connections;
+                        control.store.clients.adopt(&changed);
+                        assert!(
+                            !control
+                                .store
+                                .clients
+                                .snapshot()
+                                .agent("fixture")
+                                .unwrap()
+                                .same_generation(&prior_generation)
+                        );
+                    }
+                    _ => {}
+                }
                 let reply = crate::ipc::call(
                     &data,
                     Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
@@ -362,7 +438,22 @@ mod tests {
                     (handler.token.clone(), handler.completion.clone())
                 };
                 assert_ne!(previous.as_ref(), Some(&token));
-                previous = Some(token);
+                if let Some(old_token) = previous.replace(token) {
+                    let old = crate::ipc::call(
+                        &data,
+                        Command::AgentTurnWait(WaitArgs {
+                            handler: HandlerKey {
+                                connection: "fixture".into(),
+                                token: old_token,
+                            },
+                        }),
+                        None,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(old.error.unwrap().code, ErrorCode::InvalidState);
+                }
                 assert!(confirm_cleanup(completion).await);
             }
             let count = owner
