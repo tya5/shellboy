@@ -1637,6 +1637,63 @@ Never remove `endpoint.json` or the owner lock to work around a refusal.
 A skipped instruction warning or `storage status` advisory gives a `reason` and
 `hint`; `disk_free_unknown` is not a hold.
 
+### Storage cleanup
+
+When asked to help free space, confirm the person's goal and the owner and data
+directory it applies to. Start with `shellboy storage status`. Explain the
+numbers on their own terms:
+
+- History, raw output, index and managed data in the logical breakdown are
+  bytes Core accounts for, not estimates of what deletion will return.
+- The database, write-ahead log, managed files, rotated logs, and scratch or
+  backup copies have file sizes. Do not add overlapping totals.
+- Reclaimable data and reusable space inside the database are different.
+  Collecting database data makes pages reusable without shrinking the file.
+  Filesystem free space is the room available now, not what a cleanup freed.
+- Report actual bytes returned only from a completed operation. Missing or
+  unmeasured values, and savings that cannot be predicted, stay unknown.
+
+Measure individual Threads only when asked. Where the matching Core supports
+it, use `shellboy thread size --thread ID` for one exact ID at a time. Report the
+measurement time and own and shared bytes separately. Shared data can outlive
+one Thread; neither the measured size nor a sum of sizes predicts savings.
+
+Order the plan by expected gain against what the person would lose. For each
+step say what it does, its expected effect and any unknowns, its side effects,
+and whether and how it can be undone. Never delete paid embeddings unless the
+person explicitly requests that removal. Before destructive history changes,
+offer `shellboy thread export --thread ID --out PATH` and offer to extract
+useful knowledge into a Docs source the person chooses. An export covers
+retained history and can be imported as a **new** Thread; it does not restore
+the original identity, Runs, Turns, or attachments. Export and extraction do
+not trim or delete anything and do not authorize cleanup.
+
+Always run the read-only preview before proposing execution:
+
+- Index: `shellboy index shrink --dry-run`. Review the conversion, temporary
+  room, and the retained source for a possible revert. This is not index deletion.
+- Exact Thread set: `shellboy thread delete-set --preview ID...`. Review the
+  exact IDs and use that preview marker for confirmation; do not add descendants.
+- Replaced originals: `shellboy thread prune --thread ID --before NODE --dry-run`.
+  Use the exact-preview form of prune on a matching Core that supports it.
+  Review what would be released and kept, and confirm only the same Thread and
+  cut with its marker. The Thread, summaries, and current path stay; original
+  read, search, restore, and branch points into released history may be lost.
+- Database file: `shellboy storage vacuum --dry-run`. The owner must be fully
+  stopped and the command must target the same data directory and configuration.
+  The person should arrange the stop and run the offline commands. Review the
+  preview and required temporary space before asking separately about real
+  `storage vacuum`. Report actual `bytes_freed` after completion.
+
+If there is no preview for a step, show the read-only facts and say what cannot
+be predicted; never try a destructive command as a preview. Before every
+destructive command, use `shellboy message ask --to human --text '...'` to request
+an explicit reply approving the action and exact scope. Wait for that reply.
+If the selection or preview changes, preview again and renew approval. If the
+outcome of a sent confirmation is uncertain, check its operation receipt rather
+than re-previewing and resending. Do not treat the initial goal, silence, or a
+successful export as consent. Do not bypass a refusal or chain cleanup steps.
+
 ## Human Watch views and saved facts
 
 The TUI's `/threads active` and `/threads descendants` are human display commands,

@@ -773,6 +773,8 @@ later edit if the conversation changes. See the CLI reference for bounds.
 
 ## Storage and resources
 
+To ask a model to help plan cleanup, see [Storage cleanup in the Agent Guide](agent-guide.md#storage-cleanup). It starts with a read-only assessment and asks for your approval before destructive work.
+
 Conversations, answers, reasoning and summaries are saved in the data directory
 without automatic expiry. Raw shell output and managed files are separate:
 

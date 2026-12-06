@@ -688,6 +688,8 @@ shellの生出力と管理されたファイル（クリップボード画像や
 
 Core の動作中にGCが自動で動き、処理後およそ1分で次の回収を始めます。
 生出力・履歴のDB処理は最大128件単位で進み、1分に128件という上限ではありません。
+モデルに整理を相談する場合は、[Agent Guide の保存領域の整理](agent-guide.md#storage-cleanup)を参照してください。モデルはまず状況を確認し、データを失う操作の前にあなたに確認します。
+
 回収で空いたSQLiteのページは再利用します。自動VACUUMでDBファイルを縮めることはありません。縮めたいときは、Shellboyを終了してから `shellboy storage vacuum --dry-run` で縮む量と必要な空き容量を確認し、`shellboy storage vacuum` を実行します（明示したときだけ動きます）。
 容量を減らすには `shellboy storage status` → `shellboy storage collect` で確認・回収し、
 不要な会話を `shellboy thread delete-preview --thread THREAD_ID` で確かめてから
