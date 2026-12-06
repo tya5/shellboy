@@ -894,6 +894,8 @@ pub struct NodePresentation {
     #[serde(skip)]
     pub provisional_stream: bool,
     #[serde(skip)]
+    pub preview_display_limited: bool,
+    #[serde(skip)]
     pub preview_source: Option<PreviewSource>,
     #[serde(skip)]
     pub output_limited: bool,

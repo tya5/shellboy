@@ -1176,6 +1176,7 @@ impl<H: Host> UiState<H> {
             return;
         }
         let read_revision = *read_revision;
+        let selected = self.view().matches(&thread, generation);
         // Children have all been checked before any mutation. Retain paid stream
         // bindings before the canonical page and trim once after the whole frame.
         self.apply_inner(UiUpdate::Thread {
@@ -1198,7 +1199,7 @@ impl<H: Host> UiState<H> {
             });
         }
         self.apply_inner(history);
-        if let Some(view) = self.view_for(&thread, generation) {
+        if selected && let Some(view) = self.view_for(&thread, generation) {
             use shellboy_protocol::history_reply::HistoryAttemptOutcome;
             let observed: Vec<_> = attempt_outcomes
                 .iter()
@@ -2026,18 +2027,13 @@ impl<H: Host> UiState<H> {
                 if verified && !self.view().matches(&thread_id, generation) {
                     return;
                 }
-                let Some(view) = self.view_for(&thread_id, generation) else {
+                let mut frame = UiNode {
+                    node_id, role, text, base_char_offset, total_chars, reasoning_ranges, presentation,
+                };
+                if verified && !self.admit_preview_body(&mut frame) {
                     return;
-                };
-                let frame = UiNode {
-                    node_id,
-                    role,
-                    text,
-                    base_char_offset,
-                    total_chars,
-                    reasoning_ranges,
-                    presentation,
-                };
+                }
+                let Some(view) = self.view_for(&thread_id, generation) else { return; };
                 if verified {
                     let retired = view.observe_preview(frame);
                     self.deferred_actions.extend(retired);
@@ -5123,6 +5119,35 @@ cursor: None,
         working.dedup();
         working
     }
+    fn admit_preview_body(&self, frame: &mut UiNode) -> bool {
+        let view = self.view();
+        let existing = view.nodes().iter().find(|node| node.node_id == frame.node_id);
+        if existing.is_some_and(|node| node.presentation.preview_display_limited) {
+            return false;
+        }
+        let charged = self.views.values().flat_map(ThreadView::preview_bodies)
+            .map(UiNode::cached_bytes).fold(0usize, usize::saturating_add);
+        let required = charged.saturating_sub(view.replacing_preview_bytes(frame))
+            .saturating_add(frame.cached_bytes());
+        if required as u64 <= H::body_cache_bytes(&self.config) {
+            return true;
+        }
+        if existing.is_some() {
+            return false; // Keep previously admitted text intact.
+        }
+        let source = frame.presentation.preview_source.take();
+        frame.text = String::new();
+        frame.reasoning_ranges = Vec::new();
+        frame.base_char_offset = 0;
+        frame.total_chars = 0;
+        frame.presentation = NodePresentation {
+            preview_source: source,
+            preview_display_limited: true,
+            ..Default::default()
+        };
+        true
+    }
+
     fn trim_bodies(&mut self) {
         #[cfg(test)]
         {

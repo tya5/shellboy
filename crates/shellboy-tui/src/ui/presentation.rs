@@ -271,6 +271,14 @@ fn node_lines_inner(
         ))]
     };
     let mut out = NodeLines::new(header);
+    if node.presentation.preview_display_limited {
+        out.role = LineRole::Body;
+        out.push(Line::from(match language {
+            shellboy_protocol::startup::UiLanguage::Ja => "応答を受信中（表示の上限）",
+            shellboy_protocol::startup::UiLanguage::En => "receiving reply (display limit)",
+        }));
+        return out;
+    }
     if node.presentation.body_evicted || (node.text.is_empty() && node.total_chars > 0) {
         out.role = LineRole::Body;
         out.push(Line::from(Text::Uncached.render(language)));
