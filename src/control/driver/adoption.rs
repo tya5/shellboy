@@ -9,6 +9,40 @@ pub(super) async fn adopt_response(
     group: Option<String>,
     partial_attempts: Vec<String>,
 ) -> Result<bool, ApiError> {
+    adopt_answer(
+        control,
+        snapshot,
+        attempt,
+        response,
+        prepared,
+        AdoptionEffects {
+            group,
+            partial_attempts,
+            backend_session: None,
+        },
+    )
+    .await
+}
+
+pub(super) struct AdoptionEffects {
+    pub(super) group: Option<String>,
+    pub(super) partial_attempts: Vec<String>,
+    pub(super) backend_session: Option<String>,
+}
+
+pub(super) async fn adopt_answer(
+    control: &Arc<Control>,
+    snapshot: &Snapshot,
+    attempt: &str,
+    response: &model::ModelResponse,
+    prepared: Arc<crate::attachments::PreparedAttachments>,
+    effects: AdoptionEffects,
+) -> Result<bool, ApiError> {
+    let AdoptionEffects {
+        group,
+        partial_attempts,
+        backend_session,
+    } = effects;
     let current = snapshot.clone();
     let stream_observation = response.stream_observation.as_ref().map(|observation| {
         json!({
@@ -43,6 +77,11 @@ pub(super) async fn adopt_response(
             if crate::control::state::adopt_attempt(&tx, &attempt_id)?
                 != crate::control::state::AttemptTransition::Applied {
                 return Ok(None);
+            }
+            // A session belongs to the connection cut that produced the answer.
+            // A later settings edit may still permit History adoption, but not retarget that session.
+            if let Some(session) = backend_session {
+                tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND profile_revision=?4 AND deleted_at IS NULL",params![current.thread,session,current.profile,current.profile_revision])?;
             }
             save_partial_attempts(&tx,&current,&partial_attempts)?;
             // Replay the exact non-binary suffix sent before this answer. It
