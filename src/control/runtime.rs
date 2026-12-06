@@ -191,7 +191,7 @@ impl Control {
         disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
         debug_assert!(!request.command.requires_receipt());
-        if let Command::ThreadSize(args) = request.command {
+        if let Command::ThreadSize(args) = &request.command {
             let id = request.operation_id;
             let cancel = self.stop.child_token();
             let (_keep_open, receive) = tokio::sync::watch::channel(None);
@@ -207,7 +207,7 @@ impl Control {
                     Entry::Vacant(entry) => {
                         // Register for public cancellation without reserving a durable receipt.
                         entry.insert(RuntimeOperation {
-                            fingerprint: json!({"command":Command::ThreadSize(args),"caller":caller}),
+                            fingerprint: json!({"command":request.command,"caller":caller}),
                             deferred_shell_stop: None,
                             receive,
                             observation_cancel: ObservationCancel::Active(cancel.clone()),
@@ -217,7 +217,7 @@ impl Control {
             }
             let result = super::thread_size::measure(
                 &self.store.database,
-                args.thread_id,
+                args.thread_id.clone(),
                 disconnected,
                 cancel,
             )
