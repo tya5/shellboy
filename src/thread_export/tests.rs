@@ -75,6 +75,41 @@ async fn thread_export_trailer_counts_and_hashes_exact_written_lines() {
     assert!(lines.next().is_none());
 }
 
+#[tokio::test]
+async fn thread_export_sink_failure_stops_before_reading_the_next_page() {
+    let mut requests = Vec::new();
+    let mut writes = 0;
+    let result = stream(
+        "exact-thread".into(),
+        || "2026-12-06T04:00:00+00:00".into(),
+        96,
+        |command| {
+            let reply = match &command {
+                Command::ThreadGet(_) => json!({"thread_id":"exact-thread"}),
+                Command::HistoryExport(args) if args.cursor.is_none() => {
+                    json!({"items":[],"next_cursor":"continuation","change_position":7})
+                }
+                _ => panic!("sink refusal must prevent further owner reads"),
+            };
+            requests.push(command);
+            ready(Ok::<_, ()>(reply))
+        },
+        |line| {
+            writes += 1;
+            assert_eq!(line.last(), Some(&b'\n'));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&line).unwrap()["type"],
+                "header"
+            );
+            ready(Err("download closed"))
+        },
+    )
+    .await;
+    assert!(matches!(result, Err(ExportError::Sink("download closed"))));
+    assert_eq!(requests.len(), 2);
+    assert_eq!(writes, 1);
+}
+
 #[test]
 fn dropping_thread_export_leaves_destination_and_removes_temporary_file() {
     let directory = tempfile::tempdir().unwrap();
