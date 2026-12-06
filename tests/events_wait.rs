@@ -9,7 +9,7 @@ use shellboy::{
         ApiError, AttachmentAddArgs, AttachmentKind, AttachmentRemoveArgs, Command, Deliver,
         ErrorCode, EventCursor, EventsWaitArgs, MessageCancelArgs, MessageReplyArgs,
         MessageSendArgs, Request, ThreadArchiveArgs, ThreadDeleteArgs, ThreadForkArgs,
-        ThreadRewindArgs, ThreadSetArgs, ThreadTarget,
+        ThreadPruneArgs, ThreadRewindArgs, ThreadSetArgs, ThreadTarget,
     },
 };
 use std::sync::Arc;
@@ -350,6 +350,71 @@ async fn another_owner_instance_requires_resync_and_the_new_cursor_continues() {
 }
 
 // ---- hint completeness: one test per mutation family ----
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn confirmed_thread_prune_advances_the_clock_for_another_native_client() {
+    let (root, owner, control, _receive, proxy) = fixture().await;
+    let t = thread(&control).await;
+    let target = t.clone();
+    owner.db.call(move |db| {
+        let tx = db.transaction()?;
+        tx.execute_batch("INSERT INTO node(id,kind,created_at,payload_json) VALUES ('prune-original','user','1900','{}'),('prune-summary','summary','1901','{}');
+            INSERT INTO replacement VALUES('prune-replacement','prune-summary','prune-key','1','1','completed','1901');
+            INSERT INTO replacement_source VALUES('prune-replacement',0,'prune-original',0,NULL);")?;
+        tx.execute("INSERT INTO thread_path VALUES(?1,0,'prune-summary')", [&target])?;
+        tx.execute("INSERT INTO thread_replacement(thread_id,replacement_id) VALUES(?1,'prune-replacement')", [&target])?;
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let (send, receive) = tokio::sync::mpsc::channel(16);
+    let server = shellboy::ipc::LocalServer::bind(&owner, send)
+        .await
+        .unwrap();
+    let serving = tokio::spawn(control.clone().serve(receive));
+    let data = root.path().join("data");
+    let native = |command| shellboy::ipc::call(&data, command, None, None);
+    let prune = |marker: Option<String>| {
+        Command::ThreadPrune(ThreadPruneArgs {
+            thread_id: Some(t.clone()),
+            before_node_id: None,
+            dry_run: marker.is_none(),
+            confirm: marker,
+        })
+    };
+    let watch = |after, timeout_ms| {
+        Command::EventsWait(EventsWaitArgs {
+            change_cursor: after,
+            thread_ids: vec![t.clone()],
+            timeout_ms,
+            include_text: false,
+            include_reasoning_activity: false,
+            include_output: false,
+        })
+    };
+    let preview = native(prune(None)).await.unwrap();
+    assert!(preview.ok, "{:?}", preview.error);
+    let preview = preview.result.unwrap();
+    assert_eq!(preview["source_node_ids"], json!(["prune-original"]));
+    let before = native(watch(None, 0)).await.unwrap();
+    assert!(before.ok, "{:?}", before.error);
+    let before = cursor(&before.result.unwrap());
+    let confirmed = native(prune(Some(
+        preview["preview_marker"].as_str().unwrap().into(),
+    )))
+    .await
+    .unwrap();
+    assert!(confirmed.ok, "{:?}", confirmed.error);
+    assert_eq!(
+        confirmed.result.unwrap()["source_node_ids"],
+        json!(["prune-original"])
+    );
+    let seen = native(watch(Some(before), 30_000)).await.unwrap();
+    assert!(seen.ok, "{:?}", seen.error);
+    assert!(ids(&seen.result.unwrap()).contains(&t));
+    server.shutdown().await.unwrap();
+    serving.await.unwrap();
+    close(control, owner, proxy).await;
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn thread_create_set_fork_rewind_and_delete_advance_the_clock() {
