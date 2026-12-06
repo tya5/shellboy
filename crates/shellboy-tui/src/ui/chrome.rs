@@ -464,7 +464,6 @@ pub(super) fn welcome<H: crate::host::Host>(
         agents: &view.agents_path,
         config_path: H::config_paths(config).0,
         data_dir: H::config_paths(config).1,
-        version: env!("CARGO_PKG_VERSION"),
     }
     .lines(palette, width, height)
 }

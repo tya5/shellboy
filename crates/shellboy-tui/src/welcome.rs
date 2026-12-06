@@ -23,7 +23,14 @@ pub struct Welcome<'a> {
     pub agents: &'a str,
     pub config_path: Option<&'a Path>,
     pub data_dir: Option<&'a Path>,
-    pub version: &'a str,
+}
+
+/// The complete product-version span rendered beside the Welcome logo.
+pub fn version_banner() -> Span<'static> {
+    Span::styled(
+        concat!("shellboy ", env!("CARGO_PKG_VERSION")),
+        Style::default().add_modifier(Modifier::BOLD),
+    )
 }
 
 impl Welcome<'_> {
@@ -138,10 +145,7 @@ impl Welcome<'_> {
             None => "-".to_owned(),
         };
         let rows = [
-            vec![Span::styled(
-                format!("shellboy {}", self.version),
-                Style::default().add_modifier(Modifier::BOLD),
-            )],
+            vec![version_banner()],
             row(labels[0], fit(self.model.unwrap_or("-"), room, false)),
             row(labels[1], path(Some(self.cwd))),
             row(labels[2], path(self.config_path)),
