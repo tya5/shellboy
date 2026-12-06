@@ -520,7 +520,8 @@ async fn real_tui_draws_box_borders_after_wezterm_cursor_reports() {
             }
         }
         let frame = &screen.completed;
-        if !typed && (frame.contains("Ready for input") || frame.contains("入力できます")) {
+        // The interactive composer requests a visible cursor when it owns input.
+        if !typed && screen.completed_cursor_visible {
             terminal.write_all(INPUT.as_bytes()).unwrap();
             typed = true;
         }
