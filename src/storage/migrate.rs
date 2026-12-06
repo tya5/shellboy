@@ -476,7 +476,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 91,
-        sql: include_str!("../../migrations/next_thread_backend_session.sql"),
+        sql: include_str!("../../migrations/0091_thread_backend_session.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
 ];
