@@ -34,7 +34,7 @@ impl FixtureClient for ScriptedOwner {
             }
             Command::HistoryRead(args) if args.node_id == "saved-answer" => {
                 let range = json!({"start":0,"end":15});
-                json!({"node_id":"saved-answer","kind":"assistant","text":"retained answer",
+                json!({"node_id":"saved-answer","kind":"assistant_response","text":"retained answer",
                     "context":{"state":"completed"},"provenance":provenance(),
                     "source_node_ids":[],"previous_node_ids":[],"next_node_ids":[],"display":{
                         "outline":{"node":{"kind":"ordinary"},"blocks":[],"links":[],"fields":[],"limited":false},
@@ -56,7 +56,7 @@ static TEST_PROBE: std::sync::Mutex<Option<sync::Sender<RequestProbe>>> =
     std::sync::Mutex::new(None);
 
 fn provenance() -> Value {
-    json!({"kind":"assistant","created_at":"2026-12-06T00:00:00Z","source_revision":1})
+    json!({"kind":"assistant_response","created_at":"2026-12-06T00:00:00Z","source_revision":1})
 }
 
 fn page(ids: &[String], reject: bool, sequence: u64, adopted: Option<&str>) -> Value {
@@ -70,7 +70,7 @@ fn page(ids: &[String], reject: bool, sequence: u64, adopted: Option<&str>) -> V
             }
         })
         .collect::<Vec<_>>();
-    let items = adopted.map(|_| json!({"node_id":"saved-answer","kind":"assistant","excerpt":"retained answer",
+    let items = adopted.map(|_| json!({"node_id":"saved-answer","kind":"assistant_response","excerpt":"retained answer",
         "provenance":provenance(),"context":{"state":"completed"},
         "selection":{"thread_id":"fixture","ordinal":0,"current_cwd":"/fixture"},"execution_count":0,"executions_truncated":false})).into_iter().collect::<Vec<_>>();
     let committed = adopted

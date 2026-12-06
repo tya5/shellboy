@@ -713,7 +713,7 @@ mod metadata_tests {
               ('ok','conversation','thread','t',0,0,'p','m',0,'completed','{"adoption":{"outcome":"adopted"}}',NULL,'now'),
               ('limited','conversation','thread','t',0,0,'p','m',0,'incomplete','{}','{"error":{"kind":"output_limit"}}','now'),
               ('foreign','conversation','other','ot',0,0,'p','m',0,'failed','{}',NULL,'now');
-            INSERT INTO node(id,turn_id,kind,created_at) VALUES('saved','t','assistant','now');
+            INSERT INTO node(id,turn_id,kind,created_at) VALUES('saved','t','assistant_response','now');
             INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id) VALUES('ok',0,'message','completed','{}','saved');
         "#).unwrap();
         let args = HistoryWindowArgs {
