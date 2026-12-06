@@ -192,15 +192,14 @@ idempotency records, whose existing independent retention policy still applies.
 
 ## Explicit prune of replacement originals (#235)
 
-`thread prune --before NODE` is the only way to release originals that
-compaction keeps. It sets `replacement.state='pruned'` (the column is free text;
-no schema change) for the completed replacements this Thread holds whose output
-precedes NODE on its path, summaries and spills alike, plus the nested closure
-(a source that is itself an adopted output the Thread holds). A replacement held
-by another live Thread (a `thread_replacement` row or the output on its path) is
-skipped and counted. The same transaction bumps `root_revision` and enqueues an
-ordinary history `gc_job`, and the caller marks the same maintenance work thread
-delete marks; the command deletes nothing itself and promises no timing.
+Preview with `thread prune --thread THREAD [--before NODE] --dry-run`.
+Confirm the same Thread and cut with `--confirm MARKER`; the write transaction
+re-plans and refuses a stale marker. Omit the exclusive selected-path cut to
+include all eligible adopted completed replacements. Shared and protected units
+are skipped; the preview itself does not change state or queue work. Confirmation
+sets `replacement.state='pruned'`, bumps `root_revision`, and enqueues the ordinary
+history `gc_job` in one transaction. The command deletes nothing itself and
+promises no timing.
 
 Reachability changes, all keyed on `state='pruned'`: provenance expansion
 (`provenance_step`) and the sweep revalidation and `searchable` consumers walk
@@ -211,7 +210,9 @@ Threads' Turns, pins, receipts, attachment deliveries and unpruned consumers kee
 their effect, so shared originals survive. A job that already marked the nodes is
 conservative; the prune's own job reclaims them. Tombstones record
 `pruned_unreachable`. Replacement outputs, edges and `replacement_source` rows
-stay. Closure bound: 65,536 replacements or sources, checked while sources are read so an oversized prune fails early with `input_limit`. Messages with a receipt to a live Thread stay roots (rule 3); the result reports them as `kept_receipt_messages`, apart from the candidates. A hidden-marker re-summary also revalidates `state<>'pruned'` in its adoption transaction. Spills
+stay. Closure and qualification are bounded: if enumeration cannot finish,
+preview fails with `input_limit` and returns no marker. Messages with a receipt to
+a live Thread stay roots (rule 3). A hidden-marker re-summary also revalidates `state<>'pruned'` in its adoption transaction. Spills
 are included in the one rule. See [thread prune study](thread-prune-rewind-branches.md).
 
 ## Shared instruction snapshots (#450)
