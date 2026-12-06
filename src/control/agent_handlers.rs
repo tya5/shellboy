@@ -40,7 +40,6 @@ struct Handler {
 
 struct AgentProcess {
     attempt: String,
-    thread: String,
     // Revoking authority is not evidence that the process has exited.
     origin: Option<Origin>,
 }
@@ -580,14 +579,6 @@ impl Control {
         let lane = lane
             .ok_or_else(|| failure("A live claimed Turn is required to launch an agent process"))?;
         let [thread, run, turn] = &lane.scope;
-        if handler
-            .processes
-            .values()
-            .flatten()
-            .any(|process| process.thread == *thread)
-        {
-            return Err(failure("The Thread already has a live agent process"));
-        }
         self.admit_agent_identity(&args.launch_id, json!({"kind":"agent_launch","connection":args.handler.connection,"handler":crate::digest::sha256_hex(&args.handler.token),"attempt":args.attempt_id})).await?;
         let origin = self
             .issue_owned_execution_origin(
@@ -610,7 +601,6 @@ impl Control {
             args.launch_id,
             Some(AgentProcess {
                 attempt: args.attempt_id,
-                thread: thread.clone(),
                 origin: Some(origin),
             }),
         );
@@ -1713,6 +1703,15 @@ mod tests {
             let (quiet, quiet_pull) = invoke(pull(None), None).await;
             assert_eq!(quiet["run_id"], quiet_run);
             let quiet_attempt = quiet["attempt_id"].as_str().unwrap().to_owned();
+            // Cut delivery at the owner response boundary. The handler gets neither
+            // the qualified launch ID nor the origin, so it cannot spawn or report exit.
+            {
+                let lost_issue = Command::AgentProcessIssue(ProcessIssueArgs {
+                    handler: handler.clone(), attempt_id: quiet_attempt.clone(), launch_id: owner.operation_epoch.mint(),
+                });
+                let (lost, _) = control.evaluate(crate::protocol::Request::new(owner.operation_epoch.mint(), lost_issue), CancellationToken::new()).await;
+                assert!(lost.ok, "{:?}", lost.error);
+            }
             let competing_run = send(&competing_thread, "already queued").await;
             publication.notify.notified().await;
             let interrupted = invoke(Command::TurnInterrupt(crate::protocol::TurnTarget {
@@ -1816,12 +1815,15 @@ mod tests {
             assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
             assert_eq!(invoke(duty(message.clone()), None).await.0["reply"]["state"], "pending");
             owner.operation_epoch.roll();
+            // This same Thread can issue a fresh origin without settling the lost launch ID.
             let stopped_run = send(&quiet_thread, "stop with counters").await;
             let (stopped, _) = invoke(pull(None), None).await;
             assert_eq!(stopped["run_id"], stopped_run);
             let cancelled_issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: stopped["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint() };
             let (stopped_origin, _) = invoke(Command::AgentProcessIssue(cancelled_issue.clone()), None).await;
             let stopped_origin: Origin = serde_json::from_value(stopped_origin).unwrap();
+            assert_eq!(stopped_origin.thread_id, quiet_thread);
+            assert_eq!(stopped_origin.run_id, stopped_run);
             let stale = crate::ipc::call(&data, Command::AgentProcessIssue(issue.clone()), None, None).await.unwrap();
             assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
             let exit = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: issue.launch_id });
