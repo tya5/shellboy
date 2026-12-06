@@ -891,6 +891,21 @@ impl ValidateArgument for HistoryWindowArgs {
     }
 }
 
+impl ValidateArgument for ConversationObserveArgs {
+    fn validate(&self) -> Result<(), ApiError> {
+        nonempty(&self.thread_id, "thread_id")?;
+        optional_nonempty(self.node_id.as_deref(), "node_id")?;
+        optional_nonempty(self.expect_node_id.as_deref(), "expect_node_id")?;
+        if self.ordinal.is_some() && self.node_id.is_some() {
+            return Err(invalid("give at most one of ordinal and node_id"));
+        }
+        if self.expect_node_id.is_some() && self.ordinal.is_none() {
+            return Err(invalid("expect_node_id needs ordinal"));
+        }
+        Ok(())
+    }
+}
+
 impl ValidateArgument for HistoryRelationsArgs {
     fn validate(&self) -> Result<(), ApiError> {
         nonempty(&self.node_id, "node_id")?;
@@ -1493,6 +1508,7 @@ impl Validate for Command {
             Self::Wait(a) => a.validate(),
             Self::HistoryList(a) => a.validate(),
             Self::HistoryWindow(a) => a.validate(),
+            Self::ConversationObserve(a) => a.validate(),
             Self::HistoryReceived(a) => {
                 nonempty(&a.thread_id, "thread_id")?;
                 if a.thread_id.len() > 512

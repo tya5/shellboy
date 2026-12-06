@@ -26,6 +26,23 @@ args!(HistoryWindowArgs { thread_id: String,
     #[serde(default = "window_side")] after: u32,
     #[serde(default = "history_excerpt_chars")] excerpt_chars: u32
 });
+args!(ConversationObserveArgs {
+    thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")] ordinal: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] expect_node_id: Option<String>,
+    #[serde(default = "window_side")] before: u32,
+    #[serde(default = "window_side")] after: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")] painted: Option<PaintedReply>
+});
+args!(PaintedReply {
+    instance_id: String,
+    thread_id: String,
+    reply_id: String,
+    start: u64,
+    end: u64,
+    sha256: String
+});
 args!(HistoryReceivedArgs { thread_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")] cursor: Option<String>
 });

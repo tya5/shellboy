@@ -3094,6 +3094,7 @@ impl OperationId {
             | Command::ConnectionTest(_)
             | Command::IdResolve(_)
             | Command::HistoryRecall(_)
+            | Command::ConversationObserve(_)
             | Command::HistoryReceived(_)
             | Command::HistoryExport(_)
             | Command::ThreadImport(_) => return None,

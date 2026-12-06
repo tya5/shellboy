@@ -109,6 +109,10 @@ fn operation_result_schemas(
     result!("events.wait", EventsWaitResult);
     result!("history.list", HistoryListPage);
     result!("history.window", HistoryWindow);
+    result!(
+        "conversation.observe",
+        shellboy_protocol::history_reply::ConversationObservation
+    );
     result!("history.recall", HistoryRecallResult);
     result!("history.received", HistoryReceivedPage);
     result!("file.read", FilePage);
