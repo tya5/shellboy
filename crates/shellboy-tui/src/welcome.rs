@@ -149,17 +149,19 @@ impl Logo {
     fn paint(self, art: &'static str, row: usize, palette: Palette) -> Vec<Span<'static>> {
         match self {
             Self::Ascii => vec![Span::styled(art, palette.live_work())],
-            Self::Shadow => art
-                .chars()
-                .map(|cell| {
-                    let style = match cell {
-                        '█' => palette.welcome_logo_face(row),
-                        ' ' => Style::default(),
-                        _ => Style::default().fg(palette.muted()),
-                    };
-                    Span::styled(cell.to_string(), style)
-                })
-                .collect(),
+            Self::Shadow => {
+                let (face, shadow) = palette.welcome_logo_colors(row);
+                art.chars()
+                    .map(|cell| {
+                        let style = match cell {
+                            '█' => Style::default().fg(face),
+                            ' ' => Style::default(),
+                            _ => Style::default().fg(shadow),
+                        };
+                        Span::styled(cell.to_string(), style)
+                    })
+                    .collect()
+            }
         }
     }
 }
