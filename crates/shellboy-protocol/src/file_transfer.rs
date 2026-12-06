@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 // Base64 expands each three bytes to four. Reserve room for the JSON envelope,
 // identity, numeric offsets and the bounded request identifier.
-pub const MAX_FILE_PAGE_BYTES: usize = (crate::wire_defaults::MAX_FRAME_BYTES - 4096) / 4 * 3;
+pub const MAX_FILE_PAGE_BYTES: usize = (crate::wire_defaults::MAX_FRAME_BYTES - 8192) / 4 * 3;
 
 crate::record!(
     #[serde(deny_unknown_fields)]

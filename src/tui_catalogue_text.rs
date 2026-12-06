@@ -160,6 +160,7 @@ fn operation_label_for(
         OperationId::Wait => local!(language, "待機 · 条件を観測", "Wait · Observe conditions"),
         OperationId::HistoryList => local!(language, "履歴 · 一覧", "History · List"),
         OperationId::HistoryWindow => local!(language, "履歴 · 位置で読む", "History · Window"),
+        OperationId::FileRead => local!(language, "ファイル · 読み取り", "File · Read"),
         OperationId::HistoryRead => local!(language, "履歴 · 原文", "History · Original"),
         OperationId::HistorySearch => local!(language, "履歴 · 検索", "History · Search"),
         OperationId::HistoryRelations => local!(language, "履歴 · 関係", "History · Relationships"),
@@ -597,6 +598,11 @@ fn operation_meaning_for(
             language,
             "採用経路を位置（末尾・位置・ノード）を基準に前後の件数だけ読み、全体の件数と経路の版を返します。",
             "Read the adopted path around an end, position or node by item counts, returning the total length and path revision."
+        ),
+        OperationId::FileRead => local!(
+            language,
+            "通常ファイルを1ページ読み取ります。",
+            "Read one page of a regular file."
         ),
         OperationId::HistoryRead => local!(
             language,

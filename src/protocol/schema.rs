@@ -111,6 +111,7 @@ fn operation_result_schemas(
     result!("history.window", HistoryWindow);
     result!("history.recall", HistoryRecallResult);
     result!("history.received", HistoryReceivedPage);
+    result!("file.read", FilePage);
     result!("history.read", HistoryReadResult);
     result!("history.search", Page<SearchMatch>);
     result!("history.relations", RelationListPage);
