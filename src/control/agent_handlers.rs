@@ -40,7 +40,9 @@ struct Handler {
 
 struct AgentProcess {
     attempt: String,
-    origin: Origin,
+    thread: String,
+    // Revoking authority is not evidence that the process has exited.
+    origin: Option<Origin>,
 }
 
 pub(super) struct OriginOwner {
@@ -524,8 +526,13 @@ impl Control {
     }
 
     async fn retire_handler_processes(&self, handler: Handler) {
-        for process in handler.processes.into_values().flatten() {
-            self.retire_execution_origin(&process.origin.token).await;
+        for origin in handler
+            .processes
+            .into_values()
+            .flatten()
+            .filter_map(|process| process.origin)
+        {
+            self.retire_execution_origin(&origin.token).await;
         }
     }
 
@@ -551,15 +558,17 @@ impl Control {
                 && !lane.commands.is_closed()
         });
         if let Some(process) = handler.processes.get(&args.launch_id) {
-            return match process {
-                Some(process) if process.attempt == args.attempt_id && lane.is_some() => {
-                    runtime::encode_result(
-                        &process.origin,
-                        ErrorCode::IoFailed,
-                        "Cannot encode process origin",
-                    )
-                }
-                _ => Err(ApiError::new(
+            return match process
+                .as_ref()
+                .filter(|process| lane.is_some() && process.attempt == args.attempt_id)
+                .and_then(|process| process.origin.as_ref())
+            {
+                Some(origin) => runtime::encode_result(
+                    origin,
+                    ErrorCode::IoFailed,
+                    "Cannot encode process origin",
+                ),
+                None => Err(ApiError::new(
                     ErrorCode::OperationConflict,
                     "Agent process launch identity is no longer available",
                 )),
@@ -575,7 +584,7 @@ impl Control {
             .processes
             .values()
             .flatten()
-            .any(|process| process.origin.thread_id == *thread)
+            .any(|process| process.thread == *thread)
         {
             return Err(failure("The Thread already has a live agent process"));
         }
@@ -601,7 +610,8 @@ impl Control {
             args.launch_id,
             Some(AgentProcess {
                 attempt: args.attempt_id,
-                origin,
+                thread: thread.clone(),
+                origin: Some(origin),
             }),
         );
         result
@@ -622,8 +632,8 @@ impl Control {
             .processes
             .get_mut(&args.launch_id)
             .ok_or_else(|| failure("Agent process execution was not issued to this handler"))?;
-        if let Some(process) = process.take() {
-            self.retire_execution_origin(&process.origin.token).await;
+        if let Some(origin) = process.take().and_then(|process| process.origin) {
+            self.retire_execution_origin(&origin.token).await;
         }
         Ok(json!({"kind":"retired"}))
     }
@@ -638,13 +648,11 @@ impl Control {
         {
             let lane = handler.turns.remove(index);
             handler.retired.insert(lane);
-            for process in handler.processes.values_mut() {
-                if process
-                    .as_ref()
-                    .is_some_and(|process| process.attempt == attempt)
-                    && let Some(process) = process.take()
+            for process in handler.processes.values_mut().flatten() {
+                if process.attempt == attempt
+                    && let Some(origin) = process.origin.take()
                 {
-                    self.retire_execution_origin(&process.origin.token).await;
+                    self.retire_execution_origin(&origin.token).await;
                 }
             }
         }
@@ -1804,6 +1812,19 @@ mod tests {
             let refused = crate::ipc::call(&data, reply(message.clone()), None, Some(origin)).await.unwrap();
             assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
             assert_eq!(invoke(duty(message.clone()), None).await.0["reply"]["state"], "pending");
+            owner.operation_epoch.roll();
+            let stopped_run = send(&quiet_thread, "stop with counters").await;
+            let (stopped, _) = invoke(pull(None), None).await;
+            assert_eq!(stopped["run_id"], stopped_run);
+            let cancelled_issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: stopped["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint() };
+            let (stopped_origin, _) = invoke(Command::AgentProcessIssue(cancelled_issue.clone()), None).await;
+            let stopped_origin: Origin = serde_json::from_value(stopped_origin).unwrap();
+            let stale = crate::ipc::call(&data, Command::AgentProcessIssue(issue.clone()), None, None).await.unwrap();
+            assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
+            let exit = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: issue.launch_id });
+            let exited = relay(exit, "settled-launch-exit".into()).await;
+            assert!(exited.ok, "{:?}", exited.error);
+            assert_eq!(exited.result.unwrap()["kind"], "retired");
             let live_issue = ProcessIssueArgs {
                 handler: handler.clone(), attempt_id: reminder["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint(),
             };
@@ -1825,16 +1846,8 @@ mod tests {
             assert_eq!(invoke(retire, Some(op)).await.0, retired);
             let refused = crate::ipc::call(&data, reply(message), None, Some(live)).await.unwrap();
             assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
-            let stale = crate::ipc::call(&data, Command::AgentProcessIssue(issue), None, None).await.unwrap();
-            assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
             assert_eq!(invoke(finish(&reminder, Outcome::Completed), None).await.0["kind"], "reported");
             wait_run(reminder["run_id"].as_str().unwrap().into()).await;
-            let stopped_run = send(&quiet_thread, "stop with counters").await;
-            let (stopped, _) = invoke(pull(None), None).await;
-            assert_eq!(stopped["run_id"], stopped_run);
-            let cancelled_issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: stopped["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint() };
-            let (stopped_origin, _) = invoke(Command::AgentProcessIssue(cancelled_issue.clone()), None).await;
-            let stopped_origin: Origin = serde_json::from_value(stopped_origin).unwrap();
             let interrupted = invoke(Command::TurnInterrupt(crate::protocol::TurnTarget {
                 turn_id: stopped["turn_id"].as_str().unwrap().into(),
             }), None).await.0;
