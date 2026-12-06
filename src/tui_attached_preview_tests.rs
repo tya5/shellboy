@@ -350,7 +350,6 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
     use shellboy_tui::ui::{UiState, draw};
     let (root, owner, control) = unbound_fixture("en").await;
     let reply = uuid::Uuid::new_v4().to_string();
-    control.fixture_selected_reply("thread", reply.clone(), "continuously visible answer");
     let (rpc, mut calls) = tokio::sync::mpsc::channel::<Invocation>(16);
     let server = LocalServer::bind(&owner, rpc).await.unwrap();
     let (dispatch, requests) = tokio::sync::mpsc::channel(16);
@@ -378,7 +377,7 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
     let (send, actions) = action_channel::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(run_attached_fixture(
-        control,
+        control.clone(),
         actions,
         updates,
         root.path().into(),
@@ -403,6 +402,19 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
     let deadline =
         crate::test_watchdog::deadline::Deadline::new("selected reply dispatch recovery");
     crate::test_watchdog::watchdog("selected reply dispatch recovery", async {
+        // Finish the canonical selection before publishing the live reply. A
+        // candidate cut racing initial History is not proof of first paint.
+        loop {
+            let update = next_on_blocking_worker(&mut incoming, &deadline).await;
+            let selected = matches!(&update, UiUpdate::History { thread_id, generation: g, .. }
+                if thread_id == "thread" && *g == generation);
+            ui.apply(update);
+            if selected {
+                break;
+            }
+        }
+        control.fixture_selected_reply("thread", reply.clone(), "continuously visible answer");
+        send.try_send(UiAction::RenderWidth { width: 80 }).unwrap();
         let mut painted = false;
         let mut failed = false;
         loop {
