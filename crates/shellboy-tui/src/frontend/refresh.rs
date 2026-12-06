@@ -17,6 +17,7 @@ pub(super) struct Query {
     pub generation: Option<u64>,
     pub visible: bool,
     pub epoch: u64,
+    pub pause_notification_epoch: u64,
     pub render_width: u16,
     pub tool_scope: Option<ToolObservation>,
     pub known: Vec<KnownSubmission>,
@@ -215,6 +216,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
         generation,
         visible,
         epoch,
+        pause_notification_epoch,
         render_width,
         tool_scope,
         known,
@@ -225,7 +227,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
     tokio::select! {biased;_=stop.cancelled()=>{},_=async {
         let receipts = H::read_receipt_states(owner, &ids).await;
         if !visible || generation.is_none() {
-            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:None,epoch,generation}).await;
+            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts}).await;
             return;
         }
         let generation=generation.expect("visible generation checked above");
@@ -235,14 +237,15 @@ pub(super) async fn run<H: Host<Error: Clone>>(
             if let Some(revision)=tool_revision {
                 update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
             }
-            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:Some(Err(error)),epoch,generation:Some(generation)}).await;
+            let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,pause_notification_epoch,result:Err(error)}).await;
+            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts}).await;
             return;
         };
         let (serial, scope) = ticket.map_or((None, (None, ReplyViewport::default())), |(serial, painted, viewport)| (Some(serial), (painted, viewport)));
         let current = read_current::<H>(&config, &owner, &thread, render_width, &known, tool_scope, stop.clone(), scope).await;
         drop(_progress_permit);
         let mut settled_submissions = Vec::new();
-        let result: Result<ActivityProjection<H::ContentFilterFacts>, H::Error>=async {
+        let result: Result<_, H::Error>=async {
             let Current {details, page, mut reply, before_cursor, received, activity, context_usage, mut tool_scope} = current?;
             let Page {mut nodes, info, ..} = page;
             let page_len=nodes.len();
@@ -269,16 +272,23 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                 }),
                 received,tool_facts:tool_scope,
             }).await;
-            if serial.is_some() { let _ = received_apply.await; }
-            Ok(activity)
+            Ok((activity, serial.is_some().then_some(received_apply)))
         }.await;
-        if let Err(error)=&result {
-            if let Some(revision)=tool_revision {
-                update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
+        let (progress, received_apply) = match result {
+            Ok((activity, received_apply)) => (Ok(activity), received_apply),
+            Err(error) => {
+                if let Some(revision)=tool_revision {
+                    update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
+                }
+                load_failed::<H>(&updates,thread.clone(),generation,error.clone()).await;
+                (Err(error), None)
             }
-            load_failed::<H>(&updates,thread.clone(),generation,error.clone()).await;
-        }
-        let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts,progress:Some(result),epoch,generation:Some(generation)}).await;
+        };
+        // Activity is owner evidence, not an acknowledgement of the reply cut.
+        // Keep the refresh slot held until apply without withholding activity.
+        let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,pause_notification_epoch,result:progress}).await;
+        if let Some(received_apply) = received_apply { let _ = received_apply.await; }
+        let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts}).await;
     }=>{}}
 }
 
