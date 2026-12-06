@@ -1306,19 +1306,9 @@ async fn run_shell(
     if control.shell.starts_closed() {
         return cancel_unstarted_shell(&control, &execution).await;
     }
-    let origin = Origin {
-        instance_id: control.store.instance_id.clone(),
-        thread_id: snapshot.thread.clone(),
-        run_id: snapshot.run.clone(),
-        turn_id: snapshot.turn.clone(),
-        execution_id: execution.clone(),
-        token: id(),
-    };
-    control
-        .origins
-        .lock()
-        .await
-        .insert(origin.token.clone(), origin.clone());
+    let origin = control
+        .issue_execution_origin(&snapshot.thread, &snapshot.run, &snapshot.turn, &execution)
+        .await;
     let mut env = shell_output::cli_environment(&control, &origin.thread_id);
     for (name, value) in [
         ("SHELLBOY_INSTANCE_ID", origin.instance_id.clone()),
@@ -1332,16 +1322,16 @@ async fn run_shell(
     let (stop, _) = match control.shell_start_intent(&execution, false).await {
         Ok(intent) => intent,
         Err(error) => {
-            control.origins.lock().await.remove(&origin.token);
+            control.retire_execution_origin(&origin.token).await;
             return Err(error);
         }
     };
     if control.shell.starts_closed() {
-        control.origins.lock().await.remove(&origin.token);
+        control.retire_execution_origin(&origin.token).await;
         return cancel_unstarted_shell(&control, &execution).await;
     }
     if stop || slot.stop.is_cancelled() {
-        control.origins.lock().await.remove(&origin.token);
+        control.retire_execution_origin(&origin.token).await;
         return Ok((
             json!({"status":"stopped","execution_id":execution,"reason":"stopped_before_spawn"}),
             true,
@@ -1363,7 +1353,7 @@ async fn run_shell(
         Err(error) => {
             use crate::shell::SpawnRefusal;
             if matches!(error, SpawnRefusal::Interrupted) {
-                control.origins.lock().await.remove(&origin.token);
+                control.retire_execution_origin(&origin.token).await;
                 let execution_copy = execution.clone();
                 let wait_wakes = control.waits.keyed.clone();
                 control
@@ -1383,13 +1373,13 @@ async fn run_shell(
                 ));
             }
             if matches!(error, SpawnRefusal::Shutdown) {
-                control.origins.lock().await.remove(&origin.token);
+                control.retire_execution_origin(&origin.token).await;
                 return cancel_unstarted_shell(&control, &execution).await;
             }
             let error = ApiError::from(error);
             let execution = execution.clone();
             let saved_error = error.clone();
-            control.origins.lock().await.remove(&origin.token);
+            control.retire_execution_origin(&origin.token).await;
             let wait_wakes = control.waits.keyed.clone();
             control
                 .store

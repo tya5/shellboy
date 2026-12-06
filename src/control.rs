@@ -1165,6 +1165,32 @@ impl Control {
         }
     }
 
+    async fn issue_execution_origin(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+        turn_id: &str,
+        execution_id: &str,
+    ) -> Origin {
+        let origin = Origin {
+            instance_id: self.store.instance_id.clone(),
+            thread_id: thread_id.into(),
+            run_id: run_id.into(),
+            turn_id: turn_id.into(),
+            execution_id: execution_id.into(),
+            token: uuid::Uuid::new_v4().to_string(),
+        };
+        self.origins
+            .lock()
+            .await
+            .insert(origin.token.clone(), origin.clone());
+        origin
+    }
+
+    async fn retire_execution_origin(&self, token: &str) {
+        self.origins.lock().await.remove(token);
+    }
+
     async fn validate_origin(&self, origin: &Option<Origin>) -> Result<Option<Origin>, ApiError> {
         match origin {
             None => Ok(None),
@@ -2296,19 +2322,19 @@ mod failure_tests {
         .unwrap();
         let control = Control::new(&owner, root.path().into());
         owner.db.call(|db| { db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('target','/','/a','fixture','synthetic','0'),('sender','/','/a','fixture','synthetic','0'); INSERT INTO run(id,thread_id,state,created_at)VALUES('target-run','target','live','0'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('target-turn','target','target-run','recovery_wait','0');")?; Ok(()) }).await.unwrap();
-        let origin = Origin {
-            instance_id: owner.instance_id.clone(),
-            thread_id: "sender".into(),
-            run_id: "sender-run".into(),
-            turn_id: "sender-turn".into(),
-            execution_id: "sender-shell".into(),
-            token: "private-owner-issued-token".into(),
-        };
-        control
-            .origins
-            .lock()
-            .await
-            .insert(origin.token.clone(), origin.clone());
+        let origin = control
+            .issue_execution_origin("sender", "sender-run", "sender-turn", "sender-shell")
+            .await;
+        let mut wrong_scope = origin.clone();
+        wrong_scope.execution_id = "other-execution".into();
+        assert_eq!(
+            control
+                .validate_origin(&Some(wrong_scope))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidArgument
+        );
         let command = Command::MessageSend(MessageSendArgs {
             max_model_requests: None,
             resume_recovery: false,
@@ -2350,6 +2376,15 @@ mod failure_tests {
                 }),
             ))
             .await;
+        control.retire_execution_origin(&origin.token).await;
+        assert_eq!(
+            control
+                .validate_origin(&Some(origin.clone()))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidArgument
+        );
         let detail = detail.result.unwrap();
         assert_eq!(detail["sender"]["kind"], "model");
         assert_eq!(detail["sender"]["thread_id"], "sender");
