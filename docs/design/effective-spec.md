@@ -561,7 +561,7 @@ Credential values never leave the owner, `default_connection`, `default_model` a
 Stages A and B of the owner-side connection setup are adopted: `credentials.set` / `credentials.clear` keep an API key
 per connection in `credentials.toml` beside `config.toml` (plain text, `0600` on Unix, never returned or logged), the
 environment variable wins over the stored key, and `connection.test` defaults to one model-catalog GET. An explicit `--post-model MODEL` opts into one additional conversation probe (#386).
-`config.get` states each connection's key source (`env` / `stored` / `none`). No table, worker, event, queue or
+`config.get` states each connection's key source (`env` / `stored` / `none`). The owner also publishes an opaque [Settings precondition](config.md#settings-precondition-614). `config.set`, `credentials.clear`, and `connection.test` can require it before mutating or selecting Check inputs. No table, worker, event, queue or
 dependency is added; no migration. Stage C (applying `connections` changes without a restart) is implemented; see
 [decisions](../development/decisions.md#d-269-connection-setup-stages-a-and-b-2026-11-07). See
 [config](config.md#stored-api-keys-and-connection-test-269) and
