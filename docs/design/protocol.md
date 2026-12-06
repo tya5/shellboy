@@ -1509,3 +1509,31 @@ fence. `draft.submit` keeps its separate selected-revision fence.
 
 See [instruction layers](protocol-versions/79.md) for runtime resources and precedence,
 and [layer enabled state](protocol-versions/96.md) for snapshot membership.
+
+### Owner regular-file pages (`file.read`)
+
+`file.read` is a receipt-free observation on the existing authenticated owner
+command path, including same-owner local IPC. It has no offline/rescue route.
+The wire path is an absolute UTF-8 path on the owner. The CLI additionally
+accepts a relative path resolved against a live exact Thread's saved cwd, using
+`thread.get` and the same selected owner for the subsequent page. This is the
+owner's ordinary filesystem authority, not confinement to the Thread's cwd.
+
+Each request launches one short-lived private reader with bounded framed pipes.
+Only that child resolves and opens the target; opening and closing a live
+SQLite database descriptor in the owner could release the owner's POSIX locks.
+The reader does not start an owner, invoke a shell, launch descendants, write,
+or persist any transfer state. The request owns the child and cancellation
+(disconnect or owner stop) drops and kills it. Directory and other non-regular
+file targets are refused. No listing, preview, or archive is created.
+
+The result contains `kind`, `identity` (volume/file keys, size, modification
+time), `bytes_base64`, and `next_offset` (`null` at EOF). A continuation sends
+back the identity as `expected`, with `offset` from the previous page. The
+reader checks the opened handle's identity before and after reading and checks
+that the path still names that identity. A mismatch returns
+`operation_conflict` with reason `file_changed`; discard the partial transfer
+and start again. This detects identity changes, not arbitrary changes beneath an
+unchanged identity; it is not an immutable snapshot. The derived
+`MAX_FILE_PAGE_BYTES` uses the existing `MAX_FRAME_BYTES`, leaving room for the
+response envelope and base64 expansion. There is no separate total file cap.

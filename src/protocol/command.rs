@@ -263,7 +263,6 @@ impl CommandPolicy for Command {
             | Self::HistoryWindow(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
-            | Self::FileRead(_)
             | Self::HistoryRead(_)
             | Self::HistoryExport(_)
             | Self::HistoryRelations(_)

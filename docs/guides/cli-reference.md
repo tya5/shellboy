@@ -1910,3 +1910,22 @@ rest. Each filter pages in creation order by default. An empty page with a curso
 still has more candidates to examine.
 
 For atomic CLI attachment sends, see the [User Guide](user-guide.md).
+
+### `file read`: one owner file page
+
+- `shellboy file read /absolute/path`
+- `shellboy file read relative/path --thread THREAD_UUID`
+- For the next page, reuse the path and Thread, if any, with `--offset` set to
+  the previous result's `next_offset` and `--expect` set to its `identity` as a
+  JSON object. `next_offset: null` means complete. Decode `bytes_base64` as
+  standard base64 and append each page in order.
+
+This command needs a running owner and reads only regular files with the same
+filesystem authority as the owner's shell. A relative path uses the exact live
+Thread's saved cwd, not the CLI process cwd. The identity includes size in bytes,
+modification time, and filesystem identity keys. The decoded page is bounded
+by `MAX_FILE_PAGE_BYTES` (derived from the 8 MiB IPC frame bound, allowing for
+base64 and the envelope); there is no separate limit on the total file size.
+Stop requesting pages to cancel. On `operation_conflict` with reason
+`file_changed`, discard any partial bytes and start a new transfer. This is not
+an immutable file snapshot.
