@@ -22,6 +22,7 @@ impl Store {
         args: crate::protocol::ConversationObserveArgs,
         holds: MessageHolds,
         operation: &str,
+        shell: bool,
     ) -> Result<MutationResult> {
         use shellboy_protocol::history_reply::{ConversationObservation, ReplyDisposition};
         if args.before.saturating_add(args.after).saturating_add(1) > 50 {
@@ -32,59 +33,130 @@ impl Store {
         }
         let instance_id = self.instance_id.clone();
         let clock = self.change_clock.clone();
-        let (mut reply, proof) = self.database.call(move |db| {
-            let tx = db.transaction()?;
-            let read_sequence = next_read_sequence();
-            let live = clock.observe_reply(&args.thread_id);
-            let anchor_is_painted = args.painted.as_ref().is_some_and(|painted| {
-                args.node_id.as_ref() == Some(&painted.reply_id)
-                    && painted.instance_id == instance_id && painted.thread_id == args.thread_id
-            });
-            let mut proof = None;
-            let painted = args.painted.map(|painted| {
-                if painted.instance_id != instance_id || painted.thread_id != args.thread_id || uuid::Uuid::parse_str(&painted.reply_id).is_err() {
-                    return Ok::<_, StorageError>(ReplyDisposition::Unavailable);
-                }
-                let selected: Option<(i64, i64)> = tx.query_row(
-                    "SELECT p.ordinal, n.rowid
-                     FROM thread_path p JOIN node n ON n.id=p.node_id
-                     WHERE p.node_id=?1 AND p.thread_id=?2 AND n.kind='assistant_response' ORDER BY p.ordinal LIMIT 1",
-                    rusqlite::params![painted.reply_id, args.thread_id],
-                    |row| Ok((row.get(0)?,row.get(1)?)),
-                ).optional()?;
-                if let Some((ordinal, rowid)) = selected {
-                    let limit = shellboy_protocol::wire_defaults::MAX_BODY_BYTES as usize;
-                    if let Ok((json, total)) = history::body_page::saved_json(&tx, rowid, 0, limit)
-                        && json.len() == total {
-                        proof = Some((json, painted));
-                    }
-                    return Ok(ReplyDisposition::Saved {
-                        ordinal: u64::try_from(ordinal).map_err(|_| error(ErrorCode::InvalidState, "Negative selected reply ordinal"))?,
-                        window_matches: false,
+        let observer = self.database.clone();
+        let queued_at = std::time::Instant::now();
+        let (mut reply, proof) = inspection_work(move || {
+            let mut db = open_inspection(observer.path())?;
+            observer.observe_inspection(
+                &mut db,
+                "ConversationObserve",
+                queued_at,
+                Some(if shell { "shell" } else { "external" }),
+                |db| {
+                    let tx = db.transaction().map_err(sql_error)?;
+                    let read_sequence = next_read_sequence();
+                    // Sample before the first SQL read. Retirement follows commit, so
+                    // absence here cannot hide a Saved row behind an older WAL snapshot.
+                    let live = clock.observe_reply(&args.thread_id);
+                    let saved_live = live
+                        .as_ref()
+                        .map(|row| saved_reply(&tx, &args.thread_id, &row.reply_id))
+                        .transpose()?
+                        .flatten();
+                    let anchor_is_painted = args.painted.as_ref().is_some_and(|painted| {
+                        args.node_id.as_ref() == Some(&painted.reply_id)
+                            && painted.instance_id == instance_id
+                            && painted.thread_id == args.thread_id
                     });
-                }
-                Ok(if live.as_ref().is_some_and(|row| row.reply_id == painted.reply_id) {
-                    ReplyDisposition::Live
-                } else {
-                    ReplyDisposition::NotKept
-                })
-            }).transpose()?;
-            let (ordinal, node_id, before, after) = if anchor_is_painted {
-                match painted {
-                    Some(ReplyDisposition::Saved { ordinal, .. }) => (Some(ordinal), None, args.before, args.after),
-                    _ => (None, None, args.before + args.after, 0),
-                }
-            } else {
-                (args.ordinal, args.node_id, args.before, args.after)
-            };
-            let mut window = history::window(&tx, &HistoryWindowArgs {
-                thread_id: args.thread_id, ordinal, node_id, expect_node_id: args.expect_node_id,
-                before, after, include_observation: false, observe_node_ids: Vec::new(), items: false, excerpt_chars: 0,
-            })?;
-            window.observation = Some(observe(&tx, &window, &args.observe_node_ids, &holds, read_sequence)?);
-            tx.commit()?;
-            Ok((ConversationObservation { instance_id, read_sequence, window, live, painted }, proof))
-        }).await.map_err(StorageError::into_api_error)?;
+                    let mut proof = None;
+                    let painted = args
+                        .painted
+                        .map(|painted| {
+                            if painted.instance_id != instance_id
+                                || painted.thread_id != args.thread_id
+                                || uuid::Uuid::parse_str(&painted.reply_id).is_err()
+                            {
+                                return Ok::<_, ApiError>(ReplyDisposition::Unavailable);
+                            }
+                            let selected = if live
+                                .as_ref()
+                                .is_some_and(|row| row.reply_id == painted.reply_id)
+                            {
+                                saved_live
+                            } else {
+                                saved_reply(&tx, &args.thread_id, &painted.reply_id)?
+                            };
+                            if let Some((ordinal, rowid)) = selected {
+                                let limit =
+                                    shellboy_protocol::wire_defaults::MAX_BODY_BYTES as usize;
+                                if let Ok((json, total)) =
+                                    history::body_page::saved_json(&tx, rowid, 0, limit)
+                                    && json.len() == total
+                                {
+                                    proof = Some((json, painted));
+                                }
+                                return Ok(ReplyDisposition::Saved {
+                                    ordinal: u64::try_from(ordinal).map_err(|_| {
+                                        error(
+                                            ErrorCode::InvalidState,
+                                            "Negative selected reply ordinal",
+                                        )
+                                    })?,
+                                    window_matches: false,
+                                });
+                            }
+                            Ok(
+                                if live
+                                    .as_ref()
+                                    .is_some_and(|row| row.reply_id == painted.reply_id)
+                                {
+                                    ReplyDisposition::Live
+                                } else {
+                                    ReplyDisposition::NotKept
+                                },
+                            )
+                        })
+                        .transpose()?;
+                    let (ordinal, node_id, before, after) = if anchor_is_painted {
+                        match painted {
+                            Some(ReplyDisposition::Saved { ordinal, .. }) => {
+                                (Some(ordinal), None, args.before, args.after)
+                            }
+                            _ => (None, None, args.before + args.after, 0),
+                        }
+                    } else {
+                        (args.ordinal, args.node_id, args.before, args.after)
+                    };
+                    let mut window = history::window(
+                        &tx,
+                        &HistoryWindowArgs {
+                            thread_id: args.thread_id,
+                            ordinal,
+                            node_id,
+                            expect_node_id: args.expect_node_id,
+                            before,
+                            after,
+                            include_observation: false,
+                            observe_node_ids: Vec::new(),
+                            items: false,
+                            excerpt_chars: 0,
+                        },
+                    )?;
+                    window.observation = Some(observe(
+                        &tx,
+                        &window,
+                        &args.observe_node_ids,
+                        &holds,
+                        read_sequence,
+                    )?);
+                    tx.commit().map_err(sql_error)?;
+                    // A save can commit between sampling live and establishing the
+                    // snapshot. Do not offer that already-saved ID as a successor.
+                    let live = live.filter(|_| saved_live.is_none());
+                    Ok::<_, ApiError>((
+                        ConversationObservation {
+                            instance_id,
+                            read_sequence,
+                            window,
+                            live,
+                            painted,
+                        },
+                        proof,
+                    ))
+                },
+            )
+        })
+        .await??;
         if let (Some(ReplyDisposition::Saved { window_matches, .. }), Some((json, painted))) =
             (&mut reply.painted, proof)
         {
@@ -173,6 +245,16 @@ impl Store {
         .await??;
         MutationResult::value(detail)
     }
+}
+
+fn saved_reply(db: &Connection, thread: &str, reply: &str) -> Result<Option<(i64, i64)>> {
+    db.query_row(
+        "SELECT p.ordinal, n.rowid
+         FROM thread_path p JOIN node n ON n.id=p.node_id
+         WHERE p.node_id=?1 AND p.thread_id=?2 AND n.kind='assistant_response' ORDER BY p.ordinal LIMIT 1",
+        rusqlite::params![reply, thread],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional().map_err(sql_error)
 }
 
 fn matches_painted_reply(payload: &str, painted: &crate::protocol::PaintedReply) -> bool {
