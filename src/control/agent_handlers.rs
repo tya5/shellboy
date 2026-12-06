@@ -430,7 +430,7 @@ mod tests {
                     handler: key.clone(),
                 });
                 let mut ask_run = None;
-                for prompt in 0..4 {
+                for prompt in 0..5 {
                     let first = invoke(wait.clone(), None).await.unwrap();
                     let grant = first.result.unwrap_or_else(|| panic!("{:?}", first.error));
                     assert_eq!(grant["kind"], "turn");
@@ -472,7 +472,7 @@ mod tests {
                                 "pending"
                             );
                         }
-                        _ => {
+                        3 => {
                             assert!(texts.clone().any(|text| text == "quiet cancellation"));
                             let turn_id = grant["turn_id"].as_str().unwrap().to_owned();
                             let (observed, interrupted) = tokio::join!(
@@ -532,7 +532,24 @@ mod tests {
                                     .unwrap(),
                                 cancelled
                             );
-                            break;
+                            continue;
+                        }
+                        _ => {
+                            assert!(texts.clone().any(|text| text == "fixture crash"));
+                            let response = invoke(
+                                Command::AgentTurnAppend(AppendArgs {
+                                    handler: key.clone(),
+                                    attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                                    update: Update::Text {
+                                        delta: "preview before crash".into(),
+                                    },
+                                }),
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            assert_eq!(response.result.unwrap()["kind"], "accepted");
+                            std::process::exit(17);
                         }
                     }
                     assert_eq!(
@@ -667,9 +684,19 @@ mod tests {
                 Ok(db.query_row("SELECT u.state,u.answer_node_id IS NULL,a.state,json_extract(u.recovery_reason_json,'$.code') IS NULL FROM turn u JOIN model_attempt a ON a.turn_id=u.id WHERE u.run_id=?1", [&quiet_run], |r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?)))?)
             }).await.unwrap();
             assert_eq!(quiet_witness, ("stopped".into(), true, "cancelled".into(), true));
+            let crash = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "fixture crash".into() })).await.unwrap();
+            let crash = crash.result.unwrap_or_else(|| panic!("{:?}", crash.error));
+            let crash_run = crash["run_id"].as_str().unwrap().to_owned();
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: crash_run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
+            assert_eq!(waited.result.unwrap_or_else(|| panic!("{:?}", waited.error))["status"], "recovery_wait");
+            let crash_witness = owner.db.call(move |db| {
+                Ok(db.query_row("SELECT u.state,u.answer_node_id IS NULL,a.state,json_extract(a.error_json,'$.kind'),t.backend_session FROM turn u JOIN model_attempt a ON a.turn_id=u.id JOIN thread t ON t.id=u.thread_id WHERE u.run_id=?1", [&crash_run], |r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?)
+            }).await.unwrap();
+            assert_eq!(crash_witness, ("recovery_wait".into(), true, "incomplete".into(), "agent_interrupted".into(), "fixture-session".into()));
             let completion = control.agent_handlers.entries.lock().await["fixture"].completion.clone();
             let mut completion = completion;
-            assert_eq!(completion.wait_for(Option::is_some).await.unwrap().as_ref().unwrap().exit_code, Some(0), "{}", std::fs::read_to_string(data.join("turn-child-panic.txt")).unwrap_or_default());
+            assert!(confirm_cleanup(completion.clone()).await);
+            assert_eq!(completion.wait_for(Option::is_some).await.unwrap().as_ref().unwrap().exit_code, Some(17), "{}", std::fs::read_to_string(data.join("turn-child-panic.txt")).unwrap_or_default());
             let settled = invoke(Command::MessageGet(crate::protocol::MessageTarget { message_id: message_id.clone(), source_thread_id: None })).await.unwrap();
             assert_eq!(settled.result.unwrap_or_else(|| panic!("{:?}", settled.error))["reply"]["state"], "ignored");
             let ask_witness = owner.db.call(move |db| {

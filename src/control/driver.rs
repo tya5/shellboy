@@ -1027,6 +1027,13 @@ async fn recover_with_observation(
             }
             save_partial_attempts(&tx, &snapshot, &partial_attempts)?;
             if let Some(attempt) = attempt {
+                if snapshot.clients.agent(&snapshot.profile).is_some() {
+                    let body = json!({"kind":"agent_interrupted","error":error});
+                    let changed = tx.execute("UPDATE model_attempt SET state='incomplete',ended_at=?4,error_json=?5 WHERE id=?1 AND turn_id=?2 AND generation=?3 AND state='inflight' AND json_extract(input_manifest_json,'$.backend_kind')='agent'", params![attempt,snapshot.turn,snapshot.generation,now(),body.to_string()])?;
+                    if changed != 1 {
+                        return Err(ApiError::new(ErrorCode::OperationConflict, "Delegated attempt is no longer inflight").into());
+                    }
+                }
                 if let Some(observation) = &observation {
                     observation.persist_trim(&tx, &attempt)?;
                 }

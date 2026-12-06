@@ -231,7 +231,8 @@ pub(super) async fn drive(
                 if interrupted || cancel.is_cancelled() {
                     return if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) } else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await };
                 }
-                return fail_turn(control, snapshot, invalid("Agent handler stopped before finishing the Turn")).await;
+                let error = invalid("Agent handler stopped before finishing the Turn");
+                return recover(control, snapshot, error, live.is_some().then_some(attempt)).await;
             },
             _ = cancel.cancelled(), if !interrupted => {
                 if live.is_none() { return Ok(()); }
