@@ -151,7 +151,7 @@ pub(crate) fn finish(command: &str, operation: &str, result: Value) -> Result<Va
     let mut response = Response::success(operation, result);
     fit_response(command, &mut response)
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "History provenance budget failed"))?;
-    if command == "history.window"
+    if matches!(command, "history.window" | "conversation.observe")
         && message_budget::encoded_len(&response)? > crate::protocol::MAX_FRAME_BYTES
     {
         return Err(super::window::frame_limit());
