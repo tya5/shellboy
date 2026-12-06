@@ -25,6 +25,19 @@ pub(crate) struct StandardUsage {
     pub total_tokens: Option<u64>,
 }
 
+impl From<shellboy_protocol::agent::AttemptUsage> for StandardUsage {
+    fn from(usage: shellboy_protocol::agent::AttemptUsage) -> Self {
+        Self {
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cached_tokens: usage.cached_tokens,
+            cache_creation_tokens: usage.cache_creation_tokens,
+            reasoning_tokens: usage.reasoning_tokens,
+            total_tokens: usage.total_tokens,
+        }
+    }
+}
+
 impl StandardUsage {
     pub(crate) fn from_value(value: &Value) -> Self {
         let number = |pointer| {

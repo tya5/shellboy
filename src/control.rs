@@ -1,4 +1,5 @@
 //! Independent operation admission and per-Thread drivers on one async runtime.
+mod agent_handlers;
 mod change_clock;
 pub(crate) use change_clock::{ChangeClock, Mark as ChangeMark};
 mod compact;
@@ -165,6 +166,21 @@ enum DraftSendPreparation {
     Ready(Box<PreparedDraftSend>),
 }
 
+struct IssuedOrigin {
+    origin: Origin,
+    owner: Option<agent_handlers::OriginOwner>,
+}
+
+#[cfg(test)]
+impl From<Origin> for IssuedOrigin {
+    fn from(origin: Origin) -> Self {
+        Self {
+            origin,
+            owner: None,
+        }
+    }
+}
+
 pub struct Control {
     #[cfg(all(test, unix))]
     file_read_probe: std::sync::Mutex<Option<file_transfer::ReaderProbe>>,
@@ -184,13 +200,14 @@ pub struct Control {
     compact_tasks: Mutex<HashMap<String, CancellationToken>>,
     boundaries: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     shell: ShellSupervisor,
+    agent_handlers: agent_handlers::AgentHandlers,
     replay: replay::ReplayCache,
     data_dir: PathBuf,
     endpoint: Arc<std::sync::RwLock<Option<crate::app::Endpoint>>>,
     live: Arc<LiveRegistry>,
     ipc_refusals: Arc<crate::ipc::AdmissionRefusals>,
     launch: Arc<crate::app::launch::LaunchInputs>,
-    origins: Mutex<HashMap<String, Origin>>,
+    origins: Mutex<HashMap<String, IssuedOrigin>>,
     events: broadcast::Sender<EngineEvent>,
     changed: Arc<Notify>,
     change_clock: Arc<change_clock::ChangeClock>,
@@ -203,6 +220,7 @@ pub struct Control {
     runtime_operations: Mutex<HashMap<String, RuntimeOperation>>,
     /// One `config.set` at a time; held until its file work has truly ended.
     config_write: Arc<Mutex<()>>,
+    definition_id_key: crate::config_edit::DefinitionIdKey,
 }
 /// Trigger- and deadline-driven maintenance requester (storage design #171).
 /// It runs only the kinds producers marked, and repeats a kind only after a
@@ -480,6 +498,7 @@ impl Control {
             boundaries: Mutex::new(HashMap::new()),
             compact_tasks: Mutex::new(HashMap::new()),
             shell: ShellSupervisor::new(&config),
+            agent_handlers: agent_handlers::AgentHandlers::default(),
             replay: replay::ReplayCache::new(config.cache.history_bytes),
             data_dir: owner.loaded.data_dir.clone(),
             endpoint: owner.endpoint.clone(),
@@ -497,6 +516,7 @@ impl Control {
             waits,
             runtime_operations: Mutex::new(HashMap::new()),
             config_write: Arc::new(Mutex::new(())),
+            definition_id_key: crate::config_edit::DefinitionIdKey::new(),
         })
     }
     fn admit_request(
@@ -1162,13 +1182,59 @@ impl Control {
         }
     }
 
+    async fn issue_execution_origin(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+        turn_id: &str,
+        execution_id: &str,
+    ) -> Origin {
+        self.issue_owned_execution_origin(thread_id, run_id, turn_id, execution_id, None)
+            .await
+    }
+
+    async fn issue_owned_execution_origin(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+        turn_id: &str,
+        execution_id: &str,
+        owner: Option<agent_handlers::OriginOwner>,
+    ) -> Origin {
+        let origin = Origin {
+            instance_id: self.store.instance_id.clone(),
+            thread_id: thread_id.into(),
+            run_id: run_id.into(),
+            turn_id: turn_id.into(),
+            execution_id: execution_id.into(),
+            token: uuid::Uuid::new_v4().to_string(),
+        };
+        self.origins.lock().await.insert(
+            origin.token.clone(),
+            IssuedOrigin {
+                origin: origin.clone(),
+                owner,
+            },
+        );
+        origin
+    }
+
+    async fn retire_execution_origin(&self, token: &str) {
+        self.origins.lock().await.remove(token);
+    }
+
     async fn validate_origin(&self, origin: &Option<Origin>) -> Result<Option<Origin>, ApiError> {
         match origin {
             None => Ok(None),
             Some(origin) => {
                 let issued = self.origins.lock().await;
-                if issued.get(&origin.token) != Some(origin)
-                    || origin.instance_id != self.store.instance_id
+                if !issued.get(&origin.token).is_some_and(|entry| {
+                    entry.origin == *origin
+                        && entry
+                            .owner
+                            .as_ref()
+                            .is_none_or(|owner| owner.is_current(self))
+                }) || origin.instance_id != self.store.instance_id
                 {
                     Err(ApiError::new(
                         ErrorCode::InvalidArgument,
@@ -1744,6 +1810,7 @@ impl Control {
         {
             workers.shutdown().await;
         }
+        let agent_cleanup = self.agent_handlers.shutdown(self).await;
         self.live.stop_shells().await;
         self.live.cancel_join_proactive_jobs().await;
         loop {
@@ -1811,7 +1878,7 @@ impl Control {
             })
             .await
             .map_err(storage_error)?;
-        context_result?;
+        context_result.and(agent_cleanup)?;
         if self.storage_failed.load(Ordering::Acquire) {
             return Err(ApiError::new(
                 ErrorCode::SaveFailed,
@@ -2181,7 +2248,7 @@ mod failure_tests {
             .origins
             .lock()
             .await
-            .insert(origin.token.clone(), origin.clone());
+            .insert(origin.token.clone(), origin.clone().into());
         for (connection, expected) in [(None, "second"), (Some("first".to_owned()), "first")] {
             let mut request = req(Command::ModelList(ModelListArgs {
                 connection,
@@ -2292,19 +2359,19 @@ mod failure_tests {
         .unwrap();
         let control = Control::new(&owner, root.path().into());
         owner.db.call(|db| { db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('target','/','/a','fixture','synthetic','0'),('sender','/','/a','fixture','synthetic','0'); INSERT INTO run(id,thread_id,state,created_at)VALUES('target-run','target','live','0'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('target-turn','target','target-run','recovery_wait','0');")?; Ok(()) }).await.unwrap();
-        let origin = Origin {
-            instance_id: owner.instance_id.clone(),
-            thread_id: "sender".into(),
-            run_id: "sender-run".into(),
-            turn_id: "sender-turn".into(),
-            execution_id: "sender-shell".into(),
-            token: "private-owner-issued-token".into(),
-        };
-        control
-            .origins
-            .lock()
-            .await
-            .insert(origin.token.clone(), origin.clone());
+        let origin = control
+            .issue_execution_origin("sender", "sender-run", "sender-turn", "sender-shell")
+            .await;
+        let mut wrong_scope = origin.clone();
+        wrong_scope.execution_id = "other-execution".into();
+        assert_eq!(
+            control
+                .validate_origin(&Some(wrong_scope))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidArgument
+        );
         let command = Command::MessageSend(MessageSendArgs {
             max_model_requests: None,
             resume_recovery: false,
@@ -2346,6 +2413,15 @@ mod failure_tests {
                 }),
             ))
             .await;
+        control.retire_execution_origin(&origin.token).await;
+        assert_eq!(
+            control
+                .validate_origin(&Some(origin.clone()))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidArgument
+        );
         let detail = detail.result.unwrap();
         assert_eq!(detail["sender"]["kind"], "model");
         assert_eq!(detail["sender"]["thread_id"], "sender");

@@ -1021,6 +1021,56 @@ async fn set(
     }
 }
 
+#[tokio::test]
+async fn config_get_definition_ids_follow_hidden_definition_changes_only_within_owner() {
+    use shellboy::app::DataOwner;
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    let data = root.path().join("data");
+    let original = "[connections.fixture]\nkind='agent'\nhandler.command=['fixture','Bearer fixture-old-secret']\n[connections.model]\nbase_url='https://example.com/v1'\n[connections.model.headers]\nX-Token='model-old-secret'\n";
+    std::fs::write(&config, original).unwrap();
+    let get = async |control: &std::sync::Arc<Control>| {
+        request(control, Command::ConfigGet(ConfigGetArgs {})).await
+    };
+    let definition = |value: &Value, side: &str, name: &str| {
+        let id = value[side]["values"]["connections"][name]["definition_id"]
+            .as_str()
+            .unwrap();
+        id.to_owned()
+    };
+    let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into())
+        .await
+        .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let first = get(&control).await;
+    let same = get(&control).await;
+    std::fs::write(&config, original.replace("old-secret", "new-secret")).unwrap();
+    let changed = get(&control).await;
+    for name in ["fixture", "model"] {
+        let initial = definition(&first, "loaded", name);
+        assert_eq!(definition(&first, "file", name), initial);
+        assert_eq!(definition(&same, "loaded", name), initial);
+        assert_eq!(definition(&changed, "loaded", name), initial);
+        assert_ne!(definition(&changed, "file", name), initial);
+    }
+    assert!(!changed.to_string().contains("old-secret"));
+    assert!(!changed.to_string().contains("new-secret"));
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+    std::fs::write(&config, original).unwrap();
+    let owner = DataOwner::start(Some(config), Some(data), root.path().into())
+        .await
+        .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let restarted = get(&control).await;
+    assert_ne!(
+        definition(&first, "loaded", "fixture"),
+        definition(&restarted, "loaded", "fixture")
+    );
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn through_the_owner_set_replays_and_get_shows_the_pending_difference() {
     crate::test_watchdog::watchdog("config through owner", async {

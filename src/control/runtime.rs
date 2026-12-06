@@ -790,7 +790,121 @@ impl Control {
             }
             Command::CredentialsSet(args) => self.credentials_set(args, caller.as_ref()).await,
             Command::CredentialsClear(args) => self.credentials_clear(args, caller.as_ref()).await,
-            Command::ConnectionTest(args) => self.connection_test(args, disconnected).await,
+            Command::ConnectionTest(args) => {
+                let stage = if args.try_reply {
+                    shellboy_protocol::agent::CheckStage::Reply
+                } else {
+                    shellboy_protocol::agent::CheckStage::Handshake
+                };
+                // Only the fingerprint is stored, never candidate or caller secrets.
+                let identity = json!({"kind":"agent_check","args":args,"caller":caller.as_ref().map(Origin::identity)});
+                if let Some(saved) = self
+                    .replay_agent_check(&request.operation_id, &identity)
+                    .await?
+                {
+                    return Ok(saved);
+                }
+                if let Some(connection) = args.connection.as_deref()
+                    && let Some(generation) =
+                        self.store.clients.snapshot().agent(connection).cloned()
+                {
+                    if args.post_model.is_some() || caller.is_some() {
+                        return Err(ApiError::new(
+                            ErrorCode::InvalidArgument,
+                            "Agent connection check requires a native caller and no model POST",
+                        ));
+                    }
+                    self.check_agent_connection(
+                        connection,
+                        generation,
+                        request.operation_id,
+                        stage,
+                        identity,
+                    )
+                    .await
+                } else if args.try_reply {
+                    Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "try_reply requires a saved agent connection",
+                    ))
+                } else {
+                    self.connection_test(args, disconnected).await
+                }
+            }
+            Command::AgentTurnWait(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.wait_agent_handler(
+                    args.handler,
+                    request.operation_id,
+                    args.attempt_id.as_deref(),
+                )
+                .await
+            }
+            Command::AgentTurnAppend(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.update_agent_turn(
+                    args.handler,
+                    &args.attempt_id,
+                    driver::delegated::TurnCall::Append(request.operation_id, args.update),
+                )
+                .await
+            }
+            Command::AgentTurnFinish(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.update_agent_turn(
+                    args.handler,
+                    &args.attempt_id,
+                    driver::delegated::TurnCall::Finish(
+                        request.operation_id,
+                        args.outcome,
+                        args.backend_session,
+                        args.usage,
+                    ),
+                )
+                .await
+            }
+            Command::AgentProcessIssue(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.issue_agent_process(args).await
+            }
+            Command::AgentProcessRetire(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.retire_agent_process(args).await
+            }
+            Command::AgentCheckFinish(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.finish_agent_check(args, request.operation_id).await
+            }
             Command::HistorySearch(args) => encode_result(
                 self.index.search_report(&args, disconnected).await?,
                 ErrorCode::InvalidState,
@@ -959,6 +1073,21 @@ impl Control {
                     ),
                 )
             })?;
+        if let Some(agent) = clients.agent(&connection) {
+            let models = agent
+                .capabilities()
+                .map_or_else(Vec::new, |facts| facts.models);
+            return encode_result(
+                ModelListResult {
+                    connection,
+                    models,
+                    api: "agent".into(),
+                    unavailable_features: Vec::new(),
+                },
+                ErrorCode::InvalidState,
+                "Cannot encode agent model list",
+            );
+        }
         let profile = clients.connections.get(&connection).ok_or_else(|| {
             crate::config_setup::enrich(
                 config,

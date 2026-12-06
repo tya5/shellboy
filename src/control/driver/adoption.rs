@@ -9,6 +9,123 @@ pub(super) async fn adopt_response(
     group: Option<String>,
     partial_attempts: Vec<String>,
 ) -> Result<bool, ApiError> {
+    adopt_answer(
+        control,
+        snapshot,
+        attempt,
+        response,
+        prepared,
+        AdoptionEffects {
+            group,
+            partial_attempts,
+            delegated: None,
+        },
+    )
+    .await
+}
+
+pub(super) struct AdoptionEffects {
+    pub(super) group: Option<String>,
+    pub(super) partial_attempts: Vec<String>,
+    pub(super) delegated: Option<DelegatedFinish>,
+}
+
+pub(super) struct DelegatedFinish {
+    pub(super) operation: String,
+    pub(super) backend_session: Option<crate::config::AgentSession>,
+    pub(super) tool_results: Vec<DelegatedToolResult>,
+    pub(super) tool_approvals:
+        std::collections::BTreeMap<String, shellboy_protocol::agent::PolicyDecision>,
+}
+
+/// An external tool observation has no native shell execution identity.
+#[derive(Clone, serde::Serialize)]
+pub(super) struct DelegatedToolResult {
+    pub(super) call_id: String,
+    pub(super) output: String,
+}
+
+fn save_delegated_tools(
+    tx: &rusqlite::Transaction<'_>,
+    index: &crate::index::IndexService,
+    current: &Snapshot,
+    attempt: &str,
+    group: &str,
+    output: &[Value],
+    finish: &DelegatedFinish,
+) -> Result<(), crate::storage::StorageError> {
+    let mut by_call = finish
+        .tool_results
+        .iter()
+        .map(|result| (result.call_id.as_str(), result))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mismatch = || {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            "Delegated tool calls and results do not match",
+        )
+    };
+    if by_call.len() != finish.tool_results.len() {
+        return Err(mismatch().into());
+    }
+    tx.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES(?1,?2,?3,'completed',?4)", params![group,attempt,current.turn,now()])?;
+    for (ordinal, item) in output
+        .iter()
+        .filter(|item| item["type"] == "function_call")
+        .enumerate()
+    {
+        let call = item["call_id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(mismatch)?;
+        let name = item["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(mismatch)?;
+        let arguments = item["arguments"].as_str().ok_or_else(mismatch)?;
+        let result = by_call.remove(call).ok_or_else(mismatch)?;
+        let node = id();
+        tx.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state) VALUES(?1,?2,?3,?4,?5,'completed')", params![group,call,ordinal as i64,name,arguments])?;
+        let mut payload = json!({"item":{"type":"function_call_output","call_id":call,"output":result.output},"group_id":group});
+        if let Some(decision) = finish.tool_approvals.get(call) {
+            payload["policy_decision"] = json!(decision);
+        }
+        history::append_node(
+            tx,
+            &current.thread,
+            &node,
+            Some(&current.turn),
+            "tool_result",
+            &payload,
+            &now(),
+        )?;
+        tx.execute(
+            "INSERT INTO tool_result(group_id,call_id,node_id,status) VALUES(?1,?2,?3,'completed')",
+            params![group, call, node],
+        )?;
+        index
+            .authorize_new_tx(tx, &[node])
+            .map_err(crate::storage::StorageError::from)?;
+    }
+    if !by_call.is_empty() {
+        return Err(mismatch().into());
+    }
+    Ok(())
+}
+
+pub(super) async fn adopt_answer(
+    control: &Arc<Control>,
+    snapshot: &Snapshot,
+    attempt: &str,
+    response: &model::ModelResponse,
+    prepared: Arc<crate::attachments::PreparedAttachments>,
+    effects: AdoptionEffects,
+) -> Result<bool, ApiError> {
+    let AdoptionEffects {
+        group,
+        partial_attempts,
+        delegated,
+    } = effects;
     let current = snapshot.clone();
     let stream_observation = response.stream_observation.as_ref().map(|observation| {
         json!({
@@ -26,23 +143,63 @@ pub(super) async fn adopt_response(
     let output = response.output.clone();
     let output_limit = response.output_limit.clone();
     let is_output_limited = output_limit.is_some();
-    let group_id = group;
+    let group_id =
+        if delegated.is_some() && output.iter().any(|item| item["type"] == "function_call") {
+            Some(id())
+        } else {
+            group
+        };
     let attempt_id = attempt.to_owned();
+    let delegated = delegated.map(|finish| {
+        let digest = crate::digest::sha256_hex(
+            json!({
+                "response":response.raw,"backend_session":finish.backend_session,
+                "tool_results":finish.tool_results,"tool_approvals":finish.tool_approvals,
+            })
+            .to_string(),
+        );
+        (finish, digest, response.raw.clone())
+    });
     let index = control.index.clone();
     let successful_attachments = prepared;
     use shellboy_protocol::event_reply::EventAttemptOutcome;
     let wait_wakes = control.waits.keyed.clone();
     let adoption=control.store.database.call(move|db|{
             let tx=db.transaction()?;
+            if let Some((finish, digest, _)) = &delegated {
+                let receipt: Option<(String, String)> = tx.query_row(
+                    "SELECT json_extract(input_manifest_json,'$.agent_finish.operation'),json_extract(input_manifest_json,'$.agent_finish.digest') FROM model_attempt WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND json_type(input_manifest_json,'$.agent_finish')='object'",
+                    params![attempt_id,current.thread,current.turn,current.generation], |row| Ok((row.get(0)?,row.get(1)?)),
+                ).optional()?;
+                if let Some((operation, previous)) = receipt {
+                    if operation != finish.operation || previous != *digest {
+                        return Err(ApiError::new(ErrorCode::OperationConflict,"Delegated finish does not match the accepted operation").into());
+                    }
+                    return Ok((None,true));
+                }
+            }
             let live:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn u JOIN run r ON r.id=u.run_id WHERE u.id=?1 AND u.generation=?2 AND r.state='live' AND u.state='running')",params![current.turn,current.generation],|r|r.get(0))?;
             if !live {
                 let rejected = reject_adoption(&tx,&current,&attempt_id)?;
                 tx.commit()?;
-                return Ok(rejected.then_some(EventAttemptOutcome::NotAdopted));
+                return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
+            }
+            if let Some((finish, digest, raw)) = &delegated {
+                let changed = tx.execute(
+                    "UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.agent_finish',json_object('operation',?5,'digest',?6)) WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND kind='conversation' AND state='inflight'",
+                    params![attempt_id,current.thread,current.turn,current.generation,finish.operation,digest],
+                )?;
+                if changed != 1 { return Ok((None,false)); }
+                model::request_path::complete_delegated_attempt(&tx,&attempt_id,raw,&now())?;
             }
             if crate::control::state::adopt_attempt(&tx, &attempt_id)?
                 != crate::control::state::AttemptTransition::Applied {
-                return Ok(None);
+                return Ok((None,false));
+            }
+            // A session belongs to the connection cut that produced the answer.
+            // A later settings edit may still permit History adoption, but not retarget that session.
+            if let Some((finish, _, _)) = &delegated && let Some(session) = &finish.backend_session {
+                tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
             }
             save_partial_attempts(&tx,&current,&partial_attempts)?;
             // Replay the exact non-binary suffix sent before this answer. It
@@ -67,7 +224,14 @@ pub(super) async fn adopt_response(
             for (ordinal,item)in output.iter().enumerate(){tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_id,item_type,phase,status,payload_json,node_id)VALUES(?1,?2,?3,?4,?5,'completed',?6,?7)",params![attempt_id,ordinal as i64,item.get("id").and_then(Value::as_str),item.get("type").and_then(Value::as_str).unwrap_or("unknown"),item.get("phase").and_then(Value::as_str),item.to_string(),node])?;}
             for receipt in &current.receipts{tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",params![receipt,now()])?;}
             for event in &current.events{crate::control::message_delivery::settle_notification_tx(&tx,event,&current.run,Some(&attempt_id))?;}
-            let completed = if let Some(group)=&group_id{
+            let completed = if let Some((finish, _, _)) = &delegated {
+                if let Some(group) = &group_id {
+                    save_delegated_tools(&tx, &index, &current, &attempt_id, group, &output, finish)?;
+                } else if !finish.tool_results.is_empty() {
+                    return Err(ApiError::new(ErrorCode::InvalidArgument, "Delegated tool results have no calls").into());
+                }
+                crate::control::state::complete_answer_turn(&tx, &current.turn, &node)?
+            } else if let Some(group)=&group_id{
                 tx.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)VALUES(?1,?2,?3,'running',?4)",params![group,attempt_id,current.turn,now()])?;
                 for (ordinal,item)in output.iter().filter(|v|v.get("type").and_then(Value::as_str)==Some("function_call")).enumerate(){tx.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)VALUES(?1,?2,?3,'shell',?4,'pending')",params![group,item["call_id"].as_str().unwrap_or(""),ordinal as i64,item["arguments"].as_str().unwrap_or("{}")])?;}
                 false
@@ -79,8 +243,12 @@ pub(super) async fn adopt_response(
             use crate::control::wait::wakes::Key;
             if completed { wait_wakes.publish([Key::Turn(current.turn)]); }
             if !current.receipts.is_empty() { wait_wakes.publish([Key::CallerInput(current.thread)]); }
-            Ok(Some(EventAttemptOutcome::Adopted))
+            Ok((Some(EventAttemptOutcome::Adopted),false))
         }).await.map_err(storage_error)?;
+    let (adoption, replay) = adoption;
+    if replay {
+        return Ok(true);
+    }
     if let Some(outcome) = adoption {
         control.record_attempt_end(&snapshot.thread, attempt, outcome, output_limit);
     }

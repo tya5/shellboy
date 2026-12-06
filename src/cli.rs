@@ -86,6 +86,12 @@ pub struct ServeArgs {
 }
 
 #[derive(Debug, Clone, Subcommand)]
+pub enum HandlerCommand {
+    /// Read one native request per stdin line and write one response per stdout line.
+    Connect,
+}
+
+#[derive(Debug, Clone, Subcommand)]
 pub enum CliCommand {
     /// Start an owner without a terminal; requires an explicit --data-dir.
     Serve(ServeArgs),
@@ -121,6 +127,11 @@ pub enum CliCommand {
     Connection {
         #[command(subcommand)]
         command: ConnectionCommand,
+    },
+    /// Relay handler JSONL requests to the launching owner.
+    Handler {
+        #[command(subcommand)]
+        command: HandlerCommand,
     },
     /// Read saved model usage and separate timing totals; no model call.
     Usage {
@@ -291,6 +302,9 @@ pub struct ConnectionTestOptions {
     /// Also send one paid synthetic conversation POST to this model; never retried.
     #[arg(long)]
     pub post_model: Option<String>,
+    /// Send one small prompt to a saved agent connection; may use quota.
+    #[arg(long, requires = "connection", conflicts_with = "post_model")]
+    pub try_reply: bool,
 }
 const MAX_STDIN_KEY_BYTES: usize = 8 * 1024;
 /// One line from standard input; a single trailing line break is dropped.
@@ -2639,6 +2653,7 @@ impl Cli {
             }
             CliCommand::Serve(_)
             | CliCommand::Shutdown
+            | CliCommand::Handler { .. }
             | CliCommand::Chat(_)
             | CliCommand::Exec(_)
             | CliCommand::Docs { .. }
@@ -2698,6 +2713,7 @@ impl Cli {
                     api_key_header: a.api_key_header,
                     ssl_verify: a.no_ssl_verify.then_some(false),
                     post_model: a.post_model,
+                    try_reply: a.try_reply,
                 })
             }
             CliCommand::Config { .. } if self.config.is_some() => {

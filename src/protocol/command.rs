@@ -153,14 +153,26 @@ impl CommandPolicy for Command {
             Self::DocsSourceRemove(_) => CommandRoute::Runtime,
             Self::CredentialsSet(_) => CommandRoute::Runtime,
             Self::CredentialsClear(_) => CommandRoute::Runtime,
-            Self::ConnectionTest(_) => CommandRoute::Runtime,
+            Self::ConnectionTest(_)
+            | Self::AgentTurnWait(_)
+            | Self::AgentCheckFinish(_)
+            | Self::AgentProcessIssue(_)
+            | Self::AgentProcessRetire(_)
+            | Self::AgentTurnAppend(_)
+            | Self::AgentTurnFinish(_) => CommandRoute::Runtime,
         }
     }
     /// Observations are evaluated afresh and never consume durable receipts.
     /// Wait remains stateful: it owns registration and changes caller activity.
     fn requires_receipt(&self) -> bool {
         match self {
-            Self::OperationCancel(_) => false,
+            Self::OperationCancel(_)
+            | Self::AgentTurnWait(_)
+            | Self::AgentCheckFinish(_)
+            | Self::AgentProcessIssue(_)
+            | Self::AgentProcessRetire(_)
+            | Self::AgentTurnAppend(_)
+            | Self::AgentTurnFinish(_) => false,
             Self::DraftImage(args) => matches!(args.action, super::DraftImageAction::Commit { .. }),
             _ => !self.is_read_only(),
         }
@@ -175,6 +187,12 @@ impl CommandPolicy for Command {
     /// May owner shutdown drop the runtime action before receipt finalization?
     fn runtime_cancellable(&self) -> bool {
         match self {
+            Self::AgentTurnWait(args) => args.attempt_id.is_some(),
+            Self::AgentCheckFinish(_)
+            | Self::AgentProcessIssue(_)
+            | Self::AgentProcessRetire(_)
+            | Self::AgentTurnAppend(_)
+            | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
             Self::DraftSave(_)
@@ -300,6 +318,12 @@ impl CommandPolicy for Command {
     /// Late runtime cleanup allowed after cancellation; not the IPC reserved lane.
     fn runtime_allowed_while_stopping(&self) -> bool {
         match self {
+            Self::AgentTurnWait(_)
+            | Self::AgentCheckFinish(_)
+            | Self::AgentProcessIssue(_)
+            | Self::AgentProcessRetire(_)
+            | Self::AgentTurnAppend(_)
+            | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
             Self::DraftSave(_)
@@ -424,6 +448,12 @@ impl CommandPolicy for Command {
     /// Must finish admission before the graceful-shutdown context capture?
     fn changes_context(&self) -> bool {
         match self {
+            Self::AgentTurnWait(_)
+            | Self::AgentCheckFinish(_)
+            | Self::AgentProcessIssue(_)
+            | Self::AgentProcessRetire(_)
+            | Self::AgentTurnAppend(_)
+            | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => false,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => true,
             Self::DraftSave(_) | Self::DraftGet(_) | Self::DraftList(_) | Self::DraftRestore(_) => {

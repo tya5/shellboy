@@ -202,6 +202,53 @@ struct AgentsPlan {
     source: Option<(String, i64)>,
 }
 
+fn internal_fingerprint(body: Value) -> String {
+    hash(serde_json::to_vec(&json!({"internal_operation":body})).unwrap())
+}
+
+fn lookup_reservation(
+    db: &Connection,
+    id: &str,
+    fingerprint: &str,
+) -> std::result::Result<Option<Result<RuntimeReservation>>, StorageError> {
+    let saved: Option<(String, Option<String>)> = db
+        .query_row(
+            "SELECT request_hash,result_ref_json FROM operation_receipt WHERE operation_id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((previous, body)) = saved else {
+        return Ok(None);
+    };
+    if previous != fingerprint {
+        return Ok(Some(Err(error(
+            ErrorCode::OperationConflict,
+            "operation ID was already used with different arguments",
+        ))));
+    }
+    let result = match body {
+        None => Ok(RuntimeReservation::Pending),
+        Some(body) if body == super::receipt::EXPIRED_OUTCOME => Ok(RuntimeReservation::Saved(
+            Err(super::receipt::expired_error()),
+        )),
+        Some(body) => {
+            let outcome: SavedOutcome = serde_json::from_str(&body).map_err(|_| {
+                StorageError::Schema("saved runtime operation result is malformed".into())
+            })?;
+            match (outcome.result, outcome.error) {
+                (Some(value), None) => Ok(RuntimeReservation::Saved(Ok(value))),
+                (None, Some(error)) => Ok(RuntimeReservation::Saved(Err(error))),
+                _ => Err(error(
+                    ErrorCode::InvalidState,
+                    "saved runtime outcome is inconsistent",
+                )),
+            }
+        }
+    };
+    Ok(Some(result))
+}
+
 #[derive(Serialize, Deserialize)]
 struct SavedOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -988,6 +1035,34 @@ impl Store {
             conflict
         })
     }
+    pub(super) async fn has_operation_identity(&self, id: &str) -> Result<bool> {
+        let id = id.to_owned();
+        self.database
+            .call(move |db| {
+                Ok(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM operation_receipt WHERE operation_id=?1)",
+                    [id],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .map_err(StorageError::into_api_error)
+    }
+
+    pub(super) async fn lookup_internal(
+        &self,
+        id: &str,
+        body: Value,
+    ) -> Result<Option<RuntimeReservation>> {
+        let id = id.to_owned();
+        let fingerprint = internal_fingerprint(body);
+        self.database
+            .call(move |db| lookup_reservation(db, &id, &fingerprint))
+            .await
+            .map_err(StorageError::into_api_error)?
+            .transpose()
+    }
+
     pub async fn reserve_internal(
         &self,
         operation_id: String,
@@ -996,7 +1071,7 @@ impl Store {
         self.reserve_hashed(
             operation_id,
             None,
-            hash(serde_json::to_vec(&json!({"internal_operation":body})).unwrap()),
+            internal_fingerprint(body),
             None,
             Admission::Normal,
         )
@@ -1012,31 +1087,42 @@ impl Store {
     ) -> Result<RuntimeReservation> {
         let instance_id = self.instance_id.clone();
         let epoch = self.operation_epoch.clone();
-        self.receipt_job(None, None, move|db,pressure| {
-            let tx=db.transaction()?;
-            let saved:Option<(String,Option<String>)>=tx.query_row("SELECT request_hash,result_ref_json FROM operation_receipt WHERE operation_id=?1",[&operation_id],|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
-            if let Some((previous,body))=saved {
-                if previous!=fingerprint {return Ok(Err(error(ErrorCode::OperationConflict,"operation ID was already used with different arguments")));}
-                let result=if let Some(body)=body {
-                    if body==super::receipt::EXPIRED_OUTCOME {return Ok(Ok(RuntimeReservation::Saved(Err(super::receipt::expired_error()))));}
-                    let outcome:SavedOutcome=serde_json::from_str(&body).map_err(|_|StorageError::Schema("saved runtime operation result is malformed".into()))?;
-                    match (outcome.result,outcome.error) {
-                        (Some(value),None)=>RuntimeReservation::Saved(Ok(value)),
-                        (None,Some(error))=>RuntimeReservation::Saved(Err(error)),
-                        _=>return Ok(Err(error(ErrorCode::InvalidState,"saved runtime outcome is inconsistent"))),
-                    }
-                }else{RuntimeReservation::Pending};
-                return Ok(Ok(result));
+        self.receipt_job(None, None, move |db, pressure| {
+            let tx = db.transaction()?;
+            if let Some(saved) = lookup_reservation(&tx, &operation_id, &fingerprint)? {
+                return Ok(saved);
             }
-            if let Err(error) = epoch.validate_new(&operation_id, "unknown operation from an earlier operation epoch cannot execute") {return Ok(Err(error));}
-            if let Some(error)=preflight {return Ok(Err(error));}
-            if let Err(error)=super::receipt::reserve(&tx,&instance_id,&operation_id,&serde_json::to_string(&caller.as_ref().map(|origin|origin.identity())).unwrap(),&fingerprint,&chrono::Utc::now().to_rfc3339(),admission) {
-                if error.code==ErrorCode::StorageLimit {tx.commit()?; *pressure=true;}
+            if let Err(error) = epoch.validate_new(
+                &operation_id,
+                "unknown operation from an earlier operation epoch cannot execute",
+            ) {
+                return Ok(Err(error));
+            }
+            if let Some(error) = preflight {
+                return Ok(Err(error));
+            }
+            if let Err(error) = super::receipt::reserve(
+                &tx,
+                &instance_id,
+                &operation_id,
+                &serde_json::to_string(&caller.as_ref().map(|origin| origin.identity())).unwrap(),
+                &fingerprint,
+                &chrono::Utc::now().to_rfc3339(),
+                admission,
+            ) {
+                if error.code == ErrorCode::StorageLimit {
+                    tx.commit()?;
+                    *pressure = true;
+                }
                 return Ok(Err(error));
             }
             tx.commit()?;
-            Ok(Ok(RuntimeReservation::New(ReservedIntent { operation_id, fingerprint })))
-        }).await
+            Ok(Ok(RuntimeReservation::New(ReservedIntent {
+                operation_id,
+                fingerprint,
+            })))
+        })
+        .await
     }
 
     pub async fn finalize_runtime(
@@ -1179,6 +1265,23 @@ impl Store {
     }
 
     pub async fn finalize_internal(&self, operation: String, outcome: Result<Value>) -> Result<()> {
+        self.write_internal_outcome(operation, outcome, false).await
+    }
+
+    pub(super) async fn settle_pending_internal(
+        &self,
+        operation: String,
+        outcome: Result<Value>,
+    ) -> Result<()> {
+        self.write_internal_outcome(operation, outcome, true).await
+    }
+
+    async fn write_internal_outcome(
+        &self,
+        operation: String,
+        outcome: Result<Value>,
+        require_pending: bool,
+    ) -> Result<()> {
         super::receipt::encode(&operation, &outcome)?;
         let saved = match outcome {
             Ok(result) => SavedOutcome {
@@ -1190,7 +1293,13 @@ impl Store {
                 error: Some(error),
             },
         };
-        self.database.call(move|db|{db.execute("UPDATE operation_receipt SET state=?2,result_ref_json=?3,reserved_bytes=0 WHERE operation_id=?1 AND state='pending'",params![operation,if saved.error.is_some(){"failed"}else{"completed"},serde_json::to_string(&saved).unwrap()])?;Ok(())}).await.map_err(StorageError::into_api_error)
+        self.database.call(move |db| {
+            let changed = db.execute("UPDATE operation_receipt SET state=?2,result_ref_json=?3,reserved_bytes=0 WHERE operation_id=?1 AND state='pending'", params![operation,if saved.error.is_some(){"failed"}else{"completed"},serde_json::to_string(&saved).unwrap()])?;
+            if require_pending && changed != 1 {
+                return Err(error(ErrorCode::OperationConflict, "Operation no longer owns a pending receipt").into());
+            }
+            Ok(())
+        }).await.map_err(StorageError::into_api_error)
     }
 
     fn execute_transaction(
@@ -2026,6 +2135,7 @@ impl Store {
             .clone()
             .or_else(|| inherited.as_ref().map(|p| p.3.clone()))
             .or_else(|| config.default_model.clone())
+            .or_else(|| connection.agent.as_ref().map(|_| String::new()))
             .ok_or_else(|| {
                 crate::config_setup::enrich(
                     config,
@@ -2214,6 +2324,22 @@ impl Store {
                 .unwrap_or_else(|| Path::new(&current.cwd)),
             Path::new(&current.cwd),
         )?;
+        if cwd != Path::new(&current.cwd)
+            && let Some(definition) = config.connections[profile].agent.as_ref()
+        {
+            let snapshot = self.clients.snapshot();
+            let facts = snapshot
+                .agent(profile)
+                .filter(|generation| &generation.definition == definition)
+                .and_then(|generation| generation.capabilities());
+            match facts {
+                Some(facts) if facts.cwd_change => {}
+                Some(_) => return Err(error(ErrorCode::InvalidArgument, "The selected agent connection does not support changing the working directory")
+                    .details(json!({"reason":"agent_capability_unsupported","capability":"cwd_change","connection":profile}))),
+                None => return Err(error(ErrorCode::InvalidState, "Capabilities not known yet; run Check connection.")
+                    .details(json!({"reason":"agent_capabilities_unknown","capability":"cwd_change","connection":profile}))),
+            }
+        }
         let effort = match args.effort.as_deref() {
             Some("") => None,
             Some(value) => Some(value),
@@ -2224,7 +2350,7 @@ impl Store {
             crate::compaction::a_state::scope_tx(tx, &id, profile, model)
                 .map_err(StorageError::into_api_error)?;
         }
-        tx.execute("UPDATE thread SET cwd=?2,profile_id=?3,model_id=?4,effort=?5,revision=revision+1,profile_revision=profile_revision+1,reasoning_epoch=reasoning_epoch+?6,updated_at=?7,title=COALESCE(?8,title) WHERE id=?1",params![id,cwd.to_string_lossy(),profile,model,effort,i64::from(changed),now,title]).map_err(sql_error)?;
+        tx.execute("UPDATE thread SET cwd=?2,profile_id=?3,backend_session=CASE WHEN profile_id<>?3 THEN NULL ELSE backend_session END,model_id=?4,effort=?5,revision=revision+1,profile_revision=profile_revision+1,reasoning_epoch=reasoning_epoch+?6,updated_at=?7,title=COALESCE(?8,title) WHERE id=?1",params![id,cwd.to_string_lossy(),profile,model,effort,i64::from(changed),now,title]).map_err(sql_error)?;
         if let Some(path) = &args.agents {
             self.set_agents_tx(tx, &id, path, caller, now)?;
         }
@@ -5515,6 +5641,77 @@ mod agents_reference_tests {
             fork["agents_path"], parent["agents_path"],
             "Control must keep the verified override even though History rejects raw overrides"
         );
+    }
+
+    #[tokio::test]
+    async fn thread_settings_keep_session_until_connection_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let db = DbWorker::open(root.path().join("session.db"))
+            .await
+            .unwrap();
+        let config = Config::parse(
+            r#"
+            default_connection = 'agent'
+            default_model = 'synthetic'
+            [connections.agent]
+            kind = 'agent'
+            handler = {command = ['unused-handler']}
+            [connections.model]
+            base_url = 'http://127.0.0.1:1/v1'
+        "#,
+        )
+        .unwrap();
+        let store = Store::new(db, Arc::new(config), root.path().into(), "fixture".into());
+        let created = store
+            .execute(req(create(None, None, None)), None)
+            .await
+            .unwrap()
+            .result;
+        let thread = created["thread_id"].as_str().unwrap().to_owned();
+        let seed = thread.clone();
+        store
+            .database
+            .call(move |db| {
+                db.execute(
+                    "UPDATE thread SET backend_session='opaque-ref' WHERE id=?1",
+                    [&seed],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        for (connection, expected_session) in [
+            ("agent", Some("opaque-ref")),
+            ("model", None),
+            ("agent", None),
+        ] {
+            let result = store
+                .execute(
+                    req(Command::ThreadSet(Box::new(ThreadSetArgs {
+                        thread_id: Some(thread.clone()),
+                        connection: Some(connection.into()),
+                        ..Default::default()
+                    }))),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.result["connection"], connection);
+            assert!(result.result.get("backend_session").is_none());
+            let id = thread.clone();
+            let session: Option<String> = store
+                .database
+                .call(move |db| {
+                    Ok(db.query_row(
+                        "SELECT backend_session FROM thread WHERE id=?1",
+                        [&id],
+                        |r| r.get(0),
+                    )?)
+                })
+                .await
+                .unwrap();
+            assert_eq!(session.as_deref(), expected_session);
+        }
     }
 
     #[tokio::test]

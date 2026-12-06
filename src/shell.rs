@@ -29,6 +29,8 @@ mod unix_lifeline;
 #[cfg(unix)]
 use unix_group::{cleanup_group, signal_group};
 
+#[cfg(all(test, any(unix, windows)))]
+mod handler_tests;
 mod io_session;
 pub(crate) mod timing;
 use io_session::IoSession;
@@ -280,6 +282,15 @@ pub struct ShellExecution {
     pub completion: watch::Receiver<Option<ShellCompletion>>,
 }
 
+enum SpawnProgram<'a> {
+    Shell(&'a str),
+    #[cfg(any(unix, windows))]
+    Handler {
+        executable: &'a str,
+        arguments: &'a [String],
+    },
+}
+
 #[derive(Clone, Copy)]
 enum SpawnOwner {
     Run(u64),
@@ -327,6 +338,7 @@ pub(crate) enum SpawnRefusal {
     Deadline,
     Interrupted,
     Shutdown,
+    HandlerLaunch(shellboy_protocol::agent::LaunchFailure),
     Other(ApiError),
 }
 impl From<ApiError> for SpawnRefusal {
@@ -349,6 +361,10 @@ impl From<SpawnRefusal> for ApiError {
                 "Owner shutdown cancelled this shell before process creation",
                 "shutdown_before_spawn",
             ),
+            SpawnRefusal::HandlerLaunch(reason) => {
+                return ApiError::new(ErrorCode::IoFailed, "Cannot start agent handler")
+                    .details(serde_json::json!({"launch_failure":reason}));
+            }
             SpawnRefusal::Other(error) => return error,
         };
         ApiError::new(ErrorCode::InvalidState, message)
@@ -535,6 +551,61 @@ impl ShellSupervisor {
                 )
             })
             .transpose()?;
+        self.spawn_native(
+            execution_id,
+            cwd,
+            SpawnProgram::Shell(&args.command),
+            args.stdin_open,
+            env,
+            initial,
+            gate,
+            deadline,
+            owner,
+        )
+        .await
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) async fn spawn_handler(
+        &self,
+        execution_id: String,
+        cwd: PathBuf,
+        argv: &[String],
+        env: BTreeMap<String, String>,
+    ) -> Result<ShellExecution, SpawnRefusal> {
+        let (executable, arguments) = argv
+            .split_first()
+            .ok_or_else(|| ApiError::new(ErrorCode::InvalidArgument, "Handler command is empty"))?;
+        self.spawn_native(
+            execution_id,
+            cwd,
+            SpawnProgram::Handler {
+                executable,
+                arguments,
+            },
+            false,
+            env,
+            None,
+            None,
+            None,
+            SpawnOwner::Thread,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn spawn_native(
+        &self,
+        execution_id: String,
+        cwd: PathBuf,
+        program: SpawnProgram<'_>,
+        stdin_open: bool,
+        env: BTreeMap<String, String>,
+        initial: Option<Vec<u8>>,
+        gate: Option<Arc<tokio::sync::Mutex<bool>>>,
+        deadline: Option<tokio::time::Instant>,
+        owner: SpawnOwner,
+    ) -> Result<ShellExecution, SpawnRefusal> {
         let budget_size = usize::try_from(self.config.io.output_buffer_bytes)
             .ok()
             .filter(|n| *n > 0 && *n <= Semaphore::MAX_PERMITS)
@@ -550,7 +621,8 @@ impl ShellSupervisor {
             self.spawn_windows(
                 execution_id,
                 cwd,
-                args,
+                program,
+                stdin_open,
                 env,
                 initial,
                 budget_size,
@@ -562,7 +634,18 @@ impl ShellSupervisor {
         }
         #[cfg(not(any(unix, windows)))]
         {
-            let _ = (cwd, env, initial, budget_size, gate, deadline, owner);
+            let _ = (
+                execution_id,
+                cwd,
+                program,
+                stdin_open,
+                env,
+                initial,
+                budget_size,
+                gate,
+                deadline,
+                owner,
+            );
             Err(ApiError::new(
                 ErrorCode::InvalidState,
                 "shell executions are unsupported on this platform",
@@ -574,7 +657,8 @@ impl ShellSupervisor {
             self.spawn_unix(
                 execution_id,
                 cwd,
-                args,
+                program,
+                stdin_open,
                 env,
                 initial,
                 budget_size,
@@ -592,7 +676,8 @@ impl ShellSupervisor {
         &self,
         execution_id: String,
         cwd: PathBuf,
-        args: ShellToolArgs,
+        program: SpawnProgram<'_>,
+        stdin_open: bool,
         env: BTreeMap<String, String>,
         initial: Option<Vec<u8>>,
         budget_size: usize,
@@ -601,15 +686,29 @@ impl ShellSupervisor {
         owner: SpawnOwner,
     ) -> Result<ShellExecution, SpawnRefusal> {
         use std::process::Stdio;
-        let configured = self
-            .config
-            .shell
-            .env
-            .iter()
-            .filter(|(name, _)| !env.contains_key(*name))
-            .map(|(name, value)| Ok((name.clone(), resolve_configured_shell_env(name, value)?)))
-            .collect::<Result<BTreeMap<_, _>, ApiError>>()?;
-        let mut command = launch_command(&self.config, &args.command);
+        let handler = matches!(program, SpawnProgram::Handler { .. });
+        let (mut command, configured) = match program {
+            SpawnProgram::Shell(script) => (
+                launch_command(&self.config, script),
+                self.config
+                    .shell
+                    .env
+                    .iter()
+                    .filter(|(name, _)| !env.contains_key(*name))
+                    .map(|(name, value)| {
+                        Ok((name.clone(), resolve_configured_shell_env(name, value)?))
+                    })
+                    .collect::<Result<BTreeMap<_, _>, ApiError>>()?,
+            ),
+            SpawnProgram::Handler {
+                executable,
+                arguments,
+            } => {
+                let mut command = Command::new(executable);
+                command.args(arguments);
+                (command, BTreeMap::new())
+            }
+        };
         let path = env
             .get("PATH")
             .or_else(|| configured.get("PATH"))
@@ -648,15 +747,17 @@ impl ShellSupervisor {
         // observing EOF on the private launch acknowledgment.
         drop(command);
         let mut child = lifeline
-            .attached(child.map_err(unix_spawn_error)?)
+            .attached(child.map_err(|error| unix_handler_launch(error, handler, unix_spawn_error))?)
             .map_err(|error| {
-                let action = match error.kind() {
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
-                        SHELL_EXECUTABLE
-                    }
-                    _ => LAUNCH_INSPECT,
-                };
-                unix_launch_error("Shell exec failed", error, action)
+                unix_handler_launch(error, handler, |error| {
+                    let action = match error.kind() {
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
+                            SHELL_EXECUTABLE
+                        }
+                        _ => LAUNCH_INSPECT,
+                    };
+                    unix_launch_error("Shell exec failed", error, action)
+                })
             })?;
         let pgid = child.child.id().ok_or_else(|| {
             ApiError::new(ErrorCode::IoFailed, "Spawned shell has no process handle")
@@ -688,7 +789,7 @@ impl ShellSupervisor {
             stdout,
             stderr,
             initial,
-            args.stdin_open,
+            stdin_open,
             gate.is_some(),
             budget_size,
             owner.raw_limit(),
@@ -849,6 +950,31 @@ const SHELL_CWD: &str =
 #[cfg(unix)]
 fn unix_launch_error(stage: &str, error: std::io::Error, action: &str) -> ApiError {
     ApiError::new(ErrorCode::IoFailed, format!("{stage}: {error}")).hint(action)
+}
+
+#[cfg(unix)]
+fn unix_handler_launch(
+    error: std::io::Error,
+    handler: bool,
+    other: impl FnOnce(std::io::Error) -> ApiError,
+) -> SpawnRefusal {
+    use shellboy_protocol::agent::LaunchFailure;
+    use std::io::ErrorKind;
+    if handler {
+        match error.kind() {
+            ErrorKind::NotFound | ErrorKind::NotADirectory => {
+                return SpawnRefusal::HandlerLaunch(LaunchFailure::NotFound);
+            }
+            ErrorKind::PermissionDenied => {
+                return SpawnRefusal::HandlerLaunch(LaunchFailure::NotExecutable);
+            }
+            _ if error.raw_os_error() == Some(libc::ENOEXEC) => {
+                return SpawnRefusal::HandlerLaunch(LaunchFailure::NotExecutable);
+            }
+            _ => {}
+        }
+    }
+    other(error).into()
 }
 
 #[cfg(unix)]

@@ -1,0 +1,2271 @@
+//! Owner-local handler children and the connection-check part of the pull lane.
+use super::*;
+use crate::{
+    model::http::AgentGeneration,
+    shell::{ShellCompletion, ShellExecution, ShellHandle, SpawnRefusal},
+};
+use driver::delegated::{Terminal, TurnCall, TurnLane};
+use shellboy_protocol::agent::{
+    CheckFinishArgs, CheckReport, CheckStage, HandlerKey, LaunchFailure, ProcessIssueArgs,
+    ProcessRetireArgs,
+};
+use std::collections::VecDeque;
+use tokio::sync::watch;
+
+#[derive(Default)]
+pub(super) struct AgentHandlers {
+    entries: Mutex<HashMap<String, Handler>>,
+    checks: Mutex<HashMap<String, Check>>,
+    #[cfg(test)]
+    pull_cut: Mutex<Option<PullCut>>,
+}
+
+#[cfg(test)]
+struct PullCut {
+    operation: String,
+    reserved: Option<tokio::sync::oneshot::Sender<tokio::time::Instant>>,
+    resume: Option<tokio::sync::oneshot::Receiver<tokio::time::Instant>>,
+    repeated: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+struct Handler {
+    generation: AgentGeneration,
+    token: String,
+    handle: ShellHandle,
+    completion: watch::Receiver<Option<ShellCompletion>>,
+    turns: Vec<TurnLane>,
+    retired: RetiredTurns,
+    processes: HashMap<String, Option<AgentProcess>>,
+}
+
+struct AgentProcess {
+    attempt: String,
+    origin: Origin,
+}
+
+pub(super) struct OriginOwner {
+    connection: String,
+    generation: AgentGeneration,
+    completion: watch::Receiver<Option<ShellCompletion>>,
+}
+
+impl OriginOwner {
+    pub(super) fn is_current(&self, control: &Control) -> bool {
+        self.completion.borrow().is_none()
+            && self.completion.has_changed().is_ok()
+            && control
+                .require_agent_generation(&self.connection, &self.generation)
+                .is_ok()
+    }
+}
+
+// Ordinary operation admission retains pull identities beyond this replay window.
+const TURN_REPLAY_LIMIT: usize = 256;
+
+#[derive(Default)]
+struct RetiredTurns {
+    recent: VecDeque<RetiredTurn>,
+}
+
+struct RetiredTurn {
+    pull_digest: String,
+    attempt: String,
+    cancelled: bool,
+    terminal: Option<Arc<Terminal>>,
+}
+
+impl RetiredTurn {
+    fn observation(&self) -> Value {
+        let kind = if self.cancelled {
+            "cancelled"
+        } else {
+            "retired"
+        };
+        json!({"kind":kind,"attempt_id":self.attempt})
+    }
+}
+
+impl RetiredTurns {
+    fn insert(&mut self, lane: TurnLane) {
+        let Some(pull) = lane.pull else { return };
+        if self.recent.len() == TURN_REPLAY_LIMIT {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(RetiredTurn {
+            pull_digest: crate::digest::sha256_hex(pull),
+            attempt: lane.attempt,
+            cancelled: lane.cancel.is_cancelled(),
+            terminal: lane.terminal.get().cloned(),
+        });
+    }
+
+    fn exact(&self, attempt: &str) -> Option<&RetiredTurn> {
+        self.recent.iter().find(|turn| turn.attempt == attempt)
+    }
+
+    fn pull(&self, pull: &str) -> Option<Value> {
+        let digest = crate::digest::sha256_hex(pull);
+        self.recent
+            .iter()
+            .find(|turn| turn.pull_digest == digest)
+            .map(RetiredTurn::observation)
+    }
+}
+
+struct Check {
+    id: String,
+    connection: String,
+    stage: CheckStage,
+    handler_token: String,
+    deadline: tokio::time::Instant,
+    pull: Option<String>,
+    finish: Option<(String, CheckReport)>,
+    result: watch::Sender<Option<Value>>,
+}
+
+impl Check {
+    // This transition runs under the same lock as retirement, after the pull
+    // receipt is reserved. No await separates eligibility from grant publication.
+    fn grant(&mut self, pull: &str, now: tokio::time::Instant) -> Option<Value> {
+        if now >= self.deadline || self.pull.is_some() || self.result.borrow().is_some() {
+            return None;
+        }
+        self.pull = Some(pull.to_owned());
+        Some(check_grant(self))
+    }
+
+    fn retirement(&self, status: Option<&ShellCompletion>) -> Value {
+        if self.stage == CheckStage::Handshake
+            && let Some(status) = status
+            && (status.exit_code.is_some() || status.exit_signal.is_some())
+        {
+            return launch_failure(LaunchFailure::Exited {
+                code: status.exit_code,
+                signal: status.exit_signal,
+            });
+        }
+        let disposition = if self.stage == CheckStage::Reply && self.pull.is_some() {
+            "uncertain"
+        } else {
+            "unavailable"
+        };
+        json!({"stage":self.stage,"disposition":disposition})
+    }
+}
+
+async fn read_check(mut result: watch::Receiver<Option<Value>>) -> Result<Value, ApiError> {
+    let result = result
+        .wait_for(Option::is_some)
+        .await
+        .map_err(|_| failure("Agent connection check settlement is pending"))?;
+    Ok(result.as_ref().unwrap().clone())
+}
+
+fn launch_failure(reason: LaunchFailure) -> Value {
+    json!({"stage":CheckStage::Handshake,"disposition":"unavailable","launchable":false,"protocol_supported":false,"auth":"unknown","capabilities":shellboy_protocol::agent::Capabilities::default(),"launch_failure":reason})
+}
+
+const REPLY_CHECK_PROMPT: &str = "Reply with OK.";
+
+fn failure(message: &'static str) -> ApiError {
+    ApiError::new(ErrorCode::InvalidState, message)
+}
+
+pub(super) fn wake(connection: &str) -> wait::wakes::Key {
+    wait::wakes::Key::AgentHandler(connection.into())
+}
+
+pub(super) async fn confirm_cleanup(
+    mut completion: watch::Receiver<Option<ShellCompletion>>,
+) -> bool {
+    completion
+        .wait_for(Option::is_some)
+        .await
+        .is_ok_and(|status| {
+            status
+                .as_ref()
+                .is_some_and(|status| status.group_cleanup_confirmed)
+        })
+}
+
+impl AgentHandlers {
+    pub(super) async fn shutdown(&self, control: &Control) -> Result<(), ApiError> {
+        let mut entries = self.entries.lock().await;
+        for handler in entries.values() {
+            handler.handle.stop();
+        }
+        let mut clean = true;
+        for handler in entries.values() {
+            clean &= confirm_cleanup(handler.completion.clone()).await;
+        }
+        for handler in entries.drain().map(|(_, handler)| handler) {
+            control.retire_handler_processes(handler).await;
+        }
+        if !clean {
+            return Err(failure("Agent handler cleanup was not confirmed"));
+        }
+        Ok(())
+    }
+}
+
+impl Control {
+    pub(super) fn require_agent_generation(
+        &self,
+        connection: &str,
+        expected: &AgentGeneration,
+    ) -> Result<(), ApiError> {
+        if self
+            .store
+            .clients
+            .snapshot()
+            .agent(connection)
+            .is_some_and(|current| current.same_generation(expected))
+        {
+            return Ok(());
+        }
+        Err(ApiError::new(
+            ErrorCode::OperationConflict,
+            "Agent connection definition is no longer current",
+        ))
+    }
+
+    // Store only a non-secret admission marker in the ordinary receipt budget.
+    async fn admit_agent_identity(&self, id: &str, fact: Value) -> Result<(), ApiError> {
+        match self.store.reserve_internal(id.to_owned(), fact).await? {
+            db::RuntimeReservation::New(_) => {
+                self.store
+                    .finalize_internal(id.to_owned(), Ok(json!({"kind":"agent_identity_admitted"})))
+                    .await
+            }
+            db::RuntimeReservation::Saved(Err(error)) => Err(error),
+            _ => Err(super::receipt::expired_error()),
+        }
+    }
+
+    async fn reclaim_agent_checks(
+        &self,
+        checks: &mut HashMap<String, Check>,
+    ) -> Result<(), ApiError> {
+        let epoch = self.store.operation_epoch.current();
+        let old = checks
+            .iter()
+            .filter(|(id, check)| {
+                check.result.borrow().is_some()
+                    && !id
+                        .split_once(':')
+                        .is_some_and(|(prefix, _)| prefix == epoch)
+            })
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        for id in old {
+            if !self.store.has_operation_identity(&id).await? {
+                checks.remove(&id);
+            }
+        }
+        Ok(())
+    }
+
+    async fn ensure_agent_handler<'a>(
+        &self,
+        entries: &'a mut HashMap<String, Handler>,
+        connection: &str,
+        generation: AgentGeneration,
+    ) -> Result<&'a mut Handler, SpawnRefusal> {
+        if self.shell.starts_closed() {
+            return Err(failure("Owner is shutting down").into());
+        }
+        self.require_agent_generation(connection, &generation)?;
+        if let Some(prior) = entries.get(connection) {
+            let replaced = !prior.generation.same_generation(&generation);
+            if replaced {
+                prior.handle.stop();
+            }
+            if replaced
+                || prior.completion.borrow().is_some()
+                || prior.completion.has_changed().is_err()
+            {
+                if !confirm_cleanup(prior.completion.clone()).await {
+                    return Err(failure("Prior agent handler cleanup was not confirmed").into());
+                }
+                if let Some(retired) = entries.remove(connection) {
+                    self.retire_handler_processes(retired).await;
+                }
+            }
+        }
+        if !entries.contains_key(connection) {
+            self.require_agent_generation(connection, &generation)?;
+            generation.set_capabilities(None);
+            let mut env = driver::shell_output::cli_environment(self, "");
+            let token = uuid::Uuid::new_v4().to_string();
+            env.insert("SHELLBOY_AGENT_HANDLER_TOKEN".into(), token.clone());
+            env.insert("SHELLBOY_AGENT_CONNECTION".into(), connection.into());
+            let ShellExecution {
+                handle,
+                events,
+                completion,
+            } = self
+                .shell
+                .spawn_handler(
+                    uuid::Uuid::new_v4().to_string(),
+                    self.store.startup_cwd.clone(),
+                    generation.definition.command(),
+                    env,
+                )
+                .await?;
+            // Check output is typed IPC only. Drain native pipes without retaining
+            // or publishing a competing Shell or History record.
+            tokio::spawn(async move {
+                let mut events = events;
+                while events.recv().await.is_some() {}
+            });
+            entries.insert(
+                connection.into(),
+                Handler {
+                    generation,
+                    token,
+                    handle,
+                    completion,
+                    turns: Vec::new(),
+                    retired: RetiredTurns::default(),
+                    processes: HashMap::new(),
+                },
+            );
+        }
+        Ok(entries.get_mut(connection).expect("handler installed"))
+    }
+
+    pub(super) async fn replay_agent_check(
+        &self,
+        requester: &str,
+        identity: &Value,
+    ) -> Result<Option<Value>, ApiError> {
+        let checks = self.agent_handlers.checks.lock().await;
+        match self
+            .store
+            .lookup_internal(requester, identity.clone())
+            .await?
+        {
+            Some(db::RuntimeReservation::Saved(outcome)) => outcome.map(Some),
+            Some(db::RuntimeReservation::Pending) => {
+                let result = checks
+                    .get(requester)
+                    .ok_or_else(|| failure("Agent check settlement is pending"))?
+                    .result
+                    .subscribe();
+                drop(checks);
+                read_check(result).await.map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    // Called under the check lock. The receipt is visible before a waiter can
+    // observe a terminal diagnostic, whether reported or retired.
+    async fn settle_agent_check(
+        &self,
+        id: &str,
+        check: &Check,
+        disposition: Value,
+        publish: impl FnOnce() + Send,
+    ) -> Result<(), ApiError> {
+        if check.result.borrow().is_some() {
+            return Ok(());
+        }
+        self.store
+            .settle_pending_internal(id.to_owned(), Ok(disposition.clone()))
+            .await?;
+        publish();
+        check.result.send_replace(Some(disposition));
+        Ok(())
+    }
+
+    pub(super) async fn check_agent_connection(
+        self: &Arc<Self>,
+        connection: &str,
+        generation: AgentGeneration,
+        requester: String,
+        stage: CheckStage,
+        identity: Value,
+    ) -> Result<Value, ApiError> {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        let mut checks = self.agent_handlers.checks.lock().await;
+        self.reclaim_agent_checks(&mut checks).await?;
+        match self
+            .store
+            .reserve_internal(requester.clone(), identity)
+            .await?
+        {
+            db::RuntimeReservation::Saved(outcome) => return outcome,
+            db::RuntimeReservation::Pending => {
+                let result = checks
+                    .get(&requester)
+                    .ok_or_else(|| failure("Agent check settlement is pending"))?
+                    .result
+                    .subscribe();
+                drop(checks);
+                drop(entries);
+                return read_check(result).await;
+            }
+            db::RuntimeReservation::New(_) => (),
+        }
+        let started = async {
+            for (id, check) in checks.iter().filter(|(_, check)| {
+                check.connection == connection && check.result.borrow().is_none()
+            }) {
+                let current = entries.get(connection).filter(|handler| {
+                    handler.token == check.handler_token
+                        && handler.generation.same_generation(&generation)
+                });
+                let completion = current.and_then(|handler| handler.completion.borrow().clone());
+                if completion.is_some()
+                    || current.is_none()
+                    || check.deadline <= tokio::time::Instant::now()
+                {
+                    self.settle_agent_check(
+                        id,
+                        check,
+                        check.retirement(completion.as_ref()),
+                        || (),
+                    )
+                    .await?;
+                } else {
+                    return Err(failure("A connection check is already pending"));
+                }
+            }
+            match self
+                .ensure_agent_handler(&mut entries, connection, generation)
+                .await
+            {
+                Ok(handler) => Ok(Ok(handler.completion.clone())),
+                Err(SpawnRefusal::HandlerLaunch(reason)) if stage == CheckStage::Handshake => {
+                    Ok(Err(launch_failure(reason)))
+                }
+                Err(error) => Err(error.into()),
+            }
+        }
+        .await;
+        let mut completion = match started {
+            Ok(Ok(completion)) => completion,
+            Ok(Err(disposition)) => {
+                self.store
+                    .settle_pending_internal(requester, Ok(disposition.clone()))
+                    .await?;
+                return Ok(disposition);
+            }
+            Err(error) => {
+                self.store
+                    .settle_pending_internal(requester, Err(error.clone()))
+                    .await?;
+                return Err(error);
+            }
+        };
+        let deadline = tokio::time::Instant::now()
+            + std::time::Duration::from_millis(crate::protocol::DEFAULT_WAIT_TIMEOUT_MS);
+        let (result, receive) = watch::channel(None);
+        let mut terminal = result.subscribe();
+        checks.insert(
+            requester.clone(),
+            Check {
+                id: uuid::Uuid::new_v4().to_string(),
+                connection: connection.into(),
+                stage,
+                handler_token: entries[connection].token.clone(),
+                deadline,
+                pull: None,
+                finish: None,
+                result,
+            },
+        );
+        let control = self.clone();
+        tokio::spawn(async move {
+            let status = tokio::select! {
+                biased;
+                _ = terminal.wait_for(Option::is_some) => return,
+                status = async { completion.wait_for(Option::is_some).await.ok().and_then(|status| status.clone()) } => status,
+                _ = tokio::time::sleep_until(deadline) => None,
+            };
+            let mut checks = control.agent_handlers.checks.lock().await;
+            if let Some(check) = checks.get(&requester)
+                && control
+                    .settle_agent_check(&requester, check, check.retirement(status.as_ref()), || ())
+                    .await
+                    .is_err()
+            {
+                // Close waiters without publishing a second, non-durable outcome.
+                checks.remove(&requester);
+            }
+        });
+        drop(checks);
+        drop(entries);
+        self.waits.keyed.publish([wake(connection)]);
+        read_check(receive).await
+    }
+
+    pub(super) async fn publish_agent_turn(
+        &self,
+        connection: &str,
+        generation: AgentGeneration,
+        lane: TurnLane,
+    ) -> Result<watch::Receiver<Option<ShellCompletion>>, ApiError> {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        let handler = self
+            .ensure_agent_handler(&mut entries, connection, generation)
+            .await?;
+        if handler.turns.len() >= 256 {
+            return Err(failure("Agent handler work limit reached"));
+        }
+        handler.turns.push(lane);
+        self.waits.keyed.publish([wake(connection)]);
+        Ok(handler.completion.clone())
+    }
+
+    async fn retire_handler_processes(&self, handler: Handler) {
+        for process in handler.processes.into_values().flatten() {
+            self.retire_execution_origin(&process.origin.token).await;
+        }
+    }
+
+    pub(super) async fn issue_agent_process(
+        &self,
+        args: ProcessIssueArgs,
+    ) -> Result<Value, ApiError> {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        let handler = exact_handler(&mut entries, &args.handler)?;
+        self.require_agent_generation(&args.handler.connection, &handler.generation)?;
+        let epoch = self.store.operation_epoch.current();
+        handler.processes.retain(|id, process| {
+            process.is_some()
+                || id
+                    .split_once(':')
+                    .is_some_and(|(prefix, _)| prefix == epoch)
+        });
+        if let Some(process) = handler.processes.get(&args.launch_id) {
+            return match process {
+                Some(process) if process.attempt == args.attempt_id => runtime::encode_result(
+                    &process.origin,
+                    ErrorCode::IoFailed,
+                    "Cannot encode process origin",
+                ),
+                _ => Err(ApiError::new(
+                    ErrorCode::OperationConflict,
+                    "Agent process launch identity is no longer available",
+                )),
+            };
+        }
+        self.store
+            .operation_epoch
+            .validate_new(&args.launch_id, "Agent launch identity has expired")?;
+        let lane = handler
+            .turns
+            .iter()
+            .find(|lane| {
+                lane.attempt == args.attempt_id
+                    && lane.admitted.load(std::sync::atomic::Ordering::Acquire)
+                    && !lane.cancel.is_cancelled()
+                    && lane.terminal.get().is_none()
+                    && !lane.commands.is_closed()
+            })
+            .ok_or_else(|| failure("A live claimed Turn is required to launch an agent process"))?;
+        let [thread, run, turn] = &lane.scope;
+        if handler
+            .processes
+            .values()
+            .flatten()
+            .any(|process| process.origin.thread_id == *thread)
+        {
+            return Err(failure("The Thread already has a live agent process"));
+        }
+        self.admit_agent_identity(&args.launch_id, json!({"kind":"agent_launch","connection":args.handler.connection,"handler":crate::digest::sha256_hex(&args.handler.token),"attempt":args.attempt_id})).await?;
+        let origin = self
+            .issue_owned_execution_origin(
+                thread,
+                run,
+                turn,
+                &uuid::Uuid::new_v4().to_string(),
+                Some(OriginOwner {
+                    connection: args.handler.connection,
+                    generation: handler.generation.clone(),
+                    completion: handler.completion.clone(),
+                }),
+            )
+            .await;
+        let result =
+            runtime::encode_result(&origin, ErrorCode::IoFailed, "Cannot encode process origin");
+        handler.processes.insert(
+            args.launch_id,
+            Some(AgentProcess {
+                attempt: args.attempt_id,
+                origin,
+            }),
+        );
+        result
+    }
+
+    pub(super) async fn retire_agent_process(
+        &self,
+        args: ProcessRetireArgs,
+    ) -> Result<Value, ApiError> {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        let handler = exact_handler(&mut entries, &args.handler)?;
+        if !handler.processes.contains_key(&args.launch_id) {
+            self.store
+                .operation_epoch
+                .validate_new(&args.launch_id, "Agent launch identity has expired")?;
+        }
+        let process = handler
+            .processes
+            .get_mut(&args.launch_id)
+            .ok_or_else(|| failure("Agent process execution was not issued to this handler"))?;
+        if let Some(process) = process.take() {
+            self.retire_execution_origin(&process.origin.token).await;
+        }
+        Ok(json!({"kind":"retired"}))
+    }
+
+    pub(super) async fn retire_agent_turn(&self, connection: &str, attempt: &str) {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        if let Some(handler) = entries.get_mut(connection)
+            && let Some(index) = handler
+                .turns
+                .iter()
+                .position(|turn| turn.attempt == attempt)
+        {
+            let lane = handler.turns.remove(index);
+            handler.retired.insert(lane);
+        }
+    }
+
+    pub(super) async fn update_agent_turn(
+        &self,
+        key: HandlerKey,
+        attempt: &str,
+        call: TurnCall,
+    ) -> Result<Value, ApiError> {
+        let (sender, terminal) = {
+            let mut entries = self.agent_handlers.entries.lock().await;
+            let handler = exact_handler(&mut entries, &key)?;
+            self.require_agent_generation(&key.connection, &handler.generation)?;
+            if let Some(retired) = handler.retired.exact(attempt) {
+                return retired.terminal.as_ref().map_or_else(
+                    || Err(failure("Agent Turn retired without a finish receipt")),
+                    |finished| finished.reply(call),
+                );
+            }
+            let turn = handler
+                .turns
+                .iter()
+                .find(|turn| turn.attempt == attempt && turn.pull.is_some())
+                .ok_or_else(|| failure("Agent Turn was not granted to this handler"))?;
+            if let Some(finished) = turn.terminal.get() {
+                return finished.reply(call);
+            }
+            (turn.commands.clone(), turn.terminal.clone())
+        };
+        let result = driver::delegated::call(&sender, call.clone()).await;
+        if result.is_err()
+            && let Some(finished) = terminal.get()
+        {
+            return finished.reply(call);
+        }
+        result
+    }
+
+    pub(super) async fn wait_agent_handler(
+        &self,
+        key: HandlerKey,
+        pull: String,
+        attempt: Option<&str>,
+    ) -> Result<Value, ApiError> {
+        #[cfg(test)]
+        if let Some(cut) = self.agent_handlers.pull_cut.lock().await.as_mut()
+            && cut.operation == pull
+            && cut.reserved.is_none()
+            && let Some(repeated) = cut.repeated.take()
+        {
+            let _ = repeated.send(());
+        }
+        let subscription = self.waits.keyed.subscribe([wake(&key.connection)]);
+        let deadline = tokio::time::Instant::now()
+            + std::time::Duration::from_millis(crate::protocol::DEFAULT_WAIT_TIMEOUT_MS);
+        loop {
+            let mut entries = self.agent_handlers.entries.lock().await;
+            let handler = exact_handler(&mut entries, &key)?;
+            self.require_agent_generation(&key.connection, &handler.generation)?;
+            let mut completion = handler.completion.clone();
+            if let Some(attempt) = attempt {
+                if let Some(retired) = handler.retired.exact(attempt) {
+                    return Ok(retired.observation());
+                }
+                let turn = handler
+                    .turns
+                    .iter()
+                    .find(|turn| turn.attempt == attempt && turn.pull.is_some())
+                    .ok_or_else(|| failure("Agent Turn was not granted to this handler"))?;
+                let cancel = turn.cancel.clone();
+                let sender = turn.commands.clone();
+                drop(entries);
+                return tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Ok(json!({"kind":"cancelled","attempt_id":attempt})),
+                    _ = sender.closed() => Ok(json!({"kind":"retired","attempt_id":attempt})),
+                    _ = tokio::time::sleep_until(deadline) => Ok(json!({"kind":"timeout","attempt_id":attempt})),
+                };
+            }
+            if let Some(replay) = handler.retired.pull(&pull) {
+                return Ok(replay);
+            }
+            if let Some(turn) = handler
+                .turns
+                .iter()
+                .find(|turn| turn.pull.as_deref() == Some(&pull))
+            {
+                if turn.cancel.is_cancelled()
+                    || turn.commands.is_closed()
+                    || turn.terminal.get().is_some()
+                {
+                    let kind = if turn.cancel.is_cancelled() {
+                        "cancelled"
+                    } else {
+                        "retired"
+                    };
+                    return Ok(json!({"kind":kind,"attempt_id":turn.attempt}));
+                }
+                let sender = turn.commands.clone();
+                drop(entries);
+                return driver::delegated::call(&sender, TurnCall::Grant(pull)).await;
+            }
+            let identity =
+                || json!({"kind":"agent_pull","handler":crate::digest::sha256_hex(&key.token)});
+            {
+                let mut checks = self.agent_handlers.checks.lock().await;
+                self.reclaim_agent_checks(&mut checks).await?;
+                let digest = crate::digest::sha256_hex(&pull);
+                let owned = |check: &Check| {
+                    check.connection == key.connection && check.handler_token == key.token
+                };
+                if let Some((id, check)) = checks
+                    .iter()
+                    .find(|(_, check)| owned(check) && check.pull.as_ref() == Some(&digest))
+                {
+                    if check.deadline <= tokio::time::Instant::now() {
+                        self.settle_agent_check(id, check, check.retirement(None), || ())
+                            .await?;
+                    }
+                    if let Some(result) = check.result.borrow().as_ref() {
+                        return Ok(
+                            json!({"kind":"check_retired","check_id":check.id,"result":result}),
+                        );
+                    }
+                    return Ok(check_grant(check));
+                }
+                if let Some((id, check)) = checks.iter_mut().find(|(_, check)| {
+                    owned(check) && check.pull.is_none() && check.result.borrow().is_none()
+                }) {
+                    match self
+                        .store
+                        .reserve_internal(pull.clone(), identity())
+                        .await?
+                    {
+                        db::RuntimeReservation::New(_) => (),
+                        saved => return replay_unbound_pull(saved),
+                    }
+                    #[cfg(test)]
+                    let clock = {
+                        let mut cut = self.agent_handlers.pull_cut.lock().await;
+                        cut.as_mut()
+                            .filter(|cut| cut.operation == pull)
+                            .and_then(|cut| {
+                                let reserved = cut.reserved.take()?;
+                                let _ = reserved.send(check.deadline);
+                                cut.resume.take()
+                            })
+                    };
+                    #[cfg(test)]
+                    let now = match clock {
+                        Some(clock) => clock.await.expect("pull admission clock released"),
+                        None => tokio::time::Instant::now(),
+                    };
+                    #[cfg(not(test))]
+                    let now = tokio::time::Instant::now();
+                    if let Some(grant) = check.grant(&digest, now) {
+                        self.store
+                            .finalize_internal(pull, Ok(json!({"kind":"agent_identity_admitted"})))
+                            .await?;
+                        return Ok(grant);
+                    }
+                    self.settle_agent_check(id, check, check.retirement(None), || ())
+                        .await?;
+                    let timeout = json!({"kind":"timeout"});
+                    self.store
+                        .finalize_internal(pull, Ok(timeout.clone()))
+                        .await?;
+                    return Ok(timeout);
+                }
+            }
+            if let Some(saved) = self.store.lookup_internal(&pull, identity()).await? {
+                return replay_unbound_pull(saved);
+            }
+            if let Some(turn) = handler.turns.iter_mut().find(|turn| {
+                turn.pull.is_none() && !turn.cancel.is_cancelled() && !turn.commands.is_closed()
+            }) {
+                self.admit_agent_identity(&pull, identity()).await?;
+                turn.pull = Some(pull.clone());
+                let sender = turn.commands.clone();
+                drop(entries);
+                return driver::delegated::call(&sender, TurnCall::Grant(pull)).await;
+            }
+            self.store
+                .operation_epoch
+                .validate_new(&pull, "Agent pull identity has expired")?;
+            drop(entries);
+            tokio::select! {
+                _ = subscription.notify.notified() => {},
+                _ = completion.wait_for(Option::is_some) => return Ok(json!({"kind":"cancelled"})),
+                _ = tokio::time::sleep_until(deadline) => return Ok(json!({"kind":"timeout"})),
+            }
+        }
+    }
+
+    pub(super) async fn finish_agent_check(
+        &self,
+        args: CheckFinishArgs,
+        operation: String,
+    ) -> Result<Value, ApiError> {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        let mut checks = self.agent_handlers.checks.lock().await;
+        self.reclaim_agent_checks(&mut checks).await?;
+        let (requester, check) = checks
+            .iter_mut()
+            .find(|(_, check)| {
+                check.id == args.check_id
+                    && check.connection == args.handler.connection
+                    && check.handler_token == args.handler.token
+                    && check.pull.is_some()
+            })
+            .ok_or_else(|| failure("Agent check was not granted to this handler"))?;
+        let operation = crate::digest::sha256_hex(operation);
+        if check.stage != args.report.stage()
+            || check
+                .finish
+                .as_ref()
+                .is_some_and(|(id, report)| *id != operation || *report != args.report)
+        {
+            return Err(ApiError::new(
+                ErrorCode::OperationConflict,
+                "Agent check result changed on replay",
+            ));
+        }
+        if check.finish.is_some() {
+            return Ok(json!({"kind":"reported"}));
+        }
+        if check.deadline <= tokio::time::Instant::now() {
+            self.settle_agent_check(requester, check, check.retirement(None), || ())
+                .await?;
+        }
+        if check.result.borrow().is_some() {
+            return Err(failure("Agent check is retired"));
+        }
+        let handler = exact_handler(&mut entries, &args.handler)?;
+        self.require_agent_generation(&args.handler.connection, &handler.generation)?;
+        let mut result = runtime::encode_result(
+            &args.report,
+            ErrorCode::IoFailed,
+            "Cannot encode agent check report",
+        )?;
+        result["disposition"] = json!("reported");
+        self.settle_agent_check(requester, check, result, || {
+            if let CheckReport::Handshake {
+                launchable,
+                protocol_supported,
+                capabilities,
+                ..
+            } = &args.report
+            {
+                handler.generation.set_capabilities(
+                    (*launchable && *protocol_supported).then(|| capabilities.clone()),
+                );
+            }
+        })
+        .await?;
+        check.finish = Some((operation, args.report));
+        Ok(json!({"kind":"reported"}))
+    }
+}
+
+fn replay_unbound_pull(saved: db::RuntimeReservation) -> Result<Value, ApiError> {
+    match saved {
+        db::RuntimeReservation::Saved(Ok(result)) if result["kind"] == "timeout" => Ok(result),
+        db::RuntimeReservation::Saved(Err(error)) => Err(error),
+        _ => Err(super::receipt::expired_error()),
+    }
+}
+
+fn check_grant(check: &Check) -> Value {
+    let mut grant = json!({"kind":"check","check_id":check.id,"stage":check.stage});
+    if check.stage == CheckStage::Reply {
+        grant["prompt"] = json!(REPLY_CHECK_PROMPT);
+    }
+    grant
+}
+
+fn exact_handler<'a>(
+    entries: &'a mut HashMap<String, Handler>,
+    key: &HandlerKey,
+) -> Result<&'a mut Handler, ApiError> {
+    let handler = entries
+        .get_mut(&key.connection)
+        .ok_or_else(|| failure("Agent handler is not current"))?;
+    if handler.token != key.token
+        || handler.completion.borrow().is_some()
+        || handler.completion.has_changed().is_err()
+    {
+        return Err(failure("Agent handler is not current"));
+    }
+    Ok(handler)
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod tests {
+    use super::*;
+    #[test]
+    fn reply_check_grant_and_retirement_use_the_same_deadline() {
+        let reserved_at = tokio::time::Instant::now();
+        let deadline = reserved_at + std::time::Duration::from_secs(1);
+        let check = || Check {
+            id: "check".into(),
+            connection: "fixture".into(),
+            stage: CheckStage::Reply,
+            handler_token: "handler".into(),
+            deadline,
+            pull: None,
+            finish: None,
+            result: watch::channel(None).0,
+        };
+        let mut late = check();
+        assert!(late.grant("reserved-pull", deadline).is_none());
+        assert!(late.pull.is_none());
+        assert_eq!(late.retirement(None)["disposition"], "unavailable");
+        let mut admitted = check();
+        assert_eq!(
+            admitted.grant("reserved-pull", reserved_at).unwrap()["stage"],
+            "reply"
+        );
+        assert!(admitted.grant("second-pull", deadline).is_none());
+        assert_eq!(admitted.retirement(None)["disposition"], "uncertain");
+    }
+
+    #[test]
+    fn retired_pull_expires_without_becoming_a_fresh_pull() {
+        let mut retired = RetiredTurns::default();
+        for number in 0..=TURN_REPLAY_LIMIT {
+            let (commands, mut inbox) = tokio::sync::mpsc::channel(1);
+            retired.insert(TurnLane {
+                attempt: format!("attempt-{number}"),
+                scope: Default::default(),
+                admitted: Default::default(),
+                pull: Some(format!("pull-{number}")),
+                commands,
+                cancel: CancellationToken::new(),
+                terminal: Arc::new(std::sync::OnceLock::new()),
+            });
+            assert!(matches!(
+                inbox.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+            ));
+        }
+        assert!(retired.pull("pull-0").is_none());
+        assert_eq!(
+            retired.pull("pull-1").unwrap(),
+            json!({"kind":"retired","attempt_id":"attempt-1"})
+        );
+        assert!(retired.pull("new").is_none());
+    }
+
+    use shellboy_protocol::agent::{AuthState, Capabilities, WaitArgs};
+
+    const CHILD: &str = "control::agent_handlers::tests::check_child";
+
+    #[test]
+    fn check_child() {
+        let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+            return;
+        };
+        let key = HandlerKey {
+            connection: std::env::var("SHELLBOY_AGENT_CONNECTION").unwrap(),
+            token,
+        };
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let first = crate::ipc::call(
+                    &data,
+                    Command::AgentTurnWait(WaitArgs {
+                        handler: key.clone(),
+                        attempt_id: None,
+                    }),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap()
+                .result
+                .unwrap();
+                assert_eq!(first["kind"], "check");
+                let report = match first["stage"].as_str() {
+                    Some("reply") => {
+                        assert_eq!(first["prompt"], REPLY_CHECK_PROMPT);
+                        CheckReport::Reply {
+                            received_reply: true,
+                        }
+                    }
+                    Some("handshake") => {
+                        assert!(first.get("prompt").is_none());
+                        CheckReport::Handshake {
+                            launchable: true,
+                            protocol_supported: true,
+                            auth: AuthState::Unknown,
+                            launch_failure: None,
+                            capabilities: Capabilities {
+                                model_options: true,
+                                models: vec!["fixture/fast".into(), "fixture/careful".into()],
+                                ..Default::default()
+                            },
+                        }
+                    }
+                    _ => panic!("unknown check stage"),
+                };
+                let args = CheckFinishArgs {
+                    handler: key,
+                    check_id: first["check_id"].as_str().unwrap().into(),
+                    report,
+                };
+                let submit = |args, operation| {
+                    crate::ipc::call(&data, Command::AgentCheckFinish(args), operation, None)
+                };
+                let first = submit(args.clone(), None).await.unwrap();
+                assert_eq!(first.result.unwrap()["kind"], "reported");
+                assert_eq!(
+                    submit(args, Some(first.operation_id))
+                        .await
+                        .unwrap()
+                        .result
+                        .unwrap()["kind"],
+                    "reported"
+                );
+            });
+    }
+
+    #[test]
+    fn turn_child() {
+        use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, Update};
+        let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+            return;
+        };
+        let key = HandlerKey {
+            connection: "fixture".into(),
+            token,
+        };
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        let diagnostic = data.join("turn-child-panic.txt");
+        std::panic::set_hook(Box::new(move |failure| {
+            let _ = std::fs::write(&diagnostic, failure.to_string());
+        }));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let invoke = |command, operation| crate::ipc::call(&data, command, operation, None);
+                let wait = Command::AgentTurnWait(WaitArgs {
+                    handler: key.clone(),
+                    attempt_id: None,
+                });
+                let mut ask_run = None;
+                for prompt in 0..5 {
+                    let first = invoke(wait.clone(), None).await.unwrap();
+                    let grant = first.result.unwrap_or_else(|| panic!("{:?}", first.error));
+                    assert_eq!(grant["kind"], "turn");
+                    let input = grant["input"].as_array().unwrap();
+                    let texts = input
+                        .iter()
+                        .filter_map(|item| item.pointer("/content/0/text").and_then(Value::as_str));
+                    match prompt {
+                        0 => {
+                            assert!(texts.clone().any(|text| text == "fixture input"));
+                            assert!(grant["backend_session"].is_null());
+                            assert_eq!(grant["model"], "fixture/careful");
+                            let edited = invoke(
+                                Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                                    thread_id: grant["thread_id"].as_str().map(str::to_owned),
+                                    title: Some("unrelated title edit".into()),
+                                    ..Default::default()
+                                })),
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            assert!(edited.ok, "{:?}", edited.error);
+                        }
+                        1 => {
+                            assert!(texts.clone().any(|text| text.contains("fixture ask")));
+                            assert_eq!(grant["backend_session"], "fixture-session");
+                            ask_run = Some(grant["run_id"].clone());
+                        }
+                        2 => {
+                            assert_eq!(Some(&grant["run_id"]), ask_run.as_ref());
+                            let reminder = texts
+                                .filter_map(|text| text.strip_prefix("Shellboy event v1: "))
+                                .filter_map(|record| serde_json::from_str::<Value>(record).ok())
+                                .find(|record| record["kind"] == "reply_reminder")
+                                .expect("ordinary Ask reminder");
+                            let message_id =
+                                reminder["message_ids"][0].as_str().unwrap().to_owned();
+                            let reply = invoke(
+                                Command::MessageGet(crate::protocol::MessageTarget {
+                                    message_id,
+                                    source_thread_id: None,
+                                }),
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            assert_eq!(
+                                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))["reply"]
+                                    ["state"],
+                                "pending"
+                            );
+                        }
+                        3 => {
+                            assert!(texts.clone().any(|text| text == "quiet cancellation"));
+                            let turn_id = grant["turn_id"].as_str().unwrap().to_owned();
+                            let observe = |attempt_id| {
+                                Command::AgentTurnWait(WaitArgs {
+                                    handler: key.clone(),
+                                    attempt_id: Some(attempt_id),
+                                })
+                            };
+                            let unknown = invoke(observe(uuid::Uuid::new_v4().to_string()), None)
+                                .await
+                                .unwrap();
+                            assert_eq!(unknown.error.unwrap().code, ErrorCode::InvalidState);
+                            let attempt = grant["attempt_id"].as_str().unwrap().to_owned();
+                            let (observed, interrupted) = tokio::join!(
+                                invoke(observe(attempt), None),
+                                invoke(
+                                    Command::TurnInterrupt(crate::protocol::TurnTarget { turn_id }),
+                                    None
+                                ),
+                            );
+                            let observed = observed.unwrap();
+                            let cancelled =
+                                json!({"kind":"cancelled","attempt_id":grant["attempt_id"]});
+                            assert_eq!(
+                                observed
+                                    .result
+                                    .unwrap_or_else(|| panic!("{:?}", observed.error)),
+                                cancelled
+                            );
+                            assert_eq!(interrupted.unwrap().result.unwrap()["requested"], true);
+                            let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
+                            let late = invoke(
+                                Command::AgentTurnAppend(AppendArgs {
+                                    handler: key.clone(),
+                                    attempt_id: attempt_id.clone(),
+                                    update: Update::Text {
+                                        delta: "must not be adopted".into(),
+                                    },
+                                }),
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            assert_eq!(late.result.unwrap(), cancelled);
+                            let finish = |outcome, backend_session| {
+                                Command::AgentTurnFinish(FinishArgs {
+                                    handler: key.clone(),
+                                    attempt_id: attempt_id.clone(),
+                                    outcome,
+                                    backend_session,
+                                    usage: None,
+                                })
+                            };
+                            let late = invoke(
+                                finish(Outcome::Completed, Some("must-not-save".into())),
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            assert_eq!(late.result.unwrap(), cancelled);
+                            let settle = finish(Outcome::Cancelled, None);
+                            let settled = invoke(settle.clone(), None).await.unwrap();
+                            assert_eq!(settled.result.unwrap(), cancelled);
+                            assert_eq!(
+                                invoke(settle, Some(settled.operation_id))
+                                    .await
+                                    .unwrap()
+                                    .result
+                                    .unwrap(),
+                                cancelled
+                            );
+                            continue;
+                        }
+                        _ => {
+                            assert!(texts.clone().any(|text| text == "fixture crash"));
+                            let response = invoke(
+                                Command::AgentTurnAppend(AppendArgs {
+                                    handler: key.clone(),
+                                    attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                                    update: Update::Text {
+                                        delta: "preview before crash".into(),
+                                    },
+                                }),
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            assert_eq!(response.result.unwrap()["kind"], "accepted");
+                            std::process::exit(17);
+                        }
+                    }
+                    assert_eq!(
+                        invoke(wait.clone(), Some(first.operation_id.clone()))
+                            .await
+                            .unwrap()
+                            .result
+                            .unwrap(),
+                        grant
+                    );
+                    let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
+                    let append = |update| {
+                        Command::AgentTurnAppend(AppendArgs {
+                            handler: key.clone(),
+                            attempt_id: attempt_id.clone(),
+                            update,
+                        })
+                    };
+                    let text = append(Update::Text {
+                        delta: "delegated answer".into(),
+                    });
+                    let acknowledged = invoke(text.clone(), None).await.unwrap();
+                    assert_eq!(acknowledged.result.unwrap()["kind"], "accepted");
+                    assert_eq!(
+                        invoke(text.clone(), Some(acknowledged.operation_id.clone()))
+                            .await
+                            .unwrap()
+                            .result
+                            .unwrap()["kind"],
+                        "accepted"
+                    );
+                    assert_eq!(
+                        invoke(
+                            append(Update::Text {
+                                delta: "changed".into()
+                            }),
+                            Some(acknowledged.operation_id.clone())
+                        )
+                        .await
+                        .unwrap()
+                        .error
+                        .unwrap()
+                        .code,
+                        ErrorCode::OperationConflict
+                    );
+                    use shellboy_protocol::agent::PolicyDecision;
+                    let approval = |call_id: &str, decision| Update::ToolApproval {
+                        call_id: call_id.into(),
+                        decision,
+                    };
+                    let refused =
+                        invoke(append(approval("external", PolicyDecision::Allowed)), None)
+                            .await
+                            .unwrap();
+                    assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
+                    for (call_id, decision, output) in [
+                        ("external", PolicyDecision::Allowed, "delegated tool result"),
+                        (
+                            "denied",
+                            PolicyDecision::Denied,
+                            "not executed by handler policy",
+                        ),
+                    ] {
+                        let call = Update::ToolCall {
+                            call_id: call_id.into(),
+                            name: "fixture".into(),
+                            arguments: "{}".into(),
+                        };
+                        assert!(invoke(append(call), None).await.unwrap().ok);
+                        let approved = append(approval(call_id, decision));
+                        let receipt = invoke(approved.clone(), None).await.unwrap();
+                        assert_eq!(receipt.result.unwrap()["kind"], "accepted");
+                        assert_eq!(
+                            invoke(approved.clone(), Some(receipt.operation_id.clone()))
+                                .await
+                                .unwrap()
+                                .result
+                                .unwrap()["kind"],
+                            "accepted"
+                        );
+                        let changed = if decision == PolicyDecision::Allowed {
+                            PolicyDecision::Denied
+                        } else {
+                            PolicyDecision::Allowed
+                        };
+                        assert_eq!(
+                            invoke(
+                                append(approval(call_id, changed)),
+                                Some(receipt.operation_id)
+                            )
+                            .await
+                            .unwrap()
+                            .error
+                            .unwrap()
+                            .code,
+                            ErrorCode::OperationConflict
+                        );
+                        assert_eq!(
+                            invoke(approved, None).await.unwrap().error.unwrap().code,
+                            ErrorCode::InvalidArgument
+                        );
+                        assert!(
+                            invoke(
+                                append(Update::ToolResult {
+                                    call_id: call_id.into(),
+                                    output: output.into()
+                                }),
+                                None
+                            )
+                            .await
+                            .unwrap()
+                            .ok
+                        );
+                    }
+                    let finish = Command::AgentTurnFinish(FinishArgs {
+                        handler: key.clone(),
+                        attempt_id,
+                        outcome: Outcome::Completed,
+                        backend_session: Some("fixture-session".into()),
+                        usage: (prompt == 0).then_some(shellboy_protocol::agent::AttemptUsage {
+                            input_tokens: Some(11),
+                            cached_tokens: Some(0),
+                            output_tokens: Some(3),
+                            ..Default::default()
+                        }),
+                    });
+                    let response = invoke(finish.clone(), None).await.unwrap();
+                    assert_eq!(
+                        response
+                            .result
+                            .unwrap_or_else(|| panic!("{:?}", response.error))["kind"],
+                        "reported"
+                    );
+                    if prompt == 0 {
+                        let Command::AgentTurnFinish(mut changed) = finish.clone() else {
+                            unreachable!()
+                        };
+                        changed.usage.as_mut().unwrap().cached_tokens = None;
+                        let replay = invoke(
+                            Command::AgentTurnFinish(changed),
+                            Some(response.operation_id.clone()),
+                        )
+                        .await
+                        .unwrap();
+                        assert_eq!(replay.error.unwrap().code, ErrorCode::OperationConflict);
+                    }
+                    assert_eq!(
+                        invoke(finish, Some(response.operation_id))
+                            .await
+                            .unwrap()
+                            .result
+                            .unwrap()["kind"],
+                        "reported"
+                    );
+                    assert_eq!(
+                        invoke(text, Some(acknowledged.operation_id))
+                            .await
+                            .unwrap()
+                            .result
+                            .unwrap()["kind"],
+                        "accepted"
+                    );
+                    let retired = invoke(wait.clone(), Some(first.operation_id))
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        retired.result.unwrap(),
+                        json!({"kind":"retired","attempt_id":grant["attempt_id"]})
+                    );
+                }
+            });
+    }
+
+    #[tokio::test]
+    async fn native_handler_adopts_an_ordinary_turn() {
+        crate::test_watchdog::watchdog("native delegated Turn", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(), "--exact".into(), "control::agent_handlers::tests::turn_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let invoke = |command| crate::ipc::call(&data, command, None, None);
+            let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None })).await.unwrap();
+            let thread = created.result.unwrap_or_else(|| panic!("{:?}", created.error))["thread_id"].as_str().unwrap().to_owned();
+            let model = invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs { thread_id: Some(thread.clone()), model: Some("fixture/careful".into()), ..Default::default() }))).await.unwrap();
+            assert_eq!(model.result.unwrap_or_else(|| panic!("{:?}", model.error))["model"], "fixture/careful");
+            let accepted = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "fixture input".into() })).await.unwrap();
+            let accepted = accepted.result.unwrap_or_else(|| panic!("{:?}", accepted.error));
+            let run = accepted["run_id"].as_str().unwrap().to_owned();
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
+            assert!(waited.ok, "{:?}", waited.error);
+            let totals = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
+                run_id: Some(run), ..Default::default()
+            })).await.unwrap();
+            let totals = totals.result.unwrap_or_else(|| panic!("{:?}", totals.error));
+            assert_eq!(totals["model_attempts"]["completed"]["input_tokens"]["known_sum"], 11);
+            assert_eq!(totals["model_attempts"]["completed"]["cached_tokens"]["known_sum"], 0);
+            assert!(totals["model_attempts"]["completed"]["reasoning_tokens"]["known_sum"].is_null());
+            let asked = invoke(Command::MessageAsk(crate::protocol::MessageAskArgs { human: true, sender_label: None, thread_id: Some(thread.clone()), to: None, deliver: crate::protocol::Deliver::Next, answer_schema: None, text: "fixture ask".into() })).await.unwrap();
+            let asked = asked.result.unwrap_or_else(|| panic!("{:?}", asked.error));
+            let message_id = asked["message_id"].as_str().unwrap().to_owned();
+            let ask_run = asked["run_id"].as_str().unwrap().to_owned();
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: ask_run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
+            assert!(waited.ok, "{:?}", waited.error);
+            let quiet = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "quiet cancellation".into() })).await.unwrap();
+            let quiet = quiet.result.unwrap_or_else(|| panic!("{:?}", quiet.error));
+            let quiet_run = quiet["run_id"].as_str().unwrap().to_owned();
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: quiet_run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
+            assert!(waited.ok, "{:?}", waited.error);
+            let quiet_turn = quiet["turn_id"].as_str().unwrap().to_owned();
+            let quiet_detail = invoke(Command::TurnGet(crate::protocol::TurnTarget { turn_id: quiet_turn })).await.unwrap();
+            let quiet_detail = quiet_detail.result.unwrap_or_else(|| panic!("{:?}", quiet_detail.error));
+            assert_eq!(quiet_detail["state"], "stopped");
+            assert!(quiet_detail["end_message_node_id"].is_null());
+            assert!(quiet_detail["recovery_hint"].is_null());
+            let crash = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "fixture crash".into() })).await.unwrap();
+            let crash = crash.result.unwrap_or_else(|| panic!("{:?}", crash.error));
+            let crash_run = crash["run_id"].as_str().unwrap().to_owned();
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: crash_run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
+            assert_eq!(waited.result.unwrap_or_else(|| panic!("{:?}", waited.error))["status"], "recovery_wait");
+            let crash_detail = invoke(Command::RunGet(crate::protocol::RunTarget { run_id: crash_run })).await.unwrap();
+            let crash_detail = crash_detail.result.unwrap_or_else(|| panic!("{:?}", crash_detail.error));
+            let crash_turn = invoke(Command::TurnGet(crate::protocol::TurnTarget { turn_id: crash_detail["turn_id"].as_str().unwrap().into() })).await.unwrap();
+            let crash_turn = crash_turn.result.unwrap_or_else(|| panic!("{:?}", crash_turn.error));
+            assert_eq!(crash_turn["state"], "recovery_wait");
+            assert!(crash_turn["end_message_node_id"].is_null());
+            assert!(crash_turn["recovery_hint"].is_string());
+            let completion = control.agent_handlers.entries.lock().await["fixture"].completion.clone();
+            let mut completion = completion;
+            assert!(confirm_cleanup(completion.clone()).await);
+            assert_eq!(completion.wait_for(Option::is_some).await.unwrap().as_ref().unwrap().exit_code, Some(17), "{}", std::fs::read_to_string(data.join("turn-child-panic.txt")).unwrap_or_default());
+            let settled = invoke(Command::MessageGet(crate::protocol::MessageTarget { message_id: message_id.clone(), source_thread_id: None })).await.unwrap();
+            assert_eq!(settled.result.unwrap_or_else(|| panic!("{:?}", settled.error))["reply"]["state"], "ignored");
+            use shellboy_protocol::{agent::PolicyDecision, history_reply::HistoryItem};
+            let history = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                include_observation: false, observe_node_ids: Vec::new(), thread_id: thread,
+                items: true, ordinal: Some(0), node_id: None, expect_node_id: None,
+                before: 0, after: 40, excerpt_chars: 32,
+            })).await.unwrap();
+            let history = history.result.unwrap_or_else(|| panic!("{:?}", history.error));
+            let items = history["items"].as_array().unwrap().iter().flat_map(|node| {
+                node["items"].as_array().into_iter().flatten().map(|item| {
+                    serde_json::from_value::<HistoryItem>(item.clone()).unwrap()
+                })
+            }).collect::<Vec<_>>();
+            assert!(items.iter().any(|item| matches!(item, HistoryItem::Text { text, .. } if text == "delegated answer")));
+            let approvals = items.into_iter().filter_map(|item| match item {
+                HistoryItem::ToolResult { descriptor, policy_decision: Some(decision), execution_ids, .. } => {
+                    assert!(execution_ids.is_empty());
+                    Some((descriptor.call_id.unwrap(), decision))
+                }
+                _ => None,
+            }).collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(approvals, std::collections::BTreeMap::from([
+                ("external".into(), PolicyDecision::Allowed), ("denied".into(), PolicyDecision::Denied),
+            ]));
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn restart_owner_child() {
+        let Some(root) = std::env::var_os("SHELLBOY_RESTART_FIXTURE_ROOT").map(PathBuf::from)
+        else {
+            return;
+        };
+        let owner = DataOwner::start(
+            Some(root.join("config.toml")),
+            Some(root.join("data")),
+            root.clone(),
+        )
+        .await
+        .unwrap();
+        let control = Control::new(&owner, root);
+        let (rpc, receive) = tokio::sync::mpsc::channel(8);
+        let _server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+        tokio::spawn(control.clone().serve(receive));
+        control.start().await.unwrap();
+        println!("\nfixture owner ready");
+        std::future::pending::<()>().await;
+    }
+
+    #[tokio::test]
+    async fn restart_handler_child() {
+        use shellboy_protocol::agent::{AppendArgs, Update};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+            return;
+        };
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        let key = HandlerKey {
+            connection: "fixture".into(),
+            token,
+        };
+        let grant = crate::ipc::call(
+            &data,
+            Command::AgentTurnWait(WaitArgs {
+                handler: key.clone(),
+                attempt_id: None,
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+        let append = AppendArgs {
+            handler: key,
+            attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+            update: Update::Text {
+                delta: "unsaved preview".into(),
+            },
+        };
+        let response =
+            crate::ipc::call(&data, Command::AgentTurnAppend(append.clone()), None, None)
+                .await
+                .unwrap();
+        assert_eq!(response.result.unwrap()["kind"], "accepted");
+        let rendezvous =
+            std::fs::read_to_string(data.parent().unwrap().join("rendezvous")).unwrap();
+        let mut socket = tokio::net::TcpStream::connect(rendezvous).await.unwrap();
+        socket.write_all(format!("{}\n", json!({"append":append,"operation_id":response.operation_id,"turn_id":grant["turn_id"]})).as_bytes()).await.unwrap();
+        // Stay alive until either containment kills this process or the harness closes.
+        let mut byte = [0];
+        assert_eq!(socket.read(&mut byte).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn native_owner_death_recovers_the_inflight_agent_turn_on_restart() {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+        crate::test_watchdog::watchdog("abrupt owner restart with a granted agent Turn", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let exe = std::env::current_exe().unwrap();
+            let argv = [exe.as_os_str().to_str().unwrap(), "--exact", "control::agent_handlers::tests::restart_handler_child"];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let rendezvous = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            std::fs::write(root.path().join("rendezvous"), rendezvous.local_addr().unwrap().to_string()).unwrap();
+            let mut child = tokio::process::Command::new(exe)
+                .args(["--exact", "control::agent_handlers::tests::restart_owner_child", "--nocapture"])
+                .env("SHELLBOY_RESTART_FIXTURE_ROOT", root.path())
+                .stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+            let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+            loop {
+                let line = lines.next_line().await.unwrap().expect("fixture owner exited before readiness");
+                if line == "fixture owner ready" { break; }
+            }
+            let invoke = |command, operation| crate::ipc::call(&data, command, operation, None);
+            let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None }), None).await.unwrap();
+            let thread = created.result.unwrap_or_else(|| panic!("{:?}", created.error))["thread_id"].as_str().unwrap().to_owned();
+            let sent = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "interrupted input".into() }), None).await.unwrap();
+            let run = sent.result.unwrap_or_else(|| panic!("{:?}", sent.error))["run_id"].as_str().unwrap().to_owned();
+            let (socket, _) = rendezvous.accept().await.unwrap();
+            let mut witness = BufReader::new(socket);
+            let mut line = String::new();
+            assert_ne!(witness.read_line(&mut line).await.unwrap(), 0);
+            let report: Value = serde_json::from_str(&line).unwrap();
+            let append: shellboy_protocol::agent::AppendArgs = serde_json::from_value(report["append"].clone()).unwrap();
+            let turn = report["turn_id"].as_str().unwrap().to_owned();
+            let attempt = append.attempt_id.clone();
+            // Do not send the owner an orderly shutdown signal or close the handler socket.
+            child.kill().await.unwrap();
+            assert!(!child.wait().await.unwrap().success());
+            // Abrupt process death can reset the witness socket on Windows.
+            match witness.read(&mut [0]).await {
+                Ok(0) => {},
+                #[cfg(windows)]
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {},
+                result => panic!("owned handler did not close its witness socket: {result:?}"),
+            }
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            assert!(control.agent_handlers.entries.lock().await.is_empty());
+            let status = owner.db.call(move |db| {
+                Ok(db.query_row("SELECT r.stop_reason,u.state,u.answer_node_id IS NULL,u.recovery_reason_json,a.state,t.backend_session IS NULL FROM run r JOIN turn u ON u.run_id=r.id JOIN thread t ON t.id=u.thread_id JOIN model_attempt a ON a.turn_id=u.id WHERE r.id=?1 AND u.id=?2 AND a.id=?3 AND t.id=?4", rusqlite::params![run,turn,attempt,thread], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,bool>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,bool>(5)?)))?)
+            }).await.unwrap();
+            assert_eq!((&*status.0, &*status.1, status.2, &*status.4, status.5), ("previous_instance_interrupted", "stopped", true, "incomplete", true));
+            assert_eq!(serde_json::from_str::<Value>(&status.3).unwrap()["result_uncertain"], true);
+            let exact = invoke(Command::AgentTurnAppend(append.clone()), Some(report["operation_id"].as_str().unwrap().into())).await;
+            assert!(!exact.is_ok_and(|reply| reply.ok));
+            let stale = invoke(Command::AgentTurnAppend(append), None).await.unwrap();
+            assert_eq!(stale.error.unwrap().code, ErrorCode::InvalidState);
+            assert!(control.agent_handlers.entries.lock().await.is_empty());
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[test]
+    fn idle_pull_child() {
+        if std::env::var_os("SHELLBOY_AGENT_HANDLER_TOKEN").is_some() {
+            loop {
+                std::thread::park();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn native_pull_keeps_competing_work_and_reuses_handler_past_replay_limit() {
+        use shellboy_protocol::agent::{FinishArgs, Outcome};
+        crate::test_watchdog::watchdog("native delegated Turn retirement", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+
+            let invoke = async |command, operation| {
+                let reply = crate::ipc::call(&data, command, operation, None).await.unwrap();
+                (reply.result.unwrap_or_else(|| panic!("{:?}", reply.error)), reply.operation_id)
+            };
+            let create = async || invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            }), None).await.0["thread_id"].as_str().unwrap().to_owned();
+            let quiet_thread = create().await;
+            let competing_thread = create().await;
+            let send = async |thread: &str, text: &str| invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(thread.into()), text: text.into(), deliver: crate::protocol::Deliver::Next,
+                sender_label: None, max_model_requests: None, resume_recovery: false,
+            }), None).await.0["run_id"].as_str().unwrap().to_owned();
+            let wait_run = async |run_id| {
+                let (result, _) = invoke(Command::Wait(crate::protocol::WaitArgs {
+                    conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id }],
+                    timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
+                }), None).await;
+                assert_eq!(result["status"], "satisfied");
+            };
+
+            let publication = control.waits.keyed.subscribe([wake("fixture")]);
+            let quiet_run = send(&quiet_thread, "quiet turn").await;
+            publication.notify.notified().await;
+            let handler = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await["fixture"].token.clone() };
+            let pull = |attempt_id| Command::AgentTurnWait(WaitArgs { handler: handler.clone(), attempt_id });
+            let (quiet, quiet_pull) = invoke(pull(None), None).await;
+            assert_eq!(quiet["run_id"], quiet_run);
+            let quiet_attempt = quiet["attempt_id"].as_str().unwrap().to_owned();
+            let competing_run = send(&competing_thread, "already queued").await;
+            publication.notify.notified().await;
+            let interrupted = invoke(Command::TurnInterrupt(crate::protocol::TurnTarget {
+                turn_id: quiet["turn_id"].as_str().unwrap().into(),
+            }), None).await.0;
+            assert_eq!(interrupted["requested"], true);
+            let cancelled = json!({"kind":"cancelled","attempt_id":quiet_attempt});
+            assert_eq!(invoke(pull(Some(quiet_attempt)), None).await.0, cancelled);
+            assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);
+            let finish = |grant: &Value, outcome| Command::AgentTurnFinish(FinishArgs {
+                handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                outcome, backend_session: None,
+                usage: (outcome == Outcome::Cancelled).then_some(shellboy_protocol::agent::AttemptUsage {
+                    input_tokens: Some(4), output_tokens: Some(0), ..Default::default()
+                }),
+            });
+            let (first, operation) = invoke(finish(&quiet, Outcome::Cancelled), None).await;
+            assert_eq!(first, cancelled);
+            let (attempt, _) = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
+                attempt_id: Some(quiet["attempt_id"].as_str().unwrap().into()), ..Default::default()
+            }), None).await;
+            assert_eq!(attempt["state"], "cancelled");
+            assert_eq!(attempt["usage"]["input_tokens"], 4);
+            assert_eq!(attempt["usage"]["output_tokens"], 0);
+            assert!(attempt["usage"].get("total_tokens").is_none());
+            wait_run(quiet_run).await;
+            assert_eq!(invoke(finish(&quiet, Outcome::Cancelled), Some(operation)).await.0, cancelled);
+            let mut launch = None;
+            let mut next_run = competing_run;
+            for number in 0..=TURN_REPLAY_LIMIT {
+                let (grant, _) = invoke(pull(None), None).await;
+                assert_eq!(grant["kind"], "turn");
+                assert_eq!(grant["thread_id"], competing_thread);
+                assert_eq!(grant["run_id"], next_run);
+                if number == 0 {
+                    let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
+                    let relay = async |command, id: String| {
+                        let bytes = serde_json::to_vec(&crate::protocol::Request::new(id, command)).unwrap();
+                        crate::ipc::relay_line(Ok(&endpoint), &bytes).await
+                    };
+                    let independent_run = send(&quiet_thread, "independent across epoch roll").await;
+                    let (independent, _) = invoke(pull(None), None).await;
+                    assert_eq!(independent["run_id"], independent_run);
+                    let old_epoch = owner.operation_epoch.current();
+                    let stale_pull = owner.operation_epoch.mint();
+                    let nonce = uuid::Uuid::new_v4().to_string();
+                    let mut issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), launch_id: format!("{old_epoch}:{nonce}") };
+                    owner.operation_epoch.roll();
+                    let stale = relay(pull(None), stale_pull.clone()).await;
+                    assert_eq!(stale.operation_id, stale_pull);
+                    let error = stale.error.unwrap();
+                    assert_eq!(error.code, ErrorCode::OperationExpired);
+                    assert_eq!(error.details.unwrap()["reason"], "operation_epoch_stale");
+                    let stale = relay(Command::AgentProcessIssue(issue.clone()), "stale-launch".into()).await;
+                    let error = stale.error.unwrap();
+                    assert_eq!(error.code, ErrorCode::OperationExpired);
+                    assert_eq!(error.details.unwrap()["reason"], "operation_epoch_stale");
+                    issue.launch_id = nonce.clone();
+                    let response = relay(Command::AgentProcessIssue(issue.clone()), "fresh-launch".into()).await;
+                    assert!(response.ok, "{:?}", response.error);
+                    let value = response.result.unwrap();
+                    assert_eq!(value["launch_id"], format!("{}:{nonce}", owner.operation_epoch.current()));
+                    issue.launch_id = value["launch_id"].as_str().unwrap().into();
+                    let origin: Origin = serde_json::from_value(value.clone()).unwrap();
+                    assert_eq!(origin.thread_id, competing_thread);
+                    assert_eq!(origin.run_id, next_run);
+                    assert_eq!(origin.turn_id, grant["turn_id"]);
+                    assert_ne!(origin.execution_id, issue.launch_id);
+                    assert_eq!(relay(Command::AgentProcessIssue(issue.clone()), response.operation_id).await.result.unwrap(), value);
+                    let append = Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
+                        handler: handler.clone(), attempt_id: independent["attempt_id"].as_str().unwrap().into(),
+                        update: shellboy_protocol::agent::Update::Text { delta: "still working".into() },
+                    });
+                    assert_eq!(relay(append, "independent-append".into()).await.result.unwrap()["kind"], "accepted");
+                    assert_eq!(relay(finish(&independent, Outcome::Completed), "independent-finish".into()).await.result.unwrap()["kind"], "reported");
+                    wait_run(independent_run).await;
+                    launch = Some((issue, origin));
+                }
+                assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
+                wait_run(next_run).await;
+                if number == TURN_REPLAY_LIMIT { break; }
+                next_run = send(&competing_thread, "next turn").await;
+            }
+            let expired = crate::ipc::call(&data, pull(None), Some(quiet_pull), None).await.unwrap();
+            assert_eq!(expired.error.unwrap().code, ErrorCode::OperationExpired);
+            let entries = control.agent_handlers.entries.lock().await;
+            assert_eq!(entries["fixture"].token, handler.token);
+            assert!(entries["fixture"].turns.is_empty());
+            drop(entries);
+            let (issue, origin) = launch.unwrap();
+            let ask = async |text: &str| {
+                let (asked, _) = invoke(Command::MessageAsk(crate::protocol::MessageAskArgs {
+                    human: true, sender_label: None, thread_id: Some(competing_thread.clone()),
+                    to: None, deliver: crate::protocol::Deliver::Next, answer_schema: None, text: text.into(),
+                }), None).await;
+                let (grant, _) = invoke(pull(None), None).await;
+                assert_eq!(grant["run_id"], asked["run_id"]);
+                assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
+                let (reminder, _) = invoke(pull(None), None).await;
+                assert_eq!(reminder["run_id"], asked["run_id"]);
+                (asked["message_id"].as_str().unwrap().to_owned(), reminder)
+            };
+            let reply = |message_id: String| Command::MessageReply(crate::protocol::MessageReplyArgs::Text {
+                message_id, text: "reply after launch Turn settled".into(), sender_label: None,
+            });
+            let duty = |message_id: String| Command::MessageGet(crate::protocol::MessageTarget {
+                message_id, source_thread_id: None,
+            });
+            let (message, reminder) = ask("reply with the live process").await;
+            let response = crate::ipc::call(&data, reply(message.clone()), None, Some(origin.clone())).await.unwrap();
+            assert!(response.ok, "{:?}", response.error);
+            let receipt = invoke(Command::OperationGet(crate::protocol::OperationTarget { operation_id: response.operation_id }), None).await.0;
+            assert_eq!(receipt["outcome"]["result"], response.result.unwrap());
+            assert_eq!(invoke(duty(message), None).await.0["reply"]["state"], "replied");
+            assert_eq!(invoke(finish(&reminder, Outcome::Completed), None).await.0["kind"], "reported");
+            wait_run(reminder["run_id"].as_str().unwrap().into()).await;
+            let (message, reminder) = ask("must remain open after process exit").await;
+            let retire = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: issue.launch_id.clone() });
+            let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
+            let bytes = serde_json::to_vec(&crate::protocol::Request::new("retire-launch", retire.clone())).unwrap();
+            let retired = crate::ipc::relay_line(Ok(&endpoint), &bytes).await;
+            let op = retired.operation_id;
+            let mut retired = retired.result.unwrap();
+            assert_eq!(retired.as_object_mut().unwrap().remove("launch_id").unwrap(), issue.launch_id);
+            assert_eq!(retired["kind"], "retired");
+            assert_eq!(invoke(retire, Some(op)).await.0, retired);
+            let refused = crate::ipc::call(&data, reply(message.clone()), None, Some(origin)).await.unwrap();
+            assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
+            assert_eq!(invoke(duty(message), None).await.0["reply"]["state"], "pending");
+            let stale = crate::ipc::call(&data, Command::AgentProcessIssue(issue), None, None).await.unwrap();
+            assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
+            assert_eq!(invoke(finish(&reminder, Outcome::Completed), None).await.0["kind"], "reported");
+            wait_run(reminder["run_id"].as_str().unwrap().into()).await;
+            let stopped_run = send(&quiet_thread, "stop with counters").await;
+            let (stopped, _) = invoke(pull(None), None).await;
+            assert_eq!(stopped["run_id"], stopped_run);
+            let interrupted = invoke(Command::TurnInterrupt(crate::protocol::TurnTarget {
+                turn_id: stopped["turn_id"].as_str().unwrap().into(),
+            }), None).await.0;
+            assert_eq!(interrupted["requested"], true);
+            // Exercise the committed stop cut before cancel_run can signal the driver.
+            let run = stopped_run.clone();
+            owner.db.call(move |db| {
+                let tx = db.transaction()?;
+                super::super::state::admit_run_stop_tx(&tx, &run, super::super::state::RunStopAdmission::Explicit { at: &super::super::state::now() })?;
+                tx.commit()?;
+                Ok(())
+            }).await.unwrap();
+            let stop = control.live.test_drivers().lock().await[&quiet_thread].stop.clone();
+            assert!(!stop.is_cancelled());
+            let id = stopped["attempt_id"].as_str().unwrap().to_owned();
+            let (cancelled, _) = invoke(pull(Some(id.clone())), None).await;
+            assert_eq!(cancelled["kind"], "cancelled");
+            let finish_stopped = finish(&stopped, Outcome::Cancelled);
+            let (first, finish_id) = invoke(finish_stopped.clone(), None).await;
+            assert_eq!(first, cancelled);
+            let usage = || Command::UsageGet(crate::protocol::UsageGetArgs {
+                attempt_id: Some(id.clone().into()), ..Default::default()
+            });
+            let (attempt, _) = invoke(usage(), None).await;
+            assert_eq!(attempt["state"], "cancelled");
+            assert_eq!(attempt["usage"]["input_tokens"], 4);
+            assert_eq!(attempt["usage"]["output_tokens"], 0);
+            wait_run(stopped_run).await;
+            assert_eq!(invoke(finish_stopped, Some(finish_id)).await.0, first);
+            assert_eq!(invoke(usage(), None).await.0, attempt);
+
+            let operation = control.store.operation_epoch.mint();
+            let (reserved, at_reservation) = tokio::sync::oneshot::channel();
+            let (release, resume) = tokio::sync::oneshot::channel();
+            let (repeated, at_repeat) = tokio::sync::oneshot::channel();
+            *control.agent_handlers.pull_cut.lock().await = Some(PullCut {
+                operation: operation.clone(), reserved: Some(reserved), resume: Some(resume), repeated: Some(repeated),
+            });
+            let requester = control.store.operation_epoch.mint();
+            let publication = control.waits.keyed.subscribe([wake("fixture")]);
+            let probe = crate::ipc::call(&data, Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
+                connection: Some("fixture".into()), try_reply: true, ..Default::default()
+            }), Some(requester.clone()), None);
+            let pull_at_deadline = async {
+                publication.notify.notified().await;
+                let publication = control.waits.keyed.subscribe([wake("fixture")]);
+                let successor = send(&competing_thread, "report failure with counters").await;
+                publication.notify.notified().await;
+                let original = invoke(pull(None), Some(operation.clone()));
+                let repeat_during_admission = async {
+                    let deadline = at_reservation.await.unwrap();
+                    let exact = invoke(pull(None), Some(operation));
+                    let resume = async {
+                        at_repeat.await.unwrap();
+                        release.send(deadline).unwrap();
+                    };
+                    tokio::join!(exact, resume).0
+                };
+                let ((timeout, _), (exact, _)) = tokio::join!(original, repeat_during_admission);
+                assert_eq!(timeout["kind"], "timeout");
+                assert_eq!(exact, timeout);
+                successor
+            };
+            let (probe, failed_run) = tokio::join!(probe, pull_at_deadline);
+            assert_eq!(probe.unwrap().result.unwrap()["disposition"], "unavailable");
+            let (failed, _) = invoke(pull(None), None).await;
+            assert_eq!(failed["run_id"], failed_run);
+            let attempt_id = failed["attempt_id"].as_str().unwrap().to_owned();
+            let (preview, _) = invoke(Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
+                handler: handler.clone(), attempt_id: attempt_id.clone(),
+                update: shellboy_protocol::agent::Update::Text { delta: "not an adopted answer".into() },
+            }), None).await;
+            assert_eq!(preview["kind"], "accepted");
+            let failure = Command::AgentTurnFinish(FinishArgs {
+                handler: handler.clone(), attempt_id: attempt_id.clone(), outcome: Outcome::Failed,
+                backend_session: None, usage: Some(shellboy_protocol::agent::AttemptUsage {
+                    input_tokens: Some(7), output_tokens: Some(0), ..Default::default()
+                }),
+            });
+            let (reported, operation) = invoke(failure.clone(), None).await;
+            assert_eq!(reported["kind"], "reported");
+            assert_eq!(invoke(failure, Some(operation)).await.0, reported);
+            let (detail, _) = invoke(Command::TurnGet(crate::protocol::TurnTarget {
+                turn_id: failed["turn_id"].as_str().unwrap().into()
+            }), None).await;
+            assert_eq!(detail["state"], "recovery_wait");
+            assert!(detail["end_message_node_id"].is_null());
+            let (attempt, _) = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
+                attempt_id: Some(attempt_id.into()), ..Default::default()
+            }), None).await;
+            assert_eq!(attempt["state"], "incomplete");
+            assert_eq!(attempt["usage"]["input_tokens"], 7);
+            assert_eq!(attempt["usage"]["output_tokens"], 0);
+            assert!(attempt["usage"].get("total_tokens").is_none());
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[test]
+    fn exit_before_check_child() {
+        if std::env::var_os("SHELLBOY_AGENT_HANDLER_TOKEN").is_some() {
+            eprintln!("fixture stderr must not appear in the report");
+            std::process::exit(17);
+        }
+    }
+
+    #[tokio::test]
+    async fn native_check_reports_typed_launch_failures_without_argv_or_stderr() {
+        crate::test_watchdog::watchdog("typed agent launch failures over native IPC", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let missing = root.path().join("missing.exe");
+            let denied = root.path().join("denied.exe");
+            std::fs::write(&denied, "not an executable").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            let missing_path = format!("shellboy-missing-agent-{}", uuid::Uuid::new_v4());
+            let test_exe = std::env::current_exe().unwrap();
+            let cases = [
+                (
+                    "missing",
+                    vec![missing.to_str().unwrap(), "private argv fixture"],
+                    LaunchFailure::NotFound,
+                ),
+                (
+                    "missing_path",
+                    vec![&missing_path, "private argv fixture"],
+                    LaunchFailure::NotFound,
+                ),
+                (
+                    "denied",
+                    vec![denied.to_str().unwrap(), "private argv fixture"],
+                    LaunchFailure::NotExecutable,
+                ),
+                (
+                    "exited",
+                    vec![
+                        test_exe.to_str().unwrap(),
+                        "--exact",
+                        "control::agent_handlers::tests::exit_before_check_child",
+                        "--nocapture",
+                    ],
+                    LaunchFailure::Exited {
+                        code: Some(17),
+                        signal: None,
+                    },
+                ),
+            ];
+            let config_body: String = cases
+                .iter()
+                .map(|(name, argv, _)| {
+                    format!(
+                        "[connections.{name}]\nkind='agent'\nhandler.command={}\n",
+                        serde_json::to_string(argv).unwrap()
+                    )
+                })
+                .collect();
+            std::fs::write(&config, config_body).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
+                .await
+                .unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            for (name, _, expected) in cases {
+                let check = || {
+                    Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
+                        connection: Some(name.into()),
+                        ..Default::default()
+                    })
+                };
+                let reply = crate::ipc::call(&data, check(), None, None).await.unwrap();
+                let report = reply.result.unwrap_or_else(|| panic!("{:?}", reply.error));
+                assert_eq!(report["stage"], "handshake");
+                assert_eq!(report["launchable"], false);
+                assert_eq!(
+                    serde_json::from_value::<LaunchFailure>(report["launch_failure"].clone())
+                        .unwrap(),
+                    expected
+                );
+                assert!(!report.to_string().contains("private argv fixture"));
+                assert!(!report.to_string().contains("fixture stderr"));
+                control.store.operation_epoch.roll();
+                let replay = crate::ipc::call(&data, check(), Some(reply.operation_id), None)
+                    .await
+                    .unwrap();
+                assert_eq!(replay.result.unwrap(), report);
+            }
+            let reply_check = || {
+                Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
+                    connection: Some("missing".into()),
+                    try_reply: true,
+                    ..Default::default()
+                })
+            };
+            let refusal = crate::ipc::call(&data, reply_check(), None, None)
+                .await
+                .unwrap();
+            let expected = refusal.error.unwrap();
+            assert_eq!(expected.code, ErrorCode::IoFailed);
+            assert_eq!(
+                expected.details.as_ref().unwrap()["launch_failure"],
+                json!(LaunchFailure::NotFound)
+            );
+            control.store.operation_epoch.roll();
+            let replay = crate::ipc::call(&data, reply_check(), Some(refusal.operation_id), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(replay.error.unwrap()).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn explicit_check_launches_and_next_use_replaces_reaped_handler() {
+        crate::test_watchdog::watchdog("agent check over native IPC", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [
+                std::env::current_exe()
+                    .unwrap()
+                    .into_os_string()
+                    .into_string()
+                    .unwrap(),
+                "--exact".into(),
+                CHILD.into(),
+            ];
+            std::fs::write(
+                &config,
+                format!(
+                    "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.model]\nbase_url='http://127.0.0.1:1/v1'\n",
+                    serde_json::to_string(&argv).unwrap()
+                ),
+            )
+            .unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
+                .await
+                .unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            assert!(control.agent_handlers.entries.lock().await.is_empty());
+            let invoke = |command| crate::ipc::call(&data, command, None, None);
+            let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None })).await.unwrap();
+            let created = created.result.unwrap_or_else(|| panic!("{:?}", created.error));
+            let thread = created["thread_id"].as_str().unwrap().to_owned();
+            let other_cwd = root.path().join("other");
+            std::fs::create_dir(&other_cwd).unwrap();
+            let other_cwd = other_cwd.to_string_lossy().into_owned();
+            let set = |connection: &str, cwd: &str, title: &str| invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                thread_id: Some(thread.clone()), connection: Some(connection.into()), cwd: Some(cwd.into()), title: Some(title.into()), ..Default::default()
+            })));
+            let refuse = |response: crate::protocol::Response<Value>, code, reason: &str| {
+                let error = response.error.unwrap();
+                assert_eq!(error.code, code);
+                let details = error.details.unwrap();
+                assert_eq!(details["reason"], reason);
+                assert_eq!(details["capability"], "cwd_change");
+                assert_eq!(details["connection"], "fixture");
+            };
+            refuse(set("fixture", &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
+            assert!(control.agent_handlers.entries.lock().await.is_empty());
+            let catalog = || invoke(Command::ModelList(crate::protocol::ModelListArgs { thread_id: None, connection: Some("fixture".into()) }));
+            assert_eq!(catalog().await.unwrap().result.unwrap()["models"], json!([]));
+            assert!(control.agent_handlers.entries.lock().await.is_empty());
+            let fixture_config = |argv: &[String]| {
+                format!(
+                    "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.model]\nbase_url='http://127.0.0.1:1/v1'\n",
+                    serde_json::to_string(argv).unwrap()
+                )
+            };
+            let mut previous = None;
+            for index in 0..3 {
+                let prior_generation = control
+                    .store
+                    .clients
+                    .snapshot()
+                    .agent("fixture")
+                    .unwrap()
+                    .clone();
+                match index {
+                    1 => {
+                        control.store.clients.adopt(&control.store.config);
+                        assert!(
+                            control
+                                .store
+                                .clients
+                                .snapshot()
+                                .agent("fixture")
+                                .unwrap()
+                                .same_generation(&prior_generation)
+                        );
+                    }
+                    2 => {
+                        let replacement = argv
+                            .iter()
+                            .cloned()
+                            .chain(["--nocapture".into()])
+                            .collect::<Vec<_>>();
+                        let mut changed = (*control.store.config).clone();
+                        changed.connections =
+                            crate::config::Config::parse(&fixture_config(&replacement))
+                                .unwrap()
+                                .connections;
+                        control.store.clients.adopt(&changed);
+                        assert!(
+                            !control
+                                .store
+                                .clients
+                                .snapshot()
+                                .agent("fixture")
+                                .unwrap()
+                                .same_generation(&prior_generation)
+                        );
+                    }
+                    _ => {}
+                }
+                if index == 2 {
+                    refuse(set("fixture", created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
+                    assert_eq!(control.agent_handlers.entries.lock().await["fixture"].token, previous.as_deref().unwrap());
+                }
+                if index == 2 {
+                    assert_eq!(catalog().await.unwrap().result.unwrap()["models"], json!([]));
+                }
+                let check = |try_reply| Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
+                    connection: Some("fixture".into()), try_reply, ..Default::default()
+                });
+                let reply = crate::ipc::call(&data, check(index == 1), None, None).await.unwrap();
+                let operation = reply.operation_id;
+                let report = reply.result.unwrap_or_else(|| panic!("{:?}", reply.error));
+                assert_eq!(report["disposition"], "reported");
+                if index == 1 {
+                    assert_eq!(report["stage"], "reply");
+                    assert_eq!(report["received_reply"], true);
+                    assert!(report.get("auth").is_none());
+                } else {
+                    assert_eq!(report["stage"], "handshake");
+                    assert_eq!(report["auth"], "unknown");
+                    assert_eq!(report["capabilities"]["cwd_change"], false);
+                }
+                if index != 1 {
+                    let listed = catalog().await.unwrap().result.unwrap();
+                    assert_eq!(listed["api"], "agent");
+                    assert_eq!(listed["models"], json!(["fixture/fast", "fixture/careful"]));
+                }
+                if index == 0 {
+                    refuse(set("fixture", &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidArgument, "agent_capability_unsupported");
+                    let switched = set("model", &other_cwd, "model settings").await.unwrap();
+                    let switched = switched.result.unwrap_or_else(|| panic!("{:?}", switched.error));
+                    assert_eq!(switched["connection"], "model");
+                    assert_eq!(switched["cwd"], other_cwd);
+                    refuse(set("fixture", created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidArgument, "agent_capability_unsupported");
+                }
+                let (token, completion) = {
+                    let entries = control.agent_handlers.entries.lock().await;
+                    let handler = &entries["fixture"];
+                    (handler.token.clone(), handler.completion.clone())
+                };
+                assert_ne!(previous.as_ref(), Some(&token));
+                if let Some(old_token) = previous.replace(token) {
+                    let old = crate::ipc::call(
+                        &data,
+                        Command::AgentTurnWait(WaitArgs {
+                            handler: HandlerKey {
+                                connection: "fixture".into(),
+                                token: old_token,
+                            },
+                            attempt_id: None,
+                        }),
+                        None,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(old.error.unwrap().code, ErrorCode::InvalidState);
+                }
+                assert!(confirm_cleanup(completion).await);
+                if index == 2 {
+                    let mut changed = (*control.store.config).clone();
+                    changed.connections = crate::config::Config::parse("default_connection='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap().connections;
+                    control.store.clients.adopt(&changed);
+                    assert!(control.store.clients.snapshot().agent("fixture").is_none());
+                }
+                control.store.operation_epoch.roll();
+                let replay = crate::ipc::call(&data, check(index == 1), Some(operation.clone()), None).await.unwrap();
+                assert_eq!(replay.result.unwrap(), report);
+                if index == 2 {
+                    assert_eq!(control.agent_handlers.entries.lock().await["fixture"].token, previous.as_deref().unwrap());
+                    for changed in [
+                        crate::protocol::ConnectionTestArgs { connection: Some("fixture".into()), post_model: Some("must-not-send".into()), ..Default::default() },
+                        crate::protocol::ConnectionTestArgs { base_url: Some("http://127.0.0.1:1/v1".into()), api_key: Some("candidate-secret-fixture".into()), ..Default::default() },
+                    ] {
+                        let refused = crate::ipc::call(&data, Command::ConnectionTest(changed), Some(operation.clone()), None).await.unwrap();
+                        assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
+                    }
+                    let mut removed = (*control.store.config).clone();
+                    removed.connections.remove("fixture");
+                    control.store.clients.adopt(&removed);
+                    assert_eq!(crate::ipc::call(&data, check(false), Some(operation.clone()), None).await.unwrap().result.unwrap(), report);
+                }
+                let changed = crate::ipc::call(&data, check(index != 1), Some(operation), None).await.unwrap();
+                assert_eq!(changed.error.unwrap().code, ErrorCode::OperationConflict);
+
+            }
+            let saved = owner.db.call(move |db| {
+                Ok(db.query_row("SELECT profile_id,cwd,title FROM thread WHERE id=?1", [&thread], |r| Ok((r.get::<_, String>(0)?,r.get::<_, String>(1)?,r.get::<_, String>(2)?)))?)
+            }).await.unwrap();
+            assert_eq!(saved, ("model".into(), other_cwd, "model settings".into()));
+            let count = owner
+                .db
+                .call(|db| {
+                    Ok(db.query_row("SELECT count(*) FROM turn", [], |row| row.get::<_, i64>(0))?)
+                })
+                .await
+                .unwrap();
+            assert_eq!(count, 0);
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+}

@@ -107,6 +107,12 @@ fn operation_result_schemas(
     result!("turn.interrupt", TurnInterruptResult);
     result!("wait", WaitResult);
     result!("events.wait", EventsWaitResult);
+    opaque!("agent.turn.wait");
+    opaque!("agent.turn.append");
+    opaque!("agent.turn.finish");
+    opaque!("agent.check.finish");
+    result!("agent.process.issue", shellboy_protocol::origin::Origin);
+    opaque!("agent.process.retire");
     result!("history.list", HistoryListPage);
     result!("history.window", HistoryWindow);
     result!("history.recall", HistoryRecallResult);

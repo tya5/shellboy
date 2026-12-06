@@ -1,5 +1,5 @@
 {
-  "$id": "https://shellboy.dev/schema/protocol-v101.json",
+  "$id": "https://shellboy.dev/schema/protocol-v102.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "capabilities": [
     "events.reasoning_activity",
@@ -133,6 +133,26 @@
       "required": [
         "code",
         "message"
+      ],
+      "type": "object"
+    },
+    "AppendArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "handler": {
+          "$ref": "#/definitions/HandlerKey"
+        },
+        "update": {
+          "$ref": "#/definitions/Update"
+        }
+      },
+      "required": [
+        "handler",
+        "attempt_id",
+        "update"
       ],
       "type": "object"
     },
@@ -765,6 +785,69 @@
       ],
       "type": "string"
     },
+    "AttemptUsage": {
+      "additionalProperties": false,
+      "description": "Reported counters for this attempt only, never cumulative session totals.",
+      "properties": {
+        "cache_creation_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cached_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "input_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "output_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reasoning_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "total_tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AuthState": {
+      "enum": [
+        "signed_in",
+        "not_signed_in",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "AwaitingOwnAsk": {
       "properties": {
         "blocking_message_id": {
@@ -865,6 +948,43 @@
       ],
       "type": "object"
     },
+    "Capabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "default": false,
+          "type": "boolean"
+        },
+        "cwd_change": {
+          "default": false,
+          "type": "boolean"
+        },
+        "mid_turn_input": {
+          "default": false,
+          "type": "boolean"
+        },
+        "model_options": {
+          "default": false,
+          "type": "boolean"
+        },
+        "models": {
+          "description": "Selectable model IDs for this connection, in handler preference order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resume": {
+          "default": false,
+          "type": "boolean"
+        },
+        "rewind": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "CappedActivityCount": {
       "properties": {
         "capped": {
@@ -882,9 +1002,185 @@
       ],
       "type": "object"
     },
+    "CheckFinishArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "check_id": {
+          "type": "string"
+        },
+        "handler": {
+          "$ref": "#/definitions/HandlerKey"
+        },
+        "report": {
+          "$ref": "#/definitions/CheckReport"
+        }
+      },
+      "required": [
+        "handler",
+        "check_id",
+        "report"
+      ],
+      "type": "object"
+    },
+    "CheckReport": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "auth": {
+              "$ref": "#/definitions/AuthState"
+            },
+            "capabilities": {
+              "$ref": "#/definitions/Capabilities"
+            },
+            "launch_failure": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/LaunchFailure"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "launchable": {
+              "type": "boolean"
+            },
+            "protocol_supported": {
+              "type": "boolean"
+            },
+            "stage": {
+              "const": "handshake",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stage",
+            "launchable",
+            "protocol_supported",
+            "auth",
+            "capabilities"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "received_reply": {
+              "type": "boolean"
+            },
+            "stage": {
+              "const": "reply",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stage",
+            "received_reply"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Command": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "oneOf": [
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/WaitArgs"
+            },
+            "command": {
+              "const": "agent.turn.wait",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/AppendArgs"
+            },
+            "command": {
+              "const": "agent.turn.append",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/FinishArgs"
+            },
+            "command": {
+              "const": "agent.turn.finish",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/CheckFinishArgs"
+            },
+            "command": {
+              "const": "agent.check.finish",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/ProcessIssueArgs"
+            },
+            "command": {
+              "const": "agent.process.issue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/ProcessRetireArgs"
+            },
+            "command": {
+              "const": "agent.process.retire",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
         {
           "properties": {
             "args": {
@@ -2168,7 +2464,7 @@
         {
           "properties": {
             "args": {
-              "$ref": "#/definitions/WaitArgs"
+              "$ref": "#/definitions/WaitArgs2"
             },
             "command": {
               "const": "wait",
@@ -3001,7 +3297,7 @@
           "type": "integer"
         },
         "outcome": {
-          "$ref": "#/definitions/Outcome2"
+          "$ref": "#/definitions/Outcome3"
         },
         "phase": {
           "$ref": "#/definitions/CompactionPhase"
@@ -3446,6 +3742,10 @@
             "boolean",
             "null"
           ]
+        },
+        "try_reply": {
+          "description": "Explicit consent for one tiny reply check on a saved agent connection.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -5068,6 +5368,58 @@
       ],
       "type": "object"
     },
+    "FinishArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "backend_session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "handler": {
+          "$ref": "#/definitions/HandlerKey"
+        },
+        "outcome": {
+          "$ref": "#/definitions/Outcome"
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AttemptUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "handler",
+        "attempt_id",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "HandlerKey": {
+      "additionalProperties": false,
+      "properties": {
+        "connection": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "connection",
+        "token"
+      ],
+      "type": "object"
+    },
     "Hello": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -6195,6 +6547,17 @@
             "kind": {
               "const": "tool_result",
               "type": "string"
+            },
+            "policy_decision": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/PolicyDecision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Handler policy on this exact call, independent of execution detail."
             }
           },
           "required": [
@@ -8525,6 +8888,64 @@
       ],
       "type": "string"
     },
+    "LaunchFailure": {
+      "description": "Launch failure facts contain no command line or process output.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "not_found",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "not_executable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "exited",
+              "type": "string"
+            },
+            "signal": {
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "LaunchInputStatus": {
       "properties": {
         "docs_sources": {
@@ -8743,7 +9164,7 @@
           "type": "boolean"
         },
         "outcome": {
-          "$ref": "#/definitions/Outcome"
+          "$ref": "#/definitions/Outcome2"
         },
         "source_nodes": {
           "format": "uint64",
@@ -9993,6 +10414,14 @@
       "type": "object"
     },
     "Outcome": {
+      "enum": [
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "Outcome2": {
       "oneOf": [
         {
           "enum": [
@@ -10013,7 +10442,7 @@
         }
       ]
     },
-    "Outcome2": {
+    "Outcome3": {
       "oneOf": [
         {
           "additionalProperties": false,
@@ -10825,6 +11254,51 @@
       ],
       "type": "object"
     },
+    "PolicyDecision": {
+      "description": "An automatic handler policy observation, not authorization from Core.",
+      "enum": [
+        "allowed",
+        "denied"
+      ],
+      "type": "string"
+    },
+    "ProcessIssueArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "handler": {
+          "$ref": "#/definitions/HandlerKey"
+        },
+        "launch_id": {
+          "description": "Stable owner operation-epoch ID with a canonical UUID nonce for this launch.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "handler",
+        "attempt_id",
+        "launch_id"
+      ],
+      "type": "object"
+    },
+    "ProcessRetireArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "handler": {
+          "$ref": "#/definitions/HandlerKey"
+        },
+        "launch_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handler",
+        "launch_id"
+      ],
+      "type": "object"
+    },
     "PromptCacheDiagnostics": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": true,
@@ -11054,6 +11528,180 @@
     },
     "Request": {
       "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/WaitArgs"
+            },
+            "command": {
+              "const": "agent.turn.wait",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/AppendArgs"
+            },
+            "command": {
+              "const": "agent.turn.append",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/FinishArgs"
+            },
+            "command": {
+              "const": "agent.turn.finish",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/CheckFinishArgs"
+            },
+            "command": {
+              "const": "agent.check.finish",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/ProcessIssueArgs"
+            },
+            "command": {
+              "const": "agent.process.issue",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/ProcessRetireArgs"
+            },
+            "command": {
+              "const": "agent.process.retire",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
         {
           "additionalProperties": false,
           "properties": {
@@ -13378,7 +14026,7 @@
           "additionalProperties": false,
           "properties": {
             "args": {
-              "$ref": "#/definitions/WaitArgs"
+              "$ref": "#/definitions/WaitArgs2"
             },
             "command": {
               "const": "wait",
@@ -18695,6 +19343,94 @@
       ],
       "type": "object"
     },
+    "Update": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "delta": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "delta"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "arguments": {
+              "type": "string"
+            },
+            "call_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "tool_call",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "call_id",
+            "name",
+            "arguments"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string"
+            },
+            "decision": {
+              "$ref": "#/definitions/PolicyDecision"
+            },
+            "kind": {
+              "const": "tool_approval",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "call_id",
+            "decision"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "tool_result",
+              "type": "string"
+            },
+            "output": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "call_id",
+            "output"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "UsageActive": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": true,
@@ -19611,6 +20347,25 @@
     "WaitArgs": {
       "additionalProperties": false,
       "properties": {
+        "attempt_id": {
+          "description": "Observe only this claimed attempt; never accept fresh work.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "handler": {
+          "$ref": "#/definitions/HandlerKey"
+        }
+      },
+      "required": [
+        "handler"
+      ],
+      "type": "object"
+    },
+    "WaitArgs2": {
+      "additionalProperties": false,
+      "properties": {
         "conditions": {
           "items": {
             "$ref": "#/definitions/WaitCondition"
@@ -20138,6 +20893,45 @@
   },
   "opaque_result_note": "A true operation schema means the result is opaque JSON, not yet represented by a stable Rust result record.",
   "operation_results": {
+    "agent.check.finish": true,
+    "agent.process.issue": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Token is deliberately excluded from Debug to avoid logging shell credentials.",
+      "properties": {
+        "execution_id": {
+          "type": "string"
+        },
+        "instance_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "instance_id",
+        "thread_id",
+        "run_id",
+        "turn_id",
+        "execution_id",
+        "token"
+      ],
+      "title": "Origin",
+      "type": "object"
+    },
+    "agent.process.retire": true,
+    "agent.turn.append": true,
+    "agent.turn.finish": true,
+    "agent.turn.wait": true,
     "artifact.add": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -23812,6 +24606,6 @@
     "context.remove": "experimental",
     "context.set": "experimental"
   },
-  "protocol_version": 101,
-  "title": "Shellboy local RPC protocol v101"
+  "protocol_version": 102,
+  "title": "Shellboy local RPC protocol v102"
 }

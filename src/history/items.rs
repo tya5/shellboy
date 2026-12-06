@@ -149,6 +149,13 @@ pub fn project(
                         item_identity: key,
                         execution_ids,
                         descriptor,
+                        policy_decision: if kind == "tool_result" {
+                            payload
+                                .get("policy_decision")
+                                .and_then(|decision| serde_json::from_value(decision.clone()).ok())
+                        } else {
+                            None
+                        },
                         detail_availability,
                     }
                 });

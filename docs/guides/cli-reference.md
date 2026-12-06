@@ -18,6 +18,7 @@ Bump the Core-owned number only when documented CLI behavior changes incompatibl
 | --- | --- |
 | Ordinary owner RPC | One JSON response on stdout per invocation, including typed errors. Check `ok` before consuming `result`; there is no `--json` switch to enable this. |
 | `chat` / `chat --json` | Human-readable text by default; with `--json`, a stream of one JSON event per line, not one RPC response for the session. |
+| `handler connect` | One native request per stdin line, one native response per stdout line. |
 | `protocol schema` | The JSON schema itself on stdout, not a `result` envelope. |
 | `exec` | The validated result on stdout when available, JSON diagnostics on stderr, and `exec`-specific exit codes. Do not look for an RPC envelope in its output. |
 
@@ -153,6 +154,51 @@ For a received ask, History's `provenance.message.expect_reply: true` identifies
 
 `message send` `delivery_status=accepted|held|applied|cancelled` describes acceptance/application. `assignment=new_run|new_turn|existing_turn` includes both run_id and turn_id; saved assignment never changes. `assignment=pending` has neither; query `message get` later for initial assignment. A successful send does not mean the recipient has replied. For reply-expected messages inspect `reply.state` and retrieve `reply.node_id` when replied; acceptance is not a reply. For non-reply completion observations, `end_message_node_id` remains available for source retrieval when present.
 
+### Handler stdio relay
+
+An owner-launched native agent handler can spawn `shellboy handler connect`
+with piped stdin and stdout. It uses the owner selected by the inherited
+`SHELLBOY_DATA_DIR` and `SHELLBOY_INSTANCE_ID`; it never starts an owner or
+follows a replacement. Use a matching Shellboy executable.
+
+Send one compact JSON object per line, using the native request envelope
+(`protocol_version`, `operation_id`, `command`, `args`, optional `origin`).
+Use the launch-provided `SHELLBOY_AGENT_CONNECTION` and
+`SHELLBOY_AGENT_HANDLER_TOKEN` in `args.handler`. The relay forwards
+`agent.turn.wait`, `agent.turn.append`, `agent.turn.finish`,
+`agent.check.finish`, `agent.process.issue`, and `agent.process.retire` in order. Read each response before sending the next
+request. For new work, send a fresh plain operation ID; the relay qualifies it
+using the epoch from that request connection's Welcome. For exact replay, send
+the qualified ID from the response with the same payload. The relay preserves
+qualified IDs verbatim, so Core can refuse a stale ID. To observe cancellation or retirement without claiming
+new work, send `agent.turn.wait` with the claimed `args.attempt_id` on a
+separate relay from any concurrent requests. Omit that field to pull work.
+To launch a Thread's agent process, call `agent.process.issue` with the live
+claim's `attempt_id` and a new plain UUID `launch_id`. The relay qualifies both
+IDs on the issue request's connection. The successful response includes the
+ordinary origin tuple and token plus the qualified `result.launch_id`. Keep
+that launch ID fixed across Turns and use it for exact issue replay and
+`agent.process.retire` after the process exits. Exact replay cannot revive a
+retired launch. The token is not a shell record and must not be logged.
+If the exchange fails before qualification, the relay returns the incoming
+operation ID and indicates that nothing was sent. If delivery is uncertain,
+it returns the qualified operation ID and, for a process operation, the
+qualified `error.details.launch_id`. Preserve those IDs; do not resubmit
+possibly applied work under fresh IDs. The relay does not retry.
+Use `agent.turn.append` with `kind: "tool_approval"`, the existing `call_id`,
+and `decision: "allowed"` or `"denied"` to record an automatic handler policy
+outcome between the tool call and its result. Core records it with the adopted
+answer, keyed by call ID. This neither authorizes tool execution nor represents
+human consent. Route human decisions through ordinary Thread questions and replies.
+Fresh pulls use an ID in the current owner operation epoch. A settled pull
+replays its disposition, not another grant. The handler retains full replay
+facts for its 256 most recently retired claims. An older
+pull returns `operation_expired` rather than accepting new work under that ID.
+The relay does not retry or rewrite requests.
+Check `ok` on every response; if a line cannot be decoded far enough to
+identify its operation, the error has an empty `operation_id`. Close stdin
+to end the relay. Do not log tokens or raw handler frames.
+
 ### Send operation IDs
 
 A new client send's `operation_id` is limited to 1,024 UTF-8 bytes. The owner
@@ -245,6 +291,12 @@ Ask **who changes it** to find where it is stored, then **what would break if it
 | `config set` | Reports adoption and restart requirements, not which settings a prepared Run or Turn captured. |
 | `connection test` with a name | Reads the saved definition first; if the name is not saved, it can use the loaded definition. This is a diagnostic, not an adoption or conversation readback. |
 
+`config get` includes an opaque `definition_id` on each connection under
+`loaded.values.connections` and `file.values.connections`. It identifies the
+exact definition, including redacted fields, for this owner instance only. Use
+owner instance plus the loaded `definition_id` to key connection caches; never
+persist the ID as a connection setting.
+
 For exact activation boundaries and current exceptions, see the [standing state policy](../design/state-policy.md). Adopted connection edits normally apply to the next **conversation Run**, not to an already captured Run. No command reports saved, effective, and applies-at values for every setting.
 
 ### Stored keys and connection test (3 commands)
@@ -281,6 +333,19 @@ supported settings and errors at use time.
 
 `config get` adds `credential_source` (`env`, `stored` or `none` per connection) and `credentials_file`. The key is plain
 text in `credentials.toml`: see [configuration](configuration.md#store-a-key-and-check-a-connection).
+
+For a saved agent connection, the default `connection test --connection NAME`
+only checks launch, handshake, and authorization status. Use
+`connection test --connection NAME --try-reply` to authorize one tiny prompt,
+which may consume quota. An `uncertain` reply check is not retried. An exact
+replay with the same operation ID and stage returns its disposition; it does
+not authorize a second prompt. Handler IPC carries the stage in both the
+check grant and the `agent.check.finish` report. Only a `reply` grant carries
+a prompt. Successful handshakes can declare selectable IDs in
+`capabilities.models`. `model list` returns those IDs for the current agent
+connection without starting a handler. An unchecked connection or one that
+declares none has an empty list. `thread set --model ID` saves a normal Thread
+setting; subsequent grants carry that ID in `model` for the handler to apply.
 
 ### Standalone configuration (2 commands)
 

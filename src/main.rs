@@ -224,6 +224,26 @@ fn main() -> ExitCode {
                 Err(error) => shellboy::serve::startup_error(error),
             }
         }
+        Some(CliCommand::Handler {
+            command: shellboy::cli::HandlerCommand::Connect,
+        }) => {
+            if cli.data_dir.is_some() || cli.config.is_some() || cli.operation_id.is_some() {
+                return print_error(
+                    ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "handler connect selects its owner from the launch environment and reads operation IDs from stdin",
+                    ),
+                    None,
+                );
+            }
+            match runtime.block_on(ipc::relay_handler_stdio()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{}", error.message);
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(CliCommand::Shutdown) => {
             let data = match resolve_cli_data_dir(
                 cli.data_dir.as_deref(),
