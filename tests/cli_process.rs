@@ -3771,7 +3771,8 @@ async fn handler_connect_relays_native_envelopes_in_order() {
     crate::test_watchdog::watchdog("handler relay completes", async {
         tokio::join!(peer, handler);
     })
-    .await;
+    .await
+    .expect("handler relay did not complete");
     assert!(incoming.try_recv().is_err());
     server.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
