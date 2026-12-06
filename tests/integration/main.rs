@@ -263,10 +263,15 @@ fn welcome_banner_matches_the_binary_product_version() {
     let version = std::str::from_utf8(&output.stdout).unwrap();
     let (product, _) = version.split_once(" (protocol ").unwrap();
     let root = tempfile::tempdir().unwrap();
-    let mut state = UiState::<shellboy::tui_terminal::Native>::new(
-        &shellboy::config::Config::default(),
-        root.path().into(),
-    );
+    let config = toml::from_str::<shellboy::config::Config>(
+        r#"default_connection = "fixture"
+default_model = "fixture-model"
+[connections.fixture]
+base_url = "http://127.0.0.1:1/v1"
+"#,
+    )
+    .unwrap();
+    let mut state = UiState::<shellboy::tui_terminal::Native>::new(&config, root.path().into());
     let mut terminal = Terminal::new(TestBackend::new(100, 26)).unwrap();
     terminal.draw(|frame| draw(frame, &mut state)).unwrap();
     let rows = terminal
