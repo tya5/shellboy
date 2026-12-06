@@ -265,7 +265,7 @@ enum BackgroundResult<E, F> {
         epoch: u64,
         generation: u64,
         pause_notification_epoch: u64,
-        result: Result<ActivityProjection<F>, E>,
+        result: Box<Result<ActivityProjection<F>, E>>,
     },
     SendStarted {
         thread: Option<String>,
@@ -1907,7 +1907,7 @@ where
                                                     epoch,
                                                     generation,
                                                     pause_notification_epoch,
-                                                    result,
+                                                    result: Box::new(result),
                                                 })
                                                 .await;
                                         }
@@ -2756,7 +2756,7 @@ where
                     generation,
                     pause_notification_epoch,
                 }) => {
-                    selection::handle_initial_activity(&mut selection, &updates, &mut dirty_threads, (thread_id, generation, epoch, pause_notification_epoch), result).await;
+                    selection::handle_initial_activity(&mut selection, &updates, &mut dirty_threads, (thread_id, generation, epoch, pause_notification_epoch), *result).await;
                 }
                 Some(BackgroundResult::SendStarted { thread, submission }) => {
                     if !actions.is_closing() {
