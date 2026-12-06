@@ -485,6 +485,11 @@ impl DiagnosticClock {
 }
 
 #[cfg(test)]
+thread_local! {
+    pub(crate) static INSPECTION_SNAPSHOT_STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
 pub(crate) struct InspectionProgressProbe {
     pub entered: Option<oneshot::Sender<()>>,
     pub release: std::sync::mpsc::Receiver<()>,
@@ -987,6 +992,8 @@ impl DbWorker {
         let mut probe = (kind == "ThreadSize")
             .then(|| self.thread_size_progress_probe().lock().unwrap().take())
             .flatten();
+        #[cfg(test)]
+        INSPECTION_SNAPSHOT_STARTED.set(false);
         let installed = observation
             .connection()
             .progress_handler(
@@ -1017,7 +1024,8 @@ impl DbWorker {
                         }
                     }
                     #[cfg(test)]
-                    if let Some(probe) = &mut probe
+                    if INSPECTION_SNAPSHOT_STARTED.get()
+                        && let Some(probe) = &mut probe
                         && let Some(entered) = probe.entered.take()
                     {
                         let _ = entered.send(());
@@ -1037,6 +1045,8 @@ impl DbWorker {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             operation(observation.connection())
         }));
+        #[cfg(test)]
+        INSPECTION_SNAPSHOT_STARTED.set(false);
         if installed {
             let _ = observation
                 .connection()

@@ -8,12 +8,9 @@ use tokio_util::sync::CancellationToken;
 
 const BATCH: usize = 512;
 
-use crate::history::reachability::{LIVE_THREAD_ROOTS, RETAINED_EDGES};
+use crate::history::reachability::{LIVE_THREAD_ROOTS, MEASURED_THREAD_ROOTS, RETAINED_EDGES};
 
-const SCOPE: &str = "scope(id) AS (
-    SELECT node_id FROM roots WHERE thread_id=?1 AND node_id IS NOT NULL
-    UNION SELECT e.source FROM scope s JOIN retained e ON e.output=s.id
-)";
+
 
 const SHARED: &str = "EXISTS(
     WITH RECURSIVE consumers(id) AS (
@@ -57,47 +54,55 @@ fn read(db: &Connection, thread: &str) -> Result<ThreadSizeResult, StorageError>
     )? {
         return Err(ApiError::new(ErrorCode::TargetUnavailable, "Thread does not exist").into());
     }
+    #[cfg(test)]
+    crate::storage::INSPECTION_SNAPSHOT_STARTED.set(true);
     let measured_at = chrono::Utc::now().to_rfc3339();
     let scope = format!(
-        "WITH RECURSIVE roots AS NOT MATERIALIZED ({LIVE_THREAD_ROOTS}), retained AS NOT MATERIALIZED ({RETAINED_EDGES}), {SCOPE}"
+        "WITH RECURSIVE roots AS NOT MATERIALIZED ({LIVE_THREAD_ROOTS}), retained AS NOT MATERIALIZED ({RETAINED_EDGES}),
+         scope(id) AS (SELECT node_id FROM ({MEASURED_THREAD_ROOTS}) WHERE node_id IS NOT NULL
+           UNION SELECT e.source FROM scope s JOIN retained e ON e.output=s.id)"
     );
     let shared = |node: &str| SHARED.replace("{node}", node);
+    // Materialize the classification before joining one-to-many payloads.
     let history = measure_rows(db, thread, &format!(
-        "{scope}, items(key) AS (
-           SELECT o.rowid FROM scope s CROSS JOIN output_item o ON o.node_id=s.id
-           UNION SELECT o.rowid FROM turn u JOIN model_attempt m ON m.turn_id=u.id JOIN output_item o ON o.attempt_id=m.id
-             WHERE u.thread_id=?1 AND o.node_id IS NULL
-         )
-         SELECT octet_length(n.payload_json),{},0 AS kind,n.rowid AS key FROM scope s CROSS JOIN node n ON n.id=s.id WHERE n.payload_json IS NOT NULL
+        "{scope}, classified(id,shared) AS MATERIALIZED (SELECT s.id,{} FROM scope s)
+         SELECT octet_length(n.payload_json),c.shared,0 AS kind,n.rowid AS key
+           FROM classified c CROSS JOIN node n ON n.id=c.id WHERE n.payload_json IS NOT NULL
          UNION ALL
-         SELECT octet_length(o.payload_json),{},1,o.rowid FROM items i JOIN output_item o ON o.rowid=i.key
-         ORDER BY kind,key", shared("n.id"), shared("o.node_id")
+         SELECT octet_length(o.payload_json),c.shared,1,o.rowid FROM classified c CROSS JOIN output_item o ON o.node_id=c.id
+         UNION ALL
+         SELECT octet_length(o.payload_json),0,1,o.rowid FROM turn u JOIN model_attempt m ON m.turn_id=u.id JOIN output_item o ON o.attempt_id=m.id
+           WHERE u.thread_id=?1 AND o.node_id IS NULL
+         ORDER BY kind,key", shared("s.id")
     ))?;
     let raw = measure_rows(db, thread, &format!(
-        "{scope}, shells(id) AS (
-           SELECT x.id FROM run r JOIN shell_execution x ON x.owner_run_id=r.id WHERE r.thread_id=?1
-           UNION SELECT x.id FROM schedule q JOIN shell_execution x ON x.schedule_id=q.id WHERE q.thread_id=?1
-           UNION SELECT x.id FROM shell_execution x WHERE x.detached_thread_id=?1
-           UNION SELECT c.operation_id FROM scope s JOIN tool_result t ON t.node_id=s.id
-               JOIN tool_call c ON c.group_id=t.group_id AND c.call_id=t.call_id WHERE c.operation_id IS NOT NULL
+        "{scope}, direct_refs(id,thread_id) AS NOT MATERIALIZED (
+           SELECT x.id,r.thread_id FROM run r JOIN shell_execution x ON x.owner_run_id=r.id
+           UNION ALL SELECT x.id,q.thread_id FROM schedule q JOIN shell_execution x ON x.schedule_id=q.id
+           UNION ALL SELECT x.id,x.detached_thread_id FROM shell_execution x WHERE x.detached_thread_id IS NOT NULL
+         ), node_refs(id,node_id) AS NOT MATERIALIZED (
+           SELECT c.operation_id,t.node_id FROM tool_result t JOIN tool_call c ON c.group_id=t.group_id AND c.call_id=t.call_id WHERE c.operation_id IS NOT NULL
+         ), shells(id) AS (
+           SELECT id FROM direct_refs WHERE thread_id=?1
+           UNION SELECT r.id FROM scope s JOIN node_refs r ON r.node_id=s.id
+         ), classified(id,shared) AS MATERIALIZED (
+           SELECT s.id,EXISTS(SELECT 1 FROM direct_refs r JOIN thread t ON t.id=r.thread_id WHERE r.id=s.id AND t.id<>?1 AND t.deleted_at IS NULL)
+             OR EXISTS(SELECT 1 FROM node_refs r WHERE r.id=s.id AND {}) FROM shells s
          )
-         SELECT length(o.bytes),EXISTS(SELECT 1 FROM shell_execution x JOIN run r ON r.id=x.owner_run_id JOIN thread t ON t.id=r.thread_id WHERE x.id=o.execution_id AND t.id<>?1 AND t.deleted_at IS NULL)
-         OR EXISTS(SELECT 1 FROM shell_execution x JOIN schedule q ON q.id=x.schedule_id JOIN thread t ON t.id=q.thread_id WHERE x.id=o.execution_id AND t.id<>?1 AND t.deleted_at IS NULL)
-         OR EXISTS(SELECT 1 FROM shell_execution x JOIN thread t ON t.id=x.detached_thread_id WHERE x.id=o.execution_id AND t.id<>?1 AND t.deleted_at IS NULL)
-         OR EXISTS(SELECT 1 FROM tool_call c JOIN tool_result t ON t.group_id=c.group_id AND t.call_id=c.call_id WHERE c.operation_id=o.execution_id AND {})
-         FROM shells s CROSS JOIN output_chunk o ON o.execution_id=s.id ORDER BY o.rowid", shared("t.node_id")
+         SELECT length(o.bytes),s.shared FROM classified s CROSS JOIN output_chunk o ON o.execution_id=s.id ORDER BY o.rowid", shared("r.node_id")
     ))?;
     let managed = measure_rows(db, thread, &format!(
-        "{scope}, candidates(key) AS (
-           SELECT m.rowid FROM scope s JOIN attachment_ref a ON a.source_node_id=s.id JOIN managed_file m ON m.absolute_path=a.absolute_path
-             WHERE a.ownership='managed_clipboard' AND m.state<>'deleted'
-           UNION SELECT m.rowid FROM attachment_selection a JOIN attachment_ref f ON f.id=a.attachment_id
-             JOIN managed_file m ON m.absolute_path=f.absolute_path WHERE a.thread_id=?1 AND a.state='active' AND f.ownership='managed_clipboard' AND m.state<>'deleted'
+        "{scope}, refs(id,path,node_id) AS NOT MATERIALIZED (
+           SELECT id,absolute_path,source_node_id FROM attachment_ref WHERE ownership='managed_clipboard'
+         ), selected(path,thread_id) AS NOT MATERIALIZED (
+           SELECT r.path,a.thread_id FROM attachment_selection a JOIN refs r ON r.id=a.attachment_id WHERE a.state='active'
+         ), paths(path) AS (
+           SELECT r.path FROM scope s JOIN refs r ON r.node_id=s.id
+           UNION SELECT path FROM selected WHERE thread_id=?1
          )
-         SELECT COALESCE(m.raw_size,0),EXISTS(SELECT 1 FROM attachment_ref a WHERE a.absolute_path=m.absolute_path
-             AND ({} OR EXISTS(SELECT 1 FROM attachment_selection a2 JOIN thread t ON t.id=a2.thread_id
-                  WHERE a2.attachment_id=a.id AND a2.state='active' AND t.id<>?1 AND t.deleted_at IS NULL)))
-         FROM candidates c JOIN managed_file m ON m.rowid=c.key ORDER BY m.rowid", shared("a.source_node_id")
+         SELECT COALESCE(m.raw_size,0),EXISTS(SELECT 1 FROM refs r WHERE r.path=m.absolute_path AND {})
+           OR EXISTS(SELECT 1 FROM selected a JOIN thread t ON t.id=a.thread_id WHERE a.path=m.absolute_path AND t.id<>?1 AND t.deleted_at IS NULL)
+         FROM paths p JOIN managed_file m ON m.absolute_path=p.path AND m.state<>'deleted' ORDER BY m.rowid", shared("r.node_id")
     ))?;
     Ok(ThreadSizeResult::Measured {
         thread_id: thread.into(),
