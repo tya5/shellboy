@@ -13,6 +13,12 @@ pub use navigation::Navigation;
 pub(super) use navigation::{NavEvent, ReadEvent};
 
 #[derive(Debug)]
+struct PreviewRetirement<C> {
+    settled: UiAction<C>,
+    recover: Option<UiAction<C>>,
+}
+
+#[derive(Debug)]
 pub struct ThreadView<H: Host> {
     pub(super) language: shellboy_protocol::startup::UiLanguage,
     pub(super) palette: theme::Palette,
@@ -59,7 +65,7 @@ pub struct ThreadView<H: Host> {
     saved_tail: Option<(u64, u64, Option<String>)>,
     unconfirmed_preview: Option<UiNode>,
     staged_preview_gap: bool,
-    preview_retirement: Option<(String, Option<String>)>,
+    preview_retirement: Option<PreviewRetirement<H::ClientOperation>>,
     notice_anchor: Option<(u64, u64, String)>,
     pub status: String,
     pub pending: BTreeMap<u64, PendingSend>,
@@ -699,31 +705,12 @@ impl<H: Host> ThreadView<H> {
         &mut self,
         actions: &mut Vec<UiAction<H::ClientOperation>>,
     ) {
-        let Some((attempt_id, successor)) = self.preview_retirement.take() else {
+        let Some(retirement) = self.preview_retirement.take() else {
             return;
         };
-        let Some(thread_id) = self.thread_id.clone() else {
-            return;
-        };
-        actions.push(UiAction::PreviewSettled {
-            thread_id: thread_id.clone(),
-            generation: self.generation,
-            attempt_id,
-        });
+        actions.push(retirement.settled);
         actions.extend(self.reconcile_saved_preview());
-        if let Some(attempt_id) = successor.filter(|id| {
-            self.visible_preview_id() == Some(id)
-                || self
-                    .unconfirmed_preview
-                    .as_ref()
-                    .is_some_and(|frame| &frame.node_id == id)
-        }) {
-            actions.push(UiAction::ResyncPreview {
-                thread_id,
-                generation: self.generation,
-                attempt_id,
-            });
-        }
+        actions.extend(retirement.recover);
     }
 
     pub(super) fn reject_live_preview(
@@ -1218,17 +1205,29 @@ impl<H: Host> ThreadView<H> {
         {
             self.navigation.committed_preview = None;
         }
-        if node.role != "received_response" {
-            let successor = self
-                .staged_preview_gap
-                .then(|| {
-                    self.unconfirmed_preview
-                        .as_ref()
-                        .map(|frame| frame.node_id.clone())
-                })
-                .flatten();
-            self.staged_preview_gap = false;
-            self.preview_retirement = Some((attempt.to_owned(), successor));
+        if node.role != "received_response"
+            && let Some(thread_id) = self.thread_id.clone()
+        {
+            let generation = self.generation;
+            let recover = if std::mem::take(&mut self.staged_preview_gap) {
+                self.unconfirmed_preview
+                    .as_ref()
+                    .map(|frame| UiAction::ResyncPreview {
+                        thread_id: thread_id.clone(),
+                        generation,
+                        attempt_id: frame.node_id.clone(),
+                    })
+            } else {
+                None
+            };
+            self.preview_retirement = Some(PreviewRetirement {
+                settled: UiAction::PreviewSettled {
+                    thread_id,
+                    generation,
+                    attempt_id: attempt.to_owned(),
+                },
+                recover,
+            });
         }
         Some((index, node))
     }

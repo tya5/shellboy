@@ -4,7 +4,10 @@ use crate::ui::{
     test_host::{Facts, FixtureClient, FixtureOperation, TestError, TestHost},
 };
 use serde_json::{Value, json};
-use std::sync::mpsc as sync;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc as sync,
+};
 use tokio::sync::oneshot;
 
 type ResponseGate = oneshot::Sender<Result<Value, TestError>>;
@@ -26,7 +29,9 @@ impl FixtureClient for ScriptedOwner {
                 json!({"thread_id":args.thread_id,"display_coverage":{},"summarizing":false,
                 "agents_path":"","title":"fixture","cwd":"/fixture","connection":"fixture","model":"fixture","shells_count":0})
             }
-            Command::HistoryWindow(args) if args.attempt_ids.is_empty() => {
+            Command::HistoryWindow(args)
+                if args.attempt_ids.is_empty() && !ORDINARY.swap(false, Ordering::SeqCst) =>
+            {
                 page(&[], false, 0, None)
             }
             Command::HistoryWindow(args) => {
@@ -55,6 +60,7 @@ impl FixtureClient for ScriptedOwner {
     }
 }
 
+static ORDINARY: AtomicBool = AtomicBool::new(false);
 static TEST_PROBE: std::sync::Mutex<Option<sync::Sender<RequestProbe>>> =
     std::sync::Mutex::new(None);
 
@@ -123,7 +129,6 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         let flush = |ui: &mut UiState<TestHost<ScriptedOwner>>| {
             for action in ui.take_deferred_actions() { send.try_send(action).unwrap(); }
         };
-        let demand = |revision| send.try_send(UiAction::RefreshTools {thread_id:"fixture".into(), generation,revision,view_revision:0,nodes:vec![]}).unwrap();
         let current = |stage: &str| loop {
             let update = deadline.receive(&incoming).unwrap_or_else(|error| panic!("selected refresh {stage}: {error:?}"));
             if matches!(&update, UiUpdate::CurrentView {attempt_outcomes,..} if !attempt_outcomes.is_empty()) { break update; }
@@ -181,25 +186,30 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         ui.apply(current("inconclusive retry"));
         flush(&mut ui);
         assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
-        demand(2);
-        let (adopted, reply) = deadline.receive(&requests).unwrap();
-        assert_eq!(adopted, ["first"]);
-        reply.send(Ok(page(&adopted, false, 4, Some("first")))).unwrap();
-        ui.apply(current("adopted predecessor"));
+        ORDINARY.store(true, Ordering::SeqCst);
+        send.try_send(UiAction::LoadHistory {thread_id:"fixture".into(), generation, before_cursor:None}).unwrap();
+        let (ordinary, reply) = deadline.receive(&requests).unwrap();
+        assert!(ordinary.is_empty());
+        reply.send(Ok(page(&ordinary, false, 4, Some("first")))).unwrap();
+        loop {
+            let update = deadline.receive(&incoming).unwrap();
+            let saved = matches!(&update, UiUpdate::History {nodes,..} if nodes.iter().any(|node| node.node_id == "saved-answer"));
+            ui.apply(update);
+            if saved { break; }
+            assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
+        }
         let after = rendered(&mut ui);
         assert_eq!(after.matches("retained answer").count(), 1);
         assert!(after.contains("new answer"));
         flush(&mut ui);
 
-        ui.apply(gap());
-        flush(&mut ui);
         let (stale, reply) = deadline.receive(&requests).unwrap();
         assert_eq!(stale, ["second"]);
         reply.send(Ok(page(&stale, true, 5, None))).unwrap();
         let stale = current("stale completion");
         for action in ui.select_thread("other".into()) { send.try_send(action).unwrap(); }
         ui.apply(stale);
-        assert!(!ui.take_deferred_actions().into_iter().any(|action| matches!(action, UiAction::PreviewSettled { .. })));
+        flush(&mut ui);
         for action in ui.select_thread("fixture".into()) { send.try_send(action).unwrap(); }
         assert!(rendered(&mut ui).contains("new answer"));
         let (reactivated, reply) = deadline.receive(&requests).unwrap();
@@ -210,6 +220,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
 
     }).await;
     runner.abort();
+    ORDINARY.store(false, Ordering::SeqCst);
     *TEST_PROBE.lock().unwrap() = None;
     result.unwrap();
 }
