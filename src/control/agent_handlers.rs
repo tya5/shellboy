@@ -416,6 +416,10 @@ mod tests {
             token,
         };
         let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        let diagnostic = data.join("turn-child-panic.txt");
+        std::panic::set_hook(Box::new(move |failure| {
+            let _ = std::fs::write(&diagnostic, failure.to_string());
+        }));
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -539,7 +543,7 @@ mod tests {
             assert!(waited.ok, "{:?}", waited.error);
             let completion = control.agent_handlers.entries.lock().await["fixture"].completion.clone();
             let mut completion = completion;
-            assert_eq!(completion.wait_for(Option::is_some).await.unwrap().as_ref().unwrap().exit_code, Some(0));
+            assert_eq!(completion.wait_for(Option::is_some).await.unwrap().as_ref().unwrap().exit_code, Some(0), "{}", std::fs::read_to_string(data.join("turn-child-panic.txt")).unwrap_or_default());
             let witness = owner.db.call(move |db| {
                 Ok(db.query_row("SELECT r.state,t.backend_session,json_extract(a.payload_json,'$.output[0].content[0].text'),json_extract(o.payload_json,'$.item.output') FROM run r JOIN thread t ON t.id=r.thread_id JOIN turn u ON u.run_id=r.id JOIN node a ON a.id=u.answer_node_id JOIN node o ON o.turn_id=u.id AND o.kind='tool_result' WHERE r.id=?1 AND t.id=?2", rusqlite::params![run,thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?)
             }).await.unwrap();
