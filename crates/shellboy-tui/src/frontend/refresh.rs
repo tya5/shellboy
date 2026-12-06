@@ -61,7 +61,7 @@ impl PreviewResync {
         let visited_first_pass = self.unserved.iter().any(|id| qualified.contains(id));
         let still_live = observed
             .iter()
-            .filter(|id| qualified.contains(id) && visible.contains(id))
+            .filter(|id| qualified.contains(id.as_str()) && visible.contains(id))
             .cloned()
             .collect::<Vec<_>>();
         self.unserved
