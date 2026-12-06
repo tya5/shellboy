@@ -45,6 +45,10 @@ impl Screen {
         }
     }
 
+    pub fn cursor_position(&self) -> (u16, u16) {
+        self.parser.screen().cursor_position()
+    }
+
     pub fn diagnostic(&self) -> String {
         format!(
             "last completed screen ({} frames):\n{}\nlast live screen:\n{}\nSHUTDOWN_VT_CAPTURE_JSON={}",

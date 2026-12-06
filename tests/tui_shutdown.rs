@@ -39,7 +39,7 @@ fn pty() -> (File, File) {
     (master, slave)
 }
 #[path = "support/pty_screen.rs"]
-mod pty_screen;
+pub(super) mod pty_screen;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn client_quit_restores_terminal_while_owner_storage_is_locked() {
