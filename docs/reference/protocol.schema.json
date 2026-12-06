@@ -5010,6 +5010,71 @@
       ],
       "title": "HelloReply"
     },
+    "HistoryAttemptObservation": {
+      "oneOf": [
+        {
+          "properties": {
+            "node_id": {
+              "type": "string"
+            },
+            "outcome": {
+              "const": "adopted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "outcome": {
+              "const": "not_adopted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "outcome": {
+              "const": "live",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "outcome": {
+              "const": "unknown_attempt",
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attempt_id"
+      ],
+      "type": "object"
+    },
     "HistoryBody": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
@@ -6922,6 +6987,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "attempt_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "before": {
           "default": 20,
           "format": "uint32",
@@ -7129,6 +7200,12 @@
       "properties": {
         "activity": {
           "$ref": "#/definitions/HistoryWindowActivity"
+        },
+        "attempt_outcomes": {
+          "items": {
+            "$ref": "#/definitions/HistoryAttemptObservation"
+          },
+          "type": "array"
         },
         "branches": {
           "items": {
