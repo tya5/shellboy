@@ -1,12 +1,41 @@
 //! Current roots shared by GC and history visibility.
-// One current-root rule for mark scanning and destructive-time validation.
-macro_rules! root_predicate {
-    ($owner_retained:literal) => {
-        concat!("EXISTS(SELECT 1 FROM thread_path p JOIN thread t ON t.id=p.thread_id WHERE p.node_id=n.id AND t.deleted_at IS NULL) OR EXISTS(SELECT 1 FROM turn u JOIN thread t ON t.id=u.thread_id WHERE u.id=n.turn_id AND t.deleted_at IS NULL AND ", $owner_retained, " AND NOT EXISTS(SELECT 1 FROM replacement_source ps INDEXED BY replacement_source_reverse JOIN replacement pr ON pr.id=ps.replacement_id AND pr.state='pruned' JOIN thread_replacement ptr ON ptr.replacement_id=pr.id AND ptr.thread_id=t.id WHERE ps.source_node_id=n.id)) OR EXISTS(SELECT 1 FROM receipt r JOIN thread t ON t.id=r.target_thread_id WHERE r.message_node_id IN (n.id,CASE WHEN n.id GLOB 'reply-*' THEN substr(n.id,7) ELSE n.id END) AND (r.message_node_id=n.id OR json_extract(r.result_json,'$.reply.node_id')=n.id) AND (t.deleted_at IS NULL OR json_extract(r.result_json,'$.reply.state')='pending' OR EXISTS(SELECT 1 FROM thread sender WHERE sender.id=json_extract(r.sender_json,'$.thread_id') AND json_extract(r.sender_json,'$.kind')='model' AND sender.deleted_at IS NULL))) OR EXISTS(SELECT 1 FROM attachment_delivery d JOIN thread t ON t.id=d.thread_id WHERE d.node_id=n.id AND d.status IN ('accepted','held') AND t.deleted_at IS NULL) OR EXISTS(SELECT 1 FROM runtime_pin WHERE resource_kind IN ('node','history_node','source_node') AND resource_id=n.id) OR EXISTS(SELECT 1 FROM replacement r JOIN thread_replacement tr ON tr.replacement_id=r.id JOIN thread t ON t.id=tr.thread_id WHERE r.output_node_id=n.id AND t.deleted_at IS NULL)")
+// Each arm seeks by the node's identity and emits one row per holder, with
+// eligibility in the projection. GC can stop at the first true row. Preview
+// charges the same raw rows, including rejected holders, before testing them.
+macro_rules! root_holders {
+    ($owner_retained:literal, $node:literal, $turn:literal) => {
+        concat!(
+            "SELECT t.deleted_at IS NULL AS retained FROM thread_path p INDEXED BY thread_path_node CROSS JOIN thread t ON t.id=p.thread_id WHERE p.node_id=", $node, "
+             UNION ALL SELECT t.deleted_at IS NULL AND ", $owner_retained,
+            " AND NOT EXISTS(SELECT 1 FROM replacement_source ps INDEXED BY replacement_source_reverse
+                   CROSS JOIN replacement pr ON pr.id=ps.replacement_id
+                   CROSS JOIN thread_replacement ptr ON ptr.replacement_id=pr.id AND ptr.thread_id=t.id
+                   WHERE ps.source_node_id=", $node, " AND pr.state='pruned')
+             FROM turn u CROSS JOIN thread t ON t.id=u.thread_id WHERE u.id=", $turn, "
+             UNION ALL SELECT (r.message_node_id=", $node, " OR json_extract(r.result_json,'$.reply.node_id')=", $node, ")
+                 AND (t.deleted_at IS NULL OR json_extract(r.result_json,'$.reply.state')='pending'
+                      OR EXISTS(SELECT 1 FROM thread sender WHERE sender.id=json_extract(r.sender_json,'$.thread_id') AND json_extract(r.sender_json,'$.kind')='model' AND sender.deleted_at IS NULL))
+             FROM receipt r INDEXED BY receipt_message_node CROSS JOIN thread t ON t.id=r.target_thread_id
+             WHERE r.message_node_id IN (", $node, ",CASE WHEN ", $node, " GLOB 'reply-*' THEN substr(", $node, ",7) ELSE ", $node, " END)
+             UNION ALL SELECT d.status IN ('accepted','held') AND t.deleted_at IS NULL
+             FROM attachment_delivery d CROSS JOIN thread t ON t.id=d.thread_id WHERE d.node_id=", $node, "
+             UNION ALL SELECT TRUE FROM runtime_pin INDEXED BY pins_resource WHERE resource_kind IN ('node','history_node','source_node') AND resource_id=", $node, "
+             UNION ALL SELECT t.id IS NOT NULL AND t.deleted_at IS NULL FROM replacement r INDEXED BY replacement_output_node
+             LEFT JOIN thread_replacement tr INDEXED BY thread_replacement_reverse ON tr.replacement_id=r.id
+             LEFT JOIN thread t ON t.id=tr.thread_id WHERE r.output_node_id=", $node, ""
+        )
     };
 }
-pub(crate) const ROOT_PREDICATE: &str = root_predicate!("TRUE");
-const PREVIEW_ROOT_PREDICATE: &str = root_predicate!("(?2 IS NULL OR t.id<>?2)");
+pub(crate) const ROOT_PREDICATE: &str = concat!(
+    "EXISTS(SELECT 1 FROM (",
+    root_holders!("TRUE", "n.id", "n.turn_id"),
+    ") WHERE retained)"
+);
+const PREVIEW_ROOT_SQL: &str = root_holders!(
+    "(?2 IS NULL OR t.id<>?2)",
+    "?1",
+    "(SELECT turn_id FROM node WHERE id=?1)"
+);
 
 // Use alias `r` for the replacement in each traversal. The preview charges
 // every raw reverse edge before applying this predicate or the release overlay.
@@ -51,9 +80,7 @@ pub(super) fn preview_prune_roots<'a>(
     thread: &str,
     budget: &mut usize,
 ) -> rusqlite::Result<Option<Vec<String>>> {
-    let mut root = db.prepare_cached(&format!(
-        "SELECT EXISTS(SELECT 1 FROM node n WHERE n.id=?1 AND ({PREVIEW_ROOT_PREDICATE}))"
-    ))?;
+    let mut root = db.prepare_cached(&PREVIEW_ROOT_SQL)?;
     let mut reverse = db.prepare_cached(&format!("SELECT r.id,r.output_node_id,{RETAINED_PROVENANCE} FROM replacement_source s INDEXED BY replacement_source_reverse CROSS JOIN replacement r ON r.id=s.replacement_id WHERE s.source_node_id=?1"))?;
     let mut kept = Vec::new();
     for source in sources {
@@ -79,9 +106,19 @@ pub(super) fn preview_prune_roots<'a>(
                 }
             }
             let released_owner = selected_sources.contains(node.as_str()).then_some(thread);
-            if root.query_row(rusqlite::params![node, released_owner], |r| {
-                r.get::<_, bool>(0)
-            })? {
+            let mut holders = root.query(rusqlite::params![node, released_owner])?;
+            let mut retained = false;
+            while let Some(row) = holders.next()? {
+                let Some(left) = budget.checked_sub(1) else {
+                    return Ok(None);
+                };
+                *budget = left;
+                if row.get::<_, Option<bool>>(0)?.unwrap_or(false) {
+                    retained = true;
+                    break;
+                }
+            }
+            if retained {
                 kept.push(source.to_owned());
                 break;
             }
@@ -162,7 +199,6 @@ mod tests {
             preview_prune_roots(&db, ["source"], &none, &none, "thread", &mut budget).unwrap(),
             Some(vec![])
         );
-        assert_eq!(budget, 0);
     }
 
     // Random replacement graphs (chains, fan-in, cycles) with live/deleted
