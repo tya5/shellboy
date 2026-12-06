@@ -428,14 +428,16 @@ impl Snapshot {
         if let Some(limit) = self.max_tokens {
             manifest["max_tokens"] = json!(limit);
         }
-        manifest["compaction_report_token"] =
-            serde_json::to_value(crate::compaction::a_state::begin_report_tx(
-                tx,
-                &self.thread,
-                &self.profile,
-                &self.model,
-            )?)
-            .map_err(|e| crate::storage::StorageError::Schema(e.to_string()))?;
+        if self.clients.agent(&self.profile).is_none() {
+            manifest["compaction_report_token"] =
+                serde_json::to_value(crate::compaction::a_state::begin_report_tx(
+                    tx,
+                    &self.thread,
+                    &self.profile,
+                    &self.model,
+                )?)
+                .map_err(|e| crate::storage::StorageError::Schema(e.to_string()))?;
+        }
         manifest["cwd"] = json!(self.cwd.to_string_lossy());
         manifest["prompt_cache"] = json!({
             "diagnostics_enabled":self.cache_diagnostics_enabled,

@@ -249,8 +249,11 @@ pub(super) async fn drive(
                     Ok(grant.clone())
                 } else {
                     let _config = control.config_write.lock().await;
-                    control.require_agent_generation(connection, &generation)?;
-                    if !admit_attempt_with_digest(
+                    if let Err(error) = control.require_agent_generation(connection, &generation) {
+                        let _ = reply.send(Err(error.clone()));
+                        return fail_turn(control, snapshot, error).await;
+                    }
+                    let admitted = admit_attempt_with_digest(
                         control,
                         snapshot,
                         &attempt,
@@ -259,10 +262,17 @@ pub(super) async fn drive(
                         0,
                         None,
                     )
-                    .await?
-                    {
-                        let _ = reply.send(Ok(cancellation()));
-                        return Ok(());
+                    .await;
+                    match admitted {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            let _ = reply.send(Ok(cancellation()));
+                            return Ok(());
+                        }
+                        Err(error) => {
+                            let _ = reply.send(Err(error.clone()));
+                            return Err(error);
+                        }
                     }
                     let boundary = snapshot
                         .input
