@@ -174,6 +174,7 @@ fn observed_tail(thread: &str) -> shellboy_protocol::command_args::HistoryWindow
         thread_id: thread.to_owned(),
         include_observation: true,
         observe_node_ids: Vec::new(),
+        attempt_ids: Vec::new(),
         items: false,
         ordinal: None,
         node_id: None,

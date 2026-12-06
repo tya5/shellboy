@@ -32,6 +32,14 @@ impl Store {
                 "Selected observation exceeds its 128-node window bound",
             ));
         }
+        if args.attempt_ids.len() > shellboy_protocol::history_reply::MAX_HISTORY_ATTEMPT_IDS
+            || args.attempt_ids.iter().any(|id| id.len() > 128)
+        {
+            return Err(error(
+                ErrorCode::InputLimit,
+                "Selected attempt observation exceeds its bound",
+            ));
+        }
         let operation = operation.to_owned();
         let observer = self.database.clone();
         let queued_at = std::time::Instant::now();
@@ -112,6 +120,7 @@ fn read_observed_window(
         &tx,
         &window,
         &args.observe_node_ids,
+        &args.attempt_ids,
         holds,
         sequence,
     )?);
@@ -123,6 +132,7 @@ fn observe(
     db: &Connection,
     window: &HistoryWindow,
     extra: &[String],
+    attempt_ids: &[String],
     holds: &MessageHolds,
     read_sequence: u64,
 ) -> Result<HistoryWindowObservation> {
@@ -223,6 +233,8 @@ fn observe(
         observed_at: chrono::Utc::now().to_rfc3339(),
         pending: pending(db, &window.thread_id, holds).map_err(sql_error)?,
         committed_attempts,
+        attempt_outcomes: attempt_outcomes(db, &window.thread_id, attempt_ids)
+            .map_err(sql_error)?,
         ended_turn_ids: ended_turn_ids(db, window).map_err(sql_error)?,
         activity: activity(db, &window.thread_id)?,
         tools: facts.tools,
@@ -239,6 +251,59 @@ fn observe(
         )
         .map_err(StorageError::into_api_error)?,
     })
+}
+
+fn attempt_outcomes(
+    db: &Connection,
+    thread: &str,
+    ids: &[String],
+) -> rusqlite::Result<Vec<shellboy_protocol::history_reply::HistoryAttemptObservation>> {
+    use shellboy_protocol::history_reply::{HistoryAttemptObservation, HistoryAttemptOutcome::*};
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut attempt = db.prepare_cached(
+        "SELECT state,json_extract(input_manifest_json,'$.adoption.outcome'),
+                json_extract(error_json,'$.error.kind')
+         FROM model_attempt WHERE id=?1 AND thread_id=?2 AND kind='conversation'",
+    )?;
+    let mut adopted_node = db.prepare_cached(
+        "SELECT node_id FROM output_item WHERE attempt_id=?1 AND node_id IS NOT NULL LIMIT 1",
+    )?;
+    ids.iter()
+        .map(|id| {
+            let saved = attempt
+                .query_row(params![id, thread], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })
+                .optional()?;
+            let outcome = match saved {
+                None => UnknownAttempt,
+                Some((_, Some(adoption), _)) if adoption == "adopted" => {
+                    match adopted_node.query_row([id], |row| row.get(0)).optional()? {
+                        Some(node_id) => Adopted { node_id },
+                        None => Live,
+                    }
+                }
+                Some((_, Some(adoption), _)) if adoption == "not_adopted" => NotAdopted,
+                Some((state, _, error))
+                    if matches!(state.as_str(), "failed" | "cancelled")
+                        || (state == "incomplete" && error.as_deref() != Some("output_limit")) =>
+                {
+                    NotAdopted
+                }
+                Some(_) => Live,
+            };
+            Ok(HistoryAttemptObservation {
+                attempt_id: id.clone(),
+                outcome,
+            })
+        })
+        .collect()
 }
 
 // Only Turns represented in the returned cut qualify, not activity or extra nodes.
@@ -651,6 +716,7 @@ mod metadata_tests {
             thread_id: "thread".into(),
             include_observation: true,
             observe_node_ids: Vec::new(),
+            attempt_ids: Vec::new(),
             items: false,
             ordinal: None,
             node_id: Some("no-raw-node".into()),

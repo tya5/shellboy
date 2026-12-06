@@ -506,6 +506,7 @@ async fn history_observation_reports_only_ended_turns_in_its_cut() {
                     thread_id: thread.clone(),
                     include_observation: true,
                     observe_node_ids: Vec::new(),
+                    attempt_ids: Vec::new(),
                     items: false,
                     ordinal: None,
                     node_id,

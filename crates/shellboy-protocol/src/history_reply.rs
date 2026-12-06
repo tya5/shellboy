@@ -25,6 +25,8 @@ record!(HistoryWindowObservation {
     observed_at: String,
     pending: HistoryWindowPending,
     committed_attempts: Vec<HistoryWindowCommittedAttempt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attempt_outcomes: Vec<HistoryAttemptObservation>,
     ended_turn_ids: Vec<String>,
     activity: HistoryWindowActivity,
     tools: HistoryWindowTools,
@@ -40,6 +42,23 @@ record!(HistoryWindowObservation {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     compactions: Vec<HistoryWindowCompaction>,
 });
+pub const MAX_HISTORY_ATTEMPT_IDS: usize = 16;
+
+record!(HistoryAttemptObservation {
+    attempt_id: String,
+    #[serde(flatten)]
+    outcome: HistoryAttemptOutcome
+});
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum HistoryAttemptOutcome {
+    Adopted { node_id: String },
+    NotAdopted,
+    Live,
+    UnknownAttempt,
+}
+
 record!(HistoryWindowCompaction {
     node_id: String,
     facts: crate::compaction_marker::MarkerFacts,

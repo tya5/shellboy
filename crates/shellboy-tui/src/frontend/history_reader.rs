@@ -158,6 +158,7 @@ pub(crate) fn window_args(
         thread_id: thread.to_owned(),
         include_observation: true,
         observe_node_ids,
+        attempt_ids: Vec::new(),
         items: false,
         ordinal,
         node_id,

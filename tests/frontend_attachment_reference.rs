@@ -449,6 +449,7 @@ async fn public_owner_reads_finish_while_writer_is_blocked_and_leave_no_receipt(
                 node_id: None,
                 expect_node_id: None,
                 observe_node_ids: Vec::new(),
+                attempt_ids: Vec::new(),
                 excerpt_chars: 128,
             }),
             Some(history_id.clone()),

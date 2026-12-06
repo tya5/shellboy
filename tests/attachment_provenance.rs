@@ -559,6 +559,7 @@ async fn saved_file_and_tool_history_survives_switching_between_responses_and_me
             thread_id: thread.clone(),
             include_observation: false,
             observe_node_ids: vec![],
+            attempt_ids: Vec::new(),
             items: true,
             node_id: Some(completed["end_message_node_id"].as_str().unwrap().into()),
             ordinal: None,

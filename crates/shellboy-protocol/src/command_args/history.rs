@@ -18,6 +18,7 @@ args!(HistoryListArgs { #[serde(default = "history_excerpt_chars")] excerpt_char
 args!(HistoryWindowArgs { thread_id: String,
     #[serde(default, skip_serializing_if = "is_false")] include_observation: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] observe_node_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] attempt_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")] items: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")] ordinal: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")] node_id: Option<String>,

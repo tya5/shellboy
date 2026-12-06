@@ -132,6 +132,7 @@ impl<'a, H: Host> Owner<'a, H> {
                 thread_id: thread_id.to_owned(),
                 include_observation: true,
                 observe_node_ids: Vec::new(),
+                attempt_ids: Vec::new(),
                 items: false,
                 ordinal: None,
                 node_id: (!received).then(|| node_id.to_owned()),

@@ -25,6 +25,7 @@ pub async fn load<H: Host>(
             thread_id: source.thread.to_owned(),
             include_observation: true,
             observe_node_ids: vec![source.node.to_owned()],
+            attempt_ids: Vec::new(),
             items: false,
             ordinal: None,
             node_id: None,
