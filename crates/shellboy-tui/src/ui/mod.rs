@@ -1176,7 +1176,9 @@ impl<H: Host> UiState<H> {
             return;
         }
         let read_revision = *read_revision;
-        let selected = self.view().matches(&thread, generation);
+        if !attempt_outcomes.is_empty() && !self.view().matches(&thread, generation) {
+            return;
+        }
         // Children have all been checked before any mutation. Retain paid stream
         // bindings before the canonical page and trim once after the whole frame.
         self.apply_inner(UiUpdate::Thread {
@@ -1199,7 +1201,7 @@ impl<H: Host> UiState<H> {
             });
         }
         self.apply_inner(history);
-        if selected && let Some(view) = self.view_for(&thread, generation) {
+        if let Some(view) = self.view_for(&thread, generation) {
             use shellboy_protocol::history_reply::HistoryAttemptOutcome;
             let observed: Vec<_> = attempt_outcomes
                 .iter()
@@ -8285,13 +8287,13 @@ mod tool_refresh_tests {
     }
 
     #[test]
-    fn unresolved_attempts_keep_their_bodies_under_cache_pressure() {
-        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+    fn lost_preview_ends_cannot_overrun_the_body_budget() {
+        let mut ui = UiState::<TestHost>::new(&Facts::with_language(shellboy_protocol::startup::UiLanguage::En), PathBuf::from("/"));
         ui.select_thread("t".into());
-        ui.config.body_cache_bytes = 0;
+        ui.config.body_cache_bytes = 64;
         let generation = ui.view().generation;
         for i in 0..18 {
-            let text = format!("answer for attempt {i}");
+            let text: String = format!("answer for attempt {i}: {}", "x".repeat(30)).into_boxed_str().into();
             ui.apply(UiUpdate::Stream {
                 thread_id: "t".into(),
                 generation,
@@ -8319,15 +8321,16 @@ mod tool_refresh_tests {
             })
             .unwrap();
         assert_eq!(ids.len(), 18);
-        for i in 0..18 {
-            let id = format!("attempt-{i}");
-            assert!(ids.contains(&id));
-            assert!(
-                ui.view().nodes().iter().any(
-                    |node| node.node_id == id && node.text == format!("answer for attempt {i}")
-                )
-            );
+        assert!(ui.view().preview_bodies().map(UiNode::cached_bytes).sum::<usize>() <= 64);
+        assert!(ui.view().nodes()[0].text.starts_with("answer for attempt 0"));
+        for node in &ui.view().nodes()[1..] {
+            assert!(node.text.is_empty());
+            assert!(node.presentation.preview_display_limited);
         }
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 26)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+        let rendered: String = terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect();
+        assert!(rendered.contains("receiving reply (display limit)"));
     }
 
     #[test]

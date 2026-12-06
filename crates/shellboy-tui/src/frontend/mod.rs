@@ -28,6 +28,8 @@ mod preview_reads;
 pub(crate) mod receipt_delivery;
 #[cfg(test)]
 mod receipt_schedule_tests;
+#[cfg(test)]
+mod preview_refresh_tests;
 mod received;
 mod saved_events;
 mod thread_deletion;

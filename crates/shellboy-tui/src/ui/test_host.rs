@@ -147,6 +147,7 @@ pub(crate) enum FixtureOperation {
 }
 
 pub(crate) trait FixtureClient: Sized + Send + 'static {
+    const SCRIPTED_ACTIVITY: bool = false;
     fn from_fixture(operation: FixtureOperation) -> Self;
     fn fixture(&self) -> &FixtureOperation;
     fn execute(
@@ -926,6 +927,12 @@ impl<C: FixtureClient> Host for TestHost<C> {
         _: Option<shellboy_protocol::thread_reply::ThreadActivity>,
         _: tokio_util::sync::CancellationToken,
     ) -> Result<crate::activity_model::Projection<Self::ContentFilterFacts>, Self::Error> {
+        if C::SCRIPTED_ACTIVITY {
+            return Ok(crate::activity_model::Projection {
+                snapshot: Default::default(), observed_at: std::time::Instant::now(),
+                tool_calls: 0, cancelled_calls: 0, counts_capped: false, poll_running: false,
+            });
+        }
         Err(TestError::new(
             ErrorCode::AppNotRunning,
             "No owner in UI fixture",
