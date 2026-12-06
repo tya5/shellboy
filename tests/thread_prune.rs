@@ -490,18 +490,52 @@ async fn a_gc_job_in_progress_before_the_prune_is_conservative_and_the_next_job_
 #[tokio::test]
 async fn fetching_a_pruned_original_fails_clearly_before_and_after_collection() {
     let f = Fixture::new(basic()).await;
+    let keyword = || {
+        shellboy::rag::execute(
+            shellboy::rag::RagOptions {
+                db: Some(f._temp.path().join("unused-rag.db")),
+                command: shellboy::rag::RagCommand::Search {
+                    shared: vec![],
+                    query: "big-body".into(),
+                    scope: vec!["history:live".into()],
+                    mode: shellboy::rag::SearchMode::Keyword,
+                    limit: 10,
+                    cursor: None,
+                },
+            },
+            Some(f._temp.path().join("absent-config.toml")),
+            Some(f._temp.path().to_owned()),
+            f._temp.path(),
+        )
+    };
     f.db.call(|db| {
+        db.execute_batch("CREATE VIRTUAL TABLE shellboy_vec_00000000000000000000000000000000 USING vec0(embedding float[2]);
+            INSERT INTO index_space(id,profile_id,model_id,dimension,splitter_version,state,vec_table_name) VALUES('space','p','m',2,'1','inactive','shellboy_vec_00000000000000000000000000000000');
+            INSERT INTO shellboy_vec_00000000000000000000000000000000(rowid,embedding)VALUES(1,'[1,2]');
+            INSERT INTO embedding_job(id,space_id,source_node_id,source_revision,body_kind,source_hash,span_start,span_end,state)VALUES('embed','space','big',0,'text','hash',0,2,'done');
+            INSERT INTO embedding_chunk VALUES('chunk','embed','space','big',0,0,2,'hash',1);")?;
         assert!(read_node_body(db, &get("big")).is_ok());
         Ok(())
     })
     .await
     .unwrap();
+    let before = keyword().await;
+    assert_eq!(before["ok"], true, "{before}");
+    assert_eq!(
+        before["result"]["items"][0]["location"]["node_id"], "big",
+        "{before}"
+    );
     f.prune("tail", false).await.unwrap();
     for collected in [false, true] {
         if collected {
             f.collect().await;
         }
+        let after = keyword().await;
+        assert_eq!(after["ok"], true, "{after}");
+        assert_eq!(after["result"]["items"], json!([]));
         f.db.call(|db| {
+            assert_eq!(scalar(db, "SELECT count(*) FROM shellboy_vec_00000000000000000000000000000000 WHERE rowid=1")?, 1);
+            assert_eq!(scalar(db, "SELECT count(*) FROM embedding_chunk WHERE id='chunk' AND source_node_id='big'")?, 1);
             for id in ["a", "big"] {
                 let error = read_node_body(db, &get(id)).unwrap_err();
                 assert_eq!(error.code, ErrorCode::TargetUnavailable);
