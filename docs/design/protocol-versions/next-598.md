@@ -8,5 +8,5 @@ owner confirmation fails with `preview_stale` if the qualified plan changed.
 
 This is an incompatible CLI contract change: the unguarded mutating invocation
 and formerly documented candidate fields are removed. Advance the CLI contract
-number at landing separately from numbering the native IPC change. No stored
-schema, new queue or GC worker.
+number at landing separately from numbering the native IPC change. The storage change is an index-only migration for reverse replacement
+registrations. No new queue or GC worker.
