@@ -512,12 +512,14 @@ impl Store {
             let thread = target(args.thread_id.as_deref(), caller.as_ref())?;
             if args.dry_run {
                 let before = args.before_node_id.clone();
+                let operation_id = request.operation_id.clone();
                 let preview = read_only(&self.database, "ThreadPrune", move |tx| {
                     Ok(history::prune::prune_thread(
                         tx,
                         &thread,
                         before.as_deref(),
                         None,
+                        &operation_id,
                     )?)
                 })
                 .await?;
@@ -1657,6 +1659,7 @@ impl Store {
                             "Thread prune needs a preview marker",
                         )
                     })?),
+                    operation_id,
                 )?;
                 let changed = value["gc_job_id"].is_string();
                 if changed {

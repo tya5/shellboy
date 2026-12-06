@@ -45,6 +45,7 @@ pub fn prune_thread(
     thread: &str,
     before: Option<&str>,
     confirm: Option<&str>,
+    operation_id: &str,
 ) -> Result<Value, ApiError> {
     let exists: bool = tx
         .query_row(
@@ -245,10 +246,10 @@ pub fn prune_thread(
         .iter()
         .map(|(&source, owners)| (source, owners.len()))
         .collect();
+    let mut selected_sources: HashSet<_> = counts.keys().copied().collect();
     let mut kept = HashSet::new();
     loop {
         charge(&mut remaining_work, counts.len())?;
-        let selected_sources: HashSet<_> = counts.keys().copied().collect();
         let protected = super::reachability::preview_prune_roots(
             tx,
             counts
@@ -299,6 +300,7 @@ pub fn prune_thread(
                     *count -= 1;
                     if *count == 0 {
                         counts.remove(source.as_str());
+                        selected_sources.remove(source.as_str());
                     }
                 }
             }
@@ -357,14 +359,17 @@ pub fn prune_thread(
     }
     result["dry_run"] = json!(confirm.is_none());
     result["preview_marker"] = json!(marker);
-    // Leave room for the response envelope and the eventual job ID.
-    if serde_json::to_vec(&result).expect("result encodes").len()
-        > crate::protocol::MAX_FRAME_BYTES - 8 * crate::protocol::MAX_OPAQUE_TOKEN_BYTES
+    // Size the actual success envelope before changing any durable state.
+    let job = (confirm.is_some() && !ids.is_empty()).then(|| uuid::Uuid::new_v4().to_string());
+    result["gc_job_id"] = json!(job);
+    if serde_json::to_vec(&crate::protocol::Response::success(operation_id, &result))
+        .expect("prune envelope encodes")
+        .len()
+        > crate::protocol::MAX_FRAME_BYTES
     {
         return Err(too_large());
     }
-    let mut gc_job_id = Value::Null;
-    if confirm.is_some() && !ids.is_empty() {
+    if let Some(job) = job {
         let ids: Vec<_> = ids.into_iter().collect();
         for chunk in ids.chunks(1000) {
             tx.execute(
@@ -385,7 +390,6 @@ pub fn prune_thread(
                 |r| r.get(0),
             )
             .map_err(sql_error)?;
-        let job = uuid::Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO gc_job(id,kind,root_revision,cursor_json,state) VALUES(?1,'history',?2,?3,'pending')",
             params![
@@ -395,9 +399,7 @@ pub fn prune_thread(
             ],
         )
         .map_err(sql_error)?;
-        gc_job_id = Value::String(job);
     }
-    result["gc_job_id"] = gc_job_id;
     Ok(result)
 }
 
