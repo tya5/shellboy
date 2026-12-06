@@ -1859,6 +1859,7 @@ async fn scoped_watch_foreign_cli_updates_parent_counts_and_rejects_delayed_retr
                     })
         })
         .await;
+    eprintln!("607 begin window");
     fixture.view_sequences.clear();
     fixture.watch_details.clear();
     fixture.descendant_snapshots.clear();
@@ -1884,6 +1885,7 @@ async fn scoped_watch_foreign_cli_updates_parent_counts_and_rejects_delayed_retr
             },
         )
         .await;
+    eprintln!("607 end window, trace={:?}",fixture.current_view_trace);
     assert!(
         fixture.view_sequences.is_empty(),
         "an unowned child change must not reload the parent's conversation"

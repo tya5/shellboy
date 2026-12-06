@@ -758,6 +758,10 @@ where
             let Ok(permit) = read_slots.clone().try_acquire_owned() else {
                 break;
             };
+            eprintln!(
+                "607 refresh {thread} epoch={} running={}",
+                selection.progress_epoch, selection.progress_running
+            );
             dirty_threads.remove(&thread);
             let ids = crate::queue_model::next_ids(&mut pending, &thread);
             let generation = selection.generations.get(&thread).copied();
@@ -3026,6 +3030,7 @@ where
                                 dirty_threads.insert(thread.clone());
                             }
                         }
+                        eprintln!("607 saved resync={resync} index={} changes={:?}", page.index_changed, page.changes.iter().map(|c| &c.thread_id).collect::<Vec<_>>());
                         if resync || page.index_changed {
                             draft_pause_dirty = true;
                             selection.note_pause_notification();
@@ -3100,6 +3105,7 @@ where
                             }
                         }
                         if changed {
+                            eprintln!("607 scoped live refresh {thread}");
                             if let Some(scope) = reply_scope.upgrade() {
                                 scope.lock().expect("reply demand mutex").wake();
                             }
@@ -3117,6 +3123,7 @@ where
             _=tick.tick(),if selection.progress_running || (status_enabled && status_dirty)=> {
                 status_ready = true;
                 if let Some(thread)=selection.periodic_refresh_thread(&refreshing) {
+                    eprintln!("607 tick {thread}");
                     dirty_threads.insert(thread);
                 }
             },
