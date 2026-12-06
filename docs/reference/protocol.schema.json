@@ -3649,6 +3649,12 @@
             "null"
           ]
         },
+        "observe_node_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "ordinal": {
           "format": "uint64",
           "minimum": 0,
