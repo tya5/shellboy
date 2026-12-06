@@ -5032,6 +5032,12 @@
         "context": {
           "$ref": "#/definitions/ExecutionContext"
         },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "display": {
           "anyOf": [
             {
@@ -6779,6 +6785,12 @@
       "properties": {
         "context": {
           "$ref": "#/definitions/ExecutionContext"
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "excerpt": {
           "type": "string"

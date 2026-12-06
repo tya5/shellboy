@@ -1972,6 +1972,7 @@ mod tests {
     fn localized_original_worker_output_renders_without_changing_raw_content() {
         fn configure(ui: &mut UiState<TestHost>) {
             let body = HistoryBody {
+                cwd: None,
                 display: None,
                 fingerprint: None,
                 node_id: "node-fixture".into(), kind: "assistant_response".into(),
@@ -2046,6 +2047,7 @@ mod tests {
         let ui = state();
         let original = "RAW ORIGINAL: abc 123\nsecond line".to_owned();
         let body = HistoryBody {
+            cwd: None,
             display: None,
             fingerprint: None,
             node_id: "source-node".into(),
@@ -3327,6 +3329,7 @@ mod tests {
             matches!(action,Outcome::Action(action) if matches!(&*action,UiAction::LoadOriginal{node_id,..}if node_id=="source-node"))
         );
         let body = HistoryBody {
+            cwd: None,
             display: None,
             fingerprint: None,
             node_id: "source-node".into(),
@@ -3554,6 +3557,7 @@ mod tests {
         details.request_id = 9;
         let text = "\x1b[31m\t日本語の原文\n".repeat(2000);
         let body = HistoryBody {
+            cwd: None,
             display: None,
             fingerprint: None,
             node_id: "source-node".into(),
