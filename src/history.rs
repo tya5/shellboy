@@ -753,7 +753,7 @@ pub fn read_node_body(
     connection: &Connection,
     args: &HistoryReadArgs,
 ) -> Result<HistoryBody, ApiError> {
-    read_node(connection, args).map(|(body, _)| body)
+    read_node(connection, args, "").map(|(body, _)| body)
 }
 
 pub(crate) fn original_fingerprint(node_id: &str, revision: i64) -> String {
@@ -764,6 +764,7 @@ pub(crate) fn original_fingerprint(node_id: &str, revision: i64) -> String {
 fn read_node(
     connection: &Connection,
     args: &HistoryReadArgs,
+    operation: &str,
 ) -> Result<(HistoryBody, Option<Value>), ApiError> {
     args.validate()?;
     let (rowid, kind, revision, deleted_reason, has_payload, cwd): (i64, String, i64, Option<String>, bool, Option<String>) = connection
@@ -912,23 +913,24 @@ fn read_node(
         let (text, total) = body_page::projected(&text, start, limit)?;
         (text, total, start)
     };
-    let end = start + text.len();
-    let next_cursor = if end < total_bytes {
-        Some(
-            PageCursor {
-                version: 1,
-                scope: cursor_scope.into(),
-                filter: cursor_filter.into(),
-                last_sort_key: end.to_string(),
-                watermark: total_bytes as u64,
-                revision: revision as u64,
-                encoding: Some(encoding.into()),
-            }
-            .encode()?,
-        )
-    } else {
-        None
+    let cursor_at = |admitted: usize| {
+        let end = start + admitted;
+        (end < total_bytes)
+            .then(|| {
+                PageCursor {
+                    version: 1,
+                    scope: cursor_scope.into(),
+                    filter: cursor_filter.into(),
+                    last_sort_key: end.to_string(),
+                    watermark: total_bytes as u64,
+                    revision: revision as u64,
+                    encoding: Some(encoding.into()),
+                }
+                .encode()
+            })
+            .transpose()
     };
+    let next_cursor = cursor_at(text.len())?;
     let sources = reference_ids(
         connection,
         "SELECT s.source_node_id FROM replacement_source s JOIN replacement r ON r.id=s.replacement_id WHERE r.output_node_id=?1 ORDER BY r.created_at,r.id,s.ordinal",
@@ -944,7 +946,7 @@ fn read_node(
         "SELECT dst FROM edge WHERE src=?1 ORDER BY dst",
         &args.node_id,
     )?;
-    let body = HistoryBody {
+    let mut body = HistoryBody {
         cwd,
         display: display_page,
         context: crate::context::for_node(connection, &args.node_id)?,
@@ -963,6 +965,7 @@ fn read_node(
             None
         },
     };
+    body_page::admit(&mut body, parts_info.as_ref(), operation, cursor_at)?;
     Ok((body, parts_info))
 }
 
