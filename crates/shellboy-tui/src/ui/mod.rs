@@ -2087,9 +2087,15 @@ impl<H: Host> UiState<H> {
                 attempts,
             } => {
                 if let Some(view) = self.view_for(&thread_id, generation) {
+                    // An adopted end closes the live feed, not the displayed
+                    // body. The saved page owns the actual replacement.
                     let actions = attempts
                         .iter()
-                        .filter_map(|attempt| view.settle_stream(attempt))
+                        .filter(|(_, outcome)| {
+                            *outcome
+                                == shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted
+                        })
+                        .filter_map(|(attempt, _)| view.settle_stream(attempt))
                         .collect::<Vec<_>>();
                     self.deferred_actions.extend(actions);
                 }
@@ -8087,6 +8093,86 @@ mod tool_refresh_tests {
     }
 
     #[test]
+    fn adopted_answer_renders_in_every_frame_until_canonical_replacement() {
+        use ratatui::{Terminal, backend::TestBackend};
+        use shellboy_protocol::event_reply::EventAttemptOutcome::{Adopted, NotAdopted};
+
+        const ANSWER: &str = "A visible answer";
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        let generation = ui.view().generation;
+        let mut terminal = Terminal::new(TestBackend::new(100, 26)).unwrap();
+        let mut frame = |ui: &mut UiState<TestHost>, copies| {
+            terminal.draw(|canvas| draw(canvas, ui)).unwrap();
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            assert_eq!(text.matches(ANSWER).count(), copies, "{text}");
+        };
+        let stream = || UiUpdate::Stream {
+            thread_id: "t".into(),
+            generation,
+            node_id: "attempt".into(),
+            role: "assistant".into(),
+            text: ANSWER.into(),
+            base_char_offset: 0,
+            total_chars: ANSWER.len(),
+            reasoning_ranges: vec![],
+            presentation: NodePresentation::default(),
+            ack: Some(Arc::new(tokio::sync::Notify::new())),
+        };
+        let end = |outcome| UiUpdate::PreviewEnded {
+            thread_id: "t".into(),
+            generation,
+            attempts: vec![("attempt".into(), outcome)],
+        };
+        ui.apply(stream());
+        frame(&mut ui, 1);
+        ui.apply(end(Adopted));
+        frame(&mut ui, 1);
+        ui.apply(UiUpdate::StreamCommitted {
+            thread_id: "t".into(),
+            generation,
+            attempt_id: "attempt".into(),
+            node_id: "saved".into(),
+        });
+        frame(&mut ui, 1);
+        ui.apply(UiUpdate::History {
+            thread_id: "t".into(),
+            generation,
+            nodes: vec![UiNode {
+                node_id: "saved".into(),
+                role: "assistant".into(),
+                text: ANSWER.into(),
+                total_chars: ANSWER.len(),
+                ..Default::default()
+            }],
+            pending: Default::default(),
+            read_revision: 1,
+            before_cursor: None,
+            append: false,
+            first_ordinal: 0,
+            selection_revision: 1,
+            total_nodes: 1,
+        });
+        frame(&mut ui, 1);
+        assert_eq!(ui.view().nodes()[0].node_id, "saved");
+        assert_eq!(ui.view().nodes().len(), 1);
+
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        assert_eq!(ui.view().generation, generation);
+        ui.apply(stream());
+        frame(&mut ui, 1);
+        ui.apply(end(NotAdopted));
+        frame(&mut ui, 0);
+    }
+
+    #[test]
     fn new_preview_before_matching_saved_tail_adopts_without_a_second_frame() {
         for ended in [false, true] {
             let (send, receive) = test_outbox();
@@ -8137,7 +8223,10 @@ mod tool_refresh_tests {
                 send(UiUpdate::PreviewEnded {
                     thread_id: "t".into(),
                     generation,
-                    attempts: vec!["attempt".into()],
+                    attempts: vec![(
+                        "attempt".into(),
+                        shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted,
+                    )],
                 });
                 ui.apply(receive());
             }

@@ -407,7 +407,7 @@ pub enum UiUpdate<E, F> {
     PreviewEnded {
         thread_id: String,
         generation: u64,
-        attempts: Vec<String>,
+        attempts: Vec<(String, shellboy_protocol::event_reply::EventAttemptOutcome)>,
     },
     PreviewGap {
         thread_id: String,

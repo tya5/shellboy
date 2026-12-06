@@ -3162,9 +3162,9 @@ where
                             }).await;
                         }
                         let ended = page.attempt_ends.unwrap_or_default().into_iter()
-                            .filter(|end| &end.thread_id == thread).map(|end| end.attempt_id)
+                            .filter(|end| &end.thread_id == thread).map(|end| (end.attempt_id, end.outcome))
                             .collect::<Vec<_>>();
-                        for attempt in &ended {
+                        for (attempt, _) in &ended {
                             streams.retire(thread, attempt);
                         }
                         if !ended.is_empty() {
@@ -3175,7 +3175,7 @@ where
                             }).await;
                         }
                         for live in live_text.into_iter().filter(|live| &live.thread_id == thread) {
-                            if ended.contains(&live.attempt_id) {
+                            if ended.iter().any(|(attempt, _)| attempt == &live.attempt_id) {
                                 continue;
                             }
                             let source = crate::presentation::PreviewSource {

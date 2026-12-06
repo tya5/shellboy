@@ -197,7 +197,9 @@ third event fact in 4a. The frontend delivers saved pages, preview frames and
 exact native attempt ends through the existing ordered outbox. A single answer
 chunk can display before the first saved read. If a frame is ahead of the
 installed saved tail, the UI retains the latest frame for that attempt without
-displaying it until a matching saved install; an exact end can retire it first.
+displaying it until a matching saved install; a not-adopted end can retire it
+first. An adopted end stops accepting live deltas but does not clear the
+visible body before the qualifying saved replacement arrives.
 No additional read or delta is required. The UI checks the window's
 navigation revision, installs the eligible window, and reconciles the preview
 against it in the same step. A superseded window cannot change the preview.
