@@ -3730,9 +3730,9 @@ async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() 
             .await
             .unwrap();
         assert!(first.status.success(), "{}", first.status);
-        let response: shellboy::protocol::Response<FilePage> =
+        let response: shellboy::protocol::Response<Value> =
             serde_json::from_slice(&first.stdout).unwrap();
-        let page = response.result.unwrap();
+        let page: FilePage = serde_json::from_value(response.result.unwrap()).unwrap();
         assert_eq!(page.identity.size, (bytes.len() + tail.len()) as u64);
         assert_eq!(page.next_offset, Some(bytes.len() as u64));
         assert!(STANDARD.decode(&page.bytes_base64).unwrap() == bytes);

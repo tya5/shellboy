@@ -652,7 +652,7 @@ impl Control {
             }
             Command::TurnInterrupt(args) => self.interrupt_turn(args.turn_id).await,
             Command::FileRead(args) => encode_result(
-                super::file_transfer::read_in_child(args).await?,
+                super::file_transfer::read_in_child(args, &request.operation_id).await?,
                 ErrorCode::IoFailed,
                 "Cannot encode file page",
             ),

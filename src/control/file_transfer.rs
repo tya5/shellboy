@@ -11,7 +11,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, ApiError>;
 
-pub(super) fn read(args: FileReadArgs) -> Result<FilePage> {
+fn read(args: FileReadArgs, limit: usize) -> Result<FilePage> {
     let path = Path::new(&args.path);
     if !path.is_absolute() {
         return Err(ApiError::new(
@@ -46,7 +46,7 @@ pub(super) fn read(args: FileReadArgs) -> Result<FilePage> {
             "File offset is past the end of the file",
         )
     })?;
-    let len = remaining.min(MAX_FILE_PAGE_BYTES as u64) as usize;
+    let len = remaining.min(limit as u64) as usize;
     let mut bytes = vec![0; len];
     file.seek(SeekFrom::Start(args.offset))
         .map_err(|_| read_failed())?;
@@ -144,9 +144,37 @@ pub const FILE_READ_CHILD_ARG: &str = "--internal-file-read-page";
 
 // The owner handles only the bounded pipes. The child is the only process that
 // ever resolves or opens the target, including when the target is the live DB.
-pub(super) async fn read_in_child(args: FileReadArgs) -> Result<FilePage> {
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ChildRequest {
+    args: FileReadArgs,
+    byte_limit: usize,
+}
+
+pub(super) async fn read_in_child(args: FileReadArgs, operation_id: &str) -> Result<FilePage> {
     use std::process::Stdio;
     use tokio::io::AsyncWriteExt;
+    let empty = crate::protocol::Response::success(
+        operation_id,
+        FilePage {
+            identity: FileIdentity {
+                volume: u64::MAX.to_string(),
+                file: u64::MAX.to_string(),
+                size: u64::MAX,
+                modified_at: "0".repeat(64),
+            },
+            kind: FileKind::Regular,
+            bytes_base64: String::new(),
+            next_offset: Some(u64::MAX),
+        },
+    );
+    let overhead = crate::protocol::encode_frame(&empty)?.len();
+    let byte_limit = MAX_FILE_PAGE_BYTES.min((crate::protocol::MAX_FRAME_BYTES - overhead) / 4 * 3);
+    if byte_limit == 0 {
+        return Err(ApiError::new(
+            ErrorCode::InputLimit,
+            "File page reply has no room for content",
+        ));
+    }
     let exe = std::env::current_exe().map_err(|_| read_failed())?;
     let mut child = tokio::process::Command::new(exe)
         .arg(FILE_READ_CHILD_ARG)
@@ -158,7 +186,7 @@ pub(super) async fn read_in_child(args: FileReadArgs) -> Result<FilePage> {
         .map_err(|_| read_failed())?;
     let mut input = child.stdin.take().ok_or_else(read_failed)?;
     let mut output = child.stdout.take().ok_or_else(read_failed)?;
-    crate::protocol::write_frame(&mut input, &args).await?;
+    crate::protocol::write_frame(&mut input, &ChildRequest { args, byte_limit }).await?;
     input.shutdown().await.map_err(|_| read_failed())?;
     drop(input);
     let page = crate::protocol::read_frame::<_, Result<FilePage>>(&mut output)
@@ -187,8 +215,11 @@ pub fn run_file_read_child() -> std::process::ExitCode {
         if body.len() != size {
             return None;
         }
-        let args: FileReadArgs = serde_json::from_slice(&body).ok()?;
-        let page = args.validate().and_then(|()| read(args));
+        let ChildRequest { args, byte_limit } = serde_json::from_slice(&body).ok()?;
+        if !(1..=MAX_FILE_PAGE_BYTES).contains(&byte_limit) {
+            return None;
+        }
+        let page = args.validate().and_then(|()| read(args, byte_limit));
         let bytes = crate::protocol::encode_frame(&page).ok()?;
         let mut stdout = std::io::stdout().lock();
         stdout.write_all(&(bytes.len() as u32).to_be_bytes()).ok()?;
