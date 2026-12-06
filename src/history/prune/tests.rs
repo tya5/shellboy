@@ -84,5 +84,5 @@ async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
         }).await.unwrap();
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
-    }).await;
+    }).await.expect("crash and ordinary startup maintenance complete");
 }
