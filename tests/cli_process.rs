@@ -1491,9 +1491,11 @@ async fn cli_status_reports_running_owner_paths_not_client_paths() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let reply: shellboy::protocol::Response<shellboy::status::StatusSnapshot> =
+        let reply: shellboy::protocol::Response<Value> =
             serde_json::from_slice(&output.stdout).unwrap();
-        let status = reply.result.unwrap();
+        assert!(reply.ok, "{:?}", reply.error);
+        let status: shellboy::status::StatusSnapshot =
+            serde_json::from_value(reply.result.unwrap()).unwrap();
         assert_eq!(status.instance_id, owner.instance_id);
         assert_eq!(status.data_dir.as_deref(), data_dir.to_str());
         assert_eq!(status.config_path.as_deref(), config.to_str());
