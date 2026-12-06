@@ -934,3 +934,87 @@ async fn stalled_sockets(
     }
     (sockets, server)
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selected_reply_id_survives_provider_output_limit_and_adoption() {
+    use crate::runtime_features::request;
+    use sha2::{Digest, Sha256};
+    use shellboy::protocol::{ConversationObserveArgs, PaintedReply};
+
+    bounded("selected reply across real request and adoption", async {
+        let mut fixture = Fixture::new().await;
+        let control = fixture.control.clone();
+        let thread = thread(&control).await;
+        send(&control, &thread, "Show a reply").await;
+        let provider = fixture.next_request().await;
+        let mut at = cursor(&poll(&control, None, &[&thread], 0).await);
+        let text = "visible reply";
+        provider.delta(text);
+        let attempt = read_text(&control, &mut at, &thread, 0, text).await;
+        let observe = |painted| {
+            Command::ConversationObserve(ConversationObserveArgs {
+                thread_id: thread.clone(),
+                observe_node_ids: Vec::new(),
+                ordinal: None,
+                node_id: None,
+                expect_node_id: None,
+                before: 2,
+                after: 0,
+                painted,
+            })
+        };
+        let live = request(&control, observe(None)).await;
+        let reply_id = live["live"]["reply_id"].as_str().unwrap().to_owned();
+        assert_ne!(reply_id, attempt);
+        assert_eq!(live["live"]["text"], text);
+        let painted = PaintedReply {
+            instance_id: live["instance_id"].as_str().unwrap().to_owned(),
+            thread_id: thread.clone(),
+            reply_id: reply_id.clone(),
+            start: 0,
+            end: text.chars().count() as u64,
+            sha256: Sha256::digest(text)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        };
+        assert_eq!(
+            request(&control, observe(Some(painted.clone()))).await["painted"]["state"],
+            "live"
+        );
+        let mut response = answer(text);
+        response["status"] = json!("incomplete");
+        response["incomplete_details"] = json!({"reason":"max_output_tokens"});
+        provider.raw(sse(
+            &json!({"type":"response.incomplete","response":response}),
+        ));
+        drop(provider);
+        settled(&control, &thread).await;
+        let saved = request(&control, observe(Some(painted))).await;
+        assert_eq!(saved["painted"]["state"], "saved");
+        assert_eq!(saved["painted"]["window_matches"], true);
+        assert!(saved.get("live").is_none());
+        assert!(
+            saved["window"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["node_id"] == reply_id && row["kind"] == "assistant_response")
+        );
+        let output_limit: Option<String> = control
+            .store
+            .database
+            .call(move |db| {
+                Ok(db.query_row(
+                    "SELECT output_limit_attempt_id FROM node WHERE id=?1",
+                    [reply_id],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(output_limit.as_deref(), Some(attempt.as_str()));
+        fixture.close().await;
+    })
+    .await;
+}
