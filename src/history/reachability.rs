@@ -68,7 +68,7 @@ pub(super) fn preview_prune_roots<'a>(
             };
             *budget = left;
             // The Turn root can inspect these same edges; bound them first.
-            let mut edges = reverse.query([node])?;
+            let mut edges = reverse.query([node.as_str()])?;
             while let Some(row) = edges.next()? {
                 let Some(left) = budget.checked_sub(1) else {
                     return Ok(None);
