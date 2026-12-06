@@ -829,77 +829,133 @@ async fn rejected_units_cascade_without_removing_unrelated_survivors() {
 
 #[tokio::test]
 async fn oversized_prune_success_envelope_refuses_without_writing() {
-    let f = Fixture::new("INSERT INTO node(id,kind,created_at,payload_json) VALUES('s1','summary','now','{}'),('tail','user','now','{}');
+    use shellboy::protocol::{ApiError, write_frame};
+
+    const FIXTURE: &str = "INSERT INTO node(id,kind,created_at,payload_json) VALUES('s1','summary','now','{}'),('tail','user','now','{}');
 INSERT INTO thread_path VALUES('live',0,'s1'),('live',1,'tail');
 INSERT INTO replacement VALUES('r1','s1','k','1','1','completed','now');
 INSERT INTO thread_replacement(thread_id,replacement_id) VALUES('live','r1');
 WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1368)
 INSERT INTO node(id,kind,created_at,payload_json) SELECT printf('%04d',x)||replace(hex(zeroblob(510)),'0',char(1)),'user','now','{}' FROM n;
-INSERT INTO replacement_source SELECT 'r1',rowid,id,0,NULL FROM node WHERE length(id)=1024;").await;
-    use shellboy::protocol::{MAX_FRAME_BYTES, write_frame};
+INSERT INTO replacement_source SELECT 'r1',rowid,id,0,NULL FROM node WHERE length(id)=1024;";
     const PREVIEW: &str = "test-preview";
-    const CONFIRM: &str = "test-confirm";
-    let database = &f.db;
-    let operation = |marker: Option<String>| async move {
-        database
-            .call(move |db| {
-                let tx = db.transaction()?;
-                let operation_id = if marker.is_some() { CONFIRM } else { PREVIEW };
-                let result =
-                    prune_thread(&tx, "live", Some("tail"), marker.as_deref(), operation_id);
-                if result.is_ok() {
-                    tx.commit()?;
-                }
-                Ok(result)
-            })
-            .await
-            .unwrap()
-    };
-    let initial = operation(None).await.unwrap();
-    let baseline = serde_json::to_vec(&Response::success(PREVIEW, initial))
-        .unwrap()
-        .len();
-    // Leave less room than the additional bytes required by a confirmation job ID.
-    let target = MAX_FRAME_BYTES - 16;
-    let addition =
-        target.checked_sub(baseline).unwrap() - serde_json::to_vec("").unwrap().len() - 1;
-    let padding = "p".repeat(addition % 6) + &"\u{1}".repeat(addition / 6);
-    f.db.call(move |db| {
+    const PROBE_CONFIRM: &str = "probe-confirm";
+
+    fn add_source(db: &Connection, variant: usize) -> rusqlite::Result<()> {
+        let id = format!("padding{}", "\u{1}".repeat(variant));
         db.execute(
             "INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'message','now','{}')",
-            [&padding],
+            [&id],
         )?;
         db.execute(
             "INSERT INTO replacement_source VALUES('r1',2000,?1,0,NULL)",
-            [&padding],
+            [&id],
         )?;
+        Ok(())
+    }
+
+    async fn probe(db: &DbWorker, variant: usize, operation_id: &str) -> Result<bool, ApiError> {
+        // Obtain the actual confirmation result on a disposable transaction, with
+        // a shorter operation ID so it can succeed near the boundary under test.
+        let result = db
+            .call(move |db| {
+                let tx = db.transaction()?;
+                add_source(&tx, variant)?;
+                let preview = match prune_thread(&tx, "live", Some("tail"), None, PREVIEW) {
+                    Ok(preview) => preview,
+                    Err(error) => return Ok(Err(error)),
+                };
+                Ok(prune_thread(
+                    &tx,
+                    "live",
+                    Some("tail"),
+                    preview["preview_marker"].as_str(),
+                    PROBE_CONFIRM,
+                ))
+            })
+            .await
+            .unwrap();
+        let sized = match result {
+            Ok(result) => {
+                write_frame(
+                    &mut tokio::io::sink(),
+                    &Response::success(operation_id, result),
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        };
+        match sized {
+            Ok(()) => Ok(true),
+            Err(error) if error.code == ErrorCode::InputLimit => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    let isolated = Fixture::new(FIXTURE).await;
+    let confirm_id = format!("test-confirm-{}", "x".repeat(128));
+    let preview_id = confirm_id.replacen("confirm", "preview", 1);
+    let (mut fits, mut refuses) = (0, 2048);
+    assert!(probe(&isolated.db, fits, &confirm_id).await.unwrap());
+    assert!(!probe(&isolated.db, refuses, &confirm_id).await.unwrap());
+    while refuses - fits > 1 {
+        let variant = fits + (refuses - fits) / 2;
+        if probe(&isolated.db, variant, &confirm_id).await.unwrap() {
+            fits = variant;
+        } else {
+            refuses = variant;
+        }
+    }
+
+    let preview = isolated
+        .db
+        .call(move |db| {
+            let tx = db.transaction()?;
+            add_source(&tx, refuses)?;
+            let preview = prune_thread(&tx, "live", Some("tail"), None, PREVIEW).unwrap();
+            let confirmed = prune_thread(
+                &tx,
+                "live",
+                Some("tail"),
+                preview["preview_marker"].as_str(),
+                PROBE_CONFIRM,
+            )
+            .unwrap();
+            assert_eq!(preview["preview_marker"], confirmed["preview_marker"]);
+            Ok((preview, confirmed))
+        })
+        .await
+        .unwrap();
+    let error = write_frame(
+        &mut tokio::io::sink(),
+        &Response::success(&confirm_id, preview.1),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InputLimit);
+
+    let f = Fixture::new(FIXTURE).await;
+    f.db.call(move |db| add_source(db, refuses)).await.unwrap();
+    f.db.call(move |db| {
+        let tx = db.transaction()?;
+        let preview_result = prune_thread(&tx, "live", Some("tail"), None, &preview_id).unwrap();
+        assert_eq!(
+            preview_result["preview_marker"],
+            preview.0["preview_marker"]
+        );
+        let error = prune_thread(
+            &tx,
+            "live",
+            Some("tail"),
+            preview_result["preview_marker"].as_str(),
+            &confirm_id,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InputLimit);
+        tx.commit()?;
         Ok(())
     })
     .await
     .unwrap();
-    let preview = operation(None).await.unwrap();
-    assert_eq!(preview["source_nodes"], 1369);
-    assert_eq!(preview["gc_job_id"], Value::Null);
-    let mut frame = Vec::new();
-    write_frame(&mut frame, &Response::success(PREVIEW, &preview))
-        .await
-        .unwrap();
-    assert_eq!(
-        u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize,
-        target
-    );
-    let marker = preview["preview_marker"].as_str().unwrap().to_owned();
-    let mut confirmation = preview;
-    confirmation["dry_run"] = json!(false);
-    confirmation["gc_job_id"] = json!(uuid::Uuid::nil());
-    let frame_error = write_frame(
-        &mut tokio::io::sink(),
-        &Response::success(CONFIRM, confirmation),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(frame_error.code, ErrorCode::InputLimit);
-    let error = operation(Some(marker)).await.unwrap_err();
-    assert_eq!(error.code, ErrorCode::InputLimit);
     assert_prune_did_not_write(&f.db).await;
 }
