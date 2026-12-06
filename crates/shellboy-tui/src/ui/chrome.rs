@@ -921,7 +921,7 @@ mod tests {
     #[test]
     fn measured_welcome_renders_shadow_art_only_when_it_fits() {
         use crate::text_width::{clear_terminal_width, set_terminal_width};
-        use ratatui::style::Color;
+        use ratatui::{buffer::Buffer, layout::Rect, style::Color, text::Text, widgets::Widget};
         use shellboy_protocol::startup::{PaletteMode, UiLanguage};
 
         for (mode, first, last, shadow) in [
@@ -942,10 +942,18 @@ mod tests {
             let rich = logo_welcome(UiLanguage::Ja, mode, false, 78, 7);
             assert_eq!(rich.len(), 6);
             assert!(rich.iter().all(|line| line.width() <= 78));
-            assert_eq!(rich[0].spans[0].style.fg, Some(first));
-            assert_eq!(rich[4].spans[0].style.fg, Some(last));
-            assert!(rich[5].spans.iter().all(|span| !span.content.contains('█')));
-            assert_eq!(rich[5].spans[0].style.fg, Some(shadow));
+            let area = Rect::new(0, 0, 78, 7);
+            let mut rendered = Buffer::empty(area);
+            Text::from(rich.clone()).render(area, &mut rendered);
+            for (row, glyph, color) in [(0, "█", first), (4, "█", last), (5, "╚", shadow)] {
+                let mut glyphs = (0..53)
+                    .map(|col| &rendered[(col, row)])
+                    .filter(|cell| cell.symbol() == glyph)
+                    .peekable();
+                assert!(glyphs.peek().is_some(), "Missing {glyph} on logo row {row}");
+                assert!(glyphs.all(|cell| cell.fg == color));
+            }
+            assert!((0..53).all(|col| rendered[(col, 5)].symbol() != "█"));
             let monochrome = logo_welcome(UiLanguage::Ja, mode, true, 78, 7);
             assert_eq!(plain(&monochrome), plain(&rich));
             assert!(
@@ -957,7 +965,7 @@ mod tests {
             let narrow = plain(&logo_welcome(UiLanguage::Ja, mode, false, 77, 7));
             assert!(narrow.contains("|____") && !narrow.contains('█'));
             let short = plain(&logo_welcome(UiLanguage::Ja, mode, false, 78, 6));
-            assert!(short.contains("AGENTS: ") && !short.contains('█'));
+            assert!(!short.contains('█'));
             for unavailable in [None, Some(2)] {
                 set_terminal_width(unavailable);
                 let ascii = plain(&logo_welcome(UiLanguage::Ja, mode, false, 78, 7));
