@@ -223,7 +223,7 @@ pub(super) struct ReaderProbe {
 struct ReapProbe {
     before_wait: tokio::sync::oneshot::Sender<()>,
     permit_wait: tokio::sync::oneshot::Receiver<()>,
-    after_wait: tokio::sync::oneshot::Sender<()>,
+    after_wait: tokio::sync::oneshot::Sender<std::process::ExitStatus>,
 }
 
 async fn finish_child(
@@ -240,44 +240,58 @@ async fn finish_child(
         crate::protocol::write_frame(&mut input, request).await?;
         input.shutdown().await.map_err(|_| read_failed())?;
         drop(input);
-        let reply = crate::protocol::read_frame::<_, Response<serde_json::Value>>(&mut output)
+        crate::protocol::read_frame::<_, Response<serde_json::Value>>(&mut output)
             .await
             .map_err(|_| read_failed())?
-            .ok_or_else(read_failed)?;
-        let status = child.wait().await.map_err(|_| read_failed())?;
-        if !status.success() || reply.operation_id != request.operation_id {
-            return Err(read_failed());
-        }
-        Ok(reply)
+            .ok_or_else(read_failed)
     };
     let result = tokio::select! { biased;
         _ = stop.cancelled() => Err(cancelled()),
         _ = disconnected.cancelled() => Err(cancelled()),
         result = exchange => result,
     };
-    let reply = match result {
-        Ok(reply) => reply,
-        Err(error) => {
-            // Even if signaling fails (for example, the child already exited),
-            // collect its status before returning to the admitted request.
-            let _ = child.start_kill();
-            #[cfg(all(test, unix))]
-            let probe = if let Some(probe) = probe {
-                let _ = probe.before_wait.send(());
-                let _ = probe.permit_wait.await;
-                Some(probe.after_wait)
-            } else {
-                None
-            };
-            child.wait().await.map_err(|_| read_failed())?;
-            #[cfg(all(test, unix))]
-            if let Some(reaped) = probe {
-                assert!(child.id().is_none());
-                let _ = reaped.send(());
-            }
-            return Err(error);
-        }
+    if result.is_err() {
+        let _ = child.start_kill();
+    }
+    #[cfg(all(test, unix))]
+    let probe = if let Some(probe) = probe {
+        let _ = probe.before_wait.send(());
+        let _ = probe.permit_wait.await;
+        Some(probe.after_wait)
+    } else {
+        None
     };
+    // A valid exchange still owns the child until exit. Cancellation during
+    // this wait requests termination without abandoning the reap obligation.
+    let mut cancelled_while_waiting = false;
+    let status = if result.is_ok() {
+        tokio::select! { biased;
+            _ = stop.cancelled() => { cancelled_while_waiting = true; None }
+            _ = disconnected.cancelled() => { cancelled_while_waiting = true; None }
+            status = child.wait() => Some(status),
+        }
+    } else {
+        None
+    };
+    if cancelled_while_waiting {
+        let _ = child.start_kill();
+    }
+    let status = match status {
+        Some(status) => status,
+        None => child.wait().await,
+    }
+    .map_err(|_| read_failed())?;
+    #[cfg(all(test, unix))]
+    if let Some(reaped) = probe {
+        let _ = reaped.send(status);
+    }
+    if cancelled_while_waiting {
+        return Err(cancelled());
+    }
+    let reply = result?;
+    if !status.success() || reply.operation_id != request.operation_id {
+        return Err(read_failed());
+    }
     if reply.ok {
         reply.result.ok_or_else(read_failed)
     } else {
@@ -332,6 +346,54 @@ mod tests {
         )
     }
 
+    fn parked_reader(before_park: &str) -> tokio::process::Child {
+        tokio::process::Command::new("/bin/sh")
+            .args(["-c", before_park])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    }
+
+    fn assert_killed(status: std::process::ExitStatus) {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
+    }
+
+    #[test]
+    fn file_page_maximizes_native_envelope_across_cursor_width_boundary() {
+        let mut page = FilePage {
+            identity: FileIdentity {
+                volume: "volume".into(),
+                file: "file".into(),
+                size: 30_000_000,
+                modified_at: "2026-12-06T00:00:00Z".into(),
+            },
+            kind: FileKind::Regular,
+            bytes_base64: String::new(),
+            next_offset: None,
+        };
+        let op = "file-page";
+        let usual = page_len(&mut page, 0, op).unwrap();
+        page.next_offset = None;
+        let offset = 9_999_999 - usual as u64;
+        let len = page_len(&mut page, offset, op).unwrap();
+        assert_eq!(page.next_offset, Some(9_999_999));
+        page.bytes_base64 = STANDARD.encode(vec![0; len]);
+        assert!(crate::protocol::encode_frame(&Response::success(op, &page)).is_ok());
+        page.next_offset = Some(offset + len as u64 + 1);
+        assert_eq!(page.next_offset, Some(10_000_000));
+        page.bytes_base64 = STANDARD.encode(vec![0; len + 1]);
+        assert_eq!(
+            crate::protocol::encode_frame(&Response::success(op, &page))
+                .unwrap_err()
+                .code,
+            ErrorCode::InputLimit
+        );
+    }
+
     #[tokio::test]
     async fn file_read_admission_stays_held_until_cancelled_reader_is_reaped() {
         use tokio::io::AsyncReadExt;
@@ -342,10 +404,7 @@ mod tests {
                 std::fs::write(&config, "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
                 let owner = crate::app::DataOwner::start(Some(config), Some(root.path().join("data")), root.path().into()).await.unwrap();
                 let control = super::super::Control::new(&owner, root.path().into());
-                let mut child = tokio::process::Command::new("/bin/sh")
-                    .args(["-c", "cat >/dev/null; printf R >&2; exec sleep 60"])
-                    .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-                    .kill_on_drop(true).spawn().unwrap();
+                let mut child = parked_reader("cat >/dev/null; printf R >&2; kill -STOP $$");
                 let mut ready = child.stderr.take().unwrap();
                 let (before_wait, waiting) = tokio::sync::oneshot::channel();
                 let (permit, permit_wait) = tokio::sync::oneshot::channel();
@@ -365,7 +424,7 @@ mod tests {
                 assert_eq!(control.admission.active_count(), 1);
                 assert!(!response.is_finished());
                 permit.send(()).unwrap();
-                reaped.await.unwrap();
+                assert_killed(reaped.await.unwrap());
                 let reply = response.await.unwrap();
                 assert_eq!(reply.error.unwrap().code, ErrorCode::InvalidState);
                 assert_eq!(control.admission.active_count(), 0);
@@ -375,13 +434,7 @@ mod tests {
 
     #[tokio::test]
     async fn file_read_reaps_after_bad_child_frame() {
-        let mut child = tokio::process::Command::new("/bin/sh")
-            .args(["-c", "printf '\\000\\000\\000\\000'; exec sleep 60"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
+        let mut child = parked_reader("printf '\\000\\000\\000\\000'; kill -STOP $$");
         let error = crate::test_watchdog::watchdog(
             "reap file reader after malformed frame",
             finish_child(
@@ -396,6 +449,6 @@ mod tests {
         .unwrap()
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::IoFailed);
-        assert!(child.id().is_none());
+        assert_killed(child.wait().await.unwrap());
     }
 }

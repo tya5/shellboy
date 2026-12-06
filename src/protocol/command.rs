@@ -8,9 +8,15 @@ pub(crate) enum CommandRoute {
     Runtime,
     StatusProjection,
 }
+pub(crate) enum ObservationCancellation {
+    Drop,
+    Finish,
+    FileReader,
+}
 pub(crate) trait CommandPolicy {
     fn route(&self) -> CommandRoute;
     fn requires_receipt(&self) -> bool;
+    fn observation_cancellation(&self) -> ObservationCancellation;
     fn runtime_cancellable(&self) -> bool;
     fn runtime_allowed_while_stopping(&self) -> bool;
     fn changes_context(&self) -> bool;
@@ -159,6 +165,13 @@ impl CommandPolicy for Command {
             _ => !self.is_read_only(),
         }
     }
+    fn observation_cancellation(&self) -> ObservationCancellation {
+        match self {
+            Self::FileRead(_) => ObservationCancellation::FileReader,
+            _ if self.runtime_cancellable() => ObservationCancellation::Drop,
+            _ => ObservationCancellation::Finish,
+        }
+    }
     /// May owner shutdown drop the runtime action before receipt finalization?
     fn runtime_cancellable(&self) -> bool {
         match self {
@@ -206,8 +219,8 @@ impl CommandPolicy for Command {
             | Self::ConnectionTest(_)
             | Self::DocsSourceGet(_)
             | Self::DocsSourceList(_)
-            | Self::FileRead(_)
             | Self::ConfigGet(_) => true,
+            Self::FileRead(_) => false,
             Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
             Self::DraftImage(_) => false,
             Self::OwnerShutdown(_)
