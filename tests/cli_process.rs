@@ -1477,9 +1477,7 @@ async fn cli_status_reports_running_owner_paths_not_client_paths() {
         let server = LocalServer::bind(&owner, send).await.unwrap();
         let serving = tokio::spawn(control.clone().serve(receive));
         let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-            .env_remove("SHELLBOY_ORIGIN")
-            .env_remove("SHELLBOY_SOCKET")
-            .env_remove("SHELLBOY_INSTANCE_ID")
+            .env_clear()
             .current_dir(client)
             .arg("--data-dir")
             .arg(&data_dir)
@@ -1500,7 +1498,7 @@ async fn cli_status_reports_running_owner_paths_not_client_paths() {
         assert_eq!(status.data_dir.as_deref(), data_dir.to_str());
         assert_eq!(status.config_path.as_deref(), config.to_str());
         assert!(data_dir.is_absolute() && config.is_absolute());
-        server.shutdown().await;
+        server.shutdown().await.unwrap();
         serving.await.unwrap();
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
