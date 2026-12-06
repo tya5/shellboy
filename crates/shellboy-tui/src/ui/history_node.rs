@@ -1,16 +1,4 @@
 use crate::presentation::NodePresentation;
-use shellboy_protocol::draft::ViewAnchor;
-
-/// One bounded, transient source window used only to verify a completion anchor.
-#[derive(Clone, Debug)]
-pub struct StreamRebase {
-    pub thread_id: String,
-    pub generation: u64,
-    pub view_revision: u64,
-    pub node_id: String,
-    pub source: UiNode,
-    pub anchor: ViewAnchor,
-}
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UiNode {
     pub node_id: String,

@@ -307,6 +307,7 @@ async fn activity_delivery_observes_the_new_selection() {
         generation: 1,
         view_revision: 0,
         known_view: None,
+        reply_scope: Default::default(),
     })
     .await
     .unwrap();
@@ -333,6 +334,7 @@ async fn activity_delivery_observes_the_new_selection() {
         generation: 2,
         view_revision: 0,
         known_view: None,
+        reply_scope: Default::default(),
     })
     .await
     .unwrap();
@@ -528,6 +530,7 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
         generation: 1,
         view_revision: 0,
         known_view: None,
+        reply_scope: Default::default(),
     })
     .await
     .unwrap();

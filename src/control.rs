@@ -567,13 +567,16 @@ impl Control {
         self.change_clock.live_text_guard(thread, "fixture-attempt")
     }
     #[cfg(test)]
-    pub(crate) fn fixture_end_live_text(&self, thread: &str) {
-        self.change_clock.record_attempt_end(
+    pub(crate) fn fixture_selected_reply(&self, thread: &str, reply: String, text: &str) {
+        self.change_clock.reserve_reply(
             thread,
+            "target-run",
+            "target-run",
             "fixture-attempt",
-            shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted,
-            None,
+            reply,
         );
+        let live = self.fixture_live_text(thread);
+        assert!(live.record(0, text, false));
     }
     #[cfg(test)]
     pub(crate) fn expire_saved_event_cursor_for_test(&self) {

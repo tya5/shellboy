@@ -6,7 +6,7 @@ use crate::{
     history_node::UiNode,
     input_recall::RecalledPrompt,
     management_state::ManagementContext,
-    presentation::{NodePresentation, PresentationField, PresentationKind, PresentationLink},
+    presentation::{PresentationField, PresentationKind, PresentationLink},
     program_status::Snapshot,
     queue_model::PendingMessages,
     selected_lineage::DescendantCount,
@@ -59,11 +59,40 @@ pub enum ThreadDeletionReply {
     Deleted(Vec<String>),
 }
 pub type AppliedReply = Option<shellboy_protocol::command_args::PaintedReply>;
-type ReplyApplyReceipt = Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<AppliedReply>>>>;
+type ReplyApplyReceipt = Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>;
+
+#[derive(Debug, Default)]
+pub struct SelectedReplyDemand {
+    requested: u64,
+    covered: u64,
+    painted: AppliedReply,
+}
+
+impl SelectedReplyDemand {
+    pub(crate) fn wake(&mut self) {
+        self.requested = self.requested.wrapping_add(1);
+    }
+
+    pub(crate) fn ticket(&self) -> (u64, AppliedReply) {
+        (self.requested, self.painted.clone())
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        self.requested != self.covered
+    }
+
+    pub(crate) fn cover(&mut self, ticket: u64, painted: AppliedReply) {
+        self.covered = ticket;
+        self.painted = painted;
+    }
+}
+
+pub type SelectedReplyScope = std::sync::Weak<std::sync::Mutex<SelectedReplyDemand>>;
 
 #[derive(Clone, Debug)]
 pub struct ReplyCut {
     pub requested: AppliedReply,
+    pub ticket: Option<u64>,
     pub applied: Option<ReplyApplyReceipt>,
     pub disposition: Option<shellboy_protocol::history_reply::ReplyDisposition>,
     pub successor: Option<(shellboy_protocol::command_args::PaintedReply, UiNode)>,
@@ -127,7 +156,6 @@ pub enum UiUpdate<E, F> {
         history: Box<UiUpdate<E, F>>,
         received: Option<Box<UiUpdate<E, F>>>,
         tool_facts: Option<ToolObservation>,
-        committed: Vec<(String, String)>,
     },
     SendOperation {
         draft_id: String,
@@ -377,31 +405,6 @@ pub enum UiUpdate<E, F> {
         status: ReceiptStatus,
         message: Option<String>,
     },
-    StreamCommitted {
-        thread_id: String,
-        generation: u64,
-        attempt_id: String,
-        node_id: String,
-    },
-    Stream {
-        thread_id: String,
-        generation: u64,
-        node_id: String,
-        role: String,
-        text: String,
-        base_char_offset: usize,
-        total_chars: usize,
-        reasoning_ranges: Vec<(usize, usize)>,
-        presentation: NodePresentation,
-        ack: Option<Arc<tokio::sync::Notify>>,
-    },
-    HistoryRebaseNotice {
-        thread_id: String,
-        generation: u64,
-        view_revision: u64,
-        anchor: ViewAnchor,
-        message: String,
-    },
     ReceivedList {
         title: String,
         fields: Vec<PresentationField>,
@@ -415,22 +418,6 @@ pub enum UiUpdate<E, F> {
         // A saved preview belongs after this selected node, never at the tail
         // of an unrelated history page. This is not a canonical ordinal.
         nodes: Vec<(String, UiNode)>,
-    },
-    PreviewEnded {
-        thread_id: String,
-        generation: u64,
-        attempts: Vec<String>,
-    },
-    PreviewGap {
-        thread_id: String,
-        generation: u64,
-    },
-    StreamSettled {
-        thread_id: String,
-        generation: u64,
-        attempt_id: String,
-        received_source: Option<(String, String)>,
-        ack: Option<Arc<tokio::sync::Notify>>,
     },
     ViewState {
         thread_id: String,
@@ -566,11 +553,6 @@ impl<E, F> UiUpdate<E, F> {
             | Self::ToolFacts { .. }
             | Self::HistoryWindow { .. }
             | Self::History { .. }
-            | Self::StreamCommitted { .. }
-            | Self::Stream { .. }
-            | Self::PreviewEnded { .. }
-            | Self::PreviewGap { .. }
-            | Self::StreamSettled { .. }
             | Self::IncompleteResponses { .. }
             | Self::ViewState { .. }
             | Self::NodeWindow { .. }
@@ -628,7 +610,6 @@ impl<E, F> UiUpdate<E, F> {
             | Self::DraftSourceSaved { .. }
             | Self::LoadFailed { .. }
             | Self::HistoryInvalidated { .. }
-            | Self::HistoryRebaseNotice { .. }
             | Self::DraftStatus { .. }
             | Self::TerminalRequest { .. }
             | Self::Status { .. }

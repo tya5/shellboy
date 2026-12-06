@@ -404,6 +404,7 @@ mod output_admission_tests {
                 generation: 0,
                 selection_revision: 0,
                 snapshot: None,
+                reply_scope: Default::default(),
                 draft_id: "send".into(),
                 revision: 0,
                 thread_id: Some("thread".into()),

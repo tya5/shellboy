@@ -240,19 +240,25 @@ mod tests {
         ui.select_thread("fixture-thread".into());
         ui.insert("retained draft", false);
         let generation = ui.view().generation;
-        let update = |text: &str| UiUpdate::Stream {
+        let update = |text: &str, read_revision| UiUpdate::History {
+            pending: Default::default(),
+            read_revision,
             thread_id: "fixture-thread".into(),
             generation,
-            node_id: "streamed-answer".into(),
-            role: "assistant".into(),
-            text: text.into(),
-            base_char_offset: 0,
-            total_chars: text.chars().count(),
-            reasoning_ranges: vec![],
-            presentation: Default::default(),
-            ack: None,
+            nodes: vec![crate::history_node::UiNode {
+                node_id: "answer".into(),
+                role: "assistant".into(),
+                text: text.into(),
+                total_chars: text.chars().count(),
+                ..Default::default()
+            }],
+            before_cursor: None,
+            append: false,
+            first_ordinal: 0,
+            selection_revision: 0,
+            total_nodes: 1,
         };
-        ui.apply(update("BEFORE_FREEZE"));
+        ui.apply(update("BEFORE_FREEZE", 1));
         ui.event(Event::Key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE)));
         let links = Rc::new(RefCell::new(LinkSnapshot::default()));
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
@@ -264,7 +270,7 @@ mod tests {
         ui.dirty = false;
 
         let (sender, updates) = std::sync::mpsc::sync_channel(2);
-        sender.send(update("ARRIVED_WHILE_FROZEN")).unwrap();
+        sender.send(update("ARRIVED_WHILE_FROZEN", 2)).unwrap();
         ui.drain_updates(&updates);
         assert!(!ui.draw_due(false, frame, frame));
         assert_eq!(terminal.backend().buffer(), &frozen);
@@ -289,7 +295,7 @@ mod tests {
         assert_eq!(ui.view().navigation.follow(), follow);
         assert!(ui.selection_mode);
 
-        sender.send(update("AFTER_MANUAL_REDRAW")).unwrap();
+        sender.send(update("AFTER_MANUAL_REDRAW", 3)).unwrap();
         ui.drain_updates(&updates);
         assert!(!ui.draw_due(false, frame, frame));
         assert_eq!(terminal.backend().buffer(), &refreshed);

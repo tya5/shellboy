@@ -197,8 +197,6 @@ mod turn_interrupt;
 mod ui;
 #[path = "../ui_scroll_refresh.rs"]
 mod ui_scroll_refresh;
-#[path = "../ui_scroll_stream.rs"]
-mod ui_scroll_stream;
 #[path = "../ui_thread_deletion.rs"]
 mod ui_thread_deletion;
 #[path = "../work_status.rs"]

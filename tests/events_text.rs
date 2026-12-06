@@ -1001,19 +1001,6 @@ async fn selected_reply_id_survives_provider_output_limit_and_adoption() {
                 .iter()
                 .any(|row| row["node_id"] == reply_id && row["kind"] == "assistant_response")
         );
-        let output_limit: Option<String> = control
-            .store
-            .database
-            .call(move |db| {
-                Ok(db.query_row(
-                    "SELECT output_limit_attempt_id FROM node WHERE id=?1",
-                    [reply_id],
-                    |row| row.get(0),
-                )?)
-            })
-            .await
-            .unwrap();
-        assert_eq!(output_limit.as_deref(), Some(attempt.as_str()));
         fixture.close().await;
     })
     .await;
