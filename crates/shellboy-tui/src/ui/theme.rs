@@ -109,17 +109,38 @@ impl Palette {
             PaletteMode::Light => Color::Indexed(58),
         })
     }
-    pub(crate) fn welcome_logo_face(self, row: usize) -> ratatui::style::Style {
-        use ratatui::style::Style;
+    pub(crate) fn welcome_logo_colors(self, row: usize) -> (Color, Color) {
         if self.no_color || !self.rich {
-            return Style::default();
+            return (Color::Reset, Color::Reset);
         }
-        // The sixth row is all shadow. These are the five solid-face rows.
-        let gradient = match self.choice {
-            PaletteMode::Dark => [121, 85, 79, 80, 81],
-            PaletteMode::Light => [30, 31, 25, 19, 18],
+        // The sixth row has only shadow; the five face colors match the
+        // approved reference's row interpolation.
+        let (gradient, shadow) = match self.choice {
+            PaletteMode::Dark => (
+                [
+                    (170, 245, 220),
+                    (145, 223, 220),
+                    (120, 202, 220),
+                    (95, 181, 220),
+                    (70, 160, 220),
+                ],
+                Color::Rgb(60, 130, 115),
+            ),
+            PaletteMode::Light => (
+                [
+                    (30, 160, 130),
+                    (28, 140, 135),
+                    (27, 120, 140),
+                    (26, 100, 145),
+                    (25, 80, 150),
+                ],
+                Color::Rgb(120, 170, 160),
+            ),
         };
-        Style::default().fg(Color::Indexed(gradient[row]))
+        let face = gradient
+            .get(row)
+            .map_or(Color::Reset, |&(r, g, b)| Color::Rgb(r, g, b));
+        (face, shadow)
     }
 
     pub fn muted(self) -> Color {

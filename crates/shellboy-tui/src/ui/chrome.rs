@@ -924,14 +924,28 @@ mod tests {
         use ratatui::style::Color;
         use shellboy_protocol::startup::{PaletteMode, UiLanguage};
 
-        for (mode, first, last) in [(PaletteMode::Dark, 121, 81), (PaletteMode::Light, 30, 18)] {
+        for (mode, first, last, shadow) in [
+            (
+                PaletteMode::Dark,
+                Color::Rgb(170, 245, 220),
+                Color::Rgb(70, 160, 220),
+                Color::Rgb(60, 130, 115),
+            ),
+            (
+                PaletteMode::Light,
+                Color::Rgb(30, 160, 130),
+                Color::Rgb(25, 80, 150),
+                Color::Rgb(120, 170, 160),
+            ),
+        ] {
             set_terminal_width(Some(1));
             let rich = logo_welcome(UiLanguage::Ja, mode, false, 78, 7);
             assert_eq!(rich.len(), 6);
             assert!(rich.iter().all(|line| line.width() <= 78));
-            assert_eq!(rich[0].spans[0].style.fg, Some(Color::Indexed(first)));
-            assert_eq!(rich[4].spans[0].style.fg, Some(Color::Indexed(last)));
+            assert_eq!(rich[0].spans[0].style.fg, Some(first));
+            assert_eq!(rich[4].spans[0].style.fg, Some(last));
             assert!(rich[5].spans.iter().all(|span| !span.content.contains('█')));
+            assert_eq!(rich[5].spans[0].style.fg, Some(shadow));
             let monochrome = logo_welcome(UiLanguage::Ja, mode, true, 78, 7);
             assert_eq!(plain(&monochrome), plain(&rich));
             assert!(
