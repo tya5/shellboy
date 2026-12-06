@@ -484,6 +484,13 @@ impl DiagnosticClock {
     }
 }
 
+#[cfg(test)]
+pub(crate) struct InspectionProgressProbe {
+    pub entered: Option<oneshot::Sender<()>>,
+    pub release: std::sync::mpsc::Receiver<()>,
+    pub interrupted: Option<oneshot::Sender<()>>,
+}
+
 struct Shared {
     diagnostic_clock: DiagnosticClock,
     wait_wakes: crate::control::wait::wakes::Wakes,
@@ -504,6 +511,10 @@ struct Shared {
     checkpoint_attempts: Arc<AtomicUsize>,
     #[cfg(test)]
     background_steps: StepLog,
+    #[cfg(test)]
+    thread_size_queued: Mutex<Option<oneshot::Sender<()>>>,
+    #[cfg(test)]
+    thread_size_progress: Mutex<Option<InspectionProgressProbe>>,
     join: Mutex<Option<thread::JoinHandle<Result<(), StorageError>>>>,
     shutdown_result: Mutex<Option<Result<(), String>>>,
     shutdown_done: Notify,
@@ -918,11 +929,25 @@ impl DbWorker {
                 checkpoint_attempts,
                 #[cfg(test)]
                 background_steps,
+                #[cfg(test)]
+                thread_size_queued: Mutex::default(),
+                #[cfg(test)]
+                thread_size_progress: Mutex::default(),
                 join: Mutex::new(Some(join)),
                 shutdown_result: Mutex::new(None),
                 shutdown_done: Notify::new(),
             }),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn thread_size_queued_probe(&self) -> &Mutex<Option<oneshot::Sender<()>>> {
+        &self.shared.thread_size_queued
+    }
+
+    #[cfg(test)]
+    pub(crate) fn thread_size_progress_probe(&self) -> &Mutex<Option<InspectionProgressProbe>> {
+        &self.shared.thread_size_progress
     }
 
     /// Observe an inspection connection without interfering with the writer queue.
@@ -958,6 +983,10 @@ impl DbWorker {
         let observer = self.clone();
         let label = kind.to_owned();
         let mut reported = false;
+        #[cfg(test)]
+        let mut probe = (kind == "ThreadSize")
+            .then(|| self.thread_size_progress_probe().lock().unwrap().take())
+            .flatten();
         let installed = observation
             .connection()
             .progress_handler(
@@ -987,7 +1016,21 @@ impl DbWorker {
                             );
                         }
                     }
-                    cancel.as_ref().is_some_and(|check| check())
+                    #[cfg(test)]
+                    if let Some(probe) = &mut probe
+                        && let Some(entered) = probe.entered.take()
+                    {
+                        let _ = entered.send(());
+                        let _ = probe.release.recv();
+                    }
+                    let interrupted = cancel.as_ref().is_some_and(|check| check());
+                    #[cfg(test)]
+                    if interrupted
+                        && let Some(ack) = probe.as_mut().and_then(|probe| probe.interrupted.take())
+                    {
+                        let _ = ack.send(());
+                    }
+                    interrupted
                 }),
             )
             .is_ok();
