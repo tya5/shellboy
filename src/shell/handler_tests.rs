@@ -95,5 +95,6 @@ async fn native_handler_cleanup_retires_its_contained_descendant() {
         assert!(end.output_complete, "{end:?}");
         drain.await.unwrap();
     })
-    .await;
+    .await
+    .unwrap();
 }
