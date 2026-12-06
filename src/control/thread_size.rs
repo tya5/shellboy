@@ -143,6 +143,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn thread_size_attributes_deleted_receipts_only_to_the_live_sender_that_retains_them() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch(r#"INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,deleted_at) VALUES
+            ('sender','/','','p','m','now',NULL),('other','/','','p','m','now',NULL),('deleted','/','','p','m','now','now');
+            INSERT INTO node(id,kind,created_at,payload_json) VALUES('sent','user','now','[1]'),('saved','user','now','[42]'),('pending','user','now','[123]');
+            INSERT INTO thread_path VALUES('other',0,'saved'),('other',1,'pending');
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES
+                ('done','done','{"kind":"model","thread_id":"sender"}','deleted','sent','applied','now','{"reply":{"state":"replied","node_id":"saved"}}'),
+                ('open','open','{"kind":"model","thread_id":"sender"}','deleted','pending','applied','now','{"reply":{"state":"pending"}}');"#).unwrap();
+        for (id, own_bytes, shared_bytes) in [("sender", 3, 4), ("other", 5, 4)] {
+            let ThreadSizeResult::Measured { history, .. } = read(&db, id).unwrap() else {
+                panic!("not measured")
+            };
+            assert_eq!(
+                history,
+                ThreadSizeBytes {
+                    own_bytes,
+                    shared_bytes
+                }
+            );
+        }
+    }
+
+    #[test]
     fn thread_size_counts_distinct_shared_and_own_payloads_across_batches() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();

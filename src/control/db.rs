@@ -7340,29 +7340,64 @@ pub(crate) async fn read_only_with_cancel<T: Send + 'static>(
     let progress = cancel
         .clone()
         .map(|signal| Box::new(move || signal.is_cancelled()) as Box<dyn Fn() -> bool + Send>);
-    inspection_work_until(cancel.as_ref(), move || {
-        let mut db = open_inspection(&path)?;
-        observer.observe_inspection_with_cancel(&mut db, kind, queued_at, None, progress, |db| {
-            let tx = db.transaction().map_err(sql_error)?;
-            let value = read(&tx).map_err(StorageError::into_api_error)?;
-            tx.commit().map_err(sql_error)?;
-            Ok(value)
-        })
-    })
+    #[cfg(test)]
+    let queued = (kind == "ThreadSize")
+        .then(|| database.thread_size_queued_probe().lock().unwrap().take())
+        .flatten();
+    inspection_work_until(
+        cancel.as_ref(),
+        #[cfg(test)]
+        queued,
+        move || {
+            let mut db = open_inspection(&path)?;
+            observer.observe_inspection_with_cancel(
+                &mut db,
+                kind,
+                queued_at,
+                None,
+                progress,
+                |db| {
+                    let tx = db.transaction().map_err(sql_error)?;
+                    let value = read(&tx).map_err(StorageError::into_api_error)?;
+                    tx.commit().map_err(sql_error)?;
+                    Ok(value)
+                },
+            )
+        },
+    )
     .await?
 }
 
 async fn inspection_work<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T> {
-    inspection_work_until(None, work).await
+    inspection_work_until(
+        None,
+        #[cfg(test)]
+        None,
+        work,
+    )
+    .await
 }
 
 async fn inspection_work_until<T: Send + 'static>(
     cancel: Option<&tokio_util::sync::CancellationToken>,
+    #[cfg(test)] mut queued: Option<tokio::sync::oneshot::Sender<()>>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T> {
     let admission = inspection_slots().clone().acquire_owned();
+    #[cfg(test)]
+    let mut waiting = std::pin::pin!(admission);
+    #[cfg(test)]
+    let admission = std::future::poll_fn(move |cx| {
+        let result = std::future::Future::poll(waiting.as_mut(), cx);
+        if result.is_pending()
+            && let Some(queued) = queued.take()
+        {
+            let _ = queued.send(());
+        }
+        result
+    });
     let permit = if let Some(signal) = cancel {
         tokio::select! {
             biased;
@@ -7436,18 +7471,47 @@ mod inspection_isolation_tests {
         assert_eq!(projection.unwrap().unwrap(), 42);
     }
 
+    fn start_thread_size(
+        data: &std::path::Path,
+        id: &str,
+    ) -> tokio::task::JoinHandle<crate::protocol::ThreadSizeResult> {
+        let data = data.to_owned();
+        let id = id.to_owned();
+        tokio::spawn(async move {
+            let response = crate::ipc::call(
+                &data,
+                Command::ThreadSize(crate::protocol::ThreadSizeArgs {
+                    thread_id: "thread".into(),
+                }),
+                Some(id),
+                None,
+            )
+            .await
+            .unwrap();
+            serde_json::from_value(response.result.unwrap()).unwrap()
+        })
+    }
+
+    async fn cancel_thread_size(data: &std::path::Path, id: &str) {
+        let response = crate::ipc::call(
+            data,
+            Command::OperationCancel(crate::protocol::OperationTarget {
+                operation_id: id.into(),
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.result.unwrap()["cancel_requested"], true);
+    }
+
     #[tokio::test]
-    async fn thread_size_public_cancel_settles_while_inspection_slots_are_held() {
-        use crate::{
-            ipc,
-            protocol::{OperationTarget, ThreadSizeArgs, ThreadSizeResult},
-            test_watchdog::watchdog,
-        };
+    async fn thread_size_public_cancel_settles_before_inspection_admission() {
+        use crate::{protocol::ThreadSizeResult, test_watchdog::watchdog};
         let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         control.start().await.unwrap();
         let data = root.path().join("data");
-        let (enter, entered) = tokio::sync::oneshot::channel();
-        let (release, held) = std::sync::mpsc::channel::<()>();
         let permits = watchdog(
             "reserve inspection slots",
             inspection_slots().clone().acquire_many_owned(2),
@@ -7455,52 +7519,58 @@ mod inspection_isolation_tests {
         .await
         .unwrap()
         .unwrap();
-        let path = owner.db.path().to_owned();
-        let reader = tokio::task::spawn_blocking(move || {
-            let _permits = permits;
-            let mut db = open_inspection(&path).unwrap();
-            let tx = db.transaction().unwrap();
-            let title = || {
-                tx.query_row("SELECT title FROM thread WHERE id='thread'", [], |row| {
-                    row.get::<_, String>(0)
-                })
-                .unwrap()
-            };
-            let original = title();
-            enter.send(()).unwrap();
-            let _ = held.recv();
-            assert_eq!(title(), original);
-        });
-        watchdog("inspection snapshot held", entered)
-            .await
-            .unwrap()
-            .unwrap();
+        let (queued, reached_queue) = tokio::sync::oneshot::channel();
+        *owner.db.thread_size_queued_probe().lock().unwrap() = Some(queued);
         let id = owner.operation_epoch.mint();
-        let operation = tokio::spawn({
-            let data = data.clone();
-            let id = id.clone();
-            async move {
-                ipc::call(
-                    &data,
-                    Command::ThreadSize(ThreadSizeArgs {
-                        thread_id: "thread".into(),
-                    }),
-                    Some(id),
-                    None,
-                )
-                .await
-                .unwrap()
+        let operation = start_thread_size(&data, &id);
+        let observed = watchdog("cancel queued Thread measurement", async {
+            reached_queue.await.unwrap();
+            cancel_thread_size(&data, &id).await;
+            operation.await.unwrap()
+        })
+        .await;
+        drop(permits);
+        server.shutdown().await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        assert_eq!(
+            observed.unwrap(),
+            ThreadSizeResult::Cancelled {
+                thread_id: "thread".into()
             }
+        );
+    }
+
+    #[tokio::test]
+    async fn thread_size_public_cancel_interrupts_the_live_snapshot_without_blocking_writer() {
+        use crate::{
+            protocol::ThreadSizeResult, storage::InspectionProgressProbe, test_watchdog::watchdog,
+        };
+        let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+        control.start().await.unwrap();
+        let data = root.path().join("data");
+        owner.db.call(|db| {
+            db.execute_batch("WITH RECURSIVE k(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM k WHERE i<512)
+                INSERT INTO node(id,kind,created_at,payload_json) SELECT 'size-'||i,'user','now','{}' FROM k;
+                INSERT INTO thread_path SELECT 'thread',rowid,id FROM node WHERE id GLOB 'size-*';")?;
+            Ok(())
+        }).await.unwrap();
+        let (entered, in_sqlite) = tokio::sync::oneshot::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let (interrupted, callback_interrupted) = tokio::sync::oneshot::channel();
+        *owner.db.thread_size_progress_probe().lock().unwrap() = Some(InspectionProgressProbe {
+            entered: Some(entered),
+            release: held,
+            interrupted: Some(interrupted),
         });
-        let observed = watchdog(
-            "cancel public measurement before inspection slots release",
+        let id = owner.operation_epoch.mint();
+        let operation = start_thread_size(&data, &id);
+        // The existence lookup is shorter than one progress interval. The
+        // first callback runs in the sizing scan, after it pins the snapshot.
+        let cancelled = watchdog(
+            "writer and public cancel while Thread measurement is inside SQLite",
             async {
-                loop {
-                    if control.runtime_operations.lock().await.contains_key(&id) {
-                        break;
-                    }
-                    tokio::task::yield_now().await;
-                }
+                in_sqlite.await.unwrap();
                 owner
                     .db
                     .call(|db| {
@@ -7515,40 +7585,33 @@ mod inspection_isolation_tests {
                     })
                     .await
                     .unwrap();
-                let cancelled = ipc::call(
-                    &data,
-                    Command::OperationCancel(OperationTarget {
-                        operation_id: id.clone(),
-                    }),
-                    None,
-                    None,
-                )
-                .await
-                .unwrap();
-                assert_eq!(cancelled.result.unwrap()["cancel_requested"], true);
-                let response = operation.await.unwrap();
-                let has_receipt: bool = owner
-                    .db
-                    .call(move |db| {
-                        Ok(db.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM operation_receipt WHERE operation_id=?1)",
-                            [id],
-                            |row| row.get(0),
-                        )?)
-                    })
-                    .await
-                    .unwrap();
-                assert!(!has_receipt);
-
-                serde_json::from_value::<ThreadSizeResult>(response.result.unwrap()).unwrap()
+                cancel_thread_size(&data, &id).await;
             },
         )
         .await;
         drop(release);
-        reader.await.unwrap();
+        let observed = watchdog("SQLite interrupts the Thread measurement", async {
+            callback_interrupted.await.unwrap();
+            let result = operation.await.unwrap();
+            let no_receipt: bool = owner
+                .db
+                .call(move |db| {
+                    Ok(db.query_row(
+                        "SELECT NOT EXISTS(SELECT 1 FROM operation_receipt WHERE operation_id=?1)",
+                        [id],
+                        |row| row.get(0),
+                    )?)
+                })
+                .await
+                .unwrap();
+            assert!(no_receipt);
+            result
+        })
+        .await;
         server.shutdown().await.unwrap();
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
+        cancelled.unwrap();
         assert_eq!(
             observed.unwrap(),
             ThreadSizeResult::Cancelled {
