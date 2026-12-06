@@ -1509,4 +1509,5 @@ and `outcome` (`adopted` with `node_id`, `not_adopted`, `live`, or
 `unknown_attempt`). Attempts outside the selected Thread are unknown. `live`
 means the saved outcome is not yet conclusive. Without IDs the field is omitted
 and no attempt lookup runs. The selected TUI uses this observation on cursor
-resync, not for ordinary streaming or History refreshes.
+resync and to reconcile the single row displaced by a newer attempt, not for
+ordinary streaming or History refreshes.

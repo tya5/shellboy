@@ -603,7 +603,7 @@ impl<H: Host> ThreadView<H> {
             .map(str::to_owned)
         {
             self.committed_nodes.remove(&previous);
-            actions.extend(self.settle_stream(&previous));
+            let _ = self.remove_stream(&previous, false);
             if let Some(thread_id) = self.thread_id.clone() {
                 actions.push(UiAction::ResyncPreview {
                     thread_id,
@@ -2196,6 +2196,14 @@ mod owner_tests {
 
 impl<H: Host> ThreadView<H> {
     pub(super) fn settle_stream(&mut self, attempt: &str) -> Option<UiAction<H::ClientOperation>> {
+        self.remove_stream(attempt, true)
+    }
+
+    fn remove_stream(
+        &mut self,
+        attempt: &str,
+        rebase: bool,
+    ) -> Option<UiAction<H::ClientOperation>> {
         self.clear_unconfirmed_attempt(attempt);
         // A stale terminal read must not discard a source already committed.
         if self.committed_nodes.contains_key(attempt) {
@@ -2219,7 +2227,7 @@ impl<H: Host> ThreadView<H> {
         }
         // A transient stream position is not a canonical source offset.
         self.navigation.anchor = ViewAnchor::default();
-        if self.navigation.follow() {
+        if self.navigation.follow() || !rebase {
             self.navigation.on_event(NavEvent::SourceInvalidated);
             return None;
         }
