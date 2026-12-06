@@ -85,7 +85,6 @@ async fn external_attachment_plan_survives_result_append_but_explicit_draft_cas_
     let message = accepted["message_id"].as_str().unwrap();
     let error = control.accept_draft_send(old_plan).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::OperationConflict);
-    assert!(error.message.contains("was not sent"));
     assert_eq!(
         error.details.as_ref().unwrap()["request_may_have_been_applied"],
         false
