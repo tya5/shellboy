@@ -167,13 +167,15 @@ Use the launch-provided `SHELLBOY_AGENT_CONNECTION` and
 `SHELLBOY_AGENT_HANDLER_TOKEN` in `args.handler`. The relay forwards
 `agent.turn.wait`, `agent.turn.append`, `agent.turn.finish`,
 `agent.check.finish`, `agent.process.issue`, and `agent.process.retire` in order. Read each response before sending the next
-request. Use a fresh operation ID for new work and reuse the same ID and
-payload for an exact replay. To observe cancellation or retirement without claiming
+request. For new work, send a fresh plain operation ID; the relay qualifies it
+using the epoch from that request connection's Welcome. For exact replay, send
+the qualified ID from the response with the same payload. The relay preserves
+qualified IDs verbatim, so Core can refuse a stale ID. To observe cancellation or retirement without claiming
 new work, send `agent.turn.wait` with the claimed `args.attempt_id` on a
 separate relay from any concurrent requests. Omit that field to pull work.
 To launch a Thread's agent process, call `agent.process.issue` with the live
 claim's `attempt_id` and a new `<operation_epoch>:<uuid>` `launch_id`. Read
-the current operation epoch from the owner Welcome or `shellboy status`. Core returns the
+the operation epoch from a qualified pull response. Core returns the
 ordinary origin tuple and token for the agent process environment. Keep the
 launch tuple fixed across Turns. After the process exits, report that exact
 `launch_id` with `agent.process.retire`. Exact replay cannot revive a retired

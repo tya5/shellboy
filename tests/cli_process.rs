@@ -3721,37 +3721,50 @@ async fn handler_connect_relays_native_envelopes_in_order() {
             },
         }),
     );
+    let mut qualified = expected.clone();
+    qualified.operation_id = format!("{}:relay-append", owner.operation_epoch.current());
+    let mut stale = expected.clone();
+    stale.operation_id = format!("{}.previous:relay-append", endpoint.instance_id);
     let mut wrong_version = expected.clone();
     wrong_version.protocol_version += 1;
     wrong_version.operation_id = "version-check".into();
     let peer = async {
         let item: shellboy::ipc::Invocation = incoming.recv().await.unwrap();
-        assert_eq!(item.request, expected);
+        assert_eq!(item.request, qualified);
         item.reply
             .send(Response::success(
-                "relay-append",
+                qualified.operation_id.clone(),
                 serde_json::json!({"kind":"accepted"}),
             ))
             .unwrap();
         let item = incoming.recv().await.unwrap();
-        assert_eq!(item.request, expected);
+        assert_eq!(item.request, qualified);
+        item.reply
+            .send(Response::success(
+                qualified.operation_id.clone(),
+                serde_json::json!({"kind":"accepted"}),
+            ))
+            .unwrap();
+        let item = incoming.recv().await.unwrap();
+        assert_eq!(item.request, stale);
         item.reply
             .send(Response::failure(
-                "relay-append",
-                ApiError::new(ErrorCode::OperationConflict, "fixture refusal"),
+                stale.operation_id.clone(),
+                ApiError::new(ErrorCode::OperationExpired, "fixture stale epoch"),
             ))
             .unwrap();
     };
     let handler = async {
-        input.write_all(b"{\n").await.unwrap();
-        for request in [&wrong_version, &expected, &expected] {
+        let write = async |input: &mut tokio::process::ChildStdin, request: &Request| {
             input
                 .write_all(&serde_json::to_vec(request).unwrap())
                 .await
                 .unwrap();
             input.write_all(b"\n").await.unwrap();
-        }
-        drop(input);
+        };
+        input.write_all(b"{\n").await.unwrap();
+        write(&mut input, &wrong_version).await;
+        write(&mut input, &expected).await;
         let mut read = async || -> Response<Value> {
             serde_json::from_str(&replies.next_line().await.unwrap().unwrap()).unwrap()
         };
@@ -3761,10 +3774,16 @@ async fn handler_connect_relays_native_envelopes_in_order() {
         assert_eq!(version.error.unwrap().code, ErrorCode::ProtocolMismatch);
         let accepted = read().await;
         assert!(accepted.ok, "{:?}", accepted.error);
-        assert_eq!(accepted.result.unwrap()["kind"], "accepted");
+        assert_eq!(accepted.result.as_ref().unwrap()["kind"], "accepted");
+        let mut replay = expected.clone();
+        replay.operation_id = accepted.operation_id.clone();
+        write(&mut input, &replay).await;
+        assert_eq!(read().await, accepted);
+        write(&mut input, &stale).await;
+        drop(input);
         let refused = read().await;
-        assert_eq!(refused.operation_id, "relay-append");
-        assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
+        assert_eq!(refused.operation_id, stale.operation_id);
+        assert_eq!(refused.error.unwrap().code, ErrorCode::OperationExpired);
         assert!(replies.next_line().await.unwrap().is_none());
         assert!(child.wait().await.unwrap().success());
     };

@@ -91,10 +91,7 @@ async fn relay_line(endpoint: Result<&ReadEndpoint, &ApiError>, line: &[u8]) -> 
                 "Handler relay accepts only handler requests",
             ));
         }
-        endpoint
-            .map_err(Clone::clone)?
-            .call(request.command, Some(request.operation_id), request.origin)
-            .await
+        endpoint.map_err(Clone::clone)?.relay_call(request).await
     }
     .await;
     result.unwrap_or_else(|error| Response::failure(id, error))

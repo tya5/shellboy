@@ -476,6 +476,17 @@ impl ReadEndpoint {
     ) -> Result<Response<Value>, ApiError> {
         connect(self.0.clone(), command, operation_id, origin).await
     }
+
+    async fn relay_call(&self, mut request: Request) -> Result<Response<Value>, ApiError> {
+        let mut stream = open_transport(&self.0, true)
+            .await?
+            .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
+        let welcome = exchange_hello(&mut stream, &self.0).await?;
+        if !request.operation_id.contains(':') {
+            request.operation_id = format!("{}:{}", welcome.operation_epoch, request.operation_id);
+        }
+        send_request(stream, request, None).await
+    }
 }
 
 /// Return the validated Welcome and response from the same request connection.
@@ -981,6 +992,15 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
         command,
     );
     request.origin = origin;
+    let response = send_request(stream, request, announce).await?;
+    Ok((welcome, response))
+}
+
+async fn send_request<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    request: Request,
+    announce: Option<&mut (dyn FnMut(&str) + Send)>,
+) -> Result<Response<Value>, ApiError> {
     request.validate()?;
     let expected = request.operation_id.clone();
     // The caller learns the chosen ID before anything is sent, so its progress
@@ -1025,7 +1045,7 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     if response.operation_id != expected {
         return Err(uncertain(endpoint_mismatch()));
     }
-    Ok((welcome, response))
+    Ok(response)
 }
 
 /// An explicit data-directory shutdown never uses an inherited environment endpoint.
