@@ -16,11 +16,11 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-#[cfg(unix)]
 mod handler_relay;
 pub use handler_relay::relay_handler_stdio;
 #[cfg(test)]
 pub(crate) use handler_relay::relay_line;
+#[cfg(unix)]
 mod peer;
 mod server;
 pub use server::LocalServer;
