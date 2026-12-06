@@ -1,5 +1,13 @@
 # Development status
 
+## Recent main landings (#597, #598, #603, #611)
+
+- **Instruction layers (#597):** Owners can enable or disable registered layers; capture records the selected membership, and committed changes publish configuration hints.
+- **Thread prune (#598):** People can inspect a bounded, read-only prune preview and explicitly confirm the exact revision-bound deletion; recovery remains bounded and restart-safe.
+- **Owner status paths (#603):** External status reports resolved owner paths, enabling clients launched from another working directory to identify the active owner.
+- **History working directory (#611):** Core records the adopted Turn working directory and uses exact history frames with bounded body text for history readers.
+
+
 ## Release version preflight (#595)
 
 Release, candidate-installer, and upgrade checks now share an exact executable
