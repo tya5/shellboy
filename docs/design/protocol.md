@@ -1499,3 +1499,14 @@ fence. `draft.submit` keeps its separate selected-revision fence.
 
 See [instruction layers](protocol-versions/79.md) for runtime resources and precedence,
 and [layer enabled state](protocol-versions/96.md) for snapshot membership.
+
+### Exact attempt outcome on a History observation (#607)
+
+`history.window` with `include_observation: true` accepts optional `attempt_ids`
+(up to 16 IDs, at most 128 UTF-8 bytes each). The same saved snapshot returns
+`observation.attempt_outcomes`, with one record per requested ID: `attempt_id`
+and `outcome` (`adopted` with `node_id`, `not_adopted`, `live`, or
+`unknown_attempt`). Attempts outside the selected Thread are unknown. `live`
+means the saved outcome is not yet conclusive. Without IDs the field is omitted
+and no attempt lookup runs. The selected TUI uses this observation on cursor
+resync, not for ordinary streaming or History refreshes.

@@ -1904,3 +1904,8 @@ rest. Each filter pages in creation order by default. An empty page with a curso
 still has more candidates to examine.
 
 For atomic CLI attachment sends, see the [User Guide](user-guide.md).
+
+For native `history.window` callers only, an observed window can also reconcile
+lost live preview events: supply the exact visible `attempt_ids` with
+`include_observation`. See [the protocol](../design/protocol.md#exact-attempt-outcome-on-a-history-observation-607)
+for bounds and outcomes. The `shellboy history window` command is unchanged.
