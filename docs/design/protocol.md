@@ -1524,7 +1524,7 @@ Only that child resolves and opens the target; opening and closing a live
 SQLite database descriptor in the owner could release the owner's POSIX locks.
 The reader does not start an owner, invoke a shell, launch descendants, write,
 or persist any transfer state. The request owns the child and cancellation
-(disconnect or owner stop) drops and kills it. Directory and other non-regular
+(disconnect or owner stop) kills and reaps it before releasing request admission. Directory and other non-regular
 file targets are refused. No listing, preview, or archive is created.
 
 The result contains `kind`, `identity` (volume/file keys, size, modification
@@ -1534,6 +1534,6 @@ reader checks the opened handle's identity before and after reading and checks
 that the path still names that identity. A mismatch returns
 `operation_conflict` with reason `file_changed`; discard the partial transfer
 and start again. This detects identity changes, not arbitrary changes beneath an
-unchanged identity; it is not an immutable snapshot. The derived
-`MAX_FILE_PAGE_BYTES` uses the existing `MAX_FRAME_BYTES`, leaving room for the
-response envelope and base64 expansion. There is no separate total file cap.
+unchanged identity; it is not an immutable snapshot. Page capacity comes from the existing `MAX_FRAME_BYTES` minus the encoded
+response envelope, including the returned offset and identity, with room for
+base64 expansion. There is no separate total file cap.
