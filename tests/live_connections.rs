@@ -724,6 +724,7 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
         let replacement = component(&control, &target, "fixture", None, true).await;
         let first_id = first["layer"]["registration_id"].as_str().unwrap().to_owned();
         let replacement_id = replacement["layer"]["registration_id"].as_str().unwrap().to_owned();
+        assert_eq!(replacement["outcome"], "changed");
         assert_ne!(first_id, replacement_id);
         assert_eq!(
             component(&control, &target, "fixture", Some(first_id), false).await["removed"],
