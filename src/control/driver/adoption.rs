@@ -53,6 +53,7 @@ pub(super) async fn adopt_response(
             let node=id();
             let payload = json!({"output":output,"reasoning_epoch":current.epoch,"group_id":group_id});
             history::append_node(&tx,&current.thread,&node,Some(&current.turn),"assistant_response",&payload,&now())?;
+            tx.execute("UPDATE node SET cwd=?2 WHERE id=?1",params![node,current.cwd.to_string_lossy()])?;
             if is_output_limited {
                 tx.execute("UPDATE node SET output_limit_attempt_id=?2 WHERE id=?1",params![node,attempt_id])?;
             }

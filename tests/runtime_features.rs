@@ -6768,6 +6768,14 @@ async fn turn_requests_strictly_append_and_mid_turn_changes_are_appended() {
     let owner = owner_with_retries(root.path(), &url, 1).await;
     let control = Control::new(&owner, root.path().into());
     let thread = thread(&control).await;
+    let initial_cwd = request(
+        &control,
+        Command::ThreadGet(serde_json::from_value(json!({"thread_id":thread})).unwrap()),
+    )
+    .await["cwd"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let first_accepted = send_accepted(&control, &thread, "append task").await;
     let first_turn = first_accepted.turn_id.expect("accepted append Turn");
     let first = incoming(&control, &mut receive).await;
@@ -6838,6 +6846,51 @@ async fn turn_requests_strictly_append_and_mid_turn_changes_are_appended() {
     assert_current_context_once(&fourth.body, &model_changed, "mid-Turn model change");
     fourth.reply.send((200, answer("done"))).unwrap();
     settled(&control, &thread).await;
+    let window = selected_history(&control, &thread).await;
+    let list = request(
+        &control,
+        Command::HistoryList(
+            serde_json::from_value(json!({"thread_id":thread,"limit":100,"excerpt_chars":0}))
+                .unwrap(),
+        ),
+    )
+    .await;
+    let answers: Vec<_> = window
+        .items
+        .iter()
+        .filter(|row| row.kind == "assistant_response")
+        .collect();
+    assert_eq!(answers.len(), 4);
+    for (answer, cwd) in answers.into_iter().zip([
+        initial_cwd.as_str(),
+        initial_cwd.as_str(),
+        moved.to_str().unwrap(),
+        moved.to_str().unwrap(),
+    ]) {
+        assert_eq!(answer.cwd.as_deref(), Some(cwd));
+        let listed = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["node_id"] == answer.node_id)
+            .unwrap();
+        assert_eq!(listed["cwd"], cwd);
+        let body = request(
+            &control,
+            Command::HistoryRead(
+                serde_json::from_value(json!({"node_id":answer.node_id})).unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(body["cwd"], cwd);
+    }
+    assert!(
+        window
+            .items
+            .iter()
+            .filter(|row| row.kind != "assistant_response")
+            .all(|row| row.cwd.is_none())
+    );
     // The next Turn appends without re-announcing unchanged settings.
     send_accepted(&control, &thread, "next turn").await;
     let fifth = incoming(&control, &mut receive).await;
