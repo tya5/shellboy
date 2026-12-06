@@ -67,13 +67,7 @@ pub(super) fn preview_prune_roots<'a>(
                 return Ok(None);
             };
             *budget = left;
-            let released_owner = selected_sources.contains(node.as_str()).then_some(thread);
-            if root.query_row(rusqlite::params![node, released_owner], |r| {
-                r.get::<_, bool>(0)
-            })? {
-                kept.push(source.to_owned());
-                break;
-            }
+            // The Turn root can inspect these same edges; bound them first.
             let mut edges = reverse.query([node])?;
             while let Some(row) = edges.next()? {
                 let Some(left) = budget.checked_sub(1) else {
@@ -83,6 +77,13 @@ pub(super) fn preview_prune_roots<'a>(
                 if row.get::<_, bool>(2)? && !selected.contains(row.get::<_, String>(0)?.as_str()) {
                     stack.push(row.get(1)?);
                 }
+            }
+            let released_owner = selected_sources.contains(node.as_str()).then_some(thread);
+            if root.query_row(rusqlite::params![node, released_owner], |r| {
+                r.get::<_, bool>(0)
+            })? {
+                kept.push(source.to_owned());
+                break;
             }
         }
     }
@@ -139,6 +140,28 @@ mod tests {
                 .wrapping_add(1442695040888963407);
             (self.0 >> 33) % n
         }
+    }
+
+    #[test]
+    fn pruned_reverse_edges_charge_the_qualification_budget() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch("INSERT INTO node(id,kind,created_at) VALUES('source','user','t'),('out','summary','t');
+            INSERT INTO replacement VALUES('r','out','key','1','1','pruned','t');
+            INSERT INTO replacement_source VALUES('r',0,'source',0,NULL);").unwrap();
+        let none = std::collections::HashSet::new();
+        let mut budget = 1;
+        assert!(
+            preview_prune_roots(&db, ["source"], &none, &none, "thread", &mut budget)
+                .unwrap()
+                .is_none()
+        );
+        let mut budget = 2;
+        assert_eq!(
+            preview_prune_roots(&db, ["source"], &none, &none, "thread", &mut budget).unwrap(),
+            Some(vec![])
+        );
+        assert_eq!(budget, 0);
     }
 
     // Random replacement graphs (chains, fan-in, cycles) with live/deleted
