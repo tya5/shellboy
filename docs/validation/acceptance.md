@@ -1,5 +1,19 @@
 # Validation record
 
+## Core v0.25.0 release readiness
+
+The release preparation branch `task/core-release-0250` uses Core `main` source
+cut `5692d5ae9a818d8815693bc82e4f8a23876853d8`. Record results against the
+immutable candidate SHA; source-cut evidence does not qualify the candidate.
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| Source candidate | Untagged | Native IPC 100, owner DB schema 90, CLI contract 1. |
+| Hosted CI on the source cut | Passed | [Run 47640044180](https://github.com/tya5/shellboy/actions/runs/47640044180): Ubuntu, Windows, and both macOS shards on `5692d5a`. |
+| Hosted CI on the release candidate | Pending | No candidate run recorded. |
+| Published packages, installation, upgrade and rollback | Not run | No package, installed binary, real-data upgrade, or rollback verified. |
+| Physical-host checks | Not run | Work-PC startup and real Windows logoff and shutdown were not observed. |
+
 ## Core v0.24.0 release readiness
 
 The release preparation branch `task/core-release-024` uses Core `main` source
