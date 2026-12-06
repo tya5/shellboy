@@ -1911,6 +1911,7 @@ where
                         }
                     }
                     UiAction::ActivateDraft { draft_id } => {
+                        preview_resync = None;
                         selection.activate_draft(draft_id);
                         draft_pause_dirty = true;
                         streams.clear();
@@ -1923,6 +1924,7 @@ where
                         known_view,
 
                     } => {
+                        preview_resync = None;
                         selection.select_thread(thread_id.clone(), generation);
                         streams.clear();
                         stream_retry = None;

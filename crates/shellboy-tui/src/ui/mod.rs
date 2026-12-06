@@ -1200,7 +1200,7 @@ impl<H: Host> UiState<H> {
         self.apply_inner(history);
         if let Some(view) = self.view_for(&thread, generation) {
             use shellboy_protocol::history_reply::HistoryAttemptOutcome;
-            let observed = attempt_outcomes
+            let observed: Vec<_> = attempt_outcomes
                 .iter()
                 .map(|entry| entry.attempt_id.clone())
                 .collect();
@@ -1209,14 +1209,16 @@ impl<H: Host> UiState<H> {
                 .filter(|entry| entry.outcome == HistoryAttemptOutcome::NotAdopted)
                 .filter_map(|entry| view.settle_stream(&entry.attempt_id))
                 .collect::<Vec<_>>();
-            let visible = view.visible_preview_ids();
+            if !observed.is_empty() {
+                let visible = view.visible_preview_ids();
+                self.deferred_actions.push(UiAction::AcceptPreviewResync {
+                    thread_id: thread.clone(),
+                    generation,
+                    observed,
+                    visible,
+                });
+            }
             self.deferred_actions.extend(actions);
-            self.deferred_actions.push(UiAction::AcceptPreviewResync {
-                thread_id: thread.clone(),
-                generation,
-                observed,
-                visible,
-            });
         }
         if let Some(received) = received {
             self.apply_inner(*received);
@@ -8241,6 +8243,52 @@ mod tool_refresh_tests {
         frame(&mut ui, 1);
         ui.apply(end(NotAdopted));
         frame(&mut ui, 0);
+    }
+
+    #[test]
+    fn unresolved_attempts_keep_their_bodies_under_cache_pressure() {
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        ui.config.body_cache_bytes = 0;
+        let generation = ui.view().generation;
+        for i in 0..18 {
+            let text = format!("answer for attempt {i}");
+            ui.apply(UiUpdate::Stream {
+                thread_id: "t".into(),
+                generation,
+                node_id: format!("attempt-{i}"),
+                role: "assistant".into(),
+                base_char_offset: 0,
+                total_chars: text.len(),
+                text,
+                reasoning_ranges: vec![],
+                presentation: NodePresentation::default(),
+                ack: Some(Arc::new(tokio::sync::Notify::new())),
+            });
+        }
+        ui.apply(UiUpdate::PreviewGap {
+            thread_id: "t".into(),
+            generation,
+            attempt_id: None,
+        });
+        let actions = ui.take_deferred_actions();
+        let ids = actions
+            .iter()
+            .find_map(|action| match action {
+                UiAction::ResyncPreview { attempt_ids, .. } => Some(attempt_ids),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(ids.len(), 18);
+        for i in 0..18 {
+            let id = format!("attempt-{i}");
+            assert!(ids.contains(&id));
+            assert!(
+                ui.view().nodes().iter().any(
+                    |node| node.node_id == id && node.text == format!("answer for attempt {i}")
+                )
+            );
+        }
     }
 
     #[test]

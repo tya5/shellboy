@@ -53,14 +53,23 @@ impl PreviewResync {
     }
 
     pub fn accept(&mut self, observed: &[String], visible: &[String]) -> bool {
+        let qualified = observed
+            .iter()
+            .filter(|id| self.unserved.contains(id) || self.recheck.contains(id))
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        let visited_first_pass = self.unserved.iter().any(|id| qualified.contains(id));
+        let still_live = observed
+            .iter()
+            .filter(|id| qualified.contains(id) && visible.contains(id))
+            .cloned()
+            .collect::<Vec<_>>();
         self.unserved
-            .retain(|id| visible.contains(id) && !observed.contains(id));
+            .retain(|id| visible.contains(id) && !qualified.contains(id));
         self.recheck
-            .retain(|id| visible.contains(id) && !observed.contains(id));
-        // Ignore results for an unrelated read or an ID the new selection did not request.
-        self.recheck
-            .extend(observed.iter().filter(|id| visible.contains(id)).cloned());
-        !observed.is_empty() && !self.unserved.is_empty()
+            .retain(|id| visible.contains(id) && !qualified.contains(id));
+        self.recheck.extend(still_live);
+        visited_first_pass && !self.unserved.is_empty()
     }
 }
 
@@ -249,6 +258,24 @@ pub(super) async fn run<H: Host<Error: Clone>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_resync_preserves_failed_batch_then_covers_all_displayed_attempts() {
+        let ids = (0..19).map(|n| format!("attempt-{n}")).collect::<Vec<_>>();
+        let mut ledger = PreviewResync::new("t".into(), 1, ids.clone());
+        let first = ledger.batch();
+        assert_eq!(first.len(), 16);
+        // A failure has no accepted delivery and therefore no acknowledgment.
+        assert_eq!(ledger.batch(), first);
+        let mut visible = ids.clone();
+        visible.remove(0);
+        assert!(ledger.accept(&first, &visible));
+        let second = ledger.batch();
+        assert_eq!([first.clone(), second.clone()].concat(), ids);
+        assert!(!ledger.accept(&second, &visible));
+        assert!(!ledger.batch().contains(&ids[0]));
+        assert_eq!(ledger.batch()[..15], first[1..]);
+    }
 
     #[tokio::test]
     async fn oversized_paused_scope_is_rejected_before_any_owner_read() {
