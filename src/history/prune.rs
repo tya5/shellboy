@@ -14,6 +14,8 @@ use crate::protocol::{ApiError, ErrorCode};
 
 /// Distinct source nodes (and replacements) one prune may cover.
 pub(crate) const CLOSURE_LIMIT: usize = 65_536;
+// Independently bound qualification, including repeated visits to the same closure.
+const QUALIFICATION_LIMIT: usize = 262_144;
 /// Tombstone reason recorded by GC for a node whose only holder was pruned.
 pub(crate) const PRUNED_REASON: &str = "pruned_unreachable";
 
@@ -92,7 +94,7 @@ pub fn prune_thread(
             })
         })
         .transpose()?;
-    let mut remaining_work = CLOSURE_LIMIT * 2;
+    let mut remaining_work = QUALIFICATION_LIMIT;
     let (mut level, already_pruned) = {
         // Drive from the selected ordinal range. LEFT JOIN emits a chargeable
         // row even when a path node has no replacement or registration.
@@ -216,27 +218,43 @@ pub fn prune_thread(
         level = next;
     }
 
-    // A retained original blocks its entire restore unit. Dropping that unit
-    // can restore a provenance root for other units, so requalify the remaining set.
-    let mut kept = HashSet::new();
-    let mut kept_units = 0usize;
-    loop {
-        let originals: std::collections::BTreeSet<_> = chosen
-            .iter()
-            .flat_map(|c| &c.sources)
-            .filter(|id| !facts[*id].retained_marker)
-            .collect();
-        if originals.is_empty() {
-            break;
+    // Keep stable indices while the selected overlay only shrinks.
+    let mut by_output = HashMap::<&str, Vec<usize>>::new();
+    let mut by_source = HashMap::<&str, Vec<usize>>::new();
+    let mut ids = HashSet::new();
+    for (index, unit) in chosen.iter().enumerate() {
+        charge(&mut remaining_work, 1 + unit.sources.len())?;
+        by_output.entry(&unit.output).or_default().push(index);
+        ids.insert(unit.id.as_str());
+        for source in &unit.sources {
+            by_source.entry(source).or_default().push(index);
         }
-        let ids = chosen.iter().map(|c| c.id.as_str()).collect();
-        let selected_sources = chosen
-            .iter()
-            .flat_map(|c| c.sources.iter().map(String::as_str))
-            .collect();
+    }
+    let mut adjacency = vec![Vec::new(); chosen.len()];
+    for (index, unit) in chosen.iter().enumerate() {
+        charge(&mut remaining_work, 1 + unit.sources.len())?;
+        for source in &unit.sources {
+            if let Some(children) = by_output.get(source.as_str()) {
+                charge(&mut remaining_work, children.len())?;
+                adjacency[index].extend_from_slice(children);
+            }
+        }
+    }
+    let mut live = vec![true; chosen.len()];
+    let mut counts: BTreeMap<_, _> = by_source
+        .iter()
+        .map(|(&source, owners)| (source, owners.len()))
+        .collect();
+    let mut kept = HashSet::new();
+    loop {
+        charge(&mut remaining_work, counts.len())?;
+        let selected_sources: HashSet<_> = counts.keys().copied().collect();
         let protected = super::reachability::preview_prune_roots(
             tx,
-            originals.into_iter().map(String::as_str),
+            counts
+                .keys()
+                .copied()
+                .filter(|id| !facts[*id].retained_marker),
             &ids,
             &selected_sources,
             thread,
@@ -247,40 +265,51 @@ pub fn prune_thread(
         if protected.is_empty() {
             break;
         }
-        kept.extend(protected);
-        let previous = chosen.len();
-        chosen.retain(|c| !c.sources.iter().any(|id| kept.contains(id)));
-        // A nested unit is selected only through a surviving top-level unit.
-        let mut by_output = HashMap::<&str, Vec<usize>>::new();
+        let mut drop_units = HashSet::new();
+        for source in protected {
+            let owners = &by_source[source.as_str()];
+            charge(&mut remaining_work, owners.len())?;
+            drop_units.extend(owners.iter().copied().filter(|&index| live[index]));
+            kept.insert(source);
+        }
         let mut frontier = Vec::new();
         for (index, unit) in chosen.iter().enumerate() {
-            by_output.entry(&unit.output).or_default().push(index);
-            if !unit.nested {
+            charge(&mut remaining_work, 1)?;
+            if live[index] && !unit.nested && !drop_units.contains(&index) {
                 frontier.push(index);
             }
         }
         let mut reachable = HashSet::new();
         while let Some(index) = frontier.pop() {
-            if !reachable.insert(index) {
+            charge(&mut remaining_work, 1)?;
+            if !live[index] || drop_units.contains(&index) || !reachable.insert(index) {
                 continue;
             }
-            remaining_work = remaining_work
-                .checked_sub(chosen[index].sources.len())
-                .ok_or_else(too_large)?;
-            for source in &chosen[index].sources {
-                if let Some(nested) = by_output.remove(source.as_str()) {
-                    frontier.extend(nested);
+            charge(&mut remaining_work, adjacency[index].len())?;
+            frontier.extend_from_slice(&adjacency[index]);
+        }
+        for (index, unit) in chosen.iter().enumerate() {
+            charge(&mut remaining_work, 1)?;
+            if live[index] && !reachable.contains(&index) {
+                charge(&mut remaining_work, unit.sources.len())?;
+                live[index] = false;
+                ids.remove(unit.id.as_str());
+                for source in &unit.sources {
+                    let count = counts.get_mut(source.as_str()).expect("active source");
+                    *count -= 1;
+                    if *count == 0 {
+                        counts.remove(source.as_str());
+                    }
                 }
             }
         }
-        let mut index = 0;
-        chosen.retain(|_| {
-            let keep = reachable.contains(&index);
-            index += 1;
-            keep
-        });
-        kept_units += previous - chosen.len();
     }
+    let kept_units = live.iter().filter(|&&active| !active).count();
+    chosen = chosen
+        .into_iter()
+        .zip(live)
+        .filter_map(|(unit, active)| active.then_some(unit))
+        .collect();
     chosen.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     let originals: BTreeMap<_, _> = chosen
         .iter()
@@ -372,12 +401,15 @@ pub fn prune_thread(
     Ok(result)
 }
 
+fn charge(budget: &mut usize, amount: usize) -> Result<(), ApiError> {
+    *budget = budget.checked_sub(amount).ok_or_else(too_large)?;
+    Ok(())
+}
+
 fn too_large() -> ApiError {
     ApiError::new(
         ErrorCode::InputLimit,
-        format!(
-            "prune exceeds the bounded qualification budget ({CLOSURE_LIMIT}); pass an earlier --before"
-        ),
+        "prune exceeds the bounded plan or reply size; pass an earlier --before",
     )
 }
 
