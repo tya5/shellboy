@@ -51,8 +51,6 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-states!(HistoryExportReferenceScope { Internal => "internal", External => "external", Missing => "missing" });
-states!(HistoryExportRole { Current => "current", ReplacedSource => "replaced_source" });
 states!(RunStopSettlementFailure { Storage => "storage", Invariant => "invariant" });
 
 pub const PROTOCOL_VERSION: u32 = 98;
@@ -489,46 +487,11 @@ record!(OperationCancelResult {
     cancel_requested: bool
 });
 pub use shellboy_protocol::history_reply::{HistoryReceivedPage, HistoryReceivedRow};
-record!(HistoryExportPage {items: Vec<HistoryExportRecord>, next_cursor: Option<String>, change_position: u64});
-record!(HistoryExportNode {id: String, order: i64, current_ordinal: Option<i64>, #[serde(skip_serializing_if = "Option::is_none")] payload_json: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] import_origins: Vec<ImportOrigin>, provenance: NodeProvenance});
-record!(ImportOrigin {
-    source_thread_id: String,
-    source_node_id: String,
-    source_provenance: NodeProvenance,
-    source_graph: HistoryExportRelations
-});
-record!(HistoryExportRelations {previous: Vec<HistoryExportReference>, next: Vec<HistoryExportReference>, replacement_groups: Vec<HistoryExportGroup>, replaced_by: Vec<HistoryExportMembership>});
-record!(HistoryExportReference {
-    id: String,
-    scope: HistoryExportReferenceScope
-});
-record!(HistoryExportGroup {id: String, state: String, sources: Vec<HistoryExportSource>});
-record!(HistoryExportSource {
-    ordinal: i64,
-    node: HistoryExportReference
-});
-record!(HistoryExportMembership {
-    group_id: String,
-    ordinal: i64,
-    output: HistoryExportReference
-});
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum HistoryExportRecord {
-    Node {
-        role: HistoryExportRole,
-        node: Box<HistoryExportNode>,
-        relations: HistoryExportRelations,
-        owner_thread_id: Option<String>,
-    },
-    Tombstone {
-        role: HistoryExportRole,
-        node: Box<HistoryExportNode>,
-        relations: HistoryExportRelations,
-        owner_thread_id: Option<String>,
-        reason: String,
-    },
-}
+pub use shellboy_protocol::thread_export::{
+    HistoryExportGroup, HistoryExportMembership, HistoryExportNode, HistoryExportPage,
+    HistoryExportRecord, HistoryExportReference, HistoryExportReferenceScope,
+    HistoryExportRelations, HistoryExportRole, HistoryExportSource, ImportOrigin,
+};
 record!(RelationItem { node_id: String, provenance: NodeProvenance, #[serde(default, skip_serializing_if = "Option::is_none")] replacement_id: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] source_revision: Option<i64>, #[serde(default, skip_serializing_if = "Option::is_none")] source_hash: Option<String> });
 pub const MAX_EVENT_THREAD_FILTER: usize = 64;
 pub const MAX_EVENT_CHANGES: usize = 64;
