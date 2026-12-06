@@ -1230,7 +1230,13 @@ mod tests {
             // Do not send the owner an orderly shutdown signal or close the handler socket.
             child.kill().await.unwrap();
             assert!(!child.wait().await.unwrap().success());
-            assert_eq!(witness.read(&mut [0]).await.unwrap(), 0, "owned handler survived owner death");
+            // Abrupt process death can reset the witness socket on Windows.
+            match witness.read(&mut [0]).await {
+                Ok(0) => {},
+                #[cfg(windows)]
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {},
+                result => panic!("owned handler did not close its witness socket: {result:?}"),
+            }
             let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
             let control = Control::new(&owner, root.path().into());
             let (rpc, receive) = tokio::sync::mpsc::channel(8);
