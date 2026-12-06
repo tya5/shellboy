@@ -254,6 +254,7 @@ async fn drive_inner(
                     &control,
                     &snapshot,
                     &turn_binding.cancel,
+                    &slot.stop,
                     generation,
                     instructions.body(),
                 )
@@ -1030,11 +1031,7 @@ async fn recover_with_observation(
             if let Some(attempt) = attempt {
                 if snapshot.clients.agent(&snapshot.profile).is_some() {
                     let body = json!({"kind":"agent_interrupted","error":error});
-                    let owned: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM model_attempt WHERE id=?1 AND turn_id=?2 AND generation=?3 AND state='inflight' AND json_extract(input_manifest_json,'$.backend_kind')='agent')", params![attempt,snapshot.turn,snapshot.generation], |row| row.get(0))?;
-                    if !owned {
-                        return Err(ApiError::new(ErrorCode::OperationConflict, "Delegated attempt is no longer inflight").into());
-                    }
-                    model::request_path::settle_incomplete_delegated_attempt(&tx, &attempt, body, agent_usage, &now())?;
+                    model::request_path::settle_incomplete_delegated_attempt(&tx, &attempt, (&snapshot.turn, snapshot.generation), body, agent_usage, &now())?;
                 }
                 if let Some(observation) = &observation {
                     observation.persist_trim(&tx, &attempt)?;
@@ -1130,7 +1127,7 @@ async fn try_stop_without_driver(control: &Arc<Control>, run_id: &str) -> Result
             }
             super::live::StoppedRunBoundary::NoMatchingDriver
             | super::live::StoppedRunBoundary::InactiveRunClear => {
-                try_drain_and_stop(control, run_id, None).await?;
+                try_drain_and_stop(control, run_id, None, None).await?;
                 return Ok(());
             }
         }
@@ -1138,7 +1135,7 @@ async fn try_stop_without_driver(control: &Arc<Control>, run_id: &str) -> Result
 }
 
 async fn drain_and_stop(control: &Arc<Control>, run_id: &str, thread: &str) {
-    if let Err(error) = try_drain_and_stop(control, run_id, Some(thread)).await {
+    if let Err(error) = try_drain_and_stop(control, run_id, Some(thread), None).await {
         control.record_stop_settlement_failure(run_id, error).await;
     }
 }
@@ -1149,8 +1146,10 @@ async fn try_drain_and_stop(
     control: &Arc<Control>,
     run_id: &str,
     current_thread: Option<&str>,
+    report: Option<super::state::CancelledAgentAttempt>,
 ) -> Result<(), StorageError> {
     let run_id = run_id.to_owned();
+    let reported_cancellation = report.is_some();
     let preserve_usage_waits = control.store.config.recovery.auto_retry_usage_limit;
     let stop = control.stop.clone();
     let owned = control
@@ -1158,7 +1157,8 @@ async fn try_drain_and_stop(
         .database
         .call(move |db| {
             let tx = db.transaction()?;
-            if preserve_usage_waits
+            if !reported_cancellation
+                && preserve_usage_waits
                 && stop.is_cancelled()
                 && super::usage_limit_retry::preserve_run(&tx, &run_id)?
             {
@@ -1180,6 +1180,13 @@ async fn try_drain_and_stop(
         })
         .await?;
     if owned.is_empty() {
+        if reported_cancellation {
+            return Err(ApiError::new(
+                ErrorCode::OperationConflict,
+                "Run no longer owns the delegated cancellation",
+            )
+            .into());
+        }
         return Ok(());
     }
     let runs: std::collections::HashSet<String> =
@@ -1202,7 +1209,13 @@ async fn try_drain_and_stop(
         .call(move |db| {
             let tx = db.transaction()?;
             let mut keys = Vec::new();
-            super::state::stop_drained_runs(&tx, &owned, stopping_for_shutdown, &mut keys)?;
+            super::state::stop_drained_runs_with_report(
+                &tx,
+                &owned,
+                stopping_for_shutdown,
+                &mut keys,
+                report.as_ref(),
+            )?;
             let mut wakes = Vec::new();
             for (run, _) in &owned {
                 wakes.extend(super::reply::terminal_tx(&tx, run, &now(), &mut keys)?);

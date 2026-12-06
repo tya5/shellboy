@@ -184,6 +184,32 @@ pub(super) fn adopt_attempt(
     }
     .into())
 }
+pub(super) struct CancelledAgentAttempt {
+    pub attempt: String,
+    pub turn: String,
+    pub generation: i64,
+    pub usage: Option<crate::usage::StandardUsage>,
+}
+
+impl CancelledAgentAttempt {
+    pub(super) fn settle(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        run: &str,
+        at: &str,
+    ) -> Result<(), StorageError> {
+        let changed = tx.execute("UPDATE model_attempt SET state='cancelled',ended_at=?5,usage_json=COALESCE(?6,usage_json) WHERE id=?1 AND turn_id=?2 AND generation=?3 AND state='inflight' AND json_extract(input_manifest_json,'$.backend_kind')='agent' AND EXISTS(SELECT 1 FROM turn WHERE id=?2 AND run_id=?4)", params![self.attempt,self.turn,self.generation,run,at,self.usage.map(|usage| usage.to_value().to_string())])?;
+        if changed != 1 {
+            return Err(ApiError::new(
+                ErrorCode::OperationConflict,
+                "Delegated cancellation no longer owns the attempt",
+            )
+            .into());
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn cancel_run_attempts(
     db: &Connection,
     run: &str,
@@ -373,7 +399,17 @@ pub(super) fn stop_drained_runs(
     stopping_for_shutdown: bool,
     keys: &mut Vec<super::wait::wakes::Key>,
 ) -> Result<(), StorageError> {
-    stop_drained_runs_inner(tx, owned, stopping_for_shutdown, None, keys)
+    stop_drained_runs_with_report(tx, owned, stopping_for_shutdown, keys, None)
+}
+
+pub(super) fn stop_drained_runs_with_report(
+    tx: &rusqlite::Transaction<'_>,
+    owned: &[(String, String)],
+    stopping_for_shutdown: bool,
+    keys: &mut Vec<super::wait::wakes::Key>,
+    report: Option<&CancelledAgentAttempt>,
+) -> Result<(), StorageError> {
+    stop_drained_runs_inner(tx, owned, stopping_for_shutdown, None, keys, report)
 }
 
 /// Exact Run stop settlement; unlike startup/owner shutdown this repairs only
@@ -390,6 +426,7 @@ pub(super) fn stop_drained_run_tx(
         false,
         Some(thread),
         keys,
+        None,
     )
 }
 
@@ -399,6 +436,7 @@ fn stop_drained_runs_inner(
     stopping_for_shutdown: bool,
     repair_thread: Option<&str>,
     keys: &mut Vec<super::wait::wakes::Key>,
+    report: Option<&CancelledAgentAttempt>,
 ) -> Result<(), StorageError> {
     use super::wait::wakes::Key;
     for (run, thread) in owned {
@@ -417,6 +455,9 @@ fn stop_drained_runs_inner(
         let mut statement = tx.prepare("UPDATE turn SET state='stopped',ended_at=?2 WHERE run_id=?1 AND state IN ('preparing','running','waiting','recovery_wait') RETURNING id")?;
         for id in statement.query_map(params![run, now()], |row| row.get(0))? {
             keys.push(Key::Turn(id?));
+        }
+        if let Some(report) = report {
+            report.settle(tx, run, &now())?;
         }
         cancel_run_attempts(tx, run, &now())?;
         let mut statement = tx.prepare("UPDATE shell_execution SET state='stopped',output_complete=0,ended_at=?2,end_reason='run_stopped_before_spawn_or_collection' WHERE owner_run_id=?1 AND state IN ('starting','running','stopping') RETURNING id")?;

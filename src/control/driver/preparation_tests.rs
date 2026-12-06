@@ -2003,7 +2003,9 @@ async fn stopping_keeps_queued_input_held_with_the_recorded_reason() {
                 .await
                 .unwrap();
         } else {
-            try_drain_and_stop(&control, &run, None).await.unwrap();
+            try_drain_and_stop(&control, &run, None, None)
+                .await
+                .unwrap();
         }
         control
             .store

@@ -189,6 +189,17 @@ pub(super) async fn acknowledge(
     thread: &str,
     run: &str,
 ) -> Result<(), ApiError> {
+    acknowledge_with_report(control, thread, run, None)
+        .await
+        .map(|_| ())
+}
+
+pub(super) async fn acknowledge_with_report(
+    control: &Arc<Control>,
+    thread: &str,
+    run: &str,
+    report: Option<state::CancelledAgentAttempt>,
+) -> Result<bool, ApiError> {
     let target_thread = thread.to_owned();
     let thread = thread.to_owned();
     let run = run.to_owned();
@@ -212,6 +223,12 @@ pub(super) async fn acknowledge(
         let adopted_group:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM tool_group WHERE turn_id=?1)",[&turn],|r|r.get(0))?;
         // Delegated prompts remain inflight until the handler settles or containment
         // confirms exit. The driver only reaches this barrier after either outcome.
+        if let Some(report) = report {
+            if report.turn != turn {
+                return Err(ApiError::new(ErrorCode::OperationConflict,"Delegated cancellation belongs to a different Turn").into());
+            }
+            report.settle(&tx, &run, &at)?;
+        }
         tx.execute("UPDATE model_attempt SET state='cancelled',ended_at=?2 WHERE turn_id=?1 AND state='inflight' AND json_extract(input_manifest_json,'$.backend_kind')='agent' AND generation=(SELECT generation-1 FROM turn WHERE id=?1)", params![turn,at])?;
         let interrupted_attempt: Option<String> = tx.query_row(
             "SELECT id FROM model_attempt WHERE turn_id=?1 AND kind='conversation' AND (state='cancelled' AND ended_at>=?2 OR json_extract(input_manifest_json,'$.adoption.outcome')='not_adopted') AND generation=(SELECT generation-1 FROM turn WHERE id=?1) ORDER BY started_at DESC,rowid DESC LIMIT 1",
@@ -283,7 +300,7 @@ pub(super) async fn acknowledge(
     if changed {
         control.changed(&target_thread);
     }
-    Ok(())
+    Ok(changed)
 }
 
 #[cfg(all(test, any(unix, windows)))]

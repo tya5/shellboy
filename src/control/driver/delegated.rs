@@ -194,6 +194,7 @@ pub(super) async fn drive(
     control: &Arc<Control>,
     snapshot: &Snapshot,
     cancel: &CancellationToken,
+    stop: &CancellationToken,
     generation: AgentGeneration,
     instructions: Option<&crate::instructions::CapturedHead>,
 ) -> Result<(), ApiError> {
@@ -361,13 +362,16 @@ pub(super) async fn drive(
                         if outcome != Outcome::Cancelled {
                             Ok(cancellation())
                         } else {
-                            if let Some(usage) = usage {
-                                let attempt = attempt.clone();
-                                let turn = snapshot.turn.clone();
-                                let generation = snapshot.generation;
-                                control.store.database.call(move |db| {
-                                    model::request_path::record_cancelled_delegated_usage(db, &attempt, &turn, generation, usage.into())
-                                }).await.map_err(storage_error)?;
+                            let report = || state::CancelledAgentAttempt {
+                                attempt: attempt.clone(), turn: snapshot.turn.clone(),
+                                generation: snapshot.generation, usage: usage.map(Into::into),
+                            };
+                            let settled = !stop.is_cancelled() && super::super::turn_interrupt::acknowledge_with_report(control, &snapshot.thread, &snapshot.run, Some(report())).await?;
+                            if !settled {
+                                if !stop.is_cancelled() {
+                                    return Err(conflict("No ordinary cancellation owns this attempt"));
+                                }
+                                try_drain_and_stop(control, &snapshot.run, Some(&snapshot.thread), Some(report())).await.map_err(storage_error)?;
                             }
                             let _ = terminal.set(Arc::new(Terminal {
                                 finish: finish_digest(&operation, outcome, &session, usage),
