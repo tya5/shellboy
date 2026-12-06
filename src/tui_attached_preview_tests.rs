@@ -339,142 +339,95 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
     owner.shutdown().await.unwrap();
 }
 
-// Prepared fixture rows satisfy the same indexed admission read as a real frame.
-async fn install_preview_attempt(control: &crate::control::Control) {
-    control.store.database.call(|db| {
-        db.execute("UPDATE turn SET state='running' WHERE id='target-run'", [])?;
-        db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at) VALUES('conversation','thread','fixture-attempt','target-run',0,0,'fixture','fixture-model',0,'inflight','{}','2026-11-24T00:00:00Z')", [])?;
-        Ok(())
-    }).await.unwrap();
-}
-
-#[tokio::test]
-async fn native_preview_resync_without_replacement_retires_displayed_suffix() {
-    preview_gap(false).await;
-}
-
-#[tokio::test]
-async fn native_empty_answer_gap_keeps_the_next_live_suffix_marked_incomplete() {
-    preview_gap(true).await;
-}
-
-async fn preview_gap(still_live: bool) {
-    let (root, owner, control, server) = fixture().await;
-    install_preview_attempt(&control).await;
-    let live = control.fixture_live_text("thread");
-    use shellboy_tui::ui::UiState;
-
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selected_reply_recovers_through_native_dispatch_without_another_provider_event() {
+    use crate::{
+        ipc::{Invocation, LocalServer},
+        protocol::{ApiError, Command, ErrorCode, Response},
+        tui_attached_fixture::unbound_fixture,
+    };
+    use ratatui::{Terminal, backend::TestBackend};
+    use shellboy_tui::ui::{UiState, draw};
+    let (root, owner, control) = unbound_fixture("en").await;
+    let reply = uuid::Uuid::new_v4().to_string();
+    control.fixture_selected_reply("thread", reply.clone(), "continuously visible answer");
+    let (rpc, mut calls) = tokio::sync::mpsc::channel::<Invocation>(16);
+    let server = LocalServer::bind(&owner, rpc).await.unwrap();
+    let (dispatch, requests) = tokio::sync::mpsc::channel(16);
+    let serving = tokio::spawn(control.clone().serve(requests));
+    let relay = tokio::spawn(async move {
+        let mut refused = false;
+        while let Some(invocation) = calls.recv().await {
+            if !refused
+                && matches!(&invocation.request.command,
+                Command::ConversationObserve(args) if args.painted.is_some())
+            {
+                refused = true;
+                let _ = invocation.reply.send(Response::failure(
+                    invocation.request.operation_id,
+                    ApiError::new(ErrorCode::InvalidState, "fixture observation refused"),
+                ));
+            } else if dispatch.send(invocation).await.is_err() {
+                break;
+            }
+        }
+    });
     let mut ui =
         UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
-    let (send, receive) =
-        shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(32);
+    let mut terminal = Terminal::new(TestBackend::new(100, 25)).unwrap();
+    let (send, actions) = action_channel::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let bridge = tokio::spawn(run_attached_fixture(
-        control.clone(),
-        receive,
+        control,
+        actions,
         updates,
         root.path().into(),
         owner,
         server,
     ));
+    let mut incoming = Some(incoming);
     for action in ui.select_thread("thread".into()) {
         send.try_send(action).unwrap();
     }
-    let mut incoming = Some(incoming);
-    crate::test_watchdog::watchdog("native preview resync without replacement", async {
-        let deadline = crate::test_watchdog::deadline::Deadline::new("attached preview gap");
-        // This attempt has an empty selected input. Adopt that saved tail
-        // before emitting the single provisional frame.
+    let deadline =
+        crate::test_watchdog::deadline::Deadline::new("selected reply dispatch recovery");
+    crate::test_watchdog::watchdog("selected reply dispatch recovery", async {
+        let mut painted = false;
+        let mut failed = false;
         loop {
             let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-            let tail = matches!(&update, UiUpdate::History {
-                thread_id, generation, append: false, total_nodes: 0, ..
-            } if thread_id == "thread" && *generation == ui.view().generation);
+            let first = matches!(&update, UiUpdate::CurrentView { reply: Some(cut), .. }
+                if cut.requested.is_none() && cut.successor.as_ref().is_some_and(|(stamp, _)| stamp.reply_id == reply));
+            let refusal = matches!(&update, UiUpdate::LoadFailed { message, .. }
+                if message.contains("fixture observation refused"));
+            let recovered = matches!(&update, UiUpdate::CurrentView { reply: Some(cut), .. }
+                if cut.requested.as_ref().is_some_and(|stamp| stamp.reply_id == reply)
+                && matches!(cut.disposition, Some(shellboy_protocol::history_reply::ReplyDisposition::Live)));
             ui.apply(update);
-            if tail && ui.view().turn_id.as_deref() == Some("target-run") {
+            if first || painted {
+                let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+                let visible = frame.buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
+                assert_eq!(visible.matches("continuously visible answer").count(), 1);
+            }
+            if first && !painted {
+                painted = true;
+                send.try_send(UiAction::RenderWidth { width: 81 }).unwrap();
+            }
+            if refusal {
+                assert!(painted);
+                failed = true;
+                // No producer event after the single initial live answer.
+                send.try_send(UiAction::RenderWidth { width: 82 }).unwrap();
+            }
+            if failed && recovered {
                 break;
             }
         }
-        assert!(live.record(0, "provisional suffix", false));
-        while !ui
-            .view()
-            .nodes()
-            .iter()
-            .any(|node| node.text == "provisional suffix")
-        {
-            ui.apply(next_on_blocking_worker(&mut incoming, &deadline).await);
-        }
-        let live = if still_live {
-            // A single oversized reasoning delta evicts the earlier answer.
-            // The owner omits all retained reasoning from the native page.
-            let reasoning = "r".repeat(128 * 1024);
-            assert!(live.record("provisional suffix".len() as u64, &reasoning, true));
-            Some(live)
-        } else {
-            drop(live);
-            control.expire_saved_event_cursor_for_test();
-            None
-        };
-        loop {
-            let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-            let gap = matches!(&update, UiUpdate::PreviewGap { thread_id, generation }
-                if thread_id == "thread" && *generation == ui.view().generation);
-            ui.apply(update);
-            if gap {
-                assert!(
-                    !ui.view()
-                        .nodes()
-                        .iter()
-                        .any(|node| node.node_id == "fixture-attempt")
-                );
-                break;
-            }
-        }
-        if let Some(live) = live {
-            assert!(live.record(
-                ("provisional suffix".len() + 128 * 1024) as u64,
-                "later answer",
-                false
-            ));
-            loop {
-                let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-                ui.apply(update);
-                if let Some(node) = ui
-                    .view()
-                    .nodes()
-                    .iter()
-                    .find(|node| node.text == "later answer")
-                {
-                    assert_eq!(node.node_id, "fixture-attempt");
-                    assert!(
-                        node.presentation.body_extent_unknown,
-                        "missing answer prefix must stay unknown"
-                    );
-                    break;
-                }
-            }
-            control.fixture_end_live_text("thread");
-            loop {
-                let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-                let ended = matches!(&update, UiUpdate::PreviewEnded { attempts, .. }
-                    if attempts.iter().any(|attempt| attempt == "fixture-attempt"));
-                ui.apply(update);
-                if ended {
-                    assert!(
-                        !ui.view()
-                            .nodes()
-                            .iter()
-                            .any(|node| node.node_id == "fixture-attempt")
-                    );
-                    break;
-                }
-            }
-        }
-    })
-    .await
-    .unwrap();
+    }).await.unwrap();
     send.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming.unwrap()).await;
+    relay.await.unwrap();
+    serving.await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

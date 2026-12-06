@@ -1,6 +1,6 @@
 use crate::{
     history_items::ItemKey,
-    history_node::{StreamRebase, UiNode},
+    history_node::UiNode,
     management_state::ManagementContext,
     ui_diagnostics::CopyScope,
     watch::{BrowserMode, WatchActionTarget},
@@ -182,6 +182,7 @@ pub enum UiAction<C> {
         selection_revision: u64,
 
         snapshot: Option<Box<DraftSnapshot>>,
+        reply_scope: crate::ui_update::SelectedReplyScope,
         draft_id: String,
         revision: u64,
         thread_id: Option<String>,
@@ -215,6 +216,7 @@ pub enum UiAction<C> {
         selection_revision: u64,
 
         snapshot: Option<Box<DraftSnapshot>>,
+        reply_scope: crate::ui_update::SelectedReplyScope,
         draft_id: String,
         revision: u64,
         source_thread_id: String,
@@ -256,7 +258,6 @@ pub enum UiAction<C> {
         from_end: bool,
         selection_revision: u64,
     },
-    RebaseStream(Box<StreamRebase>),
     RebaseHistory {
         thread_id: String,
         generation: u64,
@@ -276,6 +277,7 @@ pub enum UiAction<C> {
         generation: u64,
         view_revision: u64,
         known_view: Option<(ViewAnchor, bool)>,
+        reply_scope: crate::ui_update::SelectedReplyScope,
     },
     ActivateDraft {
         draft_id: String,

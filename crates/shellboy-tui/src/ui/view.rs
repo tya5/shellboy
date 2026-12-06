@@ -46,7 +46,6 @@ pub struct ThreadView<H: Host> {
     nodes: Vec<UiNode>,
     pub(super) provisional_nodes: BTreeSet<String>,
     // At most one saved correspondence per retained provisional node.
-    committed_nodes: BTreeMap<String, String>,
     pub before_cursor: Option<String>,
     pub first_ordinal: u64,
     pub selection_revision: u64,
@@ -57,7 +56,7 @@ pub struct ThreadView<H: Host> {
     pub(super) received_window_revision: Option<u64>,
     pub total_nodes: u64,
     saved_tail: Option<(u64, u64, Option<String>)>,
-    unconfirmed_preview: Option<UiNode>,
+    pub(super) reply_demand: Arc<std::sync::Mutex<crate::ui_update::SelectedReplyDemand>>,
     pub(super) painted_reply: Option<shellboy_protocol::command_args::PaintedReply>,
     notice_anchor: Option<(u64, u64, String)>,
     pub status: String,
@@ -389,7 +388,6 @@ impl<H: Host> ThreadView<H> {
             clipboard_pins: Vec::new(),
             nodes: Vec::new(),
             provisional_nodes: BTreeSet::new(),
-            committed_nodes: BTreeMap::new(),
             before_cursor: None,
             first_ordinal: 0,
             selection_revision: 0,
@@ -397,8 +395,8 @@ impl<H: Host> ThreadView<H> {
             received_window_revision: None,
             total_nodes: 0,
             saved_tail: None,
-            unconfirmed_preview: None,
             painted_reply: None,
+            reply_demand: Arc::default(),
             notice_anchor: None,
             status: crate::ui::i18n::local!(language, "入力できます", "Ready for input").into(),
             pending: BTreeMap::new(),
@@ -630,12 +628,15 @@ impl<H: Host> ThreadView<H> {
                     .and_then(|index| usize::try_from(index).ok())
                     .and_then(|index| nodes.get_mut(index))
                 else {
-                    if self.navigation.follow() && !self.navigation.is_rebasing() {
-                        // The tail moved past a saved row; do not append it as live.
-                        self.clear_painted_reply();
-                        return true;
+                    // Window membership is independent of exact Saved. If the
+                    // reply itself anchors this cut, absence is inconsistent.
+                    if !self.navigation.follow()
+                        && self.navigation.anchor.node_id.as_deref() == Some(&id)
+                    {
+                        return false;
                     }
-                    return false;
+                    self.clear_painted_reply();
+                    return true;
                 };
                 if saved.node_id != id {
                     return false;
@@ -714,118 +715,6 @@ impl<H: Host> ThreadView<H> {
             self.on_stream(node);
             self.painted_reply = Some(stamp);
         }
-    }
-
-    fn accepts_preview(&self, source: &crate::presentation::PreviewSource) -> bool {
-        self.saved_tail
-            .as_ref()
-            .is_none_or(|(_, _, tail)| tail == &source.input_through_node_id)
-    }
-
-    pub(super) fn observe_preview(&mut self, frame: UiNode) -> Vec<UiAction<H::ClientOperation>> {
-        if frame
-            .presentation
-            .preview_source
-            .as_ref()
-            .is_some_and(|source| !self.accepts_preview(source))
-        {
-            // Keep the latest bounded frame after acknowledging delivery; a
-            // matching saved install must not depend on a second delta.
-            self.unconfirmed_preview = Some(frame);
-            return Vec::new();
-        }
-        self.clear_unconfirmed_preview();
-        let retired = self.settle_other_streams(&frame.node_id);
-        self.on_stream(frame);
-        retired
-    }
-
-    pub(super) fn clear_unconfirmed_preview(&mut self) {
-        self.unconfirmed_preview = None;
-    }
-
-    fn clear_unconfirmed_attempt(&mut self, attempt: &str) {
-        if self
-            .unconfirmed_preview
-            .as_ref()
-            .is_some_and(|frame| frame.node_id == attempt)
-        {
-            self.clear_unconfirmed_preview();
-        }
-    }
-
-    pub(super) fn reconcile_saved_preview(
-        &mut self,
-        settled: bool,
-        installed_anchor: Option<ViewAnchor>,
-    ) -> Vec<UiAction<H::ClientOperation>> {
-        let retired = self
-            .nodes
-            .iter()
-            .filter(|node| {
-                self.provisional_nodes.contains(&node.node_id)
-                    && self
-                        .painted_reply
-                        .as_ref()
-                        .is_none_or(|reply| reply.reply_id != node.node_id)
-                    && node.role != "received_response"
-                    && (settled
-                        || node
-                            .presentation
-                            .preview_source
-                            .as_ref()
-                            .is_some_and(|source| !self.accepts_preview(source)))
-            })
-            .map(|node| node.node_id.clone())
-            .collect::<Vec<_>>();
-        if settled || !retired.is_empty() {
-            self.activity.clear_receive_observation();
-        }
-        if let Some(anchor) = installed_anchor
-            && self
-                .navigation
-                .anchor
-                .node_id
-                .as_ref()
-                .is_some_and(|id| retired.contains(id))
-        {
-            // The replacement already supplies a saved viewport; retiring the
-            // transient anchor must not start another rebase.
-            self.navigation.anchor = if anchor.node_id.as_ref().is_some_and(|id| {
-                !self.provisional_nodes.contains(id)
-                    && self.nodes.iter().any(|node| &node.node_id == id)
-            }) {
-                anchor
-            } else {
-                ViewAnchor {
-                    node_id: self
-                        .nodes
-                        .iter()
-                        .rev()
-                        .find(|node| !self.provisional_nodes.contains(&node.node_id))
-                        .map(|node| node.node_id.clone()),
-                    char_offset: 0,
-                }
-            };
-            self.navigation.scroll.within = 0;
-        }
-        let mut actions = retired
-            .iter()
-            .filter_map(|id| self.settle_stream(id))
-            .collect::<Vec<_>>();
-        if let Some((_, _, tail)) = &self.saved_tail
-            && self.unconfirmed_preview.as_ref().is_some_and(|frame| {
-                frame
-                    .presentation
-                    .preview_source
-                    .as_ref()
-                    .is_some_and(|source| &source.input_through_node_id == tail)
-            })
-            && let Some(frame) = self.unconfirmed_preview.take()
-        {
-            actions.extend(self.observe_preview(frame));
-        }
-        actions
     }
 
     fn observe_saved_tail(&mut self, nodes: &[UiNode], first: u64, revision: u64, total: u64) {
@@ -990,9 +879,6 @@ impl<H: Host> ThreadView<H> {
             self.observe_saved_tool_results(&nodes, first_ordinal, selection_revision, total_nodes);
         }
         let mut source_changed = false;
-        if self.navigation.follow() && !self.navigation.is_rebasing() {
-            source_changed |= self.retire_committed_preview(&nodes);
-        }
         let previous_tail = self.nodes.last().map(|node| node.node_id.clone());
         if self.navigation.is_rebasing() {
             // A tail refresh cannot replace the frame whose source
@@ -1189,142 +1075,6 @@ impl<H: Host> ThreadView<H> {
             self.navigation.set_unseen(true);
         }
     }
-    pub(super) fn commit_stream_node(
-        &mut self,
-        attempt_id: String,
-        node_id: String,
-        thread_id: String,
-        generation: u64,
-    ) -> Option<UiAction<H::ClientOperation>> {
-        self.clear_unconfirmed_attempt(&attempt_id);
-        if !self.provisional_nodes.contains(&attempt_id) {
-            return None;
-        }
-        // Paused and following previews share the same durable-source binding.
-        // Rebase must not discard or duplicate the preview before hydration.
-        self.committed_nodes
-            .insert(attempt_id.clone(), node_id.clone());
-        if !self.navigation.follow()
-            && self.navigation.anchor.node_id.as_deref() == Some(&attempt_id)
-        {
-            self.navigation.committed_preview = Some((attempt_id, node_id));
-            return self.rebase_preview();
-        }
-        if !self.navigation.follow() {
-            // Retain the whole paused frame, even when its anchor is on a
-            // preceding saved node. Canonical history replaces it atomically.
-            return self.rebase_committed_stream(thread_id, generation);
-        }
-        // A commit identifies the saved source; it does not deliver its body.
-        // Keep paid output across separate queue turns until canonical delivery.
-        self.committed_nodes.insert(attempt_id, node_id);
-        let ready = self
-            .committed_nodes
-            .values()
-            .filter(|saved| {
-                self.nodes.iter().any(|node| {
-                    &node.node_id == *saved
-                        && !node.presentation.body_evicted
-                        && (node.total_chars == 0 || !node.text.is_empty())
-                })
-            })
-            .cloned()
-            .map(|node_id| UiNode {
-                node_id,
-                ..Default::default()
-            })
-            .collect::<Vec<_>>();
-        if self.retire_committed_preview(&ready) {
-            self.mark_source_changed();
-        }
-        self.rebase_committed_stream(thread_id, generation)
-    }
-    fn retire_committed_preview(&mut self, incoming: &[UiNode]) -> bool {
-        let retired = self
-            .committed_nodes
-            .iter()
-            .filter(|(_, saved)| {
-                incoming.iter().any(|node| {
-                    &node.node_id == *saved
-                        && !node.presentation.body_evicted
-                        && (node.total_chars == 0 || !node.text.is_empty())
-                })
-            })
-            .map(|(attempt, _)| attempt.clone())
-            .collect::<Vec<_>>();
-        self.remove_committed_previews(retired)
-    }
-    fn remove_committed_previews(&mut self, retired: Vec<String>) -> bool {
-        for attempt in &retired {
-            self.provisional_nodes.remove(attempt);
-            self.nodes.retain(|node| &node.node_id != attempt);
-            self.committed_nodes.remove(attempt);
-            if self
-                .navigation
-                .committed_preview
-                .as_ref()
-                .is_some_and(|(id, _)| id == attempt)
-            {
-                self.navigation.committed_preview = None;
-            }
-        }
-        !retired.is_empty()
-    }
-    fn rebase_preview(&mut self) -> Option<UiAction<H::ClientOperation>> {
-        if self.navigation.is_rebasing() {
-            return None;
-        }
-        let (attempt, node_id) = self.navigation.committed_preview.clone()?;
-        let Some(node) = self.nodes.iter().find(|node| node.node_id == attempt) else {
-            self.navigation.committed_preview = None;
-            return None;
-        };
-        let source = UiNode {
-            node_id: node.node_id.clone(),
-            role: node.role.clone(),
-            text: node.text.clone(),
-            base_char_offset: node.base_char_offset,
-            total_chars: node.total_chars,
-            reasoning_ranges: node.reasoning_ranges.clone(),
-            presentation: Default::default(),
-        };
-        self.start_rebase_navigation();
-        Some(UiAction::RebaseStream(Box::new(StreamRebase {
-            thread_id: self.thread_id.clone()?,
-            generation: self.generation,
-            view_revision: self.navigation.view_revision,
-            node_id,
-            source,
-            anchor: self.navigation.anchor.clone(),
-        })))
-    }
-    pub(super) fn rebase_committed_stream(
-        &mut self,
-        thread_id: String,
-        generation: u64,
-    ) -> Option<UiAction<H::ClientOperation>> {
-        if !self.navigation.follow()
-            && !self.navigation.is_rebasing()
-            && !self
-                .navigation
-                .anchor
-                .node_id
-                .as_ref()
-                .is_some_and(|id| self.provisional_nodes.contains(id))
-        {
-            // Keep this frame while resolving real ordinals and source
-            // offsets. No provisional ID is sent to history.read.
-            self.start_rebase_navigation();
-            let action = UiAction::RebaseHistory {
-                thread_id,
-                generation,
-                view_revision: self.navigation.view_revision,
-                anchor: self.navigation.anchor.clone(),
-            };
-            return Some(action);
-        }
-        None
-    }
     pub(super) fn on_view_state(&mut self, anchor: ViewAnchor, follow: bool) {
         self.navigation
             .on_event(NavEvent::Restored { anchor, follow });
@@ -1336,9 +1086,6 @@ impl<H: Host> ThreadView<H> {
     }
     pub(super) fn on_node_window(&mut self, view_revision: u64, mut node: UiNode) {
         let node_id_for_reply = node.node_id.clone();
-        let body_ready =
-            !node.presentation.body_evicted && (node.total_chars == 0 || !node.text.is_empty());
-        let mut installed = false;
         if let Some(existing) = self
             .nodes
             .iter_mut()
@@ -1347,7 +1094,6 @@ impl<H: Host> ThreadView<H> {
             if node.presentation.read_revision < existing.presentation.read_revision {
                 return;
             }
-            installed = true;
             let accepted_read = existing
                 .presentation
                 .read_revision
@@ -1360,19 +1106,6 @@ impl<H: Host> ThreadView<H> {
             } else {
                 existing.presentation.read_revision = accepted_read;
                 existing.presentation.anchor_window |= node.presentation.anchor_window;
-            }
-        }
-        // A source-window response does not install an off-page node. Its slot
-        // may have been evicted while this asynchronous read was pending.
-        if installed && body_ready && self.navigation.follow() && !self.navigation.is_rebasing() {
-            let retired = self
-                .committed_nodes
-                .iter()
-                .filter(|(_, saved)| *saved == &node_id_for_reply)
-                .map(|(attempt, _)| attempt.clone())
-                .collect::<Vec<_>>();
-            if self.remove_committed_previews(retired) {
-                self.mark_source_changed();
             }
         }
         if self.navigation.request().is_none()
@@ -1474,9 +1207,6 @@ impl<H: Host> ThreadView<H> {
         }
         self.observe_saved_tool_results(&nodes, first_ordinal, selection_revision, total_nodes);
         let received = self.take_received_previews(&received_bindings);
-        // Rebase is an ordinal update, not proof that a committed stream's
-        // canonical body was fetched. Retire only verified loaded sources.
-        self.retire_committed_preview(&nodes);
         let previews = self
             .nodes
             .drain(..)
@@ -1949,16 +1679,6 @@ impl<H: Host> ThreadView<H> {
             .collect::<BTreeSet<_>>();
         self.provisional_nodes
             .retain(|id| ids.contains(id.as_str()));
-        self.committed_nodes
-            .retain(|attempt, _| self.provisional_nodes.contains(attempt));
-        if self
-            .navigation
-            .committed_preview
-            .as_ref()
-            .is_some_and(|(id, _)| !self.provisional_nodes.contains(id))
-        {
-            self.navigation.committed_preview = None;
-        }
         self.reasoning_expanded
             .retain(|id| ids.contains(id.as_str()));
     }
@@ -1976,34 +1696,14 @@ impl<H: Host> ThreadView<H> {
             .iter()
             .rev()
             .find(|node| {
-                self.provisional_nodes.contains(&node.node_id)
-                    && !self.committed_nodes.contains_key(&node.node_id)
-                    && node.role != "received_response"
+                self.provisional_nodes.contains(&node.node_id) && node.role != "received_response"
             })
             .map(|node| node.node_id.clone())
-    }
-    /// Committed preview IDs name attempts, not history nodes. An offscreen
-    /// preview can be dropped as a unit once its canonical source is saved;
-    /// retaining an empty attempt-ID stub would make later hydration impossible.
-    pub(super) fn discard_committed_previews_except(&mut self, protected: &[String]) -> usize {
-        let before = self.retained_body_bytes(protected);
-        let retired = self
-            .committed_nodes
-            .keys()
-            .filter(|id| !protected.contains(id))
-            .cloned()
-            .collect::<Vec<_>>();
-        if self.remove_committed_previews(retired) {
-            self.mark_source_changed();
-        }
-        before.saturating_sub(self.retained_body_bytes(protected))
     }
     #[cfg(test)]
     pub(super) fn discard_cached_history(&mut self) {
         self.nodes = Vec::new();
-        self.committed_nodes.clear();
         self.provisional_nodes.clear();
-        self.navigation.committed_preview = None;
         self.reasoning_expanded = BTreeSet::new();
         self.mark_source_changed();
     }
@@ -2033,10 +1733,6 @@ impl<H: Host> ThreadView<H> {
             };
             let removed = self.nodes.remove(index);
             let selected = !self.provisional_nodes.remove(&removed.node_id);
-            if let Some((attempt, saved)) = self.committed_nodes.remove_entry(&removed.node_id) {
-                *retained = retained
-                    .saturating_sub(expanded_id_bytes(&attempt) + expanded_id_bytes(&saved));
-            }
             *retained = retained.saturating_sub(removed.metadata_bytes() + removed.cached_bytes());
             if let Some(id) = self.reasoning_expanded.take(&removed.node_id) {
                 *retained = retained.saturating_sub(expanded_id_bytes(&id));
@@ -2099,9 +1795,6 @@ impl<H: Host> ThreadView<H> {
         for id in &self.provisional_nodes {
             bytes += expanded_id_bytes(id);
         }
-        if let Some(node) = &self.unconfirmed_preview {
-            bytes += node_storage_bytes(node) + size_of::<UiNode>();
-        }
         if let Some(scope) = &self.tool_observation_scope {
             bytes += string_vec_bytes(&scope.2);
             if let Some(anchor) = &scope.1 {
@@ -2153,11 +1846,6 @@ impl<H: Host> ThreadView<H> {
             .filter(|node| working.contains(&node.node_id))
         {
             bytes = bytes.saturating_sub(node_storage_bytes(node));
-        }
-        for (attempt, saved) in &self.committed_nodes {
-            if !working.contains(attempt) {
-                bytes = bytes.saturating_add(expanded_id_bytes(attempt) + expanded_id_bytes(saved));
-            }
         }
         for id in &self.reasoning_expanded {
             if !working.contains(id) {
@@ -2365,21 +2053,8 @@ mod owner_tests {
 
 impl<H: Host> ThreadView<H> {
     pub(super) fn settle_stream(&mut self, attempt: &str) -> Option<UiAction<H::ClientOperation>> {
-        self.clear_unconfirmed_attempt(attempt);
-        // A stale terminal read must not discard a source already committed.
-        if self.committed_nodes.contains_key(attempt) {
-            return None;
-        }
         if !self.provisional_nodes.remove(attempt) {
             return None;
-        }
-        if self
-            .navigation
-            .committed_preview
-            .as_ref()
-            .is_some_and(|(id, _)| id == attempt)
-        {
-            self.navigation.committed_preview = None;
         }
         self.nodes.retain(|node| node.node_id != attempt);
         self.mark_source_changed();
@@ -2425,27 +2100,6 @@ impl<H: Host> ThreadView<H> {
                     ..Default::default()
                 },
             })
-            .collect()
-    }
-    pub(super) fn settle_other_streams(
-        &mut self,
-        current: &str,
-    ) -> Vec<UiAction<H::ClientOperation>> {
-        let previous = self
-            .provisional_nodes
-            .iter()
-            .filter(|id| {
-                id.as_str() != current
-                    && !self
-                        .nodes
-                        .iter()
-                        .any(|n| &n.node_id == *id && n.role == "received_response")
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        previous
-            .into_iter()
-            .filter_map(|id| self.settle_stream(&id))
             .collect()
     }
 }
@@ -2572,23 +2226,6 @@ mod identical_projection_tests {
 mod completion_notice_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
-    fn notice(
-        generation: u64,
-        revision: u64,
-        node: &str,
-        message: &str,
-    ) -> UiUpdate<super::test_host::TestError, crate::ui::test_host::FilterFacts> {
-        UiUpdate::HistoryRebaseNotice {
-            thread_id: "thread".into(),
-            generation,
-            view_revision: revision,
-            anchor: ViewAnchor {
-                node_id: Some(node.into()),
-                char_offset: 0,
-            },
-            message: message.into(),
-        }
-    }
     #[test]
     fn receipt_english_preserves_raw_messages_revision_and_terminal_symbols() {
         use crate::ui::text_width;
@@ -2630,30 +2267,6 @@ mod completion_notice_tests {
         text_width::clear_terminal_width();
     }
 
-    #[test]
-    fn completion_notice_requires_the_accepted_owner_revision_anchor_and_paused_view() {
-        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
-        ui.select_thread("thread".into());
-        let generation = ui.view().generation;
-        let revision = ui.view().navigation.view_revision;
-        ui.view_mut().navigation.select_reading();
-        // Model the accepted HistoryWindow, not the initial selection load.
-        ui.view_mut().navigation.set_loading(false);
-        ui.view_mut().navigation.anchor = ViewAnchor {
-            node_id: Some("saved".into()),
-            char_offset: 0,
-        };
-        ui.view_mut().status = "reader moved to latest path".into();
-        ui.apply(notice(generation, revision, "off-path", "wrong"));
-        ui.apply(notice(generation + 1, revision, "saved", "wrong"));
-        ui.apply(notice(generation, revision + 1, "saved", "wrong"));
-        assert_eq!(ui.view().status, "reader moved to latest path");
-        ui.apply(notice(generation, revision, "saved", "verified source"));
-        assert_eq!(ui.view().status, "verified source");
-        ui.view_mut().navigation.request_tail();
-        ui.apply(notice(generation, revision, "saved", "stale after follow"));
-        assert_eq!(ui.view().status, "verified source");
-    }
     #[test]
     fn read_failure_discards_queued_motion_without_automatic_retry() {
         let mut view =
@@ -2897,30 +2510,6 @@ mod completion_notice_tests {
         assert_eq!(view.navigation.anchor.char_offset, 200);
     }
     #[test]
-    fn stream_commit_rebase_does_not_discard_queued_navigation() {
-        let mut view =
-            crate::ui::new_thread_view::<TestHost>(&Facts::default(), std::env::temp_dir());
-        view.thread_id = Some("thread".into());
-        view.navigation.select_reading();
-        view.navigation.anchor = ViewAnchor {
-            node_id: Some("saved".into()),
-            char_offset: 0,
-        };
-        view.navigation.on_event(NavEvent::ReadRequested {
-            ticket: (view.navigation.view_revision, None),
-            pending: None,
-            new_epoch: false,
-        });
-        view.navigation.seed_pending(-4);
-        let action = view.rebase_committed_stream("thread".into(), view.generation);
-        assert!(matches!(action, Some(UiAction::RebaseHistory { .. })));
-        assert_eq!(
-            view.navigation.pending(),
-            -4,
-            "rebase must preserve queued movement"
-        );
-    }
-    #[test]
     fn rejected_navigation_releases_matching_read_and_discards_its_movement() {
         for node_window in [false, true] {
             let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
@@ -2966,204 +2555,9 @@ mod completion_notice_tests {
             assert!(ui.take_deferred_actions().is_empty(), "no automatic retry");
         }
     }
-    #[test]
-    fn initiating_scroll_is_replayed_after_stream_rebase() {
-        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
-        ui.select_thread("thread".into());
-        let generation = ui.view().generation;
-        let text = (0..100)
-            .map(|i| format!("source line {i:03}\n"))
-            .collect::<String>();
-        ui.apply(UiUpdate::Stream {
-            thread_id: "thread".into(),
-            generation,
-            node_id: "attempt".into(),
-            role: "assistant".into(),
-            text: text.clone(),
-            base_char_offset: 0,
-            total_chars: text.chars().count(),
-            reasoning_ranges: vec![],
-            presentation: Default::default(),
-            ack: None,
-        });
-        let offset = "source line 000\n".len() * 50;
-        ui.view_mut().navigation.select_reading();
-        ui.view_mut().navigation.scroll.width = 80;
-        ui.view_mut().navigation.scroll.height = 10;
-        ui.view_mut().navigation.anchor = ViewAnchor {
-            node_id: Some("attempt".into()),
-            char_offset: offset,
-        };
-        ui.apply(UiUpdate::StreamCommitted {
-            thread_id: "thread".into(),
-            generation,
-            attempt_id: "attempt".into(),
-            node_id: "saved".into(),
-        });
-        let original = ui.take_deferred_actions().pop().unwrap();
-        ui.action_rejected(&original);
-        let key = ui.active.clone();
-        let actions =
-            ui.views
-                .get_mut(&key)
-                .unwrap()
-                .scroll(-1, &key, &mut ui.layout_cache, 1024 * 1024);
-        assert!(matches!(actions.as_slice(), [UiAction::RebaseStream(_)]));
-        let revision = ui.view().navigation.view_revision;
-        let saved = UiNode {
-            node_id: "saved".into(),
-            role: "assistant".into(),
-            text: text.clone(),
-            total_chars: text.chars().count(),
-            ..Default::default()
-        };
-        ui.apply(UiUpdate::HistoryWindow {
-            thread_id: "thread".into(),
-            generation,
-            view_revision: revision,
-            nodes: vec![saved],
-            pending: Default::default(),
-            read_revision: 0,
-            first_ordinal: 0,
-            selection_revision: 0,
-            total_nodes: 1,
-            anchor: ViewAnchor {
-                node_id: Some("saved".into()),
-                char_offset: offset,
-            },
-        });
-        assert!(!ui.view().navigation.follow());
-        assert!(
-            ui.view().navigation.anchor.char_offset < offset,
-            "movement must survive the read"
-        );
-        assert_eq!(ui.view().navigation.pending(), 0);
-    }
-    #[test]
-    fn rejected_stream_rebase_can_retry_and_follow_completion_releases_its_correspondence() {
-        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
-        ui.select_thread("thread".into());
-        let generation = ui.view().generation;
-        ui.apply(UiUpdate::Stream {
-            thread_id: "thread".into(),
-            generation,
-            node_id: "attempt".into(),
-            role: "assistant".into(),
-            text: "bounded source".into(),
-            base_char_offset: 0,
-            total_chars: 14,
-            reasoning_ranges: vec![],
-            presentation: Default::default(),
-            ack: None,
-        });
-        ui.view_mut().navigation.select_reading();
-        ui.view_mut().navigation.anchor = ViewAnchor {
-            node_id: Some("attempt".into()),
-            char_offset: 7,
-        };
-        let commit = || UiUpdate::StreamCommitted {
-            thread_id: "thread".into(),
-            generation,
-            attempt_id: "attempt".into(),
-            node_id: "saved".into(),
-        };
-        ui.apply(commit());
-        let action = ui.take_deferred_actions().pop().unwrap();
-        ui.action_rejected(&action);
-        assert!(!ui.view().navigation.is_loading());
-        assert!(ui.view().navigation.committed_preview.is_some());
-        let key = ui.active.clone();
-        let retry =
-            ui.views
-                .get_mut(&key)
-                .unwrap()
-                .scroll(1, &key, &mut ui.layout_cache, 1024 * 1024);
-        assert!(
-            matches!(retry.as_slice(),[UiAction::RebaseStream(request)]if request.source.text=="bounded source"&&request.anchor.char_offset==7)
-        );
-        assert_eq!(ui.view().navigation.pending(), 1);
-        let old_revision = ui.view().navigation.view_revision;
-        ui.event(Event::Key(KeyEvent::new(
-            KeyCode::End,
-            KeyModifiers::CONTROL,
-        )));
-        assert!(ui.view().navigation.follow());
-        assert_ne!(ui.view().navigation.view_revision, old_revision);
-        ui.apply(commit());
-        assert!(!ui.view().committed_nodes.is_empty());
-        assert_eq!(ui.view().nodes()[0].text, "bounded source");
-        // A late accepted window from before Ctrl+End cannot pull follow back.
-        ui.apply(UiUpdate::HistoryWindow {
-            pending: Default::default(),
-            read_revision: 0,
-            thread_id: "thread".into(),
-            generation,
-            view_revision: old_revision,
-            nodes: vec![],
-            first_ordinal: 0,
-            selection_revision: 1,
-            total_nodes: 0,
-            anchor: ViewAnchor {
-                node_id: Some("saved".into()),
-                char_offset: 7,
-            },
-        });
-        assert!(ui.view().navigation.follow());
-    }
 }
 
 impl<H: Host> ThreadView<H> {
-    pub(super) fn retain_incomplete_stream(&mut self, attempt: &str, source: String, kind: &str) {
-        self.committed_nodes.remove(attempt);
-        if self.nodes.iter().any(|n| n.node_id == source) {
-            self.provisional_nodes.remove(attempt);
-            self.nodes.retain(|n| n.node_id != attempt);
-            if self.navigation.anchor.node_id.as_deref() == Some(attempt) {
-                self.navigation.anchor.node_id = Some(source);
-                self.navigation.anchor.char_offset = 0;
-            }
-            self.mark_source_changed();
-            return;
-        }
-        if let Some(node) = self.nodes.iter_mut().find(|n| n.node_id == attempt) {
-            self.provisional_nodes.remove(attempt);
-            self.provisional_nodes.insert(source.clone());
-            if self.navigation.anchor.node_id.as_deref() == Some(attempt) {
-                self.navigation.anchor.node_id = Some(source.clone());
-            }
-            node.node_id = source;
-            node.role = "received_response".into();
-            // Saved Turn state is not part of StreamSettled. Keep the paid
-            // preview neutral until its DB projection confirms recovery_wait.
-            node.presentation.kind = crate::presentation::PresentationKind::Event;
-            node.presentation.event_class = crate::presentation::EventClass::Change;
-            node.presentation.title = if kind == "model_stream_observation" {
-                crate::ui::text_width::glyphs::localized!(
-                    self.language,
-                    "ストリーム差分 · 最終応答は確定済み",
-                    "ストリーム差分 | 最終応答は確定済み",
-                    "Stream delta · Final response is already confirmed",
-                    "Stream delta | Final response is already confirmed"
-                )
-            } else {
-                crate::ui::text_width::glyphs::localized!(
-                    self.language,
-                    "途中で切れた応答（保存済み・会話には含めない） · /received 一覧",
-                    "途中で切れた応答（保存済み・会話には含めない） | /received 一覧",
-                    "Interrupted response (saved; not part of the conversation) · /received List",
-                    "Interrupted response (saved; not part of the conversation) | /received List"
-                )
-            }
-            .into();
-            node.presentation.provisional_stream = false;
-            for block in &mut node.presentation.blocks {
-                block.source_exact = false;
-            }
-            node.presentation.projection_stamp = None;
-            self.mark_source_changed();
-        }
-    }
     pub(super) fn on_incomplete_responses(&mut self, nodes: Vec<(String, UiNode)>) {
         let previous_order = self
             .nodes
@@ -3606,280 +3000,6 @@ mod received_tests {
             assert!(ui.view().thread_id.is_none());
         }
     }
-
-    #[test]
-    fn settled_stream_titles_are_localized_without_changing_raw_text_or_identity() {
-        use crate::ui::text_width;
-        use shellboy_protocol::startup::UiLanguage::{En, Ja};
-        for language in [Ja, En] {
-            for policy in [Some(1), Some(2), None] {
-                text_width::set_terminal_width(policy);
-                for (kind, ja, en) in [
-                    ("model_stream_observation", "ストリーム差分", "Stream delta"),
-                    (
-                        "incomplete_response",
-                        "途中で切れた応答",
-                        "Interrupted response",
-                    ),
-                ] {
-                    let config = Facts {
-                        language,
-                        ..Default::default()
-                    };
-                    let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
-                    ui.view_mut().nodes.push(UiNode {
-                        node_id: "attempt-raw".into(),
-                        role: "assistant".into(),
-                        text: "raw 日本語".into(),
-                        total_chars: 7,
-                        ..Default::default()
-                    });
-                    ui.view_mut().provisional_nodes.insert("attempt-raw".into());
-                    ui.view_mut().retain_incomplete_stream(
-                        "attempt-raw",
-                        "source-raw".into(),
-                        kind,
-                    );
-                    let node = &ui.view().nodes()[0];
-                    assert_eq!(node.node_id, "source-raw");
-                    assert_eq!(node.role, "received_response");
-                    assert_eq!(node.text, "raw 日本語");
-                    assert!(
-                        node.presentation
-                            .title
-                            .contains(if language == Ja { ja } else { en })
-                    );
-                    assert_eq!(node.presentation.title.contains('·'), policy == Some(1));
-                    if kind == "incomplete_response" {
-                        assert!(node.presentation.title.contains("/received"));
-                    }
-                }
-            }
-        }
-        text_width::clear_terminal_width();
-    }
-
-    #[test]
-    fn terminal_failure_keeps_visible_paid_text_and_fresh_generations_own_saved_previews() {
-        let config = Facts {
-            language: shellboy_protocol::startup::UiLanguage::Ja,
-            ..Default::default()
-        };
-        let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
-        ui.select_thread("t".into());
-        let generation = ui.view().generation;
-        ui.apply(UiUpdate::Stream {
-            thread_id: "t".into(),
-            generation,
-            node_id: "a".into(),
-            role: "assistant".into(),
-            text: "受信本文".into(),
-            base_char_offset: 0,
-            total_chars: 4,
-            reasoning_ranges: vec![],
-            presentation: crate::presentation::project_stream_window("受信本文", 0, &[], 80),
-            ack: None,
-        });
-        ui.apply(UiUpdate::StreamSettled {
-            thread_id: "t".into(),
-            generation,
-            attempt_id: "a".into(),
-            received_source: Some(("audit".into(), "incomplete_response".into())),
-            ack: None,
-        });
-        assert_eq!(ui.view().nodes()[0].text, "受信本文");
-        assert_eq!(ui.view().nodes()[0].node_id, "audit");
-        assert!(
-            ui.view().nodes()[0]
-                .presentation
-                .title
-                .contains("途中で切れた応答")
-        );
-        assert_eq!(
-            ui.view().nodes()[0].presentation.kind,
-            crate::presentation::PresentationKind::Event
-        );
-        assert_eq!(
-            ui.view().nodes()[0].presentation.event_class,
-            crate::presentation::EventClass::Change
-        );
-        ui.apply(UiUpdate::Stream {
-            thread_id: "t".into(),
-            generation,
-            node_id: "next".into(),
-            role: "assistant".into(),
-            text: "次".into(),
-            base_char_offset: 0,
-            total_chars: 1,
-            reasoning_ranges: vec![],
-            presentation: Default::default(),
-            ack: Some(Arc::new(tokio::sync::Notify::new())),
-        });
-        assert!(ui.view().nodes().iter().any(|n| n.node_id == "audit"));
-        ui.select_thread("other".into());
-        ui.apply(UiUpdate::IncompleteResponses {
-            thread_id: "t".into(),
-            generation: generation + 100,
-            selection_revision: 0,
-            view_revision: None,
-            root_revision: 0,
-            nodes: vec![],
-        });
-        assert_eq!(ui.view().thread_id.as_deref(), Some("other"));
-    }
-}
-
-#[cfg(test)]
-mod committed_correspondence_tests {
-    use super::*;
-    use crate::ui::test_host::{Facts, TestHost};
-
-    #[test]
-    fn two_commits_resolve_reverse_body_delivery_without_losing_the_other_source() {
-        fn source(id: &str, text: &str, total_chars: usize) -> UiNode {
-            UiNode {
-                node_id: id.into(),
-                role: "assistant".into(),
-                text: text.into(),
-                total_chars,
-                ..Default::default()
-            }
-        }
-        let mut view =
-            crate::ui::new_thread_view::<TestHost>(&Facts::default(), std::env::temp_dir());
-        view.thread_id = Some("thread".into());
-        for (attempt, saved, paid) in [
-            ("attempt-a", "saved-a", "paid A"),
-            ("attempt-b", "saved-b", "paid B"),
-        ] {
-            view.on_stream(source(attempt, paid, paid.chars().count()));
-            view.commit_stream_node(attempt.into(), saved.into(), "thread".into(), 0);
-        }
-        assert_eq!(view.committed_nodes.len(), 2);
-        view.on_history(
-            vec![source("saved-a", "", 7), source("saved-b", "", 7)],
-            None,
-            false,
-            0,
-            1,
-            2,
-        );
-        assert_eq!(view.committed_nodes.len(), 2);
-        assert!(view.nodes().iter().any(|node| node.text == "paid A"));
-        assert!(view.nodes().iter().any(|node| node.text == "paid B"));
-
-        let revision = view.navigation.view_revision;
-        view.on_node_window(revision, source("saved-b", "final B", 7));
-        assert_eq!(view.committed_nodes.len(), 1);
-        assert!(view.committed_nodes.contains_key("attempt-a"));
-        assert!(view.nodes().iter().any(|node| node.text == "paid A"));
-        assert!(!view.nodes().iter().any(|node| node.node_id == "attempt-b"));
-        assert_eq!(
-            view.nodes()
-                .iter()
-                .filter(|node| node.text == "final B")
-                .count(),
-            1
-        );
-        view.on_node_window(revision, source("saved-b", "final B", 7));
-        assert_eq!(
-            view.nodes()
-                .iter()
-                .filter(|node| node.text == "final B")
-                .count(),
-            1
-        );
-        assert!(view.nodes().iter().any(|node| node.text == "paid A"));
-
-        view.on_node_window(revision, source("saved-a", "final A", 7));
-        assert!(view.committed_nodes.is_empty());
-        assert!(view.provisional_nodes.is_empty());
-        assert_eq!(view.nodes().len(), 2);
-        assert_eq!(
-            view.nodes()
-                .iter()
-                .filter(|node| node.text == "final A")
-                .count(),
-            1
-        );
-        assert_eq!(
-            view.nodes()
-                .iter()
-                .filter(|node| node.text == "final B")
-                .count(),
-            1
-        );
-    }
-}
-
-#[cfg(test)]
-mod evicted_committed_source_tests {
-    use super::*;
-    use crate::ui::test_host::{Facts, TestHost};
-
-    #[test]
-    fn an_evicted_canonical_slot_cannot_retire_the_paid_preview_from_a_late_window() {
-        let mut view =
-            crate::ui::new_thread_view::<TestHost>(&Facts::default(), std::env::temp_dir());
-        view.thread_id = Some("thread".into());
-        view.on_stream(UiNode {
-            node_id: "attempt".into(),
-            role: "assistant".into(),
-            text: "paid body".into(),
-            total_chars: 9,
-            ..Default::default()
-        });
-        view.commit_stream_node("attempt".into(), "saved".into(), "thread".into(), 0);
-        view.on_history(
-            vec![UiNode {
-                node_id: "saved".into(),
-                total_chars: 10,
-                ..Default::default()
-            }],
-            None,
-            false,
-            0,
-            1,
-            1,
-        );
-        let pending_revision = view.navigation.view_revision;
-        // Same effect as a page refresh/edge eviction while the window read
-        // waits: generation/view_revision stay valid, but its slot is gone.
-        view.nodes.retain(|node| node.node_id != "saved");
-        view.on_node_window(
-            pending_revision,
-            UiNode {
-                node_id: "saved".into(),
-                role: "assistant".into(),
-                text: "final body".into(),
-                total_chars: 10,
-                ..Default::default()
-            },
-        );
-        assert_eq!(view.nodes().len(), 1);
-        assert_eq!(view.nodes()[0].text, "paid body");
-        assert!(view.committed_nodes.contains_key("attempt"));
-        assert!(view.provisional_nodes.contains("attempt"));
-        view.on_history(
-            vec![UiNode {
-                node_id: "saved".into(),
-                role: "assistant".into(),
-                text: "final body".into(),
-                total_chars: 10,
-                ..Default::default()
-            }],
-            None,
-            false,
-            0,
-            2,
-            1,
-        );
-        assert_eq!(view.nodes().len(), 1);
-        assert_eq!(view.nodes()[0].node_id, "saved");
-        assert_eq!(view.nodes()[0].text, "final body");
-        assert!(view.committed_nodes.is_empty());
-        assert!(view.provisional_nodes.is_empty());
-    }
 }
 
 pub(super) fn opt_string_bytes(value: &Option<String>) -> usize {
@@ -4092,48 +3212,6 @@ mod retention_regressions {
     }
 
     #[test]
-    fn follow_window_keeps_paid_stream_until_canonical_body_is_installed() {
-        let mut view = view();
-        view.on_history(vec![node("old", "previous Turn", 1)], None, false, 0, 1, 1);
-        view.on_stream(node("attempt", "current paid response", 0));
-        view.commit_stream_node("attempt".into(), "saved".into(), "thread".into(), 0);
-        let mut unloaded = node("saved", "", 2);
-        unloaded.total_chars = 21;
-        assert!(!view.on_history_window(
-            vec![node("old", "previous Turn", 2), unloaded],
-            0,
-            2,
-            2,
-            ViewAnchor::default(),
-            false
-        ));
-        assert!(view.navigation.follow());
-        assert!(
-            view.nodes
-                .iter()
-                .any(|n| n.node_id == "attempt" && n.text == "current paid response")
-        );
-        assert!(view.committed_nodes.contains_key("attempt"));
-        view.on_history_window(
-            vec![
-                node("old", "previous Turn", 3),
-                node("saved", "current paid response", 3),
-            ],
-            0,
-            2,
-            2,
-            ViewAnchor::default(),
-            false,
-        );
-        assert!(view.navigation.follow());
-        assert!(!view.nodes.iter().any(|n| n.node_id == "attempt"));
-        assert!(
-            view.nodes
-                .iter()
-                .any(|n| n.node_id == "saved" && n.text == "current paid response")
-        );
-    }
-    #[test]
     fn disjoint_visible_and_current_working_regions_keep_both_page_edges() {
         let mut view = view();
         view.on_history(
@@ -4150,29 +3228,6 @@ mod retention_regressions {
         view.trim_page_edges(&["n0".into(), "n7".into()], &mut retained, 0);
         assert_eq!(view.nodes.first().unwrap().node_id, "n0");
         assert_eq!(view.nodes.last().unwrap().node_id, "n7");
-    }
-    #[test]
-    fn only_offscreen_committed_previews_are_discarded_as_complete_units() {
-        let mut view = view();
-        view.on_history(vec![node("base", "saved", 1)], None, false, 0, 1, 1);
-        for (attempt, saved) in [("shown", "saved-shown"), ("offscreen", "saved-offscreen")] {
-            view.on_stream(node(attempt, "paid output", 0));
-            view.commit_stream_node(attempt.into(), saved.into(), "thread".into(), 0);
-        }
-        view.on_stream(node("inflight", "uncommitted output", 0));
-        view.discard_committed_previews_except(&["shown".into(), "inflight".into()]);
-        assert!(
-            view.nodes
-                .iter()
-                .any(|n| n.node_id == "shown" && !n.text.is_empty())
-        );
-        assert!(
-            view.nodes
-                .iter()
-                .any(|n| n.node_id == "inflight" && !n.text.is_empty())
-        );
-        assert!(!view.nodes.iter().any(|n| n.node_id == "offscreen"));
-        assert!(!view.committed_nodes.contains_key("offscreen"));
     }
     #[test]
     fn overlapping_follow_windows_preserve_uncommitted_streams() {

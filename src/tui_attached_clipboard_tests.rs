@@ -123,6 +123,7 @@ async fn clipboard_image_is_leased_then_sent_atomically_and_copy_uses_original_b
         selection_revision: 0,
 
         snapshot: None,
+        reply_scope: Default::default(),
         draft_id: "image-draft".into(),
         revision: 1,
         thread_id: None,
