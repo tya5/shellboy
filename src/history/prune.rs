@@ -119,15 +119,15 @@ pub fn prune_thread(
     let mut nested = false;
     let mut facts = HashMap::<String, Original>::new();
     let mut edges = CLOSURE_LIMIT;
+    let mut remaining_work = CLOSURE_LIMIT * 2;
     while !level.is_empty() {
         level.retain(|(id, _, _)| visited.insert(id.clone()));
         if visited.len() > CLOSURE_LIMIT {
             return Err(too_large());
         }
-        let held_elsewhere = held_by_other_live_threads(tx, thread, &level)?;
         let mut next: Vec<(String, String, bool)> = Vec::new();
         for (id, output, spill) in level {
-            if held_elsewhere.contains(&id) {
+            if held_by_other_live_thread(tx, thread, &id, &output, &mut remaining_work)? {
                 if spill {
                     shared_spills += 1;
                 } else {
@@ -198,7 +198,6 @@ pub fn prune_thread(
     // can restore a provenance root for other units, so requalify the remaining set.
     let mut kept = HashSet::new();
     let mut kept_units = 0usize;
-    let mut remaining_work = CLOSURE_LIMIT * 2;
     loop {
         let originals: std::collections::BTreeSet<_> = chosen
             .iter()
@@ -360,42 +359,34 @@ fn too_large() -> ApiError {
     )
 }
 
-/// Replacements in `level` that another live Thread holds: a registration, or
-/// the output on that Thread's selected path (a fork made after adoption).
-fn held_by_other_live_threads(
+/// Charge each indexed registration or path row before testing whether it holds the unit.
+fn held_by_other_live_thread(
     tx: &Transaction<'_>,
     thread: &str,
-    level: &[(String, String, bool)],
-) -> Result<HashSet<String>, ApiError> {
-    let mut held = HashSet::new();
-    if level.is_empty() {
-        return Ok(held);
-    }
-    let ids: Vec<&str> = level.iter().map(|(id, _, _)| id.as_str()).collect();
-    // thread_replacement has no reverse index: one scan per level, not per row.
-    let mut statement = tx
-        .prepare("SELECT DISTINCT tr.replacement_id FROM thread_replacement tr JOIN thread t ON t.id=tr.thread_id WHERE tr.thread_id<>?2 AND t.deleted_at IS NULL AND tr.replacement_id IN (SELECT value FROM json_each(?1))")
-        .map_err(sql_error)?;
-    for id in statement
-        .query_map(
-            params![serde_json::to_string(&ids).expect("ids serialize"), thread],
-            |r| r.get::<_, String>(0),
-        )
-        .map_err(sql_error)?
-    {
-        held.insert(id.map_err(sql_error)?);
-    }
-    for (id, output, _) in level {
-        let on_path: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM thread_path p JOIN thread t ON t.id=p.thread_id WHERE p.node_id=?1 AND p.thread_id<>?2 AND t.deleted_at IS NULL)",
-                params![output, thread],
-                |r| r.get(0),
-            )
-            .map_err(sql_error)?;
-        if on_path {
-            held.insert(id.clone());
+    replacement: &str,
+    output: &str,
+    budget: &mut usize,
+) -> Result<bool, ApiError> {
+    for (sql, id) in [
+        (
+            "SELECT h.thread_id,t.deleted_at IS NULL FROM thread_replacement h INDEXED BY thread_replacement_reverse CROSS JOIN thread t ON t.id=h.thread_id WHERE h.replacement_id=?1",
+            replacement,
+        ),
+        (
+            "SELECT h.thread_id,t.deleted_at IS NULL FROM thread_path h INDEXED BY thread_path_node CROSS JOIN thread t ON t.id=h.thread_id WHERE h.node_id=?1",
+            output,
+        ),
+    ] {
+        let mut statement = tx.prepare_cached(sql).map_err(sql_error)?;
+        let mut rows = statement.query([id]).map_err(sql_error)?;
+        while let Some(row) = rows.next().map_err(sql_error)? {
+            *budget = budget.checked_sub(1).ok_or_else(too_large)?;
+            if row.get::<_, String>(0).map_err(sql_error)? != thread
+                && row.get::<_, bool>(1).map_err(sql_error)?
+            {
+                return Ok(true);
+            }
         }
     }
-    Ok(held)
+    Ok(false)
 }
