@@ -5372,24 +5372,30 @@ async fn thread_auto_compact_override_replaces_the_connection_threshold_for_that
     assert!(proactive_events(&control, &thread).await.is_empty());
     set_thread_auto_compact(&control, &thread, "").await;
     send(&control, &thread, "after clear").await;
-    let mut summaries = 0;
-    loop {
-        let next = incoming(&control, &mut receive).await;
-        if next.kind() == ProviderRequestKind::Summary {
-            summaries += 1;
-            assert!(summaries <= 4, "bounded summary requests");
-            next.reply
-                .send((200, answer("## 目的\nSummarized")))
-                .unwrap();
-            continue;
-        }
-        next.reply
-            .send((200, answer_with_usage("done", 10)))
-            .unwrap();
-        break;
-    }
+    // The automatic summary runs independently of the ordinary request.
+    // Keep both responses gated until we observe the committed trigger.
+    let ordinary = incoming_ordinary(&control, &mut receive).await;
+    let summary = incoming_summary(&control, &mut receive).await;
+    let events = proactive_events(&control, &thread).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    let attempt = events[0]["attempt_id"].as_str().expect("automatic attempt");
+    assert_eq!(events[0]["trigger"]["auto_at_tokens"], 100);
+    assert_eq!(events[0]["trigger"]["input_tokens"], 150);
+    ordinary
+        .reply
+        .send((200, answer_with_usage("done", 10)))
+        .unwrap();
+    summary
+        .reply
+        .send((200, answer("## 目的\nSummarized")))
+        .unwrap();
     settled(&control, &thread).await;
-    assert_eq!(summaries, 1, "clearing restores the connection threshold");
+    automatic_report_finished(&control, attempt).await;
+    assert_eq!(
+        summary_request_count_for_thread(&control, &thread).await,
+        1,
+        "clearing restores the connection threshold"
+    );
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
     server.abort();
