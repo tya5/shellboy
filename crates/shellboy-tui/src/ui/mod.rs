@@ -8094,6 +8094,20 @@ mod tool_refresh_tests {
         assert_eq!(ui.view().nodes()[0].node_id, "preview");
         assert_eq!(ui.view().delivery_read_revision, 0);
         assert!(ui.take_deferred_actions().is_empty());
+        ui.apply(UiUpdate::StreamCommitted {
+            thread_id: thread_id.clone(),
+            generation,
+            attempt_id: "preview".into(),
+            node_id: "saved".into(),
+        });
+        let current = ui.view().navigation.view_revision;
+        assert!(
+            ui.take_deferred_actions()
+                .iter()
+                .any(|action| matches!(action,
+                    UiAction::RebaseStream(request) if request.node_id == "saved"
+                ))
+        );
         send(window(current, 3, "saved"));
         send(frame()); // An already rendered old frame arrives after the new window.
         ui.apply(receive());
@@ -8122,7 +8136,7 @@ mod tool_refresh_tests {
     #[test]
     fn adopted_answer_renders_in_every_frame_until_canonical_replacement() {
         use ratatui::{Terminal, backend::TestBackend};
-        use shellboy_protocol::event_reply::EventAttemptOutcome::{Adopted, NotAdopted};
+        use shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted;
 
         const ANSWER: &str = "A visible answer";
         let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
