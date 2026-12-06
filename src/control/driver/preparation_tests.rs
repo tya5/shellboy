@@ -3509,20 +3509,11 @@ async fn backend_session_is_atomic_with_answer_adoption() {
             {"type":"message", "role":"assistant", "content":[{"type":"output_text","text":"answer"}]}
         ]
     }), true).unwrap();
-    model::request_path::persist_received_attempt(
-        &control.store.database,
-        attempt,
-        model::request_path::AttemptKind::Conversation,
-        false,
-        &Ok(response.clone()),
-    )
-    .await
-    .unwrap();
     control.store.database.call(|db| {
         db.execute_batch("CREATE TRIGGER refuse_agent_answer BEFORE INSERT ON node WHEN NEW.kind='assistant_response' BEGIN SELECT RAISE(ABORT, 'fixture answer write refused'); END;")?;
         Ok(())
     }).await.unwrap();
-    let adopt = || {
+    let adopt = |operation: &str, session: &str| {
         adoption::adopt_answer(
             &control,
             &snapshot,
@@ -3532,7 +3523,10 @@ async fn backend_session_is_atomic_with_answer_adoption() {
             adoption::AdoptionEffects {
                 group: None,
                 partial_attempts: Vec::new(),
-                backend_session: Some("opaque-session".into()),
+                delegated: Some(adoption::DelegatedFinish {
+                    operation: operation.into(),
+                    backend_session: Some(session.into()),
+                }),
             },
         )
     };
@@ -3553,7 +3547,7 @@ async fn backend_session_is_atomic_with_answer_adoption() {
             Ok((session, answer_count))
         })
     };
-    assert!(adopt().await.is_err());
+    assert!(adopt("finish", "opaque-session").await.is_err());
     assert_eq!(read().await.unwrap(), (None, 0));
     control
         .store
@@ -3564,9 +3558,15 @@ async fn backend_session_is_atomic_with_answer_adoption() {
         })
         .await
         .unwrap();
-    assert!(adopt().await.unwrap());
+    assert!(adopt("finish", "opaque-session").await.unwrap());
     assert_eq!(read().await.unwrap(), (Some("opaque-session".into()), 1));
-    assert!(!adopt().await.unwrap());
+    assert!(adopt("finish", "opaque-session").await.unwrap());
+    for (operation, session) in [("finish", "changed"), ("different", "opaque-session")] {
+        assert_eq!(
+            adopt(operation, session).await.unwrap_err().code,
+            ErrorCode::OperationConflict
+        );
+    }
     assert_eq!(read().await.unwrap(), (Some("opaque-session".into()), 1));
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();

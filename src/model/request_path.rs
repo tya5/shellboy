@@ -854,6 +854,24 @@ pub(crate) fn fail_attempt(
     Ok(AttemptTransition::Applied)
 }
 
+pub(crate) fn complete_delegated_attempt(
+    tx: &rusqlite::Transaction<'_>,
+    attempt: &str,
+    raw: &Value,
+    at: &str,
+) -> Result<(), StorageError> {
+    write_outcome(
+        tx,
+        attempt,
+        &json!({"raw_response":raw}),
+        "completed",
+        at,
+        None,
+        None,
+    )?;
+    Ok(())
+}
+
 fn write_outcome(
     db: &SqlConnection,
     attempt: &str,

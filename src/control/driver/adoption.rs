@@ -18,7 +18,7 @@ pub(super) async fn adopt_response(
         AdoptionEffects {
             group,
             partial_attempts,
-            backend_session: None,
+            delegated: None,
         },
     )
     .await
@@ -27,6 +27,11 @@ pub(super) async fn adopt_response(
 pub(super) struct AdoptionEffects {
     pub(super) group: Option<String>,
     pub(super) partial_attempts: Vec<String>,
+    pub(super) delegated: Option<DelegatedFinish>,
+}
+
+pub(super) struct DelegatedFinish {
+    pub(super) operation: String,
     pub(super) backend_session: Option<String>,
 }
 
@@ -41,7 +46,7 @@ pub(super) async fn adopt_answer(
     let AdoptionEffects {
         group,
         partial_attempts,
-        backend_session,
+        delegated,
     } = effects;
     let current = snapshot.clone();
     let stream_observation = response.stream_observation.as_ref().map(|observation| {
@@ -62,25 +67,54 @@ pub(super) async fn adopt_answer(
     let is_output_limited = output_limit.is_some();
     let group_id = group;
     let attempt_id = attempt.to_owned();
+    let delegated = delegated.map(|finish| {
+        let digest = crate::digest::sha256_hex(
+            json!({
+                "response":response.raw,"backend_session":finish.backend_session,
+            })
+            .to_string(),
+        );
+        (finish, digest, response.raw.clone())
+    });
     let index = control.index.clone();
     let successful_attachments = prepared;
     use shellboy_protocol::event_reply::EventAttemptOutcome;
     let wait_wakes = control.waits.keyed.clone();
     let adoption=control.store.database.call(move|db|{
             let tx=db.transaction()?;
+            if let Some((finish, digest, _)) = &delegated {
+                let receipt: Option<(String, String)> = tx.query_row(
+                    "SELECT json_extract(input_manifest_json,'$.agent_finish.operation'),json_extract(input_manifest_json,'$.agent_finish.digest') FROM model_attempt WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND json_type(input_manifest_json,'$.agent_finish')='object'",
+                    params![attempt_id,current.thread,current.turn,current.generation], |row| Ok((row.get(0)?,row.get(1)?)),
+                ).optional()?;
+                if let Some((operation, previous)) = receipt {
+                    if operation != finish.operation || previous != *digest {
+                        return Err(ApiError::new(ErrorCode::OperationConflict,"Delegated finish does not match the accepted operation").into());
+                    }
+                    return Ok((None,true));
+                }
+            }
             let live:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn u JOIN run r ON r.id=u.run_id WHERE u.id=?1 AND u.generation=?2 AND r.state='live' AND u.state='running')",params![current.turn,current.generation],|r|r.get(0))?;
             if !live {
                 let rejected = reject_adoption(&tx,&current,&attempt_id)?;
                 tx.commit()?;
-                return Ok(rejected.then_some(EventAttemptOutcome::NotAdopted));
+                return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
+            }
+            if let Some((finish, digest, raw)) = &delegated {
+                let changed = tx.execute(
+                    "UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.agent_finish',json_object('operation',?5,'digest',?6)) WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND kind='conversation' AND state='inflight'",
+                    params![attempt_id,current.thread,current.turn,current.generation,finish.operation,digest],
+                )?;
+                if changed != 1 { return Ok((None,false)); }
+                model::request_path::complete_delegated_attempt(&tx,&attempt_id,raw,&now())?;
             }
             if crate::control::state::adopt_attempt(&tx, &attempt_id)?
                 != crate::control::state::AttemptTransition::Applied {
-                return Ok(None);
+                return Ok((None,false));
             }
             // A session belongs to the connection cut that produced the answer.
             // A later settings edit may still permit History adoption, but not retarget that session.
-            if let Some(session) = backend_session {
+            if let Some((finish, _, _)) = &delegated && let Some(session) = &finish.backend_session {
                 tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND profile_revision=?4 AND deleted_at IS NULL",params![current.thread,session,current.profile,current.profile_revision])?;
             }
             save_partial_attempts(&tx,&current,&partial_attempts)?;
@@ -118,8 +152,12 @@ pub(super) async fn adopt_answer(
             use crate::control::wait::wakes::Key;
             if completed { wait_wakes.publish([Key::Turn(current.turn)]); }
             if !current.receipts.is_empty() { wait_wakes.publish([Key::CallerInput(current.thread)]); }
-            Ok(Some(EventAttemptOutcome::Adopted))
+            Ok((Some(EventAttemptOutcome::Adopted),false))
         }).await.map_err(storage_error)?;
+    let (adoption, replay) = adoption;
+    if replay {
+        return Ok(true);
+    }
     if let Some(outcome) = adoption {
         control.record_attempt_end(&snapshot.thread, attempt, outcome, output_limit);
     }
