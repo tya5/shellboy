@@ -30,6 +30,7 @@ pub mod service;
 pub mod shell_reply;
 pub mod startup;
 pub mod states;
+pub mod thread_export;
 pub mod thread_filter;
 pub mod thread_reply;
 pub mod tool_description;
