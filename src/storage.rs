@@ -1336,11 +1336,6 @@ impl DbWorker {
         Ok(reply)
     }
 
-    #[cfg(test)]
-    pub(crate) fn foreground_waiting_for_test(&self) -> usize {
-        self.shared.foreground_waiting.load(Ordering::Acquire)
-    }
-
     /// Nonblocking foreground admission for callers which must preserve input when full.
     pub fn try_call<T, F>(&self, operation: F) -> Result<DbReply<T>, StorageError>
     where
