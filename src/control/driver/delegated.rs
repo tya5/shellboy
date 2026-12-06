@@ -194,7 +194,6 @@ pub(super) async fn drive(
     control: &Arc<Control>,
     snapshot: &Snapshot,
     cancel: &CancellationToken,
-    stop: &CancellationToken,
     generation: AgentGeneration,
     instructions: Option<&crate::instructions::CapturedHead>,
 ) -> Result<(), ApiError> {
@@ -366,12 +365,14 @@ pub(super) async fn drive(
                                 attempt: attempt.clone(), turn: snapshot.turn.clone(),
                                 generation: snapshot.generation, usage: usage.map(Into::into),
                             };
-                            let settled = !stop.is_cancelled() && super::super::turn_interrupt::acknowledge_with_report(control, &snapshot.thread, &snapshot.run, Some(report())).await?;
-                            if !settled {
-                                if !stop.is_cancelled() {
+                            match super::super::turn_interrupt::acknowledge_with_report(control, &snapshot.thread, &snapshot.run, Some(report())).await? {
+                                super::super::turn_interrupt::CancellationSettlement::Interrupted => (),
+                                super::super::turn_interrupt::CancellationSettlement::RunStopping => {
+                                    try_drain_and_stop(control, &snapshot.run, Some(&snapshot.thread), Some(report())).await.map_err(storage_error)?;
+                                }
+                                super::super::turn_interrupt::CancellationSettlement::NotOwned => {
                                     return Err(conflict("No ordinary cancellation owns this attempt"));
                                 }
-                                try_drain_and_stop(control, &snapshot.run, Some(&snapshot.thread), Some(report())).await.map_err(storage_error)?;
                             }
                             let _ = terminal.set(Arc::new(Terminal {
                                 finish: finish_digest(&operation, outcome, &session, usage),

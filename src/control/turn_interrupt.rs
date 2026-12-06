@@ -194,22 +194,32 @@ pub(super) async fn acknowledge(
         .map(|_| ())
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) enum CancellationSettlement {
+    Interrupted,
+    RunStopping,
+    NotOwned,
+}
+
 pub(super) async fn acknowledge_with_report(
     control: &Arc<Control>,
     thread: &str,
     run: &str,
     report: Option<state::CancelledAgentAttempt>,
-) -> Result<bool, ApiError> {
+) -> Result<CancellationSettlement, ApiError> {
     let target_thread = thread.to_owned();
     let thread = thread.to_owned();
     let run = run.to_owned();
     let wait_wakes = control.waits.keyed.clone();
     let changed=control.store.database.call(move|db|{
         let tx=db.transaction()?;
+        if report.is_some() && tx.query_row("SELECT EXISTS(SELECT 1 FROM run WHERE id=?1 AND thread_id=?2 AND state='stopping')", params![run,thread], |row| row.get::<_,bool>(0))? {
+            return Ok(CancellationSettlement::RunStopping);
+        }
         let interrupted:Option<(String,String)>=tx.query_row("SELECT u.id,u.interrupt_requested_at FROM turn u JOIN run r ON r.id=u.run_id WHERE u.thread_id=?1 AND u.run_id=?2 AND r.state='live' AND u.state IN ('preparing','running','waiting','recovery_wait') AND u.interrupt_requested_at IS NOT NULL",params![thread,run],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-        let Some((turn,requested_at))=interrupted else{return Ok(false);};
+        let Some((turn,requested_at))=interrupted else{return Ok(CancellationSettlement::NotOwned);};
         let group_running:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM tool_group WHERE turn_id=?1 AND state<>'completed')",[&turn],|r|r.get(0))?;
-        if group_running{return Ok(false);}
+        if group_running{return Ok(CancellationSettlement::NotOwned);}
         let at=state::now();
         // Settle only notifications that were already in this Turn's input.
         let admitted:Vec<String>=tx.prepare("SELECT event_id FROM delivery WHERE recipient_id=?1 AND state='pending' AND (included_attempt_id IN (SELECT id FROM model_attempt WHERE turn_id=?2) OR event_id IN (SELECT json_extract(payload_json,'$.event_id') FROM node WHERE turn_id=?2 AND kind='event'))")?.query_map(params![run,turn],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
@@ -295,9 +305,9 @@ pub(super) async fn acknowledge_with_report(
         tx.execute("UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",params![thread,at])?;
         tx.commit()?;
         wait_wakes.publish(super::wait::wakes::Key::recovery(thread, run, turn));
-        Ok(true)
+        Ok(CancellationSettlement::Interrupted)
     }).await.map_err(storage_error)?;
-    if changed {
+    if changed == CancellationSettlement::Interrupted {
         control.changed(&target_thread);
     }
     Ok(changed)

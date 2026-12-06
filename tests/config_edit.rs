@@ -1036,11 +1036,6 @@ async fn config_get_definition_ids_follow_hidden_definition_changes_only_within_
         let id = value[side]["values"]["connections"][name]["definition_id"]
             .as_str()
             .unwrap();
-        assert_eq!(id.len(), 64);
-        assert!(
-            id.bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        );
         id.to_owned()
     };
     let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into())

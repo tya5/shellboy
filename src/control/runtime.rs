@@ -791,6 +791,20 @@ impl Control {
             Command::CredentialsSet(args) => self.credentials_set(args, caller.as_ref()).await,
             Command::CredentialsClear(args) => self.credentials_clear(args, caller.as_ref()).await,
             Command::ConnectionTest(args) => {
+                let stage = if args.try_reply {
+                    shellboy_protocol::agent::CheckStage::Reply
+                } else {
+                    shellboy_protocol::agent::CheckStage::Handshake
+                };
+                if let Some(connection) = args.connection.as_deref()
+                    && args.post_model.is_none()
+                    && caller.is_none()
+                    && let Some(saved) = self
+                        .replay_agent_check(&request.operation_id, connection, stage)
+                        .await?
+                {
+                    return Ok(saved);
+                }
                 if let Some(connection) = args.connection.as_deref()
                     && let Some(generation) =
                         self.store.clients.snapshot().agent(connection).cloned()
@@ -801,11 +815,6 @@ impl Control {
                             "Agent connection check requires a native caller and no model POST",
                         ));
                     }
-                    let stage = if args.try_reply {
-                        shellboy_protocol::agent::CheckStage::Reply
-                    } else {
-                        shellboy_protocol::agent::CheckStage::Handshake
-                    };
                     self.check_agent_connection(connection, generation, request.operation_id, stage)
                         .await
                 } else if args.try_reply {

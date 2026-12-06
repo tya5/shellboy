@@ -254,7 +254,6 @@ async fn drive_inner(
                     &control,
                     &snapshot,
                     &turn_binding.cancel,
-                    &slot.stop,
                     generation,
                     instructions.body(),
                 )

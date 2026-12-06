@@ -187,7 +187,7 @@ impl CommandPolicy for Command {
     /// May owner shutdown drop the runtime action before receipt finalization?
     fn runtime_cancellable(&self) -> bool {
         match self {
-            Self::AgentTurnWait(_) => true,
+            Self::AgentTurnWait(args) => args.attempt_id.is_some(),
             Self::AgentCheckFinish(_)
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)

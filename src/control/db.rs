@@ -202,6 +202,53 @@ struct AgentsPlan {
     source: Option<(String, i64)>,
 }
 
+fn internal_fingerprint(body: Value) -> String {
+    hash(serde_json::to_vec(&json!({"internal_operation":body})).unwrap())
+}
+
+fn lookup_reservation(
+    db: &Connection,
+    id: &str,
+    fingerprint: &str,
+) -> std::result::Result<Option<Result<RuntimeReservation>>, StorageError> {
+    let saved: Option<(String, Option<String>)> = db
+        .query_row(
+            "SELECT request_hash,result_ref_json FROM operation_receipt WHERE operation_id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((previous, body)) = saved else {
+        return Ok(None);
+    };
+    if previous != fingerprint {
+        return Ok(Some(Err(error(
+            ErrorCode::OperationConflict,
+            "operation ID was already used with different arguments",
+        ))));
+    }
+    let result = match body {
+        None => Ok(RuntimeReservation::Pending),
+        Some(body) if body == super::receipt::EXPIRED_OUTCOME => Ok(RuntimeReservation::Saved(
+            Err(super::receipt::expired_error()),
+        )),
+        Some(body) => {
+            let outcome: SavedOutcome = serde_json::from_str(&body).map_err(|_| {
+                StorageError::Schema("saved runtime operation result is malformed".into())
+            })?;
+            match (outcome.result, outcome.error) {
+                (Some(value), None) => Ok(RuntimeReservation::Saved(Ok(value))),
+                (None, Some(error)) => Ok(RuntimeReservation::Saved(Err(error))),
+                _ => Err(error(
+                    ErrorCode::InvalidState,
+                    "saved runtime outcome is inconsistent",
+                )),
+            }
+        }
+    };
+    Ok(Some(result))
+}
+
 #[derive(Serialize, Deserialize)]
 struct SavedOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1002,6 +1049,20 @@ impl Store {
             .map_err(StorageError::into_api_error)
     }
 
+    pub(super) async fn lookup_internal(
+        &self,
+        id: &str,
+        body: Value,
+    ) -> Result<Option<RuntimeReservation>> {
+        let id = id.to_owned();
+        let fingerprint = internal_fingerprint(body);
+        self.database
+            .call(move |db| lookup_reservation(db, &id, &fingerprint))
+            .await
+            .map_err(StorageError::into_api_error)?
+            .transpose()
+    }
+
     pub async fn reserve_internal(
         &self,
         operation_id: String,
@@ -1010,7 +1071,7 @@ impl Store {
         self.reserve_hashed(
             operation_id,
             None,
-            hash(serde_json::to_vec(&json!({"internal_operation":body})).unwrap()),
+            internal_fingerprint(body),
             None,
             Admission::Normal,
         )
@@ -1026,31 +1087,42 @@ impl Store {
     ) -> Result<RuntimeReservation> {
         let instance_id = self.instance_id.clone();
         let epoch = self.operation_epoch.clone();
-        self.receipt_job(None, None, move|db,pressure| {
-            let tx=db.transaction()?;
-            let saved:Option<(String,Option<String>)>=tx.query_row("SELECT request_hash,result_ref_json FROM operation_receipt WHERE operation_id=?1",[&operation_id],|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
-            if let Some((previous,body))=saved {
-                if previous!=fingerprint {return Ok(Err(error(ErrorCode::OperationConflict,"operation ID was already used with different arguments")));}
-                let result=if let Some(body)=body {
-                    if body==super::receipt::EXPIRED_OUTCOME {return Ok(Ok(RuntimeReservation::Saved(Err(super::receipt::expired_error()))));}
-                    let outcome:SavedOutcome=serde_json::from_str(&body).map_err(|_|StorageError::Schema("saved runtime operation result is malformed".into()))?;
-                    match (outcome.result,outcome.error) {
-                        (Some(value),None)=>RuntimeReservation::Saved(Ok(value)),
-                        (None,Some(error))=>RuntimeReservation::Saved(Err(error)),
-                        _=>return Ok(Err(error(ErrorCode::InvalidState,"saved runtime outcome is inconsistent"))),
-                    }
-                }else{RuntimeReservation::Pending};
-                return Ok(Ok(result));
+        self.receipt_job(None, None, move |db, pressure| {
+            let tx = db.transaction()?;
+            if let Some(saved) = lookup_reservation(&tx, &operation_id, &fingerprint)? {
+                return Ok(saved);
             }
-            if let Err(error) = epoch.validate_new(&operation_id, "unknown operation from an earlier operation epoch cannot execute") {return Ok(Err(error));}
-            if let Some(error)=preflight {return Ok(Err(error));}
-            if let Err(error)=super::receipt::reserve(&tx,&instance_id,&operation_id,&serde_json::to_string(&caller.as_ref().map(|origin|origin.identity())).unwrap(),&fingerprint,&chrono::Utc::now().to_rfc3339(),admission) {
-                if error.code==ErrorCode::StorageLimit {tx.commit()?; *pressure=true;}
+            if let Err(error) = epoch.validate_new(
+                &operation_id,
+                "unknown operation from an earlier operation epoch cannot execute",
+            ) {
+                return Ok(Err(error));
+            }
+            if let Some(error) = preflight {
+                return Ok(Err(error));
+            }
+            if let Err(error) = super::receipt::reserve(
+                &tx,
+                &instance_id,
+                &operation_id,
+                &serde_json::to_string(&caller.as_ref().map(|origin| origin.identity())).unwrap(),
+                &fingerprint,
+                &chrono::Utc::now().to_rfc3339(),
+                admission,
+            ) {
+                if error.code == ErrorCode::StorageLimit {
+                    tx.commit()?;
+                    *pressure = true;
+                }
                 return Ok(Err(error));
             }
             tx.commit()?;
-            Ok(Ok(RuntimeReservation::New(ReservedIntent { operation_id, fingerprint })))
-        }).await
+            Ok(Ok(RuntimeReservation::New(ReservedIntent {
+                operation_id,
+                fingerprint,
+            })))
+        })
+        .await
     }
 
     pub async fn finalize_runtime(
