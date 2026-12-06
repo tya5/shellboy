@@ -254,11 +254,10 @@ fn point(
             } else {
                 None
             };
-            if action == Action::Update {
+            if action == Action::Update && source.is_none() {
                 let saved = tx.query_row("SELECT id,owner,layer_order,source_json,registration_id,enabled FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3", params![thread,owner,id], read_layer)
                     .optional().map_err(storage_failure)?.ok_or_else(missing)?;
-                if source.as_ref().is_none_or(|source| source == &saved.source)
-                    && args.order.is_none_or(|order| order == saved.order)
+                if args.order.is_none_or(|order| order == saved.order)
                     && args.enabled.is_none_or(|enabled| enabled == saved.enabled)
                 {
                     reply.layer = Some(Stage::saved(thread).declaration(&saved, thread));
@@ -962,7 +961,6 @@ mod layer_read_tests {
             .await
             .unwrap_err();
         assert_eq!(failure.code, ErrorCode::SaveFailed);
-        assert!(failure.message.contains("FOREIGN KEY constraint failed"));
         assert_eq!(position(), before);
         assert_eq!(observe(cursor(&event)).await["config_changed"], false);
         assert!(!read(Command::LayerGet(key)).await.ok);

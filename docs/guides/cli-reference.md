@@ -702,10 +702,11 @@ on a timer and read them only after a hint.
 | `reasoning_activity` | Only with `--reasoning-activity`; bounded attempt metadata, never reasoning content |
 
 Successful `layer.add`, `layer.update`, and `layer.remove` return `outcome` as
-`changed` or `unchanged`. A same-value enable or disable, update, or unmatched
-removal is `unchanged` and emits no hint. Refused writes still return an error.
-Layer content replacement is last-writer-wins; enable and disable set the value
-without an expected-registration fence. Only a committed `changed` result emits
+`changed` or `unchanged`. An update without a source that leaves values the same,
+or an unmatched removal, is `unchanged` and emits no hint. Replacing the source
+always changes the registration, even if its text or path matches. Refused writes
+still return an error. Source replacement is last-writer-wins; enable and disable
+set the value without an expected-registration fence. Only a committed `changed` result emits
 `config_changed`.
 
 Example: `{"status":"changed","change_cursor":"eyJ2IjoxLC4uLn0","changes":[],"more":false,"config_changed":true}`. Config marks are coalesced to the latest write but not consumed, so each client cursor can observe them independently. A config.set that writes the file or changes a loaded live value marks changes, even if no bytes were written in the latter case. Refused operations and true no-ops do not; a `credentials set` that replaces or repeats a stored key does not mark, because `config get` reports only whether a key is stored. Reread both loaded and file values with `config get`; the hint has no diff or values.

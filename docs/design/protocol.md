@@ -954,10 +954,11 @@ stored key record it at the stored change (only a stored key's presence is repor
 contains no config values or diff and adds no event path, persistence, cache, or poller. Successful layer writes publish the same hint after commit, including enable/disable and Thread-scoped writes; readers refresh the layer view they display. There is no scope field, so clients must not infer the affected Thread from the hint.
 
 Successful `layer.add`, `layer.update`, and `layer.remove` return `outcome` as
-`changed` or `unchanged`. A same-value enable or disable, update, or unmatched
-removal is `unchanged` and emits no hint. Refused writes still return an error.
-Layer content replacement is last-writer-wins; enable and disable set the value
-without an expected-registration fence. Only a committed `changed` result emits
+`changed` or `unchanged`. An update without a source that leaves values the same,
+or an unmatched removal, is `unchanged` and emits no hint. Replacing the source
+always changes the registration, even if its text or path matches. Refused writes
+still return an error. Source replacement is last-writer-wins; enable and disable
+set the value without an expected-registration fence. Only a committed `changed` result emits
 `config_changed`.
 
 `index_changed` and `retention_changed` (#311) are required marks of the same kind,
