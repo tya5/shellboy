@@ -117,6 +117,7 @@ impl Control {
         }
         if !entries.contains_key(connection) {
             self.require_agent_generation(connection, &generation)?;
+            generation.set_capabilities(None);
             let mut env = driver::shell_output::cli_environment(self, "");
             let token = uuid::Uuid::new_v4().to_string();
             env.insert("SHELLBOY_AGENT_HANDLER_TOKEN".into(), token.clone());
@@ -324,6 +325,10 @@ impl Control {
             }
             Some(_) => {}
             None => {
+                handler.generation.set_capabilities(
+                    (args.report.launchable && args.report.protocol_supported)
+                        .then(|| args.report.capabilities.clone()),
+                );
                 check.finish_operation = Some(operation);
                 check.report.send_replace(Some(args.report));
             }
@@ -391,7 +396,7 @@ mod tests {
                         protocol_supported: true,
                         auth: AuthState::Unknown,
                         capabilities: Capabilities {
-                            cwd_change: true,
+                            cwd_change: false,
                             ..Default::default()
                         },
                     },
@@ -734,7 +739,7 @@ mod tests {
             std::fs::write(
                 &config,
                 format!(
-                    "[connections.fixture]\nkind='agent'\nhandler.command={}\n",
+                    "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.model]\nbase_url='http://127.0.0.1:1/v1'\n",
                     serde_json::to_string(&argv).unwrap()
                 ),
             )
@@ -748,9 +753,26 @@ mod tests {
             let dispatch = tokio::spawn(control.clone().serve(receive));
             control.start().await.unwrap();
             assert!(control.agent_handlers.entries.lock().await.is_empty());
+            let invoke = |command| crate::ipc::call(&data, command, None, None);
+            let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None })).await.unwrap();
+            let created = created.result.unwrap_or_else(|| panic!("{:?}", created.error));
+            let thread = created["thread_id"].as_str().unwrap().to_owned();
+            let other_cwd = root.path().join("other");
+            std::fs::create_dir(&other_cwd).unwrap();
+            let other_cwd = other_cwd.to_string_lossy().into_owned();
+            let set = |connection: &str, cwd: &str, title: &str| invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                thread_id: Some(thread.clone()), connection: Some(connection.into()), cwd: Some(cwd.into()), title: Some(title.into()), ..Default::default()
+            })));
+            let refuse = |response: crate::protocol::Response, code, reason| {
+                let error = response.error.unwrap();
+                assert_eq!(error.code, code);
+                assert_eq!(error.details.unwrap(), json!({"reason":reason,"capability":"cwd_change","connection":"fixture"}));
+            };
+            refuse(set("fixture", &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
+            assert!(control.agent_handlers.entries.lock().await.is_empty());
             let fixture_config = |argv: &[String]| {
                 format!(
-                    "[connections.fixture]\nkind='agent'\nhandler.command={}\n",
+                    "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.model]\nbase_url='http://127.0.0.1:1/v1'\n",
                     serde_json::to_string(argv).unwrap()
                 )
             };
@@ -800,6 +822,10 @@ mod tests {
                     }
                     _ => {}
                 }
+                if index == 2 {
+                    refuse(set("fixture", created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
+                    assert_eq!(control.agent_handlers.entries.lock().await["fixture"].token, previous.as_deref().unwrap());
+                }
                 let reply = crate::ipc::call(
                     &data,
                     Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
@@ -813,7 +839,15 @@ mod tests {
                 .unwrap();
                 let report = reply.result.unwrap_or_else(|| panic!("{:?}", reply.error));
                 assert_eq!(report["auth"], "unknown");
-                assert_eq!(report["capabilities"]["cwd_change"], true);
+                assert_eq!(report["capabilities"]["cwd_change"], false);
+                if index == 0 {
+                    refuse(set("fixture", &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidArgument, "agent_capability_unsupported");
+                    let switched = set("model", &other_cwd, "model settings").await.unwrap();
+                    let switched = switched.result.unwrap_or_else(|| panic!("{:?}", switched.error));
+                    assert_eq!(switched["connection"], "model");
+                    assert_eq!(switched["cwd"], other_cwd);
+                    refuse(set("fixture", created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidArgument, "agent_capability_unsupported");
+                }
                 let (token, completion) = {
                     let entries = control.agent_handlers.entries.lock().await;
                     let handler = &entries["fixture"];
@@ -838,6 +872,10 @@ mod tests {
                 }
                 assert!(confirm_cleanup(completion).await);
             }
+            let saved = owner.db.call(move |db| {
+                Ok(db.query_row("SELECT profile_id,cwd,title FROM thread WHERE id=?1", [&thread], |r| Ok((r.get::<_, String>(0)?,r.get::<_, String>(1)?,r.get::<_, String>(2)?)))?)
+            }).await.unwrap();
+            assert_eq!(saved, ("model".into(), other_cwd, "model settings".into()));
             let count = owner
                 .db
                 .call(|db| {

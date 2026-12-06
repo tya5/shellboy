@@ -18,11 +18,18 @@ pub(crate) struct ClientSnapshot {
 #[derive(Clone)]
 pub(crate) struct AgentGeneration {
     pub(crate) definition: crate::config::AgentConnection,
-    identity: Arc<()>,
+    capabilities: Arc<RwLock<Option<shellboy_protocol::agent::Capabilities>>>,
 }
 impl AgentGeneration {
     pub(crate) fn same_generation(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.identity, &other.identity)
+        Arc::ptr_eq(&self.capabilities, &other.capabilities)
+    }
+    pub(crate) fn capabilities(&self) -> Option<shellboy_protocol::agent::Capabilities> {
+        self.capabilities.read().unwrap().clone()
+    }
+
+    pub(crate) fn set_capabilities(&self, facts: Option<shellboy_protocol::agent::Capabilities>) {
+        *self.capabilities.write().unwrap() = facts;
     }
 }
 
@@ -41,7 +48,7 @@ fn agent_generations(
                 .cloned()
                 .unwrap_or_else(|| AgentGeneration {
                     definition: definition.clone(),
-                    identity: Arc::new(()),
+                    capabilities: Arc::new(RwLock::new(None)),
                 });
             Some((name.clone(), generation))
         })

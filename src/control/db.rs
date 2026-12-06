@@ -2215,6 +2215,22 @@ impl Store {
                 .unwrap_or_else(|| Path::new(&current.cwd)),
             Path::new(&current.cwd),
         )?;
+        if cwd != Path::new(&current.cwd)
+            && let Some(definition) = config.connections[profile].agent.as_ref()
+        {
+            let snapshot = self.clients.snapshot();
+            let facts = snapshot
+                .agent(profile)
+                .filter(|generation| &generation.definition == definition)
+                .and_then(|generation| generation.capabilities());
+            match facts {
+                Some(facts) if facts.cwd_change => {}
+                Some(_) => return Err(error(ErrorCode::InvalidArgument, "The selected agent connection does not support changing the working directory")
+                    .details(json!({"reason":"agent_capability_unsupported","capability":"cwd_change","connection":profile}))),
+                None => return Err(error(ErrorCode::InvalidState, "Capabilities not known yet; run Check connection.")
+                    .details(json!({"reason":"agent_capabilities_unknown","capability":"cwd_change","connection":profile}))),
+            }
+        }
         let effort = match args.effort.as_deref() {
             Some("") => None,
             Some(value) => Some(value),
