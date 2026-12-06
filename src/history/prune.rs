@@ -92,26 +92,44 @@ pub fn prune_thread(
             })
         })
         .transpose()?;
-    let already_pruned: i64 = tx
-        .query_row(
-            "SELECT count(*) FROM thread_replacement tr JOIN replacement r ON r.id=tr.replacement_id JOIN thread_path p ON p.thread_id=tr.thread_id AND p.node_id=r.output_node_id WHERE tr.thread_id=?1 AND r.state='pruned' AND p.ordinal<COALESCE(?2,9223372036854775807)",
-            params![thread, boundary],
-            |r| r.get(0),
-        )
-        .map_err(sql_error)?;
-
-    // Level 0: adopted replacements held by the Thread whose output precedes the node.
-    let mut level: Vec<(String, String, bool)> = {
-        let mut statement = tx
-            .prepare("SELECT r.id,r.output_node_id,n.kind='spill' FROM thread_replacement tr JOIN replacement r ON r.id=tr.replacement_id JOIN thread_path p ON p.thread_id=tr.thread_id AND p.node_id=r.output_node_id JOIN node n ON n.id=r.output_node_id WHERE tr.thread_id=?1 AND r.state='completed' AND p.ordinal<COALESCE(?2,9223372036854775807) ORDER BY p.ordinal LIMIT ?3")
+    let mut remaining_work = CLOSURE_LIMIT * 2;
+    let (mut level, already_pruned) = {
+        // Drive from the selected ordinal range. LEFT JOIN emits a chargeable
+        // row even when a path node has no replacement or registration.
+        let mut statement = tx.prepare_cached(
+            "SELECT p.node_id,r.id,r.state,tr.thread_id IS NOT NULL,n.kind='spill'
+             FROM thread_path p INDEXED BY sqlite_autoindex_thread_path_1
+             LEFT JOIN replacement r INDEXED BY replacement_output_node ON r.output_node_id=p.node_id
+             LEFT JOIN thread_replacement tr ON tr.thread_id=p.thread_id AND tr.replacement_id=r.id
+             CROSS JOIN node n ON n.id=p.node_id
+             WHERE p.thread_id=?1 AND p.ordinal<COALESCE(?2,9223372036854775807)"
+        ).map_err(sql_error)?;
+        let mut rows = statement
+            .query(params![thread, boundary])
             .map_err(sql_error)?;
-        statement
-            .query_map(params![thread, boundary, CLOSURE_LIMIT as i64 + 1], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
-            .map_err(sql_error)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(sql_error)?
+        let mut level = Vec::new();
+        let mut already_pruned = 0u64;
+        while let Some(row) = rows.next().map_err(sql_error)? {
+            remaining_work = remaining_work.checked_sub(1).ok_or_else(too_large)?;
+            if !row.get::<_, bool>(3).map_err(sql_error)? {
+                continue;
+            }
+            match row.get::<_, String>(2).map_err(sql_error)?.as_str() {
+                "pruned" => already_pruned += 1,
+                "completed" => {
+                    if level.len() == CLOSURE_LIMIT {
+                        return Err(too_large());
+                    }
+                    level.push((
+                        row.get(1).map_err(sql_error)?,
+                        row.get(0).map_err(sql_error)?,
+                        row.get(4).map_err(sql_error)?,
+                    ));
+                }
+                _ => {}
+            }
+        }
+        (level, already_pruned)
     };
     let mut visited: HashSet<String> = HashSet::new();
     let mut chosen: Vec<Candidate> = Vec::new();
@@ -119,7 +137,6 @@ pub fn prune_thread(
     let mut nested = false;
     let mut facts = HashMap::<String, Original>::new();
     let mut edges = CLOSURE_LIMIT;
-    let mut remaining_work = CLOSURE_LIMIT * 2;
     while !level.is_empty() {
         level.retain(|(id, _, _)| visited.insert(id.clone()));
         if visited.len() > CLOSURE_LIMIT {
