@@ -3738,7 +3738,10 @@ async fn selected_reply_adoption_cut(limited: bool, large: bool) {
     assert!(producer.record(0, "private", true));
     assert!(producer.record(4, "ble", false));
     drop(producer);
-    let before = observe(None, b"visible").await.unwrap().result;
+    let before = observe(Some(reply_id.clone()), b"visible")
+        .await
+        .unwrap()
+        .result;
     assert_eq!(before["live"]["reply_id"], reply_id);
     assert_eq!(before["live"]["text"], "visible");
     assert_eq!(before["painted"]["state"], "live");
@@ -3836,7 +3839,10 @@ async fn selected_reply_adoption_cut(limited: bool, large: bool) {
         .await
         .unwrap()
     );
-    let saved = observe(None, b"visible").await.unwrap().result;
+    let saved = observe(Some(reply_id.clone()), b"visible")
+        .await
+        .unwrap()
+        .result;
     assert!(saved.get("live").is_none());
     assert_eq!(saved["window"]["items"][0]["node_id"], reply_id);
     assert_eq!(saved["painted"]["state"], "saved");

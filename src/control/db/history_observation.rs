@@ -35,13 +35,11 @@ impl Store {
         let (mut reply, proof) = self.database.call(move |db| {
             let tx = db.transaction()?;
             let read_sequence = next_read_sequence();
-            let mut window = history::window(&tx, &HistoryWindowArgs {
-                thread_id: args.thread_id.clone(), ordinal: args.ordinal, node_id: args.node_id,
-                expect_node_id: args.expect_node_id, before: args.before, after: args.after,
-                include_observation: false, observe_node_ids: Vec::new(), items: false, excerpt_chars: 0,
-            })?;
             let live = clock.observe_reply(&args.thread_id);
-            window.observation = Some(observe(&tx, &window, &args.observe_node_ids, &holds, read_sequence)?);
+            let anchor_is_painted = args.painted.as_ref().is_some_and(|painted| {
+                args.node_id.as_ref() == Some(&painted.reply_id)
+                    && painted.instance_id == instance_id && painted.thread_id == args.thread_id
+            });
             let mut proof = None;
             let painted = args.painted.map(|painted| {
                 if painted.instance_id != instance_id || painted.thread_id != args.thread_id || uuid::Uuid::parse_str(&painted.reply_id).is_err() {
@@ -71,6 +69,19 @@ impl Store {
                     ReplyDisposition::NotKept
                 })
             }).transpose()?;
+            let (ordinal, node_id, before, after) = if anchor_is_painted {
+                match painted {
+                    Some(ReplyDisposition::Saved { ordinal, .. }) => (Some(ordinal), None, args.before, args.after),
+                    _ => (None, None, args.before + args.after, 0),
+                }
+            } else {
+                (args.ordinal, args.node_id, args.before, args.after)
+            };
+            let mut window = history::window(&tx, &HistoryWindowArgs {
+                thread_id: args.thread_id, ordinal, node_id, expect_node_id: args.expect_node_id,
+                before, after, include_observation: false, observe_node_ids: Vec::new(), items: false, excerpt_chars: 0,
+            })?;
+            window.observation = Some(observe(&tx, &window, &args.observe_node_ids, &holds, read_sequence)?);
             tx.commit()?;
             Ok((ConversationObservation { instance_id, read_sequence, window, live, painted }, proof))
         }).await.map_err(StorageError::into_api_error)?;

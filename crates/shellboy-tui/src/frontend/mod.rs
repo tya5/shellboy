@@ -1983,9 +1983,9 @@ where
                         }
                     }
                     UiAction::RefreshTools {
-                        thread_id,generation,revision,view_revision,nodes,
+                        thread_id,generation,revision,view_revision,anchor,nodes,
                     } => {
-                        match selection.observe_tools(&thread_id,generation,ToolObservation {revision,view_revision,nodes}) {
+                        match selection.observe_tools(&thread_id,generation,ToolObservation {revision,view_revision,anchor,nodes}) {
                             Ok(true)=>{dirty_threads.insert(thread_id);},
                             Ok(false)=>{},
                             Err(message)=>update(&updates,UiUpdate::ToolFacts {thread_id,generation,revision,result:Err(H::error(ErrorCode::InputLimit,message).to_string())}).await,
