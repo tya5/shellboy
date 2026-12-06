@@ -1674,11 +1674,16 @@ Always run the read-only preview before proposing execution:
   room, and the retained source for a possible revert. This is not index deletion.
 - Exact Thread set: `shellboy thread delete-set --preview ID...`. Review the
   exact IDs and use that preview marker for confirmation; do not add descendants.
-- Replaced originals: `shellboy thread prune --thread ID --before NODE --dry-run`.
-  Use the exact-preview form of prune on a matching Core that supports it.
-  Review what would be released and kept, and confirm only the same Thread and
-  cut with its marker. The Thread, summaries, and current path stay; original
-  read, search, restore, and branch points into released history may be lost.
+- Replaced originals: on a Core that supports preview-bound prune, run
+  `shellboy thread prune --thread ID --dry-run`; add `--before NODE` only to
+  narrow the cut. Review `source_node_ids`, the time span, spill warnings, and
+  logical payload bytes (not disk savings). For extraction, read only the listed
+  IDs with `shellboy history read --node NODE --limit-bytes 65536`, continuing
+  by cursor as needed. With permission, save useful knowledge to the project's
+  registered Docs source and report what you saved and what you could not read.
+  Give the person the marker and exact Thread and cut; do not confirm for them.
+  The Thread, summaries, current path, and paid vectors stay. Released originals
+  can no longer be read, searched, restored, or used as branch points.
 - Database file: `shellboy storage vacuum --dry-run`. The owner must be fully
   stopped and the command must target the same data directory and configuration.
   The person should arrange the stop and run the offline commands. Review the
@@ -1690,8 +1695,9 @@ be predicted; never try a destructive command as a preview. Before every
 destructive command, use `shellboy message ask --to human --text '...'` to request
 an explicit reply approving the action and exact scope. Wait for that reply.
 If the selection or preview changes, preview again and renew approval. If the
-outcome of a sent confirmation is uncertain, check its operation receipt rather
-than re-previewing and resending. Do not treat the initial goal, silence, or a
+outcome of a sent confirmation is uncertain, follow the typed recovery instructions (for an owner mutation, check the
+original receipt with `shellboy operation get --operation ID`). Do not
+re-preview and resend to resolve an uncertain outcome. Do not treat the initial goal, silence, or a
 successful export as consent. Do not bypass a refusal or chain cleanup steps.
 
 ## Human Watch views and saved facts
