@@ -819,7 +819,7 @@ impl Config {
                 {
                     let agent = AgentConnection::deserialize(entry.clone().into_deserializer())?;
                     agents.insert(
-                        name.get_ref().as_str().to_owned(),
+                        name.get_ref().as_ref().to_owned(),
                         Connection {
                             agent: Some(agent),
                             ..Connection::default()
@@ -827,7 +827,9 @@ impl Config {
                     );
                 }
             }
-            connections.retain(|name, _| !agents.contains_key(name.get_ref().as_str()));
+            for name in agents.keys() {
+                connections.remove(name.as_str());
+            }
         }
         let mut config = Self::deserialize(toml::de::Deserializer::from(tree))?;
         config.connections.append(&mut agents);
