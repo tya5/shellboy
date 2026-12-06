@@ -722,6 +722,135 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn restart_owner_child() {
+        let Some(root) = std::env::var_os("SHELLBOY_RESTART_FIXTURE_ROOT").map(PathBuf::from)
+        else {
+            return;
+        };
+        let owner = DataOwner::start(
+            Some(root.join("config.toml")),
+            Some(root.join("data")),
+            root.clone(),
+        )
+        .await
+        .unwrap();
+        let control = Control::new(&owner, root);
+        let (rpc, receive) = tokio::sync::mpsc::channel(8);
+        let _server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+        tokio::spawn(control.clone().serve(receive));
+        control.start().await.unwrap();
+        println!("fixture owner ready");
+        std::future::pending::<()>().await;
+    }
+
+    #[tokio::test]
+    async fn restart_handler_child() {
+        use shellboy_protocol::agent::{AppendArgs, Update};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+            return;
+        };
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        let key = HandlerKey {
+            connection: "fixture".into(),
+            token,
+        };
+        let grant = crate::ipc::call(
+            &data,
+            Command::AgentTurnWait(WaitArgs {
+                handler: key.clone(),
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .result
+        .unwrap();
+        let append = AppendArgs {
+            handler: key,
+            attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+            update: Update::Text {
+                delta: "unsaved preview".into(),
+            },
+        };
+        let response =
+            crate::ipc::call(&data, Command::AgentTurnAppend(append.clone()), None, None)
+                .await
+                .unwrap();
+        assert_eq!(response.result.unwrap()["kind"], "accepted");
+        let rendezvous =
+            std::fs::read_to_string(data.parent().unwrap().join("rendezvous")).unwrap();
+        let mut socket = tokio::net::TcpStream::connect(rendezvous).await.unwrap();
+        socket.write_all(format!("{}\n", json!({"append":append,"operation_id":response.operation_id,"turn_id":grant["turn_id"]})).as_bytes()).await.unwrap();
+        // Stay alive until either containment kills this process or the harness closes.
+        let mut byte = [0];
+        assert_eq!(socket.read(&mut byte).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn native_owner_death_recovers_the_inflight_agent_turn_on_restart() {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+        crate::test_watchdog::watchdog("abrupt owner restart with a granted agent Turn", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let exe = std::env::current_exe().unwrap();
+            let argv = [exe.as_os_str().to_str().unwrap(), "--exact", "control::agent_handlers::tests::restart_handler_child"];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let rendezvous = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            std::fs::write(root.path().join("rendezvous"), rendezvous.local_addr().unwrap().to_string()).unwrap();
+            let mut child = tokio::process::Command::new(exe)
+                .args(["--exact", "control::agent_handlers::tests::restart_owner_child", "--nocapture"])
+                .env("SHELLBOY_RESTART_FIXTURE_ROOT", root.path())
+                .stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+            let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+            loop {
+                let line = lines.next_line().await.unwrap().expect("fixture owner exited before readiness");
+                if line == "fixture owner ready" { break; }
+            }
+            let invoke = |command, operation| crate::ipc::call(&data, command, operation, None);
+            let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None }), None).await.unwrap();
+            let thread = created.result.unwrap_or_else(|| panic!("{:?}", created.error))["thread_id"].as_str().unwrap().to_owned();
+            let sent = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "interrupted input".into() }), None).await.unwrap();
+            let run = sent.result.unwrap_or_else(|| panic!("{:?}", sent.error))["run_id"].as_str().unwrap().to_owned();
+            let (socket, _) = rendezvous.accept().await.unwrap();
+            let mut witness = BufReader::new(socket);
+            let mut line = String::new();
+            assert_ne!(witness.read_line(&mut line).await.unwrap(), 0);
+            let report: Value = serde_json::from_str(&line).unwrap();
+            let append: shellboy_protocol::agent::AppendArgs = serde_json::from_value(report["append"].clone()).unwrap();
+            let turn = report["turn_id"].as_str().unwrap().to_owned();
+            let attempt = append.attempt_id.clone();
+            // Do not send the owner an orderly shutdown signal or close the handler socket.
+            child.kill().await.unwrap();
+            assert!(!child.wait().await.unwrap().success());
+            assert_eq!(witness.read(&mut [0]).await.unwrap(), 0, "owned handler survived owner death");
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            assert!(control.agent_handlers.entries.lock().await.is_empty());
+            let status = owner.db.call(move |db| {
+                Ok(db.query_row("SELECT r.stop_reason,u.state,u.answer_node_id IS NULL,u.recovery_reason_json,a.state,t.backend_session IS NULL FROM run r JOIN turn u ON u.run_id=r.id JOIN thread t ON t.id=u.thread_id JOIN model_attempt a ON a.turn_id=u.id WHERE r.id=?1 AND u.id=?2 AND a.id=?3 AND t.id=?4", rusqlite::params![run,turn,attempt,thread], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,bool>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,bool>(5)?)))?)
+            }).await.unwrap();
+            assert_eq!((&*status.0, &*status.1, status.2, &*status.4, status.5), ("previous_instance_interrupted", "stopped", true, "incomplete", true));
+            assert_eq!(serde_json::from_str::<Value>(&status.3).unwrap()["result_uncertain"], true);
+            let exact = invoke(Command::AgentTurnAppend(append.clone()), Some(report["operation_id"].as_str().unwrap().into())).await;
+            assert!(!exact.is_ok_and(|reply| reply.ok));
+            let stale = invoke(Command::AgentTurnAppend(append), None).await.unwrap();
+            assert_eq!(stale.error.unwrap().code, ErrorCode::InvalidState);
+            assert!(control.agent_handlers.entries.lock().await.is_empty());
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn explicit_check_launches_and_next_use_replaces_reaped_handler() {
         crate::test_watchdog::watchdog("agent check over native IPC", async {
             let root = tempfile::tempdir().unwrap();
