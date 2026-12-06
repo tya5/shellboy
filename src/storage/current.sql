@@ -1182,3 +1182,6 @@ PRAGMA user_version=88;
 CREATE INDEX thread_replacement_reverse ON thread_replacement(replacement_id,thread_id);
 INSERT INTO schema_migration(version,name) VALUES(89,'0089_thread_replacement_reverse');
 PRAGMA user_version=89;
+ALTER TABLE thread ADD COLUMN backend_session TEXT;
+INSERT INTO schema_migration(version,name) VALUES(90,'next_thread_backend_session');
+PRAGMA user_version=90;
