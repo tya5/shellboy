@@ -352,7 +352,7 @@ mod tests {
                 let (after_wait, reaped) = tokio::sync::oneshot::channel();
                 *control.file_read_probe.lock().unwrap() = Some(ReaderProbe { child, reap: ReapProbe { before_wait, permit_wait, after_wait } });
                 let disconnect = CancellationToken::new();
-                let request = request(control.operation_epoch.mint());
+                let request = request(control.store.operation_epoch.mint());
                 let response = tokio::spawn({
                     let control = control.clone();
                     let disconnect = disconnect.clone();
