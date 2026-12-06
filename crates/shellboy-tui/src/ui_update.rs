@@ -58,6 +58,17 @@ pub enum ThreadDeletionReply {
     Preview(serde_json::Value, chrono::DateTime<chrono::Utc>),
     Deleted(Vec<String>),
 }
+pub type AppliedReply = Option<shellboy_protocol::command_args::PaintedReply>;
+type ReplyApplyReceipt = Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<AppliedReply>>>>;
+
+#[derive(Clone, Debug)]
+pub struct ReplyCut {
+    pub requested: AppliedReply,
+    pub applied: Option<ReplyApplyReceipt>,
+    pub disposition: Option<shellboy_protocol::history_reply::ReplyDisposition>,
+    pub successor: Option<(shellboy_protocol::command_args::PaintedReply, UiNode)>,
+}
+
 #[derive(Clone, Debug)]
 pub enum UiUpdate<E, F> {
     TypedQuestionPage {
@@ -109,6 +120,7 @@ pub enum UiUpdate<E, F> {
         result: Result<LiveOutputPreview, String>,
     },
     CurrentView {
+        reply: Option<Box<ReplyCut>>,
         generation: u64,
         details: ThreadDetails,
         context_usage: ContextUsage,

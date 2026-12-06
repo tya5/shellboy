@@ -3,9 +3,11 @@
 //! tool nodes' facts from the same observation.
 use super::*;
 use crate::queue_model::KnownSubmission;
-use crate::ui_update::UiUpdate;
+use crate::ui_update::{AppliedReply, ReplyCut, UiUpdate};
 use crate::{context_bar::ContextUsage, selection::ToolObservation};
 use history_reader::{Anchor, Page};
+use shellboy_protocol::command_args::PaintedReply;
+use shellboy_protocol::history_reply::LiveReply;
 
 pub(super) struct Query {
     pub data_dir: std::path::PathBuf,
@@ -18,6 +20,8 @@ pub(super) struct Query {
     pub render_width: u16,
     pub tool_scope: Option<ToolObservation>,
     pub known: Vec<KnownSubmission>,
+    pub painted: Option<PaintedReply>,
+    pub reply_ticket: Option<u64>,
 }
 
 /// Pinned tool nodes outside the window share its observation, at most 128.
@@ -26,6 +30,7 @@ const TOOL_SCOPE_NODES: usize = 128;
 struct Current<F> {
     details: ThreadDetails,
     page: Page,
+    reply: ReplyCut,
     before_cursor: Option<String>,
     received: Option<received::Prepared>,
     activity: ActivityProjection<F>,
@@ -54,6 +59,7 @@ async fn read_current<H: Host>(
     known: &[KnownSubmission],
     mut tool_scope: Option<ToolObservation>,
     stop: CancellationToken,
+    painted: Option<PaintedReply>,
 ) -> Result<Current<H::ContentFilterFacts>, H::Error> {
     let language = H::language(config);
     if tool_scope
@@ -79,9 +85,23 @@ async fn read_current<H: Host>(
     let cut = owner
         .conversation(
             history_reader::window_args(thread, Anchor::Tail, 49, 0, pinned),
-            None,
+            painted.clone(),
         )
         .await?;
+    let successor = match cut.live {
+        Some(live) if !live.text.is_empty() => {
+            let instance = cut.instance_id;
+            let thread = thread.to_owned();
+            H::projection_work(move || project_reply(instance, thread, live, render_width)).await?
+        }
+        _ => None,
+    };
+    let reply = ReplyCut {
+        requested: painted,
+        applied: None,
+        disposition: cut.painted,
+        successor,
+    };
     let window = owner
         .hydrate_window(
             cut.window,
@@ -121,12 +141,49 @@ async fn read_current<H: Host>(
     Ok(Current {
         details: crate::display_header::project(details, language),
         page,
+        reply,
         before_cursor,
         received,
         activity,
         context_usage,
         tool_scope,
     })
+}
+
+fn project_reply(
+    instance_id: String,
+    thread_id: String,
+    live: LiveReply,
+    width: u16,
+) -> Option<(PaintedReply, UiNode)> {
+    use sha2::{Digest, Sha256};
+    let start = usize::try_from(live.start).ok()?;
+    let end = usize::try_from(live.end).ok()?;
+    if start.checked_add(live.text.chars().count()) != Some(end) {
+        return None;
+    }
+    let stamp = PaintedReply {
+        instance_id,
+        thread_id,
+        reply_id: live.reply_id.clone(),
+        start: live.start,
+        end: live.end,
+        sha256: Sha256::digest(&live.text)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    };
+    let presentation = crate::presentation::project_stream_window(&live.text, start, &[], width);
+    let node = UiNode {
+        node_id: live.reply_id,
+        role: "assistant".into(),
+        text: live.text,
+        base_char_offset: start,
+        total_chars: end,
+        reasoning_ranges: vec![],
+        presentation,
+    };
+    Some((stamp, node))
 }
 
 pub(super) async fn run<H: Host<Error: Clone>>(
@@ -149,13 +206,15 @@ pub(super) async fn run<H: Host<Error: Clone>>(
         render_width,
         tool_scope,
         known,
+        painted,
+        reply_ticket,
     } = query;
     let _permit = permit;
     let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance_id);
     tokio::select! {biased;_=stop.cancelled()=>{},_=async {
         let receipts = H::read_receipt_states(owner, &ids).await;
         if !visible || generation.is_none() {
-            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:None,epoch,generation}).await;
+            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:None,applied_reply:None,epoch,generation}).await;
             return;
         }
         let generation=generation.expect("visible generation checked above");
@@ -165,14 +224,15 @@ pub(super) async fn run<H: Host<Error: Clone>>(
             if let Some(revision)=tool_revision {
                 update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
             }
-            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:Some(Err(error)),epoch,generation:Some(generation)}).await;
+            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:Some(Err(error)),applied_reply:None,epoch,generation:Some(generation)}).await;
             return;
         };
-        let current = read_current::<H>(&config, &owner, &thread, render_width, &known, tool_scope, stop.clone()).await;
+        let current = read_current::<H>(&config, &owner, &thread, render_width, &known, tool_scope, stop.clone(), painted).await;
         drop(_progress_permit);
         let mut settled_submissions = Vec::new();
+        let mut applied_reply: Option<(u64, AppliedReply)> = None;
         let result: Result<ActivityProjection<H::ContentFilterFacts>, H::Error>=async {
-            let Current {details, page, before_cursor, received, activity, context_usage, mut tool_scope} = current?;
+            let Current {details, page, mut reply, before_cursor, received, activity, context_usage, mut tool_scope} = current?;
             let Page {mut nodes, info, ..} = page;
             let page_len=nodes.len();
             if let Some(scope)=&mut tool_scope {nodes.append(&mut scope.nodes);}
@@ -184,8 +244,10 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                 view_revision:None,root_revision:received.root_revision,nodes:received.nodes,
             }));
             settled_submissions.extend(info.pending.submitted.iter().map(|entry|entry.operation_id.clone()));
+            let (applied, received_apply) = tokio::sync::oneshot::channel();
+            reply.applied = Some(Arc::new(std::sync::Mutex::new(Some(applied))));
             update(&updates,UiUpdate::CurrentView {
-                generation,details,context_usage,
+                reply:Some(Box::new(reply)),generation,details,context_usage,
                 history:Box::new(UiUpdate::History {
                     thread_id:thread.clone(),generation,nodes,pending:info.pending,
                     read_revision:info.read_revision,before_cursor,append:false,
@@ -193,6 +255,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                 }),
                 received,tool_facts:tool_scope,committed:info.committed,
             }).await;
+            applied_reply = received_apply.await.ok().zip(reply_ticket).map(|(stamp, ticket)| (ticket, stamp));
             Ok(activity)
         }.await;
         if let Err(error)=&result {
@@ -201,7 +264,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
             }
             load_failed::<H>(&updates,thread.clone(),generation,error.clone()).await;
         }
-        let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts,progress:Some(result),epoch,generation:Some(generation)}).await;
+        let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts,progress:Some(result),applied_reply,epoch,generation:Some(generation)}).await;
     }=>{}}
 }
 
@@ -233,6 +296,7 @@ mod tests {
             &[],
             Some(scope),
             CancellationToken::new(),
+            None,
         )
         .await
         .err()

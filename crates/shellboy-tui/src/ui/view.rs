@@ -58,6 +58,7 @@ pub struct ThreadView<H: Host> {
     pub total_nodes: u64,
     saved_tail: Option<(u64, u64, Option<String>)>,
     unconfirmed_preview: Option<UiNode>,
+    pub(super) painted_reply: Option<shellboy_protocol::command_args::PaintedReply>,
     notice_anchor: Option<(u64, u64, String)>,
     pub status: String,
     pub pending: BTreeMap<u64, PendingSend>,
@@ -392,6 +393,7 @@ impl<H: Host> ThreadView<H> {
             total_nodes: 0,
             saved_tail: None,
             unconfirmed_preview: None,
+            painted_reply: None,
             notice_anchor: None,
             status: crate::ui::i18n::local!(language, "入力できます", "Ready for input").into(),
             pending: BTreeMap::new(),
@@ -589,6 +591,99 @@ impl<H: Host> ThreadView<H> {
 }
 
 impl<H: Host> ThreadView<H> {
+    pub(super) fn prepare_reply_cut(
+        &mut self,
+        cut: &crate::ui_update::ReplyCut,
+        nodes: &mut [UiNode],
+    ) -> bool {
+        use shellboy_protocol::history_reply::ReplyDisposition;
+        if self.painted_reply != cut.requested {
+            return false;
+        }
+        let Some(painted) = self.painted_reply.as_ref() else {
+            return cut.disposition.is_none();
+        };
+        let id = painted.reply_id.clone();
+        match cut.disposition {
+            Some(ReplyDisposition::Live) => {
+                if nodes.iter().any(|node| node.node_id == id)
+                    || cut
+                        .successor
+                        .as_ref()
+                        .is_some_and(|(next, _)| next.reply_id != id)
+                {
+                    return false;
+                }
+            }
+            Some(ReplyDisposition::Saved { window_matches, .. }) => {
+                let Some(saved) = nodes.iter_mut().find(|node| node.node_id == id) else {
+                    return false;
+                };
+                if saved.presentation.body_evicted {
+                    if !window_matches {
+                        return false;
+                    }
+                    let Some(previous) = self.nodes.iter().find(|node| node.node_id == id) else {
+                        return false;
+                    };
+                    saved.text.clone_from(&previous.text);
+                    saved.base_char_offset = previous.base_char_offset;
+                    saved.total_chars = saved.total_chars.max(previous.total_chars);
+                    saved
+                        .presentation
+                        .blocks
+                        .clone_from(&previous.presentation.blocks);
+                    saved
+                        .presentation
+                        .links
+                        .clone_from(&previous.presentation.links);
+                    saved.presentation.body_evicted = false;
+                    saved.presentation.projection_stamp = None;
+                }
+                // Replace the live row before History can reuse its projection.
+                if let Some(previous) = self.nodes.iter_mut().find(|node| node.node_id == id) {
+                    *previous = saved.clone();
+                    self.mark_source_changed();
+                }
+                self.provisional_nodes.remove(&id);
+                self.painted_reply = None;
+            }
+            Some(ReplyDisposition::NotKept) => {
+                let _ = self.settle_stream(&id);
+                self.painted_reply = None;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn clear_painted_reply(&mut self) {
+        if let Some(painted) = self.painted_reply.take() {
+            let _ = self.settle_stream(&painted.reply_id);
+        }
+    }
+
+    pub(super) fn finish_reply_cut(&mut self, cut: crate::ui_update::ReplyCut) {
+        use shellboy_protocol::history_reply::ReplyDisposition;
+        if matches!(cut.disposition, Some(ReplyDisposition::NotKept)) {
+            self.status = crate::ui::i18n::local!(
+                self.language,
+                "応答は保存されませんでした",
+                "Reply not kept"
+            )
+            .into();
+        }
+        if let Some((stamp, node)) = cut.successor
+            && self.navigation.follow()
+            && !self.nodes.iter().any(|row| {
+                row.node_id == stamp.reply_id && !self.provisional_nodes.contains(&row.node_id)
+            })
+        {
+            self.on_stream(node);
+            self.painted_reply = Some(stamp);
+        }
+    }
+
     fn accepts_preview(&self, source: &crate::presentation::PreviewSource) -> bool {
         self.saved_tail
             .as_ref()
@@ -637,6 +732,10 @@ impl<H: Host> ThreadView<H> {
             .iter()
             .filter(|node| {
                 self.provisional_nodes.contains(&node.node_id)
+                    && self
+                        .painted_reply
+                        .as_ref()
+                        .is_none_or(|reply| reply.reply_id != node.node_id)
                     && node.role != "received_response"
                     && (settled
                         || node
