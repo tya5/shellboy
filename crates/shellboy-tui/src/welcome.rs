@@ -49,8 +49,8 @@ impl Welcome<'_> {
                 true,
             )
         };
-        if width >= LOGO_MIN_WIDTH && height >= LOGO_MIN_HEIGHT {
-            return self.logo(palette, width, waiting);
+        if let Some(logo) = Logo::for_body(width, height) {
+            return self.logo(logo, palette, width, waiting);
         }
         let bindings = match self.language {
             UiLanguage::Ja => glyphs::formatted!(
@@ -97,25 +97,77 @@ impl Welcome<'_> {
     }
 }
 
-/// ASCII logo: five rows of exactly `LOGO_WIDTH` columns (the artwork is 39 wide because of the y descender), as fixed constants.
-const LOGO: [&str; 5] = [
+/// ASCII logo: five rows of exactly `ASCII_LOGO_WIDTH` columns (the artwork is 39 wide because of the y descender), as fixed constants.
+const ASCII_LOGO: [&str; 5] = [
     r" ___  _          _  _  _               ",
     r"/ __|| |_   ___ | || || |__  ___  _  _ ",
     r"\__ \| ' \ / -_)| || || '_ \/ _ \| || |",
     r"|___/|_||_|\___||_||_||_.__/\___/ \_, |",
     r"|____________________________________/ ",
 ];
-const LOGO_WIDTH: usize = 39;
+const SHADOW_LOGO: [&str; 6] = [
+    "█████╗██╗ ██╗█████╗██╗   ██╗   █████╗  ████╗ ██╗ ██╗",
+    "██╔══╝██║ ██║██╔══╝██║   ██║   ██╔═██╗██╔═██╗██║ ██║",
+    "█████╗██████║████╗ ██║   ██║   █████╔╝██║ ██║╚████╔╝",
+    "╚══██║██╔═██║██╔═╝ ██║   ██║   ██╔═██╗██║ ██║ ╚██╔╝",
+    "█████║██║ ██║█████╗█████╗█████╗█████╔╝╚████╔╝  ██║",
+    "╚════╝╚═╝ ╚═╝╚════╝╚════╝╚════╝╚════╝  ╚═══╝   ╚═╝",
+];
 const LOGO_GAP: usize = 3;
-/// Narrowest info column: label column plus a little value room.
 const LOGO_MIN_INFO: usize = 22;
+const LOGO_WIDTH: usize = 53;
 const LOGO_MIN_WIDTH: u16 = (LOGO_WIDTH + LOGO_GAP + LOGO_MIN_INFO) as u16;
-/// Logo rows plus one spare row so the block never fills the whole body.
-const LOGO_MIN_HEIGHT: u16 = 7;
+const LOGO_MIN_HEIGHT: u16 = SHADOW_LOGO.len() as u16 + 1;
+const ASCII_LOGO_WIDTH: usize = 39;
+const ASCII_MIN_WIDTH: u16 = (ASCII_LOGO_WIDTH + LOGO_GAP + LOGO_MIN_INFO) as u16;
+const ASCII_MIN_HEIGHT: u16 = 7;
+
+#[derive(Clone, Copy)]
+enum Logo {
+    Shadow,
+    Ascii,
+}
+
+impl Logo {
+    fn for_body(width: u16, height: u16) -> Option<Self> {
+        if glyphs::narrow() && width >= LOGO_MIN_WIDTH && height >= LOGO_MIN_HEIGHT {
+            Some(Self::Shadow)
+        } else if width >= ASCII_MIN_WIDTH && height >= ASCII_MIN_HEIGHT {
+            Some(Self::Ascii)
+        } else {
+            None
+        }
+    }
+
+    fn artwork(self) -> (&'static [&'static str], usize) {
+        match self {
+            Self::Shadow => (&SHADOW_LOGO, LOGO_WIDTH),
+            Self::Ascii => (&ASCII_LOGO, ASCII_LOGO_WIDTH),
+        }
+    }
+
+    fn paint(self, art: &'static str, row: usize, palette: Palette) -> Vec<Span<'static>> {
+        match self {
+            Self::Ascii => vec![Span::styled(art, palette.live_work())],
+            Self::Shadow => art
+                .chars()
+                .map(|cell| {
+                    let style = match cell {
+                        '█' => palette.welcome_logo_face(row),
+                        ' ' => Style::default(),
+                        _ => Style::default().fg(palette.muted()),
+                    };
+                    Span::styled(cell.to_string(), style)
+                })
+                .collect(),
+        }
+    }
+}
 
 impl Welcome<'_> {
-    fn logo(&self, palette: Palette, width: u16, waiting: &str) -> Vec<Line<'static>> {
-        let info = usize::from(width) - LOGO_WIDTH - LOGO_GAP;
+    fn logo(&self, logo: Logo, palette: Palette, width: u16, waiting: &str) -> Vec<Line<'static>> {
+        let (art, logo_width) = logo.artwork();
+        let info = usize::from(width) - logo_width - LOGO_GAP;
         let labels = match self.language {
             UiLanguage::Ja => ["モデル", "作業場所", "設定", "データ"],
             UiLanguage::En => ["model", "cwd", "config", "data"],
@@ -147,14 +199,15 @@ impl Welcome<'_> {
             row(labels[2], path(self.config_path)),
             row(labels[3], path(self.data_dir)),
         ];
-        LOGO.iter()
-            .zip(rows)
-            .map(|(logo, info_spans)| {
-                let mut spans = vec![
-                    Span::styled(*logo, palette.live_work()),
-                    Span::raw(" ".repeat(LOGO_GAP)),
-                ];
-                spans.extend(info_spans);
+        art.iter()
+            .zip(rows.into_iter().map(Some).chain(std::iter::repeat(None)))
+            .enumerate()
+            .map(|(index, (&art, info_spans))| {
+                let mut spans = logo.paint(art, index, palette);
+                if let Some(info_spans) = info_spans {
+                    spans.push(Span::raw(" ".repeat(logo_width - art.width() + LOGO_GAP)));
+                    spans.extend(info_spans);
+                }
                 Line::from(spans)
             })
             .collect()
@@ -198,8 +251,18 @@ pub fn fit(text: &str, width: usize, tail: bool) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn shadow_logo_preserves_the_approved_cells() {
+        // FNV-1a over the frozen Issue artwork, without layout padding.
+        let mut digest = 0xcbf29ce484222325u64;
+        for byte in SHADOW_LOGO.join("\n").bytes() {
+            digest = (digest ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+        assert_eq!(digest, 0x484ef45ea12de143);
+    }
+
+    #[test]
     fn logo_rows_are_ascii_and_exactly_39_columns() {
-        for row in LOGO {
+        for row in ASCII_LOGO {
             assert!(row.is_ascii(), "{row}");
             assert_eq!(row.width(), 39, "{row:?}");
         }
