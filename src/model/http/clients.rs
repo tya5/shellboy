@@ -11,8 +11,54 @@ pub(crate) struct ClientSnapshot {
     pub(crate) default_connection: Option<String>,
     pub(crate) default_model: Option<String>,
     entries: BTreeMap<String, Result<HttpModelClient, ModelError>>,
+    agents: BTreeMap<String, AgentGeneration>,
 }
+/// Identity of one published definition, distinct from a Thread settings revision
+/// and from the launch credential of any child serving this definition.
+#[derive(Clone)]
+pub(crate) struct AgentGeneration {
+    pub(crate) definition: crate::config::AgentConnection,
+    capabilities: Arc<RwLock<Option<shellboy_protocol::agent::Capabilities>>>,
+}
+impl AgentGeneration {
+    pub(crate) fn same_generation(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.capabilities, &other.capabilities)
+    }
+    pub(crate) fn capabilities(&self) -> Option<shellboy_protocol::agent::Capabilities> {
+        self.capabilities.read().unwrap().clone()
+    }
+
+    pub(crate) fn set_capabilities(&self, facts: Option<shellboy_protocol::agent::Capabilities>) {
+        *self.capabilities.write().unwrap() = facts;
+    }
+}
+
+fn agent_generations(
+    config: &Config,
+    previous: Option<&ClientSnapshot>,
+) -> BTreeMap<String, AgentGeneration> {
+    config
+        .connections
+        .iter()
+        .filter_map(|(name, connection)| {
+            let definition = connection.agent.as_ref()?;
+            let generation = previous
+                .and_then(|snapshot| snapshot.agent(name))
+                .filter(|old| &old.definition == definition)
+                .cloned()
+                .unwrap_or_else(|| AgentGeneration {
+                    definition: definition.clone(),
+                    capabilities: Arc::new(RwLock::new(None)),
+                });
+            Some((name.clone(), generation))
+        })
+        .collect()
+}
+
 impl ClientSnapshot {
+    pub(crate) fn agent(&self, name: &str) -> Option<&AgentGeneration> {
+        self.agents.get(name)
+    }
     pub(crate) fn get(&self, name: &str) -> Result<HttpModelClient, ModelError> {
         self.entries.get(name).cloned().unwrap_or_else(|| {
             Err(ModelError::new(
@@ -53,6 +99,7 @@ pub(crate) struct HttpClients {
 impl HttpClients {
     pub(crate) fn new(config: &Config) -> Self {
         let initial = Arc::new(ClientSnapshot {
+            agents: agent_generations(config, None),
             connections: config.connections.clone(),
             default_connection: config.default_connection.clone(),
             default_model: config.default_model.clone(),
@@ -134,6 +181,7 @@ impl HttpClients {
             })
             .collect();
         *self.current.write().unwrap() = Arc::new(ClientSnapshot {
+            agents: agent_generations(config, Some(&previous)),
             connections,
             default_connection: config.default_connection.clone(),
             default_model: config.default_model.clone(),

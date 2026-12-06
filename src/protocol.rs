@@ -54,7 +54,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 states!(RunStopSettlementFailure { Storage => "storage", Invariant => "invariant" });
 
-pub const PROTOCOL_VERSION: u32 = 101;
+pub const PROTOCOL_VERSION: u32 = 102;
 pub const PROTOCOL_CAPABILITIES: &[&str] = &[
     "events.reasoning_activity",
     "id.resolve",
@@ -357,8 +357,8 @@ impl Request {
     }
 }
 
-impl Validate for Request {
-    fn validate(&self) -> Result<(), ApiError> {
+impl Request {
+    pub(crate) fn validate_envelope(&self) -> Result<(), ApiError> {
         if self.protocol_version != PROTOCOL_VERSION {
             return Err(ApiError::protocol_mismatch(
                 self.protocol_version,
@@ -379,6 +379,13 @@ impl Validate for Request {
                 nonempty(value, name)?;
             }
         }
+        Ok(())
+    }
+}
+
+impl Validate for Request {
+    fn validate(&self) -> Result<(), ApiError> {
+        self.validate_envelope()?;
         self.command.validate()
     }
 }

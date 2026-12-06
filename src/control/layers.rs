@@ -999,7 +999,7 @@ mod layer_read_tests {
             .origins
             .lock()
             .await
-            .insert(origin.token.clone(), origin.clone());
+            .insert(origin.token.clone(), origin.clone().into());
         let mut key = LayerArgs {
             thread_id: None,
             id: Some("fixture".into()),

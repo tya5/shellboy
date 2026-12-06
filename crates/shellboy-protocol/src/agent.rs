@@ -1,0 +1,183 @@
+//! Local handler IPC. The launch token is not a Thread execution origin.
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HandlerKey {
+    pub connection: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for HandlerKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HandlerKey").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WaitArgs {
+    pub handler: HandlerKey,
+    /// Observe only this claimed attempt; never accept fresh work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessIssueArgs {
+    pub handler: HandlerKey,
+    pub attempt_id: String,
+    /// Stable owner operation-epoch ID with a canonical UUID nonce for this launch.
+    pub launch_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessRetireArgs {
+    pub handler: HandlerKey,
+    pub launch_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AppendArgs {
+    pub handler: HandlerKey,
+    pub attempt_id: String,
+    pub update: Update,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Update {
+    Text {
+        delta: String,
+    },
+    ToolCall {
+        call_id: String,
+        name: String,
+        arguments: String,
+    },
+    ToolApproval {
+        call_id: String,
+        decision: PolicyDecision,
+    },
+    ToolResult {
+        call_id: String,
+        output: String,
+    },
+}
+
+/// An automatic handler policy observation, not authorization from Core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyDecision {
+    Allowed,
+    Denied,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FinishArgs {
+    pub handler: HandlerKey,
+    pub attempt_id: String,
+    pub outcome: Outcome,
+    pub backend_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<AttemptUsage>,
+}
+
+/// Reported counters for this attempt only, never cumulative session totals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AttemptUsage {
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cached_tokens: Option<u64>,
+    pub cache_creation_tokens: Option<u64>,
+    pub reasoning_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CheckFinishArgs {
+    pub handler: HandlerKey,
+    pub check_id: String,
+    pub report: CheckReport,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStage {
+    Handshake,
+    Reply,
+}
+
+/// Launch failure facts contain no command line or process output.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LaunchFailure {
+    NotFound,
+    NotExecutable,
+    Exited {
+        code: Option<i32>,
+        signal: Option<i32>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CheckReport {
+    Handshake {
+        launchable: bool,
+        protocol_supported: bool,
+        auth: AuthState,
+        capabilities: Capabilities,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launch_failure: Option<LaunchFailure>,
+    },
+    Reply {
+        received_reply: bool,
+    },
+}
+
+impl CheckReport {
+    pub fn stage(&self) -> CheckStage {
+        match self {
+            Self::Handshake { .. } => CheckStage::Handshake,
+            Self::Reply { .. } => CheckStage::Reply,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthState {
+    SignedIn,
+    NotSignedIn,
+    Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct Capabilities {
+    pub cwd_change: bool,
+    pub resume: bool,
+    pub rewind: bool,
+    pub branch: bool,
+    pub model_options: bool,
+    /// Selectable model IDs for this connection, in handler preference order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    pub mid_turn_input: bool,
+}

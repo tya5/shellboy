@@ -625,6 +625,11 @@ impl ValidateArgument for CredentialsSetArgs {
 const MAX_TEST_URL_BYTES: usize = 2048;
 impl ValidateArgument for ConnectionTestArgs {
     fn validate(&self) -> Result<(), ApiError> {
+        if self.try_reply && (self.connection.is_none() || self.post_model.is_some()) {
+            return Err(invalid(
+                "try_reply requires a saved agent connection and no post_model",
+            ));
+        }
         if let Some(model) = &self.post_model
             && (model.trim().is_empty() || model.len() > 256 || model.chars().any(char::is_control))
         {
@@ -1591,9 +1596,90 @@ impl Validate for Command {
                 crate::credential_store::check_connection_name(&a.connection)
             }
             Self::ConnectionTest(a) => a.validate(),
+            Self::AgentTurnWait(a) => match &a.attempt_id {
+                Some(attempt) => validate_agent_attempt(&a.handler, attempt),
+                None => validate_handler(&a.handler),
+            },
+            Self::AgentTurnAppend(a) => validate_agent_attempt(&a.handler, &a.attempt_id),
+            Self::AgentTurnFinish(a) => {
+                validate_agent_attempt(&a.handler, &a.attempt_id)?;
+                if a.backend_session.as_ref().is_some_and(|s| s.len() > 8192) {
+                    return Err(invalid("backend session exceeds byte limit"));
+                }
+                if let Some(u) = a.usage
+                    && [
+                        u.input_tokens,
+                        u.output_tokens,
+                        u.cached_tokens,
+                        u.cache_creation_tokens,
+                        u.reasoning_tokens,
+                        u.total_tokens,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|n| n > i64::MAX as u64)
+                {
+                    return Err(invalid("agent usage counter exceeds saved integer range"));
+                }
+                Ok(())
+            }
+            Self::AgentProcessIssue(a) => {
+                validate_agent_attempt(&a.handler, &a.attempt_id)?;
+                validate_agent_launch_id(&a.launch_id)
+            }
+            Self::AgentProcessRetire(a) => {
+                validate_handler(&a.handler)?;
+                validate_agent_launch_id(&a.launch_id)
+            }
+            Self::AgentCheckFinish(a) => {
+                validate_handler(&a.handler)?;
+                if let shellboy_protocol::agent::CheckReport::Handshake { capabilities, .. } =
+                    &a.report
+                {
+                    let mut seen = std::collections::HashSet::new();
+                    if capabilities.models.len() > 128
+                        || capabilities.models.iter().any(|model| {
+                            model.trim().is_empty()
+                                || model.len() > 256
+                                || model.chars().any(char::is_control)
+                                || !seen.insert(model)
+                        })
+                    {
+                        return Err(invalid(
+                            "Invalid agent model list: expected at most 128 distinct model IDs of up to 256 bytes",
+                        ));
+                    }
+                }
+                uuid::Uuid::parse_str(&a.check_id)
+                    .map(|_| ())
+                    .map_err(|_| invalid("invalid check_id"))
+            }
             Self::EventsWait(a) => a.validate(),
         }
     }
+}
+
+fn validate_agent_launch_id(execution: &str) -> Result<(), ApiError> {
+    let nonce = execution.split_once(':').map(|(_, nonce)| nonce);
+    if execution.len() <= MAX_OPAQUE_TOKEN_BYTES
+        && nonce.is_some_and(|nonce| {
+            uuid::Uuid::parse_str(nonce).is_ok_and(|uuid| uuid.to_string() == nonce)
+        })
+    {
+        Ok(())
+    } else {
+        Err(invalid("invalid epoch-qualified launch_id"))
+    }
+}
+
+fn validate_agent_attempt(
+    handler: &shellboy_protocol::agent::HandlerKey,
+    attempt: &str,
+) -> Result<(), ApiError> {
+    validate_handler(handler)?;
+    uuid::Uuid::parse_str(attempt)
+        .map(|_| ())
+        .map_err(|_| invalid("invalid attempt_id"))
 }
 
 fn validate_dimensions(dimensions: Option<usize>) -> Result<(), ApiError> {
@@ -1764,4 +1850,14 @@ pub(crate) fn layer_source(
             "Supply exactly one instruction file or inline text",
         )),
     }
+}
+
+fn validate_handler(key: &shellboy_protocol::agent::HandlerKey) -> Result<(), ApiError> {
+    if key.connection.is_empty()
+        || key.connection.len() > super::MAX_CONNECTION_NAME_BYTES
+        || uuid::Uuid::parse_str(&key.token).is_err()
+    {
+        return Err(invalid("invalid agent handler identity"));
+    }
+    Ok(())
 }

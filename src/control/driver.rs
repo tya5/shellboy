@@ -1,6 +1,7 @@
 //! Per-Thread model/tool loop. A long wait keeps its IPC slot for the whole wait.
 mod adoption;
 mod context_tail;
+pub(super) mod delegated;
 use crate::compaction::boundary::WaitCancellation;
 pub(crate) use context_tail::minimum_budget as context_tail_minimum_budget;
 mod notification_admission;
@@ -100,7 +101,6 @@ async fn admit_attempt(
     .await
 }
 
-#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn admit_attempt_with_digest(
     control: &Arc<Control>,
@@ -242,6 +242,24 @@ async fn drive_inner(
         retry_budget.observe(&snapshot.turn, snapshot.generation);
         if let Err(error) = control.gc.require_capacity().await {
             return fail_turn(&control, &snapshot, error).await;
+        }
+        if let Some(generation) = snapshot.clients.agent(&snapshot.profile).cloned() {
+            let refreshed = instructions
+                .refresh(&control, snapshot, &request_slot)
+                .await?;
+            if let Some(snapshot) = refreshed
+                && !turn_binding.cancel.is_cancelled()
+            {
+                delegated::drive(
+                    &control,
+                    &snapshot,
+                    &turn_binding.cancel,
+                    generation,
+                    instructions.body(),
+                )
+                .await?;
+            }
+            continue;
         }
         // Safe request boundary: tool groups are complete and no request is in
         // flight. A reported input over the threshold compacts here, one step
@@ -959,7 +977,7 @@ async fn recover(
     error: ApiError,
     attempt: Option<String>,
 ) -> Result<(), ApiError> {
-    recover_with_observation(control, snapshot, error, attempt, None, Vec::new()).await
+    recover_with_observation(control, snapshot, error, attempt, None, Vec::new(), None).await
 }
 async fn recover_with_observation(
     control: &Arc<Control>,
@@ -968,6 +986,7 @@ async fn recover_with_observation(
     attempt: Option<String>,
     observation: Option<trim_observation::DriverTrimObservation>,
     partial_attempts: Vec<String>,
+    agent_usage: Option<crate::usage::StandardUsage>,
 ) -> Result<(), ApiError> {
     let error = crate::config_setup::enrich(
         &control.store.config,
@@ -1009,6 +1028,10 @@ async fn recover_with_observation(
             }
             save_partial_attempts(&tx, &snapshot, &partial_attempts)?;
             if let Some(attempt) = attempt {
+                if snapshot.clients.agent(&snapshot.profile).is_some() {
+                    let body = json!({"kind":"agent_interrupted","error":error});
+                    model::request_path::settle_incomplete_delegated_attempt(&tx, &attempt, (&snapshot.turn, snapshot.generation), body, agent_usage, &now())?;
+                }
                 if let Some(observation) = &observation {
                     observation.persist_trim(&tx, &attempt)?;
                 }
@@ -1103,7 +1126,7 @@ async fn try_stop_without_driver(control: &Arc<Control>, run_id: &str) -> Result
             }
             super::live::StoppedRunBoundary::NoMatchingDriver
             | super::live::StoppedRunBoundary::InactiveRunClear => {
-                try_drain_and_stop(control, run_id, None).await?;
+                try_drain_and_stop(control, run_id, None, None).await?;
                 return Ok(());
             }
         }
@@ -1111,7 +1134,7 @@ async fn try_stop_without_driver(control: &Arc<Control>, run_id: &str) -> Result
 }
 
 async fn drain_and_stop(control: &Arc<Control>, run_id: &str, thread: &str) {
-    if let Err(error) = try_drain_and_stop(control, run_id, Some(thread)).await {
+    if let Err(error) = try_drain_and_stop(control, run_id, Some(thread), None).await {
         control.record_stop_settlement_failure(run_id, error).await;
     }
 }
@@ -1122,8 +1145,10 @@ async fn try_drain_and_stop(
     control: &Arc<Control>,
     run_id: &str,
     current_thread: Option<&str>,
+    report: Option<super::state::CancelledAgentAttempt>,
 ) -> Result<(), StorageError> {
     let run_id = run_id.to_owned();
+    let reported_cancellation = report.is_some();
     let preserve_usage_waits = control.store.config.recovery.auto_retry_usage_limit;
     let stop = control.stop.clone();
     let owned = control
@@ -1131,7 +1156,8 @@ async fn try_drain_and_stop(
         .database
         .call(move |db| {
             let tx = db.transaction()?;
-            if preserve_usage_waits
+            if !reported_cancellation
+                && preserve_usage_waits
                 && stop.is_cancelled()
                 && super::usage_limit_retry::preserve_run(&tx, &run_id)?
             {
@@ -1153,6 +1179,13 @@ async fn try_drain_and_stop(
         })
         .await?;
     if owned.is_empty() {
+        if reported_cancellation {
+            return Err(ApiError::new(
+                ErrorCode::OperationConflict,
+                "Run no longer owns the delegated cancellation",
+            )
+            .into());
+        }
         return Ok(());
     }
     let runs: std::collections::HashSet<String> =
@@ -1175,7 +1208,13 @@ async fn try_drain_and_stop(
         .call(move |db| {
             let tx = db.transaction()?;
             let mut keys = Vec::new();
-            super::state::stop_drained_runs(&tx, &owned, stopping_for_shutdown, &mut keys)?;
+            super::state::stop_drained_runs_with_report(
+                &tx,
+                &owned,
+                stopping_for_shutdown,
+                &mut keys,
+                report.as_ref(),
+            )?;
             let mut wakes = Vec::new();
             for (run, _) in &owned {
                 wakes.extend(super::reply::terminal_tx(&tx, run, &now(), &mut keys)?);
@@ -1281,19 +1320,9 @@ async fn run_shell(
     if control.shell.starts_closed() {
         return cancel_unstarted_shell(&control, &execution).await;
     }
-    let origin = Origin {
-        instance_id: control.store.instance_id.clone(),
-        thread_id: snapshot.thread.clone(),
-        run_id: snapshot.run.clone(),
-        turn_id: snapshot.turn.clone(),
-        execution_id: execution.clone(),
-        token: id(),
-    };
-    control
-        .origins
-        .lock()
-        .await
-        .insert(origin.token.clone(), origin.clone());
+    let origin = control
+        .issue_execution_origin(&snapshot.thread, &snapshot.run, &snapshot.turn, &execution)
+        .await;
     let mut env = shell_output::cli_environment(&control, &origin.thread_id);
     for (name, value) in [
         ("SHELLBOY_INSTANCE_ID", origin.instance_id.clone()),
@@ -1307,16 +1336,16 @@ async fn run_shell(
     let (stop, _) = match control.shell_start_intent(&execution, false).await {
         Ok(intent) => intent,
         Err(error) => {
-            control.origins.lock().await.remove(&origin.token);
+            control.retire_execution_origin(&origin.token).await;
             return Err(error);
         }
     };
     if control.shell.starts_closed() {
-        control.origins.lock().await.remove(&origin.token);
+        control.retire_execution_origin(&origin.token).await;
         return cancel_unstarted_shell(&control, &execution).await;
     }
     if stop || slot.stop.is_cancelled() {
-        control.origins.lock().await.remove(&origin.token);
+        control.retire_execution_origin(&origin.token).await;
         return Ok((
             json!({"status":"stopped","execution_id":execution,"reason":"stopped_before_spawn"}),
             true,
@@ -1338,7 +1367,7 @@ async fn run_shell(
         Err(error) => {
             use crate::shell::SpawnRefusal;
             if matches!(error, SpawnRefusal::Interrupted) {
-                control.origins.lock().await.remove(&origin.token);
+                control.retire_execution_origin(&origin.token).await;
                 let execution_copy = execution.clone();
                 let wait_wakes = control.waits.keyed.clone();
                 control
@@ -1358,13 +1387,13 @@ async fn run_shell(
                 ));
             }
             if matches!(error, SpawnRefusal::Shutdown) {
-                control.origins.lock().await.remove(&origin.token);
+                control.retire_execution_origin(&origin.token).await;
                 return cancel_unstarted_shell(&control, &execution).await;
             }
             let error = ApiError::from(error);
             let execution = execution.clone();
             let saved_error = error.clone();
-            control.origins.lock().await.remove(&origin.token);
+            control.retire_execution_origin(&origin.token).await;
             let wait_wakes = control.waits.keyed.clone();
             control
                 .store

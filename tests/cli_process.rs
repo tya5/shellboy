@@ -3674,6 +3674,171 @@ fn welcome_banner_matches_the_binary_product_version() {
     assert_eq!(shellboy_tui::welcome::version_banner().content, product);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handler_connect_relays_native_envelopes_in_order() {
+    use shellboy::protocol::{ApiError, Command, ErrorCode, Request, Response};
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let owner = DataOwner::start(
+        Some(config),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    let (send, mut incoming) = tokio::sync::mpsc::channel(4);
+    let server = LocalServer::bind(&owner, send).await.unwrap();
+    let endpoint: shellboy::app::Endpoint = serde_json::from_slice(
+        &std::fs::read(owner.loaded.data_dir.join("endpoint.json")).unwrap(),
+    )
+    .unwrap();
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .args(["handler", "connect"])
+        .env("SHELLBOY_DATA_DIR", &owner.loaded.data_dir)
+        .env("SHELLBOY_INSTANCE_ID", &endpoint.instance_id)
+        .env_remove("SHELLBOY_SOCKET")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut replies = BufReader::new(child.stdout.take().unwrap()).lines();
+    let expected = Request::new(
+        "relay-append",
+        Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
+            handler: shellboy_protocol::agent::HandlerKey {
+                connection: "fixture".into(),
+                token: uuid::Uuid::new_v4().to_string(),
+            },
+            attempt_id: uuid::Uuid::new_v4().to_string(),
+            update: shellboy_protocol::agent::Update::Text {
+                delta: "one\ntwo".into(),
+            },
+        }),
+    );
+    let mut qualified = expected.clone();
+    qualified.operation_id = format!("{}:relay-append", owner.operation_epoch.current());
+    let mut stale = expected.clone();
+    stale.operation_id = format!("{}.previous:relay-append", endpoint.instance_id);
+    let Command::AgentTurnAppend(append) = &expected.command else {
+        unreachable!()
+    };
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let uncertain = Request::new(
+        "lost-launch",
+        Command::AgentProcessIssue(shellboy_protocol::agent::ProcessIssueArgs {
+            handler: append.handler.clone(),
+            attempt_id: append.attempt_id.clone(),
+            launch_id: nonce.clone(),
+        }),
+    );
+    let epoch = owner.operation_epoch.current();
+    let issued_operation = format!("{epoch}:lost-launch");
+    let issued_launch = format!("{epoch}:{nonce}");
+    let mut wrong_version = expected.clone();
+    wrong_version.protocol_version += 1;
+    wrong_version.operation_id = "version-check".into();
+    let peer = async {
+        let item: shellboy::ipc::Invocation = incoming.recv().await.unwrap();
+        assert_eq!(item.request, qualified);
+        item.reply
+            .send(Response::success(
+                qualified.operation_id.clone(),
+                serde_json::json!({"kind":"accepted"}),
+            ))
+            .unwrap();
+        let item = incoming.recv().await.unwrap();
+        assert_eq!(item.request, qualified);
+        item.reply
+            .send(Response::success(
+                qualified.operation_id.clone(),
+                serde_json::json!({"kind":"accepted"}),
+            ))
+            .unwrap();
+        let item = incoming.recv().await.unwrap();
+        assert_eq!(item.request, stale);
+        item.reply
+            .send(Response::failure(
+                stale.operation_id.clone(),
+                ApiError::new(ErrorCode::OperationExpired, "fixture stale epoch"),
+            ))
+            .unwrap();
+        let item = incoming.recv().await.unwrap();
+        let mut sent = uncertain.clone();
+        sent.operation_id.clone_from(&issued_operation);
+        let Command::AgentProcessIssue(args) = &mut sent.command else {
+            unreachable!()
+        };
+        args.launch_id.clone_from(&issued_launch);
+        assert_eq!(item.request, sent);
+        // The native exchange must reject a response not correlated to the sent ID.
+        item.reply
+            .send(Response::success(
+                "another-operation",
+                serde_json::json!({}),
+            ))
+            .unwrap();
+    };
+    let handler = async {
+        let write = async |input: &mut tokio::process::ChildStdin, request: &Request| {
+            input
+                .write_all(&serde_json::to_vec(request).unwrap())
+                .await
+                .unwrap();
+            input.write_all(b"\n").await.unwrap();
+        };
+        input.write_all(b"{\n").await.unwrap();
+        write(&mut input, &wrong_version).await;
+        write(&mut input, &expected).await;
+        let mut read = async || -> Response<Value> {
+            serde_json::from_str(&replies.next_line().await.unwrap().unwrap()).unwrap()
+        };
+        assert_eq!(read().await.error.unwrap().code, ErrorCode::InvalidArgument);
+        let version = read().await;
+        assert_eq!(version.operation_id, "version-check");
+        let error = version.error.unwrap();
+        assert_eq!(error.code, ErrorCode::ProtocolMismatch);
+        let details = error.details.unwrap();
+        assert_eq!(details["operation_id"], "version-check");
+        assert_eq!(details["request_may_have_been_applied"], false);
+        let accepted = read().await;
+        assert!(accepted.ok, "{:?}", accepted.error);
+        assert_eq!(accepted.result.as_ref().unwrap()["kind"], "accepted");
+        let mut replay = expected.clone();
+        replay.operation_id = accepted.operation_id.clone();
+        write(&mut input, &replay).await;
+        assert_eq!(read().await, accepted);
+        write(&mut input, &stale).await;
+        write(&mut input, &uncertain).await;
+        drop(input);
+        let refused = read().await;
+        assert_eq!(refused.operation_id, stale.operation_id);
+        assert_eq!(refused.error.unwrap().code, ErrorCode::OperationExpired);
+        let lost = read().await;
+        assert_eq!(lost.operation_id, issued_operation);
+        let error = lost.error.unwrap();
+        let details = error.details.unwrap();
+        assert_eq!(details["operation_id"], issued_operation);
+        assert_eq!(details["launch_id"], issued_launch);
+        assert_eq!(details["request_may_have_been_applied"], true);
+        assert!(replies.next_line().await.unwrap().is_none());
+        assert!(child.wait().await.unwrap().success());
+    };
+    crate::test_watchdog::watchdog("handler relay completes", async {
+        tokio::join!(peer, handler);
+    })
+    .await
+    .expect("handler relay did not complete");
+    assert!(incoming.try_recv().is_err());
+    server.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() {
     use base64::{Engine, engine::general_purpose::STANDARD};

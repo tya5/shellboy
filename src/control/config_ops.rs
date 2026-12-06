@@ -43,11 +43,12 @@ impl Control {
         disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
         let config = self.store.config.clone();
+        let key = self.definition_id_key;
         let result = self
             .attachments
             .control_files()
             .execute(self.config_deadline(), disconnected, move || {
-                crate::config_edit::read(&config)
+                crate::config_edit::read_owner(&config, key)
             })
             .await?;
         if serde_json::to_vec(&result).map_or(usize::MAX, |bytes| bytes.len())

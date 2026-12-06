@@ -146,8 +146,8 @@ async fn persist_outcome(
                     state
                 },
                 &crate::control::state::now(),
-                Some(rate),
-                http,
+                (Some(rate), http),
+                None,
             )
         })
         .await
@@ -850,8 +850,49 @@ pub(crate) fn fail_attempt(
     error: &Value,
     at: &str,
 ) -> Result<AttemptTransition, StorageError> {
-    write_outcome(db, attempt, error, "failed", at, None, None)?;
+    write_outcome(db, attempt, error, "failed", at, (None, None), None)?;
     Ok(AttemptTransition::Applied)
+}
+
+pub(crate) fn complete_delegated_attempt(
+    tx: &rusqlite::Transaction<'_>,
+    attempt: &str,
+    raw: &Value,
+    at: &str,
+) -> Result<(), StorageError> {
+    write_outcome(
+        tx,
+        attempt,
+        &json!({"raw_response":raw}),
+        "completed",
+        at,
+        (None, None),
+        None,
+    )?;
+    Ok(())
+}
+
+pub(crate) fn settle_incomplete_delegated_attempt(
+    tx: &rusqlite::Transaction<'_>,
+    attempt: &str,
+    scope: (&str, i64),
+    mut error: Value,
+    usage: Option<StandardUsage>,
+    at: &str,
+) -> Result<(), StorageError> {
+    if let Some(usage) = usage {
+        error["raw_response"] = json!({"usage":usage.to_value()});
+    }
+    write_outcome(
+        tx,
+        attempt,
+        &error,
+        "incomplete",
+        at,
+        (None, None),
+        Some(scope),
+    )?;
+    Ok(())
 }
 
 fn write_outcome(
@@ -860,8 +901,8 @@ fn write_outcome(
     body: &Value,
     state: &str,
     at: &str,
-    rate: Option<Value>,
-    http: Option<Value>,
+    (rate, http): (Option<Value>, Option<Value>),
+    scope: Option<(&str, i64)>,
 ) -> Result<StandardUsage, StorageError> {
     let (body, usage) = normalized_failure(body);
     let diagnostic = diagnostic_json(&body["raw_response"]);
@@ -869,8 +910,8 @@ fn write_outcome(
     let error = (state != "completed").then(|| body.to_string());
     let changed = db.execute("UPDATE model_attempt SET state=?2,ended_at=?3,response_id=?8,usage_json=COALESCE(?4,usage_json),
          error_json=?5,
-         input_manifest_json=json_set(json_patch(input_manifest_json,?6),'$.prompt_cache_diagnostics',json(CASE WHEN json_extract(input_manifest_json,'$.prompt_cache.diagnostics_enabled')=1 THEN ?7 ELSE 'null' END)) WHERE id=?1",
-         params![attempt,state,at,usage.map(|usage| usage.to_value().to_string()),error,patch.to_string(),diagnostic,body.pointer("/raw_response/id").and_then(Value::as_str)])?;
+         input_manifest_json=json_set(json_patch(input_manifest_json,?6),'$.prompt_cache_diagnostics',json(CASE WHEN json_extract(input_manifest_json,'$.prompt_cache.diagnostics_enabled')=1 THEN ?7 ELSE 'null' END)) WHERE id=?1 AND (?9 IS NULL OR (turn_id=?9 AND generation=?10 AND state='inflight' AND json_extract(input_manifest_json,'$.backend_kind')='agent'))",
+         params![attempt,state,at,usage.map(|usage| usage.to_value().to_string()),error,patch.to_string(),diagnostic,body.pointer("/raw_response/id").and_then(Value::as_str),scope.map(|s| s.0),scope.map(|s| s.1)])?;
     if changed != 1 {
         return Err(ApiError::new(
             ErrorCode::TargetUnavailable,
@@ -904,7 +945,7 @@ pub(crate) fn incomplete_attempt(
     error: &Value,
     at: &str,
 ) -> Result<AttemptTransition, StorageError> {
-    write_outcome(db, attempt, error, "incomplete", at, None, None)?;
+    write_outcome(db, attempt, error, "incomplete", at, (None, None), None)?;
     Ok(AttemptTransition::Applied)
 }
 

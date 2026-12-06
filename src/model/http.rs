@@ -3,7 +3,9 @@ use super::ModelError;
 use crate::config::{ApiEndpoint, Config, Connection};
 mod body;
 mod clients;
-pub(crate) use clients::{ClientSnapshot, EmbeddingSelection, HttpClients, StartupEmbedding};
+pub(crate) use clients::{
+    AgentGeneration, ClientSnapshot, EmbeddingSelection, HttpClients, StartupEmbedding,
+};
 mod deadline;
 mod observation;
 mod rate_gate;
@@ -182,6 +184,12 @@ impl HttpModelClient {
         Self::for_connection("selected", connection)
     }
     pub fn for_connection(name: &str, connection: Connection) -> Result<Self, ModelError> {
+        if connection.agent.is_some() {
+            return Err(ModelError::new(
+                "config_invalid",
+                "Agent connection is not a model HTTP connection",
+            ));
+        }
         let mut config = Config::default();
         config.connections.insert(name.into(), connection.clone());
         config

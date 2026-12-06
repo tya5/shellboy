@@ -184,7 +184,7 @@ pub(in crate::control) async fn install_shell(
         // Foreground completion uses its direct result. Only an absent observer
         // needs a separate background completion wakeup.
         if let Some((nudge, token, done_send)) = run_done {
-            collector.origins.lock().await.remove(&token);
+            collector.retire_execution_origin(&token).await;
             if done_send.send(result).is_err() {
                 nudge.notify_one();
             }
