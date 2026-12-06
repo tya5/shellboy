@@ -1,7 +1,5 @@
 //! Versioned local-operation contracts shared by CLI, Control, and TUI.
-pub use shellboy_protocol::file_transfer::{
-    FileIdentity, FileKind, FilePage, FileReadArgs, MAX_FILE_PAGE_BYTES,
-};
+pub use shellboy_protocol::file_transfer::{FileIdentity, FileKind, FilePage, FileReadArgs};
 pub use shellboy_protocol::layer::{
     LayerArgs, LayerListArgs, LayerReadArgs, LayerReadCursor, LayerReadResult, LayerResult,
 };
