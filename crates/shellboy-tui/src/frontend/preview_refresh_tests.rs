@@ -73,9 +73,13 @@ fn page(ids: &[String], reject: bool, sequence: u64, adopted: Option<&str>) -> V
     let items = adopted.map(|_| json!({"node_id":"saved-answer","kind":"assistant","excerpt":"retained answer",
         "provenance":provenance(),"context":{"state":"completed"},
         "selection":{"thread_id":"fixture","ordinal":0,"current_cwd":"/fixture"},"execution_count":0,"executions_truncated":false})).into_iter().collect::<Vec<_>>();
+    let committed = adopted
+        .map(|id| json!({"attempt_id":id,"node_id":"saved-answer"}))
+        .into_iter()
+        .collect::<Vec<_>>();
     json!({"thread_id":"fixture","revision":1,"total":items.len(),"items":items,"observation":{
         "read_sequence":sequence,"observed_at":"2026-12-06T00:00:00Z",
-        "pending":{"items":[],"total":0,"total_exact":true},"committed_attempts":[],
+        "pending":{"items":[],"total":0,"total_exact":true},"committed_attempts":committed,
         "attempt_outcomes":attempts,"ended_turn_ids":[],"activity":{},
         "tools":{"calls":[],"limited_node_ids":[],"notices":[]},"recovery":[],"usage":[],"received_root_revision":0,
     }})
@@ -122,6 +126,13 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
             if matches!(&update, UiUpdate::CurrentView {attempt_outcomes,..} if !attempt_outcomes.is_empty()) { break update; }
         };
         let ids = |ui: &UiState<TestHost<ScriptedOwner>>| ui.view().nodes().iter().map(|node|node.node_id.clone()).collect::<BTreeSet<_>>();
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 84)).unwrap();
+        let mut assert_visible = |ui: &mut UiState<TestHost<ScriptedOwner>>, expected: usize| {
+            terminal.draw(|frame| crate::ui::draw(frame, ui)).unwrap();
+            let rendered: String = terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect();
+            assert_eq!(rendered.matches("retained answer").count(), expected);
+        };
+        assert_visible(&mut ui, all.len());
         let (failed, reply) = deadline.receive(&requests).unwrap();
         reply.send(Err(TestError::new(ErrorCode::IoFailed, "deliberate selected History failure"))).unwrap();
         loop {
@@ -131,6 +142,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
             }
         }
         assert_eq!(ids(&ui), all);
+        assert_visible(&mut ui, all.len());
         send.try_send(UiAction::RefreshTools {thread_id:"fixture".into(), generation,revision:1,view_revision:0,nodes:vec![]}).unwrap();
         let (retry, reply) = deadline.receive(&requests).unwrap();
         let first = retry.iter().cloned().collect::<BTreeSet<_>>();
@@ -139,6 +151,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         reply.send(Ok(page(&retry, true, 1, None))).unwrap();
         ui.apply(current());
         assert_eq!(ids(&ui), all.difference(&first).cloned().collect());
+        assert_visible(&mut ui, all.len() - first.len());
         for action in ui.take_deferred_actions() { send.try_send(action).unwrap(); }
         let (second, reply) = deadline.receive(&requests).unwrap();
         assert!(second.len() <= 16);
@@ -151,6 +164,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         assert!(expected.remove(adopted));
         expected.insert("saved-answer".into());
         assert_eq!(unresolved, expected);
+        assert_visible(&mut ui, expected.len());
         for action in ui.take_deferred_actions() { send.try_send(action).unwrap(); }
         send.try_send(UiAction::RefreshTools {thread_id:"fixture".into(), generation,revision:2,view_revision:0,nodes:vec![]}).unwrap();
         let (stale, reply) = deadline.receive(&requests).unwrap();
