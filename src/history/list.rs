@@ -7,6 +7,14 @@ pub fn list_nodes(
     connection: &Connection,
     args: &HistoryListArgs,
 ) -> Result<HistoryListPage, ApiError> {
+    list_nodes_for_operation(connection, args, "")
+}
+
+pub(super) fn list_nodes_for_operation(
+    connection: &Connection,
+    args: &HistoryListArgs,
+    operation: &str,
+) -> Result<HistoryListPage, ApiError> {
     let invalid = |message| ApiError::new(ErrorCode::InvalidArgument, message);
     if args.limit == 0 || args.limit > MAX_LIST_LIMIT {
         return Err(invalid("history limit must be in 1..=200"));
@@ -35,6 +43,36 @@ pub fn list_nodes(
         .map_err(sql_error)?;
     let filter = list_filter(connection, args, since.as_ref())?;
     let (start, watermark) = list_position(args, &filter, revision, count)?;
+    let filters = HistoryListFilters {
+        thread_id: args.thread_id.clone(),
+        run_id: args.run_id.clone(),
+        since: since
+            .as_ref()
+            .map(|time| time.with_timezone(&chrono::Utc).to_rfc3339()),
+        shell_state: args.shell_state.clone(),
+        excerpt_chars: args.excerpt_chars,
+    };
+    let cursor = |next: u64| {
+        PageCursor {
+            version: 1,
+            scope: "history.list".into(),
+            filter: filter.clone(),
+            last_sort_key: next.to_string(),
+            watermark,
+            revision,
+            encoding: None,
+        }
+        .encode()
+    };
+    // Reserve space for continuation using the longest possible ordinal.
+    let empty = HistoryListPage::new(
+        args.limit,
+        filters.clone(),
+        Vec::new(),
+        Some(cursor(watermark)?),
+    );
+    let mut used =
+        super::message_budget::encoded_len(&crate::protocol::Response::success(operation, empty))?;
     let relation = EXECUTION_RELATION.replace("?1", "n.id");
     let sql = format!(
         "SELECT n.id,n.kind,CASE WHEN ?6=0 THEN NULL ELSE n.payload_json END,n.deleted_reason,p.ordinal,n.created_at,length(n.payload_json),u.cwd FROM thread_path p JOIN node n ON n.id=p.node_id LEFT JOIN turn u ON u.id=n.turn_id WHERE p.thread_id=?1 AND p.ordinal>=?2 AND p.ordinal<?3 AND (?4 IS NULL OR u.run_id=?4) AND (?5 IS NULL OR EXISTS(SELECT 1 {relation} AND s.state=?5)) ORDER BY p.ordinal"
@@ -70,44 +108,34 @@ pub fn list_nodes(
             more = true;
             break;
         }
-        let (item, ordinal) = history_snippet(
+        let (mut item, ordinal) = history_snippet(
             connection,
             row,
             &args.thread_id,
             &current_cwd,
             args.excerpt_chars,
         )?;
+        let message = item.provenance.message.take();
+        let notification = item.provenance.notification.take();
+        let charge = super::message_budget::encoded_len(&item)? + usize::from(!items.is_empty());
+        item.provenance.message = message;
+        item.provenance.notification = notification;
+        if used + charge > crate::protocol::MAX_FRAME_BYTES {
+            if items.is_empty() {
+                return Err(ApiError::new(
+                    ErrorCode::InputLimit,
+                    "History row exceeds the frame limit",
+                ));
+            }
+            more = true;
+            break;
+        }
+        used += charge;
         items.push(item);
         next = ordinal + 1;
     }
-    let next_cursor = if more {
-        Some(
-            PageCursor {
-                version: 1,
-                scope: "history.list".into(),
-                filter,
-                last_sort_key: next.to_string(),
-                watermark,
-                revision,
-                encoding: None,
-            }
-            .encode()?,
-        )
-    } else {
-        None
-    };
-    Ok(RecordPage::new(
-        args.limit,
-        HistoryListFilters {
-            thread_id: args.thread_id.clone(),
-            run_id: args.run_id.clone(),
-            since: since.map(|time| time.with_timezone(&chrono::Utc).to_rfc3339()),
-            shell_state: args.shell_state.clone(),
-            excerpt_chars: args.excerpt_chars,
-        },
-        items,
-        next_cursor,
-    ))
+    let next_cursor = more.then(|| cursor(next)).transpose()?;
+    Ok(RecordPage::new(args.limit, filters, items, next_cursor))
 }
 
 fn list_filter(

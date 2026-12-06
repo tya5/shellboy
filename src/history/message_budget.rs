@@ -126,6 +126,19 @@ pub(crate) fn fit(response: &mut Response<Value>, slots: Slots) -> Result<(), se
     }
     Ok(())
 }
+pub(super) fn encoded_len(
+    value: &impl serde::Serialize,
+) -> Result<usize, crate::protocol::ApiError> {
+    serde_json::to_vec(value)
+        .map(|bytes| bytes.len())
+        .map_err(|_| {
+            crate::protocol::ApiError::new(
+                crate::protocol::ErrorCode::InvalidState,
+                "History result serialization failed",
+            )
+        })
+}
+
 pub(crate) fn fits_complete<T: serde::Serialize>(
     operation: &str,
     body: &T,
