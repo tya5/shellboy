@@ -172,6 +172,10 @@ pub struct StatusSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipc_admission: Option<IpcAdmissionStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_inputs: Option<LaunchInputStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs_source_move: Option<crate::config::retired::MoveNotice>,
@@ -895,6 +899,8 @@ pub fn snapshot(
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
         protocol_version: PROTOCOL_VERSION,
         ipc_admission: None,
+        data_dir: None,
+        config_path: None,
         launch_inputs: None,
         docs_source_move: None,
         extra_instructions_move: None,

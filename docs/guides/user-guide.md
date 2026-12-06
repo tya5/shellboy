@@ -775,6 +775,13 @@ later edit if the conversation changes. See the CLI reference for bounds.
 
 To ask a model to help plan cleanup, see [Storage cleanup in the Agent Guide](agent-guide.md#storage-cleanup). It starts with a read-only assessment and asks for your approval before destructive work.
 
+### Where Shellboy keeps things
+
+Run `shellboy status` from a terminal connected to Core. The result's `data_dir`
+is the absolute directory the running Core uses for saved data. `config_path`
+is the absolute configuration path Core selected, even if the default file does
+not exist yet. These paths come from Core, not from your terminal's current folder.
+
 Conversations, answers, reasoning and summaries are saved in the data directory
 without automatic expiry. Raw shell output and managed files are separate:
 

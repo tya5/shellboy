@@ -1375,6 +1375,10 @@ impl Control {
                             && args.run_id.is_none() =>
                     {
                         let mut effects = self.store.execute(request, origin).await?;
+                        effects.result["data_dir"] = json!(self.data_dir.to_string_lossy());
+                        if let Some(source) = &self.store.config.source {
+                            effects.result["config_path"] = json!(source.path.to_string_lossy());
+                        }
                         effects.result["ipc_admission"] = json!(self.ipc_refusals.snapshot());
                         if !self.launch.layers.is_empty() || !self.launch.docs.is_empty() {
                             effects.result["launch_inputs"] =

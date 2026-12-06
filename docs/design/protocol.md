@@ -714,6 +714,12 @@ does not change the configuration default (true), permit unknown request fields,
 or add Core data/schema compatibility paths. held_auto_history counts pending
 automatic entries excluded from pending while auto_history is false.
 
+## Owner paths in status (#603)
+
+The unscoped external activity `status` includes the running owner's resolved
+absolute `data_dir` and selected absolute `config_path`. It reads startup facts
+without opening those paths. Thread-/Run-scoped and memory replies are unchanged.
+
 ## Owner memory observation (#80)
 
 StatusArgs.memory defaults false. True selects an owner-wide runtime read-only
