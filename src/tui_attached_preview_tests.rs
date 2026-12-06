@@ -457,7 +457,7 @@ async fn preview_gap(still_live: bool) {
             loop {
                 let update = next_on_blocking_worker(&mut incoming, &deadline).await;
                 let ended = matches!(&update, UiUpdate::PreviewEnded { attempts, .. }
-                    if attempts.iter().any(|attempt| attempt == "fixture-attempt"));
+                    if attempts.iter().any(|(attempt, _)| attempt == "fixture-attempt"));
                 ui.apply(update);
                 if ended {
                     assert!(
