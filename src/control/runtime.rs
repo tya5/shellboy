@@ -230,7 +230,7 @@ impl Control {
                 "Cannot encode Thread storage measurement",
             );
         }
-        use crate::protocol::command::ObservationCancellation;
+        use crate::protocol::ObservationCancellation;
         match request.command.observation_cancellation() {
             ObservationCancellation::FileReader => {
                 return super::file_transfer::read_in_child(self, request, &disconnected).await;
