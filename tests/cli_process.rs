@@ -1453,6 +1453,62 @@ fn protocol_schema_is_standalone_and_matches_the_generated_contract() {
     assert!(schema["definitions"]["Response"].is_object());
 }
 
+#[tokio::test]
+async fn cli_status_reports_running_owner_paths_not_client_paths() {
+    crate::test_watchdog::watchdog("owner status paths over CLI and native IPC", async {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let config = root.join("owner.toml");
+        std::fs::write(&config, "").unwrap();
+        let client = root.join("client");
+        std::fs::create_dir(&client).unwrap();
+        let owner = DataOwner::start(
+            Some("owner.toml".into()),
+            Some("owner-data".into()),
+            root.into(),
+        )
+        .await
+        .unwrap();
+        let data_dir = root.join("owner-data");
+        #[cfg(windows)]
+        let data_dir = std::fs::canonicalize(data_dir).unwrap();
+        let control = Control::new(&owner, root.into());
+        let (send, receive) = tokio::sync::mpsc::channel(16);
+        let server = LocalServer::bind(&owner, send).await.unwrap();
+        let serving = tokio::spawn(control.clone().serve(receive));
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .env_remove("SHELLBOY_ORIGIN")
+            .env_remove("SHELLBOY_SOCKET")
+            .env_remove("SHELLBOY_INSTANCE_ID")
+            .current_dir(client)
+            .arg("--data-dir")
+            .arg(&data_dir)
+            .args(["--config", "client.toml", "status"])
+            .kill_on_drop(true)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let reply: shellboy::protocol::Response<shellboy::status::StatusSnapshot> =
+            serde_json::from_slice(&output.stdout).unwrap();
+        let status = reply.result.unwrap();
+        assert_eq!(status.instance_id, owner.instance_id);
+        assert_eq!(status.data_dir.as_deref(), data_dir.to_str());
+        assert_eq!(status.config_path.as_deref(), config.to_str());
+        assert!(data_dir.is_absolute() && config.is_absolute());
+        server.shutdown().await;
+        serving.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cli_thread_ids_resolve_unique_prefixes_and_reject_ambiguous_or_missing_targets() {
     let root = tempfile::tempdir().unwrap();
