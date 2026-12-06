@@ -3099,7 +3099,7 @@ dependencies = [
 
 [[package]]
 name = "shellboy-protocol"
-version = "0.21.0"
+version = "0.24.0"
 dependencies = [
  "chrono",
  "schemars",
@@ -3111,7 +3111,7 @@ dependencies = [
 
 [[package]]
 name = "shellboy-tui"
-version = "0.21.0"
+version = "0.24.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",

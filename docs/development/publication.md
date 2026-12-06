@@ -36,6 +36,13 @@ Cargo package、実行ファイル、Rustの参照、CLI使用例、環境変数
 
 名前の確認では、[GitHubの公開先](https://github.com/tya5/shellboy) は利用者が作成済みです。[別所有者の同名repository](https://github.com/c1982/shellboy) も存在します。今回の公開先は所有者名で区別できるため変更しません。[crates.io API](https://crates.io/api/v1/crates/shellboy) は確認時点で404（未登録）でした。名前の予約は行っておらず、Cargoの `publish = false` は維持しています。
 
+## Product version for release preparation
+
+Bump only `[workspace.package].version` in the root `Cargo.toml`. The executable,
+TUI, and protocol crate inherit that product version. Run
+`cargo update --workspace` to refresh `Cargo.lock` and review the lockfile diff.
+The IPC protocol number is separate.
+
 ## Release validation gates (#57)
 
 Run the full local standard check (`sh scripts/check.sh` or

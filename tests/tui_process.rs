@@ -560,6 +560,12 @@ async fn real_tui_draws_box_borders_after_wezterm_cursor_reports() {
 async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
     let binary = std::env::var_os("SHELLBOY_TEST_CLI_BINARY")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_shellboy").into());
+    let version = std::process::Command::new(&binary)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(version.status.success());
+    let version = std::str::from_utf8(&version.stdout).unwrap().trim();
     let root = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let config = root.path().join("config.toml");
@@ -678,6 +684,12 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
     // the interactive UI is ready to accept thread-management input.
     read_until(&mut terminal, &mut output, b"F1").await;
     read_until_ready(&mut terminal, &mut output).await;
+    read_repaint_text(
+        &mut terminal,
+        &mut output,
+        &[version, "config.toml", "fixture-model"],
+    )
+    .await;
     read_repaint_text(
         &mut terminal,
         &mut output,
