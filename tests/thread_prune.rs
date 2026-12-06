@@ -9,7 +9,7 @@ use shellboy::{
     control::db::Store,
     gc::GcService,
     history::{prune::prune_thread, reachability_for_tests, read_node_body},
-    protocol::{Command, ErrorCode, HistoryReadArgs, Request, ThreadPruneArgs},
+    protocol::{Command, ErrorCode, HistoryReadArgs, Request, Response, ThreadPruneArgs},
     storage::DbWorker,
 };
 use std::sync::Arc;
@@ -140,9 +140,14 @@ impl Fixture {
     }
 }
 
+fn fixture_payload(id: &str) -> String {
+    format!(r#"{{"text":"{id}-body"}}"#)
+}
+
 fn node(id: &str, kind: &str) -> String {
     format!(
-        "INSERT INTO node(id,turn_id,kind,created_at,payload_json,payload_bytes)VALUES('{id}','turn','{kind}','1900','{{\"text\":\"{id}-body\"}}',20);"
+        "INSERT INTO node(id,turn_id,kind,created_at,payload_json,payload_bytes)VALUES('{id}','turn','{kind}','1900','{}',20);",
+        fixture_payload(id)
     )
 }
 fn nodes(spec: &[(&str, &str)]) -> String {
@@ -205,7 +210,11 @@ async fn dry_run_counts_summaries_and_spills_separately_and_changes_nothing() {
     );
     assert_eq!(value["source_nodes"], 3);
     assert_eq!(value["source_node_ids"], json!(["a", "b", "big"]));
-    assert!(value["releasable_payload_bytes"].as_u64().unwrap() > 0);
+    let expected = ["a", "b", "big"]
+        .map(|id| fixture_payload(id).len())
+        .iter()
+        .sum::<usize>();
+    assert_eq!(value["releasable_payload_bytes"], expected);
     assert_eq!(value["spill_retrieval_lost"], true);
     assert!(value["gc_job_id"].is_null());
     f.db.call(|db| {
@@ -222,7 +231,17 @@ async fn dry_run_counts_summaries_and_spills_separately_and_changes_nothing() {
     let real = f.prune("tail", false).await.unwrap();
     assert_eq!(real["replacements"], value["replacements"]);
     assert_eq!(real["preview_marker"], value["preview_marker"]);
-    assert!(real["gc_job_id"].is_string());
+    let job = real["gc_job_id"].as_str().unwrap().to_owned();
+    f.db.call(move |db| {
+        let kind_and_state: (String, String) =
+            db.query_row("SELECT kind,state FROM gc_job WHERE id=?1", [&job], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        assert_eq!(kind_and_state, ("history".into(), "pending".into()));
+        Ok(())
+    })
+    .await
+    .unwrap();
     // Boundary: only replacements strictly before NODE; s1 (ordinal 0) is before sp.
     let f2 = Fixture::new(basic()).await;
     let value = f2.prune("sp", true).await.unwrap();
@@ -565,15 +584,15 @@ async fn invalid_boundaries_and_threads_are_rejected_without_writes() {
     let f = Fixture::new(basic()).await;
     let error = f.prune("a", true).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidArgument);
-    f.db.call(|db| {
-        assert_eq!(
-            scalar(db, "SELECT count(*) FROM replacement WHERE state='pruned'")?,
-            0
-        );
-        Ok(())
-    })
-    .await
-    .unwrap();
+    let error =
+        f.db.call(|db| {
+            let tx = db.transaction()?;
+            Ok(prune_thread(&tx, "missing", Some("tail"), None, "test-operation").unwrap_err())
+        })
+        .await
+        .unwrap();
+    assert_eq!(error.code, ErrorCode::ThreadNotFound);
+    assert_prune_did_not_write(&f.db).await;
 }
 
 #[tokio::test]
@@ -614,6 +633,19 @@ async fn command_requires_an_explicit_thread_and_signals_the_existing_gc() {
         )
     };
     store.database.signals().take();
+    let error = store
+        .execute(
+            request(ThreadPruneArgs {
+                thread_id: None,
+                before_node_id: Some("tail".into()),
+                dry_run: true,
+                preview_marker: None,
+            }),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
     // A valid target cannot confirm without a marker.
     let error = store
         .execute(
@@ -685,7 +717,7 @@ async fn command_requires_an_explicit_thread_and_signals_the_existing_gc() {
         )
         .await
         .unwrap();
-    assert!(real.result["gc_job_id"].is_string());
+    let job = real.result["gc_job_id"].as_str().unwrap().to_owned();
     assert_eq!(real.changed_threads, ["live"]);
     let marked = store.database.signals().take();
     for work in shellboy::maintenance::Work::DELETION {
@@ -693,7 +725,13 @@ async fn command_requires_an_explicit_thread_and_signals_the_existing_gc() {
     }
     store
         .database
-        .call(|db| {
+        .call(move |db| {
+            let actual: String = db.query_row(
+                "SELECT id FROM gc_job WHERE kind='history' AND state='pending'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(actual, job);
             assert_eq!(
                 scalar(
                     db,
@@ -795,10 +833,70 @@ async fn oversized_prune_success_envelope_refuses_without_writing() {
 INSERT INTO thread_path VALUES('live',0,'s1'),('live',1,'tail');
 INSERT INTO replacement VALUES('r1','s1','k','1','1','completed','now');
 INSERT INTO thread_replacement(thread_id,replacement_id) VALUES('live','r1');
-WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1500)
+WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1368)
 INSERT INTO node(id,kind,created_at,payload_json) SELECT printf('%04d',x)||replace(hex(zeroblob(510)),'0',char(1)),'user','now','{}' FROM n;
 INSERT INTO replacement_source SELECT 'r1',rowid,id,0,NULL FROM node WHERE length(id)=1024;").await;
-    let error = f.prune("tail", true).await.unwrap_err();
+    use shellboy::protocol::{MAX_FRAME_BYTES, write_frame};
+    const PREVIEW: &str = "test-preview";
+    const CONFIRM: &str = "test-confirm";
+    let operation = |marker: Option<String>| async {
+        f.db.call(move |db| {
+            let tx = db.transaction()?;
+            let operation_id = if marker.is_some() { CONFIRM } else { PREVIEW };
+            let result = prune_thread(&tx, "live", Some("tail"), marker.as_deref(), operation_id);
+            if result.is_ok() {
+                tx.commit()?;
+            }
+            Ok(result)
+        })
+        .await
+        .unwrap()
+    };
+    let initial = operation(None).await.unwrap();
+    let baseline = serde_json::to_vec(&Response::success(PREVIEW, initial))
+        .unwrap()
+        .len();
+    // Leave less room than the additional bytes required by a confirmation job ID.
+    let target = MAX_FRAME_BYTES - 16;
+    let addition =
+        target.checked_sub(baseline).unwrap() - serde_json::to_vec("").unwrap().len() - 1;
+    let padding = "p".repeat(addition % 6) + &"\u{1}".repeat(addition / 6);
+    f.db.call(move |db| {
+        db.execute(
+            "INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'message','now','{}')",
+            [&padding],
+        )?;
+        db.execute(
+            "INSERT INTO replacement_source VALUES('r1',2000,?1,0,NULL)",
+            [&padding],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let preview = operation(None).await.unwrap();
+    assert_eq!(preview["source_nodes"], 1369);
+    assert_eq!(preview["gc_job_id"], Value::Null);
+    let mut frame = Vec::new();
+    write_frame(&mut frame, &Response::success(PREVIEW, &preview))
+        .await
+        .unwrap();
+    assert_eq!(
+        u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize,
+        target
+    );
+    let marker = preview["preview_marker"].as_str().unwrap().to_owned();
+    let mut confirmation = preview;
+    confirmation["dry_run"] = json!(false);
+    confirmation["gc_job_id"] = json!(uuid::Uuid::nil());
+    let frame_error = write_frame(
+        &mut tokio::io::sink(),
+        &Response::success(CONFIRM, confirmation),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(frame_error.code, ErrorCode::InputLimit);
+    let error = operation(Some(marker)).await.unwrap_err();
     assert_eq!(error.code, ErrorCode::InputLimit);
     assert_prune_did_not_write(&f.db).await;
 }
