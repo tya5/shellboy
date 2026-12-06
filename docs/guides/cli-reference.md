@@ -281,6 +281,12 @@ Ask **who changes it** to find where it is stored, then **what would break if it
 | Command | Readback boundary |
 |---|---|
 | `config get` | Compares the file and loaded owner settings. `differing_fields` is about values; `differs` can also reflect byte changes. Neither adopts a setting. |
+
+`config get` includes an opaque `definition_id` on each connection under
+`loaded.values.connections` and `file.values.connections`. It identifies the
+exact definition, including redacted fields, for this owner instance only. Use
+owner instance plus the loaded `definition_id` to key connection caches; never
+persist the ID as a connection setting.
 | `config set` | Reports adoption and restart requirements, not which settings a prepared Run or Turn captured. |
 | `connection test` with a name | Reads the saved definition first; if the name is not saved, it can use the loaded definition. This is a diagnostic, not an adoption or conversation readback. |
 

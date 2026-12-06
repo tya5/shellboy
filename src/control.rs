@@ -220,6 +220,7 @@ pub struct Control {
     runtime_operations: Mutex<HashMap<String, RuntimeOperation>>,
     /// One `config.set` at a time; held until its file work has truly ended.
     config_write: Arc<Mutex<()>>,
+    definition_id_key: crate::config_edit::DefinitionIdKey,
 }
 /// Trigger- and deadline-driven maintenance requester (storage design #171).
 /// It runs only the kinds producers marked, and repeats a kind only after a
@@ -515,6 +516,7 @@ impl Control {
             waits,
             runtime_operations: Mutex::new(HashMap::new()),
             config_write: Arc::new(Mutex::new(())),
+            definition_id_key: crate::config_edit::DefinitionIdKey::new(),
         })
     }
     fn admit_request(

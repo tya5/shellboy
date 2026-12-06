@@ -26,6 +26,13 @@ impl AgentConnection {
         &self.handler.command
     }
 
+    pub(crate) fn definition_digest(&self, connection: &str) -> String {
+        crate::digest::sha256_hex(
+            serde_json::to_vec(&("agent-session-v1", connection, self.command()))
+                .expect("literal argv serializes"),
+        )
+    }
+
     pub(super) fn validate(&self, name: &str) -> Result<(), ConfigError> {
         let argv = self.command();
         if argv.first().is_none_or(|arg| arg.is_empty())
@@ -49,10 +56,7 @@ pub(crate) struct AgentSession {
 
 impl AgentSession {
     pub(crate) fn bind(connection: &str, config: &AgentConnection, session: String) -> Self {
-        let definition = crate::digest::sha256_hex(
-            serde_json::to_vec(&("agent-session-v1", connection, config.command()))
-                .expect("literal argv serializes"),
-        );
+        let definition = config.definition_digest(connection);
         Self {
             definition,
             session,

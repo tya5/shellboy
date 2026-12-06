@@ -565,8 +565,60 @@ fn inspect_snapshot(bytes: &[u8], path: &Path) -> (Option<toml::Table>, Result<C
     (snapshot, config)
 }
 
-/// The `config.get` result. Blocking; `loaded` is what the owner parsed at startup.
+/// In-memory, owner-local key. The private session binder never leaves Core.
+#[derive(Clone, Copy)]
+pub(crate) struct DefinitionIdKey([u8; 32]);
+
+impl DefinitionIdKey {
+    pub(crate) fn new() -> Self {
+        let mut key = [0; 32];
+        for half in key.chunks_exact_mut(16) {
+            half.copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        }
+        Self(key)
+    }
+
+    fn project(self, values: &mut Value, config: &Config) {
+        for (name, connection) in &config.connections {
+            let definition = if let Some(agent) = &connection.agent {
+                agent.definition_digest(name)
+            } else {
+                sha256_hex(
+                    serde_json::to_vec(&("model-definition-v1", name, connection))
+                        .expect("connection definition serializes"),
+                )
+            };
+            values["connections"][name]["definition_id"] = json!(self.id(definition.as_bytes()));
+        }
+    }
+
+    fn id(self, message: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        // HMAC-SHA-256 with a fixed size key and SHA-256's 64-byte block.
+        let mut inner = [0x36; 64];
+        let mut outer = [0x5c; 64];
+        for (i, byte) in self.0.into_iter().enumerate() {
+            inner[i] ^= byte;
+            outer[i] ^= byte;
+        }
+        let inner = Sha256::new()
+            .chain_update(inner)
+            .chain_update(message)
+            .finalize();
+        crate::digest::finish_sha256_hex(Sha256::new().chain_update(outer).chain_update(inner))
+    }
+}
+
+/// Blocking read used by `config.get`; the key is unique to the serving owner.
+pub(crate) fn read_owner(startup: &Config, key: DefinitionIdKey) -> Result<Value, ApiError> {
+    read_with_key(startup, Some(key))
+}
+
 pub fn read(startup: &Config) -> Result<Value, ApiError> {
+    read_with_key(startup, None)
+}
+
+fn read_with_key(startup: &Config, key: Option<DefinitionIdKey>) -> Result<Value, ApiError> {
     let loaded = &startup.current();
     let source = loaded.source.as_ref().ok_or_else(no_source)?;
     let state = read_state(&source.path).map_err(|mut error| {
@@ -582,7 +634,10 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
         error
     })?;
     let (snapshot, parsed) = inspect_snapshot(&state.bytes, &source.path);
-    let (loaded_values, loaded_hidden) = view(loaded);
+    let (mut loaded_values, loaded_hidden) = view(loaded);
+    if let Some(key) = key {
+        key.project(&mut loaded_values, loaded);
+    }
     let credentials_path = crate::credential_store::path_beside(&source.path);
     let stored = crate::credential_store::inspect(&credentials_path);
     let stored_names = stored.names.as_ref().ok();
@@ -650,7 +705,10 @@ pub fn read(startup: &Config) -> Result<Value, ApiError> {
     let file_hash = state.present.then_some(state.hash.as_str());
     let (file_values, file_hidden, error) = match &parsed {
         Ok(config) => {
-            let (values, hidden) = view(config);
+            let (mut values, hidden) = view(config);
+            if let Some(key) = key {
+                key.project(&mut values, config);
+            }
             (values, hidden, Value::Null)
         }
         Err(message) => (Value::Null, Vec::new(), json!(message)),
