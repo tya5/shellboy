@@ -1,0 +1,13 @@
+{
+  "check": {
+    "launchable": true,
+    "protocol_supported": true,
+    "auth": "unknown",
+    "capabilities": {"cwd_change": true}
+  },
+  "turns": [
+    {"input": "Write the fixture answer", "text_deltas": ["fixture ", "answer"], "duty": {"kind": "none"}},
+    {"input": "Reply to this fixture Ask", "text_deltas": ["separate History answer"], "duty": {"kind": "reply", "text": "explicit Ask reply"}},
+    {"input": "Leave this fixture Ask unanswered", "text_deltas": ["not an Ask reply"], "duty": {"kind": "ignore"}}
+  ]
+}
