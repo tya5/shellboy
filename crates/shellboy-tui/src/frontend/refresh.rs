@@ -237,7 +237,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
             if let Some(revision)=tool_revision {
                 update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
             }
-            let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,pause_notification_epoch,result:Err(error)}).await;
+            let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,pause_notification_epoch,result:Box::new(Err(error))}).await;
             let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts}).await;
             return;
         };
@@ -286,7 +286,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
         };
         // Activity is owner evidence, not an acknowledgement of the reply cut.
         // Keep the refresh slot held until apply without withholding activity.
-        let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,pause_notification_epoch,result:progress}).await;
+        let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,pause_notification_epoch,result:Box::new(progress)}).await;
         if let Some(received_apply) = received_apply { let _ = received_apply.await; }
         let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts}).await;
     }=>{}}
