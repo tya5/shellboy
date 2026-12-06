@@ -3712,6 +3712,7 @@ async fn selected_reply_adoption_cut(limited: bool, large: bool) {
         control.store.observe_conversation(
             crate::protocol::ConversationObserveArgs {
                 thread_id: snapshot.thread.clone(),
+                observe_node_ids: Vec::new(),
                 ordinal: None,
                 node_id,
                 expect_node_id: None,
@@ -3726,7 +3727,7 @@ async fn selected_reply_adoption_cut(limited: bool, large: bool) {
                     sha256: crate::digest::sha256_hex(painted),
                 }),
             },
-            control.change_clock.clone(),
+            control.message_holds(),
             "reply-cut-witness",
         )
     };
@@ -3944,6 +3945,7 @@ async fn selected_reply_replacement_fences_late_adoption() {
         .observe_conversation(
             crate::protocol::ConversationObserveArgs {
                 thread_id: snapshot.thread.clone(),
+                observe_node_ids: Vec::new(),
                 ordinal: None,
                 node_id: None,
                 expect_node_id: None,
@@ -3958,7 +3960,7 @@ async fn selected_reply_replacement_fences_late_adoption() {
                     sha256: crate::digest::sha256_hex(b"obsolete"),
                 }),
             },
-            control.change_clock.clone(),
+            control.message_holds(),
             "reply-replacement-witness",
         )
         .await
@@ -4016,7 +4018,7 @@ async fn selected_reply_stop_retires_without_successor_or_provider_outcome() {
         serde_json::from_value(json!({"thread_id":snapshot.thread,"before":0,"after":0,"painted":{
             "instance_id":control.store.instance_id,"thread_id":snapshot.thread,"reply_id":reply_id,
             "start":0,"end":4,"sha256":crate::digest::sha256_hex(b"live")
-        }})).unwrap(), control.change_clock.clone(), "reply-stop-witness")
+        }})).unwrap(), control.message_holds(), "reply-stop-witness")
     };
     assert_eq!(observe().await.unwrap().result["painted"]["state"], "live");
     control

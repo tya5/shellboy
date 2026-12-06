@@ -210,7 +210,7 @@ pub(super) async fn read_page<H: Host>(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn project_page<H: Host>(
+pub(super) async fn project_page<H: Host>(
     language: UiLanguage,
     owner: &crate::selected_history::Owner<'_, H>,
     width: u16,

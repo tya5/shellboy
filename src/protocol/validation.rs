@@ -882,18 +882,17 @@ impl ValidateArgument for HistoryWindowArgs {
         if !self.observe_node_ids.is_empty() && !self.include_observation {
             return Err(invalid("observe_node_ids needs include_observation"));
         }
-        if self.observe_node_ids.len() > 128
-            || self
-                .observe_node_ids
-                .iter()
-                .any(|id| id.is_empty() || id.len() > 512)
-        {
-            return Err(invalid(
-                "observe_node_ids takes at most 128 nonempty node IDs",
-            ));
-        }
-        Ok(())
+        validate_observed_node_ids(&self.observe_node_ids)
     }
+}
+
+fn validate_observed_node_ids(ids: &[String]) -> Result<(), ApiError> {
+    if ids.len() > 128 || ids.iter().any(|id| id.is_empty() || id.len() > 512) {
+        return Err(invalid(
+            "observe_node_ids takes at most 128 nonempty node IDs",
+        ));
+    }
+    Ok(())
 }
 
 impl ValidateArgument for ConversationObserveArgs {
@@ -907,7 +906,7 @@ impl ValidateArgument for ConversationObserveArgs {
         if self.expect_node_id.is_some() && self.ordinal.is_none() {
             return Err(invalid("expect_node_id needs ordinal"));
         }
-        Ok(())
+        validate_observed_node_ids(&self.observe_node_ids)
     }
 }
 

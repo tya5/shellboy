@@ -1429,7 +1429,7 @@ impl Control {
                         self.store
                             .observe_conversation(
                                 args.clone(),
-                                self.change_clock.clone(),
+                                self.message_holds(),
                                 &request.operation_id,
                             )
                             .await

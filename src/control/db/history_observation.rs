@@ -20,7 +20,7 @@ impl Store {
     pub(in crate::control) async fn observe_conversation(
         &self,
         args: crate::protocol::ConversationObserveArgs,
-        clock: std::sync::Arc<crate::control::ChangeClock>,
+        holds: MessageHolds,
         operation: &str,
     ) -> Result<MutationResult> {
         use shellboy_protocol::history_reply::{ConversationObservation, ReplyDisposition};
@@ -31,15 +31,17 @@ impl Store {
             ));
         }
         let instance_id = self.instance_id.clone();
+        let clock = self.change_clock.clone();
         let (mut reply, proof) = self.database.call(move |db| {
             let tx = db.transaction()?;
             let read_sequence = next_read_sequence();
-            let window = history::window(&tx, &HistoryWindowArgs {
+            let mut window = history::window(&tx, &HistoryWindowArgs {
                 thread_id: args.thread_id.clone(), ordinal: args.ordinal, node_id: args.node_id,
                 expect_node_id: args.expect_node_id, before: args.before, after: args.after,
                 include_observation: false, observe_node_ids: Vec::new(), items: false, excerpt_chars: 0,
             })?;
             let live = clock.observe_reply(&args.thread_id);
+            window.observation = Some(observe(&tx, &window, &args.observe_node_ids, &holds, read_sequence)?);
             let mut proof = None;
             let painted = args.painted.map(|painted| {
                 if painted.instance_id != instance_id || painted.thread_id != args.thread_id || uuid::Uuid::parse_str(&painted.reply_id).is_err() {

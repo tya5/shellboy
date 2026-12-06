@@ -28,6 +28,7 @@ args!(HistoryWindowArgs { thread_id: String,
 });
 args!(ConversationObserveArgs {
     thread_id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] observe_node_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] ordinal: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")] node_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] expect_node_id: Option<String>,
