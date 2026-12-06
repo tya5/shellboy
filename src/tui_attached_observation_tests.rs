@@ -1308,6 +1308,14 @@ mod current_view {
         incoming: &mpsc::Receiver<Update>,
         generation: u64,
     ) -> shellboy_tui::activity_model::ActivitySnapshot<ContentFilterFacts> {
+        activity_matching(incoming, generation, |_| true).await
+    }
+
+    async fn activity_matching(
+        incoming: &mpsc::Receiver<Update>,
+        generation: u64,
+        matches: impl Fn(&shellboy_tui::activity_model::ActivitySnapshot<ContentFilterFacts>) -> bool,
+    ) -> shellboy_tui::activity_model::ActivitySnapshot<ContentFilterFacts> {
         crate::test_watchdog::watchdog("attached selected activity", async {
             let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
             loop {
@@ -1318,7 +1326,7 @@ mod current_view {
                             generation: seen,
                             snapshot,
                             ..
-                        } if seen == generation => return snapshot,
+                        } if seen == generation && matches(&snapshot) => return snapshot,
                         UiUpdate::LoadFailed {
                             generation: seen,
                             message,
@@ -1495,7 +1503,36 @@ mod current_view {
             .err()
             .unwrap();
         assert_eq!(error.code, crate::protocol::ErrorCode::InvalidState);
-        let database = owner.db.clone();
+        // Prove the owner read does not require the writer, without holding a
+        // database worker while the attached client is trying to start.
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let pending = owner
+            .db
+            .try_call(move |_| {
+                let _ = entered.send(());
+                let _ = blocked.recv();
+                Ok(())
+            })
+            .unwrap();
+        crate::test_watchdog::watchdog("initial activity writer held", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        let initial = crate::test_watchdog::watchdog(
+            "initial activity saved pause",
+            Native::read_activity(native, &control.store.config, "t", CancellationToken::new()),
+        )
+        .await;
+        drop(release);
+        pending.receive().await.unwrap();
+        let paused = Some(crate::index::PauseReason::Transport);
+        assert_eq!(initial.unwrap().unwrap().snapshot.index_pause, paused);
+
+        let retry = crate::protocol::Request::new(
+            owner.operation_epoch.mint(),
+            crate::protocol::Command::IndexRetry(Default::default()),
+        );
         let (send, actions) = action_channel::channel(8);
         let (updates, incoming) = mpsc::sync_channel(64);
         let bridge = tokio::spawn(run_attached_fixture(
@@ -1506,40 +1543,13 @@ mod current_view {
             owner,
             server,
         ));
-        for (generation, expected) in [(1, Some(crate::index::PauseReason::Transport)), (2, None)] {
-            let (entered, ready) = tokio::sync::oneshot::channel();
-            let (release, blocked) = std::sync::mpsc::channel::<()>();
-            let pending = database
-                .try_call(move |_| {
-                    let _ = entered.send(());
-                    let _ = blocked.recv();
-                    Ok(())
-                })
-                .unwrap();
-            crate::test_watchdog::watchdog("initial activity writer held", ready)
-                .await
-                .unwrap()
-                .unwrap();
-            let initial = crate::test_watchdog::watchdog(
-                "initial activity saved pause",
-                Native::read_activity(native, &control.store.config, "t", CancellationToken::new()),
-            )
-            .await;
-            drop(release);
-            pending.receive().await.unwrap();
-            assert_eq!(initial.unwrap().unwrap().snapshot.index_pause, expected);
-            select(&send, generation);
-            refresh(&send, &incoming, generation, 7, vec![]).await;
-            assert_eq!(activity(&incoming, generation).await.index_pause, expected);
-            let key = key.clone();
-            database
-                .call(move |db| {
-                    db.execute("DELETE FROM app_meta WHERE key=?1", [key])?;
-                    Ok(())
-                })
-                .await
-                .unwrap();
-        }
+        select(&send, 1);
+        assert_eq!(activity(&incoming, 1).await.index_pause, paused);
+        let cleared = control.request(retry).await;
+        assert!(cleared.ok, "{cleared:?}");
+        // The owner's index change must refresh the same selection, without
+        // forcing a new selection or an unrelated tool refresh.
+        activity_matching(&incoming, 1, |snapshot| snapshot.index_pause.is_none()).await;
         send.try_send(UiAction::Quit).unwrap();
         finish_bridge(bridge, &incoming).await;
         dispatcher.await.unwrap();
