@@ -38,6 +38,7 @@ struct Fixture {
     current_view_trace: std::collections::VecDeque<Value>,
     last_screen: String,
     held_initial_views: Option<Vec<UiUpdate<ApiError, ContentFilterFacts>>>,
+    held_view_title: Option<&'static str>,
     held_detail_hints: Option<Vec<UiUpdate<ApiError, ContentFilterFacts>>>,
     load_failures: usize,
     held_load_failures: Option<Vec<UiUpdate<ApiError, ContentFilterFacts>>>,
@@ -161,6 +162,7 @@ impl Fixture {
             current_view_trace: std::collections::VecDeque::new(),
             last_screen: String::new(),
             held_initial_views: hold.then(Vec::new),
+            held_view_title: None,
             held_detail_hints: None,
             load_failures: 0,
             held_load_failures: None,
@@ -246,9 +248,17 @@ impl Fixture {
             }
         }
 
-        if matches!(&update, UiUpdate::CurrentView { .. })
+        if let UiUpdate::CurrentView { details, .. } = &update
             && let Some(held) = &mut self.held_initial_views
         {
+            // Discard obsolete setup cuts without applying them or keeping the
+            // in-flight slot held; delay only the committed baseline under test.
+            if self
+                .held_view_title
+                .is_some_and(|title| details.title != title)
+            {
+                return;
+            }
             assert!(
                 held.len() < 512,
                 "initial-view hold exceeds fixture capacity"
@@ -1560,7 +1570,10 @@ fn initial_browser_readiness_waits_for_current_view_in_either_delivery_order() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn initial_browser_excerpt_does_not_complete_a_delayed_selected_view() {
+    const BASELINE: &str = "DELAYED_SELECTED_BASELINE";
     let mut fixture = Fixture::with_initial_view_hold("http://127.0.0.1:9/v1", true).await;
+    fixture.held_view_title = Some(BASELINE);
+    fixture.held_initial_views.as_mut().unwrap().clear();
     for action in fixture.ui.event(crossterm::event::Event::Key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Char('t'),
@@ -1576,7 +1589,6 @@ async fn initial_browser_excerpt_does_not_complete_a_delayed_selected_view() {
         .await;
     // Idle activity can stop startup polling before any CurrentView is read.
     // A committed Changed event guarantees the observation whose delivery we hold.
-    const BASELINE: &str = "DELAYED_SELECTED_BASELINE";
     fixture
         .cli(&["thread", "set", "--thread", "reactive", "--title", BASELINE])
         .await;
