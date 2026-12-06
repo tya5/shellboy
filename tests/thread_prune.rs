@@ -839,18 +839,21 @@ INSERT INTO replacement_source SELECT 'r1',rowid,id,0,NULL FROM node WHERE lengt
     use shellboy::protocol::{MAX_FRAME_BYTES, write_frame};
     const PREVIEW: &str = "test-preview";
     const CONFIRM: &str = "test-confirm";
-    let operation = |marker: Option<String>| async {
-        f.db.call(move |db| {
-            let tx = db.transaction()?;
-            let operation_id = if marker.is_some() { CONFIRM } else { PREVIEW };
-            let result = prune_thread(&tx, "live", Some("tail"), marker.as_deref(), operation_id);
-            if result.is_ok() {
-                tx.commit()?;
-            }
-            Ok(result)
-        })
-        .await
-        .unwrap()
+    let database = &f.db;
+    let operation = |marker: Option<String>| async move {
+        database
+            .call(move |db| {
+                let tx = db.transaction()?;
+                let operation_id = if marker.is_some() { CONFIRM } else { PREVIEW };
+                let result =
+                    prune_thread(&tx, "live", Some("tail"), marker.as_deref(), operation_id);
+                if result.is_ok() {
+                    tx.commit()?;
+                }
+                Ok(result)
+            })
+            .await
+            .unwrap()
     };
     let initial = operation(None).await.unwrap();
     let baseline = serde_json::to_vec(&Response::success(PREVIEW, initial))
