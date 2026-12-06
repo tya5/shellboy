@@ -16375,8 +16375,20 @@
             }
           ]
         },
+        "config_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "consistency": {
           "type": "string"
+        },
+        "data_dir": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "docs_source_move": {
           "anyOf": [
