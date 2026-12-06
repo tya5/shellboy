@@ -62,6 +62,12 @@ impl Config {
         match (&self.embedding.connection, &self.embedding.model) {
             (Some(connection), Some(model)) => {
                 self.validate_connection_reference("embedding.connection", connection)?;
+                if self.connections[connection].agent.is_some() {
+                    return Err(invalid(
+                        "embedding.connection",
+                        "must reference a model connection",
+                    ));
+                }
                 nonempty("embedding.model", model)?;
             }
             (None, None) => {}
@@ -111,6 +117,9 @@ impl Connection {
             ));
         }
         nonempty(&format!("connections.{name}"), name)?;
+        if let Some(agent) = &self.agent {
+            return agent.validate(name);
+        }
         self.models.validate(name)?;
         if self.prompt_cache_diagnostics && (self.api != Api::Responses || !self.prompt_caching) {
             return Err(invalid(

@@ -147,7 +147,18 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
     out.0
 }
 fn connection_fields(out: &mut Fields, name: &str, connection: &Connection) {
+    if let Some(agent) = &connection.agent {
+        out.plain(&["connections", name, "kind"], "agent");
+        // Compare literal argv for config adoption without projecting it in diagnostics.
+        out.add(
+            &["connections", name, "handler", "command"],
+            json!(agent.command()),
+            Class::Secret,
+        );
+        return;
+    }
     let Connection {
+        agent: _,
         models,
         api,
         base_url,

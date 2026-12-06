@@ -207,8 +207,10 @@ impl ConfigValue {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(remote = "Self", default, deny_unknown_fields)]
 pub struct Connection {
+    #[serde(skip)]
+    pub agent: Option<AgentConnection>,
     pub models: ModelFilter,
     pub api: Api,
     pub base_url: String,
@@ -259,12 +261,15 @@ pub struct Connection {
     #[serde(skip)]
     pub stored_keys: StoredKeys,
 }
+mod agent_connection;
+pub use agent_connection::AgentConnection;
 mod model_filter;
 pub use model_filter::ModelFilter;
 
 impl Default for Connection {
     fn default() -> Self {
         Self {
+            agent: None,
             models: ModelFilter::default(),
             api: Api::default(),
             base_url: String::new(),
@@ -303,6 +308,12 @@ impl Default for Connection {
 }
 impl fmt::Debug for Connection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.agent.is_some() {
+            return f
+                .debug_struct("Connection")
+                .field("kind", &"agent")
+                .finish_non_exhaustive();
+        }
         f.debug_struct("Connection")
             .field("api", &self.api)
             .field("base_url", &"[redacted]")
