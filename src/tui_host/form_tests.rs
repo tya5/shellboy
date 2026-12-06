@@ -734,7 +734,6 @@ fn every_operation_builds_its_independent_wire_contract_and_distinct_target_argu
         "thread.create",
         "thread.fork",
         "thread.delete",
-        "thread.prune",
         "thread.rewind",
         "thread.archive",
         "thread.unarchive",
@@ -886,6 +885,7 @@ fn every_operation_builds_its_independent_wire_contract_and_distinct_target_argu
                     | "shell.list"
                     | "compact.list"
                     | "thread.delete_preview"
+                    | "thread.prune"
                     | "message.get"
                     | "operation.get"
                     | "run.get"
