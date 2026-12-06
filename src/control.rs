@@ -166,6 +166,8 @@ enum DraftSendPreparation {
 }
 
 pub struct Control {
+    #[cfg(all(test, unix))]
+    file_read_probe: std::sync::Mutex<Option<file_transfer::ReaderProbe>>,
     #[cfg(test)]
     memory_samples: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -460,6 +462,8 @@ impl Control {
         gc.set_change_clock(change_clock.clone());
         let changed = Arc::new(Notify::new());
         Arc::new(Self {
+            #[cfg(all(test, unix))]
+            file_read_probe: std::sync::Mutex::new(None),
             #[cfg(test)]
             memory_samples: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]

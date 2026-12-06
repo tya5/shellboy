@@ -233,7 +233,7 @@ impl Control {
         if matches!(request.command, Command::FileRead(_)) {
             // This observation must finish killing and reaping its child before
             // returning to the task that holds the admission guards.
-            return super::file_transfer::read_in_child(request, &self.stop, &disconnected).await;
+            return super::file_transfer::read_in_child(self, request, &disconnected).await;
         }
         if !request.command.runtime_cancellable() {
             // IndexStatus is an already queued finite DB read, as before.

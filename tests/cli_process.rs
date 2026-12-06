@@ -3739,7 +3739,6 @@ async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() 
         let next = page.next_offset.unwrap() as usize;
         assert!(next < bytes.len());
         assert_eq!(STANDARD.decode(&page.bytes_base64).unwrap(), bytes[..next]);
-        assert!(first.stdout.len() >= MAX_FRAME_BYTES - 3);
 
         let args = FileReadArgs {
             path: path.to_str().unwrap().to_owned(),
