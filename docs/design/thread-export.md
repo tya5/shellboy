@@ -19,3 +19,13 @@ Import creates an independent Thread with the destination owner defaults, new no
 Restore refuses imported trim or spill markers that depend on source-local anchors. Their IDs remain provenance, not references into the destination Thread ([#367](https://github.com/tya5/shellboy/issues/367)).
 
 Compaction treats imported tool spans as complete as saved, without consulting a local tool ledger. A live export can therefore include a call whose result was not yet saved.
+
+## Client encoder
+
+The CLI and remote clients share `shellboy_protocol::thread_export::stream`.
+The client supplies the exact Thread ID, the selected owner's protocol version,
+and a call port bound to that owner. The encoder issues the existing `thread.get`
+and `history.export` requests. It awaits each LF-terminated record from the sink
+before proceeding; a browser bridge can send records without staging a file.
+Only a successful trailer marks a complete download. The CLI still publishes
+its output atomically, and import is unchanged.

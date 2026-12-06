@@ -170,5 +170,12 @@ pub enum PauseReason {
     Other,
 }
 
-states!(HistoryExportReferenceScope { Internal => "internal", External => "external", Missing => "missing" });
-states!(HistoryExportRole { Current => "current", ReplacedSource => "replaced_source" });
+states!(HistoryExportReferenceScope {
+    Internal,
+    External,
+    Missing
+});
+states!(HistoryExportRole {
+    Current,
+    ReplacedSource
+});
