@@ -2,9 +2,12 @@
 members = ["crates/shellboy-protocol", "crates/shellboy-tui"]
 resolver = "3"
 
+[workspace.package]
+version = "0.24.0"
+
 [package]
 name = "shellboy"
-version = "0.24.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.99"
 publish = false
