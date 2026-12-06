@@ -212,6 +212,22 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         ui.apply(current("fresh rejection"));
         flush(&mut ui);
 
+        ui.apply(staged("superseded", "displaced response", Some("saved-answer")));
+        gap(&mut ui);
+        flush(&mut ui);
+        let (displaced, in_flight) = deadline.receive(&requests).unwrap();
+        assert_eq!(displaced, ["superseded"]);
+        ui.apply(staged("successor", "ended successor", Some("saved-answer")));
+        flush(&mut ui);
+        in_flight.send(Ok(page(&displaced, true, 5, None))).unwrap();
+        ui.apply(current("displaced completion"));
+        assert!(!rendered(&mut ui).contains("displaced response"));
+        let (successor, reply) = deadline.receive(&requests).unwrap();
+        assert_eq!(successor, ["successor"]);
+        reply.send(Ok(page(&successor, true, 6, None))).unwrap();
+        ui.apply(current("successor rejection"));
+        flush(&mut ui);
+
         ui.apply(stream("first", "retained answer"));
         assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
         ui.apply(stream("second", "new answer"));
@@ -234,7 +250,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
         let (retry, reply) = deadline.receive(&requests).unwrap();
         assert_eq!(retry, ["first"]);
-        reply.send(Ok(page(&retry, false, 5, None))).unwrap();
+        reply.send(Ok(page(&retry, false, 7, None))).unwrap();
         ui.apply(current("inconclusive retry"));
         flush(&mut ui);
         assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
@@ -242,7 +258,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         send.try_send(UiAction::LoadHistory {thread_id:"fixture".into(), generation, before_cursor:None}).unwrap();
         let (ordinary, reply) = deadline.receive(&requests).unwrap();
         assert!(ordinary.is_empty());
-        reply.send(Ok(page(&ordinary, false, 6, Some("first")))).unwrap();
+        reply.send(Ok(page(&ordinary, false, 8, Some("first")))).unwrap();
         loop {
             let update = deadline.receive(&incoming).unwrap();
             let saved = matches!(&update, UiUpdate::History {nodes,..} if nodes.iter().any(|node| node.node_id == "saved-answer"));
@@ -253,11 +269,12 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         let after = rendered(&mut ui);
         assert_eq!(after.matches("retained answer").count(), 1);
         assert!(after.contains("new answer"));
+        assert!(!after.contains("ended successor"));
         flush(&mut ui);
 
         let (stale, reply) = deadline.receive(&requests).unwrap();
         assert_eq!(stale, ["second"]);
-        reply.send(Ok(page(&stale, true, 7, None))).unwrap();
+        reply.send(Ok(page(&stale, true, 9, None))).unwrap();
         let stale = current("stale completion");
         for action in ui.select_thread("other".into()) { send.try_send(action).unwrap(); }
         ui.apply(stale);
@@ -266,7 +283,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         assert!(rendered(&mut ui).contains("new answer"));
         let (reactivated, reply) = deadline.receive(&requests).unwrap();
         assert_eq!(reactivated, ["second"]);
-        reply.send(Ok(page(&reactivated, true, 8, None))).unwrap();
+        reply.send(Ok(page(&reactivated, true, 10, None))).unwrap();
         ui.apply(current("reactivated rejection"));
         assert!(!rendered(&mut ui).contains("new answer"));
         flush(&mut ui);

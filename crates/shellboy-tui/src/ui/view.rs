@@ -22,7 +22,7 @@ struct StagedPreview {
 pub(super) struct PreviewEvidence {
     pub(super) scope: Option<(String, u64)>,
     visible_retired: Option<String>,
-    staged_retired: bool,
+    staged_retired: Option<String>,
     qualify: bool,
 }
 
@@ -68,7 +68,7 @@ fn transition_preview(
     match event {
         PreviewEvent::Stream { frame, qualified } => {
             let key = &frame.node_id;
-            if visible == Some(key) {
+            if visible == Some(key.as_str()) {
                 if qualified && !frame.text.is_empty() {
                     effects.publish = Some(frame);
                 }
@@ -117,7 +117,10 @@ fn transition_preview(
             qualified,
         } => {
             effects.settled[0] = evidence.visible_retired;
-            if evidence.staged_retired {
+            if staged
+                .as_ref()
+                .is_some_and(|slot| evidence.staged_retired.as_ref() == Some(&slot.frame.node_id))
+            {
                 effects.settled[1] = staged.take().map(|slot| slot.frame.node_id);
             }
             if visible.is_none() {
@@ -1343,7 +1346,7 @@ impl<H: Host> ThreadView<H> {
             .is_some_and(|slot| slot.frame.node_id == attempt)
         {
             self.scope_preview(&mut effects.preview);
-            effects.preview.staged_retired = true;
+            effects.preview.staged_retired = Some(attempt.to_owned());
         }
         self.committed_nodes.remove(attempt);
         if self
