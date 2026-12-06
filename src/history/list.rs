@@ -64,15 +64,13 @@ pub(super) fn list_nodes_for_operation(
         }
         .encode()
     };
-    // Reserve space for continuation using the longest possible ordinal.
-    let empty = HistoryListPage::new(
-        args.limit,
-        filters.clone(),
-        Vec::new(),
-        Some(cursor(watermark)?),
-    );
-    let mut used =
-        super::message_budget::encoded_len(&crate::protocol::Response::success(operation, empty))?;
+    let envelope_bytes = |next_cursor| {
+        let empty = HistoryListPage::new(args.limit, filters.clone(), Vec::new(), next_cursor);
+        super::message_budget::encoded_len(&crate::protocol::Response::success(operation, empty))
+    };
+    let base = envelope_bytes(None)?;
+    let mut used = base;
+    let mut charges = Vec::new();
     let relation = EXECUTION_RELATION.replace("?1", "n.id");
     let sql = format!(
         "SELECT n.id,n.kind,CASE WHEN ?6=0 THEN NULL ELSE n.payload_json END,n.deleted_reason,p.ordinal,n.created_at,length(n.payload_json),u.cwd FROM thread_path p JOIN node n ON n.id=p.node_id LEFT JOIN turn u ON u.id=n.turn_id WHERE p.thread_id=?1 AND p.ordinal>=?2 AND p.ordinal<?3 AND (?4 IS NULL OR u.run_id=?4) AND (?5 IS NULL OR EXISTS(SELECT 1 {relation} AND s.state=?5)) ORDER BY p.ordinal"
@@ -89,8 +87,7 @@ pub(super) fn list_nodes_for_operation(
         ])
         .map_err(sql_error)?;
     let mut items = Vec::new();
-    let mut next = start;
-    let mut more = false;
+    let mut unadmitted = None;
     while let Some(row) = rows.next().map_err(sql_error)? {
         if let Some(since) = &since {
             let created: String = row.get(5).map_err(sql_error)?;
@@ -105,7 +102,7 @@ pub(super) fn list_nodes_for_operation(
             }
         }
         if items.len() == args.limit as usize {
-            more = true;
+            unadmitted = Some(row.get::<_, i64>(4).map_err(sql_error)? as u64);
             break;
         }
         let (mut item, ordinal) = history_snippet(
@@ -121,20 +118,35 @@ pub(super) fn list_nodes_for_operation(
         item.provenance.message = message;
         item.provenance.notification = notification;
         if used + charge > crate::protocol::MAX_FRAME_BYTES {
-            if items.is_empty() {
-                return Err(ApiError::new(
-                    ErrorCode::InputLimit,
-                    "History row exceeds the frame limit",
-                ));
-            }
-            more = true;
+            unadmitted = Some(ordinal);
             break;
         }
         used += charge;
         items.push(item);
-        next = ordinal + 1;
+        charges.push((ordinal, charge));
     }
-    let next_cursor = more.then(|| cursor(next)).transpose()?;
+    let next_cursor = if let Some(mut next) = unadmitted {
+        loop {
+            let token = cursor(next)?;
+            if !items.is_empty()
+                && used - base + envelope_bytes(Some(token.clone()))?
+                    <= crate::protocol::MAX_FRAME_BYTES
+            {
+                break Some(token);
+            }
+            let Some((ordinal, charge)) = charges.pop() else {
+                return Err(ApiError::new(
+                    ErrorCode::InputLimit,
+                    "History row exceeds the frame limit",
+                ));
+            };
+            items.pop();
+            used -= charge;
+            next = ordinal;
+        }
+    } else {
+        None
+    };
     Ok(RecordPage::new(args.limit, filters, items, next_cursor))
 }
 

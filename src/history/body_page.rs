@@ -11,6 +11,81 @@ fn no_character_fits() -> ApiError {
     )
 }
 
+/// Admit the requested prefix through the wire frame. Only text and its
+/// derived continuation/page range can shrink; fixed body facts stay intact.
+pub(super) fn admit(
+    body: &mut HistoryBody,
+    parts: Option<&Value>,
+    operation: &str,
+    cursor_at: impl Fn(usize) -> Result<Option<String>, ApiError>,
+) -> Result<(), ApiError> {
+    #[derive(serde::Serialize)]
+    struct ResultBody<'a> {
+        #[serde(flatten)]
+        body: &'a HistoryBody,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parts: Option<&'a Value>,
+    }
+    let fits = |body: &HistoryBody| {
+        let response = crate::protocol::Response::success(operation, ResultBody { body, parts });
+        Ok::<_, ApiError>(
+            super::message_budget::encoded_len(&response)? <= crate::protocol::MAX_FRAME_BYTES,
+        )
+    };
+    let message = body.provenance.message.take();
+    let notification = body.provenance.notification.take();
+    if !fits(body)? {
+        let text = std::mem::take(&mut body.text);
+        let display = body.display.clone();
+        let apply_prefix = |body: &mut HistoryBody, bytes| -> Result<(), ApiError> {
+            let prefix: &str = &text[..bytes];
+            body.text.clear();
+            body.text.push_str(prefix);
+            body.next_cursor = cursor_at(bytes)?;
+            body.display.clone_from(&display);
+            if let Some(page) = &mut body.display {
+                page.page.end = page.page.start + prefix.chars().count() as u64;
+                page.reasoning.retain_mut(|range| {
+                    range.end = range.end.min(page.page.end);
+                    range.start < range.end
+                });
+            }
+            Ok(())
+        };
+        let overflow = || {
+            ApiError::new(
+                ErrorCode::InputLimit,
+                "History body cannot fit the frame limit",
+            )
+        };
+        apply_prefix(body, 0)?;
+        if text.is_empty() || !fits(body)? {
+            return Err(overflow());
+        }
+        let mut good = 0;
+        let mut low = 1;
+        let mut high = text.len() - 1;
+        while low <= high {
+            let mid = low + (high - low) / 2;
+            let bytes = text.floor_char_boundary(mid);
+            apply_prefix(body, bytes)?;
+            if fits(body)? {
+                good = bytes;
+                low = mid + 1;
+            } else {
+                high = mid - 1;
+            }
+        }
+        if good == 0 {
+            return Err(overflow());
+        }
+        apply_prefix(body, good)?;
+    }
+    body.provenance.message = message;
+    body.provenance.notification = notification;
+    Ok(())
+}
+
 pub(super) fn projected(
     text: &str,
     start: usize,

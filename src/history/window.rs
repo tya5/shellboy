@@ -194,7 +194,7 @@ fn window_projected(
         for row in mapped {
             let row = row.map_err(sql_error)?;
             if let Some(cwd) = &row.cwd {
-                cwd_bytes += "\"cwd\":".len() + super::message_budget::encoded_len(cwd)? + 1;
+                cwd_bytes += cwd.len();
                 if cwd_bytes > crate::protocol::MAX_FRAME_BYTES {
                     return Err(frame_limit());
                 }

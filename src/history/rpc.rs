@@ -19,7 +19,7 @@ pub(crate) fn read(
             serialize(observe_nodes(db, ids, args.excerpt_chars, next_sequence())?)?,
         );
     }
-    let (body, parts) = read_node(db, args)?;
+    let (body, parts) = read_node(db, args, operation)?;
     let mut value = serde_json::to_value(body)
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "history body is not serializable"))?;
     if let (Some(parts), Some(object)) = (parts, value.as_object_mut()) {
@@ -184,11 +184,7 @@ mod tests {
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now');
             INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now');").unwrap();
-        // The encoded JSON string is six times the raw length for these valid path characters.
-        let cwd = format!("/{}", "\u{0001}".repeat(200_000));
         let tx = db.transaction().unwrap();
-        tx.execute("UPDATE turn SET cwd=?1 WHERE id='u'", [&cwd])
-            .unwrap();
         for i in 0..9 {
             super::super::append_node(
                 &tx,
@@ -202,6 +198,24 @@ mod tests {
             .unwrap();
         }
         tx.commit().unwrap();
+        let window_args = serde_json::from_value(
+            json!({"thread_id":"t", "before":8, "after":0, "excerpt_chars":0}),
+        )
+        .unwrap();
+        let mut template = selected_window(&db, &window_args, "frame-test").unwrap();
+        let mut repetitions = 1;
+        let cwd = loop {
+            let cwd = format!("/{}", "\u{0001}".repeat(repetitions));
+            for item in template["items"].as_array_mut().unwrap() {
+                item["cwd"] = json!(cwd);
+            }
+            if !message_budget::fits_complete("frame-test", &template).unwrap() {
+                break cwd;
+            }
+            repetitions *= 2;
+        };
+        db.execute("UPDATE turn SET cwd=?1 WHERE id='u'", [&cwd])
+            .unwrap();
         let mut args: HistoryListArgs =
             serde_json::from_value(json!({"thread_id":"t", "limit":9, "excerpt_chars":0})).unwrap();
         let mut ids = Vec::new();
@@ -236,5 +250,102 @@ mod tests {
         let window = selected_window(&db, &args, "frame-test").unwrap();
         assert!(message_budget::fits_complete("frame-test", &window).unwrap());
         assert_eq!(window["items"][0]["cwd"].as_str(), Some(cwd.as_str()));
+    }
+
+    #[test]
+    fn terminal_history_list_row_uses_the_cursorless_frame() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now');
+            INSERT INTO turn(id,thread_id,run_id,state,created_at,cwd) VALUES('u','t','r','completed','now','/');").unwrap();
+        let tx = db.transaction().unwrap();
+        super::super::append_node(
+            &tx,
+            "t",
+            "n",
+            Some("u"),
+            "user",
+            &json!({"text":"node"}),
+            "2026-11-01T00:00:00Z",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let args =
+            serde_json::from_value(json!({"thread_id":"t","limit":1,"excerpt_chars":0})).unwrap();
+        let baseline = list(&db, &args, "list-test").unwrap();
+        assert!(baseline.get("next_cursor").is_none());
+        let fixed =
+            message_budget::encoded_len(&Response::success("list-test", &baseline)).unwrap();
+        let cwd = format!("/{}", "x".repeat(crate::protocol::MAX_FRAME_BYTES - fixed));
+        db.execute("UPDATE turn SET cwd=?1 WHERE id='u'", [&cwd])
+            .unwrap();
+        let page = list(&db, &args, "list-test").unwrap();
+        assert!(message_budget::fits_complete("list-test", &page).unwrap());
+        assert!(page.get("next_cursor").is_none());
+        assert_eq!(page["items"][0]["cwd"].as_str(), Some(cwd.as_str()));
+    }
+
+    #[test]
+    fn history_body_keeps_cwd_and_pages_the_admitted_text() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now');
+            INSERT INTO turn(id,thread_id,run_id,state,created_at,cwd) VALUES('u','t','r','completed','now','/');").unwrap();
+        let tx = db.transaction().unwrap();
+        let text = "abc\u{754c}".repeat(4096);
+        super::super::append_node(
+            &tx,
+            "t",
+            "n",
+            Some("u"),
+            "user",
+            &json!({"text":text}),
+            "2026-11-01T00:00:00Z",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let mut args: HistoryReadArgs =
+            serde_json::from_value(json!({"node_id":"n", "limit_bytes":65536})).unwrap();
+        let first = read(&db, &args, "body-test", || unreachable!()).unwrap();
+        assert_eq!(first["text"], text);
+        let baseline =
+            message_budget::encoded_len(&Response::success("body-test", &first)).unwrap();
+        let cwd = format!(
+            "/{}",
+            "x".repeat(crate::protocol::MAX_FRAME_BYTES - baseline + 100)
+        );
+        db.execute("UPDATE turn SET cwd=?1 WHERE id='u'", [&cwd])
+            .unwrap();
+        let mut result = String::new();
+        loop {
+            let page = read(&db, &args, "body-test", || unreachable!()).unwrap();
+            assert!(message_budget::fits_complete("body-test", &page).unwrap());
+            assert_eq!(page["cwd"].as_str(), Some(cwd.as_str()));
+            let part = page["text"].as_str().unwrap();
+            assert!(!part.is_empty());
+            result.push_str(part);
+            assert!(text.starts_with(&result));
+            args.cursor = page
+                .get("next_cursor")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            if args.cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(result, text);
+        db.execute(
+            "UPDATE turn SET cwd=?1 WHERE id='u'",
+            ["x".repeat(crate::protocol::MAX_FRAME_BYTES)],
+        )
+        .unwrap();
+        assert_eq!(
+            read(&db, &args, "body-test", || unreachable!())
+                .unwrap_err()
+                .code,
+            ErrorCode::InputLimit
+        );
     }
 }
