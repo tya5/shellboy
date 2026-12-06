@@ -388,7 +388,7 @@ pub(crate) const NODE_SQL: &str =
     "SELECT ordinal FROM thread_path WHERE thread_id=?1 AND node_id=?2";
 pub(crate) const ORDINAL_SQL: &str =
     "SELECT node_id FROM thread_path WHERE thread_id=?1 AND ordinal=?2";
-const WINDOW_SQL: &str = "SELECT n.id,n.kind,n.deleted_reason,p.ordinal,n.payload_bytes,u.cwd FROM thread_path p JOIN node n ON n.id=p.node_id LEFT JOIN turn u ON u.id=n.turn_id WHERE p.thread_id=?1 AND p.ordinal>=?2 AND p.ordinal<=?3 ORDER BY p.ordinal";
+const WINDOW_SQL: &str = "SELECT n.id,n.kind,n.deleted_reason,p.ordinal,n.payload_bytes,n.cwd FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND p.ordinal>=?2 AND p.ordinal<=?3 ORDER BY p.ordinal";
 const ITEM_PAYLOAD_SQL: &str = "SELECT payload_json,length(payload_json) FROM node WHERE id=?1 AND payload_bytes=?2 AND payload_bytes>0 AND payload_bytes<=?3 AND deleted_reason IS NULL AND payload_json IS NOT NULL";
 
 /// Integration-test hook: the statements whose plans the cost tests inspect.

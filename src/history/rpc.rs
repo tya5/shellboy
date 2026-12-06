@@ -214,7 +214,7 @@ mod tests {
             }
             repetitions *= 2;
         };
-        db.execute("UPDATE turn SET cwd=?1 WHERE id='u'", [&cwd])
+        db.execute("UPDATE node SET cwd=?1 WHERE turn_id='u'", [&cwd])
             .unwrap();
         let mut args: HistoryListArgs =
             serde_json::from_value(json!({"thread_id":"t", "limit":9, "excerpt_chars":0})).unwrap();
@@ -258,7 +258,7 @@ mod tests {
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now');
-            INSERT INTO turn(id,thread_id,run_id,state,created_at,cwd) VALUES('u','t','r','completed','now','/');").unwrap();
+            INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now');").unwrap();
         let tx = db.transaction().unwrap();
         super::super::append_node(
             &tx,
@@ -278,7 +278,7 @@ mod tests {
         let fixed =
             message_budget::encoded_len(&Response::success("list-test", &baseline)).unwrap();
         let cwd = format!("/{}", "x".repeat(crate::protocol::MAX_FRAME_BYTES - fixed));
-        db.execute("UPDATE turn SET cwd=?1 WHERE id='u'", [&cwd])
+        db.execute("UPDATE node SET cwd=?1 WHERE turn_id='u'", [&cwd])
             .unwrap();
         let page = list(&db, &args, "list-test").unwrap();
         assert!(message_budget::fits_complete("list-test", &page).unwrap());
@@ -292,7 +292,7 @@ mod tests {
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now');
-            INSERT INTO turn(id,thread_id,run_id,state,created_at,cwd) VALUES('u','t','r','completed','now','/');").unwrap();
+            INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now');").unwrap();
         let tx = db.transaction().unwrap();
         let text = "abc\u{754c}".repeat(4096);
         super::super::append_node(
@@ -316,7 +316,7 @@ mod tests {
             "/{}",
             "x".repeat(crate::protocol::MAX_FRAME_BYTES - baseline + 100)
         );
-        db.execute("UPDATE turn SET cwd=?1 WHERE id='u'", [&cwd])
+        db.execute("UPDATE node SET cwd=?1 WHERE turn_id='u'", [&cwd])
             .unwrap();
         let mut result = String::new();
         loop {
@@ -337,7 +337,7 @@ mod tests {
         }
         assert_eq!(result, text);
         db.execute(
-            "UPDATE turn SET cwd=?1 WHERE id='u'",
+            "UPDATE node SET cwd=?1 WHERE turn_id='u'",
             ["x".repeat(crate::protocol::MAX_FRAME_BYTES)],
         )
         .unwrap();

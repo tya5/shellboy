@@ -769,7 +769,7 @@ fn read_node(
     args.validate()?;
     let (rowid, kind, revision, deleted_reason, has_payload, cwd): (i64, String, i64, Option<String>, bool, Option<String>) = connection
         .query_row(
-            "SELECT n.rowid,n.kind,n.payload_revision,n.deleted_reason,typeof(n.payload_json)='text',u.cwd FROM node n LEFT JOIN turn u ON u.id=n.turn_id WHERE n.id=?1",
+            "SELECT n.rowid,n.kind,n.payload_revision,n.deleted_reason,typeof(n.payload_json)='text',n.cwd FROM node n WHERE n.id=?1",
             [&args.node_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
         )
