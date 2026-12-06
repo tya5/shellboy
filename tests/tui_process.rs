@@ -500,29 +500,54 @@ async fn real_tui_draws_box_borders_after_wezterm_cursor_reports() {
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    let mut output = Vec::new();
-    read_until(&mut terminal, &mut output, b"F1").await;
-    let width_query = b"\x1b[6n";
-    assert_eq!(
-        output
-            .windows(width_query.len())
-            .filter(|bytes| *bytes == width_query)
-            .count(),
-        2
-    );
-    // WezTerm 20240203-110809-5046fc22 replies with standard CPR.
-    terminal.write_all(b"\x1b[11;2R\x1b[11;3R").unwrap();
-    collect_matching(
-        &mut terminal,
-        &mut output,
-        "measured narrow composer border",
-        |bytes| emitted_text(bytes).contains('\u{250c}'),
-    )
-    .await;
-    read_until_ready(&mut terminal, &mut output).await;
+    let mut screen = crate::tui_shutdown::pty_screen::Screen::new(28, 100);
+    let mut typed = false;
+    const INPUT: &str = "composer-width-witness";
+    crate::test_watchdog::wait_for_condition("ready composer with a box border", async || {
+        let mut buffer = [0; 8192];
+        let count = match terminal.read(&mut buffer) {
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return None,
+            Err(error) => panic!("terminal read: {error}"),
+        };
+        for byte in &buffer[..count] {
+            screen.feed(std::slice::from_ref(byte));
+            if screen.raw.ends_with(b"\x1b[6n") {
+                // The tagged WezTerm answers a standard DSR with one-based CPR
+                // at the current cursor (narrow probe: ESC[11;2R and ESC[11;3R).
+                let (row, col) = screen.cursor_position();
+                write!(terminal, "\x1b[{};{}R", row + 1, col + 1).unwrap();
+            }
+        }
+        let frame = &screen.completed;
+        if !typed && (frame.contains("Ready for input") || frame.contains("入力できます")) {
+            terminal.write_all(INPUT.as_bytes()).unwrap();
+            typed = true;
+        }
+        let mut lines = frame.lines().peekable();
+        while let Some(top) = lines.next() {
+            let Some(left) = top.find('\u{250c}') else {
+                continue;
+            };
+            let Some(input) = lines.peek() else {
+                break;
+            };
+            // The next row must carry our unsubmitted draft inside this box,
+            // with its vertical border aligned to the top-left corner.
+            if typed
+                && input.contains(INPUT)
+                && input.chars().nth(top[..left].chars().count()) == Some('\u{2502}')
+            {
+                return Some(());
+            }
+        }
+        None
+    })
+    .await
+    .unwrap_or_else(|_| panic!("No ready composer box:\n{}", screen.diagnostic()));
     let pid = i32::try_from(child.id().unwrap()).unwrap();
     assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
-    read_until(&mut terminal, &mut output, b"\x1b[?1049l").await;
+    read_until(&mut terminal, &mut screen.raw, b"\x1b[?1049l").await;
     let status = crate::test_watchdog::watchdog("quit after measured composer frame", child.wait())
         .await
         .unwrap()
