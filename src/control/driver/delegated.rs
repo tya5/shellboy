@@ -9,7 +9,7 @@ const MAX_UPDATES: usize = 512;
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 
 pub(in crate::control) enum TurnCall {
-    Grant,
+    Grant(String),
     Append(String, Update),
     Finish(String, Outcome, Option<String>, Option<AttemptUsage>),
 }
@@ -60,6 +60,10 @@ pub(in crate::control) async fn call(sender: &mpsc::Sender<Request>, call: TurnC
     result
         .await
         .map_err(|_| conflict("Agent Turn has retired"))?
+}
+
+fn grant_frame_bytes(pull: &str, grant: &Value) -> Result<usize, ApiError> {
+    crate::protocol::encode_frame(&Response::success(pull, grant)).map(|encoded| encoded.len())
 }
 
 fn conflict(message: &str) -> ApiError {
@@ -177,7 +181,7 @@ pub(super) async fn drive(
         }
         Err(error) => return fail_turn(control, snapshot, error).await,
     };
-    let (session, input) = {
+    let loaded = {
         let thread = snapshot.thread.clone();
         let turn = snapshot.turn.clone();
         control.store.database.call(move |db| {
@@ -188,29 +192,25 @@ pub(super) async fn drive(
             let mut bytes = 0usize;
             while let Some(row) = rows.next()? {
                 let raw = row.get_ref(0)?.as_str().map_err(|_| invalid("Agent input is not text"))?;
-                bytes = bytes.saturating_add(raw.len());
-                if bytes > crate::protocol::MAX_FRAME_BYTES / 2 { return Err(invalid("Agent Turn input exceeds frame limit").into()); }
+                // Bound assembly before parsing or growing the input vector.
+                bytes = bytes.saturating_add((raw.len() + 1).max(std::mem::size_of::<Value>()));
+                if bytes > crate::protocol::MAX_FRAME_BYTES {
+                    return Err(ApiError::new(ErrorCode::InputLimit, "Agent Turn input exceeds the assembly limit").into());
+                }
                 input.push(serde_json::from_str::<Value>(raw).map_err(|_| invalid("Agent input is not JSON"))?);
             }
             Ok((session, input))
-        }).await.map_err(storage_error)?
+        }).await.map_err(storage_error)
+    };
+    let (session, input) = match loaded {
+        Ok(input) => input,
+        Err(error) => return fail_turn(control, snapshot, error).await,
     };
     let session = session.and_then(|raw| {
         crate::config::AgentSession::recover(&raw, connection, &generation.definition)
     });
     let attachments = prepared.placements.iter().map(|part| json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content})).collect::<Vec<_>>();
     let grant = json!({"kind":"turn","attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"backend_session":session,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens});
-    let bytes = serde_json::to_vec(&grant)
-        .map_err(|_| invalid("Agent grant cannot be encoded"))?
-        .len();
-    if bytes > crate::protocol::MAX_FRAME_BYTES - 4096 {
-        return fail_turn(
-            control,
-            snapshot,
-            invalid("Agent Turn grant exceeds frame limit"),
-        )
-        .await;
-    }
     let lane = TurnLane {
         attempt: attempt.clone(),
         pull: None,
@@ -247,7 +247,7 @@ pub(super) async fn drive(
             request = receive.recv() => request.ok_or_else(|| invalid("Agent Turn lane retired"))?,
         };
         let result = match request {
-            TurnCall::Grant => {
+            TurnCall::Grant(pull) => {
                 if cancel.is_cancelled() {
                     Ok(cancellation())
                 } else if live.is_some() {
@@ -258,6 +258,14 @@ pub(super) async fn drive(
                         let _ = reply.send(Err(error.clone()));
                         return fail_turn(control, snapshot, error).await;
                     }
+                    let bytes = match grant_frame_bytes(&pull, &grant) {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            let result = fail_turn(control, snapshot, error.clone()).await;
+                            let _ = reply.send(Err(error));
+                            return result;
+                        }
+                    };
                     let admitted = admit_attempt_with_digest(
                         control,
                         snapshot,
@@ -383,5 +391,33 @@ pub(super) async fn drive(
             }
         };
         let _ = reply.send(result);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grant_budget_is_the_native_response_with_the_actual_pull_id() {
+        let pull = "pull\"\n";
+        let grant = |len| json!({"kind":"turn","input":[{"text":"a".repeat(len)}]});
+        let overhead = grant_frame_bytes(pull, &grant(0)).unwrap();
+        let remaining = crate::protocol::MAX_FRAME_BYTES - overhead;
+        let full = grant(remaining);
+        assert_eq!(
+            grant_frame_bytes(pull, &full).unwrap(),
+            crate::protocol::MAX_FRAME_BYTES
+        );
+        assert_eq!(
+            grant_frame_bytes("longer-id!!", &full).unwrap_err().code,
+            ErrorCode::InputLimit
+        );
+        assert_eq!(
+            grant_frame_bytes(pull, &grant(remaining + 1))
+                .unwrap_err()
+                .code,
+            ErrorCode::InputLimit
+        );
     }
 }

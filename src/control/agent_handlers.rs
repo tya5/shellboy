@@ -270,7 +270,7 @@ impl Control {
                     if turn.cancel.is_cancelled() || turn.commands.is_closed() {
                         return Ok(json!({"kind":"cancelled","attempt_id":turn.attempt}));
                     }
-                    return driver::delegated::call(&turn.commands, TurnCall::Grant).await;
+                    return driver::delegated::call(&turn.commands, TurnCall::Grant(pull)).await;
                 }
                 if let Some(check) = &mut handler.check
                     && check.report.borrow().is_none()
@@ -282,8 +282,8 @@ impl Control {
                 if let Some(turn) = handler.turns.iter_mut().find(|turn| {
                     turn.pull.is_none() && !turn.cancel.is_cancelled() && !turn.commands.is_closed()
                 }) {
-                    turn.pull = Some(pull);
-                    return driver::delegated::call(&turn.commands, TurnCall::Grant).await;
+                    turn.pull = Some(pull.clone());
+                    return driver::delegated::call(&turn.commands, TurnCall::Grant(pull)).await;
                 }
                 if let Some(turn) = handler.turns.iter().find(|turn| {
                     turn.pull.is_some() && turn.cancel.is_cancelled() && !turn.commands.is_closed()
