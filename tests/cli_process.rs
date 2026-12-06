@@ -3713,9 +3713,9 @@ async fn handler_connect_relays_native_envelopes_in_order() {
         Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
             handler: shellboy_protocol::agent::HandlerKey {
                 connection: "fixture".into(),
-                token: "test-token".into(),
+                token: uuid::Uuid::new_v4().to_string(),
             },
-            attempt_id: "attempt".into(),
+            attempt_id: uuid::Uuid::new_v4().to_string(),
             update: shellboy_protocol::agent::Update::Text {
                 delta: "one\ntwo".into(),
             },
@@ -3759,7 +3759,9 @@ async fn handler_connect_relays_native_envelopes_in_order() {
         let version = read().await;
         assert_eq!(version.operation_id, "version-check");
         assert_eq!(version.error.unwrap().code, ErrorCode::ProtocolMismatch);
-        assert_eq!(read().await.result.unwrap()["kind"], "accepted");
+        let accepted = read().await;
+        assert!(accepted.ok, "{:?}", accepted.error);
+        assert_eq!(accepted.result.unwrap()["kind"], "accepted");
         let refused = read().await;
         assert_eq!(refused.operation_id, "relay-append");
         assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
