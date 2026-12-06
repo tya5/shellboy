@@ -1,5 +1,10 @@
 # Development status
 
+## Main update since the previous status checkpoint
+
+No Core Issues landed between the previous status update and main `f97f064a3`. The v0.25.0 release-candidate preparation is recorded in the release notes and readiness table; it is not a published release.
+
+
 ## Recent main landings (#597, #598, #603, #611)
 
 - **Instruction layers (#597):** Owners can enable or disable registered layers; capture records the selected membership, and committed changes publish configuration hints.
