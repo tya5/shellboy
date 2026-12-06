@@ -263,30 +263,26 @@ async fn finish_child(
     };
     // A valid exchange still owns the child until exit. Cancellation during
     // this wait requests termination without abandoning the reap obligation.
-    let mut cancelled_while_waiting = false;
-    let status = if result.is_ok() {
-        tokio::select! { biased;
-            _ = stop.cancelled() => { cancelled_while_waiting = true; None }
-            _ = disconnected.cancelled() => { cancelled_while_waiting = true; None }
+    let (result, status) = if result.is_ok() {
+        let received = tokio::select! { biased;
+            _ = stop.cancelled() => None,
+            _ = disconnected.cancelled() => None,
             status = child.wait() => Some(status),
+        };
+        match received {
+            Some(status) => (result, status),
+            None => {
+                let _ = child.start_kill();
+                (Err(cancelled()), child.wait().await)
+            }
         }
     } else {
-        None
+        (result, child.wait().await)
     };
-    if cancelled_while_waiting {
-        let _ = child.start_kill();
-    }
-    let status = match status {
-        Some(status) => status,
-        None => child.wait().await,
-    }
-    .map_err(|_| read_failed())?;
+    let status = status.map_err(|_| read_failed())?;
     #[cfg(all(test, unix))]
     if let Some(reaped) = probe {
         let _ = reaped.send(status);
-    }
-    if cancelled_while_waiting {
-        return Err(cancelled());
     }
     let reply = result?;
     if !status.success() || reply.operation_id != request.operation_id {
@@ -375,19 +371,31 @@ mod tests {
             bytes_base64: String::new(),
             next_offset: None,
         };
-        let op = "file-page";
-        let usual = page_len(&mut page, 0, op).unwrap();
+        // Arrange for the seven-digit cursor plus the next base64 block
+        // to exactly fill the frame. Its eighth digit must reject that block.
+        page.next_offset = Some(9_999_999);
+        let empty = crate::protocol::encode_frame(&Response::success("", &page))
+            .unwrap()
+            .len();
+        let op = "x".repeat((MAX_FRAME_BYTES - empty) % 4);
+        let capacity = (MAX_FRAME_BYTES - empty - op.len()) / 4 * 3;
+        let offset = 10_000_000 - (capacity - 2) as u64;
         page.next_offset = None;
-        let offset = 9_999_999 - usual as u64;
-        let len = page_len(&mut page, offset, op).unwrap();
+        let len = page_len(&mut page, offset, &op).unwrap();
         assert_eq!(page.next_offset, Some(9_999_999));
         page.bytes_base64 = STANDARD.encode(vec![0; len]);
-        assert!(crate::protocol::encode_frame(&Response::success(op, &page)).is_ok());
-        page.next_offset = Some(offset + len as u64 + 1);
-        assert_eq!(page.next_offset, Some(10_000_000));
+        assert!(crate::protocol::encode_frame(&Response::success(&op, &page)).is_ok());
         page.bytes_base64 = STANDARD.encode(vec![0; len + 1]);
         assert_eq!(
-            crate::protocol::encode_frame(&Response::success(op, &page))
+            crate::protocol::encode_frame(&Response::success(&op, &page))
+                .unwrap()
+                .len(),
+            MAX_FRAME_BYTES
+        );
+        page.next_offset = Some(offset + len as u64 + 1);
+        assert_eq!(page.next_offset, Some(10_000_000));
+        assert_eq!(
+            crate::protocol::encode_frame(&Response::success(&op, &page))
                 .unwrap_err()
                 .code,
             ErrorCode::InputLimit
