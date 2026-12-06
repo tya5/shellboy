@@ -1205,11 +1205,7 @@ impl<H: Host> UiState<H> {
             let mut actions = Vec::new();
             for entry in attempt_outcomes {
                 if view.accept_preview_outcome(&entry) {
-                    actions.push(UiAction::AcceptPreviewResync {
-                        thread_id: thread.clone(),
-                        generation,
-                        attempt_id: entry.attempt_id,
-                    });
+                    actions.extend(view.preview_settlement(entry.attempt_id));
                     actions.extend(view.reconcile_saved_preview());
                 }
             }
@@ -2109,21 +2105,14 @@ impl<H: Host> UiState<H> {
                 if let Some(view) = self.view_for(&thread_id, generation) {
                     // An adopted end closes the live feed, not the displayed
                     // body. The saved page owns the actual replacement.
-                    let actions = attempts
-                        .iter()
-                        .filter(|(_, outcome)| {
-                            *outcome
-                                == shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted
-                        })
-                        .filter_map(|(attempt, _)| {
-                            if view.visible_preview_id() == Some(attempt)
-                                && view.preview_handoff(attempt).is_some()
-                            {
-                                return None;
-                            }
-                            view.settle_stream(attempt)
-                        })
-                        .collect::<Vec<_>>();
+                    let mut actions = Vec::new();
+                    for (attempt, outcome) in attempts {
+                        if outcome
+                            == shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted
+                        {
+                            view.reject_live_preview(&attempt, &mut actions);
+                        }
+                    }
                     self.deferred_actions.extend(actions);
                 }
             }

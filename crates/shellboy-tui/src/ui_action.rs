@@ -102,7 +102,7 @@ pub enum UiAction<C> {
         generation: u64,
         attempt_id: String,
     },
-    AcceptPreviewResync {
+    PreviewSettled {
         thread_id: String,
         generation: u64,
         attempt_id: String,

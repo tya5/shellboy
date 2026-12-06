@@ -2037,7 +2037,7 @@ where
                             if pending.2 == attempt_id { dirty_threads.insert(thread_id); }
                         }
                     }
-                    UiAction::AcceptPreviewResync {thread_id,generation,attempt_id} => {
+                    UiAction::PreviewSettled {thread_id,generation,attempt_id} => {
                         if preview_resync.as_ref() == Some(&(thread_id, generation, attempt_id)) {
                             preview_resync = None;
                         }

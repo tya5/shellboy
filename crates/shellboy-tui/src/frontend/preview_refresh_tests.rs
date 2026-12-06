@@ -143,9 +143,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         let (failed, reply) = deadline.receive(&requests).unwrap();
         assert_eq!(failed, ["first"]);
         ui.apply(gap());
-        // Cursor loss must qualify A, not overwrite its outstanding lookup with B.
-        assert!(ui.take_deferred_actions().into_iter().all(|action| !matches!(action,
-            UiAction::ResyncPreview { attempt_id, .. } if attempt_id != "first")));
+        flush(&mut ui);
         reply.send(Err(TestError::new(ErrorCode::IoFailed, "fixture failure"))).unwrap();
         loop {
             let update = deadline.receive(&incoming).unwrap();
@@ -155,7 +153,6 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
             }
         }
         assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
-        demand(1);
         let (retry, reply) = deadline.receive(&requests).unwrap();
         assert_eq!(retry, ["first"]);
         reply.send(Ok(page(&retry, false, 1, None))).unwrap();
@@ -180,7 +177,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         let stale = current("stale completion");
         for action in ui.select_thread("other".into()) { send.try_send(action).unwrap(); }
         ui.apply(stale);
-        assert!(!ui.take_deferred_actions().into_iter().any(|action| matches!(action, UiAction::AcceptPreviewResync { .. })));
+        assert!(!ui.take_deferred_actions().into_iter().any(|action| matches!(action, UiAction::PreviewSettled { .. })));
         for action in ui.select_thread("fixture".into()) { send.try_send(action).unwrap(); }
         assert!(rendered(&mut ui).contains("new answer"));
         let (reactivated, reply) = deadline.receive(&requests).unwrap();
@@ -188,6 +185,33 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         reply.send(Ok(page(&reactivated, true, 4, None))).unwrap();
         ui.apply(current("reactivated rejection"));
         assert!(!rendered(&mut ui).contains("new answer"));
+
+        let generation = ui.view().generation;
+        let activate = |id: &str, text: &str| {
+            let mut event = stream(id, text);
+            if let UiUpdate::Stream {generation: current, ..} = &mut event { *current = generation; }
+            event
+        };
+        let gap = || UiUpdate::PreviewGap {thread_id:"fixture".into(),generation,attempt_id:None};
+        ui.apply(activate("rejected-live", "ends live"));
+        ui.apply(gap());
+        flush(&mut ui);
+        let (older, late_reply) = deadline.receive(&requests).unwrap();
+        assert_eq!(older, ["rejected-live"]);
+        ui.apply(UiUpdate::PreviewEnded {thread_id:"fixture".into(),generation,
+            attempts:vec![("rejected-live".into(), shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted)]});
+        assert!(!rendered(&mut ui).contains("ends live"));
+        ui.apply(activate("next", "next answer"));
+        ui.apply(gap());
+        flush(&mut ui);
+        late_reply.send(Ok(page(&older, true, 5, None))).unwrap();
+        ui.apply(current("late rejection"));
+        assert!(rendered(&mut ui).contains("next answer"));
+        let (next, reply) = deadline.receive(&requests).unwrap();
+        assert_eq!(next, ["next"]);
+        reply.send(Ok(page(&next, true, 6, None))).unwrap();
+        ui.apply(current("next rejection"));
+        assert!(!rendered(&mut ui).contains("next answer"));
     }).await;
     runner.abort();
     *TEST_PROBE.lock().unwrap() = None;

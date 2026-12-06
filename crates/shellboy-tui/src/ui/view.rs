@@ -673,6 +673,32 @@ impl<H: Host> ThreadView<H> {
             .filter(|frame| frame.node_id != visible)
     }
 
+    pub(super) fn preview_settlement(
+        &self,
+        attempt_id: String,
+    ) -> Option<UiAction<H::ClientOperation>> {
+        Some(UiAction::PreviewSettled {
+            thread_id: self.thread_id.clone()?,
+            generation: self.generation,
+            attempt_id,
+        })
+    }
+
+    pub(super) fn reject_live_preview(
+        &mut self,
+        attempt: &str,
+        actions: &mut Vec<UiAction<H::ClientOperation>>,
+    ) {
+        let visible = self.visible_preview_id() == Some(attempt);
+        if visible && self.preview_handoff(attempt).is_some() {
+            return; // The accepted History frame owns this handoff.
+        }
+        actions.extend(self.settle_stream(attempt));
+        if visible && self.visible_preview_id() != Some(attempt) {
+            actions.extend(self.preview_settlement(attempt.to_owned()));
+        }
+    }
+
     pub(super) fn accept_preview_outcome(
         &mut self,
         entry: &shellboy_protocol::history_reply::HistoryAttemptObservation,
