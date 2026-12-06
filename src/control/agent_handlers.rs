@@ -16,6 +16,16 @@ use tokio::sync::watch;
 pub(super) struct AgentHandlers {
     entries: Mutex<HashMap<String, Handler>>,
     checks: Mutex<HashMap<String, Check>>,
+    #[cfg(test)]
+    pull_cut: Mutex<Option<PullCut>>,
+}
+
+#[cfg(test)]
+struct PullCut {
+    operation: String,
+    reserved: Option<tokio::sync::oneshot::Sender<tokio::time::Instant>>,
+    resume: Option<tokio::sync::oneshot::Receiver<tokio::time::Instant>>,
+    repeated: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 struct Handler {
@@ -110,7 +120,7 @@ struct Check {
     deadline: tokio::time::Instant,
     pull: Option<String>,
     finish: Option<(String, CheckReport)>,
-    result: watch::Sender<Option<Result<Value, ApiError>>>,
+    result: watch::Sender<Option<Value>>,
 }
 
 impl Check {
@@ -143,20 +153,12 @@ impl Check {
     }
 }
 
-fn check_identity(connection: &str, stage: CheckStage) -> Value {
-    json!({"kind":"agent_check","connection":connection,"stage":stage})
-}
-
-async fn read_check(
-    mut result: watch::Receiver<Option<Result<Value, ApiError>>>,
-) -> Result<Value, ApiError> {
-    result
+async fn read_check(mut result: watch::Receiver<Option<Value>>) -> Result<Value, ApiError> {
+    let result = result
         .wait_for(Option::is_some)
         .await
-        .map_err(|_| failure("Agent connection check retired"))?
-        .as_ref()
-        .unwrap()
-        .clone()
+        .map_err(|_| failure("Agent connection check settlement is pending"))?;
+    Ok(result.as_ref().unwrap().clone())
 }
 
 fn launch_failure(reason: LaunchFailure) -> Value {
@@ -335,13 +337,12 @@ impl Control {
     pub(super) async fn replay_agent_check(
         &self,
         requester: &str,
-        connection: &str,
-        stage: CheckStage,
+        identity: &Value,
     ) -> Result<Option<Value>, ApiError> {
         let checks = self.agent_handlers.checks.lock().await;
         match self
             .store
-            .lookup_internal(requester, check_identity(connection, stage))
+            .lookup_internal(requester, identity.clone())
             .await?
         {
             Some(db::RuntimeReservation::Saved(outcome)) => outcome.map(Some),
@@ -365,24 +366,17 @@ impl Control {
         id: &str,
         check: &Check,
         disposition: Value,
+        publish: impl FnOnce() + Send,
     ) -> Result<(), ApiError> {
         if check.result.borrow().is_some() {
             return Ok(());
         }
-        match self
-            .store
-            .finalize_internal(id.to_owned(), Ok(disposition.clone()))
-            .await
-        {
-            Ok(()) => {
-                check.result.send_replace(Some(Ok(disposition)));
-                Ok(())
-            }
-            Err(error) => {
-                check.result.send_replace(Some(Err(error.clone())));
-                Err(error)
-            }
-        }
+        self.store
+            .settle_pending_internal(id.to_owned(), Ok(disposition.clone()))
+            .await?;
+        publish();
+        check.result.send_replace(Some(disposition));
+        Ok(())
     }
 
     pub(super) async fn check_agent_connection(
@@ -391,13 +385,14 @@ impl Control {
         generation: AgentGeneration,
         requester: String,
         stage: CheckStage,
+        identity: Value,
     ) -> Result<Value, ApiError> {
         let mut entries = self.agent_handlers.entries.lock().await;
         let mut checks = self.agent_handlers.checks.lock().await;
         self.reclaim_agent_checks(&mut checks).await?;
         match self
             .store
-            .reserve_internal(requester.clone(), check_identity(connection, stage))
+            .reserve_internal(requester.clone(), identity)
             .await?
         {
             db::RuntimeReservation::Saved(outcome) => return outcome,
@@ -426,8 +421,13 @@ impl Control {
                     || current.is_none()
                     || check.deadline <= tokio::time::Instant::now()
                 {
-                    self.settle_agent_check(id, check, check.retirement(completion.as_ref()))
-                        .await?;
+                    self.settle_agent_check(
+                        id,
+                        check,
+                        check.retirement(completion.as_ref()),
+                        || (),
+                    )
+                    .await?;
                 } else {
                     return Err(failure("A connection check is already pending"));
                 }
@@ -448,13 +448,13 @@ impl Control {
             Ok(Ok(completion)) => completion,
             Ok(Err(disposition)) => {
                 self.store
-                    .finalize_internal(requester, Ok(disposition.clone()))
+                    .settle_pending_internal(requester, Ok(disposition.clone()))
                     .await?;
                 return Ok(disposition);
             }
             Err(error) => {
                 self.store
-                    .finalize_internal(requester, Err(error.clone()))
+                    .settle_pending_internal(requester, Err(error.clone()))
                     .await?;
                 return Err(error);
             }
@@ -484,11 +484,15 @@ impl Control {
                 status = async { completion.wait_for(Option::is_some).await.ok().and_then(|status| status.clone()) } => status,
                 _ = tokio::time::sleep_until(deadline) => None,
             };
-            let checks = control.agent_handlers.checks.lock().await;
-            if let Some(check) = checks.get(&requester) {
-                let _ = control
-                    .settle_agent_check(&requester, check, check.retirement(status.as_ref()))
-                    .await;
+            let mut checks = control.agent_handlers.checks.lock().await;
+            if let Some(check) = checks.get(&requester)
+                && control
+                    .settle_agent_check(&requester, check, check.retirement(status.as_ref()), || ())
+                    .await
+                    .is_err()
+            {
+                // Close waiters without publishing a second, non-durable outcome.
+                checks.remove(&requester);
             }
         });
         drop(checks);
@@ -672,6 +676,14 @@ impl Control {
         pull: String,
         attempt: Option<&str>,
     ) -> Result<Value, ApiError> {
+        #[cfg(test)]
+        if let Some(cut) = self.agent_handlers.pull_cut.lock().await.as_mut()
+            && cut.operation == pull
+            && cut.reserved.is_none()
+            && let Some(repeated) = cut.repeated.take()
+        {
+            let _ = repeated.send(());
+        }
         let subscription = self.waits.keyed.subscribe([wake(&key.connection)]);
         let deadline = tokio::time::Instant::now()
             + std::time::Duration::from_millis(crate::protocol::DEFAULT_WAIT_TIMEOUT_MS);
@@ -736,12 +748,12 @@ impl Control {
                     .find(|(_, check)| owned(check) && check.pull.as_ref() == Some(&digest))
                 {
                     if check.deadline <= tokio::time::Instant::now() {
-                        self.settle_agent_check(id, check, check.retirement(None))
+                        self.settle_agent_check(id, check, check.retirement(None), || ())
                             .await?;
                     }
                     if let Some(result) = check.result.borrow().as_ref() {
                         return Ok(
-                            json!({"kind":"check_retired","check_id":check.id,"result":result.clone()?}),
+                            json!({"kind":"check_retired","check_id":check.id,"result":result}),
                         );
                     }
                     return Ok(check_grant(check));
@@ -757,13 +769,31 @@ impl Control {
                         db::RuntimeReservation::New(_) => (),
                         saved => return replay_unbound_pull(saved),
                     }
-                    if let Some(grant) = check.grant(&digest, tokio::time::Instant::now()) {
+                    #[cfg(test)]
+                    let clock = {
+                        let mut cut = self.agent_handlers.pull_cut.lock().await;
+                        cut.as_mut()
+                            .filter(|cut| cut.operation == pull)
+                            .and_then(|cut| {
+                                let reserved = cut.reserved.take()?;
+                                let _ = reserved.send(check.deadline);
+                                cut.resume.take()
+                            })
+                    };
+                    #[cfg(test)]
+                    let now = match clock {
+                        Some(clock) => clock.await.expect("pull admission clock released"),
+                        None => tokio::time::Instant::now(),
+                    };
+                    #[cfg(not(test))]
+                    let now = tokio::time::Instant::now();
+                    if let Some(grant) = check.grant(&digest, now) {
                         self.store
                             .finalize_internal(pull, Ok(json!({"kind":"agent_identity_admitted"})))
                             .await?;
                         return Ok(grant);
                     }
-                    self.settle_agent_check(id, check, check.retirement(None))
+                    self.settle_agent_check(id, check, check.retirement(None), || ())
                         .await?;
                     let timeout = json!({"kind":"timeout"});
                     self.store
@@ -829,7 +859,7 @@ impl Control {
             return Ok(json!({"kind":"reported"}));
         }
         if check.deadline <= tokio::time::Instant::now() {
-            self.settle_agent_check(requester, check, check.retirement(None))
+            self.settle_agent_check(requester, check, check.retirement(None), || ())
                 .await?;
         }
         if check.result.borrow().is_some() {
@@ -837,24 +867,26 @@ impl Control {
         }
         let handler = exact_handler(&mut entries, &args.handler)?;
         self.require_agent_generation(&args.handler.connection, &handler.generation)?;
-        if let CheckReport::Handshake {
-            launchable,
-            protocol_supported,
-            capabilities,
-            ..
-        } = &args.report
-        {
-            handler.generation.set_capabilities(
-                (*launchable && *protocol_supported).then(|| capabilities.clone()),
-            );
-        }
         let mut result = runtime::encode_result(
             &args.report,
             ErrorCode::IoFailed,
             "Cannot encode agent check report",
         )?;
         result["disposition"] = json!("reported");
-        self.settle_agent_check(requester, check, result).await?;
+        self.settle_agent_check(requester, check, result, || {
+            if let CheckReport::Handshake {
+                launchable,
+                protocol_supported,
+                capabilities,
+                ..
+            } = &args.report
+            {
+                handler.generation.set_capabilities(
+                    (*launchable && *protocol_supported).then(|| capabilities.clone()),
+                );
+            }
+        })
+        .await?;
         check.finish = Some((operation, args.report));
         Ok(json!({"kind":"reported"}))
     }
@@ -1771,13 +1803,27 @@ mod tests {
             let id = stopped["attempt_id"].as_str().unwrap().to_owned();
             let (cancelled, _) = invoke(pull(Some(id.clone())), None).await;
             assert_eq!(cancelled["kind"], "cancelled");
-            assert_eq!(invoke(finish(&stopped, Outcome::Cancelled), None).await.0, cancelled);
-            let (attempt, _) = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
-                attempt_id: Some(id.into()), ..Default::default()
-            }), None).await;
+            let finish_stopped = finish(&stopped, Outcome::Cancelled);
+            let (first, finish_id) = invoke(finish_stopped.clone(), None).await;
+            assert_eq!(first, cancelled);
+            let usage = || Command::UsageGet(crate::protocol::UsageGetArgs {
+                attempt_id: Some(id.clone().into()), ..Default::default()
+            });
+            let (attempt, _) = invoke(usage(), None).await;
             assert_eq!(attempt["state"], "cancelled");
+            assert_eq!(attempt["usage"]["input_tokens"], 4);
             assert_eq!(attempt["usage"]["output_tokens"], 0);
             wait_run(stopped_run).await;
+            assert_eq!(invoke(finish_stopped, Some(finish_id)).await.0, first);
+            assert_eq!(invoke(usage(), None).await.0, attempt);
+
+            let operation = control.store.operation_epoch.mint();
+            let (reserved, at_reservation) = tokio::sync::oneshot::channel();
+            let (release, resume) = tokio::sync::oneshot::channel();
+            let (repeated, at_repeat) = tokio::sync::oneshot::channel();
+            *control.agent_handlers.pull_cut.lock().await = Some(PullCut {
+                operation: operation.clone(), reserved: Some(reserved), resume: Some(resume), repeated: Some(repeated),
+            });
             let requester = control.store.operation_epoch.mint();
             let publication = control.waits.keyed.subscribe([wake("fixture")]);
             let probe = crate::ipc::call(&data, Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
@@ -1785,20 +1831,26 @@ mod tests {
             }), Some(requester.clone()), None);
             let pull_at_deadline = async {
                 publication.notify.notified().await;
-                {
-                    let mut checks = control.agent_handlers.checks.lock().await;
-                    let check = checks.get_mut(&requester).unwrap();
-                    assert_eq!(check.stage, CheckStage::Reply);
-                    assert_eq!(check.handler_token, handler.token);
-                    check.deadline = tokio::time::Instant::now();
-                }
-                let (timeout, op) = invoke(pull(None), None).await;
+                let publication = control.waits.keyed.subscribe([wake("fixture")]);
+                let successor = send(&competing_thread, "report failure with counters").await;
+                publication.notify.notified().await;
+                let original = invoke(pull(None), Some(operation.clone()));
+                let repeat_during_admission = async {
+                    let deadline = at_reservation.await.unwrap();
+                    let exact = invoke(pull(None), Some(operation));
+                    let resume = async {
+                        at_repeat.await.unwrap();
+                        release.send(deadline).unwrap();
+                    };
+                    tokio::join!(exact, resume).0
+                };
+                let ((timeout, _), (exact, _)) = tokio::join!(original, repeat_during_admission);
                 assert_eq!(timeout["kind"], "timeout");
-                assert_eq!(invoke(pull(None), Some(op)).await.0, timeout);
+                assert_eq!(exact, timeout);
+                successor
             };
-            let (probe, ()) = tokio::join!(probe, pull_at_deadline);
+            let (probe, failed_run) = tokio::join!(probe, pull_at_deadline);
             assert_eq!(probe.unwrap().result.unwrap()["disposition"], "unavailable");
-            let failed_run = send(&competing_thread, "report failure with counters").await;
             let (failed, _) = invoke(pull(None), None).await;
             assert_eq!(failed["run_id"], failed_run);
             let attempt_id = failed["attempt_id"].as_str().unwrap().to_owned();
@@ -2142,6 +2194,13 @@ mod tests {
                 assert_eq!(replay.result.unwrap(), report);
                 if index == 2 {
                     assert_eq!(control.agent_handlers.entries.lock().await["fixture"].token, previous.as_deref().unwrap());
+                    for changed in [
+                        crate::protocol::ConnectionTestArgs { connection: Some("fixture".into()), post_model: Some("must-not-send".into()), ..Default::default() },
+                        crate::protocol::ConnectionTestArgs { base_url: Some("http://127.0.0.1:1/v1".into()), api_key: Some("candidate-secret-fixture".into()), ..Default::default() },
+                    ] {
+                        let refused = crate::ipc::call(&data, Command::ConnectionTest(changed), Some(operation.clone()), None).await.unwrap();
+                        assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
+                    }
                     let mut removed = (*control.store.config).clone();
                     removed.connections.remove("fixture");
                     control.store.clients.adopt(&removed);

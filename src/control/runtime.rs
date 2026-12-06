@@ -796,12 +796,11 @@ impl Control {
                 } else {
                     shellboy_protocol::agent::CheckStage::Handshake
                 };
-                if let Some(connection) = args.connection.as_deref()
-                    && args.post_model.is_none()
-                    && caller.is_none()
-                    && let Some(saved) = self
-                        .replay_agent_check(&request.operation_id, connection, stage)
-                        .await?
+                // Only the fingerprint is stored, never candidate or caller secrets.
+                let identity = json!({"kind":"agent_check","args":args,"caller":caller.as_ref().map(Origin::identity)});
+                if let Some(saved) = self
+                    .replay_agent_check(&request.operation_id, &identity)
+                    .await?
                 {
                     return Ok(saved);
                 }
@@ -815,8 +814,14 @@ impl Control {
                             "Agent connection check requires a native caller and no model POST",
                         ));
                     }
-                    self.check_agent_connection(connection, generation, request.operation_id, stage)
-                        .await
+                    self.check_agent_connection(
+                        connection,
+                        generation,
+                        request.operation_id,
+                        stage,
+                        identity,
+                    )
+                    .await
                 } else if args.try_reply {
                     Err(ApiError::new(
                         ErrorCode::InvalidArgument,

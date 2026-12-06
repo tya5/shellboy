@@ -1265,6 +1265,23 @@ impl Store {
     }
 
     pub async fn finalize_internal(&self, operation: String, outcome: Result<Value>) -> Result<()> {
+        self.write_internal_outcome(operation, outcome, false).await
+    }
+
+    pub(super) async fn settle_pending_internal(
+        &self,
+        operation: String,
+        outcome: Result<Value>,
+    ) -> Result<()> {
+        self.write_internal_outcome(operation, outcome, true).await
+    }
+
+    async fn write_internal_outcome(
+        &self,
+        operation: String,
+        outcome: Result<Value>,
+        require_pending: bool,
+    ) -> Result<()> {
         super::receipt::encode(&operation, &outcome)?;
         let saved = match outcome {
             Ok(result) => SavedOutcome {
@@ -1276,7 +1293,13 @@ impl Store {
                 error: Some(error),
             },
         };
-        self.database.call(move|db|{db.execute("UPDATE operation_receipt SET state=?2,result_ref_json=?3,reserved_bytes=0 WHERE operation_id=?1 AND state='pending'",params![operation,if saved.error.is_some(){"failed"}else{"completed"},serde_json::to_string(&saved).unwrap()])?;Ok(())}).await.map_err(StorageError::into_api_error)
+        self.database.call(move |db| {
+            let changed = db.execute("UPDATE operation_receipt SET state=?2,result_ref_json=?3,reserved_bytes=0 WHERE operation_id=?1 AND state='pending'", params![operation,if saved.error.is_some(){"failed"}else{"completed"},serde_json::to_string(&saved).unwrap()])?;
+            if require_pending && changed != 1 {
+                return Err(error(ErrorCode::OperationConflict, "Operation no longer owns a pending receipt").into());
+            }
+            Ok(())
+        }).await.map_err(StorageError::into_api_error)
     }
 
     fn execute_transaction(
