@@ -273,6 +273,8 @@ mod tests {
         tx.commit().unwrap();
         let args =
             serde_json::from_value(json!({"thread_id":"t","limit":1,"excerpt_chars":0})).unwrap();
+        db.execute("UPDATE node SET cwd='/' WHERE id='n'", [])
+            .unwrap();
         let baseline = list(&db, &args, "list-test").unwrap();
         assert!(baseline.get("next_cursor").is_none());
         let fixed =
