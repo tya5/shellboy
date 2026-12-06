@@ -85,18 +85,7 @@ impl Store {
                 "Conversation observation serialization failed",
             )
         })?;
-        if !history::fits_response_frame(operation, &value).map_err(|_| {
-            error(
-                ErrorCode::InvalidState,
-                "Conversation observation serialization failed",
-            )
-        })? {
-            return Err(error(
-                ErrorCode::InputLimit,
-                "Conversation observation exceeds the frame limit; request a smaller window",
-            ));
-        }
-        MutationResult::value(value)
+        MutationResult::value(history::rpc::finish("conversation.observe", operation, value)?)
     }
 
     pub(in crate::control) async fn observe_history_window(
