@@ -1,35 +1,82 @@
 use super::*;
-use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::future::ready;
 
-#[test]
-fn thread_export_trailer_counts_and_hashes_exact_written_lines() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("thread.jsonl");
-    let mut output = ExportFile::new(&path).unwrap();
-    output.line(&json!({"type":"header"})).unwrap();
-    for id in ["current", "source-1", "source-2", "source-3"] {
-        output.line(&json!({"type":"node","id":id})).unwrap();
-    }
-    output
-        .line(&json!({"type":"tombstone","id":"collected","reason":"pruned_unreachable"}))
-        .unwrap();
-    assert!(!path.exists());
-    let trailer = output.publish(&path, 42).unwrap();
-    let bytes = std::fs::read(&path).unwrap();
-    let tail_start = bytes[..bytes.len() - 1]
-        .iter()
-        .rposition(|b| *b == b'\n')
-        .unwrap()
-        + 1;
-    let mut hashed = bytes[..tail_start].to_vec();
+#[tokio::test]
+async fn thread_export_trailer_counts_and_hashes_exact_written_lines() {
+    let record = |kind, role, id| {
+        json!({
+            "type":kind,"role":role,"node":{"id":id,"order":1,"current_ordinal":null,
+                "provenance":{"kind":"assistant_response","created_at":"2026-12-06T04:00:00Z","source_revision":1}},
+            "relations":{"previous":[],"next":[],"replacement_groups":[],"replaced_by":[]},
+            "owner_thread_id":null,
+        })
+    };
+    let mut node = record("node", "current", "first");
+    node["node"]["payload_json"] = json!("{ \"text\": \"saved\" }");
+    let mut tombstone = record("tombstone", "replaced_source", "second");
+    tombstone["reason"] = json!("pruned_unreachable");
+    let pages = [
+        json!({"items":[node.clone()],"next_cursor":"continuation","change_position":21}),
+        json!({"items":[tombstone.clone()],"next_cursor":null,"change_position":42}),
+    ];
+    let mut requests = Vec::new();
+    let mut bytes = Vec::new();
+    let trailer = stream(
+        "exact-thread".into(),
+        || "2026-12-06T04:00:00+00:00".into(),
+        96,
+        |command| {
+            let value = match &command {
+                Command::ThreadGet(args) if args.thread_id.as_deref() == Some("exact-thread") => {
+                    json!({"thread_id":"exact-thread"})
+                }
+                Command::HistoryExport(args)
+                    if args.thread_id == "exact-thread" && args.cursor.is_none() =>
+                {
+                    pages[0].clone()
+                }
+                Command::HistoryExport(args)
+                    if args.thread_id == "exact-thread"
+                        && args.cursor.as_deref() == Some("continuation") =>
+                {
+                    pages[1].clone()
+                }
+                _ => panic!("unexpected owner command"),
+            };
+            requests.push(command);
+            ready(Ok::<_, ()>(value))
+        },
+        |line| {
+            bytes.extend(line);
+            ready(Ok::<_, ()>(()))
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(requests.len(), 3);
+    let mut lines = bytes.split_inclusive(|byte| *byte == b'\n');
+    let header = lines.next().unwrap();
+    assert_eq!(header, b"{\"change_position\":21,\"core_protocol\":96,\"exported_at\":\"2026-12-06T04:00:00+00:00\",\"format\":\"shellboy-thread-export\",\"thread\":{\"thread_id\":\"exact-thread\"},\"type\":\"header\",\"version\":1}\n");
+    let node_line = lines.next().unwrap();
+    let tombstone_line = lines.next().unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(node_line).unwrap(), node);
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&bytes[tail_start..]).unwrap(),
-        json!({"type":"trailer","lines":6,"change_position":42,"sha256":trailer.sha256})
+        serde_json::from_slice::<Value>(tombstone_line).unwrap(),
+        tombstone
     );
-    assert_eq!(trailer.lines, 6);
-    assert_eq!(digest_hex(&Sha256::digest(&hashed)), trailer.sha256);
-    hashed[1] ^= 1;
-    assert_ne!(digest_hex(&Sha256::digest(&hashed)), trailer.sha256);
+    assert_eq!(
+        trailer.sha256,
+        format!(
+            "{:x}",
+            Sha256::digest([header, node_line, tombstone_line].concat())
+        )
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(lines.next().unwrap()).unwrap(),
+        json!({"type":"trailer","lines":3,"change_position":42,"sha256":trailer.sha256})
+    );
+    assert!(lines.next().is_none());
 }
 
 #[test]
@@ -37,9 +84,9 @@ fn dropping_thread_export_leaves_destination_and_removes_temporary_file() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("thread.jsonl");
     std::fs::write(&path, b"previous export").unwrap();
-    let mut output = ExportFile::new(&path).unwrap();
-    output.line(&json!({"type":"header"})).unwrap();
-    let temporary = output.file.path().to_owned();
+    let mut output = new_output(&path).unwrap();
+    output.file().write_all(b"partial export\n").unwrap();
+    let temporary = output.path().to_owned();
     drop(output);
     assert!(!temporary.exists());
     assert_eq!(std::fs::read(path).unwrap(), b"previous export");
@@ -57,10 +104,10 @@ fn busy_export_destination_keeps_previous_contents_and_reports_sharing_conflict(
         .share_mode(1)
         .open(&path)
         .unwrap();
-    let mut output = ExportFile::new(&path).unwrap();
-    output.line(&json!({"type":"header"})).unwrap();
-    let temporary = output.file.path().to_owned();
-    let Err(error) = output.publish(&path, 42).map_err(write_error) else {
+    let mut output = new_output(&path).unwrap();
+    output.file().write_all(b"partial export\n").unwrap();
+    let temporary = output.path().to_owned();
+    let Err(error) = output.publish(&path).map_err(write_error) else {
         panic!("Windows must reject replacement while target is held");
     };
     assert_eq!(error.code, crate::protocol::ErrorCode::IoFailed);

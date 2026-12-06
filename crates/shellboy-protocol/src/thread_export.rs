@@ -1,6 +1,11 @@
 //! Shared client-side streaming encoder for the documented Thread JSONL format.
-use crate::{Command, command_args::{HistoryExportArgs, ThreadGetArgs}, history_reply::NodeProvenance, record};
 pub use crate::states::{HistoryExportReferenceScope, HistoryExportRole};
+use crate::{
+    Command,
+    command_args::{HistoryExportArgs, ThreadGetArgs},
+    history_reply::NodeProvenance,
+    record,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -82,12 +87,22 @@ where
     EmitFuture: Future<Output = Result<(), Sink>>,
 {
     let thread = call(Command::ThreadGet(ThreadGetArgs {
-        thread_id: Some(thread_id.clone()), display: false,
-    })).await.map_err(ExportError::Owner)?;
-    let mut args = HistoryExportArgs { thread_id, cursor: None, limit: 32 };
+        thread_id: Some(thread_id.clone()),
+        display: false,
+    }))
+    .await
+    .map_err(ExportError::Owner)?;
+    let mut args = HistoryExportArgs {
+        thread_id,
+        cursor: None,
+        limit: 32,
+    };
     let mut page: HistoryExportPage = serde_json::from_value(
-        call(Command::HistoryExport(args.clone())).await.map_err(ExportError::Owner)?
-    ).map_err(ExportError::InvalidPage)?;
+        call(Command::HistoryExport(args.clone()))
+            .await
+            .map_err(ExportError::Owner)?,
+    )
+    .map_err(ExportError::InvalidPage)?;
     let mut hash = Sha256::new();
     let mut lines = 0;
     let mut emit_data = |mut bytes: Vec<u8>| {
@@ -99,21 +114,32 @@ where
     let header = json!({"type":"header","format":"shellboy-thread-export","version":1,"thread":thread,
         "exported_at":exported_at(),"core_protocol":core_protocol,"change_position":page.change_position});
     emit_data(serde_json::to_vec(&header).map_err(ExportError::Encode)?)
-        .await.map_err(ExportError::Sink)?;
+        .await
+        .map_err(ExportError::Sink)?;
     loop {
         for record in page.items {
             emit_data(serde_json::to_vec(&record).map_err(ExportError::Encode)?)
-                .await.map_err(ExportError::Sink)?;
+                .await
+                .map_err(ExportError::Sink)?;
         }
         let Some(next) = page.next_cursor else { break };
         args.cursor = Some(next);
         page = serde_json::from_value(
-            call(Command::HistoryExport(args.clone())).await.map_err(ExportError::Owner)?
-        ).map_err(ExportError::InvalidPage)?;
+            call(Command::HistoryExport(args.clone()))
+                .await
+                .map_err(ExportError::Owner)?,
+        )
+        .map_err(ExportError::InvalidPage)?;
     }
     let trailer = Trailer {
-        kind: "trailer", lines, change_position: page.change_position,
-        sha256: hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect(),
+        kind: "trailer",
+        lines,
+        change_position: page.change_position,
+        sha256: hash
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
     };
     let mut bytes = serde_json::to_vec(&trailer).map_err(ExportError::Encode)?;
     bytes.push(b'\n');
