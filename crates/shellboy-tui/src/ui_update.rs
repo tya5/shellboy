@@ -61,11 +61,18 @@ pub enum ThreadDeletionReply {
 pub type AppliedReply = Option<shellboy_protocol::command_args::PaintedReply>;
 type ReplyApplyReceipt = Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReplyViewport {
+    pub revision: u64,
+    pub anchor: Option<ViewAnchor>,
+}
+
 #[derive(Debug, Default)]
 pub struct SelectedReplyDemand {
     requested: u64,
     covered: u64,
     painted: AppliedReply,
+    pub(crate) viewport: ReplyViewport,
 }
 
 impl SelectedReplyDemand {
@@ -73,11 +80,11 @@ impl SelectedReplyDemand {
         self.requested = self.requested.wrapping_add(1);
     }
 
-    pub(crate) fn ticket(&self) -> (u64, AppliedReply) {
-        (self.requested, self.painted.clone())
+    pub(crate) fn ticket(&self) -> (u64, AppliedReply, ReplyViewport) {
+        (self.requested, self.painted.clone(), self.viewport.clone())
     }
 
-    pub(crate) fn pending(&self) -> bool {
+    pub fn pending(&self) -> bool {
         self.requested != self.covered
     }
 
@@ -93,6 +100,7 @@ pub type SelectedReplyScope = std::sync::Weak<std::sync::Mutex<SelectedReplyDema
 pub struct ReplyCut {
     pub requested: AppliedReply,
     pub ticket: Option<u64>,
+    pub viewport: ReplyViewport,
     pub applied: Option<ReplyApplyReceipt>,
     pub disposition: Option<shellboy_protocol::history_reply::ReplyDisposition>,
     pub successor: Option<(shellboy_protocol::command_args::PaintedReply, UiNode)>,

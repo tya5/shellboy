@@ -887,6 +887,7 @@ impl<H: Host> UiState<H> {
         }
     }
     pub fn take_deferred_actions(&mut self) -> Vec<UiAction<H::ClientOperation>> {
+        self.view().publish_reply_viewport();
         self.take_deferred_actions_at(Instant::now())
     }
     /// Collect deferred actions using the caller's monotonic observation time.
@@ -972,6 +973,11 @@ impl<H: Host> UiState<H> {
         std::mem::take(&mut self.terminal_requests)
     }
     pub fn apply(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
+        self.apply_update(update);
+        self.view().publish_reply_viewport();
+    }
+
+    fn apply_update(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
         if let UiUpdate::CurrentView {
             reply,
             generation,
@@ -1173,16 +1179,29 @@ impl<H: Host> UiState<H> {
             return;
         }
         let read_revision = *read_revision;
+        let displaced = reply.as_ref().is_some_and(|cut| {
+            matches!(
+                cut.disposition,
+                Some(shellboy_protocol::history_reply::ReplyDisposition::NotKept)
+            ) && cut.requested.as_ref().is_some_and(|reply| {
+                cut.viewport
+                    .anchor
+                    .as_ref()
+                    .and_then(|anchor| anchor.node_id.as_deref())
+                    == Some(&reply.reply_id)
+            })
+        });
         if let Some(cut) = &reply {
             if !self.view().matches(&thread, generation)
-                || tool_facts.as_ref().is_some_and(|facts| {
-                    facts.anchor.as_ref().is_some_and(|anchor| {
-                        self.view().navigation.follow()
-                            || self.view().navigation.view_revision != facts.view_revision
-                            || &self.view().navigation.anchor != anchor
-                    })
-                })
+                || cut.viewport != self.view().reply_viewport()
             {
+                if let Some(facts) = &tool_facts
+                    && let Some(view) = self.view_for(&thread, generation)
+                    && view.tool_refresh == Some(facts.revision)
+                {
+                    view.tool_refresh = None;
+                    view.tool_refresh_dirty = true;
+                }
                 return;
             }
             let UiUpdate::History {
@@ -1214,7 +1233,40 @@ impl<H: Host> UiState<H> {
             view.context_usage = context_usage;
             self.dirty = true;
         }
-        self.apply_inner(history);
+        if displaced {
+            let UiUpdate::History {
+                nodes,
+                first_ordinal,
+                selection_revision,
+                total_nodes,
+                pending,
+                ..
+            } = history
+            else {
+                unreachable!()
+            };
+            let anchor = ViewAnchor {
+                node_id: nodes.last().map(|node| node.node_id.clone()),
+                char_offset: 0,
+            };
+            self.bind_saved_history(&thread, generation, &pending);
+            let view = self.active_view_mut();
+            view.cancel_navigation();
+            view.on_history_window(
+                nodes,
+                first_ordinal,
+                selection_revision,
+                total_nodes,
+                anchor,
+                false,
+            );
+            view.delivery_read_revision = read_revision;
+            view.pending_messages = pending;
+            view.reconcile_saved_inputs();
+            self.dirty = true;
+        } else {
+            self.apply_inner(history);
+        }
         if let Some(received) = received {
             self.apply_inner(*received);
         }
@@ -1228,6 +1280,7 @@ impl<H: Host> UiState<H> {
             let view = self.active_view_mut();
             let ticket = cut.ticket;
             view.finish_reply_cut(*cut);
+            view.publish_reply_viewport();
             if let Some(ticket) = ticket {
                 view.reply_demand
                     .lock()
@@ -3131,6 +3184,7 @@ impl<H: Host> UiState<H> {
         view.live_work.accept(None, Instant::now());
         view.navigation
             .on_event(NavEvent::Read(ReadEvent::ThreadSelected));
+        view.publish_reply_viewport();
         actions.push(UiAction::SelectThread {
             thread_id: thread_id.clone(),
             generation,
@@ -5507,6 +5561,11 @@ fn visible_render_nodes(
 }
 
 pub fn draw<H: Host>(frame: &mut Frame<'_>, state: &mut UiState<H>) {
+    draw_frame(frame, state);
+    state.view().publish_reply_viewport();
+}
+
+fn draw_frame<H: Host>(frame: &mut Frame<'_>, state: &mut UiState<H>) {
     let layout_frame = Instant::now();
     state.refresh_connection_defaults();
     let area = frame.area();
@@ -7881,6 +7940,7 @@ mod tool_refresh_tests {
         *reply = Some(Box::new(crate::ui_update::ReplyCut {
             requested,
             ticket: None,
+            viewport: ui.view().reply_viewport(),
             applied: None,
             disposition,
             successor,
@@ -8081,7 +8141,7 @@ mod tool_refresh_tests {
         assert_eq!(render(&mut ui).matches("painted former tail").count(), 1);
         let painted = ui.view().painted_reply.clone();
         let demand = ui.view().reply_demand.clone();
-        let (ticket, _) = demand.lock().unwrap().ticket();
+        let (ticket, _, _) = demand.lock().unwrap().ticket();
         let mut failed_cut = reply_frame(
             &ui,
             2,
@@ -8285,6 +8345,90 @@ mod tool_refresh_tests {
         assert!(!latest.contains("former live answer"));
         assert!(!latest.contains("Reply not kept"));
         assert_eq!(ui.view().navigation.anchor, anchor);
+    }
+
+    #[test]
+    fn selected_reply_draw_rejects_stale_tail_and_relocates_paused_not_kept() {
+        use shellboy_protocol::history_reply::ReplyDisposition;
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        ui.view_mut().navigation.request_tail();
+        let earlier = reply_node("earlier", "earlier canonical line\n".repeat(24).as_str());
+        let nearest = reply_node("nearest", "nearest canonical line");
+        let canonical = vec![earlier, nearest];
+        ui.apply(reply_frame(
+            &ui,
+            1,
+            None,
+            None,
+            Some(("A", "rejected live answer")),
+            canonical.clone(),
+        ));
+        let painted = ui.view().painted_reply.clone();
+        let demand = ui.view().reply_demand.clone();
+        demand.lock().unwrap().wake();
+        let ticket = demand.lock().unwrap().ticket().0;
+        let mut stale = reply_frame(
+            &ui,
+            2,
+            painted.clone(),
+            Some(ReplyDisposition::NotKept),
+            None,
+            canonical.clone(),
+        );
+        let UiUpdate::CurrentView {
+            reply: Some(cut), ..
+        } = &mut stale
+        else {
+            unreachable!()
+        };
+        cut.ticket = Some(ticket);
+        ui.view_mut().navigation.select_reading();
+        ui.view_mut().navigation.anchor = ViewAnchor {
+            node_id: Some("A".into()),
+            char_offset: 0,
+        };
+        ui.apply(stale);
+        assert_eq!(ui.view().painted_reply, painted);
+        assert!(demand.lock().unwrap().pending());
+        let mut rejected = reply_frame(
+            &ui,
+            3,
+            painted,
+            Some(ReplyDisposition::NotKept),
+            None,
+            canonical,
+        );
+        let UiUpdate::CurrentView {
+            reply: Some(cut), ..
+        } = &mut rejected
+        else {
+            unreachable!()
+        };
+        cut.ticket = Some(ticket);
+        ui.apply(rejected);
+        assert!(!demand.lock().unwrap().pending());
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
+        let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+        let visible = frame
+            .buffer
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(visible.contains("nearest canonical line"));
+        assert!(visible.contains("Reply not kept"));
+        assert!(!visible.contains("rejected live answer"));
+        assert!(!ui.view().navigation.is_rebasing());
+        let anchor = ui.view().navigation.anchor.clone();
+        let actions = ui.scroll(-1);
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, UiAction::RebaseHistory { .. }))
+        );
+        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+        assert_ne!(ui.view().navigation.anchor, anchor);
     }
 
     fn paused() -> UiState<TestHost> {
