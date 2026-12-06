@@ -1484,7 +1484,7 @@ fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> 
         FieldId::FileIdentity => local!(
             language,
             "前のページの識別情報をJSONで指定します。",
-            "Use the previous page’s identity JSON object."
+            "Use the identity JSON object from the previous page."
         ),
         FieldId::DisplayOffset => local!(
             language,
