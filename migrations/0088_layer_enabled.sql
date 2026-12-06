@@ -3,5 +3,5 @@ ALTER TABLE thread ADD COLUMN agents_enabled INTEGER NOT NULL DEFAULT 1 CHECK(ag
 CREATE TABLE launch_instruction_disabled (
  id TEXT PRIMARY KEY NOT NULL
 ) STRICT;
-INSERT INTO schema_migration(version,name) VALUES(88,'next_layer_enabled');
+INSERT INTO schema_migration(version,name) VALUES(88,'0088_layer_enabled');
 PRAGMA user_version=88;

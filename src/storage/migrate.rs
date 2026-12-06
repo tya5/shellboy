@@ -460,7 +460,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 88,
-        sql: include_str!("../../migrations/next_layer_enabled.sql"),
+        sql: include_str!("../../migrations/0088_layer_enabled.sql"),
         // The new flags and standalone launch table do not change any FK edges.
         foreign_keys: Some(Impact::IndexOnly),
     },
