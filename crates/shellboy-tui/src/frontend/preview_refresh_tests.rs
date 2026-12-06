@@ -12,7 +12,7 @@ type RequestProbe = (Vec<String>, ResponseGate);
 
 struct ScriptedOwner;
 impl FixtureClient for ScriptedOwner {
-    const SCRIPTED_ACTIVITY: bool = true;
+    const SCRIPTED_EMPTY_REFRESH: bool = true;
     fn from_fixture(_: FixtureOperation) -> Self {
         panic!("no editor in refresh witness")
     }
@@ -26,7 +26,10 @@ impl FixtureClient for ScriptedOwner {
                 json!({"thread_id":args.thread_id,"display_coverage":{},"summarizing":false,
                 "agents_path":"","title":"fixture","cwd":"/fixture","connection":"fixture","model":"fixture","shells_count":0})
             }
-            Command::HistoryWindow(args) if !args.attempt_ids.is_empty() => {
+            Command::HistoryWindow(args) if args.attempt_ids.is_empty() => {
+                page(&[], false, 0, None)
+            }
+            Command::HistoryWindow(args) => {
                 let (reply, receive) = oneshot::channel();
                 let probe = TEST_PROBE.lock().unwrap().as_ref().unwrap().clone();
                 probe.send((args.attempt_ids, reply)).unwrap();
@@ -121,8 +124,11 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         }
         ui.apply(UiUpdate::PreviewGap {thread_id:"fixture".into(),generation,attempt_id:None});
         for action in ui.take_deferred_actions() { send.try_send(action).unwrap(); }
-        let current = || loop {
+        let current = |stage: &str| loop {
             let update = deadline.receive(&incoming).unwrap();
+            if let UiUpdate::LoadFailed { message, view_revision: None, .. } = &update {
+                panic!("selected refresh {stage} failed: {message}");
+            }
             if matches!(&update, UiUpdate::CurrentView {attempt_outcomes,..} if !attempt_outcomes.is_empty()) { break update; }
         };
         let ids = |ui: &UiState<TestHost<ScriptedOwner>>| ui.view().nodes().iter().map(|node|node.node_id.clone()).collect::<BTreeSet<_>>();
@@ -149,7 +155,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         assert_eq!(failed.into_iter().collect::<BTreeSet<_>>(), first);
         assert!(retry.len() <= 16);
         reply.send(Ok(page(&retry, true, 1, None))).unwrap();
-        ui.apply(current());
+        ui.apply(current("retry"));
         assert_eq!(ids(&ui), all.difference(&first).cloned().collect());
         assert_visible(&mut ui, all.len() - first.len());
         for action in ui.take_deferred_actions() { send.try_send(action).unwrap(); }
@@ -158,7 +164,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         assert_eq!(first.union(&second.iter().cloned().collect()).cloned().collect::<BTreeSet<_>>(), all);
         let adopted = second.first().unwrap();
         reply.send(Ok(page(&second, false, 2, Some(adopted)))).unwrap();
-        ui.apply(current());
+        ui.apply(current("adoption batch"));
         let unresolved = ids(&ui);
         let mut expected = all.difference(&first).cloned().collect::<BTreeSet<_>>();
         assert!(expected.remove(adopted));
@@ -169,7 +175,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         send.try_send(UiAction::RefreshTools {thread_id:"fixture".into(), generation,revision:2,view_revision:0,nodes:vec![]}).unwrap();
         let (stale, reply) = deadline.receive(&requests).unwrap();
         reply.send(Ok(page(&stale, true, 3, None))).unwrap();
-        let stale = current();
+        let stale = current("stale completion");
         for action in ui.select_thread("other".into()) { send.try_send(action).unwrap(); }
         ui.apply(stale);
         assert!(!ui.take_deferred_actions().into_iter().any(|action| matches!(action, UiAction::AcceptPreviewResync { .. })));

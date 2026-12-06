@@ -147,7 +147,7 @@ pub(crate) enum FixtureOperation {
 }
 
 pub(crate) trait FixtureClient: Sized + Send + 'static {
-    const SCRIPTED_ACTIVITY: bool = false;
+    const SCRIPTED_EMPTY_REFRESH: bool = false;
     fn from_fixture(operation: FixtureOperation) -> Self;
     fn fixture(&self) -> &FixtureOperation;
     fn execute(
@@ -927,7 +927,7 @@ impl<C: FixtureClient> Host for TestHost<C> {
         _: Option<shellboy_protocol::thread_reply::ThreadActivity>,
         _: tokio_util::sync::CancellationToken,
     ) -> Result<crate::activity_model::Projection<Self::ContentFilterFacts>, Self::Error> {
-        if C::SCRIPTED_ACTIVITY {
+        if C::SCRIPTED_EMPTY_REFRESH {
             return Ok(crate::activity_model::Projection {
                 snapshot: Default::default(),
                 observed_at: std::time::Instant::now(),
@@ -949,6 +949,9 @@ impl<C: FixtureClient> Host for TestHost<C> {
         _: &shellboy_protocol::history_reply::HistoryWindowPending,
         _: &[crate::queue_model::KnownSubmission],
     ) -> Result<crate::queue_model::PendingMessages, Self::Error> {
+        if C::SCRIPTED_EMPTY_REFRESH {
+            return Ok(Default::default());
+        }
         Err(TestError::new(
             ErrorCode::AppNotRunning,
             "No owner in UI fixture",
@@ -959,6 +962,9 @@ impl<C: FixtureClient> Host for TestHost<C> {
         _: crate::selected_history::Owner<'_, Self>,
         _: &[String],
     ) -> Result<Vec<(String, crate::ui_update::ReceiptStatus)>, Self::Error> {
+        if C::SCRIPTED_EMPTY_REFRESH {
+            return Ok(Vec::new());
+        }
         Err(TestError::new(
             ErrorCode::AppNotRunning,
             "No owner in UI fixture",
