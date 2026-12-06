@@ -122,7 +122,8 @@ pub(crate) fn searchable(db: &rusqlite::Connection, id: &str) -> rusqlite::Resul
 /// equivalence reference.
 fn searchable_full(db: &rusqlite::Connection, id: &str) -> rusqlite::Result<bool> {
     let sql = format!(
-        "{} SELECT EXISTS(SELECT 1 FROM consumers c JOIN node n ON n.id=c.id WHERE {ROOT_PREDICATE}) OR (NOT EXISTS(SELECT 1 FROM consumers c JOIN node n ON n.id=c.id WHERE {DELETED_OWNER}) AND NOT EXISTS(SELECT 1 FROM node n WHERE n.id=?1 AND {PRUNE_SOURCE}))"
+        "{} SELECT EXISTS(SELECT 1 FROM consumers c JOIN node n ON n.id=c.id WHERE {ROOT_PREDICATE}) OR (NOT EXISTS(SELECT 1 FROM consumers c JOIN node n ON n.id=c.id WHERE {DELETED_OWNER}) AND NOT EXISTS(SELECT 1 FROM node n WHERE n.id=?1 AND {PRUNE_SOURCE}))",
+        consumer_sql("?1"),
     );
     db.prepare_cached(&sql)?.query_row([id], |row| row.get(0))
 }
