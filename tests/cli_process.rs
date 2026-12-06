@@ -3781,9 +3781,7 @@ async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() 
             ..args
         })
         .await
-        .unwrap()
-        .error
-        .unwrap();
+        .unwrap_err();
         assert_eq!(invalid.code, shellboy::protocol::ErrorCode::InvalidArgument);
 
         assert!(
