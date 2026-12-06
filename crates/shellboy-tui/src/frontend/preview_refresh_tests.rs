@@ -32,6 +32,14 @@ impl FixtureClient for ScriptedOwner {
                 probe.send((args.attempt_ids, reply)).unwrap();
                 receive.await.unwrap()?
             }
+            Command::HistoryRead(args) if args.node_id == "saved-answer" => {
+                let range = json!({"start":0,"end":15});
+                json!({"node_id":"saved-answer","kind":"assistant","text":"retained answer",
+                    "context":{"state":"completed"},"provenance":provenance(),
+                    "source_node_ids":[],"previous_node_ids":[],"next_node_ids":[],"display":{
+                        "outline":{"node":{"kind":"ordinary"},"blocks":[],"links":[],"fields":[],"limited":false},
+                        "extent":range,"page":range,"total_chars":15,"reasoning":[],"output_limited":false,"received_recovery_wait":false}})
+            }
             _ => {
                 return Err(TestError::new(
                     ErrorCode::AppNotRunning,
@@ -47,12 +55,25 @@ impl FixtureClient for ScriptedOwner {
 static TEST_PROBE: std::sync::Mutex<Option<sync::Sender<RequestProbe>>> =
     std::sync::Mutex::new(None);
 
-fn page(ids: &[String], reject: bool, sequence: u64) -> Value {
+fn provenance() -> Value {
+    json!({"kind":"assistant","created_at":"2026-12-06T00:00:00Z","source_revision":1})
+}
+
+fn page(ids: &[String], reject: bool, sequence: u64, adopted: Option<&str>) -> Value {
     let attempts = ids
         .iter()
-        .map(|id| json!({"attempt_id":id,"outcome":if reject {"not_adopted"} else {"live"}}))
+        .map(|id| {
+            if adopted == Some(id.as_str()) {
+                json!({"attempt_id":id,"outcome":"adopted","node_id":"saved-answer"})
+            } else {
+                json!({"attempt_id":id,"outcome":if reject {"not_adopted"} else {"live"}})
+            }
+        })
         .collect::<Vec<_>>();
-    json!({"thread_id":"fixture","revision":1,"total":0,"items":[],"observation":{
+    let items = adopted.map(|_| json!({"node_id":"saved-answer","kind":"assistant","excerpt":"retained answer",
+        "provenance":provenance(),"context":{"state":"completed"},
+        "selection":{"thread_id":"fixture","ordinal":0,"current_cwd":"/fixture"},"execution_count":0,"executions_truncated":false})).into_iter().collect::<Vec<_>>();
+    json!({"thread_id":"fixture","revision":1,"total":items.len(),"items":items,"observation":{
         "read_sequence":sequence,"observed_at":"2026-12-06T00:00:00Z",
         "pending":{"items":[],"total":0,"total_exact":true},"committed_attempts":[],
         "attempt_outcomes":attempts,"ended_turn_ids":[],"activity":{},
@@ -91,7 +112,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         let all = (0..19).map(|i| format!("attempt-{i:02}")).collect::<BTreeSet<_>>();
         for id in &all {
             ui.apply(UiUpdate::Stream {thread_id:"fixture".into(),generation,node_id:id.clone(),role:"assistant".into(),
-                text:format!("answer for {id}"),base_char_offset:0,total_chars:21,reasoning_ranges:vec![],
+                text:"retained answer".into(),base_char_offset:0,total_chars:15,reasoning_ranges:vec![],
                 presentation:Default::default(),ack:Some(Arc::new(tokio::sync::Notify::new()))});
         }
         ui.apply(UiUpdate::PreviewGap {thread_id:"fixture".into(),generation,attempt_id:None});
@@ -115,21 +136,25 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         let first = retry.iter().cloned().collect::<BTreeSet<_>>();
         assert_eq!(failed.into_iter().collect::<BTreeSet<_>>(), first);
         assert!(retry.len() <= 16);
-        reply.send(Ok(page(&retry, true, 1))).unwrap();
+        reply.send(Ok(page(&retry, true, 1, None))).unwrap();
         ui.apply(current());
         assert_eq!(ids(&ui), all.difference(&first).cloned().collect());
         for action in ui.take_deferred_actions() { send.try_send(action).unwrap(); }
         let (second, reply) = deadline.receive(&requests).unwrap();
         assert!(second.len() <= 16);
         assert_eq!(first.union(&second.iter().cloned().collect()).cloned().collect::<BTreeSet<_>>(), all);
-        reply.send(Ok(page(&second, false, 2))).unwrap();
+        let adopted = second.first().unwrap();
+        reply.send(Ok(page(&second, false, 2, Some(adopted)))).unwrap();
         ui.apply(current());
         let unresolved = ids(&ui);
-        assert_eq!(unresolved, all.difference(&first).cloned().collect());
+        let mut expected = all.difference(&first).cloned().collect::<BTreeSet<_>>();
+        assert!(expected.remove(adopted));
+        expected.insert("saved-answer".into());
+        assert_eq!(unresolved, expected);
         for action in ui.take_deferred_actions() { send.try_send(action).unwrap(); }
         send.try_send(UiAction::RefreshTools {thread_id:"fixture".into(), generation,revision:2,view_revision:0,nodes:vec![]}).unwrap();
         let (stale, reply) = deadline.receive(&requests).unwrap();
-        reply.send(Ok(page(&stale, true, 3))).unwrap();
+        reply.send(Ok(page(&stale, true, 3, None))).unwrap();
         let stale = current();
         for action in ui.select_thread("other".into()) { send.try_send(action).unwrap(); }
         ui.apply(stale);
