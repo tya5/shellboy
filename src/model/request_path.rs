@@ -109,7 +109,7 @@ pub(crate) async fn persist_received_attempt(
         facts_json,
         facts,
         0,
-        &CancellationToken::new(),
+        (&CancellationToken::new(), None),
     )
     .await
 }
@@ -121,8 +121,12 @@ async fn persist_outcome(
     body: Value,
     facts: ResponseFacts,
     retry_wait_ms: u64,
-    cancel: &CancellationToken,
+    lifecycle: (
+        &CancellationToken,
+        Option<(std::sync::Arc<crate::control::ChangeClock>, String)>,
+    ),
 ) -> Result<StandardUsage, StorageError> {
+    let (cancel, reply) = lifecycle;
     let mut rate = facts.rate_metadata();
     rate["applied_wait_ms"] = json!(
         facts
@@ -136,19 +140,27 @@ async fn persist_outcome(
     let cancel = cancel.clone();
     database
         .call(move |db| {
-            write_outcome(
+            let state = if cancel.is_cancelled() {
+                "cancelled"
+            } else {
+                state
+            };
+            let usage = write_outcome(
                 db,
                 &id,
                 &body,
-                if cancel.is_cancelled() {
-                    "cancelled"
-                } else {
-                    state
-                },
+                state,
                 &crate::control::state::now(),
                 (Some(rate), http),
                 None,
-            )
+            )?;
+            let can_adopt = state == "completed"
+                || state == "incomplete"
+                    && body.pointer("/error/kind").and_then(Value::as_str) == Some("output_limit");
+            if !can_adopt && let Some((clock, thread)) = reply {
+                clock.retire_reply(&thread, &id);
+            }
+            Ok(usage)
         })
         .await
 }
@@ -495,6 +507,9 @@ pub(crate) trait RequestCaller: Send {
         wait: impl Future<Output = T> + Send + 'a,
     ) -> futures_util::future::BoxFuture<'a, Option<T>>;
     fn release_pins(&mut self) {}
+    fn reply_clock(&self) -> Option<std::sync::Arc<crate::control::ChangeClock>> {
+        None
+    }
     fn prepare(
         &mut self,
         received_rate_wait: bool,
@@ -607,6 +622,12 @@ pub(crate) async fn execute_request<C: RequestCaller>(
         let saved_output_limit = output_limit.as_ref().map(|limit| json!(limit));
         let attempt = uuid::Uuid::new_v4().to_string();
         let saved = attempt.clone();
+        let reply_lifecycle = caller.reply_clock().map(|clock| (clock, thread.clone()));
+        let reply_clock = reply_lifecycle.as_ref().map(|(clock, _)| clock.clone());
+        let reply_id = reply_clock
+            .as_ref()
+            .map(|_| uuid::Uuid::new_v4().to_string());
+        let reply_thread = thread.clone();
         let token = cancel.clone();
         let run = scope.run.map(str::to_owned).filter(|_| prepared.is_ok());
         let committed = scope
@@ -651,6 +672,9 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                     link(&tx, &saved)?;
                 }
                 tx.commit()?;
+                if let Some((clock, reply_id)) = reply_clock.zip(reply_id) {
+                    clock.reserve_reply(&reply_thread, &saved, reply_id);
+                }
                 Ok(Admission::Committed)
             })
             .await
@@ -708,7 +732,7 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 json!({"raw_response":raw}),
                 facts,
                 retry_wait_ms,
-                cancel,
+                (cancel, reply_lifecycle),
             )
             .await
             .map_err(storage_error)?;
@@ -795,7 +819,7 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 body,
                 facts,
                 retry_wait_ms,
-                cancel,
+                (cancel, reply_lifecycle),
             )
             .await
             .map_err(storage_error)?;

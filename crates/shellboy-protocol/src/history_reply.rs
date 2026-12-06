@@ -20,6 +20,26 @@ use serde_json::Value;
 record!(HistoryWindow { thread_id: String, revision: u64, total: u64, items: Vec<HistorySnippet>,
     #[serde(default, skip_serializing_if = "Option::is_none")] observation: Option<HistoryWindowObservation>
 });
+record!(ConversationObservation {
+    instance_id: String,
+    read_sequence: u64,
+    window: HistoryWindow,
+    #[serde(skip_serializing_if = "Option::is_none")] live: Option<LiveReply>,
+    #[serde(skip_serializing_if = "Option::is_none")] painted: Option<ReplyDisposition>
+});
+record!(LiveReply {
+    reply_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")] input_through_node_id: Option<String>,
+    start: u64, end: u64, text: String
+});
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ReplyDisposition {
+    Live,
+    Saved { ordinal: u64, window_matches: bool },
+    NotKept,
+    Unavailable,
+}
 record!(HistoryWindowObservation {
     read_sequence: u64,
     observed_at: String,

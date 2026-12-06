@@ -3628,3 +3628,250 @@ async fn backend_session_is_atomic_with_answer_adoption() {
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn selected_reply_keeps_reserved_id_across_producer_close_and_adoption() {
+    let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
+    let snapshot = ready(&control, &accepted).await;
+    let prepared = Arc::new(
+        control
+            .attachments
+            .prepare_at_revision(
+                &accepted.thread_id,
+                CancellationToken::new(),
+                false,
+                snapshot.selection,
+            )
+            .await
+            .unwrap(),
+    );
+    let attempt = id();
+    assert!(
+        admit_attempt(&control, &snapshot, &attempt, prepared.clone(), 0, 0)
+            .await
+            .unwrap()
+    );
+    let reply_id = id();
+    control
+        .change_clock
+        .reserve_reply(&snapshot.thread, &attempt, reply_id.clone());
+    let observe = |node_id: Option<String>, painted: &[u8]| {
+        control.store.observe_conversation(
+            crate::protocol::ConversationObserveArgs {
+                thread_id: snapshot.thread.clone(),
+                ordinal: None,
+                node_id,
+                expect_node_id: None,
+                before: 0,
+                after: 0,
+                painted: Some(crate::protocol::PaintedReply {
+                    instance_id: control.store.instance_id.clone(),
+                    thread_id: snapshot.thread.clone(),
+                    reply_id: reply_id.clone(),
+                    start: 0,
+                    end: 7,
+                    sha256: crate::digest::sha256_hex(painted),
+                }),
+            },
+            control.change_clock.clone(),
+            "reply-cut-witness",
+        )
+    };
+    let producer = control
+        .admit_live_stream(&snapshot.thread, &attempt, None)
+        .await;
+    assert!(producer.record(0, "visible", false));
+    drop(producer);
+    let before = observe(None, b"visible").await.unwrap().result;
+    assert_eq!(before["live"]["reply_id"], reply_id);
+    assert_eq!(before["live"]["text"], "visible");
+    assert_eq!(before["painted"]["state"], "live");
+    let response = model::ModelResponse::completed(json!({"id":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"visible answer"}]}]}), true).unwrap();
+    model::request_path::persist_received_attempt(
+        &control.store.database,
+        &attempt,
+        model::request_path::AttemptKind::Conversation,
+        false,
+        &Ok(response.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        observe(None, b"visible").await.unwrap().result["painted"]["state"],
+        "live"
+    );
+    control.store.database.call(|db| {
+        db.execute_batch("CREATE TEMP TRIGGER reject_reply_cut_fixture BEFORE INSERT ON node WHEN NEW.kind='assistant_response' BEGIN SELECT RAISE(ABORT,'fixture'); END")?;
+        Ok(())
+    }).await.unwrap();
+    assert!(
+        adopt_response(
+            &control,
+            &snapshot,
+            &attempt,
+            &response,
+            prepared.clone(),
+            None,
+            Vec::new()
+        )
+        .await
+        .is_err()
+    );
+    let after_rollback = observe(None, b"visible").await.unwrap().result;
+    assert_eq!(after_rollback["live"]["text"], "visible");
+    assert_eq!(after_rollback["painted"]["state"], "live");
+    control
+        .store
+        .database
+        .call(|db| {
+            db.execute_batch("DROP TRIGGER reject_reply_cut_fixture")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(
+        adopt_response(
+            &control,
+            &snapshot,
+            &attempt,
+            &response,
+            prepared.clone(),
+            None,
+            Vec::new()
+        )
+        .await
+        .unwrap()
+    );
+    let saved = observe(None, b"visible").await.unwrap().result;
+    assert!(saved.get("live").is_none());
+    assert_eq!(saved["window"]["items"][0]["node_id"], reply_id);
+    assert_eq!(saved["painted"]["state"], "saved");
+    assert_eq!(saved["painted"]["window_matches"], true);
+    assert!(saved["read_sequence"].as_u64().unwrap() > before["read_sequence"].as_u64().unwrap());
+    assert!(
+        !adopt_response(
+            &control,
+            &snapshot,
+            &attempt,
+            &response,
+            prepared,
+            None,
+            Vec::new()
+        )
+        .await
+        .unwrap()
+    );
+    let earlier_id = before["window"]["items"][0]["node_id"].as_str().unwrap();
+    let outside = observe(Some(earlier_id.to_owned()), b"changed")
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(outside["window"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(outside["window"]["items"][0]["node_id"], earlier_id);
+    assert_eq!(outside["painted"]["state"], "saved");
+    assert_eq!(outside["painted"]["window_matches"], false);
+    assert_eq!(outside["window"]["total"], saved["window"]["total"]);
+    drop(snapshot);
+    close(control, owner).await;
+}
+
+#[tokio::test]
+async fn selected_reply_replacement_fences_late_adoption() {
+    let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
+    let snapshot = ready(&control, &accepted).await;
+    let prepared = Arc::new(
+        control
+            .attachments
+            .prepare_at_revision(
+                &accepted.thread_id,
+                CancellationToken::new(),
+                false,
+                snapshot.selection,
+            )
+            .await
+            .unwrap(),
+    );
+    let a = id();
+    assert!(
+        admit_attempt(&control, &snapshot, &a, prepared.clone(), 0, 0)
+            .await
+            .unwrap()
+    );
+    let old_reply = id();
+    control
+        .change_clock
+        .reserve_reply(&snapshot.thread, &a, old_reply.clone());
+    let producer = control.admit_live_stream(&snapshot.thread, &a, None).await;
+    assert!(producer.record(0, "obsolete", false));
+    let response = model::ModelResponse::completed(json!({"id":"old-response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"obsolete"}]}]}), true).unwrap();
+    model::request_path::persist_received_attempt(
+        &control.store.database,
+        &a,
+        model::request_path::AttemptKind::Conversation,
+        false,
+        &Ok(response.clone()),
+    )
+    .await
+    .unwrap();
+    let b = id();
+    assert!(
+        admit_attempt(&control, &snapshot, &b, prepared.clone(), 0, 0)
+            .await
+            .unwrap()
+    );
+    let successor = id();
+    control
+        .change_clock
+        .reserve_reply(&snapshot.thread, &b, successor.clone());
+    assert!(!producer.record(8, "late", false));
+    drop(producer);
+    assert!(
+        !adopt_response(
+            &control,
+            &snapshot,
+            &a,
+            &response,
+            prepared,
+            None,
+            Vec::new()
+        )
+        .await
+        .unwrap()
+    );
+    let observed = control
+        .store
+        .observe_conversation(
+            crate::protocol::ConversationObserveArgs {
+                thread_id: snapshot.thread.clone(),
+                ordinal: None,
+                node_id: None,
+                expect_node_id: None,
+                before: 0,
+                after: 0,
+                painted: Some(crate::protocol::PaintedReply {
+                    instance_id: control.store.instance_id.clone(),
+                    thread_id: snapshot.thread.clone(),
+                    reply_id: old_reply,
+                    start: 0,
+                    end: 8,
+                    sha256: crate::digest::sha256_hex(b"obsolete"),
+                }),
+            },
+            control.change_clock.clone(),
+            "reply-replacement-witness",
+        )
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(observed["painted"]["state"], "not_kept");
+    assert_eq!(observed["live"]["reply_id"], successor);
+    assert!(
+        observed["window"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["kind"] != "assistant_response")
+    );
+    drop(snapshot);
+    close(control, owner).await;
+}

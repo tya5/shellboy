@@ -163,6 +163,7 @@ pub(super) async fn adopt_answer(
     let index = control.index.clone();
     let successful_attachments = prepared;
     use shellboy_protocol::event_reply::EventAttemptOutcome;
+    let reply_clock = control.change_clock.clone();
     let wait_wakes = control.waits.keyed.clone();
     let adoption=control.store.database.call(move|db|{
             let tx=db.transaction()?;
@@ -182,16 +183,24 @@ pub(super) async fn adopt_answer(
             if !live {
                 let rejected = reject_adoption(&tx,&current,&attempt_id)?;
                 tx.commit()?;
+                reply_clock.retire_reply(&current.thread, &attempt_id);
                 return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
             }
-            if let Some((finish, digest, raw)) = &delegated {
+            let node = if let Some((finish, digest, raw)) = &delegated {
                 let changed = tx.execute(
                     "UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.agent_finish',json_object('operation',?5,'digest',?6)) WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND kind='conversation' AND state='inflight'",
                     params![attempt_id,current.thread,current.turn,current.generation,finish.operation,digest],
                 )?;
                 if changed != 1 { return Ok((None,false)); }
                 model::request_path::complete_delegated_attempt(&tx,&attempt_id,raw,&now())?;
-            }
+                id()
+            } else if let Some(node) = reply_clock.reserved_reply(&current.thread, &attempt_id) {
+                node
+            } else {
+                let rejected = reject_adoption(&tx, &current, &attempt_id)?;
+                tx.commit()?;
+                return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
+            };
             if crate::control::state::adopt_attempt(&tx, &attempt_id)?
                 != crate::control::state::AttemptTransition::Applied {
                 return Ok((None,false));
@@ -207,7 +216,6 @@ pub(super) async fn adopt_answer(
             for notice in &successful_attachments.sent_suffix {
                 history::append_node(&tx,&current.thread,&id(),Some(&current.turn),"event",notice,&now())?;
             }
-            let node=id();
             let payload = json!({"output":output,"reasoning_epoch":current.epoch,"group_id":group_id});
             history::append_node(&tx,&current.thread,&node,Some(&current.turn),"assistant_response",&payload,&now())?;
             tx.execute("UPDATE node SET cwd=?2 WHERE id=?1",params![node,current.cwd.to_string_lossy()])?;
@@ -240,6 +248,7 @@ pub(super) async fn adopt_answer(
             };
             crate::attachments::mark_success_tx(&tx,&successful_attachments,&attempt_id).map_err(crate::storage::StorageError::from)?;
             tx.commit()?;
+            reply_clock.retire_reply(&current.thread, &attempt_id);
             use crate::control::wait::wakes::Key;
             if completed { wait_wakes.publish([Key::Turn(current.turn)]); }
             if !current.receipts.is_empty() { wait_wakes.publish([Key::CallerInput(current.thread)]); }

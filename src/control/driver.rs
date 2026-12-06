@@ -391,6 +391,7 @@ async fn drive_inner(
                 (Ok(_), _) | (Err(_), Some(_)) => {
                     let current = snapshot.clone();
                     let saved = attempt.clone();
+                    let reply_clock = control.change_clock.clone();
                     let rejected = control
                         .store
                         .database
@@ -398,6 +399,7 @@ async fn drive_inner(
                             let tx = db.transaction()?;
                             let rejected = reject_adoption(&tx, &current, &saved)?;
                             tx.commit()?;
+                            reply_clock.retire_reply(&current.thread, &saved);
                             Ok(rejected)
                         })
                         .await
@@ -535,6 +537,10 @@ struct ConversationCaller<'a, 'b> {
 
 impl RequestCaller for ConversationCaller<'_, '_> {
     type Context = Arc<crate::attachments::PreparedAttachments>;
+
+    fn reply_clock(&self) -> Option<Arc<super::ChangeClock>> {
+        Some(self.control.change_clock.clone())
+    }
 
     fn pause<'a, T: Send + 'a>(
         &'a mut self,

@@ -17,6 +17,84 @@ pub(super) fn next_read_sequence() -> u64 {
 const PENDING_LIMIT: usize = 128;
 
 impl Store {
+    pub(in crate::control) async fn observe_conversation(
+        &self,
+        args: crate::protocol::ConversationObserveArgs,
+        clock: std::sync::Arc<crate::control::ChangeClock>,
+        operation: &str,
+    ) -> Result<MutationResult> {
+        use shellboy_protocol::history_reply::{ConversationObservation, ReplyDisposition};
+        if args.before.saturating_add(args.after).saturating_add(1) > 50 {
+            return Err(error(
+                ErrorCode::InputLimit,
+                "Conversation observation exceeds 50 rows",
+            ));
+        }
+        let instance_id = self.instance_id.clone();
+        let reply = self.database.call(move |db| {
+            let tx = db.transaction()?;
+            let read_sequence = next_read_sequence();
+            let window = history::window(&tx, &HistoryWindowArgs {
+                thread_id: args.thread_id.clone(), ordinal: args.ordinal, node_id: args.node_id,
+                expect_node_id: args.expect_node_id, before: args.before, after: args.after,
+                include_observation: false, observe_node_ids: Vec::new(), items: false, excerpt_chars: 0,
+            })?;
+            let live = clock.observe_reply(&args.thread_id).map(|(attempt, reply)| {
+                let eligible = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM model_attempt a JOIN turn u ON a.turn_id=u.id JOIN run r ON u.run_id=r.id
+                    WHERE a.id=?1 AND a.thread_id=?2 AND u.generation=a.generation AND u.state='running' AND r.state='live'
+                    AND json_type(a.input_manifest_json,'$.adoption') IS NULL
+                    AND (a.state IN ('preparing','inflight','completed') OR (a.state='incomplete' AND json_extract(a.error_json,'$.error.kind')='output_limit')))",
+                    rusqlite::params![attempt, args.thread_id], |row| row.get::<_, bool>(0)
+                )?;
+                Ok::<_, StorageError>(eligible.then_some(reply))
+            }).transpose()?.flatten();
+            let painted = args.painted.map(|painted| {
+                if painted.instance_id != instance_id || painted.thread_id != args.thread_id || uuid::Uuid::parse_str(&painted.reply_id).is_err() {
+                    return Ok::<_, StorageError>(ReplyDisposition::Unavailable);
+                }
+                let selected: Option<(i64, Option<String>)> = tx.query_row(
+                    "SELECT p.ordinal, CASE WHEN n.payload_bytes <= ?3 THEN n.payload_json END
+                     FROM thread_path p JOIN node n ON n.id=p.node_id
+                     WHERE p.node_id=?1 AND p.thread_id=?2 AND n.kind='assistant_response' ORDER BY p.ordinal LIMIT 1",
+                    rusqlite::params![painted.reply_id, args.thread_id, shellboy_protocol::wire_defaults::MAX_FRAME_BYTES as i64],
+                    |row| Ok((row.get(0)?,row.get(1)?)),
+                ).optional()?;
+                if let Some((ordinal, payload)) = selected {
+                    return Ok(ReplyDisposition::Saved {
+                        ordinal: u64::try_from(ordinal).map_err(|_| error(ErrorCode::InvalidState, "Negative selected reply ordinal"))?,
+                        window_matches: payload.as_deref().is_some_and(|payload| matches_painted_reply(payload, &painted)),
+                    });
+                }
+                Ok(if live.as_ref().is_some_and(|row| row.reply_id == painted.reply_id) {
+                    ReplyDisposition::Live
+                } else {
+                    ReplyDisposition::NotKept
+                })
+            }).transpose()?;
+            tx.commit()?;
+            Ok(ConversationObservation { instance_id, read_sequence, window, live, painted })
+        }).await.map_err(StorageError::into_api_error)?;
+        let value = serde_json::to_value(reply).map_err(|_| {
+            error(
+                ErrorCode::InvalidState,
+                "Conversation observation serialization failed",
+            )
+        })?;
+        if !history::fits_response_frame(operation, &value).map_err(|_| {
+            error(
+                ErrorCode::InvalidState,
+                "Conversation observation serialization failed",
+            )
+        })? {
+            return Err(error(
+                ErrorCode::InputLimit,
+                "Conversation observation exceeds the frame limit; request a smaller window",
+            ));
+        }
+        MutationResult::value(value)
+    }
+
     pub(in crate::control) async fn observe_history_window(
         &self,
         args: HistoryWindowArgs,
@@ -87,6 +165,28 @@ impl Store {
         .await??;
         MutationResult::value(detail)
     }
+}
+
+fn matches_painted_reply(payload: &str, painted: &crate::protocol::PaintedReply) -> bool {
+    let limit = shellboy_protocol::wire_defaults::MAX_BODY_BYTES as usize;
+    let Ok(count) = usize::try_from(painted.end.saturating_sub(painted.start)) else {
+        return false;
+    };
+    let Ok(start) = usize::try_from(painted.start) else {
+        return false;
+    };
+    if count == 0 || count > limit || painted.sha256.len() != 64 {
+        return false;
+    }
+    let Ok(payload) = serde_json::from_str(payload) else {
+        return false;
+    };
+    let text = history::conversation_excerpt(&payload, start.saturating_add(count));
+    let mut chars = text.chars().skip(start);
+    let window: String = chars.by_ref().take(count).collect();
+    window.len() <= limit
+        && window.chars().count() == count
+        && crate::digest::sha256_hex(window.as_bytes()) == painted.sha256
 }
 
 fn read_observed_window(

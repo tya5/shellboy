@@ -114,7 +114,7 @@ impl CommandPolicy for Command {
             Self::Wait(_) => CommandRoute::Runtime,
             Self::EventsWait(_) => CommandRoute::Runtime,
             Self::HistoryList(_) => CommandRoute::Database,
-            Self::HistoryWindow(_) => CommandRoute::Database,
+            Self::HistoryWindow(_) | Self::ConversationObserve(_) => CommandRoute::Database,
             Self::HistoryRecall(_) => CommandRoute::Database,
             Self::HistoryReceived(_) => CommandRoute::Database,
             Self::FileRead(_) => CommandRoute::Runtime,
@@ -292,6 +292,7 @@ impl CommandPolicy for Command {
             | Self::Wait(_)
             | Self::HistoryList(_)
             | Self::HistoryWindow(_)
+            | Self::ConversationObserve(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
             | Self::HistoryRead(_)
@@ -405,6 +406,7 @@ impl CommandPolicy for Command {
             | Self::EventsWait(_)
             | Self::HistoryList(_)
             | Self::HistoryWindow(_)
+            | Self::ConversationObserve(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
             | Self::FileRead(_)
@@ -538,6 +540,7 @@ impl CommandPolicy for Command {
             | Self::EventsWait(_)
             | Self::HistoryList(_)
             | Self::HistoryWindow(_)
+            | Self::ConversationObserve(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
             | Self::FileRead(_)

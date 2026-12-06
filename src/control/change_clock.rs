@@ -53,6 +53,7 @@ struct Delta {
     seq: u64,
     offset: u64,
     reasoning: bool,
+    public_offset: u64,
     text: Box<str>,
 }
 const DELTA_RECORD_BYTES: usize = std::mem::size_of::<Delta>();
@@ -64,6 +65,7 @@ struct AttemptText {
     /// Ascending by sequence; never empty after the first write.
     deltas: VecDeque<Delta>,
     charged: usize,
+    public_end: u64,
     /// Highest sequence whose text is gone. A reader below it has missed text.
     floor: u64,
 }
@@ -90,6 +92,12 @@ struct Inner {
     reasoning_activity: HashMap<String, AttemptActivity>,
     attempt_ends: VecDeque<EventAttemptEnd>,
     attempt_end_floor: u64,
+    replies: HashMap<String, ReplyPermit>,
+}
+
+struct ReplyPermit {
+    attempt: String,
+    id: String,
 }
 
 struct AttemptActivity {
@@ -144,7 +152,7 @@ pub(crate) enum Mark {
     Retention,
 }
 
-/// Frees an attempt's retained text however its stream ends (return, cancel, drop).
+/// Closes intake when its producer returns or is cancelled.
 pub(crate) struct LiveTextGuard<'a> {
     clock: &'a ChangeClock,
     thread: &'a str,
@@ -321,6 +329,76 @@ impl ChangeClock {
             0,
         );
     }
+    // Called by the database worker after admission commits, before another
+    // admission, adoption, or selected observation can run.
+    pub(crate) fn reserve_reply(&self, thread: &str, attempt: &str, id: String) {
+        let mut inner = self.lock();
+        inner.reasoning_activity.remove(thread);
+        inner.text.remove(thread);
+        inner.replies.insert(
+            thread.into(),
+            ReplyPermit {
+                attempt: attempt.into(),
+                id,
+            },
+        );
+    }
+
+    pub(super) fn reserved_reply(&self, thread: &str, attempt: &str) -> Option<String> {
+        let inner = self.lock();
+        inner
+            .replies
+            .get(thread)
+            .filter(|permit| permit.attempt == attempt)
+            .map(|permit| permit.id.clone())
+    }
+
+    pub(super) fn observe_reply(
+        &self,
+        thread: &str,
+    ) -> Option<(String, shellboy_protocol::history_reply::LiveReply)> {
+        let inner = self.lock();
+        let permit = inner.replies.get(thread)?;
+        let entry = inner
+            .text
+            .get(thread)
+            .filter(|entry| entry.attempt == permit.attempt);
+        let mut reply = shellboy_protocol::history_reply::LiveReply {
+            reply_id: permit.id.clone(),
+            input_through_node_id: None,
+            start: 0,
+            end: 0,
+            text: String::new(),
+        };
+        if let Some(entry) = entry {
+            reply.input_through_node_id = entry.input_through_node_id.clone();
+            let mut public = entry
+                .deltas
+                .iter()
+                .filter(|delta| !delta.reasoning)
+                .peekable();
+            reply.end = entry.public_end;
+            reply.start = public.peek().map_or(reply.end, |delta| delta.public_offset);
+            for delta in public {
+                reply.text.push_str(&delta.text);
+            }
+        }
+        Some((permit.attempt.clone(), reply))
+    }
+
+    pub(crate) fn retire_reply(&self, thread: &str, attempt: &str) {
+        let mut inner = self.lock();
+        if inner
+            .replies
+            .get(thread)
+            .is_some_and(|permit| permit.attempt == attempt)
+        {
+            inner.replies.remove(thread);
+            inner.reasoning_activity.remove(thread);
+            inner.text.remove(thread);
+        }
+    }
+
     pub(crate) fn reserve_live<'a>(
         &'a self,
         thread: &'a str,
@@ -349,9 +427,14 @@ impl ChangeClock {
             return;
         }
         let mut inner = self.lock();
-        if inner.reasoning_activity.len() >= MAX_LIVE_TEXT_ATTEMPTS
-            && !inner.reasoning_activity.contains_key(thread)
+        if inner
+            .replies
+            .get(thread)
+            .is_some_and(|permit| permit.attempt != attempt)
         {
+            return;
+        }
+        if inner.text.len() >= MAX_LIVE_TEXT_ATTEMPTS && !inner.text.contains_key(thread) {
             return;
         }
         inner.seq += 1;
@@ -376,6 +459,7 @@ impl ChangeClock {
                 input_operation_id,
                 deltas: VecDeque::new(),
                 charged: 0,
+                public_end: 0,
                 floor: 0,
             },
         );
@@ -444,7 +528,13 @@ impl ChangeClock {
             return;
         }
         inner.reasoning_activity.remove(thread);
-        inner.text.remove(thread);
+        if !inner
+            .replies
+            .get(thread)
+            .is_some_and(|reply| reply.attempt == attempt)
+        {
+            inner.text.remove(thread);
+        }
         drop(inner);
         self.record(thread);
     }
@@ -523,6 +613,7 @@ impl ChangeClock {
                     input_operation_id: None,
                     deltas: VecDeque::new(),
                     charged: 0,
+                    public_end: 0,
                     // Entered mid-attempt after being refused: earlier text is gone.
                     floor: if offset == 0 { 0 } else { seq },
                 },
@@ -547,11 +638,16 @@ impl ChangeClock {
         if start > 0 {
             entry.floor = seq;
         }
+        let public_offset = entry.public_end + text[..start].chars().count() as u64;
+        if !reasoning {
+            entry.public_end += text.chars().count() as u64;
+        }
         entry.charged += DELTA_RECORD_BYTES + kept.len();
         entry.deltas.push_back(Delta {
             seq,
             offset,
             reasoning,
+            public_offset,
             text: kept.into(),
         });
         while entry.charged > MAX_ATTEMPT_TEXT_BYTES {
