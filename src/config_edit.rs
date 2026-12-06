@@ -557,7 +557,7 @@ fn inspect_snapshot(bytes: &[u8], path: &Path) -> (Option<toml::Table>, Result<C
     let (snapshot, decoded) = match toml::de::DeTable::parse(text) {
         Ok(tree) => (
             toml::Table::deserialize(toml::de::Deserializer::from(tree.clone())).ok(),
-            Config::deserialize(toml::de::Deserializer::from(tree)),
+            Config::decode_tree(tree),
         ),
         Err(error) => (None, Err(error)),
     };

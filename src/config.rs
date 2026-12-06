@@ -794,7 +794,44 @@ impl Config {
     }
 
     pub fn parse(source: &str) -> Result<Self, ConfigError> {
-        Self::validate_decoded(source, toml::from_str(source))
+        Self::validate_decoded(
+            source,
+            toml::de::DeTable::parse(source).and_then(Self::decode_tree),
+        )
+    }
+
+    pub(crate) fn decode_tree(
+        mut tree: toml::Spanned<toml::de::DeTable<'_>>,
+    ) -> Result<Self, toml::de::Error> {
+        use serde::de::IntoDeserializer;
+        let mut agents = BTreeMap::new();
+        if let Some(value) = tree.get_mut().get_mut("connections")
+            && let toml::de::DeValue::Table(connections) = value.get_mut()
+        {
+            // Decode only explicitly selected agents separately. The original
+            // model deserializer still sees its source spans and integer types.
+            for (name, entry) in connections.iter() {
+                if entry
+                    .get_ref()
+                    .get("kind")
+                    .and_then(|kind| kind.get_ref().as_str())
+                    == Some("agent")
+                {
+                    let agent = AgentConnection::deserialize(entry.clone().into_deserializer())?;
+                    agents.insert(
+                        name.get_ref().as_str().to_owned(),
+                        Connection {
+                            agent: Some(agent),
+                            ..Connection::default()
+                        },
+                    );
+                }
+            }
+            connections.retain(|name, _| !agents.contains_key(name.get_ref().as_str()));
+        }
+        let mut config = Self::deserialize(toml::de::Deserializer::from(tree))?;
+        config.connections.append(&mut agents);
+        Ok(config)
     }
 
     pub(crate) fn validate_decoded(

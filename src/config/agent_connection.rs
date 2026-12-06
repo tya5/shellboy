@@ -42,22 +42,7 @@ impl AgentConnection {
 
 impl<'de> Deserialize<'de> for Connection {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(transparent)]
-        struct Model(#[serde(with = "Connection")] Connection);
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Input {
-            Agent(AgentConnection),
-            Model(Box<Model>),
-        }
-        Ok(match Input::deserialize(deserializer)? {
-            Input::Agent(agent) => Self {
-                agent: Some(agent),
-                ..Self::default()
-            },
-            Input::Model(model) => model.0,
-        })
+        Self::deserialize(deserializer)
     }
 }
 
@@ -88,8 +73,8 @@ mod tests {
         let agent = cfg.connections["local_agent"].agent.as_ref().unwrap();
         assert_eq!(agent.command(), ["test-handler", "", "literal argument"]);
         let serialized = toml::to_string(&cfg.connections["local_agent"]).unwrap();
-        let restored: Connection = toml::from_str(&serialized).unwrap();
-        assert!(restored.agent.as_ref() == Some(agent));
+        let restored = Config::parse(&format!("[connections.restored]\n{serialized}")).unwrap();
+        assert!(restored.connections["restored"].agent.as_ref() == Some(agent));
     }
 
     #[test]
