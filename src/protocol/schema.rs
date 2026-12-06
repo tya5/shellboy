@@ -32,6 +32,7 @@ fn operation_result_schemas(
     result!("thread.list", ThreadListPage);
     result!("history.export", HistoryExportPage);
     result!("thread.get", ThreadDetails);
+    result!("thread.size", ThreadSizeResult);
     result!("layer.add", LayerResult);
     result!("layer.list", Page<Value>);
     result!("layer.get", LayerResult);

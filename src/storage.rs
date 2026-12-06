@@ -934,6 +934,18 @@ impl DbWorker {
         requester: Option<&'static str>,
         operation: impl FnOnce(&mut Connection) -> T,
     ) -> T {
+        self.observe_inspection_with_cancel(connection, kind, queued_at, requester, None, operation)
+    }
+
+    pub(crate) fn observe_inspection_with_cancel<T>(
+        &self,
+        connection: &mut Connection,
+        kind: &str,
+        queued_at: Instant,
+        requester: Option<&'static str>,
+        cancel: Option<Box<dyn Fn() -> bool + Send>>,
+        operation: impl FnOnce(&mut Connection) -> T,
+    ) -> T {
         let started = self.shared.diagnostic_clock.now();
         let queue = started.saturating_duration_since(queued_at);
         let mut observation = statement_observation::StatementObservation::install(connection);
@@ -975,7 +987,7 @@ impl DbWorker {
                             );
                         }
                     }
-                    false
+                    cancel.as_ref().is_some_and(|check| check())
                 }),
             )
             .is_ok();

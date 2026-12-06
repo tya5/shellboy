@@ -570,6 +570,16 @@ the element size. At that time the change was additive and left protocol version
 
 ## Instruction references (#51)
 
+`thread.size` takes one required exact `thread_id`. A completed read returns
+`{status:"measured", thread_id, measured_at, history, raw, managed}`. Each category
+has `own_bytes` and `shared_bytes`, based on whether another live Thread also
+references the data. `measured_at` is the owner time at the start of the read
+snapshot, not a revision or a preview marker. Sizes are logical and are not a
+prediction of disk savings. Use the existing `operation.cancel` with the
+request's operation ID to stop the observation; cancellation returns
+`{status:"cancelled", thread_id}` with no byte counts. No all-Thread variant,
+cache, background measurement or attempt to keep results current after writes.
+
 thread.create/set/fork accept optional `agents`; thread.get returns required
 `agents_path`. At the time of this change, protocol 2 was retained for this pre-1.0 additive change; protocol 3 was introduced later by Issue #244 A2; protocol 6 was introduced after #288; protocol 7 was introduced by #340; protocol 8 is current after #337.
 See [the reference contract](agents-reference.md) for validation, relative paths,

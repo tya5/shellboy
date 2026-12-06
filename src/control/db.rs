@@ -7323,12 +7323,23 @@ pub(crate) async fn read_only<T: Send + 'static>(
     + Send
     + 'static,
 ) -> Result<T> {
+    read_only_with_cancel(database, kind, None, read).await
+}
+
+pub(crate) async fn read_only_with_cancel<T: Send + 'static>(
+    database: &DbWorker,
+    kind: &'static str,
+    cancel: Option<Box<dyn Fn() -> bool + Send>>,
+    read: impl FnOnce(&rusqlite::Transaction<'_>) -> std::result::Result<T, StorageError>
+    + Send
+    + 'static,
+) -> Result<T> {
     let path = database.path().to_path_buf();
     let observer = database.clone();
     let queued_at = std::time::Instant::now();
     inspection_work(move || {
         let mut db = open_inspection(&path)?;
-        observer.observe_inspection(&mut db, kind, queued_at, None, |db| {
+        observer.observe_inspection_with_cancel(&mut db, kind, queued_at, None, cancel, |db| {
             let tx = db.transaction().map_err(sql_error)?;
             let value = read(&tx).map_err(StorageError::into_api_error)?;
             tx.commit().map_err(sql_error)?;

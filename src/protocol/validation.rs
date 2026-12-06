@@ -1201,6 +1201,7 @@ impl Validate for Command {
                     optional_nonempty(a.registration_id.as_deref(), "registration_id")
                 }
             }
+            Self::ThreadSize(a) => nonempty(&a.thread_id, "thread_id"),
             Self::ThreadGet(a) => optional_nonempty(a.thread_id.as_deref(), "thread_id"),
             Self::Compact(a) => optional_nonempty(a.thread_id.as_deref(), "thread_id"),
             Self::AttachmentReload(a) => nonempty(&a.thread_id, "thread_id"),

@@ -64,6 +64,7 @@ pub(crate) mod revisit;
 pub(crate) mod state;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod thread_size;
 pub(crate) mod wait;
 
 use crate::{

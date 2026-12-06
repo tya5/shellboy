@@ -1492,6 +1492,11 @@ Each branch row includes `selection_revision`, the same selected-path revision a
 
 For consulting about releasing replaced originals, see [Storage cleanup](#storage-cleanup).
 
+Use `shellboy thread size --thread ID` to measure one exact Thread on request.
+The measured history, raw output and managed attachment counts distinguish
+bytes shared with another live Thread. They are informational, not deletion
+savings; use the operation's own preview to qualify any destructive change.
+
 Within an authorized deletion task, use `shellboy thread delete-preview --thread THREAD_ID` (add `--descendants` to include descendants) to inspect blocking Runs, targeted descendants, and direct sharing, source, and attachment references. This is neither deletion authorization nor a guarantee of GC capacity; `reclaimable_bytes` is null. Actual delete rechecks current state and commits saved draft/view cleanup with the Thread deletion. `save_failed` means it rolled back; do not report that the Thread was removed. See [Recovery and storage](recovery-and-storage.md) and [CLI reference](cli-reference.md).
 
 ## Backfilling old embeddings and checking cost

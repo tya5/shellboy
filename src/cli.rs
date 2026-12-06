@@ -632,6 +632,8 @@ pub struct LayerRemoveOptions {
 pub enum ThreadCommand {
     List(ListOptions),
     Get(ThreadOptions),
+    /// Measure the stored data referenced by one exact Thread.
+    Size(ThreadSizeOptions),
     /// Save retained conversation history as a JSONL file.
     Export(crate::thread_export::ExportOptions),
     /// Create a new Thread from a verified JSONL export.
@@ -1470,6 +1472,11 @@ pub struct ShellListOptions {
 pub struct ThreadOptions {
     #[arg(long = "thread")]
     pub thread_id: Option<String>,
+}
+#[derive(Debug, Clone, Args)]
+pub struct ThreadSizeOptions {
+    #[arg(long = "thread")]
+    pub thread_id: String,
 }
 #[derive(Debug, Clone, Args)]
 pub struct AttachmentReloadOptions {
@@ -2406,7 +2413,7 @@ pub async fn resolve_conversation_ids(
     Ok(())
 }
 
-/// Resolve target ID prefixes in typed CLI input, except for exact deletion sets.
+/// Resolve target ID prefixes in typed CLI input except for exact-ID operations.
 pub async fn resolve_id_arguments<T, F, Fut>(input: T, mut resolve_prefix: F) -> Result<T, ApiError>
 where
     T: serde::Serialize + serde::de::DeserializeOwned,
@@ -2419,7 +2426,7 @@ where
     // The owner validates the literal IDs and binds the preview marker to that set.
     if matches!(
         command,
-        Some("thread.delete_set" | "thread.delete_set_preview")
+        Some("thread.delete_set" | "thread.delete_set_preview" | "thread.size")
     ) {
         return Ok(input);
     }
@@ -2712,6 +2719,9 @@ impl Cli {
                 ThreadCommand::Unarchive(a) => C::ThreadUnarchive(wire::ThreadArchiveArgs {
                     thread_ids: a.thread_ids,
                     descendants: a.descendants,
+                }),
+                ThreadCommand::Size(a) => C::ThreadSize(wire::ThreadSizeArgs {
+                    thread_id: a.thread_id,
                 }),
                 ThreadCommand::Get(a) => C::ThreadGet(crate::protocol::ThreadGetArgs {
                     thread_id: a.thread_id,

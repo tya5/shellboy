@@ -4,6 +4,26 @@ args!(ThreadGetArgs {
     #[serde(default)] thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")] display: bool
 });
+args!(ThreadSizeArgs { thread_id: String });
+args!(ThreadSizeBytes {
+    own_bytes: u64,
+    shared_bytes: u64
+});
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ThreadSizeResult {
+    Measured {
+        thread_id: String,
+        measured_at: String,
+        history: ThreadSizeBytes,
+        raw: ThreadSizeBytes,
+        managed: ThreadSizeBytes,
+    },
+    Cancelled {
+        thread_id: String,
+    },
+}
 args!(ThreadTarget { #[serde(default)] thread_id: Option<String> });
 args!(ThreadImportArgs { document: String });
 args!(ThreadCreateArgs { #[serde(default, skip_serializing_if = "Option::is_none")] agents: Option<String>, #[serde(default)] connection: Option<String>, #[serde(default)] cwd: Option<String>, #[serde(default)] model: Option<String>, #[serde(default)] effort: Option<String>, #[serde(default)] parent_thread_id: Option<String> });
