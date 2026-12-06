@@ -1245,10 +1245,14 @@ impl<H: Host> UiState<H> {
             else {
                 unreachable!()
             };
-            let anchor = ViewAnchor {
-                node_id: nodes.last().map(|node| node.node_id.clone()),
-                char_offset: 0,
-            };
+            // Stay next to the removed reply, inside the preceding row's hydrated tail.
+            let anchor = nodes
+                .last()
+                .map_or_else(ViewAnchor::default, |node| ViewAnchor {
+                    node_id: Some(node.node_id.clone()),
+                    char_offset: node.base_char_offset
+                        + node.text.chars().count().saturating_sub(1),
+                });
             self.bind_saved_history(&thread, generation, &pending);
             let view = self.active_view_mut();
             view.cancel_navigation();
@@ -8354,7 +8358,15 @@ mod tool_refresh_tests {
         ui.select_thread("t".into());
         ui.view_mut().navigation.request_tail();
         let earlier = reply_node("earlier", "earlier canonical line\n".repeat(24).as_str());
-        let nearest = reply_node("nearest", "nearest canonical line");
+        let tail = (0..40)
+            .map(|i| format!("nearest canonical line {i:02}\n"))
+            .collect::<String>();
+        let mut nearest = reply_node("nearest", &tail);
+        nearest.base_char_offset = shellboy_protocol::wire_defaults::MAX_BODY_BYTES as usize;
+        nearest.total_chars += nearest.base_char_offset;
+        nearest.presentation =
+            crate::presentation::project_stream_window(&tail, nearest.base_char_offset, &[], 80);
+        let loaded_tail = nearest.base_char_offset..nearest.total_chars;
         let canonical = vec![earlier, nearest];
         ui.apply(reply_frame(
             &ui,
@@ -8408,6 +8420,9 @@ mod tool_refresh_tests {
         cut.ticket = Some(ticket);
         ui.apply(rejected);
         assert!(!demand.lock().unwrap().pending());
+        let anchor = &ui.view().navigation.anchor;
+        assert_eq!(anchor.node_id.as_deref(), Some("nearest"));
+        assert!(loaded_tail.contains(&anchor.char_offset));
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
         let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
         let visible = frame
@@ -8416,19 +8431,25 @@ mod tool_refresh_tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(visible.contains("nearest canonical line"));
+        assert!(visible.contains("nearest canonical line 39"));
         assert!(visible.contains("Reply not kept"));
         assert!(!visible.contains("rejected live answer"));
         assert!(!ui.view().navigation.is_rebasing());
         let anchor = ui.view().navigation.anchor.clone();
         let actions = ui.scroll(-1);
-        assert!(
-            !actions
-                .iter()
-                .any(|action| matches!(action, UiAction::RebaseHistory { .. }))
-        );
-        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-        assert_ne!(ui.view().navigation.anchor, anchor);
+        assert!(actions.is_empty(), "unexpected history read: {actions:?}");
+        let scrolled = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+        let visible = scrolled
+            .buffer
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(visible.contains("nearest canonical line"));
+        let scrolled_anchor = &ui.view().navigation.anchor;
+        assert_eq!(scrolled_anchor.node_id.as_deref(), Some("nearest"));
+        assert!(loaded_tail.contains(&scrolled_anchor.char_offset));
+        assert!(scrolled_anchor.char_offset < anchor.char_offset);
     }
 
     fn paused() -> UiState<TestHost> {
