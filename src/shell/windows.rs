@@ -17,10 +17,10 @@ use std::{
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_BAD_EXE_FORMAT, ERROR_DIRECTORY, ERROR_FILE_NOT_FOUND,
-        ERROR_FILENAME_EXCED_RANGE, ERROR_INVALID_NAME, ERROR_NOT_ENOUGH_QUOTA,
-        ERROR_PATH_NOT_FOUND, ERROR_PROCESS_IN_JOB, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
-        WAIT_OBJECT_0, WAIT_TIMEOUT,
+        ERROR_ACCESS_DENIED, ERROR_BAD_EXE_FORMAT, ERROR_DIRECTORY,
+        ERROR_EXE_MACHINE_TYPE_MISMATCH, ERROR_FILE_NOT_FOUND, ERROR_FILENAME_EXCED_RANGE,
+        ERROR_INVALID_NAME, ERROR_NOT_ENOUGH_QUOTA, ERROR_PATH_NOT_FOUND, ERROR_PROCESS_IN_JOB,
+        GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
     Globalization::CompareStringOrdinal,
     Security::SECURITY_ATTRIBUTES,
@@ -96,7 +96,9 @@ fn handler_launch_error(raw: Option<i32>, other: impl FnOnce() -> ApiError) -> S
     use shellboy_protocol::agent::LaunchFailure;
     let reason = match raw.map(|code| code as u32) {
         Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) => LaunchFailure::NotFound,
-        Some(ERROR_BAD_EXE_FORMAT | ERROR_ACCESS_DENIED) => LaunchFailure::NotExecutable,
+        Some(ERROR_BAD_EXE_FORMAT | ERROR_EXE_MACHINE_TYPE_MISMATCH | ERROR_ACCESS_DENIED) => {
+            LaunchFailure::NotExecutable
+        }
         _ => return other().into(),
     };
     SpawnRefusal::HandlerLaunch(reason)
