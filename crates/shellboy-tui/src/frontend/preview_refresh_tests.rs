@@ -1,5 +1,8 @@
 use super::*;
-use crate::ui::{UiState, test_host::{Facts, FixtureClient, FixtureOperation, TestError, TestHost}};
+use crate::ui::{
+    UiState,
+    test_host::{Facts, FixtureClient, FixtureOperation, TestError, TestHost},
+};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::mpsc as sync};
 use tokio::sync::oneshot;
@@ -10,29 +13,45 @@ type RequestProbe = (Vec<String>, ResponseGate);
 struct ScriptedOwner;
 impl FixtureClient for ScriptedOwner {
     const SCRIPTED_ACTIVITY: bool = true;
-    fn from_fixture(_: FixtureOperation) -> Self { panic!("no editor in refresh witness") }
-    fn fixture(&self) -> &FixtureOperation { panic!("no editor in refresh witness") }
+    fn from_fixture(_: FixtureOperation) -> Self {
+        panic!("no editor in refresh witness")
+    }
+    fn fixture(&self) -> &FixtureOperation {
+        panic!("no editor in refresh witness")
+    }
     async fn selected<T: serde::de::DeserializeOwned>(command: Command) -> Result<T, TestError> {
         let value = match command {
             Command::EventsWait(_) => std::future::pending().await,
-            Command::ThreadGet(args) => json!({"thread_id":args.thread_id,"display_coverage":{},"summarizing":false,
-                "agents_path":"","title":"fixture","cwd":"/fixture","connection":"fixture","model":"fixture","shells_count":0}),
+            Command::ThreadGet(args) => {
+                json!({"thread_id":args.thread_id,"display_coverage":{},"summarizing":false,
+                "agents_path":"","title":"fixture","cwd":"/fixture","connection":"fixture","model":"fixture","shells_count":0})
+            }
             Command::HistoryWindow(args) if !args.attempt_ids.is_empty() => {
                 let (reply, receive) = oneshot::channel();
                 let probe = TEST_PROBE.lock().unwrap().as_ref().unwrap().clone();
                 probe.send((args.attempt_ids, reply)).unwrap();
                 receive.await.unwrap()?
             }
-            _ => return Err(TestError::new(ErrorCode::AppNotRunning, "unrelated read fixture")),
+            _ => {
+                return Err(TestError::new(
+                    ErrorCode::AppNotRunning,
+                    "unrelated read fixture",
+                ));
+            }
         };
-        serde_json::from_value(value).map_err(|error| TestError::new(ErrorCode::InvalidState, error.to_string()))
+        serde_json::from_value(value)
+            .map_err(|error| TestError::new(ErrorCode::InvalidState, error.to_string()))
     }
 }
 
-static TEST_PROBE: std::sync::Mutex<Option<sync::Sender<RequestProbe>>> = std::sync::Mutex::new(None);
+static TEST_PROBE: std::sync::Mutex<Option<sync::Sender<RequestProbe>>> =
+    std::sync::Mutex::new(None);
 
 fn page(ids: &[String], reject: bool, sequence: u64) -> Value {
-    let attempts = ids.iter().map(|id| json!({"attempt_id":id,"outcome":if reject {"not_adopted"} else {"live"}})).collect::<Vec<_>>();
+    let attempts = ids
+        .iter()
+        .map(|id| json!({"attempt_id":id,"outcome":if reject {"not_adopted"} else {"live"}}))
+        .collect::<Vec<_>>();
     json!({"thread_id":"fixture","revision":1,"total":0,"items":[],"observation":{
         "read_sequence":sequence,"observed_at":"2026-12-06T00:00:00Z",
         "pending":{"items":[],"total":0,"total_exact":true},"committed_attempts":[],
@@ -50,9 +69,19 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
     let config = Arc::new(Facts::default());
     let cwd = PathBuf::from("/fixture");
     let runner = tokio::spawn(Box::pin(run_client::<TestHost<ScriptedOwner>>(
-        Arc::default(), actions, BufferedUpdates::new(updates), cwd.clone(),
-        ClientContext {config_path:None, data_dir:cwd.clone(), cwd:cwd.clone()},
-        config.clone(), "fixture".into(), Arc::new(()), Arc::new(Semaphore::new(2)),
+        Arc::default(),
+        actions,
+        BufferedUpdates::new(updates),
+        cwd.clone(),
+        ClientContext {
+            config_path: None,
+            data_dir: cwd.clone(),
+            cwd: cwd.clone(),
+        },
+        config.clone(),
+        "fixture".into(),
+        Arc::new(()),
+        Arc::new(Semaphore::new(2)),
     )));
     let result = tokio::task::spawn_blocking(move || {
         let deadline = crate::test_deadline::Deadline::new("selected preview refresh");

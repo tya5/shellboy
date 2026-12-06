@@ -698,6 +698,64 @@ mod metadata_tests {
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
     #[test]
+    fn history_observes_exact_attempt_adoption_and_unresolved_outcomes() {
+        use shellboy_protocol::history_reply::HistoryAttemptOutcome::*;
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch(r#"
+            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES
+              ('thread','/','','p','m','now'), ('other','/','','p','m','now');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES
+              ('r','thread','live','now'), ('o','other','live','now');
+            INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES
+              ('t','thread','r','running','now'), ('ot','other','o','running','now');
+            INSERT INTO model_attempt(id,kind,thread_id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,error_json,started_at) VALUES
+              ('ok','conversation','thread','t',0,0,'p','m',0,'completed','{"adoption":{"outcome":"adopted"}}',NULL,'now'),
+              ('limited','conversation','thread','t',0,0,'p','m',0,'incomplete','{}','{"error":{"kind":"output_limit"}}','now'),
+              ('foreign','conversation','other','ot',0,0,'p','m',0,'failed','{}',NULL,'now');
+            INSERT INTO node(id,turn_id,kind,created_at) VALUES('saved','t','assistant','now');
+            INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id) VALUES('ok',0,'message','completed','{}','saved');
+        "#).unwrap();
+        let args = HistoryWindowArgs {
+            thread_id: "thread".into(),
+            include_observation: true,
+            attempt_ids: ["ok", "limited", "foreign", "missing"]
+                .map(str::to_owned)
+                .to_vec(),
+            observe_node_ids: vec![],
+            items: false,
+            ordinal: None,
+            node_id: None,
+            expect_node_id: None,
+            before: 0,
+            after: 0,
+            excerpt_chars: 0,
+        };
+        let observed = read_observed_window(&mut db, &args, &MessageHolds::fixture())
+            .unwrap()
+            .observation
+            .unwrap();
+        assert_eq!(
+            observed
+                .attempt_outcomes
+                .into_iter()
+                .map(|entry| (entry.attempt_id, entry.outcome))
+                .collect::<Vec<_>>(),
+            vec![
+                (
+                    "ok".into(),
+                    Adopted {
+                        node_id: "saved".into()
+                    }
+                ),
+                ("limited".into(), Live),
+                ("foreign".into(), UnknownAttempt),
+                ("missing".into(), UnknownAttempt),
+            ]
+        );
+    }
+
+    #[test]
     fn selected_failed_tool_observation_does_not_read_raw_output() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();

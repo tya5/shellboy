@@ -929,8 +929,12 @@ impl<C: FixtureClient> Host for TestHost<C> {
     ) -> Result<crate::activity_model::Projection<Self::ContentFilterFacts>, Self::Error> {
         if C::SCRIPTED_ACTIVITY {
             return Ok(crate::activity_model::Projection {
-                snapshot: Default::default(), observed_at: std::time::Instant::now(),
-                tool_calls: 0, cancelled_calls: 0, counts_capped: false, poll_running: false,
+                snapshot: Default::default(),
+                observed_at: std::time::Instant::now(),
+                tool_calls: 0,
+                cancelled_calls: 0,
+                counts_capped: false,
+                poll_running: false,
             });
         }
         Err(TestError::new(

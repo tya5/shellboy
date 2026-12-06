@@ -2030,12 +2030,20 @@ impl<H: Host> UiState<H> {
                     return;
                 }
                 let mut frame = UiNode {
-                    node_id, role, text, base_char_offset, total_chars, reasoning_ranges, presentation,
+                    node_id,
+                    role,
+                    text,
+                    base_char_offset,
+                    total_chars,
+                    reasoning_ranges,
+                    presentation,
                 };
                 if verified && !self.admit_preview_body(&mut frame) {
                     return;
                 }
-                let Some(view) = self.view_for(&thread_id, generation) else { return; };
+                let Some(view) = self.view_for(&thread_id, generation) else {
+                    return;
+                };
                 if verified {
                     let retired = view.observe_preview(frame);
                     self.deferred_actions.extend(retired);
@@ -5123,13 +5131,21 @@ cursor: None,
     }
     fn admit_preview_body(&self, frame: &mut UiNode) -> bool {
         let view = self.view();
-        let existing = view.nodes().iter().find(|node| node.node_id == frame.node_id);
+        let existing = view
+            .nodes()
+            .iter()
+            .find(|node| node.node_id == frame.node_id);
         if existing.is_some_and(|node| node.presentation.preview_display_limited) {
             return false;
         }
-        let charged = self.views.values().flat_map(ThreadView::preview_bodies)
-            .map(UiNode::cached_bytes).fold(0usize, usize::saturating_add);
-        let required = charged.saturating_sub(view.replacing_preview_bytes(frame))
+        let charged = self
+            .views
+            .values()
+            .flat_map(ThreadView::preview_bodies)
+            .map(UiNode::cached_bytes)
+            .fold(0usize, usize::saturating_add);
+        let required = charged
+            .saturating_sub(view.replacing_preview_bytes(frame))
             .saturating_add(frame.cached_bytes());
         if required as u64 <= H::body_cache_bytes(&self.config) {
             return true;
@@ -8288,12 +8304,17 @@ mod tool_refresh_tests {
 
     #[test]
     fn lost_preview_ends_cannot_overrun_the_body_budget() {
-        let mut ui = UiState::<TestHost>::new(&Facts::with_language(shellboy_protocol::startup::UiLanguage::En), PathBuf::from("/"));
+        let mut ui = UiState::<TestHost>::new(
+            &Facts::with_language(shellboy_protocol::startup::UiLanguage::En),
+            PathBuf::from("/"),
+        );
         ui.select_thread("t".into());
         ui.config.body_cache_bytes = 64;
         let generation = ui.view().generation;
         for i in 0..18 {
-            let text: String = format!("answer for attempt {i}: {}", "x".repeat(30)).into_boxed_str().into();
+            let text: String = format!("answer for attempt {i}: {}", "x".repeat(30))
+                .into_boxed_str()
+                .into();
             ui.apply(UiUpdate::Stream {
                 thread_id: "t".into(),
                 generation,
@@ -8321,15 +8342,32 @@ mod tool_refresh_tests {
             })
             .unwrap();
         assert_eq!(ids.len(), 18);
-        assert!(ui.view().preview_bodies().map(UiNode::cached_bytes).sum::<usize>() <= 64);
-        assert!(ui.view().nodes()[0].text.starts_with("answer for attempt 0"));
+        assert!(
+            ui.view()
+                .preview_bodies()
+                .map(UiNode::cached_bytes)
+                .sum::<usize>()
+                <= 64
+        );
+        assert!(
+            ui.view().nodes()[0]
+                .text
+                .starts_with("answer for attempt 0")
+        );
         for node in &ui.view().nodes()[1..] {
             assert!(node.text.is_empty());
             assert!(node.presentation.preview_display_limited);
         }
-        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 26)).unwrap();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 26)).unwrap();
         terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-        let rendered: String = terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect();
+        let rendered: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
         assert!(rendered.contains("receiving reply (display limit)"));
     }
 
