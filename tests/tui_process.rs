@@ -592,6 +592,23 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
     // The bootstrap screen also contains F1; only the composer footer proves
     // the interactive UI is ready to accept thread-management input.
     read_until(&mut terminal, &mut output, b"F1").await;
+    let width_query = b"\x1b[6n";
+    assert_eq!(
+        output
+            .windows(width_query.len())
+            .filter(|bytes| *bytes == width_query)
+            .count(),
+        2
+    );
+    // WezTerm 20240203-110809-5046fc22 replies with standard CPR.
+    terminal.write_all(b"\x1b[11;2R\x1b[11;3R").unwrap();
+    collect_matching(
+        &mut terminal,
+        &mut output,
+        "measured narrow composer border",
+        |bytes| emitted_text(bytes).contains('\u{250c}'),
+    )
+    .await;
     read_until_ready(&mut terminal, &mut output).await;
     read_repaint_text(
         &mut terminal,

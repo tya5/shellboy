@@ -29,7 +29,6 @@ impl Kind {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Reply {
     pub kind: Kind,
-    pub private: bool,
     pub values: Vec<u16>,
 }
 
@@ -97,7 +96,7 @@ fn parse_reply(bytes: &[u8]) -> Option<Reply> {
         None => (false, body),
     };
     let kind = match (last, private) {
-        (b'R', true) => Kind::Cursor,
+        (b'R', false) => Kind::Cursor,
         (b'c', true) => Kind::DeviceAttributes,
         (b'u', true) => Kind::Keyboard,
         _ => return None,
@@ -108,17 +107,14 @@ fn parse_reply(bytes: &[u8]) -> Option<Reply> {
         .map(str::parse)
         .collect::<Result<_, _>>()
         .ok()?;
+    // The width probe uses row 11, never the row 1 used by modified F3.
     if values.is_empty()
-        || (kind == Kind::Cursor && (values.len() != 2 || values.contains(&0)))
+        || (kind == Kind::Cursor && (!matches!(values.as_slice(), [11, 2 | 3 | 5])))
         || (kind == Kind::Keyboard && values.len() != 1)
     {
         return None;
     }
-    Some(Reply {
-        kind,
-        private,
-        values,
-    })
+    Some(Reply { kind, values })
 }
 
 #[cfg(test)]
@@ -130,7 +126,7 @@ mod tests {
     fn paste_keeps_response_like_bytes_even_if_query_is_outstanding() {
         let mut filter = ReplyFilter::default();
         filter.expect(Kind::Cursor);
-        let paste = b"\x1b[200~a\x1b[1;2Rb\x1b[201~";
+        let paste = b"\x1b[200~a\x1b[11;2Rb\x1b[201~";
         let mut input = Vec::new();
         let mut replies = Vec::new();
         for byte in paste {
@@ -171,7 +167,8 @@ mod tests {
     fn typing_and_delayed_replies_are_filtered_exactly_once() {
         let (tx, rx) = mpsc::channel();
         tx.send(b"hel".as_slice()).unwrap();
-        tx.send(b"\x1b[?1;3Rlo\x1b[1;2R".as_slice()).unwrap();
+        tx.send(b"\x1b[11;3Rlo\x1b[1;2R\x1b[11;5R".as_slice())
+            .unwrap();
         drop(tx);
         let mut filter = ReplyFilter::default();
         filter.expect(Kind::Cursor);
@@ -180,10 +177,9 @@ mod tests {
         for bytes in rx {
             filter.feed(bytes, &mut input, &mut replies);
         }
-        assert_eq!(input, b"hello\x1b[1;2R");
+        assert_eq!(input, b"hello\x1b[1;2R\x1b[11;5R");
         assert_eq!(replies.len(), 1);
-        assert!(replies[0].private);
-        assert_eq!(replies[0].values, [1, 3]);
+        assert_eq!(replies[0].values, [11, 3]);
     }
 
     #[test]
