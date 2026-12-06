@@ -3768,11 +3768,10 @@ async fn handler_connect_relays_native_envelopes_in_order() {
         assert!(replies.next_line().await.unwrap().is_none());
         assert!(child.wait().await.unwrap().success());
     };
-    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    crate::test_watchdog::watchdog("handler relay completes", async {
         tokio::join!(peer, handler);
     })
-    .await
-    .expect("handler relay did not complete");
+    .await;
     assert!(incoming.try_recv().is_err());
     server.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
