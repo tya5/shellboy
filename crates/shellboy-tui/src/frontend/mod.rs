@@ -46,8 +46,6 @@ use crate::{
     thread_patch::{limited_thread_titles, thread_display_times},
     watch_page,
 };
-#[cfg(test)]
-use streaming::StreamBody;
 mod watch_read;
 
 use crate::i18n;
@@ -246,10 +244,6 @@ enum BackgroundResult<E, F> {
         execute: bool,
         result: Result<thread_deletion::Outcome, E>,
     },
-    StreamFrame {
-        ticket: streaming::Ticket,
-        result: Result<streaming::Outcome, E>,
-    },
     LivePreview {
         ticket: live_output::Ticket,
         result: live_output::ReadResult,
@@ -267,6 +261,7 @@ enum BackgroundResult<E, F> {
         settled_submissions: Vec<String>,
         receipts: Result<Vec<(String, ReceiptStatus)>, E>,
         progress: Option<Result<ActivityProjection<F>, E>>,
+        applied_reply: Option<(u64, crate::ui_update::AppliedReply)>,
         epoch: u64,
         generation: Option<u64>,
     },
@@ -661,12 +656,11 @@ where
     let mut selection = crate::selection::Selection::default();
     let mut live_output = live_output::Observation::default();
     let mut control_tasks = JoinSet::new();
-    let mut streams = streaming::Display::default();
-    let mut stream_inflight = false;
-    let mut stream_retry: Option<Box<streaming::Prepared>> = None;
-    let mut stream_next = tokio::time::Instant::now();
+    let mut painted_reply = None;
+    let mut reply_demand = 0u64;
+    let mut reply_dispatched = 0u64;
+    let mut reply_applied = 0u64;
     let mut delivery_next = tokio::time::Instant::now();
-    let stream_period = Duration::from_secs_f64(1.0 / f64::from(H::max_fps(&config).clamp(1, 30)));
     let (mut pending, mut receipt_batch) = (
         HashMap::<String, crate::queue_model::PendingReceipt>::new(),
         receipt_delivery::Batch::default(),
@@ -776,7 +770,10 @@ where
                 .iter()
                 .find(|thread| {
                     !refreshing.contains(*thread)
-                        && selection.refresh_ready(thread, tokio::time::Instant::now())
+                        && (reply_demand != reply_applied
+                            && reply_demand != reply_dispatched
+                            && selection.active_thread.as_deref() == Some(thread)
+                            || selection.refresh_ready(thread, tokio::time::Instant::now()))
                 })
                 .cloned()
             else {
@@ -789,6 +786,10 @@ where
             let ids = crate::queue_model::next_ids(&mut pending, &thread);
             let generation = selection.generations.get(&thread).copied();
             let visible = selection.active_thread.as_deref() == Some(&thread);
+            if visible {
+                reply_dispatched = reply_demand;
+            }
+            let reply_ticket = visible.then_some(reply_demand);
             if ids.is_empty() && !visible {
                 continue;
             }
@@ -808,6 +809,8 @@ where
                     render_width,
                     known,
                     tool_scope,
+                    painted: painted_reply.clone(),
+                    reply_ticket,
                 },
                 config.clone(),
                 updates.worker(),
@@ -1030,7 +1033,8 @@ where
                     UiAction::RenderWidth { width } => {
                         render_width = width.max(1);
                         if let Some(thread) = &selection.active_thread {
-                            streams.invalidate(thread);
+                            reply_demand = reply_demand.wrapping_add(1);
+                            dirty_threads.insert(thread.clone());
                         }
                     }
                     UiAction::LoadReceived{thread_id,cursor}=>{
@@ -1863,8 +1867,9 @@ where
                     UiAction::ActivateDraft { draft_id } => {
                         selection.activate_draft(draft_id);
                         draft_pause_dirty = true;
-                        streams.clear();
-                        stream_retry = None;
+                        painted_reply = None;
+                        reply_dispatched = reply_demand;
+                        reply_applied = reply_demand;
                     }
                     UiAction::SelectThread {
                         thread_id,
@@ -1874,8 +1879,9 @@ where
 
                     } => {
                         selection.select_thread(thread_id.clone(), generation);
-                        streams.clear();
-                        stream_retry = None;
+                        painted_reply = None;
+                        reply_demand = reply_demand.wrapping_add(1);
+                        dirty_threads.insert(thread_id.clone());
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
                         let activity_config = config.clone();
@@ -2724,30 +2730,15 @@ where
                                 preview_events = None;
                                 preview_scope = None;
                                 draft_pause_dirty = true;
-                                streams.clear();
-                                stream_retry = None;
+                                painted_reply = None;
+                                reply_dispatched = reply_demand;
+                        reply_applied = reply_demand;
                             }
                             Ok(ThreadDeletionReply::Deleted(deleted))
                         }
                         Err(error) => Err(error),
                     };
                     update(&updates, UiUpdate::ThreadDeletion { request_id, args, execute, result }).await;
-                }
-                Some(BackgroundResult::StreamFrame { ticket, result }) => {
-                    stream_inflight = false;
-                    match result {
-                        Ok(streaming::Outcome::Queued | streaming::Outcome::Cancelled | streaming::Outcome::Unchanged) => {}
-                        Ok(streaming::Outcome::Full(frame)) => {
-                            if selection.active_thread.as_deref() == Some(&ticket.thread)
-                                && selection.generations.get(&ticket.thread) == Some(&ticket.generation)
-                                && (streams.current(&ticket, render_width))
-                            {
-                                stream_retry = Some(frame);
-                            }
-                        }
-                        Ok(streaming::Outcome::Closed) => break,
-                        Err(error) => status(&updates, Some(ticket.thread), error).await,
-                    }
                 }
                 Some(BackgroundResult::DraftSaved { thread_id, result: Err(error), .. }) => {
                     if H::compose_transport_error(&error) {
@@ -2773,10 +2764,18 @@ where
                     settled_submissions,
                     receipts,
                     progress,
+                    applied_reply,
                     epoch,
                     generation,
                 }) => {
                     refreshing.remove(&thread_id);
+                    if selection.active_thread.as_deref() == Some(&thread_id)
+                        && selection.generations.get(&thread_id).copied() == generation
+                        && let Some((ticket, applied)) = applied_reply
+                    {
+                        painted_reply = applied;
+                        reply_applied = ticket;
+                    }
                     crate::queue_model::retire_submissions(&mut known_submissions, &settled_submissions);
                     if let (Some(result), Some(generation)) = (progress, generation) {
                         selection::publish_activity(&mut selection, &updates, thread_id.clone(), generation, epoch, result)
@@ -3145,57 +3144,26 @@ where
                     }
                 }
             },
-            event = async { preview_events.as_mut().expect("guarded live wait").await }, if preview_events.is_some() && !stream_inflight && updates.main_ready() => {
+            event = async { preview_events.as_mut().expect("guarded live wait").await }, if preview_events.is_some() => {
                 let (thread, generation) = preview_scope.as_ref().expect("guarded selected Thread");
                 match event {
                     Ok(page) => {
-                        let live_text = page.live_text.unwrap_or_default();
-                        let resync = page.status == shellboy_protocol::event_reply::EventsWaitStatus::ResyncRequired;
-                        if resync || live_text.iter().any(|live| &live.thread_id == thread && live.gap) {
-                            // With no frame in flight, this ordered update retires any
-                            // already displayed preview before a retained suffix can arrive.
-                            streams.clear();
-                            stream_retry = None;
-                            dirty_threads.insert(thread.clone());
-                            update(&updates, UiUpdate::PreviewGap {
-                                thread_id: thread.clone(), generation: *generation,
-                            }).await;
-                        }
-                        let ended = page.attempt_ends.unwrap_or_default().into_iter()
-                            .filter(|end| &end.thread_id == thread).map(|end| end.attempt_id)
-                            .collect::<Vec<_>>();
-                        for attempt in &ended {
-                            streams.retire(thread, attempt);
-                        }
-                        if !ended.is_empty() {
-                            dirty_threads.insert(thread.clone());
-                            update(&updates, UiUpdate::PreviewEnded {
-                                thread_id: thread.clone(), generation: *generation,
-                                attempts: ended.clone(),
-                            }).await;
-                        }
-                        for live in live_text.into_iter().filter(|live| &live.thread_id == thread) {
-                            if ended.contains(&live.attempt_id) {
-                                continue;
-                            }
-                            let source = crate::presentation::PreviewSource {
-                                input_through_node_id: live.input_through_node_id,
-                            };
+                        let ends = page.attempt_ends.unwrap_or_default();
+                        let mut changed = page.status == shellboy_protocol::event_reply::EventsWaitStatus::ResyncRequired
+                            || ends.iter().any(|end| &end.thread_id == thread);
+                        for live in page.live_text.unwrap_or_default().into_iter().filter(|live| &live.thread_id == thread) {
+                            changed |= live.gap || live.deltas.iter().any(|delta| !delta.reasoning);
                             if let Some(age) = live.receive_age_ms
                                 && let Some(observed_at) = std::time::Instant::now().checked_sub(Duration::from_millis(age)) {
                                 update(&updates, UiUpdate::ModelReceive {
                                     thread_id: thread.clone(), generation: *generation,
-                                    attempt_id: live.attempt_id.clone(), observed_at,
+                                    attempt_id: live.attempt_id, observed_at,
                                 }).await;
                             }
-                            if live.gap {
-                                // A gap can contain only omitted reasoning; retain its
-                                // provenance even when there is no answer to render yet.
-                                streams.observe_answer(thread, &live.attempt_id, "", true, &source);
-                            }
-                            for delta in live.deltas.into_iter().filter(|delta| !delta.reasoning) {
-                                streams.observe_answer(thread, &live.attempt_id, &delta.text, false, &source);
-                            }
+                        }
+                        if changed {
+                            reply_demand = reply_demand.wrapping_add(1);
+                            dirty_threads.insert(thread.clone());
                         }
                         preview_events = Some(Box::pin(crate::selected_events::wait_scoped::<H>(event_directory, event_instance, Some(page.change_cursor), page.more, Some(thread.clone()))));
                     }
@@ -3203,32 +3171,6 @@ where
                         preview_events = None;
                         status(&updates, Some(thread.clone()), error).await;
                     }
-                }
-            },
-            _=tokio::time::sleep_until(stream_next),if !stream_inflight && (stream_retry.is_some() || streams.pending())=> {
-                let retry = stream_retry
-                    .take()
-                    .filter(|frame| streams.current(&frame.ticket, render_width));
-                let frame = retry.map(|frame| *frame).or_else(|| {
-                    selection
-                        .active_thread
-                        .as_ref()
-                        .and_then(|thread| selection.generations.get(thread))
-                        .and_then(|generation| streams.take(*generation, render_width))
-                });
-                if let Some(frame) = frame {
-                    stream_inflight = true;
-                    stream_next = tokio::time::Instant::now() + stream_period;
-                    let sender = updates.worker();
-                    let results = background_tx.clone();
-                    let stop = selection.cancel.child_token();
-                    let ticket = frame.ticket.clone();
-                    read_workers.spawn(async move {
-                        let result = frame.deliver::<H>(sender, stop).await;
-                        let _ = results
-                            .send(BackgroundResult::StreamFrame { ticket, result })
-                            .await;
-                    });
                 }
             },
             _=tick.tick(),if selection.progress_running || (status_enabled && status_dirty)=> {
@@ -3715,21 +3657,6 @@ mod stream_tests {
         assert_eq!(times[1].thread_id, "unknown");
         assert_eq!(times[1].date_time, "unknown timezone/date");
         assert_eq!(times[1].time, times[1].raw_updated_at);
-    }
-
-    #[test]
-    fn oversized_delta_releases_unused_capacity_and_preserves_unicode_source_offsets() {
-        let mut body = StreamBody::default();
-        let incoming = "界".repeat(MAX_BODY_BYTES as usize);
-        body.append(&incoming, true);
-        assert!(body.text.len() <= MAX_BODY_BYTES as usize);
-        assert!(body.text.capacity() <= MAX_BODY_BYTES as usize * 2);
-        assert_eq!(body.base + body.text.chars().count(), body.total);
-        assert_eq!(body.reasoning_ranges, vec![(0, MAX_BODY_BYTES as usize)]);
-        body.append("answer", false);
-        assert!(body.text.ends_with("answer"));
-        assert_eq!(body.base + body.text.chars().count(), body.total);
-        assert_eq!(body.reasoning_ranges, vec![(0, MAX_BODY_BYTES as usize)]);
     }
 }
 
