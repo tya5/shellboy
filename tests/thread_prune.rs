@@ -935,7 +935,9 @@ INSERT INTO replacement_source SELECT 'r1',rowid,id,0,NULL FROM node WHERE lengt
     assert_eq!(error.code, ErrorCode::InputLimit);
 
     let f = Fixture::new(FIXTURE).await;
-    f.db.call(move |db| add_source(db, refuses)).await.unwrap();
+    f.db.call(move |db| Ok(add_source(db, refuses)?))
+        .await
+        .unwrap();
     f.db.call(move |db| {
         let tx = db.transaction()?;
         let preview_result = prune_thread(&tx, "live", Some("tail"), None, &preview_id).unwrap();
