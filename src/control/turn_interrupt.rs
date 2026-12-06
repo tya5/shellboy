@@ -210,6 +210,9 @@ pub(super) async fn acknowledge(
         let last_carried:Option<String>=tx.query_row("SELECT message_node_id FROM receipt WHERE turn_id=?1 AND target_thread_id=?2 AND state='held' AND path_admission='unadmitted' ORDER BY created_at DESC,rowid DESC LIMIT 1",params![turn,thread],|r|r.get(0)).optional()?;
         let new_turn=if carried_count>0{Some(state::create_turn_tx(&tx,&thread,&run,&at,&at,None)?)}else{None};
         let adopted_group:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM tool_group WHERE turn_id=?1)",[&turn],|r|r.get(0))?;
+        // Delegated prompts remain inflight until the handler settles or containment
+        // confirms exit. The driver only reaches this barrier after either outcome.
+        tx.execute("UPDATE model_attempt SET state='cancelled',ended_at=?2 WHERE turn_id=?1 AND state='inflight' AND json_extract(input_manifest_json,'$.backend_kind')='agent' AND generation=(SELECT generation-1 FROM turn WHERE id=?1)", params![turn,at])?;
         let interrupted_attempt: Option<String> = tx.query_row(
             "SELECT id FROM model_attempt WHERE turn_id=?1 AND kind='conversation' AND (state='cancelled' AND ended_at>=?2 OR json_extract(input_manifest_json,'$.adoption.outcome')='not_adopted') AND generation=(SELECT generation-1 FROM turn WHERE id=?1) ORDER BY started_at DESC,rowid DESC LIMIT 1",
             params![turn,requested_at], |r|r.get(0),

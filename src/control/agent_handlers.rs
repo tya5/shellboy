@@ -430,7 +430,7 @@ mod tests {
                     handler: key.clone(),
                 });
                 let mut ask_run = None;
-                for prompt in 0..3 {
+                for prompt in 0..4 {
                     let first = invoke(wait.clone(), None).await.unwrap();
                     let grant = first.result.unwrap_or_else(|| panic!("{:?}", first.error));
                     assert_eq!(grant["kind"], "turn");
@@ -448,7 +448,7 @@ mod tests {
                             assert_eq!(grant["backend_session"], "fixture-session");
                             ask_run = Some(grant["run_id"].clone());
                         }
-                        _ => {
+                        2 => {
                             assert_eq!(Some(&grant["run_id"]), ask_run.as_ref());
                             let reminder = texts
                                 .filter_map(|text| text.strip_prefix("Shellboy event v1: "))
@@ -471,6 +471,68 @@ mod tests {
                                     ["state"],
                                 "pending"
                             );
+                        }
+                        _ => {
+                            assert!(texts.clone().any(|text| text == "quiet cancellation"));
+                            let turn_id = grant["turn_id"].as_str().unwrap().to_owned();
+                            let (observed, interrupted) = tokio::join!(
+                                invoke(wait.clone(), None),
+                                invoke(
+                                    Command::TurnInterrupt(crate::protocol::TurnTarget { turn_id }),
+                                    None
+                                ),
+                            );
+                            let observed = observed.unwrap();
+                            let cancelled =
+                                json!({"kind":"cancelled","attempt_id":grant["attempt_id"]});
+                            assert_eq!(
+                                observed
+                                    .result
+                                    .unwrap_or_else(|| panic!("{:?}", observed.error)),
+                                cancelled
+                            );
+                            assert_eq!(interrupted.unwrap().result.unwrap()["requested"], true);
+                            let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
+                            let late = invoke(
+                                Command::AgentTurnAppend(AppendArgs {
+                                    handler: key.clone(),
+                                    attempt_id: attempt_id.clone(),
+                                    update: Update::Text {
+                                        delta: "must not be adopted".into(),
+                                    },
+                                }),
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            assert_eq!(late.result.unwrap(), cancelled);
+                            let finish = |outcome, backend_session| {
+                                Command::AgentTurnFinish(FinishArgs {
+                                    handler: key.clone(),
+                                    attempt_id: attempt_id.clone(),
+                                    outcome,
+                                    backend_session,
+                                })
+                            };
+                            let late = invoke(
+                                finish(Outcome::Completed, Some("must-not-save".into())),
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            assert_eq!(late.result.unwrap(), cancelled);
+                            let settle = finish(Outcome::Cancelled, None);
+                            let settled = invoke(settle.clone(), None).await.unwrap();
+                            assert_eq!(settled.result.unwrap(), cancelled);
+                            assert_eq!(
+                                invoke(settle, Some(settled.operation_id))
+                                    .await
+                                    .unwrap()
+                                    .result
+                                    .unwrap(),
+                                cancelled
+                            );
+                            break;
                         }
                     }
                     assert_eq!(
@@ -596,6 +658,15 @@ mod tests {
             let ask_run = asked["run_id"].as_str().unwrap().to_owned();
             let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: ask_run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
             assert!(waited.ok, "{:?}", waited.error);
+            let quiet = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "quiet cancellation".into() })).await.unwrap();
+            let quiet = quiet.result.unwrap_or_else(|| panic!("{:?}", quiet.error));
+            let quiet_run = quiet["run_id"].as_str().unwrap().to_owned();
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: quiet_run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
+            assert!(waited.ok, "{:?}", waited.error);
+            let quiet_witness = owner.db.call(move |db| {
+                Ok(db.query_row("SELECT u.state,u.answer_node_id IS NULL,a.state,json_extract(u.recovery_reason_json,'$.code') IS NULL FROM turn u JOIN model_attempt a ON a.turn_id=u.id WHERE u.run_id=?1", [&quiet_run], |r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?)))?)
+            }).await.unwrap();
+            assert_eq!(quiet_witness, ("stopped".into(), true, "cancelled".into(), true));
             let completion = control.agent_handlers.entries.lock().await["fixture"].completion.clone();
             let mut completion = completion;
             assert_eq!(completion.wait_for(Option::is_some).await.unwrap().as_ref().unwrap().exit_code, Some(0), "{}", std::fs::read_to_string(data.join("turn-child-panic.txt")).unwrap_or_default());

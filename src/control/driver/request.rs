@@ -428,7 +428,9 @@ impl Snapshot {
         if let Some(limit) = self.max_tokens {
             manifest["max_tokens"] = json!(limit);
         }
-        if self.clients.agent(&self.profile).is_none() {
+        if self.clients.agent(&self.profile).is_some() {
+            manifest["backend_kind"] = json!("agent");
+        } else {
             manifest["compaction_report_token"] =
                 serde_json::to_value(crate::compaction::a_state::begin_report_tx(
                     tx,
