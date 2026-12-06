@@ -521,16 +521,42 @@ mod tests {
             ('open','open','{}','deleted','pending','applied','now','{"reply":{"state":"pending"}}');"#).unwrap();
         // Exercise real root marking while the pending hold still exists;
         // the receipt phase independently settles replies to deleted targets.
-        db.execute("INSERT INTO gc_job VALUES('job','history',0,NULL,'pending',NULL)", []).unwrap();
+        db.execute(
+            "INSERT INTO gc_job VALUES('job','history',0,NULL,'pending',NULL)",
+            [],
+        )
+        .unwrap();
         let candidate = std::sync::Mutex::new(None);
-        let mut report = history_step(&mut db, "job", BATCH, &candidate, None, &Wakes::default()).unwrap();
+        let mut report =
+            history_step(&mut db, "job", BATCH, &candidate, None, &Wakes::default()).unwrap();
         let tx = db.transaction().unwrap();
-        let (cursor,): (String,) = tx.query_row("SELECT cursor_json FROM gc_job WHERE id='job'", [], |r| Ok((r.get(0)?,))).unwrap();
+        let (cursor,): (String,) = tx
+            .query_row("SELECT cursor_json FROM gc_job WHERE id='job'", [], |r| {
+                Ok((r.get(0)?,))
+            })
+            .unwrap();
         let mut progress = serde_json::from_str::<Progress>(&cursor).unwrap();
-        roots_step(&tx, "job", &mut progress, &mut report, BATCH, &std::sync::Mutex::new(None), None).unwrap();
-        let ids = tx.prepare("SELECT node_id FROM shellboy_gc_mark WHERE job_id='job' ORDER BY node_id").unwrap()
-          .query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
-        assert_eq!(ids, ["c341ea65-0f37-4bcc-883a-06acc79da2d7", "message", "pending"]);
+        roots_step(
+            &tx,
+            "job",
+            &mut progress,
+            &mut report,
+            BATCH,
+            &std::sync::Mutex::new(None),
+            None,
+        )
+        .unwrap();
+        let ids = tx
+            .prepare("SELECT node_id FROM shellboy_gc_mark WHERE job_id='job' ORDER BY node_id")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            ids,
+            ["c341ea65-0f37-4bcc-883a-06acc79da2d7", "message", "pending"]
+        );
     }
 
     #[test]

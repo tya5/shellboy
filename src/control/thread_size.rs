@@ -10,8 +10,6 @@ const BATCH: usize = 512;
 
 use crate::history::reachability::{LIVE_THREAD_ROOTS, MEASURED_THREAD_ROOTS, RETAINED_EDGES};
 
-
-
 const SHARED: &str = "EXISTS(
     WITH RECURSIVE consumers(id) AS (
         SELECT {node}
