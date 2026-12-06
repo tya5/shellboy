@@ -1,6 +1,7 @@
 //! Per-Thread model/tool loop. A long wait keeps its IPC slot for the whole wait.
 mod adoption;
 mod context_tail;
+pub(super) mod delegated;
 use crate::compaction::boundary::WaitCancellation;
 pub(crate) use context_tail::minimum_budget as context_tail_minimum_budget;
 mod notification_admission;
@@ -100,7 +101,6 @@ async fn admit_attempt(
     .await
 }
 
-#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn admit_attempt_with_digest(
     control: &Arc<Control>,
@@ -242,6 +242,24 @@ async fn drive_inner(
         retry_budget.observe(&snapshot.turn, snapshot.generation);
         if let Err(error) = control.gc.require_capacity().await {
             return fail_turn(&control, &snapshot, error).await;
+        }
+        if let Some(generation) = snapshot.clients.agent(&snapshot.profile).cloned() {
+            let refreshed = instructions
+                .refresh(&control, snapshot, &request_slot)
+                .await?;
+            if let Some(snapshot) = refreshed
+                && !turn_binding.cancel.is_cancelled()
+            {
+                delegated::drive(
+                    &control,
+                    &snapshot,
+                    &turn_binding.cancel,
+                    generation,
+                    instructions.body(),
+                )
+                .await?;
+            }
+            continue;
         }
         // Safe request boundary: tool groups are complete and no request is in
         // flight. A reported input over the threshold compacts here, one step

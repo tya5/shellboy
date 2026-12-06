@@ -13,6 +13,10 @@ use serde::{Deserialize, Serialize};
 pub enum Command {
     #[serde(rename = "agent.turn.wait")]
     AgentTurnWait(crate::agent::WaitArgs),
+    #[serde(rename = "agent.turn.append")]
+    AgentTurnAppend(crate::agent::AppendArgs),
+    #[serde(rename = "agent.turn.finish")]
+    AgentTurnFinish(crate::agent::FinishArgs),
     #[serde(rename = "agent.check.finish")]
     AgentCheckFinish(crate::agent::CheckFinishArgs),
     #[serde(rename = "draft.image")]
@@ -281,6 +285,8 @@ impl Command {
             Self::ModelList(_) => "model.list",
             Self::AgentTurnWait(_) => "agent.turn.wait",
             Self::AgentCheckFinish(_) => "agent.check.finish",
+            Self::AgentTurnAppend(_) => "agent.turn.append",
+            Self::AgentTurnFinish(_) => "agent.turn.finish",
             Self::ThreadList(_) => "thread.list",
             Self::ThreadGet(_) => "thread.get",
             Self::ThreadSize(_) => "thread.size",
@@ -403,7 +409,11 @@ impl Command {
         match self {
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
-            Self::OperationCancel(_) | Self::AgentTurnWait(_) | Self::AgentCheckFinish(_) => false,
+            Self::OperationCancel(_)
+            | Self::AgentTurnWait(_)
+            | Self::AgentCheckFinish(_)
+            | Self::AgentTurnAppend(_)
+            | Self::AgentTurnFinish(_) => false,
             Self::ThreadPrune(args) => args.dry_run,
             Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
             Self::DraftGet(_) | Self::DraftList(_) | Self::DraftRestore(_) => true,

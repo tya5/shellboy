@@ -3059,6 +3059,8 @@ impl OperationId {
             | Command::CredentialsClear(_)
             | Command::ConnectionTest(_)
             | Command::AgentTurnWait(_)
+            | Command::AgentTurnAppend(_)
+            | Command::AgentTurnFinish(_)
             | Command::AgentCheckFinish(_)
             | Command::IdResolve(_)
             | Command::HistoryRecall(_)

@@ -37,7 +37,7 @@ pub(super) struct DelegatedFinish {
 }
 
 /// An external tool observation has no native shell execution identity.
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub(super) struct DelegatedToolResult {
     pub(super) call_id: String,
     pub(super) output: String,

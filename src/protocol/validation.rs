@@ -1562,6 +1562,14 @@ impl Validate for Command {
             }
             Self::ConnectionTest(a) => a.validate(),
             Self::AgentTurnWait(a) => validate_handler(&a.handler),
+            Self::AgentTurnAppend(a) => validate_agent_attempt(&a.handler, &a.attempt_id),
+            Self::AgentTurnFinish(a) => {
+                validate_agent_attempt(&a.handler, &a.attempt_id)?;
+                if a.backend_session.as_ref().is_some_and(|s| s.len() > 8192) {
+                    return Err(invalid("backend session exceeds byte limit"));
+                }
+                Ok(())
+            }
             Self::AgentCheckFinish(a) => {
                 validate_handler(&a.handler)?;
                 uuid::Uuid::parse_str(&a.check_id)
@@ -1571,6 +1579,16 @@ impl Validate for Command {
             Self::EventsWait(a) => a.validate(),
         }
     }
+}
+
+fn validate_agent_attempt(
+    handler: &shellboy_protocol::agent::HandlerKey,
+    attempt: &str,
+) -> Result<(), ApiError> {
+    validate_handler(handler)?;
+    uuid::Uuid::parse_str(attempt)
+        .map(|_| ())
+        .map_err(|_| invalid("invalid attempt_id"))
 }
 
 fn validate_dimensions(dimensions: Option<usize>) -> Result<(), ApiError> {

@@ -4,6 +4,7 @@ use crate::{
     model::http::AgentGeneration,
     shell::{ShellCompletion, ShellExecution, ShellHandle},
 };
+use driver::delegated::{TurnCall, TurnLane};
 use shellboy_protocol::agent::{CheckFinishArgs, CheckReport, HandlerKey};
 use tokio::sync::watch;
 
@@ -18,6 +19,7 @@ struct Handler {
     handle: ShellHandle,
     completion: watch::Receiver<Option<ShellCompletion>>,
     check: Option<Check>,
+    turns: Vec<TurnLane>,
 }
 
 struct Check {
@@ -32,11 +34,13 @@ fn failure(message: &'static str) -> ApiError {
     ApiError::new(ErrorCode::InvalidState, message)
 }
 
-fn wake(connection: &str) -> wait::wakes::Key {
+pub(super) fn wake(connection: &str) -> wait::wakes::Key {
     wait::wakes::Key::AgentHandler(connection.into())
 }
 
-async fn confirm_cleanup(mut completion: watch::Receiver<Option<ShellCompletion>>) -> bool {
+pub(super) async fn confirm_cleanup(
+    mut completion: watch::Receiver<Option<ShellCompletion>>,
+) -> bool {
     completion
         .wait_for(Option::is_some)
         .await
@@ -66,7 +70,7 @@ impl AgentHandlers {
 }
 
 impl Control {
-    fn require_agent_generation(
+    pub(super) fn require_agent_generation(
         &self,
         connection: &str,
         expected: &AgentGeneration,
@@ -144,6 +148,7 @@ impl Control {
                     handle,
                     completion,
                     check: None,
+                    turns: Vec::new(),
                 },
             );
         }
@@ -198,6 +203,51 @@ impl Control {
         }
     }
 
+    pub(super) async fn publish_agent_turn(
+        &self,
+        connection: &str,
+        generation: AgentGeneration,
+        lane: TurnLane,
+    ) -> Result<watch::Receiver<Option<ShellCompletion>>, ApiError> {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        let handler = self
+            .ensure_agent_handler(&mut entries, connection, generation)
+            .await?;
+        // Unclaimed work whose driver retired has no pull to replay.
+        handler
+            .turns
+            .retain(|turn| turn.pull.is_some() || !turn.commands.is_closed());
+        if handler.turns.len() >= 256 {
+            return Err(failure("Agent handler work limit reached"));
+        }
+        handler.turns.push(lane);
+        self.waits.keyed.publish([wake(connection)]);
+        Ok(handler.completion.clone())
+    }
+
+    pub(super) async fn update_agent_turn(
+        &self,
+        key: HandlerKey,
+        attempt: &str,
+        call: TurnCall,
+    ) -> Result<Value, ApiError> {
+        let sender = {
+            let mut entries = self.agent_handlers.entries.lock().await;
+            let handler = exact_handler(&mut entries, &key)?;
+            self.require_agent_generation(&key.connection, &handler.generation)?;
+            let turn = handler
+                .turns
+                .iter()
+                .find(|turn| turn.attempt == attempt && turn.pull.is_some())
+                .ok_or_else(|| failure("Agent Turn was not granted to this handler"))?;
+            if let Some(finished) = turn.terminal.get() {
+                return finished.reply(call);
+            }
+            turn.commands.clone()
+        };
+        driver::delegated::call(&sender, call).await
+    }
+
     pub(super) async fn wait_agent_handler(
         &self,
         key: HandlerKey,
@@ -211,12 +261,33 @@ impl Control {
                 let mut entries = self.agent_handlers.entries.lock().await;
                 let handler = exact_handler(&mut entries, &key)?;
                 self.require_agent_generation(&key.connection, &handler.generation)?;
+                if let Some(turn) = handler
+                    .turns
+                    .iter()
+                    .find(|turn| turn.pull.as_deref() == Some(&pull))
+                {
+                    if turn.cancel.is_cancelled() || turn.commands.is_closed() {
+                        return Ok(json!({"kind":"cancelled","attempt_id":turn.attempt}));
+                    }
+                    return driver::delegated::call(&turn.commands, TurnCall::Grant).await;
+                }
                 if let Some(check) = &mut handler.check
                     && check.report.borrow().is_none()
                     && check.pull.as_ref().is_none_or(|previous| previous == &pull)
                 {
                     check.pull = Some(pull);
                     return Ok(json!({"kind":"check","check_id":check.id}));
+                }
+                if let Some(turn) = handler.turns.iter_mut().find(|turn| {
+                    turn.pull.is_none() && !turn.cancel.is_cancelled() && !turn.commands.is_closed()
+                }) {
+                    turn.pull = Some(pull);
+                    return driver::delegated::call(&turn.commands, TurnCall::Grant).await;
+                }
+                if let Some(turn) = handler.turns.iter().find(|turn| {
+                    turn.pull.is_some() && turn.cancel.is_cancelled() && !turn.commands.is_closed()
+                }) {
+                    return Ok(json!({"kind":"cancelled","attempt_id":turn.attempt}));
                 }
                 handler.completion.clone()
             };
@@ -332,6 +403,152 @@ mod tests {
                     .unwrap();
                 assert_eq!(reply["kind"], "reported");
             });
+    }
+
+    #[test]
+    fn turn_child() {
+        use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, Update};
+        let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+            return;
+        };
+        let key = HandlerKey {
+            connection: "fixture".into(),
+            token,
+        };
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let invoke = |command, operation| crate::ipc::call(&data, command, operation, None);
+                let wait = Command::AgentTurnWait(WaitArgs {
+                    handler: key.clone(),
+                });
+                let first = invoke(wait.clone(), None).await.unwrap();
+                let grant = first.result.unwrap_or_else(|| panic!("{:?}", first.error));
+                assert_eq!(grant["kind"], "turn");
+                assert!(grant["input"].to_string().contains("fixture input"));
+                assert_eq!(
+                    invoke(wait, Some(first.operation_id))
+                        .await
+                        .unwrap()
+                        .result
+                        .unwrap(),
+                    grant
+                );
+                let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
+                let append = |update| {
+                    Command::AgentTurnAppend(AppendArgs {
+                        handler: key.clone(),
+                        attempt_id: attempt_id.clone(),
+                        update,
+                    })
+                };
+                let text = append(Update::Text {
+                    delta: "delegated answer".into(),
+                });
+                let acknowledged = invoke(text.clone(), None).await.unwrap();
+                assert_eq!(acknowledged.result.unwrap()["kind"], "accepted");
+                assert_eq!(
+                    invoke(text, Some(acknowledged.operation_id.clone()))
+                        .await
+                        .unwrap()
+                        .result
+                        .unwrap()["kind"],
+                    "accepted"
+                );
+                assert_eq!(
+                    invoke(
+                        append(Update::Text {
+                            delta: "changed".into()
+                        }),
+                        Some(acknowledged.operation_id)
+                    )
+                    .await
+                    .unwrap()
+                    .error
+                    .unwrap()
+                    .code,
+                    ErrorCode::OperationConflict
+                );
+                for update in [
+                    Update::ToolCall {
+                        call_id: "external".into(),
+                        name: "fixture".into(),
+                        arguments: "{}".into(),
+                    },
+                    Update::ToolResult {
+                        call_id: "external".into(),
+                        output: "delegated tool result".into(),
+                    },
+                ] {
+                    let response = invoke(append(update), None).await.unwrap();
+                    assert_eq!(
+                        response
+                            .result
+                            .unwrap_or_else(|| panic!("{:?}", response.error))["kind"],
+                        "accepted"
+                    );
+                }
+                let finish = Command::AgentTurnFinish(FinishArgs {
+                    handler: key,
+                    attempt_id,
+                    outcome: Outcome::Completed,
+                    backend_session: Some("fixture-session".into()),
+                });
+                let response = invoke(finish.clone(), None).await.unwrap();
+                assert_eq!(
+                    response
+                        .result
+                        .unwrap_or_else(|| panic!("{:?}", response.error))["kind"],
+                    "reported"
+                );
+                assert_eq!(
+                    invoke(finish, Some(response.operation_id))
+                        .await
+                        .unwrap()
+                        .result
+                        .unwrap()["kind"],
+                    "reported"
+                );
+            });
+    }
+
+    #[tokio::test]
+    async fn native_handler_adopts_an_ordinary_turn() {
+        crate::test_watchdog::watchdog("native delegated Turn", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(), "--exact".into(), "control::agent_handlers::tests::turn_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let invoke = |command| crate::ipc::call(&data, command, None, None);
+            let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None })).await.unwrap();
+            let thread = created.result.unwrap_or_else(|| panic!("{:?}", created.error))["thread_id"].as_str().unwrap().to_owned();
+            let accepted = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "fixture input".into() })).await.unwrap();
+            let accepted = accepted.result.unwrap_or_else(|| panic!("{:?}", accepted.error));
+            let run = accepted["run_id"].as_str().unwrap().to_owned();
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
+            assert!(waited.ok, "{:?}", waited.error);
+            let completion = control.agent_handlers.entries.lock().await["fixture"].completion.clone();
+            let mut completion = completion;
+            assert_eq!(completion.wait_for(Option::is_some).await.unwrap().as_ref().unwrap().exit_code, Some(0));
+            let witness = owner.db.call(move |db| {
+                Ok(db.query_row("SELECT r.state,t.backend_session,json_extract(a.payload_json,'$.output[0].content[0].text'),json_extract(o.payload_json,'$.item.output') FROM run r JOIN thread t ON t.id=r.thread_id JOIN turn u ON u.run_id=r.id JOIN node a ON a.id=u.answer_node_id JOIN node o ON o.turn_id=u.id AND o.kind='tool_result' WHERE r.id=?1 AND t.id=?2", rusqlite::params![run,thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?)
+            }).await.unwrap();
+            assert_eq!(witness, ("completed".into(), "fixture-session".into(), "delegated answer".into(), "delegated tool result".into()));
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
     }
 
     #[tokio::test]
