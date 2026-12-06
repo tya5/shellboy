@@ -3506,14 +3506,15 @@ async fn backend_session_is_atomic_with_answer_adoption() {
     );
     let response = model::ModelResponse::completed(json!({
         "id":"agent-answer", "status":"completed", "output":[
-            {"type":"message", "role":"assistant", "content":[{"type":"output_text","text":"answer"}]}
+            {"type":"message", "role":"assistant", "content":[{"type":"output_text","text":"answer"}]},
+            {"type":"function_call","call_id":"external-call","name":"fixture","arguments":"{}"}
         ]
     }), true).unwrap();
     control.store.database.call(|db| {
-        db.execute_batch("CREATE TRIGGER refuse_agent_answer BEFORE INSERT ON node WHEN NEW.kind='assistant_response' BEGIN SELECT RAISE(ABORT, 'fixture answer write refused'); END;")?;
+        db.execute_batch("CREATE TRIGGER refuse_agent_result BEFORE INSERT ON node WHEN NEW.kind='tool_result' BEGIN SELECT RAISE(ABORT, 'fixture tool result write refused'); END;")?;
         Ok(())
     }).await.unwrap();
-    let adopt = |operation: &str, session: &str| {
+    let adopt = |operation: &str, session: &str, result: &str| {
         adoption::adopt_answer(
             &control,
             &snapshot,
@@ -3526,6 +3527,10 @@ async fn backend_session_is_atomic_with_answer_adoption() {
                 delegated: Some(adoption::DelegatedFinish {
                     operation: operation.into(),
                     backend_session: Some(session.into()),
+                    tool_results: vec![adoption::DelegatedToolResult {
+                        call_id: "external-call".into(),
+                        output: result.into(),
+                    }],
                 }),
             },
         )
@@ -3544,30 +3549,68 @@ async fn backend_session_is_atomic_with_answer_adoption() {
                 [&turn],
                 |r| r.get::<_, i64>(0),
             )?;
-            Ok((session, answer_count))
+            let external_result = db.query_row(
+                "SELECT json_extract(n.payload_json,'$.item.output') FROM tool_result r JOIN tool_call c ON c.group_id=r.group_id AND c.call_id=r.call_id JOIN tool_group g ON g.id=r.group_id JOIN node n ON n.id=r.node_id JOIN thread_path p ON p.node_id=n.id WHERE g.turn_id=?1 AND p.thread_id=?2 AND c.call_id='external-call' AND c.tool_name='fixture' AND c.operation_id IS NULL AND c.state='completed' AND g.state='completed'",
+                params![turn,thread],
+                |r| r.get::<_, String>(0),
+            ).optional()?;
+            let shell_count = db.query_row("SELECT count(*) FROM shell_execution WHERE turn_id=?1", [&turn], |r| r.get::<_,i64>(0))?;
+            Ok((session, answer_count, external_result, shell_count))
         })
     };
-    assert!(adopt("finish", "opaque-session").await.is_err());
-    assert_eq!(read().await.unwrap(), (None, 0));
+    assert!(
+        adopt("finish", "opaque-session", "external output")
+            .await
+            .is_err()
+    );
+    assert_eq!(read().await.unwrap(), (None, 0, None, 0));
     control
         .store
         .database
         .call(|db| {
-            db.execute_batch("DROP TRIGGER refuse_agent_answer")?;
+            db.execute_batch("DROP TRIGGER refuse_agent_result")?;
             Ok(())
         })
         .await
         .unwrap();
-    assert!(adopt("finish", "opaque-session").await.unwrap());
-    assert_eq!(read().await.unwrap(), (Some("opaque-session".into()), 1));
-    assert!(adopt("finish", "opaque-session").await.unwrap());
-    for (operation, session) in [("finish", "changed"), ("different", "opaque-session")] {
+    assert!(
+        adopt("finish", "opaque-session", "external output")
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        read().await.unwrap(),
+        (
+            Some("opaque-session".into()),
+            1,
+            Some("external output".into()),
+            0
+        )
+    );
+    assert!(
+        adopt("finish", "opaque-session", "external output")
+            .await
+            .unwrap()
+    );
+    for (operation, session, result) in [
+        ("finish", "changed", "external output"),
+        ("different", "opaque-session", "external output"),
+        ("finish", "opaque-session", "changed output"),
+    ] {
         assert_eq!(
-            adopt(operation, session).await.unwrap_err().code,
+            adopt(operation, session, result).await.unwrap_err().code,
             ErrorCode::OperationConflict
         );
     }
-    assert_eq!(read().await.unwrap(), (Some("opaque-session".into()), 1));
+    assert_eq!(
+        read().await.unwrap(),
+        (
+            Some("opaque-session".into()),
+            1,
+            Some("external output".into()),
+            0
+        )
+    );
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
 }

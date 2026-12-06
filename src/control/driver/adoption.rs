@@ -33,6 +33,77 @@ pub(super) struct AdoptionEffects {
 pub(super) struct DelegatedFinish {
     pub(super) operation: String,
     pub(super) backend_session: Option<String>,
+    pub(super) tool_results: Vec<DelegatedToolResult>,
+}
+
+/// An external tool observation has no native shell execution identity.
+#[derive(serde::Serialize)]
+pub(super) struct DelegatedToolResult {
+    pub(super) call_id: String,
+    pub(super) output: String,
+}
+
+fn save_delegated_tools(
+    tx: &rusqlite::Transaction<'_>,
+    index: &crate::index::IndexService,
+    current: &Snapshot,
+    attempt: &str,
+    group: &str,
+    output: &[Value],
+    results: &[DelegatedToolResult],
+) -> Result<(), crate::storage::StorageError> {
+    let mut by_call = results
+        .iter()
+        .map(|result| (result.call_id.as_str(), result))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mismatch = || {
+        ApiError::new(
+            ErrorCode::InvalidArgument,
+            "Delegated tool calls and results do not match",
+        )
+    };
+    if by_call.len() != results.len() {
+        return Err(mismatch().into());
+    }
+    tx.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES(?1,?2,?3,'completed',?4)", params![group,attempt,current.turn,now()])?;
+    for (ordinal, item) in output
+        .iter()
+        .filter(|item| item["type"] == "function_call")
+        .enumerate()
+    {
+        let call = item["call_id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(mismatch)?;
+        let name = item["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(mismatch)?;
+        let arguments = item["arguments"].as_str().ok_or_else(mismatch)?;
+        let result = by_call.remove(call).ok_or_else(mismatch)?;
+        let node = id();
+        tx.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state) VALUES(?1,?2,?3,?4,?5,'completed')", params![group,call,ordinal as i64,name,arguments])?;
+        history::append_node(
+            tx,
+            &current.thread,
+            &node,
+            Some(&current.turn),
+            "tool_result",
+            &json!({"item":{"type":"function_call_output","call_id":call,"output":result.output},"group_id":group}),
+            &now(),
+        )?;
+        tx.execute(
+            "INSERT INTO tool_result(group_id,call_id,node_id,status) VALUES(?1,?2,?3,'completed')",
+            params![group, call, node],
+        )?;
+        index
+            .authorize_new_tx(tx, &[node])
+            .map_err(crate::storage::StorageError::from)?;
+    }
+    if !by_call.is_empty() {
+        return Err(mismatch().into());
+    }
+    Ok(())
 }
 
 pub(super) async fn adopt_answer(
@@ -65,12 +136,18 @@ pub(super) async fn adopt_answer(
     let output = response.output.clone();
     let output_limit = response.output_limit.clone();
     let is_output_limited = output_limit.is_some();
-    let group_id = group;
+    let group_id =
+        if delegated.is_some() && output.iter().any(|item| item["type"] == "function_call") {
+            Some(id())
+        } else {
+            group
+        };
     let attempt_id = attempt.to_owned();
     let delegated = delegated.map(|finish| {
         let digest = crate::digest::sha256_hex(
             json!({
                 "response":response.raw,"backend_session":finish.backend_session,
+                "tool_results":finish.tool_results,
             })
             .to_string(),
         );
@@ -140,7 +217,14 @@ pub(super) async fn adopt_answer(
             for (ordinal,item)in output.iter().enumerate(){tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_id,item_type,phase,status,payload_json,node_id)VALUES(?1,?2,?3,?4,?5,'completed',?6,?7)",params![attempt_id,ordinal as i64,item.get("id").and_then(Value::as_str),item.get("type").and_then(Value::as_str).unwrap_or("unknown"),item.get("phase").and_then(Value::as_str),item.to_string(),node])?;}
             for receipt in &current.receipts{tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",params![receipt,now()])?;}
             for event in &current.events{crate::control::message_delivery::settle_notification_tx(&tx,event,&current.run,Some(&attempt_id))?;}
-            let completed = if let Some(group)=&group_id{
+            let completed = if let Some((finish, _, _)) = &delegated {
+                if let Some(group) = &group_id {
+                    save_delegated_tools(&tx, &index, &current, &attempt_id, group, &output, &finish.tool_results)?;
+                } else if !finish.tool_results.is_empty() {
+                    return Err(ApiError::new(ErrorCode::InvalidArgument, "Delegated tool results have no calls").into());
+                }
+                crate::control::state::complete_answer_turn(&tx, &current.turn, &node)?
+            } else if let Some(group)=&group_id{
                 tx.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)VALUES(?1,?2,?3,'running',?4)",params![group,attempt_id,current.turn,now()])?;
                 for (ordinal,item)in output.iter().filter(|v|v.get("type").and_then(Value::as_str)==Some("function_call")).enumerate(){tx.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)VALUES(?1,?2,?3,'shell',?4,'pending')",params![group,item["call_id"].as_str().unwrap_or(""),ordinal as i64,item["arguments"].as_str().unwrap_or("{}")])?;}
                 false
