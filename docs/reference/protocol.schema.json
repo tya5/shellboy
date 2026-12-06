@@ -2264,6 +2264,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/FileReadArgs"
+            },
+            "command": {
+              "const": "file.read",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/HistoryReadArgs"
             },
             "command": {
@@ -4990,6 +5006,67 @@
         "retry_suppressed"
       ],
       "type": "string"
+    },
+    "FileIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "modified_at": {
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "volume": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "volume",
+        "file",
+        "size",
+        "modified_at"
+      ],
+      "type": "object"
+    },
+    "FileKind": {
+      "enum": [
+        "regular"
+      ],
+      "type": "string"
+    },
+    "FileReadArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "expected": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FileIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "offset": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
     },
     "Hello": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -13475,6 +13552,35 @@
           "additionalProperties": false,
           "properties": {
             "args": {
+              "$ref": "#/definitions/FileReadArgs"
+            },
+            "command": {
+              "const": "file.read",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
               "$ref": "#/definitions/HistoryReadArgs"
             },
             "command": {
@@ -20995,6 +21101,35 @@
         "retention_changed"
       ],
       "title": "EventsWaitResult",
+      "type": "object"
+    },
+    "file.read": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "bytes_base64": {
+          "type": "string"
+        },
+        "identity": {
+          "$ref": "#/definitions/FileIdentity"
+        },
+        "kind": {
+          "$ref": "#/definitions/FileKind"
+        },
+        "next_offset": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "identity",
+        "kind",
+        "bytes_base64"
+      ],
+      "title": "FilePage",
       "type": "object"
     },
     "history.export": {
