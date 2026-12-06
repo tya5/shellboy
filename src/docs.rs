@@ -234,6 +234,13 @@ pub fn documents() -> Vec<Document> {
             include_str!("../docs/guides/README.md"),
         ),
         document(
+            "shellboy/readme",
+            "shellboy",
+            "Shellboy README",
+            "Product overview and optional companion projects",
+            include_str!("../README.md"),
+        ),
+        document(
             "shellboy/user-guide",
             "shellboy/start",
             "User Guide",
