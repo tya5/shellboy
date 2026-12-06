@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import sqlite3
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,6 +14,14 @@ spec.loader.exec_module(checks)
 
 
 class ReleaseUpgradeTests(unittest.TestCase):
+    def test_workspace_version_uses_named_toml_field(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / 'Cargo.toml'
+            manifest.write_text("[package.metadata]\nversion = 'not-the-product'\n"
+                                "[workspace.package]\nversion='1.2.3' # product\n",
+                                encoding='utf-8')
+            self.assertEqual(checks.workspace_version(manifest), '1.2.3')
+
     def fixture(self, schema=16):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)

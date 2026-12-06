@@ -19,12 +19,18 @@ import struct
 import subprocess
 import threading
 import time
+import tomllib
 
 from release_version import verify_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CARGO_VERSION = next(line.split('"')[1] for line in (ROOT / 'Cargo.toml').read_text(encoding='utf-8').splitlines() if line.startswith('version = '))
+def workspace_version(manifest):
+    with manifest.open('rb') as cargo:
+        return tomllib.load(cargo)['workspace']['package']['version']
+
+
+CARGO_VERSION = workspace_version(ROOT / 'Cargo.toml')
 MIGRATIONS = ROOT / 'migrations'
 DERIVED = {version: next(MIGRATIONS.glob(f'{version:04d}_*.sql'))
            for version in (15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41)}

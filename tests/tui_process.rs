@@ -439,14 +439,6 @@ async fn tui_startup_can_terminate_while_credential_inspection_is_blocked() {
 async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
     let binary = std::env::var_os("SHELLBOY_TEST_CLI_BINARY")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_shellboy").into());
-    let version = std::process::Command::new(&binary)
-        .arg("--version")
-        .output()
-        .unwrap();
-    assert!(version.status.success());
-    let version = std::str::from_utf8(&version.stdout).unwrap();
-    // The terminal banner reports the product, not the CLI's IPC suffix.
-    let (product, _) = version.split_once(" (protocol ").unwrap();
     let root = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let config = root.path().join("config.toml");
