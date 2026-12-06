@@ -174,12 +174,17 @@ qualified IDs verbatim, so Core can refuse a stale ID. To observe cancellation o
 new work, send `agent.turn.wait` with the claimed `args.attempt_id` on a
 separate relay from any concurrent requests. Omit that field to pull work.
 To launch a Thread's agent process, call `agent.process.issue` with the live
-claim's `attempt_id` and a new `<operation_epoch>:<uuid>` `launch_id`. Read
-the operation epoch from a qualified pull response. Core returns the
-ordinary origin tuple and token for the agent process environment. Keep the
-launch tuple fixed across Turns. After the process exits, report that exact
-`launch_id` with `agent.process.retire`. Exact replay cannot revive a retired
-launch. The token is not a shell record and must not be logged.
+claim's `attempt_id` and a new plain UUID `launch_id`. The relay qualifies both
+IDs on the issue request's connection. The successful response includes the
+ordinary origin tuple and token plus the qualified `result.launch_id`. Keep
+that launch ID fixed across Turns and use it for exact issue replay and
+`agent.process.retire` after the process exits. Exact replay cannot revive a
+retired launch. The token is not a shell record and must not be logged.
+If the exchange fails before qualification, the relay returns the incoming
+operation ID and indicates that nothing was sent. If delivery is uncertain,
+it returns the qualified operation ID and, for a process operation, the
+qualified `error.details.launch_id`. Preserve those IDs; do not resubmit
+possibly applied work under fresh IDs. The relay does not retry.
 Use `agent.turn.append` with `kind: "tool_approval"`, the existing `call_id`,
 and `decision: "allowed"` or `"denied"` to record an automatic handler policy
 outcome between the tool call and its result. Core records it with the adopted

@@ -1723,14 +1723,43 @@ mod tests {
                 assert_eq!(grant["thread_id"], competing_thread);
                 assert_eq!(grant["run_id"], next_run);
                 if number == 0 {
-                    let issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), launch_id: control.store.operation_epoch.mint() };
-                    let (value, operation) = invoke(Command::AgentProcessIssue(issue.clone()), None).await;
+                    let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
+                    let relay = async |command, id: String| {
+                        let bytes = serde_json::to_vec(&crate::protocol::Request::new(id, command)).unwrap();
+                        crate::ipc::relay_line(Ok(&endpoint), &bytes).await
+                    };
+                    let independent_run = send(&quiet_thread, "independent across epoch roll").await;
+                    let (independent, _) = invoke(pull(None), None).await;
+                    assert_eq!(independent["run_id"], independent_run);
+                    let old_epoch = owner.operation_epoch.current();
+                    let stale_pull = owner.operation_epoch.mint();
+                    let nonce = uuid::Uuid::new_v4().to_string();
+                    let mut issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), launch_id: format!("{old_epoch}:{nonce}") };
+                    owner.operation_epoch.roll();
+                    let stale = relay(pull(None), stale_pull.clone()).await;
+                    assert_eq!(stale.operation_id, stale_pull);
+                    assert_eq!(stale.error.unwrap().code, ErrorCode::OperationExpired);
+                    let stale = relay(Command::AgentProcessIssue(issue.clone()), "stale-launch".into()).await;
+                    assert_eq!(stale.error.unwrap().code, ErrorCode::OperationExpired);
+                    issue.launch_id = nonce.clone();
+                    let response = relay(Command::AgentProcessIssue(issue.clone()), "fresh-launch".into()).await;
+                    assert!(response.ok, "{:?}", response.error);
+                    let value = response.result.unwrap();
+                    assert_eq!(value["launch_id"], format!("{}:{nonce}", owner.operation_epoch.current()));
+                    issue.launch_id = value["launch_id"].as_str().unwrap().into();
                     let origin: Origin = serde_json::from_value(value.clone()).unwrap();
                     assert_eq!(origin.thread_id, competing_thread);
                     assert_eq!(origin.run_id, next_run);
                     assert_eq!(origin.turn_id, grant["turn_id"]);
                     assert_ne!(origin.execution_id, issue.launch_id);
-                    assert_eq!(invoke(Command::AgentProcessIssue(issue.clone()), Some(operation)).await.0, value);
+                    assert_eq!(relay(Command::AgentProcessIssue(issue.clone()), response.operation_id).await.result.unwrap(), value);
+                    let append = Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
+                        handler: handler.clone(), attempt_id: independent["attempt_id"].as_str().unwrap().into(),
+                        update: shellboy_protocol::agent::Update::Text { delta: "still working".into() },
+                    });
+                    assert_eq!(relay(append, "independent-append".into()).await.result.unwrap()["kind"], "accepted");
+                    assert_eq!(relay(finish(&independent, Outcome::Completed), "independent-finish".into()).await.result.unwrap()["kind"], "reported");
+                    wait_run(independent_run).await;
                     launch = Some((issue, origin));
                 }
                 assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
@@ -1773,7 +1802,12 @@ mod tests {
             wait_run(reminder["run_id"].as_str().unwrap().into()).await;
             let (message, reminder) = ask("must remain open after process exit").await;
             let retire = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: issue.launch_id.clone() });
-            let (retired, op) = invoke(retire.clone(), None).await;
+            let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
+            let bytes = serde_json::to_vec(&crate::protocol::Request::new("retire-launch", retire.clone())).unwrap();
+            let retired = crate::ipc::relay_line(Ok(&endpoint), &bytes).await;
+            let op = retired.operation_id;
+            let mut retired = retired.result.unwrap();
+            assert_eq!(retired.as_object_mut().unwrap().remove("launch_id").unwrap(), issue.launch_id);
             assert_eq!(retired["kind"], "retired");
             assert_eq!(invoke(retire, Some(op)).await.0, retired);
             let refused = crate::ipc::call(&data, reply(message.clone()), None, Some(origin)).await.unwrap();

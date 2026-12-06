@@ -3725,6 +3725,21 @@ async fn handler_connect_relays_native_envelopes_in_order() {
     qualified.operation_id = format!("{}:relay-append", owner.operation_epoch.current());
     let mut stale = expected.clone();
     stale.operation_id = format!("{}.previous:relay-append", endpoint.instance_id);
+    let Command::AgentTurnAppend(append) = &expected.command else {
+        unreachable!()
+    };
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let uncertain = Request::new(
+        "lost-launch",
+        Command::AgentProcessIssue(shellboy_protocol::agent::ProcessIssueArgs {
+            handler: append.handler.clone(),
+            attempt_id: append.attempt_id.clone(),
+            launch_id: nonce.clone(),
+        }),
+    );
+    let epoch = owner.operation_epoch.current();
+    let issued_operation = format!("{epoch}:lost-launch");
+    let issued_launch = format!("{epoch}:{nonce}");
     let mut wrong_version = expected.clone();
     wrong_version.protocol_version += 1;
     wrong_version.operation_id = "version-check".into();
@@ -3751,6 +3766,21 @@ async fn handler_connect_relays_native_envelopes_in_order() {
             .send(Response::failure(
                 stale.operation_id.clone(),
                 ApiError::new(ErrorCode::OperationExpired, "fixture stale epoch"),
+            ))
+            .unwrap();
+        let item = incoming.recv().await.unwrap();
+        let mut sent = uncertain.clone();
+        sent.operation_id.clone_from(&issued_operation);
+        let Command::AgentProcessIssue(args) = &mut sent.command else {
+            unreachable!()
+        };
+        args.launch_id.clone_from(&issued_launch);
+        assert_eq!(item.request, sent);
+        // The native exchange must reject a response not correlated to the sent ID.
+        item.reply
+            .send(Response::success(
+                "another-operation",
+                serde_json::json!({}),
             ))
             .unwrap();
     };
@@ -3780,10 +3810,19 @@ async fn handler_connect_relays_native_envelopes_in_order() {
         write(&mut input, &replay).await;
         assert_eq!(read().await, accepted);
         write(&mut input, &stale).await;
+        write(&mut input, &uncertain).await;
         drop(input);
         let refused = read().await;
         assert_eq!(refused.operation_id, stale.operation_id);
         assert_eq!(refused.error.unwrap().code, ErrorCode::OperationExpired);
+        let lost = read().await;
+        assert_eq!(lost.operation_id, issued_operation);
+        let error = lost.error.unwrap();
+        let details = error.details.unwrap();
+        assert_eq!(details["operation_id"], issued_operation);
+        assert_eq!(details["launch_id"], issued_launch);
+        assert_eq!(details["request_may_have_been_applied"], true);
+        assert!(error.hint.unwrap().contains("qualified identities"));
         assert!(replies.next_line().await.unwrap().is_none());
         assert!(child.wait().await.unwrap().success());
     };

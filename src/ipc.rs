@@ -19,6 +19,8 @@ use tokio_util::sync::CancellationToken;
 #[cfg(unix)]
 mod handler_relay;
 pub use handler_relay::relay_handler_stdio;
+#[cfg(test)]
+pub(crate) use handler_relay::relay_line;
 mod peer;
 mod server;
 pub use server::LocalServer;
@@ -477,15 +479,55 @@ impl ReadEndpoint {
         connect(self.0.clone(), command, operation_id, origin).await
     }
 
-    async fn relay_call(&self, mut request: Request) -> Result<Response<Value>, ApiError> {
-        let mut stream = open_transport(&self.0, true)
-            .await?
-            .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
-        let welcome = exchange_hello(&mut stream, &self.0).await?;
-        if !request.operation_id.contains(':') {
-            request.operation_id = format!("{}:{}", welcome.operation_epoch, request.operation_id);
+    async fn relay_call(&self, mut request: Request) -> Response<Value> {
+        let connected = async {
+            let mut stream = open_transport(&self.0, true)
+                .await?
+                .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
+            let welcome = exchange_hello(&mut stream, &self.0).await?;
+            Ok((stream, welcome))
         }
-        send_request(stream, request, None).await
+        .await;
+        let (stream, welcome) = match connected {
+            Ok(connected) => connected,
+            Err(error) => {
+                return handler_relay::exchange_failure(request.operation_id, None, error);
+            }
+        };
+        let qualify = |id: &mut String| {
+            if !id.is_empty() && !id.contains(':') {
+                *id = format!("{}:{id}", welcome.operation_epoch);
+            }
+        };
+        qualify(&mut request.operation_id);
+        let launch_id = match &mut request.command {
+            Command::AgentProcessIssue(args) => Some(&mut args.launch_id),
+            Command::AgentProcessRetire(args) => Some(&mut args.launch_id),
+            _ => None,
+        }
+        .map(|id| {
+            qualify(id);
+            id.clone()
+        });
+        let operation_id = request.operation_id.clone();
+        match send_request(stream, request, None).await {
+            Ok(mut response) => {
+                if let Some(error) = response.error.as_mut()
+                    && let Some(details) = error.details.as_mut().and_then(Value::as_object_mut)
+                    && details.get("request_may_have_been_applied") == Some(&Value::Bool(true))
+                    && let Some(launch_id) = launch_id.as_ref()
+                {
+                    details.insert("launch_id".into(), Value::String(launch_id.clone()));
+                }
+                if let Some(result) = response.result.as_mut().and_then(Value::as_object_mut)
+                    && let Some(launch_id) = launch_id
+                {
+                    result.insert("launch_id".into(), Value::String(launch_id));
+                }
+                response
+            }
+            Err(error) => handler_relay::exchange_failure(operation_id, launch_id, error),
+        }
     }
 }
 
@@ -884,13 +926,15 @@ fn uncertain_reply(
             "Repeat shellboy {} with the same arguments to observe fresh state; this observation does not create an operation receipt. The same operation ID also runs a new observation.{cost}",
             command.replace('.', " ")
         ));
+    } else if command.starts_with("agent.") {
+        error.hint = Some("The handler request may have been applied. Preserve the qualified identities for exact replay where supported; do not submit the same work under a fresh ID".into());
     } else if requires_receipt {
         error.hint = Some("Follow details.next_operation: run shellboy operation get --operation OPERATION_ID with the supplied ID against the same owner data directory, then inspect the saved target state. A missing receipt does not prove the request was never applied; do not resubmit the mutation under a new ID".into());
         details["next_operation"] =
             serde_json::json!(Command::OperationGet(crate::protocol::OperationTarget {
                 operation_id: operation_id.into()
             }));
-    } else {
+    } else if command == "draft.image" {
         error.hint = Some("This draft image write has no receipt. To recover an unfinished upload, explicitly begin a replacement for the same draft; do not replay an uncertain chunk".into());
     }
     if let (Some(version_fix), Some(recovery)) = (mismatch_hint, &mut error.hint) {

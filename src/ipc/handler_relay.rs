@@ -1,5 +1,5 @@
 use super::{ReadEndpoint, decode_request_bytes, endpoint_mismatch};
-use crate::protocol::{ApiError, Command, ErrorCode, MAX_FRAME_BYTES, Response, Validate};
+use crate::protocol::{ApiError, Command, ErrorCode, MAX_FRAME_BYTES, Response};
 use serde_json::Value;
 use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -68,31 +68,58 @@ pub async fn relay_handler_stdio() -> Result<(), ApiError> {
     }
 }
 
-async fn relay_line(endpoint: Result<&ReadEndpoint, &ApiError>, line: &[u8]) -> Response<Value> {
+pub(super) fn exchange_failure(
+    id: String,
+    launch_id: Option<String>,
+    mut error: ApiError,
+) -> Response<Value> {
+    let details = error.details.get_or_insert_with(|| serde_json::json!({}));
+    if !details.is_object() {
+        *details = serde_json::json!({"cause_details": details.take()});
+    }
+    let details = details.as_object_mut().expect("object details");
+    details
+        .entry("request_may_have_been_applied")
+        .or_insert(Value::Bool(false));
+    details.insert("operation_id".into(), Value::String(id.clone()));
+    if let Some(launch_id) = launch_id {
+        details.insert("launch_id".into(), Value::String(launch_id));
+    }
+    Response::failure(id, error)
+}
+
+pub(crate) async fn relay_line(
+    endpoint: Result<&ReadEndpoint, &ApiError>,
+    line: &[u8],
+) -> Response<Value> {
     let request = match decode_request_bytes(line) {
         Ok(Ok(request)) => request,
-        Ok(Err((id, error))) => return Response::failure(id.unwrap_or_default(), error),
-        Err(error) => return Response::failure("", error),
+        Ok(Err((id, error))) => return exchange_failure(id.unwrap_or_default(), None, error),
+        Err(error) => return exchange_failure(String::new(), None, error),
     };
-    let id = request.operation_id.clone();
-    let result = async {
-        request.validate()?;
-        if !matches!(
-            request.command,
-            Command::AgentTurnWait(_)
-                | Command::AgentTurnAppend(_)
-                | Command::AgentTurnFinish(_)
-                | Command::AgentCheckFinish(_)
-                | Command::AgentProcessIssue(_)
-                | Command::AgentProcessRetire(_)
-        ) {
-            return Err(ApiError::new(
+    if let Err(error) = request.validate_envelope() {
+        return exchange_failure(request.operation_id, None, error);
+    }
+    if !matches!(
+        request.command,
+        Command::AgentTurnWait(_)
+            | Command::AgentTurnAppend(_)
+            | Command::AgentTurnFinish(_)
+            | Command::AgentCheckFinish(_)
+            | Command::AgentProcessIssue(_)
+            | Command::AgentProcessRetire(_)
+    ) {
+        return exchange_failure(
+            request.operation_id,
+            None,
+            ApiError::new(
                 ErrorCode::InvalidArgument,
                 "Handler relay accepts only handler requests",
-            ));
-        }
-        endpoint.map_err(Clone::clone)?.relay_call(request).await
+            ),
+        );
     }
-    .await;
-    result.unwrap_or_else(|error| Response::failure(id, error))
+    match endpoint {
+        Ok(endpoint) => endpoint.relay_call(request).await,
+        Err(error) => exchange_failure(request.operation_id, None, error.clone()),
+    }
 }
