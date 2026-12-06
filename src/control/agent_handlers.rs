@@ -739,7 +739,7 @@ mod tests {
         let _server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
         tokio::spawn(control.clone().serve(receive));
         control.start().await.unwrap();
-        println!("fixture owner ready");
+        println!("\nfixture owner ready");
         std::future::pending::<()>().await;
     }
 
