@@ -37,7 +37,7 @@ pub fn list_nodes(
     let (start, watermark) = list_position(args, &filter, revision, count)?;
     let relation = EXECUTION_RELATION.replace("?1", "n.id");
     let sql = format!(
-        "SELECT n.id,n.kind,CASE WHEN ?6=0 THEN NULL ELSE n.payload_json END,n.deleted_reason,p.ordinal,n.created_at,length(n.payload_json) FROM thread_path p JOIN node n ON n.id=p.node_id LEFT JOIN turn u ON u.id=n.turn_id WHERE p.thread_id=?1 AND p.ordinal>=?2 AND p.ordinal<?3 AND (?4 IS NULL OR u.run_id=?4) AND (?5 IS NULL OR EXISTS(SELECT 1 {relation} AND s.state=?5)) ORDER BY p.ordinal"
+        "SELECT n.id,n.kind,CASE WHEN ?6=0 THEN NULL ELSE n.payload_json END,n.deleted_reason,p.ordinal,n.created_at,length(n.payload_json),u.cwd FROM thread_path p JOIN node n ON n.id=p.node_id LEFT JOIN turn u ON u.id=n.turn_id WHERE p.thread_id=?1 AND p.ordinal>=?2 AND p.ordinal<?3 AND (?4 IS NULL OR u.run_id=?4) AND (?5 IS NULL OR EXISTS(SELECT 1 {relation} AND s.state=?5)) ORDER BY p.ordinal"
     );
     let mut statement = connection.prepare(&sql).map_err(sql_error)?;
     let mut rows = statement
@@ -208,6 +208,7 @@ pub(super) fn history_snippet(
     let ordinal = row.get::<_, i64>(4).map_err(sql_error)? as u64;
     let (executions, execution_count) = execution_links(connection, &node_id)?;
     let item = HistorySnippet {
+        cwd: row.get(7).map_err(sql_error)?,
         item_projection: None,
         spill_tools: if row.get::<_, String>(1).map_err(sql_error)? == "spill" {
             Some(super::spill_tools::load(connection, &node_id)?)
@@ -243,6 +244,7 @@ pub(super) fn history_snippet(
 pub(super) struct AdmittedSnippet<'a> {
     pub thread_id: &'a str,
     pub current_cwd: &'a str,
+    pub cwd: Option<String>,
     pub node_id: String,
     pub kind: String,
     pub deleted_reason: Option<String>,
@@ -261,6 +263,7 @@ pub(super) fn history_snippet_with_items(
     let AdmittedSnippet {
         thread_id,
         current_cwd,
+        cwd,
         node_id,
         kind,
         deleted_reason,
@@ -280,6 +283,7 @@ pub(super) fn history_snippet_with_items(
     };
     let executions_truncated = !links.exact || links.count > links.rows.len() as u64;
     Ok(HistorySnippet {
+        cwd,
         item_projection,
         spill_tools,
         payload_chars,

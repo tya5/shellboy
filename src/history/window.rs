@@ -47,6 +47,7 @@ struct ItemWindowRow {
     deleted_reason: Option<String>,
     ordinal: u64,
     payload_bytes: i64,
+    cwd: Option<String>,
 }
 
 fn unavailable_node_item(
@@ -176,6 +177,7 @@ fn window_projected(
                         deleted_reason: row.get(2)?,
                         ordinal: row.get::<_, i64>(3)? as u64,
                         payload_bytes: row.get(4)?,
+                        cwd: row.get(5)?,
                     })
                 },
             )
@@ -209,6 +211,7 @@ fn window_projected(
                 list::AdmittedSnippet {
                     thread_id: &args.thread_id,
                     current_cwd: &current_cwd,
+                    cwd: row.cwd,
                     node_id: row.node_id,
                     kind: row.kind,
                     deleted_reason: excerpt_reason,
@@ -252,6 +255,7 @@ fn window_projected(
                     list::AdmittedSnippet {
                         thread_id: &args.thread_id,
                         current_cwd: &current_cwd,
+                        cwd: row.cwd,
                         node_id: row.node_id.clone(),
                         kind: row.kind,
                         deleted_reason: row.deleted_reason,
@@ -284,6 +288,7 @@ fn window_projected(
                     list::AdmittedSnippet {
                         thread_id: &args.thread_id,
                         current_cwd: &current_cwd,
+                        cwd: row.cwd,
                         node_id: row.node_id,
                         kind: row.kind,
                         deleted_reason: row.deleted_reason,
@@ -306,6 +311,7 @@ fn window_projected(
             list::AdmittedSnippet {
                 thread_id: &args.thread_id,
                 current_cwd: &current_cwd,
+                cwd: row.cwd,
                 node_id: row.node_id,
                 kind: if legacy_admission {
                     "model_context".into()
@@ -365,7 +371,7 @@ pub(crate) const NODE_SQL: &str =
     "SELECT ordinal FROM thread_path WHERE thread_id=?1 AND node_id=?2";
 pub(crate) const ORDINAL_SQL: &str =
     "SELECT node_id FROM thread_path WHERE thread_id=?1 AND ordinal=?2";
-const WINDOW_SQL: &str = "SELECT n.id,n.kind,n.deleted_reason,p.ordinal,n.payload_bytes FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND p.ordinal>=?2 AND p.ordinal<=?3 ORDER BY p.ordinal";
+const WINDOW_SQL: &str = "SELECT n.id,n.kind,n.deleted_reason,p.ordinal,n.payload_bytes,u.cwd FROM thread_path p JOIN node n ON n.id=p.node_id LEFT JOIN turn u ON u.id=n.turn_id WHERE p.thread_id=?1 AND p.ordinal>=?2 AND p.ordinal<=?3 ORDER BY p.ordinal";
 const ITEM_PAYLOAD_SQL: &str = "SELECT payload_json,length(payload_json) FROM node WHERE id=?1 AND payload_bytes=?2 AND payload_bytes>0 AND payload_bytes<=?3 AND deleted_reason IS NULL AND payload_json IS NOT NULL";
 
 /// Integration-test hook: the statements whose plans the cost tests inspect.

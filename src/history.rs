@@ -767,11 +767,11 @@ fn read_node(
     args: &HistoryReadArgs,
 ) -> Result<(HistoryBody, Option<Value>), ApiError> {
     args.validate()?;
-    let (rowid, kind, revision, deleted_reason, has_payload): (i64, String, i64, Option<String>, bool) = connection
+    let (rowid, kind, revision, deleted_reason, has_payload, cwd): (i64, String, i64, Option<String>, bool, Option<String>) = connection
         .query_row(
-            "SELECT rowid,kind,payload_revision,deleted_reason,typeof(payload_json)='text' FROM node WHERE id=?1",
+            "SELECT n.rowid,n.kind,n.payload_revision,n.deleted_reason,typeof(n.payload_json)='text',u.cwd FROM node n LEFT JOIN turn u ON u.id=n.turn_id WHERE n.id=?1",
             [&args.node_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
         )
         .optional()
         .map_err(sql_error)?
@@ -946,6 +946,7 @@ fn read_node(
         &args.node_id,
     )?;
     let body = HistoryBody {
+        cwd,
         display: display_page,
         context: crate::context::for_node(connection, &args.node_id)?,
         provenance: relations::projected_provenance(connection, &args.node_id, None)?,

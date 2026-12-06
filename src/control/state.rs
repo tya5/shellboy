@@ -25,7 +25,7 @@ pub(super) fn create_turn_tx(
 ) -> rusqlite::Result<String> {
     let turn = uuid::Uuid::new_v4().to_string();
     tx.execute(
-        "INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES(?1,?2,?3,'preparing',?4)",
+        "INSERT INTO turn(id,thread_id,run_id,state,created_at,cwd) VALUES(?1,?2,?3,'preparing',?4,(SELECT cwd FROM thread WHERE id=?2))",
         params![turn, thread, run, created_at],
     )?;
     super::context::turn_started(tx, thread, run, &turn, started_at, input_operation_id)?;
@@ -625,6 +625,73 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn turn_start_cwd_survives_thread_cwd_changes_in_history() {
+        use crate::{
+            history,
+            protocol::{HistoryListArgs, HistoryReadArgs, HistoryWindowArgs},
+        };
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/initial','','p','m','now');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','now');
+            INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('legacy','t','r','completed','now');").unwrap();
+        let tx = db.transaction().unwrap();
+        let at = "2026-11-01T00:00:00Z";
+        let turn = create_turn_tx(&tx, "t", "r", at, at, None).unwrap();
+        history::append_node(
+            &tx,
+            "t",
+            "legacy-node",
+            Some("legacy"),
+            "assistant_response",
+            &json!({"text":"old"}),
+            at,
+        )
+        .unwrap();
+        tx.execute("UPDATE thread SET cwd='/later' WHERE id='t'", [])
+            .unwrap();
+        history::append_node(
+            &tx,
+            "t",
+            "saved-node",
+            Some(&turn),
+            "assistant_response",
+            &json!({"text":"new"}),
+            at,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let list: HistoryListArgs =
+            serde_json::from_value(json!({"thread_id":"t", "limit":10})).unwrap();
+        let window: HistoryWindowArgs =
+            serde_json::from_value(json!({"thread_id":"t", "before":1, "after":0})).unwrap();
+        for (node, cwd) in [("legacy-node", None), ("saved-node", Some("/initial"))] {
+            let read: HistoryReadArgs = serde_json::from_value(json!({"node_id":node})).unwrap();
+            let body = history::read_node_body(&db, &read).unwrap();
+            let listed = history::list_nodes(&db, &list)
+                .unwrap()
+                .items
+                .into_iter()
+                .find(|item| item.node_id == node)
+                .unwrap();
+            let windowed = history::window(&db, &window)
+                .unwrap()
+                .items
+                .into_iter()
+                .find(|item| item.node_id == node)
+                .unwrap();
+            for projection in [
+                serde_json::to_value(body),
+                serde_json::to_value(listed),
+                serde_json::to_value(windowed),
+            ] {
+                let projection = projection.unwrap();
+                assert_eq!(projection.get("cwd").map(|v| v.as_str().unwrap()), cwd);
+            }
+        }
+    }
+
     #[test]
     fn late_completion_cannot_rewrite_a_saved_answer_or_end_time() {
         let mut db = Connection::open_in_memory().unwrap();
