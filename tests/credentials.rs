@@ -1614,7 +1614,8 @@ async fn settings_precondition_rejects_replaced_targets_at_the_native_owner() {
         let root = tempfile::tempdir().unwrap();
         let original = mock().await;
         let replacement = mock().await;
-        let config_path = write_config(root.path(), &proxy_config(&original.url, ""));
+        let config = |url: &str| format!("default_connection='main'\n[connections.main]\nbase_url='http://127.0.0.1:1/v1'\n[connections.proxy]\nbase_url={url:?}\n");
+        let config_path = write_config(root.path(), &config(&original.url));
         let (owner, control) = start(root.path()).await;
         let (rpc, receive) = tokio::sync::mpsc::channel(8);
         let server = shellboy::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
@@ -1679,7 +1680,7 @@ async fn settings_precondition_rejects_replaced_targets_at_the_native_owner() {
         assert_eq!(original.seen().len(), 1);
 
         let before = std::fs::read(&config_path).unwrap();
-        std::fs::write(&config_path, proxy_config(&replacement.url, "")).unwrap();
+        std::fs::write(&config_path, config(&replacement.url)).unwrap();
         reject(invoke(check(token(&second))).await.unwrap());
         reject(
             invoke(edit(
@@ -1693,7 +1694,7 @@ async fn settings_precondition_rejects_replaced_targets_at_the_native_owner() {
         assert!(replacement.seen().is_empty());
         assert_eq!(
             std::fs::read_to_string(&config_path).unwrap(),
-            proxy_config(&replacement.url, "")
+            config(&replacement.url)
         );
         // The owner saw the intervening replacement even though the saved bytes return.
         std::fs::write(&config_path, &before).unwrap();
@@ -1718,7 +1719,7 @@ async fn settings_precondition_rejects_replaced_targets_at_the_native_owner() {
         reject(invoke(clear(token(&before_aba))).await.unwrap());
         assert!(invoke(clear(token(&read().await))).await.unwrap().ok);
         server.shutdown().await.unwrap();
-        dispatch.await.unwrap().unwrap();
+        dispatch.await.unwrap();
         owner.shutdown().await.unwrap();
     })
     .await
