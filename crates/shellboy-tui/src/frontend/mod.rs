@@ -259,9 +259,6 @@ enum BackgroundResult<E, F> {
         thread_id: String,
         settled_submissions: Vec<String>,
         receipts: Result<Vec<(String, ReceiptStatus)>, E>,
-        progress: Option<Result<ActivityProjection<F>, E>>,
-        epoch: u64,
-        generation: Option<u64>,
     },
     Progress {
         thread_id: String,
@@ -789,6 +786,7 @@ where
                     generation,
                     visible,
                     epoch: selection.progress_epoch,
+                    pause_notification_epoch: selection.pause_notification_epoch,
                     render_width,
                     known,
                     tool_scope,
@@ -2715,16 +2713,9 @@ where
                     thread_id,
                     settled_submissions,
                     receipts,
-                    progress,
-                    epoch,
-                    generation,
                 }) => {
                     refreshing.remove(&thread_id);
                     crate::queue_model::retire_submissions(&mut known_submissions, &settled_submissions);
-                    if let (Some(result), Some(generation)) = (progress, generation) {
-                        selection::publish_activity(&mut selection, &updates, thread_id.clone(), generation, epoch, result)
-                            .await;
-                    }
                     match receipts {
                         Ok(receipts) => {
                             receipt_batch = receipt_delivery::Batch::new(receipts);

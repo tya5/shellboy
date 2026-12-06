@@ -382,14 +382,6 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
     let mut terminal = Terminal::new(TestBackend::new(100, 25)).unwrap();
     let (send, actions) = action_channel::channel(32);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
-    let bridge = tokio::spawn(run_attached_fixture(
-        control.clone(),
-        actions,
-        updates,
-        root.path().into(),
-        owner,
-        server,
-    ));
     let created = crate::ipc::call(
         &data_dir,
         Command::ThreadCreate(ThreadCreateArgs {
@@ -409,6 +401,15 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
         .as_str()
         .unwrap()
         .to_owned();
+    // Finish setup before the bridge's non-waiting named-pipe probe.
+    let bridge = tokio::spawn(run_attached_fixture(
+        control,
+        actions,
+        updates,
+        root.path().into(),
+        owner,
+        server,
+    ));
     let mut incoming = Some(incoming);
     let mut selected = None;
     for action in ui.select_thread(thread.clone()) {
