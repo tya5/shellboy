@@ -186,7 +186,10 @@ fn inherited_environment() -> Result<Environment, ApiError> {
     }
     Ok(result)
 }
-fn environment(config: &Config, extra: BTreeMap<String, String>) -> Result<Environment, ApiError> {
+fn environment(
+    config: Option<&Config>,
+    extra: BTreeMap<String, String>,
+) -> Result<Environment, ApiError> {
     enum Value<'a> {
         Native(Vec<u16>),
         Configured(&'a str, &'a crate::config::ConfigValue),
@@ -196,9 +199,8 @@ fn environment(config: &Config, extra: BTreeMap<String, String>) -> Result<Envir
         .map(|(key, value)| (key, Value::Native(value)))
         .collect();
     let overrides = config
-        .shell
-        .env
-        .iter()
+        .into_iter()
+        .flat_map(|config| config.shell.env.iter())
         .map(|(key, value)| (key.encode_utf16().collect(), Value::Configured(key, value)))
         .chain(extra.into_iter().map(|(key, value)| {
             (
@@ -256,53 +258,7 @@ fn resolve_program(
             ShellKind::Powershell => "powershell.exe",
         })
     });
-    let resolved = if program.components().count() > 1 || program.is_absolute() {
-        if program.is_absolute() {
-            program
-        } else {
-            cwd.join(program)
-        }
-    } else {
-        let mut path = env_value(env, "PATH")?
-            .ok_or_else(|| LaunchPath::Executable.error(None))?
-            .to_vec();
-        path.push(0);
-        let program = wide(program.as_os_str()).map_err(|_| LaunchPath::Executable.error(None))?;
-        let extension: Vec<u16> = ".exe\0".encode_utf16().collect();
-        let needed = unsafe {
-            SearchPathW(
-                path.as_ptr(),
-                program.as_ptr(),
-                extension.as_ptr(),
-                0,
-                null_mut(),
-                null_mut(),
-            )
-        };
-        if needed == 0 {
-            return Err(
-                LaunchPath::Executable.error(std::io::Error::last_os_error().raw_os_error())
-            );
-        }
-        let mut buffer = vec![0; needed as usize + 1];
-        let written = unsafe {
-            SearchPathW(
-                path.as_ptr(),
-                program.as_ptr(),
-                extension.as_ptr(),
-                buffer.len() as u32,
-                buffer.as_mut_ptr(),
-                null_mut(),
-            )
-        };
-        if written == 0 || written as usize >= buffer.len() {
-            return Err(
-                LaunchPath::Executable.error(std::io::Error::last_os_error().raw_os_error())
-            );
-        }
-        buffer.truncate(written as usize);
-        PathBuf::from(OsString::from_wide(&buffer))
-    };
+    let resolved = resolve_executable(program, cwd, env)?;
     // The Windows inbox bash.exe is a WSL launcher, not the Git Bash adapter.
     if config.shell.kind == ShellKind::Bash
         && let Some(windir) = env_value(env, "WINDIR")?
@@ -321,6 +277,62 @@ fn resolve_program(
         }
     }
     Ok(resolved)
+}
+fn resolve_executable(
+    program: PathBuf,
+    cwd: &std::path::Path,
+    env: &[EnvironmentEntry],
+) -> Result<PathBuf, ApiError> {
+    Ok(
+        if program.components().count() > 1 || program.is_absolute() {
+            if program.is_absolute() {
+                program
+            } else {
+                cwd.join(program)
+            }
+        } else {
+            let mut path = env_value(env, "PATH")?
+                .ok_or_else(|| LaunchPath::Executable.error(None))?
+                .to_vec();
+            path.push(0);
+            let program =
+                wide(program.as_os_str()).map_err(|_| LaunchPath::Executable.error(None))?;
+            let extension: Vec<u16> = ".exe\0".encode_utf16().collect();
+            let needed = unsafe {
+                SearchPathW(
+                    path.as_ptr(),
+                    program.as_ptr(),
+                    extension.as_ptr(),
+                    0,
+                    null_mut(),
+                    null_mut(),
+                )
+            };
+            if needed == 0 {
+                return Err(
+                    LaunchPath::Executable.error(std::io::Error::last_os_error().raw_os_error())
+                );
+            }
+            let mut buffer = vec![0; needed as usize + 1];
+            let written = unsafe {
+                SearchPathW(
+                    path.as_ptr(),
+                    program.as_ptr(),
+                    extension.as_ptr(),
+                    buffer.len() as u32,
+                    buffer.as_mut_ptr(),
+                    null_mut(),
+                )
+            };
+            if written == 0 || written as usize >= buffer.len() {
+                return Err(
+                    LaunchPath::Executable.error(std::io::Error::last_os_error().raw_os_error())
+                );
+            }
+            buffer.truncate(written as usize);
+            PathBuf::from(OsString::from_wide(&buffer))
+        },
+    )
 }
 fn arguments(kind: ShellKind, command: &str) -> Vec<Vec<u16>> {
     let strings: Vec<String> = match kind {
@@ -570,7 +582,8 @@ impl ShellSupervisor {
         &self,
         execution_id: String,
         cwd: PathBuf,
-        args: ShellToolArgs,
+        program: SpawnProgram<'_>,
+        stdin_open: bool,
         env: BTreeMap<String, String>,
         initial: Option<Vec<u8>>,
         budget_size: usize,
@@ -579,13 +592,29 @@ impl ShellSupervisor {
         owner: SpawnOwner,
     ) -> Result<ShellExecution, SpawnRefusal> {
         let native_cwd = LaunchPath::Cwd.prepare(&cwd)?;
-        let entries = environment(&self.config, env)?;
-        let executable = resolve_program(&self.config, &cwd, &entries)?;
-        let exe = LaunchPath::Executable.prepare(&executable)?;
-        let mut line = windows_command::command_line(
-            &exe[..exe.len() - 1],
-            &arguments(self.config.shell.kind, &args.command),
+        let entries = environment(
+            matches!(program, SpawnProgram::Shell(_)).then_some(&self.config),
+            env,
         )?;
+        let (executable, argv) = match program {
+            SpawnProgram::Shell(script) => (
+                resolve_program(&self.config, &cwd, &entries)?,
+                arguments(self.config.shell.kind, script),
+            ),
+            #[cfg(test)]
+            SpawnProgram::Handler {
+                executable,
+                arguments,
+            } => (
+                resolve_executable(PathBuf::from(executable), &cwd, &entries)?,
+                arguments
+                    .iter()
+                    .map(|arg| arg.encode_utf16().collect())
+                    .collect(),
+            ),
+        };
+        let exe = LaunchPath::Executable.prepare(&executable)?;
+        let mut line = windows_command::command_line(&exe[..exe.len() - 1], &argv)?;
         let env_block = windows_command::environment_block(&entries)?;
         let (stdin_parent, stdin_child) = super::windows_stdin::input_pipe()
             .await
@@ -658,7 +687,7 @@ impl ShellSupervisor {
             stdout.parent,
             stderr.parent,
             initial,
-            args.stdin_open,
+            stdin_open,
             gate.is_some(),
             budget_size,
             owner.raw_limit(),
@@ -748,7 +777,7 @@ mod environment_tests {
             .shell
             .env
             .insert("Path".into(), root.path().to_str().unwrap().into());
-        let entries = environment(&config, BTreeMap::new()).unwrap();
+        let entries = environment(Some(&config), BTreeMap::new()).unwrap();
         let path = OsString::from_wide(env_value(&entries, "PATH").unwrap().unwrap());
         let paths: Vec<_> = std::env::split_paths(&path).collect();
         assert_eq!(
