@@ -153,6 +153,21 @@ pub fn has_key(path: &Path, name: &str) -> Result<bool, ApiError> {
         .map_err(|error| invalid_file(error, path))
 }
 
+/// Read the exact key once on the control-file worker during guarded preparation.
+pub(crate) fn capture_key(path: &Path, name: &str) -> Result<Option<String>, StoreError> {
+    let state = read_state(path).map_err(|_| StoreError::Unreadable)?;
+    if !state.present {
+        return Ok(None);
+    }
+    if state.bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(StoreError::TooLarge);
+    }
+    Ok(parse(&state.bytes)?
+        .connections
+        .remove(name)
+        .map(|entry| entry.api_key))
+}
+
 /// The stored key of one connection, read when a request starts so a new key
 /// applies to the next request. A missing file or entry is `None`.
 pub async fn read_key(path: &Path, name: &str) -> Result<Option<String>, StoreError> {

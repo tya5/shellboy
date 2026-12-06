@@ -740,11 +740,16 @@ impl Control {
                     .await
             }
             Command::ConfigSet(args) => {
-                self.config_write(args.expected_hash, Some(args.changes), caller.as_ref())
-                    .await
+                self.config_write(
+                    args.expected_hash,
+                    Some(args.changes),
+                    args.settings_precondition,
+                    caller.as_ref(),
+                )
+                .await
             }
             Command::ConfigAdopt(args) => {
-                self.config_write(Some(args.expected_hash), None, caller.as_ref())
+                self.config_write(Some(args.expected_hash), None, None, caller.as_ref())
                     .await
             }
             Command::DocsSourceList(_) => {
@@ -804,9 +809,25 @@ impl Control {
                 {
                     return Ok(saved);
                 }
-                if let Some(connection) = args.connection.as_deref()
-                    && let Some(generation) =
-                        self.store.clients.snapshot().agent(connection).cloned()
+                use super::credential_ops::PreparedCheck;
+                let (generation, http) = if args.settings_precondition.is_some() {
+                    match self
+                        .prepare_guarded_check(args.clone(), disconnected.clone())
+                        .await?
+                    {
+                        PreparedCheck::Agent(generation) => (Some(generation), None),
+                        PreparedCheck::Http(test) => (None, Some(test)),
+                    }
+                } else {
+                    (
+                        args.connection
+                            .as_deref()
+                            .and_then(|name| self.store.clients.snapshot().agent(name).cloned()),
+                        None,
+                    )
+                };
+                if let (Some(connection), Some(generation)) =
+                    (args.connection.as_deref(), generation)
                 {
                     if args.post_model.is_some() || caller.is_some() {
                         return Err(ApiError::new(
@@ -827,6 +848,8 @@ impl Control {
                         ErrorCode::InvalidArgument,
                         "try_reply requires a saved agent connection",
                     ))
+                } else if let Some(test) = http {
+                    Self::run_connection_test(*test, args.post_model).await
                 } else {
                     self.connection_test(args, disconnected).await
                 }
@@ -1660,6 +1683,7 @@ mod cancel_tests {
         let mutation_id = control.store.operation_epoch.mint();
         let mutation = request(
             Command::ConfigSet(ConfigSetArgs {
+                settings_precondition: None,
                 expected_hash: None,
                 changes: vec![ConfigChange {
                     field: "ui.language".into(),

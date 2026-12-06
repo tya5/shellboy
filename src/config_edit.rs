@@ -610,15 +610,22 @@ impl DefinitionIdKey {
 }
 
 /// Blocking read used by `config.get`; the key is unique to the serving owner.
-pub(crate) fn read_owner(startup: &Config, key: DefinitionIdKey) -> Result<Value, ApiError> {
-    read_with_key(startup, Some(key))
+pub(crate) fn read_owner(
+    startup: &Config,
+    key: DefinitionIdKey,
+    revision: &mut SettingsRevision,
+) -> Result<Value, ApiError> {
+    read_with_key(startup, Some((key, revision)))
 }
 
 pub fn read(startup: &Config) -> Result<Value, ApiError> {
     read_with_key(startup, None)
 }
 
-fn read_with_key(startup: &Config, key: Option<DefinitionIdKey>) -> Result<Value, ApiError> {
+fn read_with_key(
+    startup: &Config,
+    owner: Option<(DefinitionIdKey, &mut SettingsRevision)>,
+) -> Result<Value, ApiError> {
     let loaded = &startup.current();
     let source = loaded.source.as_ref().ok_or_else(no_source)?;
     let state = read_state(&source.path).map_err(|mut error| {
@@ -635,7 +642,7 @@ fn read_with_key(startup: &Config, key: Option<DefinitionIdKey>) -> Result<Value
     })?;
     let (snapshot, parsed) = inspect_snapshot(&state.bytes, &source.path);
     let (mut loaded_values, loaded_hidden) = view(loaded);
-    if let Some(key) = key {
+    if let Some((key, _)) = owner.as_ref() {
         key.project(&mut loaded_values, loaded);
     }
     let credentials_path = crate::credential_store::path_beside(&source.path);
@@ -706,7 +713,7 @@ fn read_with_key(startup: &Config, key: Option<DefinitionIdKey>) -> Result<Value
     let (file_values, file_hidden, error) = match &parsed {
         Ok(config) => {
             let (mut values, hidden) = view(config);
-            if let Some(key) = key {
+            if let Some((key, _)) = owner.as_ref() {
                 key.project(&mut values, config);
             }
             (values, hidden, Value::Null)
@@ -750,6 +757,9 @@ fn read_with_key(startup: &Config, key: Option<DefinitionIdKey>) -> Result<Value
         "has_unadopted_changes": has_unadopted_changes,
         "restart": {"all_fields_require_restart": false},
     });
+    if let Some((_, revision)) = owner {
+        result["settings_precondition"] = json!(revision.observe(&state));
+    }
     for (field, notice) in move_notices_from_snapshot(startup, &source.path, snapshot.as_ref()) {
         result[field] = json!(notice);
     }
@@ -759,6 +769,14 @@ fn read_with_key(startup: &Config, key: Option<DefinitionIdKey>) -> Result<Value
 /// Blocking.
 pub(crate) fn saved_connection(path: &Path, name: &str) -> Result<Option<Connection>, ApiError> {
     let state = read_state(path)?;
+    connection_from_state(&state, path, name)
+}
+
+pub(crate) fn connection_from_state(
+    state: &FileState,
+    path: &Path,
+    name: &str,
+) -> Result<Option<Connection>, ApiError> {
     let config = parse_file(&state.bytes, path).map_err(|message| {
         ApiError::new(ErrorCode::ConfigInvalid, message).details(json!({"config_path":path}))
     })?;
@@ -878,7 +896,58 @@ pub fn apply_with_replace(
         before_replace,
         replace,
         None,
+        None,
     )
+}
+
+/// One observed saved-file stamp and a random, owner-local revision. The stamp
+/// is never exposed through the token (the file may contain secrets).
+pub(crate) struct SettingsRevision {
+    token: uuid::Uuid,
+    file: Option<(bool, String)>,
+}
+
+impl Default for SettingsRevision {
+    fn default() -> Self {
+        Self {
+            token: uuid::Uuid::new_v4(),
+            file: None,
+        }
+    }
+}
+
+impl SettingsRevision {
+    fn observe(&mut self, state: &FileState) -> uuid::Uuid {
+        if !self
+            .file
+            .as_ref()
+            .is_some_and(|(present, hash)| *present == state.present && *hash == state.hash)
+        {
+            self.advance();
+            self.file = Some((state.present, state.hash.clone()));
+        }
+        self.token
+    }
+
+    pub(crate) fn advance(&mut self) {
+        self.token = uuid::Uuid::new_v4();
+    }
+
+    pub(crate) fn check(&mut self, token: &str, state: &FileState) -> Result<(), ApiError> {
+        if uuid::Uuid::parse_str(token).ok() == Some(self.observe(state)) {
+            Ok(())
+        } else {
+            Err(settings_changed())
+        }
+    }
+}
+
+pub(crate) fn settings_changed() -> ApiError {
+    ApiError::new(
+        ErrorCode::OperationConflict,
+        "Settings changed; reopen the action",
+    )
+    .details(json!({"reason":"target_changed", "request_may_have_been_applied":false}))
 }
 
 pub(crate) fn apply_live(
@@ -887,6 +956,7 @@ pub(crate) fn apply_live(
     changes: Option<&[ConfigChange]>,
     loaded: &Config,
     clients: &crate::model::http::HttpClients,
+    settings: Option<(&str, &mut SettingsRevision)>,
 ) -> Result<Applied, ApiError> {
     apply_runtime(
         path,
@@ -895,6 +965,7 @@ pub(crate) fn apply_live(
         |_| Ok(()),
         replace_file,
         Some((loaded, clients)),
+        settings,
     )
 }
 
@@ -905,8 +976,12 @@ fn apply_runtime(
     before_replace: impl FnOnce(&Path) -> std::io::Result<()>,
     replace: impl FnOnce(&Path, &Path, bool) -> std::io::Result<()>,
     runtime: Option<(&Config, &crate::model::http::HttpClients)>,
+    mut settings: Option<(&str, &mut SettingsRevision)>,
 ) -> Result<Applied, ApiError> {
     let state = read_state(path)?;
+    if let Some((token, revision)) = &mut settings {
+        revision.check(token, &state)?;
+    }
     if expected_hash.is_some_and(|expected| state.hash != expected) {
         return Err(conflict(&state.hash));
     }
@@ -1040,13 +1115,24 @@ fn apply_runtime(
     }
     if written {
         receipt.warning =
-            replace_atomically(path, &state, edited.as_bytes(), before_replace, replace)?;
+            replace_atomically(path, &state, edited.as_bytes(), before_replace, replace).map_err(
+                |error| {
+                    if settings.is_some() && error.code == ErrorCode::OperationConflict {
+                        settings_changed()
+                    } else {
+                        error
+                    }
+                },
+            )?;
     }
     if let (Some((_, clients)), Some(candidate)) = (runtime, candidate)
         && applied
     {
         if !written {
             let current = read_state(path)?;
+            if let Some((token, revision)) = &mut settings {
+                revision.check(token, &current)?;
+            }
             if current.hash != state.hash {
                 return Err(conflict(&current.hash));
             }

@@ -21,6 +21,7 @@ async fn edit(control: &Arc<Control>, changes: Vec<ConfigChange>) -> Value {
     request(
         control,
         Command::ConfigSet(ConfigSetArgs {
+            settings_precondition: None,
             expected_hash: Some(got["file"]["content_hash"].as_str().unwrap().into()),
             changes,
         }),
@@ -195,6 +196,7 @@ async fn live_connections_config_and_credentials_writes_are_serialized() {
         let set_config = request(
             &control,
             Command::ConfigSet(ConfigSetArgs {
+                settings_precondition: None,
                 expected_hash: Some(got["file"]["content_hash"].as_str().unwrap().into()),
                 changes: vec![
                     change("default_model", json!("concurrent-model")),
@@ -251,6 +253,7 @@ async fn live_connections_default_deletion_is_rejected_before_writing() {
                     uuid::Uuid::new_v4()
                 ),
                 Command::ConfigSet(ConfigSetArgs {
+                    settings_precondition: None,
                     expected_hash: Some(got["file"]["content_hash"].as_str().unwrap().into()),
                     changes: vec![
                         ConfigChange {
@@ -1253,6 +1256,7 @@ async fn whole_definition_set_uses_the_saved_target_and_effective_membership() {
                         uuid::Uuid::new_v4()
                     ),
                     Command::ConfigSet(ConfigSetArgs {
+                        settings_precondition: None,
                         expected_hash: Some(
                             before["file"]["content_hash"].as_str().unwrap().into(),
                         ),

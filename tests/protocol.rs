@@ -15,6 +15,7 @@ fn config_mutations_accept_only_valid_content_hashes() {
         (Some("g".repeat(64)), false),
     ] {
         let command = Command::ConfigSet(ConfigSetArgs {
+            settings_precondition: None,
             expected_hash: hash,
             changes: vec![ConfigChange {
                 field: "ui.bell".into(),

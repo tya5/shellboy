@@ -985,6 +985,7 @@ fn request_validation_bounds_changes_before_the_owner_sees_them() {
     let hash = "a".repeat(64);
     let valid = |changes: Vec<ConfigChange>, hash: &str| {
         Command::ConfigSet(ConfigSetArgs {
+            settings_precondition: None,
             expected_hash: Some(hash.into()),
             changes,
         })
@@ -1087,6 +1088,7 @@ async fn through_the_owner_set_replays_and_get_shows_the_pending_difference() {
         let hash = got["file"]["content_hash"].as_str().unwrap().to_owned();
 
         let args = ConfigSetArgs {
+            settings_precondition: None,
             expected_hash: Some(hash.clone()),
             changes: vec![
                 change("default_model", json!("changed")),
@@ -1164,6 +1166,7 @@ async fn through_the_owner_set_replays_and_get_shows_the_pending_difference() {
             &control,
             &format!("{}:config-unfenced", control.store.operation_epoch.current()),
             ConfigSetArgs {
+                settings_precondition: None,
                 expected_hash: None,
                 changes: vec![change("default_model", json!("unfenced"))],
             },
@@ -1209,6 +1212,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
                 control.store.operation_epoch.current()
             ),
             ConfigSetArgs {
+                settings_precondition: None,
                 expected_hash: Some(hash.clone()),
                 changes: vec![change("shell.env.CONFIG_MARK_TEST", json!("set"))],
             },
@@ -1238,6 +1242,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
             &control,
             &format!("{}:no-op", control.store.operation_epoch.current()),
             ConfigSetArgs {
+                settings_precondition: None,
                 expected_hash: Some(written["content_hash"].as_str().unwrap().to_owned()),
                 changes: vec![change("default_model", json!("fixture"))],
             },
@@ -1263,6 +1268,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
             &control,
             &format!("{}:refused", control.store.operation_epoch.current()),
             ConfigSetArgs {
+                settings_precondition: None,
                 expected_hash: Some(hash),
                 changes: vec![change("default_model", json!("stale"))],
             },
@@ -1331,6 +1337,7 @@ async fn removing_a_connection_a_thread_uses_stops_it_until_it_is_moved() {
         // config.set doesn't consult the database: this is accepted.
         let operation = format!("{}:remove", control.store.operation_epoch.current());
         let args = ConfigSetArgs {
+            settings_precondition: None,
             expected_hash: Some(hash),
             changes: vec![removal("connections.p")],
         };
@@ -1397,6 +1404,7 @@ async fn concurrent_sets_with_one_hash_leave_one_winner() {
         for n in 0..4 {
             let control = control.clone();
             let args = ConfigSetArgs {
+                settings_precondition: None,
                 expected_hash: Some(hash.clone()),
                 changes: vec![change("default_model", json!(format!("winner-{n}")))],
             };
@@ -1667,6 +1675,7 @@ async fn public_thread_get_resolves_live_connection_spill_with_raw_precedence() 
             control,
             op,
             ConfigSetArgs {
+                settings_precondition: None,
                 expected_hash: Some(hash),
                 changes: vec![change("connections.fixture.spill", json!(value))],
             },
@@ -2163,6 +2172,7 @@ async fn invalid_legacy_instructions_leave_the_owner_ready_and_can_be_corrected(
                         uuid::Uuid::new_v4()
                     ),
                     Command::ConfigSet(ConfigSetArgs {
+                        settings_precondition: None,
                         expected_hash: None,
                         changes: vec![ConfigChange {
                             field: "extra_instructions".into(),

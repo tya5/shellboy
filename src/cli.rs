@@ -423,6 +423,7 @@ impl ConfigSetOptions {
                 .map(|field| wire::ConfigChange { field, value: None }),
         );
         Ok(wire::ConfigSetArgs {
+            settings_precondition: None,
             expected_hash: self.expected_hash,
             changes,
         })
@@ -2681,6 +2682,7 @@ impl Cli {
             CliCommand::Credentials {
                 command: CredentialsCommand::Clear(a),
             } => C::CredentialsClear(wire::CredentialsClearArgs {
+                settings_precondition: None,
                 connection: a.connection,
             }),
             CliCommand::Connection {
@@ -2701,6 +2703,7 @@ impl Cli {
                     return Err(invalid("give --connection NAME or --base-url URL to test"));
                 }
                 C::ConnectionTest(wire::ConnectionTestArgs {
+                    settings_precondition: None,
                     connection: a.connection,
                     base_url: a.base_url,
                     api,

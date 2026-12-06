@@ -100,6 +100,7 @@ pub struct HttpModelClient {
     pool: Arc<RwLock<ClientPool>>,
     connection: Connection,
     connection_name: String,
+    captured_key: Option<Option<String>>,
     usage_limit: Arc<std::sync::Mutex<Option<TimedUsageLimit>>>,
     rate_gate: rate_gate::RateGate,
     diagnostics: Arc<std::sync::OnceLock<crate::diagnostics::Diagnostics>>,
@@ -205,6 +206,7 @@ impl HttpModelClient {
             })),
             connection,
             connection_name: name.into(),
+            captured_key: None,
             usage_limit: Arc::new(std::sync::Mutex::new(None)),
             rate_gate,
             diagnostics: Arc::new(std::sync::OnceLock::new()),
@@ -374,7 +376,15 @@ impl HttpModelClient {
     }
     /// The stored key (#269), read when a request starts so a new key applies to the
     /// next request. The environment wins, and then the file is not opened.
+    pub(crate) fn with_captured_key(mut self, key: Option<Option<String>>) -> Self {
+        self.captured_key = key;
+        self
+    }
+
     async fn stored_key(&self) -> Result<Option<String>, ModelError> {
+        if let Some(key) = &self.captured_key {
+            return Ok(key.clone());
+        }
         let env_supplies = self
             .connection
             .api_key_env

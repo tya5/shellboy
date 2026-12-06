@@ -875,6 +875,7 @@ async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_
                     uuid::Uuid::new_v4()
                 ),
                 Command::CredentialsClear(CredentialsClearArgs {
+                    settings_precondition: None,
                     connection: "fixture".into(),
                 }),
             ))

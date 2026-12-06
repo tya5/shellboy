@@ -31,7 +31,9 @@ impl Control {
     /// Not cancellable: a started write is finished and reported by its saved outcome.
     async fn credential_write<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&Path) -> Result<T, ApiError> + Send + 'static,
+        work: impl FnOnce(&Path, &mut crate::config_edit::SettingsRevision) -> Result<T, ApiError>
+        + Send
+        + 'static,
     ) -> Result<T, ApiError> {
         let deadline = self.config_deadline();
         let path = self
@@ -61,8 +63,8 @@ impl Control {
             .execute(deadline, CancellationToken::new(), move || {
                 // A timed-out caller stops waiting, but the next change must not start
                 // until this one has really ended, so the closure owns the guard.
-                let _guard = guard;
-                work(&path)
+                let mut guard = guard;
+                work(&path, &mut guard)
             })
             .await
             .map_err(|error| {
@@ -83,8 +85,8 @@ impl Control {
         let change_clock = self.change_clock.clone();
         let connection = args.connection.clone();
         let mut result = self
-            .credential_write(move |config_path| {
-                let known = known_connection(&config, config_path, &args.connection)?;
+            .credential_write(move |config_path, revision| {
+                let known = known_connection(&config, config_path, &args.connection, None)?;
                 if !known.stored_key_allowed() {
                     return Err(ApiError::new(
                         ErrorCode::InvalidArgument,
@@ -94,16 +96,13 @@ impl Control {
                     .details(json!({"field":"connection","written":false})));
                 }
                 let path = credential_store::path_beside(config_path);
-                let had_key = credential_store::has_key(&path, &args.connection)?;
                 let outcome = credential_store::set(&path, &args.connection, &args.value)?;
-                let has_key = credential_store::has_key(&path, &args.connection)?;
-                config.stored_keys.set(&args.connection, has_key);
-                // config.get reports only whether a key is stored, so the mark follows that
-                // predicate before and after. Publish under the write guard even if the
-                // caller has stopped waiting.
-                if had_key != has_key {
+                if outcome.written {
+                    revision.advance();
                     change_clock.record_config_changed();
                 }
+                let has_key = credential_store::has_key(&path, &args.connection)?;
+                config.stored_keys.set(&args.connection, has_key);
                 let source = known.key_source(env_value, true);
                 Ok(crate::protocol::CredentialsSetResult {
                     connection: args.connection,
@@ -135,15 +134,20 @@ impl Control {
         let change_clock = self.change_clock.clone();
         let connection = args.connection.clone();
         let (mut result, cleared) = self
-            .credential_write(move |config_path| {
+            .credential_write(move |config_path, revision| {
                 let path = credential_store::path_beside(config_path);
+                if let Some(token) = args.settings_precondition.as_deref() {
+                    let state = crate::config_edit::read_state(config_path)?;
+                    revision.check(token, &state)?;
+                }
                 let outcome = credential_store::clear(&path, &args.connection)?;
                 config.stored_keys.set(&args.connection, false);
                 if outcome.written {
+                    revision.advance();
                     change_clock.record_config_changed();
                 }
                 // A removed or unknown connection is still cleaned up; its source is then none.
-                let source = known_connection(&config, config_path, &args.connection)
+                let source = known_connection(&config, config_path, &args.connection, None)
                     .map_or(KeySource::None, |known| known.key_source(env_value, false));
                 Ok((
                     crate::protocol::CredentialsClearResult {
@@ -181,9 +185,49 @@ impl Control {
             .attachments
             .control_files()
             .execute(self.config_deadline(), disconnected, move || {
-                prepare_test(&config, &args)
+                prepare_test(&config, &args, None)
             })
             .await?;
+        Self::run_connection_test(test, post_model).await
+    }
+
+    pub(super) async fn prepare_guarded_check(
+        &self,
+        args: ConnectionTestArgs,
+        disconnected: CancellationToken,
+    ) -> Result<PreparedCheck, ApiError> {
+        let path = self.selected_config_path()?;
+        let config = self.store.config.clone();
+        let clients = self.store.clients.clone();
+        let mut guard = self.settings_guard(&disconnected).await?;
+        self.attachments
+            .control_files()
+            .execute(self.config_deadline(), disconnected, move || {
+                let state = crate::config_edit::read_state(&path)?;
+                guard.check(
+                    args.settings_precondition
+                        .as_deref()
+                        .expect("guarded check"),
+                    &state,
+                )?;
+                if let Some(name) = args.connection.as_deref()
+                    && let Some(agent) = clients.snapshot().agent(name).cloned()
+                {
+                    return Ok(PreparedCheck::Agent(agent));
+                }
+                Ok(PreparedCheck::Http(Box::new(prepare_test(
+                    &config,
+                    &args,
+                    Some(&state),
+                )?)))
+            })
+            .await
+    }
+
+    pub(super) async fn run_connection_test(
+        test: Test,
+        post_model: Option<String>,
+    ) -> Result<Value, ApiError> {
         if test.url_invalid {
             return Ok(test.failed("url", None, false));
         }
@@ -191,6 +235,7 @@ impl Control {
         let Ok(client) = HttpModelClient::for_connection(name, test.connection.clone()) else {
             return Ok(test.failed("invalid_configuration", None, false));
         };
+        let client = client.with_captured_key(test.captured_key.clone());
         let mut catalog = match client.models_with_status(CancellationToken::new()).await {
             Ok((status, models)) => test.succeeded(status, models),
             Err(failure) => {
@@ -202,14 +247,20 @@ impl Control {
             }
         };
         if let Some(model) = post_model {
-            catalog["conversation"] = conversation_probe(name, test.connection, &model).await;
+            catalog["conversation"] =
+                conversation_probe(name, test.connection, &model, test.captured_key).await;
         }
         Ok(catalog)
     }
 }
 
 /// Use the conversation encoder, headers and upload path without a Thread or retry driver.
-async fn conversation_probe(name: &str, mut connection: Connection, model: &str) -> Value {
+async fn conversation_probe(
+    name: &str,
+    mut connection: Connection,
+    model: &str,
+    captured_key: Option<Option<String>>,
+) -> Value {
     connection
         .extra_body
         .remove(crate::model::dialect::output_limit_key(connection.api));
@@ -219,6 +270,7 @@ async fn conversation_probe(name: &str, mut connection: Connection, model: &str)
     let Ok(client) = HttpModelClient::for_connection(name, connection) else {
         return json!({"sent":false,"ok":false,"failure":"invalid_configuration","http_status":null});
     };
+    let client = client.with_captured_key(captured_key);
     let mut request = crate::model::response_request(
         model,
         vec![json!({"role":"user","content":"Reply OK."})],
@@ -256,8 +308,13 @@ fn known_connection(
     loaded: &crate::config::Config,
     config_path: &Path,
     name: &str,
+    observed: Option<&crate::config_edit::FileState>,
 ) -> Result<Connection, ApiError> {
-    if let Some(saved) = crate::config_edit::saved_connection(config_path, name)? {
+    let saved = match observed {
+        Some(state) => crate::config_edit::connection_from_state(state, config_path, name)?,
+        None => crate::config_edit::saved_connection(config_path, name)?,
+    };
+    if let Some(saved) = saved {
         return Ok(saved);
     }
     loaded
@@ -294,7 +351,13 @@ fn classify(error: &crate::model::ModelError) -> &'static str {
 }
 
 /// One `connection.test`: the connection to try and the facts the reply starts from.
-struct Test {
+pub(super) enum PreparedCheck {
+    Agent(crate::model::http::AgentGeneration),
+    Http(Box<Test>),
+}
+
+pub(super) struct Test {
+    captured_key: Option<Option<String>>,
     name: Option<String>,
     connection: Connection,
     source: &'static str,
@@ -326,6 +389,7 @@ impl Test {
             env_name,
             env_set,
             credentials_file_error,
+            captured_key: None,
         }
     }
     fn base(&self) -> Value {
@@ -371,33 +435,51 @@ impl Test {
 fn prepare_test(
     loaded: &crate::config::Config,
     args: &ConnectionTestArgs,
+    observed: Option<&crate::config_edit::FileState>,
 ) -> Result<Test, ApiError> {
     let config_path = loaded.source.as_ref().map(|source| source.path.as_path());
     if let Some(name) = &args.connection {
         let mut connection = match config_path {
-            Some(path) => known_connection(loaded, path, name)?,
+            Some(path) => known_connection(loaded, path, name, observed)?,
             None => loaded.connections.get(name).cloned().ok_or_else(|| {
                 ApiError::new(ErrorCode::ConfigInvalid, "Connection is not configured")
             })?,
         };
         let credentials = config_path.map(credential_store::path_beside);
-        let (present, file_error) = match credentials.as_deref().map(credential_store::stored_names)
-        {
-            Some(Ok(names)) => (names.contains(name), None),
-            Some(Err(error)) => (false, Some(error.to_string())),
-            None => (false, None),
+        let mut captured_key = None;
+        let (present, file_error) = if observed.is_some() {
+            let key = credentials
+                .as_deref()
+                .map(|path| credential_store::capture_key(path, name))
+                .transpose();
+            match key {
+                Ok(key) => {
+                    let key = key.flatten().filter(|value| !value.trim().is_empty());
+                    let present = key.is_some();
+                    captured_key = Some(key);
+                    (present, None)
+                }
+                Err(error) => {
+                    captured_key = Some(None);
+                    (false, Some(error.to_string()))
+                }
+            }
+        } else {
+            match credentials.as_deref().map(credential_store::stored_names) {
+                Some(Ok(names)) => (names.contains(name), None),
+                Some(Err(error)) => (false, Some(error.to_string())),
+                None => (false, None),
+            }
         };
         connection.credentials_file = credentials;
         // A private registry: a clone of the loaded connection must not share the owner's.
         connection.stored_keys = crate::config::StoredKeys::default();
         connection.stored_keys.set(name, present);
         let source = source_name(connection.key_source(env_value, present));
-        return Ok(Test::new(
-            Some(name.clone()),
-            connection,
-            source,
-            file_error,
-        ));
+        let mut test = Test::new(Some(name.clone()), connection, source, file_error);
+        // Only the selected source may supply a key; do not bypass auth-header rules.
+        test.captured_key = captured_key.map(|key| if source == "stored" { key } else { None });
+        return Ok(test);
     }
     let refused = |field: &str| {
         ApiError::new(

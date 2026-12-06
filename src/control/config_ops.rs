@@ -44,11 +44,12 @@ impl Control {
     ) -> Result<Value, ApiError> {
         let config = self.store.config.clone();
         let key = self.definition_id_key;
+        let mut guard = self.settings_guard(&disconnected).await?;
         let result = self
             .attachments
             .control_files()
             .execute(self.config_deadline(), disconnected, move || {
-                crate::config_edit::read_owner(&config, key)
+                crate::config_edit::read_owner(&config, key, &mut guard)
             })
             .await?;
         if serde_json::to_vec(&result).map_or(usize::MAX, |bytes| bytes.len())
@@ -68,6 +69,7 @@ impl Control {
         &self,
         expected_hash: Option<String>,
         changes: Option<Vec<ConfigChange>>,
+        settings: Option<String>,
         caller: Option<&Origin>,
     ) -> Result<Value, ApiError> {
         let path = self.selected_config_path()?;
@@ -75,16 +77,18 @@ impl Control {
         let clients = self.store.clients.clone();
         let change_clock = self.change_clock.clone();
         let applied = self
-            .config_write_job(move || {
+            .config_write_job(move |revision| {
                 let applied = crate::config_edit::apply_live(
                     &path,
                     expected_hash.as_deref(),
                     changes.as_deref(),
                     &config,
                     &clients,
+                    settings.as_deref().map(|token| (token, &mut *revision)),
                 )?;
                 // Publish under the write guard even if the caller has stopped waiting.
                 if applied.written || applied.applied_to_running_owner {
+                    revision.advance();
                     change_clock.record_config_changed();
                 }
                 Ok(applied)
@@ -118,7 +122,7 @@ impl Control {
             "Cannot encode config edit result",
         )
     }
-    fn selected_config_path(&self) -> Result<PathBuf, ApiError> {
+    pub(super) fn selected_config_path(&self) -> Result<PathBuf, ApiError> {
         self.store
             .config
             .source
@@ -132,9 +136,22 @@ impl Control {
             })
     }
 
-    async fn config_write_job<T: Send + 'static>(
+    pub(super) async fn settings_guard(
         &self,
-        work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+        disconnected: &CancellationToken,
+    ) -> Result<tokio::sync::OwnedMutexGuard<crate::config_edit::SettingsRevision>, ApiError> {
+        tokio::select! {
+            result = tokio::time::timeout_at(self.config_deadline(), self.config_write.clone().lock_owned()) =>
+                result.map_err(|_| ApiError::new(ErrorCode::IoFailed, "Another configuration change is still running")),
+            () = disconnected.cancelled() => Err(ApiError::new(ErrorCode::IoFailed, "Settings read was cancelled")),
+        }
+    }
+
+    pub(super) async fn config_write_job<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut crate::config_edit::SettingsRevision) -> Result<T, ApiError>
+        + Send
+        + 'static,
     ) -> Result<T, ApiError> {
         let deadline = self.config_deadline();
         let guard = tokio::time::timeout_at(deadline, self.config_write.clone().lock_owned())
@@ -148,8 +165,8 @@ impl Control {
             })?;
         self.attachments.control_files().execute(deadline, CancellationToken::new(), move || {
             // Keep the guard until the closure ends, even if the caller stops waiting.
-            let _guard = guard;
-            work()
+            let mut guard = guard;
+            work(&mut guard)
         }).await
             .map_err(|error| {
                 if error.code == ErrorCode::IoFailed && error.details.is_none() {

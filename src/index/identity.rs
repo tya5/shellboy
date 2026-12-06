@@ -855,7 +855,8 @@ mod tests {
             },
         ];
         let applied =
-            config_edit::apply_live(&path, Some(&hash), Some(&changes), &config, &clients).unwrap();
+            config_edit::apply_live(&path, Some(&hash), Some(&changes), &config, &clients, None)
+                .unwrap();
         assert_eq!(applied.result["restart_required"], true);
         assert_eq!(applied.result["applied_to_running_owner"], true);
         assert_eq!(write_space().as_deref(), Some("stage_c_saved_space"));
@@ -897,6 +898,7 @@ mod tests {
             ]),
             &config,
             &clients,
+            None,
         )
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::ConfigInvalid);
