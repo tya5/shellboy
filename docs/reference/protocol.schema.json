@@ -2232,6 +2232,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/ConversationObserveArgs"
+            },
+            "command": {
+              "const": "conversation.observe",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/HistoryRecallArgs"
             },
             "command": {
@@ -3603,6 +3619,60 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "ConversationObserveArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "default": 20,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "before": {
+          "default": 20,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expect_node_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "node_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ordinal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "painted": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PaintedReply"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id"
       ],
       "type": "object"
     },
@@ -8699,6 +8769,39 @@
       ],
       "type": "object"
     },
+    "LiveReply": {
+      "properties": {
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input_through_node_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reply_id": {
+          "type": "string"
+        },
+        "start": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reply_id",
+        "start",
+        "end",
+        "text"
+      ],
+      "type": "object"
+    },
     "MarkerFacts": {
       "properties": {
         "after": {
@@ -10727,6 +10830,42 @@
       "title": "PageCursor",
       "type": "object"
     },
+    "PaintedReply": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "instance_id": {
+          "type": "string"
+        },
+        "reply_id": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "start": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "instance_id",
+        "thread_id",
+        "reply_id",
+        "start",
+        "end",
+        "sha256"
+      ],
+      "type": "object"
+    },
     "ParentChange": {
       "properties": {
         "live_run_id": {
@@ -11051,6 +11190,68 @@
         "relation"
       ],
       "type": "object"
+    },
+    "ReplyDisposition": {
+      "oneOf": [
+        {
+          "properties": {
+            "state": {
+              "const": "live",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "ordinal": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "const": "saved",
+              "type": "string"
+            },
+            "window_matches": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "state",
+            "ordinal",
+            "window_matches"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "not_kept",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "unavailable",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Request": {
       "oneOf": [
@@ -13469,6 +13670,35 @@
             },
             "command": {
               "const": "history.window",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/ConversationObserveArgs"
+            },
+            "command": {
+              "const": "conversation.observe",
               "type": "string"
             },
             "operation_id": {
@@ -20540,6 +20770,49 @@
     "context.list": true,
     "context.remove": true,
     "context.set": true,
+    "conversation.observe": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "instance_id": {
+          "type": "string"
+        },
+        "live": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LiveReply"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "painted": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReplyDisposition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "read_sequence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "window": {
+          "$ref": "#/definitions/HistoryWindow"
+        }
+      },
+      "required": [
+        "instance_id",
+        "read_sequence",
+        "window"
+      ],
+      "title": "ConversationObservation",
+      "type": "object"
+    },
     "credentials.clear": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {

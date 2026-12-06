@@ -1359,6 +1359,15 @@ impl Control {
                         }
                         Ok(result)
                     }
+                    Command::ConversationObserve(args) => {
+                        self.store
+                            .observe_conversation(
+                                args.clone(),
+                                self.change_clock.clone(),
+                                &request.operation_id,
+                            )
+                            .await
+                    }
                     Command::HistoryWindow(args) if args.include_observation => {
                         self.store
                             .observe_history_window(
