@@ -1035,6 +1035,21 @@ impl Control {
                     ),
                 )
             })?;
+        if let Some(agent) = clients.agent(&connection) {
+            let models = agent
+                .capabilities()
+                .map_or_else(Vec::new, |facts| facts.models);
+            return encode_result(
+                ModelListResult {
+                    connection,
+                    models,
+                    api: "agent".into(),
+                    unavailable_features: Vec::new(),
+                },
+                ErrorCode::InvalidState,
+                "Cannot encode agent model list",
+            );
+        }
         let profile = clients.connections.get(&connection).ok_or_else(|| {
             crate::config_setup::enrich(
                 config,

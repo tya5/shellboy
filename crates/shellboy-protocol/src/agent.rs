@@ -134,5 +134,8 @@ pub struct Capabilities {
     pub rewind: bool,
     pub branch: bool,
     pub model_options: bool,
+    /// Selectable model IDs for this connection, in handler preference order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
     pub mid_turn_input: bool,
 }

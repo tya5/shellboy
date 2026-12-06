@@ -1595,6 +1595,23 @@ impl Validate for Command {
             }
             Self::AgentCheckFinish(a) => {
                 validate_handler(&a.handler)?;
+                if let shellboy_protocol::agent::CheckReport::Handshake { capabilities, .. } =
+                    &a.report
+                {
+                    let mut seen = std::collections::HashSet::new();
+                    if capabilities.models.len() > 128
+                        || capabilities.models.iter().any(|model| {
+                            model.trim().is_empty()
+                                || model.len() > 256
+                                || model.chars().any(char::is_control)
+                                || !seen.insert(model)
+                        })
+                    {
+                        return Err(invalid(
+                            "Invalid agent model list: expected at most 128 distinct model IDs of up to 256 bytes",
+                        ));
+                    }
+                }
                 uuid::Uuid::parse_str(&a.check_id)
                     .map(|_| ())
                     .map_err(|_| invalid("invalid check_id"))

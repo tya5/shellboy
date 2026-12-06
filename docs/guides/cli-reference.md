@@ -315,7 +315,11 @@ which may consume quota. An `uncertain` reply check is not retried. An exact
 replay with the same operation ID and stage returns its disposition; it does
 not authorize a second prompt. Handler IPC carries the stage in both the
 check grant and the `agent.check.finish` report. Only a `reply` grant carries
-a prompt.
+a prompt. Successful handshakes can declare selectable IDs in
+`capabilities.models`. `model list` returns those IDs for the current agent
+connection without starting a handler. An unchecked connection or one that
+declares none has an empty list. `thread set --model ID` saves a normal Thread
+setting; subsequent grants carry that ID in `model` for the handler to apply.
 
 ### Standalone configuration (2 commands)
 

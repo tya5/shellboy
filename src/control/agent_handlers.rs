@@ -669,7 +669,11 @@ mod tests {
                             launchable: true,
                             protocol_supported: true,
                             auth: AuthState::Unknown,
-                            capabilities: Capabilities::default(),
+                            capabilities: Capabilities {
+                                model_options: true,
+                                models: vec!["fixture/fast".into(), "fixture/careful".into()],
+                                ..Default::default()
+                            },
                         }
                     }
                     _ => panic!("unknown check stage"),
@@ -733,6 +737,7 @@ mod tests {
                         0 => {
                             assert!(texts.clone().any(|text| text == "fixture input"));
                             assert!(grant["backend_session"].is_null());
+                            assert_eq!(grant["model"], "fixture/careful");
                             let edited = invoke(
                                 Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
                                     thread_id: grant["thread_id"].as_str().map(str::to_owned),
@@ -1004,6 +1009,8 @@ mod tests {
             let invoke = |command| crate::ipc::call(&data, command, None, None);
             let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None })).await.unwrap();
             let thread = created.result.unwrap_or_else(|| panic!("{:?}", created.error))["thread_id"].as_str().unwrap().to_owned();
+            let model = invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs { thread_id: Some(thread.clone()), model: Some("fixture/careful".into()), ..Default::default() }))).await.unwrap();
+            assert_eq!(model.result.unwrap_or_else(|| panic!("{:?}", model.error))["model"], "fixture/careful");
             let accepted = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "fixture input".into() })).await.unwrap();
             let accepted = accepted.result.unwrap_or_else(|| panic!("{:?}", accepted.error));
             let run = accepted["run_id"].as_str().unwrap().to_owned();
@@ -1240,6 +1247,9 @@ mod tests {
             };
             refuse(set("fixture", &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
             assert!(control.agent_handlers.entries.lock().await.is_empty());
+            let catalog = || invoke(Command::ModelList(crate::protocol::ModelListArgs { thread_id: None, connection: Some("fixture".into()) }));
+            assert_eq!(catalog().await.unwrap().result.unwrap()["models"], json!([]));
+            assert!(control.agent_handlers.entries.lock().await.is_empty());
             let fixture_config = |argv: &[String]| {
                 format!(
                     "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.model]\nbase_url='http://127.0.0.1:1/v1'\n",
@@ -1296,6 +1306,9 @@ mod tests {
                     refuse(set("fixture", created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
                     assert_eq!(control.agent_handlers.entries.lock().await["fixture"].token, previous.as_deref().unwrap());
                 }
+                if index == 2 {
+                    assert_eq!(catalog().await.unwrap().result.unwrap()["models"], json!([]));
+                }
                 let check = |try_reply| Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
                     connection: Some("fixture".into()), try_reply, ..Default::default()
                 });
@@ -1311,6 +1324,11 @@ mod tests {
                     assert_eq!(report["stage"], "handshake");
                     assert_eq!(report["auth"], "unknown");
                     assert_eq!(report["capabilities"]["cwd_change"], false);
+                }
+                if index != 1 {
+                    let listed = catalog().await.unwrap().result.unwrap();
+                    assert_eq!(listed["api"], "agent");
+                    assert_eq!(listed["models"], json!(["fixture/fast", "fixture/careful"]));
                 }
                 if index == 0 {
                     refuse(set("fixture", &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidArgument, "agent_capability_unsupported");
