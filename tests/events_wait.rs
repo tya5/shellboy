@@ -378,7 +378,7 @@ async fn confirmed_thread_prune_advances_the_clock_for_another_native_client() {
             thread_id: Some(t.clone()),
             before_node_id: None,
             dry_run: marker.is_none(),
-            confirm: marker,
+            preview_marker: marker,
         })
     };
     let watch = |after, timeout_ms| {
