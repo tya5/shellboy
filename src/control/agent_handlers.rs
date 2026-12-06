@@ -1116,7 +1116,7 @@ mod tests {
                             let observe = |attempt_id| {
                                 Command::AgentTurnWait(WaitArgs {
                                     handler: key.clone(),
-                                    attempt_id: Some(attempt_id.into()),
+                                    attempt_id: Some(attempt_id),
                                 })
                             };
                             let unknown = invoke(observe(uuid::Uuid::new_v4().to_string()), None)
