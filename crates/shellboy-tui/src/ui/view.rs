@@ -80,10 +80,9 @@ fn transition_preview(
                 effects.settled = Some(key.to_owned());
             }
             if visible == Some(key) {
-                effects.recover = staged
-                    .as_mut()
-                    .filter(|slot| std::mem::take(&mut slot.needs_recovery))
-                    .map(|slot| slot.frame.node_id.clone());
+                effects.recover = staged.as_mut().and_then(|slot| {
+                    std::mem::take(&mut slot.needs_recovery).then(|| slot.frame.node_id.clone())
+                });
             }
         }
         PreviewEvent::Publish => effects.publish = staged.take().map(|slot| slot.frame),
