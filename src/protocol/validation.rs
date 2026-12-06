@@ -858,6 +858,19 @@ impl ValidateArgument for HistoryWindowArgs {
                 "observe_node_ids takes at most 128 nonempty node IDs",
             ));
         }
+        if !self.attempt_ids.is_empty() && !self.include_observation {
+            return Err(invalid("attempt_ids needs include_observation"));
+        }
+        if self.attempt_ids.len() > shellboy_protocol::history_reply::MAX_HISTORY_ATTEMPT_IDS
+            || self
+                .attempt_ids
+                .iter()
+                .any(|id| id.is_empty() || id.len() > 128)
+        {
+            return Err(invalid(
+                "attempt_ids takes at most 16 nonempty IDs of up to 128 bytes",
+            ));
+        }
         Ok(())
     }
 }

@@ -32,14 +32,6 @@ impl Store {
                 "Selected observation exceeds its 128-node window bound",
             ));
         }
-        if args.attempt_ids.len() > shellboy_protocol::history_reply::MAX_HISTORY_ATTEMPT_IDS
-            || args.attempt_ids.iter().any(|id| id.len() > 128)
-        {
-            return Err(error(
-                ErrorCode::InputLimit,
-                "Selected attempt observation exceeds its bound",
-            ));
-        }
         let operation = operation.to_owned();
         let observer = self.database.clone();
         let queued_at = std::time::Instant::now();

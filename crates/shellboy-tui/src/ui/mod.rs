@@ -5106,7 +5106,7 @@ cursor: None,
                     .cloned(),
             );
         }
-        // settle_other_streams leaves one current unsaved source. It cannot
+        // The most recent current unsaved source cannot
         // be hydrated from history by its attempt ID until a commit exists.
         working.extend(self.view().current_uncommitted_preview());
         working.sort();
@@ -8166,6 +8166,41 @@ mod tool_refresh_tests {
             ui.apply(update);
             frame(&mut ui, 1);
         }
+        let mut lost = page.clone();
+        lost.status = shellboy_protocol::event_reply::EventsWaitStatus::ResyncRequired;
+        lost.attempt_ends = None;
+        lost.live_text = None;
+        for update in crate::frontend::preview_page_updates(&lost, "t", generation) {
+            ui.apply(update);
+            frame(&mut ui, 1);
+        }
+        assert!(ui.take_deferred_actions().iter().any(|action| matches!(action,
+            UiAction::ResyncPreview { attempt_ids, .. } if attempt_ids.as_slice() == ["attempt"]
+        )));
+        let mut unrelated = self::frame(&ui, 1, None);
+        if let UiUpdate::CurrentView {
+            committed, history, ..
+        } = &mut unrelated
+        {
+            committed.push(("other".into(), "other-saved".into()));
+            if let UiUpdate::History {
+                nodes,
+                first_ordinal,
+                total_nodes,
+                ..
+            } = history.as_mut()
+            {
+                *first_ordinal = 0;
+                *total_nodes = 1;
+                nodes.push(UiNode {
+                    node_id: "other-saved".into(),
+                    role: "assistant".into(),
+                    ..Default::default()
+                });
+            }
+        }
+        ui.apply(unrelated);
+        frame(&mut ui, 1);
         ui.apply(UiUpdate::StreamCommitted {
             thread_id: "t".into(),
             generation,
