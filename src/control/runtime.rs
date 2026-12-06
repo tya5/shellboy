@@ -230,6 +230,11 @@ impl Control {
                 "Cannot encode Thread storage measurement",
             );
         }
+        if matches!(request.command, Command::FileRead(_)) {
+            // This observation must finish killing and reaping its child before
+            // returning to the task that holds the admission guards.
+            return super::file_transfer::read_in_child(request, &self.stop, &disconnected).await;
+        }
         if !request.command.runtime_cancellable() {
             // IndexStatus is an already queued finite DB read, as before.
             return self
@@ -651,11 +656,6 @@ impl Control {
                 }
             }
             Command::TurnInterrupt(args) => self.interrupt_turn(args.turn_id).await,
-            Command::FileRead(args) => encode_result(
-                super::file_transfer::read_in_child(args, &request.operation_id).await?,
-                ErrorCode::IoFailed,
-                "Cannot encode file page",
-            ),
             Command::ModelList(args) => self.runtime_models(args, caller, disconnected).await,
             Command::ServiceEndpoint(args) => encode_result(
                 super::service_endpoint::read(self, args).await?,
