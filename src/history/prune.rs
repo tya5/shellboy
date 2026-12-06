@@ -446,3 +446,6 @@ fn held_by_other_live_thread(
     }
     Ok(false)
 }
+
+#[cfg(test)]
+mod tests;
