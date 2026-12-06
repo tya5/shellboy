@@ -212,7 +212,7 @@ Brackets mean optional; `|` means alternatives. Add common global flags and `--h
 
 | Operation and all specific flags | Main result and conditions |
 |---|---|
-| `status [--thread THREAD] [--run RUN] [--since RFC3339] [--state STATE]... [--all] [--limit N] [--cursor C]` | `items`, `filters`, `observed_at`, `scope`, `consistency`, `fingerprint`, `next_cursor`; default 50, maximum 200. Saved state from one DB read transaction; no new execution, API request, or operation receipt |
+| `status [--thread THREAD] [--run RUN] [--since RFC3339] [--state STATE]... [--all] [--limit N] [--cursor C]` | `items`, `filters`, `observed_at`, `scope`, `consistency`, `fingerprint`, `next_cursor`; default 50, maximum 200. Unscoped external status also includes the running owner's absolute `data_dir` and `config_path`; the selected config file may not exist. Saved activity from one DB read transaction; no new execution, API request, or operation receipt |
 | `status --memory` | Owner-wide cache retained/limit/entry accounting and native process memory; unknown values have reasons. Exclusive with activity filters; on-demand and no provider request |
 
 A Run status item reports `instruction_warning_count`, not individual warnings.
