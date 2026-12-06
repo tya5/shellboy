@@ -253,45 +253,60 @@ impl Control {
         &self,
         key: HandlerKey,
         pull: String,
+        attempt: Option<&str>,
     ) -> Result<Value, ApiError> {
         let subscription = self.waits.keyed.subscribe([wake(&key.connection)]);
         let deadline = tokio::time::Instant::now()
             + std::time::Duration::from_millis(crate::protocol::DEFAULT_WAIT_TIMEOUT_MS);
         loop {
-            let mut completion = {
-                let mut entries = self.agent_handlers.entries.lock().await;
-                let handler = exact_handler(&mut entries, &key)?;
-                self.require_agent_generation(&key.connection, &handler.generation)?;
-                if let Some(turn) = handler
+            let mut entries = self.agent_handlers.entries.lock().await;
+            let handler = exact_handler(&mut entries, &key)?;
+            self.require_agent_generation(&key.connection, &handler.generation)?;
+            let mut completion = handler.completion.clone();
+            if let Some(attempt) = attempt {
+                let turn = handler
                     .turns
                     .iter()
-                    .find(|turn| turn.pull.as_deref() == Some(&pull))
-                {
-                    if turn.cancel.is_cancelled() || turn.commands.is_closed() {
-                        return Ok(json!({"kind":"cancelled","attempt_id":turn.attempt}));
-                    }
-                    return driver::delegated::call(&turn.commands, TurnCall::Grant(pull)).await;
-                }
-                if let Some(check) = &mut handler.check
-                    && check.report.borrow().is_none()
-                    && check.pull.as_ref().is_none_or(|previous| previous == &pull)
-                {
-                    check.pull = Some(pull);
-                    return Ok(json!({"kind":"check","check_id":check.id}));
-                }
-                if let Some(turn) = handler.turns.iter_mut().find(|turn| {
-                    turn.pull.is_none() && !turn.cancel.is_cancelled() && !turn.commands.is_closed()
-                }) {
-                    turn.pull = Some(pull.clone());
-                    return driver::delegated::call(&turn.commands, TurnCall::Grant(pull)).await;
-                }
-                if let Some(turn) = handler.turns.iter().find(|turn| {
-                    turn.pull.is_some() && turn.cancel.is_cancelled() && !turn.commands.is_closed()
-                }) {
+                    .find(|turn| turn.attempt == attempt && turn.pull.is_some())
+                    .ok_or_else(|| failure("Agent Turn was not granted to this handler"))?;
+                let cancel = turn.cancel.clone();
+                let sender = turn.commands.clone();
+                drop(entries);
+                return tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => Ok(json!({"kind":"cancelled","attempt_id":attempt})),
+                    _ = sender.closed() => Ok(json!({"kind":"retired","attempt_id":attempt})),
+                    _ = tokio::time::sleep_until(deadline) => Ok(json!({"kind":"timeout","attempt_id":attempt})),
+                };
+            }
+            if let Some(turn) = handler
+                .turns
+                .iter()
+                .find(|turn| turn.pull.as_deref() == Some(&pull))
+            {
+                if turn.cancel.is_cancelled() || turn.commands.is_closed() {
                     return Ok(json!({"kind":"cancelled","attempt_id":turn.attempt}));
                 }
-                handler.completion.clone()
-            };
+                let sender = turn.commands.clone();
+                drop(entries);
+                return driver::delegated::call(&sender, TurnCall::Grant(pull)).await;
+            }
+            if let Some(check) = &mut handler.check
+                && check.report.borrow().is_none()
+                && check.pull.as_ref().is_none_or(|previous| previous == &pull)
+            {
+                check.pull = Some(pull);
+                return Ok(json!({"kind":"check","check_id":check.id}));
+            }
+            if let Some(turn) = handler.turns.iter_mut().find(|turn| {
+                turn.pull.is_none() && !turn.cancel.is_cancelled() && !turn.commands.is_closed()
+            }) {
+                turn.pull = Some(pull.clone());
+                let sender = turn.commands.clone();
+                drop(entries);
+                return driver::delegated::call(&sender, TurnCall::Grant(pull)).await;
+            }
+            drop(entries);
             tokio::select! {
                 _ = subscription.notify.notified() => {},
                 _ = completion.wait_for(Option::is_some) => return Ok(json!({"kind":"cancelled"})),
@@ -379,6 +394,7 @@ mod tests {
                     &data,
                     Command::AgentTurnWait(WaitArgs {
                         handler: key.clone(),
+                        attempt_id: None,
                     }),
                     None,
                     None,
@@ -433,6 +449,7 @@ mod tests {
                 let invoke = |command, operation| crate::ipc::call(&data, command, operation, None);
                 let wait = Command::AgentTurnWait(WaitArgs {
                     handler: key.clone(),
+                    attempt_id: None,
                 });
                 let mut ask_run = None;
                 for prompt in 0..5 {
@@ -491,8 +508,19 @@ mod tests {
                         3 => {
                             assert!(texts.clone().any(|text| text == "quiet cancellation"));
                             let turn_id = grant["turn_id"].as_str().unwrap().to_owned();
+                            let observe = |attempt_id| {
+                                Command::AgentTurnWait(WaitArgs {
+                                    handler: key.clone(),
+                                    attempt_id: Some(attempt_id),
+                                })
+                            };
+                            let unknown = invoke(observe(uuid::Uuid::new_v4().to_string()), None)
+                                .await
+                                .unwrap();
+                            assert_eq!(unknown.error.unwrap().code, ErrorCode::InvalidState);
+                            let attempt = grant["attempt_id"].as_str().unwrap().to_owned();
                             let (observed, interrupted) = tokio::join!(
-                                invoke(wait.clone(), None),
+                                invoke(observe(attempt), None),
                                 invoke(
                                     Command::TurnInterrupt(crate::protocol::TurnTarget { turn_id }),
                                     None
@@ -792,6 +820,7 @@ mod tests {
             &data,
             Command::AgentTurnWait(WaitArgs {
                 handler: key.clone(),
+                attempt_id: None,
             }),
             None,
             None,
@@ -1027,6 +1056,7 @@ mod tests {
                                 connection: "fixture".into(),
                                 token: old_token,
                             },
+                            attempt_id: None,
                         }),
                         None,
                         None,

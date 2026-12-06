@@ -808,8 +808,12 @@ impl Control {
                         "Handler IPC requires a handler origin",
                     ));
                 }
-                self.wait_agent_handler(args.handler, request.operation_id)
-                    .await
+                self.wait_agent_handler(
+                    args.handler,
+                    request.operation_id,
+                    args.attempt_id.as_deref(),
+                )
+                .await
             }
             Command::AgentTurnAppend(args) => {
                 if caller.is_some() {

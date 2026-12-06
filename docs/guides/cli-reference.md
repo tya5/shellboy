@@ -168,7 +168,10 @@ Use the launch-provided `SHELLBOY_AGENT_CONNECTION` and
 `agent.turn.wait`, `agent.turn.append`, `agent.turn.finish`, and
 `agent.check.finish` in order. Read each response before sending the next
 request. Use a fresh operation ID for new work and reuse the same ID and
-payload for an exact replay. The relay does not retry or rewrite requests.
+payload for an exact replay. To observe cancellation or retirement without claiming
+new work, send `agent.turn.wait` with the claimed `args.attempt_id` on a
+separate relay from any concurrent requests. Omit that field to pull work.
+The relay does not retry or rewrite requests.
 Check `ok` on every response; if a line cannot be decoded far enough to
 identify its operation, the error has an empty `operation_id`. Close stdin
 to end the relay. Do not log tokens or raw handler frames.

@@ -19,6 +19,9 @@ impl std::fmt::Debug for HandlerKey {
 #[serde(deny_unknown_fields)]
 pub struct WaitArgs {
     pub handler: HandlerKey,
+    /// Observe only this claimed attempt; never accept fresh work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -1561,7 +1561,10 @@ impl Validate for Command {
                 crate::credential_store::check_connection_name(&a.connection)
             }
             Self::ConnectionTest(a) => a.validate(),
-            Self::AgentTurnWait(a) => validate_handler(&a.handler),
+            Self::AgentTurnWait(a) => match &a.attempt_id {
+                Some(attempt) => validate_agent_attempt(&a.handler, attempt),
+                None => validate_handler(&a.handler),
+            },
             Self::AgentTurnAppend(a) => validate_agent_attempt(&a.handler, &a.attempt_id),
             Self::AgentTurnFinish(a) => {
                 validate_agent_attempt(&a.handler, &a.attempt_id)?;
