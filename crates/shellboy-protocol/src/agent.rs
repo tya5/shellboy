@@ -95,6 +95,18 @@ pub enum CheckStage {
     Reply,
 }
 
+/// Launch failure facts contain no command line or process output.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LaunchFailure {
+    NotFound,
+    NotExecutable,
+    Exited {
+        code: Option<i32>,
+        signal: Option<i32>,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CheckReport {
@@ -103,6 +115,8 @@ pub enum CheckReport {
         protocol_supported: bool,
         auth: AuthState,
         capabilities: Capabilities,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launch_failure: Option<LaunchFailure>,
     },
     Reply {
         received_reply: bool,

@@ -92,6 +92,16 @@ impl LaunchPath {
     }
 }
 
+fn handler_launch_error(raw: Option<i32>, other: impl FnOnce() -> ApiError) -> SpawnRefusal {
+    use shellboy_protocol::agent::LaunchFailure;
+    let reason = match raw.map(|code| code as u32) {
+        Some(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) => LaunchFailure::NotFound,
+        Some(ERROR_BAD_EXE_FORMAT | ERROR_ACCESS_DENIED) => LaunchFailure::NotExecutable,
+        _ => return other().into(),
+    };
+    SpawnRefusal::HandlerLaunch(reason)
+}
+
 fn create_process_error(cause: std::io::Error) -> ApiError {
     let raw = cause.raw_os_error();
     match raw.map(|code| code as u32) {
@@ -596,6 +606,7 @@ impl ShellSupervisor {
             matches!(program, SpawnProgram::Shell(_)).then_some(&self.config),
             env,
         )?;
+        let handler = matches!(program, SpawnProgram::Handler { .. });
         let (executable, argv) = match program {
             SpawnProgram::Shell(script) => (
                 resolve_program(&self.config, &cwd, &entries)?,
@@ -605,7 +616,13 @@ impl ShellSupervisor {
                 executable,
                 arguments,
             } => (
-                resolve_executable(PathBuf::from(executable), &cwd, &entries)?,
+                resolve_executable(PathBuf::from(executable), &cwd, &entries).map_err(|error| {
+                    let code = error
+                        .details
+                        .as_ref()
+                        .and_then(|details| details["os_error"].as_i64());
+                    handler_launch_error(code.map(|code| code as i32), || error)
+                })?,
                 arguments
                     .iter()
                     .map(|arg| arg.encode_utf16().collect())
@@ -668,7 +685,12 @@ impl ShellSupervisor {
             )
         } == 0
         {
-            return Err(create_process_error(std::io::Error::last_os_error()).into());
+            let error = std::io::Error::last_os_error();
+            return Err(if handler {
+                handler_launch_error(error.raw_os_error(), || create_process_error(error))
+            } else {
+                create_process_error(error).into()
+            });
         }
         let process = take_handle(info.hProcess, "own shell process handle")?;
         let thread = take_handle(info.hThread, "own shell thread handle")?;

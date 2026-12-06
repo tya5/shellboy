@@ -2,10 +2,12 @@
 use super::*;
 use crate::{
     model::http::AgentGeneration,
-    shell::{ShellCompletion, ShellExecution, ShellHandle},
+    shell::{ShellCompletion, ShellExecution, ShellHandle, SpawnRefusal},
 };
 use driver::delegated::{Terminal, TurnCall, TurnLane};
-use shellboy_protocol::agent::{CheckFinishArgs, CheckReport, CheckStage, HandlerKey};
+use shellboy_protocol::agent::{
+    CheckFinishArgs, CheckReport, CheckStage, HandlerKey, LaunchFailure,
+};
 use std::collections::VecDeque;
 use tokio::sync::watch;
 
@@ -98,7 +100,22 @@ struct Check {
 
 impl Check {
     fn retire(&self) {
+        self.retire_on_exit(None);
+    }
+
+    fn retire_on_exit(&self, status: Option<&ShellCompletion>) {
         if self.result.borrow().is_none() {
+            if self.stage == CheckStage::Handshake
+                && let Some(status) = status
+                && (status.exit_code.is_some() || status.exit_signal.is_some())
+            {
+                self.result
+                    .send_replace(Some(launch_failure(LaunchFailure::Exited {
+                        code: status.exit_code,
+                        signal: status.exit_signal,
+                    })));
+                return;
+            }
             let disposition = if self.stage == CheckStage::Reply && self.pull.is_some() {
                 "uncertain"
             } else {
@@ -114,6 +131,10 @@ impl Check {
             self.retire();
         }
     }
+}
+
+fn launch_failure(reason: LaunchFailure) -> Value {
+    json!({"stage":CheckStage::Handshake,"disposition":"unavailable","launchable":false,"protocol_supported":false,"auth":"unknown","capabilities":shellboy_protocol::agent::Capabilities::default(),"launch_failure":reason})
 }
 
 const REPLY_CHECK_PROMPT: &str = "Reply with OK.";
@@ -183,9 +204,9 @@ impl Control {
         entries: &'a mut HashMap<String, Handler>,
         connection: &str,
         generation: AgentGeneration,
-    ) -> Result<&'a mut Handler, ApiError> {
+    ) -> Result<&'a mut Handler, SpawnRefusal> {
         if self.shell.starts_closed() {
-            return Err(failure("Owner is shutting down"));
+            return Err(failure("Owner is shutting down").into());
         }
         self.require_agent_generation(connection, &generation)?;
         if let Some(prior) = entries.get(connection) {
@@ -198,7 +219,7 @@ impl Control {
                 || prior.completion.has_changed().is_err()
             {
                 if !confirm_cleanup(prior.completion.clone()).await {
-                    return Err(failure("Prior agent handler cleanup was not confirmed"));
+                    return Err(failure("Prior agent handler cleanup was not confirmed").into());
                 }
                 entries.remove(connection);
             }
@@ -267,11 +288,15 @@ impl Control {
                 let current = entries.get(connection).filter(|handler| {
                     handler.token == check.handler_token
                         && handler.generation.same_generation(&generation)
-                        && handler.completion.borrow().is_none()
-                        && handler.completion.has_changed().is_ok()
                 });
-                if current.is_none() {
-                    check.retire();
+                match current {
+                    Some(handler) => {
+                        let status = handler.completion.borrow();
+                        if status.is_some() || handler.completion.has_changed().is_err() {
+                            check.retire_on_exit(status.as_ref());
+                        }
+                    }
+                    None => check.retire(),
                 }
                 if let Some(saved) = check.result.borrow().clone() {
                     return Ok(saved);
@@ -289,16 +314,25 @@ impl Control {
                     &requester,
                     "This check ID can no longer be admitted; a reply check requires fresh consent",
                 )?;
-                let handler = self
-                    .ensure_agent_handler(&mut entries, connection, generation)
-                    .await?;
                 for check in checks
                     .values()
                     .filter(|check| check.connection == connection)
                 {
                     check.expire();
-                    if check.handler_token != handler.token {
-                        check.retire();
+                    match entries
+                        .get(connection)
+                        .filter(|handler| handler.token == check.handler_token)
+                    {
+                        Some(handler) => {
+                            let status = handler.completion.borrow();
+                            if status.is_some()
+                                || handler.completion.has_changed().is_err()
+                                || !handler.generation.same_generation(&generation)
+                            {
+                                check.retire_on_exit(status.as_ref());
+                            }
+                        }
+                        None => check.retire(),
                     }
                     if check.result.borrow().is_none() {
                         return Err(failure("A connection check is already pending"));
@@ -306,6 +340,31 @@ impl Control {
                 }
                 let deadline = tokio::time::Instant::now()
                     + std::time::Duration::from_millis(crate::protocol::DEFAULT_WAIT_TIMEOUT_MS);
+                let handler = match self
+                    .ensure_agent_handler(&mut entries, connection, generation)
+                    .await
+                {
+                    Ok(handler) => handler,
+                    Err(SpawnRefusal::HandlerLaunch(reason)) if stage == CheckStage::Handshake => {
+                        let disposition = launch_failure(reason);
+                        let (result, _) = watch::channel(Some(disposition.clone()));
+                        checks.insert(
+                            requester,
+                            Check {
+                                id: uuid::Uuid::new_v4().to_string(),
+                                connection: connection.into(),
+                                stage,
+                                handler_token: String::new(),
+                                deadline,
+                                pull: None,
+                                finish: None,
+                                result,
+                            },
+                        );
+                        return Ok(disposition);
+                    }
+                    Err(error) => return Err(error.into()),
+                };
                 let (send, receive) = watch::channel(None);
                 checks.insert(
                     requester.clone(),
@@ -324,17 +383,17 @@ impl Control {
             }
         };
         self.waits.keyed.publish([wake(connection)]);
-        tokio::select! {
+        let status = tokio::select! {
             biased;
             settled = result.wait_for(Option::is_some) => {
                 return settled.map_err(|_| failure("Agent connection check retired")).map(|value| value.as_ref().unwrap().clone());
             },
-            _ = completion.wait_for(Option::is_some) => {},
-            _ = tokio::time::sleep_until(deadline) => {},
-        }
+            exited = completion.wait_for(Option::is_some) => exited.ok().and_then(|status| status.clone()),
+            _ = tokio::time::sleep_until(deadline) => None,
+        };
         let checks = self.agent_handlers.checks.lock().await;
         let check = &checks[&requester];
-        check.retire();
+        check.retire_on_exit(status.as_ref());
         let disposition = check
             .result
             .borrow()
@@ -669,6 +728,7 @@ mod tests {
                             launchable: true,
                             protocol_supported: true,
                             auth: AuthState::Unknown,
+                            launch_failure: None,
                             capabilities: Capabilities {
                                 model_options: true,
                                 models: vec!["fixture/fast".into(), "fixture/careful".into()],
@@ -1193,6 +1253,110 @@ mod tests {
             control.shutdown().await.unwrap();
             owner.shutdown().await.unwrap();
         }).await.unwrap();
+    }
+
+    #[test]
+    fn exit_before_check_child() {
+        if std::env::var_os("SHELLBOY_AGENT_HANDLER_TOKEN").is_some() {
+            eprintln!("fixture stderr must not appear in the report");
+            std::process::exit(17);
+        }
+    }
+
+    #[tokio::test]
+    async fn native_check_reports_typed_launch_failures_without_argv_or_stderr() {
+        crate::test_watchdog::watchdog("typed agent launch failures over native IPC", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let missing = root.path().join("missing.exe");
+            let denied = root.path().join("denied.exe");
+            std::fs::write(&denied, "not an executable").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            let missing_path = format!("shellboy-missing-agent-{}", uuid::Uuid::new_v4());
+            let test_exe = std::env::current_exe().unwrap();
+            let cases = [
+                (
+                    "missing",
+                    vec![missing.to_str().unwrap(), "private argv fixture"],
+                    LaunchFailure::NotFound,
+                ),
+                (
+                    "missing_path",
+                    vec![&missing_path, "private argv fixture"],
+                    LaunchFailure::NotFound,
+                ),
+                (
+                    "denied",
+                    vec![denied.to_str().unwrap(), "private argv fixture"],
+                    LaunchFailure::NotExecutable,
+                ),
+                (
+                    "exited",
+                    vec![
+                        test_exe.to_str().unwrap(),
+                        "--exact",
+                        "control::agent_handlers::tests::exit_before_check_child",
+                        "--nocapture",
+                    ],
+                    LaunchFailure::Exited {
+                        code: Some(17),
+                        signal: None,
+                    },
+                ),
+            ];
+            let config_body: String = cases
+                .iter()
+                .map(|(name, argv, _)| {
+                    format!(
+                        "[connections.{name}]\nkind='agent'\nhandler.command={}\n",
+                        serde_json::to_string(argv).unwrap()
+                    )
+                })
+                .collect();
+            std::fs::write(&config, config_body).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
+                .await
+                .unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            for (name, _, expected) in cases {
+                let check = || {
+                    Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
+                        connection: Some(name.into()),
+                        ..Default::default()
+                    })
+                };
+                let reply = crate::ipc::call(&data, check(), None, None).await.unwrap();
+                let report = reply.result.unwrap_or_else(|| panic!("{:?}", reply.error));
+                assert_eq!(report["stage"], "handshake");
+                assert_eq!(report["launchable"], false);
+                assert_eq!(
+                    serde_json::from_value::<LaunchFailure>(report["launch_failure"].clone())
+                        .unwrap(),
+                    expected
+                );
+                assert!(!report.to_string().contains("private argv fixture"));
+                assert!(!report.to_string().contains("fixture stderr"));
+                let replay = crate::ipc::call(&data, check(), Some(reply.operation_id), None)
+                    .await
+                    .unwrap();
+                assert_eq!(replay.result.unwrap(), report);
+            }
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
