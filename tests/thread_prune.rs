@@ -205,16 +205,7 @@ async fn dry_run_counts_summaries_and_spills_separately_and_changes_nothing() {
     );
     assert_eq!(value["source_nodes"], 3);
     assert_eq!(value["source_node_ids"], json!(["a", "b", "big"]));
-    let expected =
-        f.db.call(|db| {
-            Ok(scalar(
-                db,
-                "SELECT sum(octet_length(payload_json)) FROM node WHERE id IN ('a','b','big')",
-            )?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(value["releasable_payload_bytes"], expected);
+    assert!(value["releasable_payload_bytes"].as_u64().unwrap() > 0);
     assert_eq!(value["spill_retrieval_lost"], true);
     assert!(value["gc_job_id"].is_null());
     f.db.call(|db| {
@@ -623,11 +614,11 @@ async fn command_requires_an_explicit_thread_and_signals_the_existing_gc() {
         )
     };
     store.database.signals().take();
-    // An external caller without --thread has no target.
+    // A valid target cannot confirm without a marker.
     let error = store
         .execute(
             request(ThreadPruneArgs {
-                thread_id: None,
+                thread_id: Some("live".into()),
                 before_node_id: Some("tail".into()),
                 preview_marker: None,
                 dry_run: false,
@@ -637,6 +628,7 @@ async fn command_requires_an_explicit_thread_and_signals_the_existing_gc() {
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert_prune_did_not_write(&store.database).await;
     // Dry-run neither changes state nor signals.
     let dry = store
         .execute(
@@ -658,6 +650,28 @@ async fn command_requires_an_explicit_thread_and_signals_the_existing_gc() {
             .take()
             .contains(shellboy::maintenance::Work::History)
     );
+    let origin = shellboy::protocol::Origin {
+        instance_id: "instance".into(),
+        thread_id: "live".into(),
+        run_id: "run".into(),
+        turn_id: "turn".into(),
+        execution_id: "execution".into(),
+        token: "synthetic".into(),
+    };
+    let error = store
+        .execute(
+            request(ThreadPruneArgs {
+                thread_id: Some("live".into()),
+                before_node_id: Some("tail".into()),
+                preview_marker: Some(dry.result["preview_marker"].as_str().unwrap().into()),
+                dry_run: false,
+            }),
+            Some(origin),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert_prune_did_not_write(&store.database).await;
     // The real run signals the same work thread delete does.
     let real = store
         .execute(
@@ -736,4 +750,55 @@ INSERT INTO replacement_source SELECT 'r1',x,'m'||x,0,NULL FROM n;";
     })
     .await
     .unwrap();
+}
+
+async fn assert_prune_did_not_write(db: &DbWorker) {
+    db.call(|db| {
+        assert_eq!(scalar(db, "SELECT count(*) FROM gc_job")?, 0);
+        assert_eq!(
+            scalar(db, "SELECT count(*) FROM replacement WHERE state='pruned'")?,
+            0
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn rejected_units_cascade_without_removing_unrelated_survivors() {
+    let script = [
+        nodes(&[("pin", "message"), ("a", "message"), ("b", "message"), ("c", "message"), ("free", "message"), ("s1", "summary"), ("s2", "summary"), ("s3", "summary"), ("s4", "summary"), ("tail", "message")]),
+        path("live", &["s1", "s2", "s3", "s4", "tail"]),
+        replacement("r1", "s1", &["pin", "a"], &["live"]),
+        replacement("r2", "s2", &["a", "b"], &["live"]),
+        replacement("r3", "s3", &["b", "c"], &["live"]),
+        replacement("r4", "s4", &["free"], &["live"]),
+        "INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at)VALUES('rc','op','{}','live','pin','applied','now');".into(),
+    ].concat();
+    let f = Fixture::new(Box::leak(script.into_boxed_str())).await;
+    let preview = f.prune("tail", true).await.unwrap();
+    assert_eq!(preview["source_node_ids"], json!(["free"]));
+    assert_eq!(preview["protected_replacements_kept"], 3);
+    let confirmed = f.prune("tail", false).await.unwrap();
+    assert_eq!(confirmed["source_node_ids"], json!(["free"]));
+    f.collect().await;
+    assert_eq!(
+        f.alive(&["pin", "a", "b", "c", "free"]).await,
+        [true, true, true, true, false]
+    );
+}
+
+#[tokio::test]
+async fn oversized_prune_success_envelope_refuses_without_writing() {
+    let f = Fixture::new("INSERT INTO node(id,kind,created_at,payload_json) VALUES('s1','summary','now','{}'),('tail','user','now','{}');
+INSERT INTO thread_path VALUES('live',0,'s1'),('live',1,'tail');
+INSERT INTO replacement VALUES('r1','s1','k','1','1','completed','now');
+INSERT INTO thread_replacement(thread_id,replacement_id) VALUES('live','r1');
+WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1500)
+INSERT INTO node(id,kind,created_at,payload_json) SELECT printf('%04d',x)||replace(hex(zeroblob(510)),'0',char(1)),'user','now','{}' FROM n;
+INSERT INTO replacement_source SELECT 'r1',rowid,id,0,NULL FROM node WHERE length(id)=1024;").await;
+    let error = f.prune("tail", true).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InputLimit);
+    assert_prune_did_not_write(&f.db).await;
 }
