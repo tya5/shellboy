@@ -1,6 +1,21 @@
 //! Current roots shared by GC and history visibility.
 // One current-root rule for mark scanning and destructive-time validation.
-pub(crate) const ROOT_PREDICATE: &str = "EXISTS(SELECT 1 FROM thread_path p JOIN thread t ON t.id=p.thread_id WHERE p.node_id=n.id AND t.deleted_at IS NULL) OR EXISTS(SELECT 1 FROM turn u JOIN thread t ON t.id=u.thread_id WHERE u.id=n.turn_id AND t.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM replacement_source ps INDEXED BY replacement_source_reverse JOIN replacement pr ON pr.id=ps.replacement_id AND pr.state='pruned' JOIN thread_replacement ptr ON ptr.replacement_id=pr.id AND ptr.thread_id=t.id WHERE ps.source_node_id=n.id)) OR EXISTS(SELECT 1 FROM receipt r JOIN thread t ON t.id=r.target_thread_id WHERE r.message_node_id IN (n.id,CASE WHEN n.id GLOB 'reply-*' THEN substr(n.id,7) ELSE n.id END) AND (r.message_node_id=n.id OR json_extract(r.result_json,'$.reply.node_id')=n.id) AND (t.deleted_at IS NULL OR json_extract(r.result_json,'$.reply.state')='pending' OR EXISTS(SELECT 1 FROM thread sender WHERE sender.id=json_extract(r.sender_json,'$.thread_id') AND json_extract(r.sender_json,'$.kind')='model' AND sender.deleted_at IS NULL))) OR EXISTS(SELECT 1 FROM attachment_delivery d JOIN thread t ON t.id=d.thread_id WHERE d.node_id=n.id AND d.status IN ('accepted','held') AND t.deleted_at IS NULL) OR EXISTS(SELECT 1 FROM runtime_pin WHERE resource_kind IN ('node','history_node','source_node') AND resource_id=n.id) OR EXISTS(SELECT 1 FROM replacement r JOIN thread_replacement tr ON tr.replacement_id=r.id JOIN thread t ON t.id=tr.thread_id WHERE r.output_node_id=n.id AND t.deleted_at IS NULL)";
+macro_rules! root_predicate {
+    ($owner_retained:literal) => {
+        concat!("EXISTS(SELECT 1 FROM thread_path p JOIN thread t ON t.id=p.thread_id WHERE p.node_id=n.id AND t.deleted_at IS NULL) OR EXISTS(SELECT 1 FROM turn u JOIN thread t ON t.id=u.thread_id WHERE u.id=n.turn_id AND t.deleted_at IS NULL AND ", $owner_retained, " AND NOT EXISTS(SELECT 1 FROM replacement_source ps INDEXED BY replacement_source_reverse JOIN replacement pr ON pr.id=ps.replacement_id AND pr.state='pruned' JOIN thread_replacement ptr ON ptr.replacement_id=pr.id AND ptr.thread_id=t.id WHERE ps.source_node_id=n.id)) OR EXISTS(SELECT 1 FROM receipt r JOIN thread t ON t.id=r.target_thread_id WHERE r.message_node_id IN (n.id,CASE WHEN n.id GLOB 'reply-*' THEN substr(n.id,7) ELSE n.id END) AND (r.message_node_id=n.id OR json_extract(r.result_json,'$.reply.node_id')=n.id) AND (t.deleted_at IS NULL OR json_extract(r.result_json,'$.reply.state')='pending' OR EXISTS(SELECT 1 FROM thread sender WHERE sender.id=json_extract(r.sender_json,'$.thread_id') AND json_extract(r.sender_json,'$.kind')='model' AND sender.deleted_at IS NULL))) OR EXISTS(SELECT 1 FROM attachment_delivery d JOIN thread t ON t.id=d.thread_id WHERE d.node_id=n.id AND d.status IN ('accepted','held') AND t.deleted_at IS NULL) OR EXISTS(SELECT 1 FROM runtime_pin WHERE resource_kind IN ('node','history_node','source_node') AND resource_id=n.id) OR EXISTS(SELECT 1 FROM replacement r JOIN thread_replacement tr ON tr.replacement_id=r.id JOIN thread t ON t.id=tr.thread_id WHERE r.output_node_id=n.id AND t.deleted_at IS NULL)")
+    };
+}
+pub(crate) const ROOT_PREDICATE: &str = root_predicate!("TRUE");
+const PREVIEW_ROOT_PREDICATE: &str = root_predicate!("(?2 IS NULL OR t.id<>?2)");
+
+// Use alias `r` for the replacement in each traversal. The preview charges
+// every raw reverse edge before applying this predicate or the release overlay.
+pub(crate) const RETAINED_PROVENANCE: &str = "r.state<>'pruned'";
+macro_rules! consumers {
+    () => {
+        "WITH RECURSIVE consumers(id) AS(SELECT {seed} UNION SELECT r.output_node_id FROM consumers c JOIN replacement_source s ON s.source_node_id=c.id JOIN replacement r ON r.id=s.replacement_id AND {retained})"
+    };
+}
 
 // Negative ownership evidence is intentionally narrower than GC eligibility:
 // ownerless imported/legacy sources remain searchable until ordinary GC removes
@@ -16,12 +31,15 @@ const PRUNE_SOURCE: &str = "EXISTS(SELECT 1 FROM replacement_source ps INDEXED B
 /// not retained so a fetch fails the same way before and after collection.
 pub(crate) fn released_by_prune(db: &rusqlite::Connection, id: &str) -> rusqlite::Result<bool> {
     let sql = format!(
-        "WITH RECURSIVE consumers(id) AS(SELECT ?1 UNION SELECT r.output_node_id FROM consumers c JOIN replacement_source s ON s.source_node_id=c.id JOIN replacement r ON r.id=s.replacement_id AND r.state<>'pruned') SELECT EXISTS(SELECT 1 FROM node n WHERE n.id=?1 AND {PRUNE_SOURCE}) AND NOT EXISTS(SELECT 1 FROM consumers c JOIN node n ON n.id=c.id WHERE {ROOT_PREDICATE})"
+        "{} SELECT EXISTS(SELECT 1 FROM node n WHERE n.id=?1 AND {PRUNE_SOURCE}) AND NOT EXISTS(SELECT 1 FROM consumers c JOIN node n ON n.id=c.id WHERE {ROOT_PREDICATE})",
+        consumer_sql("?1"),
     );
     db.prepare_cached(&sql)?.query_row([id], |row| row.get(0))
 }
 
-const CONSUMERS: &str = "WITH RECURSIVE consumers(id) AS(SELECT ?1 UNION SELECT r.output_node_id FROM consumers c JOIN replacement_source s ON s.source_node_id=c.id JOIN replacement r ON r.id=s.replacement_id AND r.state<>'pruned')";
+fn consumer_sql(seed: &str) -> String {
+    format!(consumers!(), seed = seed, retained = RETAINED_PROVENANCE)
+}
 
 /// Evaluate the shared retention predicate after a proposed release. Charge
 /// both visited nodes and reverse edges before admitting them to the walk.
@@ -33,15 +51,10 @@ pub(super) fn preview_prune_roots<'a>(
     thread: &str,
     budget: &mut usize,
 ) -> rusqlite::Result<Option<Vec<String>>> {
-    static ROOTS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        let roots = ROOT_PREDICATE.replace(
-            "AND NOT EXISTS(SELECT 1 FROM replacement_source ps",
-            "AND (?2 IS NULL OR t.id<>?2) AND NOT EXISTS(SELECT 1 FROM replacement_source ps",
-        );
-        format!("SELECT EXISTS(SELECT 1 FROM node n WHERE n.id=?1 AND ({roots}))")
-    });
-    let mut root = db.prepare_cached(&ROOTS)?;
-    let mut reverse = db.prepare_cached("SELECT r.id,r.output_node_id FROM replacement_source s INDEXED BY replacement_source_reverse JOIN replacement r ON r.id=s.replacement_id WHERE s.source_node_id=?1 AND r.state<>'pruned'")?;
+    let mut root = db.prepare_cached(&format!(
+        "SELECT EXISTS(SELECT 1 FROM node n WHERE n.id=?1 AND ({PREVIEW_ROOT_PREDICATE}))"
+    ))?;
+    let mut reverse = db.prepare_cached(&format!("SELECT r.id,r.output_node_id,{RETAINED_PROVENANCE} FROM replacement_source s INDEXED BY replacement_source_reverse CROSS JOIN replacement r ON r.id=s.replacement_id WHERE s.source_node_id=?1"))?;
     let mut kept = Vec::new();
     for source in sources {
         let mut seen = std::collections::HashSet::new();
@@ -67,7 +80,7 @@ pub(super) fn preview_prune_roots<'a>(
                     return Ok(None);
                 };
                 *budget = left;
-                if !selected.contains(row.get::<_, String>(0)?.as_str()) {
+                if row.get::<_, bool>(2)? && !selected.contains(row.get::<_, String>(0)?.as_str()) {
                     stack.push(row.get(1)?);
                 }
             }
@@ -79,7 +92,7 @@ pub(super) fn preview_prune_roots<'a>(
 /// Current roots only, without the ownerless-history visibility fallback.
 /// `seed` is a SQL expression supplied by the caller, never an external value.
 pub(crate) fn live_root_sql(seed: &str) -> String {
-    let consumers = CONSUMERS.replace("SELECT ?1 UNION", &format!("SELECT {seed} UNION"));
+    let consumers = consumer_sql(seed);
     format!(
         "{consumers} SELECT EXISTS(SELECT 1 FROM consumers c JOIN node n ON n.id=c.id WHERE {ROOT_PREDICATE})"
     )
@@ -108,7 +121,7 @@ pub(crate) fn searchable(db: &rusqlite::Connection, id: &str) -> rusqlite::Resul
 /// equivalence reference.
 fn searchable_full(db: &rusqlite::Connection, id: &str) -> rusqlite::Result<bool> {
     let sql = format!(
-        "{CONSUMERS} SELECT EXISTS(SELECT 1 FROM consumers c JOIN node n ON n.id=c.id WHERE {ROOT_PREDICATE}) OR (NOT EXISTS(SELECT 1 FROM consumers c JOIN node n ON n.id=c.id WHERE {DELETED_OWNER}) AND NOT EXISTS(SELECT 1 FROM node n WHERE n.id=?1 AND {PRUNE_SOURCE}))"
+        "{} SELECT EXISTS(SELECT 1 FROM consumers c JOIN node n ON n.id=c.id WHERE {ROOT_PREDICATE}) OR (NOT EXISTS(SELECT 1 FROM consumers c JOIN node n ON n.id=c.id WHERE {DELETED_OWNER}) AND NOT EXISTS(SELECT 1 FROM node n WHERE n.id=?1 AND {PRUNE_SOURCE}))"
     );
     db.prepare_cached(&sql)?.query_row([id], |row| row.get(0))
 }
