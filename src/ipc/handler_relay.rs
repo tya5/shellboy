@@ -83,6 +83,8 @@ async fn relay_line(endpoint: Result<&ReadEndpoint, &ApiError>, line: &[u8]) -> 
                 | Command::AgentTurnAppend(_)
                 | Command::AgentTurnFinish(_)
                 | Command::AgentCheckFinish(_)
+                | Command::AgentProcessIssue(_)
+                | Command::AgentProcessRetire(_)
         ) {
             return Err(ApiError::new(
                 ErrorCode::InvalidArgument,

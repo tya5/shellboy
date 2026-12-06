@@ -1152,6 +1152,38 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/ProcessIssueArgs"
+            },
+            "command": {
+              "const": "agent.process.issue",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/ProcessRetireArgs"
+            },
+            "command": {
+              "const": "agent.process.retire",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/DraftImageArgs"
             },
             "command": {
@@ -11211,6 +11243,43 @@
       ],
       "type": "object"
     },
+    "ProcessIssueArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "handler": {
+          "$ref": "#/definitions/HandlerKey"
+        },
+        "launch_id": {
+          "description": "Stable UUID for this launch, chosen before sending the request.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "handler",
+        "attempt_id",
+        "launch_id"
+      ],
+      "type": "object"
+    },
+    "ProcessRetireArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "handler": {
+          "$ref": "#/definitions/HandlerKey"
+        },
+        "launch_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handler",
+        "launch_id"
+      ],
+      "type": "object"
+    },
     "PromptCacheDiagnostics": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": true,
@@ -11535,6 +11604,64 @@
             },
             "command": {
               "const": "agent.check.finish",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/ProcessIssueArgs"
+            },
+            "command": {
+              "const": "agent.process.issue",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/ProcessRetireArgs"
+            },
+            "command": {
+              "const": "agent.process.retire",
               "type": "string"
             },
             "operation_id": {
@@ -20727,6 +20854,41 @@
   "opaque_result_note": "A true operation schema means the result is opaque JSON, not yet represented by a stable Rust result record.",
   "operation_results": {
     "agent.check.finish": true,
+    "agent.process.issue": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Token is deliberately excluded from Debug to avoid logging shell credentials.",
+      "properties": {
+        "execution_id": {
+          "type": "string"
+        },
+        "instance_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "instance_id",
+        "thread_id",
+        "run_id",
+        "turn_id",
+        "execution_id",
+        "token"
+      ],
+      "title": "Origin",
+      "type": "object"
+    },
+    "agent.process.retire": true,
     "agent.turn.append": true,
     "agent.turn.finish": true,
     "agent.turn.wait": true,

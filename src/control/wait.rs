@@ -871,7 +871,7 @@ mod tests {
                 .origins
                 .lock()
                 .await
-                .insert(caller.token.clone(), caller.clone());
+                .insert(caller.token.clone(), caller.clone().into());
             let command = Command::Wait(args(
                 WaitCondition::ThreadSettled {
                     thread_ids: vec!["a".into(), "parent".into()],

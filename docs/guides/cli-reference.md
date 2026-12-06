@@ -165,12 +165,18 @@ Send one compact JSON object per line, using the native request envelope
 (`protocol_version`, `operation_id`, `command`, `args`, optional `origin`).
 Use the launch-provided `SHELLBOY_AGENT_CONNECTION` and
 `SHELLBOY_AGENT_HANDLER_TOKEN` in `args.handler`. The relay forwards
-`agent.turn.wait`, `agent.turn.append`, `agent.turn.finish`, and
-`agent.check.finish` in order. Read each response before sending the next
+`agent.turn.wait`, `agent.turn.append`, `agent.turn.finish`,
+`agent.check.finish`, `agent.process.issue`, and `agent.process.retire` in order. Read each response before sending the next
 request. Use a fresh operation ID for new work and reuse the same ID and
 payload for an exact replay. To observe cancellation or retirement without claiming
 new work, send `agent.turn.wait` with the claimed `args.attempt_id` on a
 separate relay from any concurrent requests. Omit that field to pull work.
+To launch a Thread's agent process, call `agent.process.issue` with the live
+claim's `attempt_id` and a new canonical UUID `launch_id`. Core returns the
+ordinary origin tuple and token for the agent process environment. Keep the
+launch tuple fixed across Turns. After the process exits, report that exact
+`launch_id` with `agent.process.retire`. Exact replay cannot revive a retired
+launch. The token is not a shell record and must not be logged.
 A settled pull replays its disposition, not another grant. The handler launch
 retains full replay facts for its 256 most recently retired claims. An older
 pull returns `operation_expired` rather than accepting new work under that ID.

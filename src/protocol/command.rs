@@ -156,6 +156,8 @@ impl CommandPolicy for Command {
             Self::ConnectionTest(_)
             | Self::AgentTurnWait(_)
             | Self::AgentCheckFinish(_)
+            | Self::AgentProcessIssue(_)
+            | Self::AgentProcessRetire(_)
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => CommandRoute::Runtime,
         }
@@ -167,6 +169,8 @@ impl CommandPolicy for Command {
             Self::OperationCancel(_)
             | Self::AgentTurnWait(_)
             | Self::AgentCheckFinish(_)
+            | Self::AgentProcessIssue(_)
+            | Self::AgentProcessRetire(_)
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => false,
             Self::DraftImage(args) => matches!(args.action, super::DraftImageAction::Commit { .. }),
@@ -184,9 +188,11 @@ impl CommandPolicy for Command {
     fn runtime_cancellable(&self) -> bool {
         match self {
             Self::AgentTurnWait(_) => true,
-            Self::AgentCheckFinish(_) | Self::AgentTurnAppend(_) | Self::AgentTurnFinish(_) => {
-                false
-            }
+            Self::AgentCheckFinish(_)
+            | Self::AgentProcessIssue(_)
+            | Self::AgentProcessRetire(_)
+            | Self::AgentTurnAppend(_)
+            | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
             Self::DraftSave(_)
@@ -314,6 +320,8 @@ impl CommandPolicy for Command {
         match self {
             Self::AgentTurnWait(_)
             | Self::AgentCheckFinish(_)
+            | Self::AgentProcessIssue(_)
+            | Self::AgentProcessRetire(_)
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
@@ -442,6 +450,8 @@ impl CommandPolicy for Command {
         match self {
             Self::AgentTurnWait(_)
             | Self::AgentCheckFinish(_)
+            | Self::AgentProcessIssue(_)
+            | Self::AgentProcessRetire(_)
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => false,

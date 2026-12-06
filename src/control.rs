@@ -166,6 +166,21 @@ enum DraftSendPreparation {
     Ready(Box<PreparedDraftSend>),
 }
 
+struct IssuedOrigin {
+    origin: Origin,
+    owner: Option<agent_handlers::OriginOwner>,
+}
+
+#[cfg(test)]
+impl From<Origin> for IssuedOrigin {
+    fn from(origin: Origin) -> Self {
+        Self {
+            origin,
+            owner: None,
+        }
+    }
+}
+
 pub struct Control {
     #[cfg(all(test, unix))]
     file_read_probe: std::sync::Mutex<Option<file_transfer::ReaderProbe>>,
@@ -192,7 +207,7 @@ pub struct Control {
     live: Arc<LiveRegistry>,
     ipc_refusals: Arc<crate::ipc::AdmissionRefusals>,
     launch: Arc<crate::app::launch::LaunchInputs>,
-    origins: Mutex<HashMap<String, Origin>>,
+    origins: Mutex<HashMap<String, IssuedOrigin>>,
     events: broadcast::Sender<EngineEvent>,
     changed: Arc<Notify>,
     change_clock: Arc<change_clock::ChangeClock>,
@@ -1172,6 +1187,18 @@ impl Control {
         turn_id: &str,
         execution_id: &str,
     ) -> Origin {
+        self.issue_owned_execution_origin(thread_id, run_id, turn_id, execution_id, None)
+            .await
+    }
+
+    async fn issue_owned_execution_origin(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+        turn_id: &str,
+        execution_id: &str,
+        owner: Option<agent_handlers::OriginOwner>,
+    ) -> Origin {
         let origin = Origin {
             instance_id: self.store.instance_id.clone(),
             thread_id: thread_id.into(),
@@ -1180,10 +1207,13 @@ impl Control {
             execution_id: execution_id.into(),
             token: uuid::Uuid::new_v4().to_string(),
         };
-        self.origins
-            .lock()
-            .await
-            .insert(origin.token.clone(), origin.clone());
+        self.origins.lock().await.insert(
+            origin.token.clone(),
+            IssuedOrigin {
+                origin: origin.clone(),
+                owner,
+            },
+        );
         origin
     }
 
@@ -1196,8 +1226,13 @@ impl Control {
             None => Ok(None),
             Some(origin) => {
                 let issued = self.origins.lock().await;
-                if issued.get(&origin.token) != Some(origin)
-                    || origin.instance_id != self.store.instance_id
+                if !issued.get(&origin.token).is_some_and(|entry| {
+                    entry.origin == *origin
+                        && entry
+                            .owner
+                            .as_ref()
+                            .is_none_or(|owner| owner.is_current(self))
+                }) || origin.instance_id != self.store.instance_id
                 {
                     Err(ApiError::new(
                         ErrorCode::InvalidArgument,
@@ -1773,7 +1808,7 @@ impl Control {
         {
             workers.shutdown().await;
         }
-        let agent_cleanup = self.agent_handlers.shutdown().await;
+        let agent_cleanup = self.agent_handlers.shutdown(self).await;
         self.live.stop_shells().await;
         self.live.cancel_join_proactive_jobs().await;
         loop {
@@ -2211,7 +2246,7 @@ mod failure_tests {
             .origins
             .lock()
             .await
-            .insert(origin.token.clone(), origin.clone());
+            .insert(origin.token.clone(), origin.clone().into());
         for (connection, expected) in [(None, "second"), (Some("first".to_owned()), "first")] {
             let mut request = req(Command::ModelList(ModelListArgs {
                 connection,

@@ -1623,6 +1623,14 @@ impl Validate for Command {
                 }
                 Ok(())
             }
+            Self::AgentProcessIssue(a) => {
+                validate_agent_attempt(&a.handler, &a.attempt_id)?;
+                validate_agent_launch_id(&a.launch_id)
+            }
+            Self::AgentProcessRetire(a) => {
+                validate_handler(&a.handler)?;
+                validate_agent_launch_id(&a.launch_id)
+            }
             Self::AgentCheckFinish(a) => {
                 validate_handler(&a.handler)?;
                 if let shellboy_protocol::agent::CheckReport::Handshake { capabilities, .. } =
@@ -1649,6 +1657,14 @@ impl Validate for Command {
             Self::EventsWait(a) => a.validate(),
         }
     }
+}
+
+fn validate_agent_launch_id(execution: &str) -> Result<(), ApiError> {
+    uuid::Uuid::parse_str(execution)
+        .ok()
+        .filter(|uuid| uuid.to_string() == execution)
+        .map(|_| ())
+        .ok_or_else(|| invalid("invalid canonical launch_id"))
 }
 
 fn validate_agent_attempt(

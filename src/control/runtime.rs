@@ -864,6 +864,24 @@ impl Control {
                 )
                 .await
             }
+            Command::AgentProcessIssue(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.issue_agent_process(args).await
+            }
+            Command::AgentProcessRetire(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.retire_agent_process(args).await
+            }
             Command::AgentCheckFinish(args) => {
                 if caller.is_some() {
                     return Err(ApiError::new(

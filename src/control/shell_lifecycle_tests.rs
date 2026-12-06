@@ -354,6 +354,7 @@ async fn self_stop_during_registration_keeps_reply_grace_owned_until_shutdown_dr
         .lock()
         .await
         .values()
+        .map(|entry| &entry.origin)
         .find(|o| o.execution_id == execution)
         .unwrap()
         .clone();
@@ -783,7 +784,7 @@ async fn saved_self_stop_replay_does_not_create_a_new_grace_owner_or_stop_effect
         .origins
         .lock()
         .await
-        .insert(origin.token.clone(), origin.clone());
+        .insert(origin.token.clone(), origin.clone().into());
     let operation = format!(
         "{}:saved-self-stop",
         control.store.operation_epoch.current()

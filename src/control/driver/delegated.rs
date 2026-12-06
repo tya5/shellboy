@@ -20,6 +20,8 @@ type Request = (TurnCall, oneshot::Sender<Reply>);
 
 pub(in crate::control) struct TurnLane {
     pub(in crate::control) attempt: String,
+    pub(in crate::control) scope: [String; 3],
+    pub(in crate::control) admitted: Arc<std::sync::atomic::AtomicBool>,
     pub(in crate::control) pull: Option<String>,
     pub(in crate::control) commands: mpsc::Sender<Request>,
     pub(in crate::control) cancel: CancellationToken,
@@ -224,8 +226,15 @@ pub(super) async fn drive(
     });
     let attachments = prepared.placements.iter().map(|part| json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content})).collect::<Vec<_>>();
     let grant = json!({"kind":"turn","attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"backend_session":session,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens});
+    let admitted_grant = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let lane = TurnLane {
         attempt: attempt.clone(),
+        scope: [
+            snapshot.thread.clone(),
+            snapshot.run.clone(),
+            snapshot.turn.clone(),
+        ],
+        admitted: admitted_grant.clone(),
         pull: None,
         commands: send,
         cancel: cancel.clone(),
@@ -310,6 +319,7 @@ pub(super) async fn drive(
                                 .admit_live_stream(&snapshot.thread, &attempt, boundary)
                                 .await,
                         );
+                        admitted_grant.store(true, std::sync::atomic::Ordering::Release);
                         Ok(grant.clone())
                     }
                 }

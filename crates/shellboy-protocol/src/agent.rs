@@ -26,6 +26,22 @@ pub struct WaitArgs {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ProcessIssueArgs {
+    pub handler: HandlerKey,
+    pub attempt_id: String,
+    /// Stable UUID for this launch, chosen before sending the request.
+    pub launch_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessRetireArgs {
+    pub handler: HandlerKey,
+    pub launch_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AppendArgs {
     pub handler: HandlerKey,
     pub attempt_id: String,

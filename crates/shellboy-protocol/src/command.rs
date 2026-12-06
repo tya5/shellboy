@@ -20,6 +20,10 @@ pub enum Command {
     AgentTurnFinish(crate::agent::FinishArgs),
     #[serde(rename = "agent.check.finish")]
     AgentCheckFinish(crate::agent::CheckFinishArgs),
+    #[serde(rename = "agent.process.issue")]
+    AgentProcessIssue(crate::agent::ProcessIssueArgs),
+    #[serde(rename = "agent.process.retire")]
+    AgentProcessRetire(crate::agent::ProcessRetireArgs),
     #[serde(rename = "draft.image")]
     DraftImage(DraftImageArgs),
     #[serde(rename = "owner.shutdown")]
@@ -288,6 +292,8 @@ impl Command {
             Self::ModelList(_) => "model.list",
             Self::AgentTurnWait(_) => "agent.turn.wait",
             Self::AgentCheckFinish(_) => "agent.check.finish",
+            Self::AgentProcessIssue(_) => "agent.process.issue",
+            Self::AgentProcessRetire(_) => "agent.process.retire",
             Self::AgentTurnAppend(_) => "agent.turn.append",
             Self::AgentTurnFinish(_) => "agent.turn.finish",
             Self::ThreadList(_) => "thread.list",
@@ -416,6 +422,8 @@ impl Command {
             Self::OperationCancel(_)
             | Self::AgentTurnWait(_)
             | Self::AgentCheckFinish(_)
+            | Self::AgentProcessIssue(_)
+            | Self::AgentProcessRetire(_)
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => false,
             Self::ThreadPrune(args) => args.dry_run,

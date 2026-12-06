@@ -6,7 +6,8 @@ use crate::{
 };
 use driver::delegated::{Terminal, TurnCall, TurnLane};
 use shellboy_protocol::agent::{
-    CheckFinishArgs, CheckReport, CheckStage, HandlerKey, LaunchFailure,
+    CheckFinishArgs, CheckReport, CheckStage, HandlerKey, LaunchFailure, ProcessIssueArgs,
+    ProcessRetireArgs,
 };
 use std::collections::VecDeque;
 use tokio::sync::watch;
@@ -24,6 +25,28 @@ struct Handler {
     completion: watch::Receiver<Option<ShellCompletion>>,
     turns: Vec<TurnLane>,
     retired: RetiredTurns,
+    processes: HashMap<String, Option<AgentProcess>>,
+}
+
+struct AgentProcess {
+    attempt: String,
+    origin: Origin,
+}
+
+pub(super) struct OriginOwner {
+    connection: String,
+    generation: AgentGeneration,
+    completion: watch::Receiver<Option<ShellCompletion>>,
+}
+
+impl OriginOwner {
+    pub(super) fn is_current(&self, control: &Control) -> bool {
+        self.completion.borrow().is_none()
+            && self.completion.has_changed().is_ok()
+            && control
+                .require_agent_generation(&self.connection, &self.generation)
+                .is_ok()
+    }
 }
 
 // Full replay receipts are bounded independently of live work. Pull digests
@@ -161,7 +184,7 @@ pub(super) async fn confirm_cleanup(
 }
 
 impl AgentHandlers {
-    pub(super) async fn shutdown(&self) -> Result<(), ApiError> {
+    pub(super) async fn shutdown(&self, control: &Control) -> Result<(), ApiError> {
         let mut entries = self.entries.lock().await;
         for handler in entries.values() {
             handler.handle.stop();
@@ -170,7 +193,9 @@ impl AgentHandlers {
         for handler in entries.values() {
             clean &= confirm_cleanup(handler.completion.clone()).await;
         }
-        entries.clear();
+        for handler in entries.drain().map(|(_, handler)| handler) {
+            control.retire_handler_processes(handler).await;
+        }
         if !clean {
             return Err(failure("Agent handler cleanup was not confirmed"));
         }
@@ -221,7 +246,9 @@ impl Control {
                 if !confirm_cleanup(prior.completion.clone()).await {
                     return Err(failure("Prior agent handler cleanup was not confirmed").into());
                 }
-                entries.remove(connection);
+                if let Some(retired) = entries.remove(connection) {
+                    self.retire_handler_processes(retired).await;
+                }
             }
         }
         if !entries.contains_key(connection) {
@@ -259,6 +286,7 @@ impl Control {
                     completion,
                     turns: Vec::new(),
                     retired: RetiredTurns::default(),
+                    processes: HashMap::new(),
                 },
             );
         }
@@ -418,6 +446,93 @@ impl Control {
         handler.turns.push(lane);
         self.waits.keyed.publish([wake(connection)]);
         Ok(handler.completion.clone())
+    }
+
+    async fn retire_handler_processes(&self, handler: Handler) {
+        for process in handler.processes.into_values().flatten() {
+            self.retire_execution_origin(&process.origin.token).await;
+        }
+    }
+
+    pub(super) async fn issue_agent_process(
+        &self,
+        args: ProcessIssueArgs,
+    ) -> Result<Value, ApiError> {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        let handler = exact_handler(&mut entries, &args.handler)?;
+        self.require_agent_generation(&args.handler.connection, &handler.generation)?;
+        if let Some(process) = handler.processes.get(&args.launch_id) {
+            return match process {
+                Some(process) if process.attempt == args.attempt_id => runtime::encode_result(
+                    &process.origin,
+                    ErrorCode::IoFailed,
+                    "Cannot encode process origin",
+                ),
+                _ => Err(ApiError::new(
+                    ErrorCode::OperationConflict,
+                    "Agent process launch identity is no longer available",
+                )),
+            };
+        }
+        let lane = handler
+            .turns
+            .iter()
+            .find(|lane| {
+                lane.attempt == args.attempt_id
+                    && lane.admitted.load(std::sync::atomic::Ordering::Acquire)
+                    && !lane.cancel.is_cancelled()
+                    && lane.terminal.get().is_none()
+                    && !lane.commands.is_closed()
+            })
+            .ok_or_else(|| failure("A live claimed Turn is required to launch an agent process"))?;
+        let [thread, run, turn] = &lane.scope;
+        if handler
+            .processes
+            .values()
+            .flatten()
+            .any(|process| process.origin.thread_id == *thread)
+        {
+            return Err(failure("The Thread already has a live agent process"));
+        }
+        let origin = self
+            .issue_owned_execution_origin(
+                thread,
+                run,
+                turn,
+                &uuid::Uuid::new_v4().to_string(),
+                Some(OriginOwner {
+                    connection: args.handler.connection,
+                    generation: handler.generation.clone(),
+                    completion: handler.completion.clone(),
+                }),
+            )
+            .await;
+        let result =
+            runtime::encode_result(&origin, ErrorCode::IoFailed, "Cannot encode process origin");
+        handler.processes.insert(
+            args.launch_id,
+            Some(AgentProcess {
+                attempt: args.attempt_id,
+                origin,
+            }),
+        );
+        result
+    }
+
+    pub(super) async fn retire_agent_process(
+        &self,
+        args: ProcessRetireArgs,
+    ) -> Result<Value, ApiError> {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        let handler = exact_handler(&mut entries, &args.handler)?;
+        let process = handler
+            .processes
+            .get_mut(&args.launch_id)
+            .ok_or_else(|| failure("Agent process execution was not issued to this handler"))?;
+        if let Some(process) = process.take() {
+            self.retire_execution_origin(&process.origin.token).await;
+        }
+        Ok(json!({"kind":"retired"}))
     }
 
     pub(super) async fn retire_agent_turn(&self, connection: &str, attempt: &str) {
@@ -661,6 +776,8 @@ mod tests {
             let (commands, mut inbox) = tokio::sync::mpsc::channel(1);
             retired.insert(TurnLane {
                 attempt: format!("attempt-{number}"),
+                scope: Default::default(),
+                admitted: Default::default(),
                 pull: Some(format!("pull-{number}")),
                 commands,
                 cancel: CancellationToken::new(),
@@ -1331,14 +1448,39 @@ mod tests {
             });
             assert_eq!(invoke(finish(&quiet, Outcome::Cancelled), None).await.0, cancelled);
             wait_run(quiet_run).await;
+            let mut launch = None;
             let mut next_run = competing_run;
             for number in 0..=TURN_REPLAY_LIMIT {
                 let (grant, _) = invoke(pull(None), None).await;
                 assert_eq!(grant["kind"], "turn");
                 assert_eq!(grant["thread_id"], competing_thread);
                 assert_eq!(grant["run_id"], next_run);
+                if number == 0 {
+                    let issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), launch_id: uuid::Uuid::new_v4().to_string() };
+                    let (value, operation) = invoke(Command::AgentProcessIssue(issue.clone()), None).await;
+                    let origin: Origin = serde_json::from_value(value.clone()).unwrap();
+                    assert_eq!(origin.thread_id, competing_thread);
+                    assert_eq!(origin.run_id, next_run);
+                    assert_eq!(origin.turn_id, grant["turn_id"]);
+                    assert_ne!(origin.execution_id, issue.launch_id);
+                    assert_eq!(invoke(Command::AgentProcessIssue(issue.clone()), Some(operation)).await.0, value);
+                    launch = Some((issue, origin));
+                }
                 assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
                 wait_run(next_run).await;
+                if let Some((issue, origin)) = launch.take() {
+                    let observe = || Command::ModelList(crate::protocol::ModelListArgs { connection: None, thread_id: None });
+                    let observed = crate::ipc::call(&data, observe(), None, Some(origin.clone())).await.unwrap();
+                    assert_eq!(observed.result.unwrap()["connection"], "fixture");
+                    let retire = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: issue.launch_id.clone() });
+                    let (retired, op) = invoke(retire.clone(), None).await;
+                    assert_eq!(retired["kind"], "retired");
+                    assert_eq!(invoke(retire, Some(op)).await.0, retired);
+                    let refused = crate::ipc::call(&data, observe(), None, Some(origin)).await.unwrap();
+                    assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
+                    let stale = crate::ipc::call(&data, Command::AgentProcessIssue(issue), None, None).await.unwrap();
+                    assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
+                }
                 if number == TURN_REPLAY_LIMIT { break; }
                 next_run = send(&competing_thread, "next turn").await;
             }

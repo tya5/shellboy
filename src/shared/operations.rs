@@ -3096,6 +3096,8 @@ impl OperationId {
             | Command::AgentTurnAppend(_)
             | Command::AgentTurnFinish(_)
             | Command::AgentCheckFinish(_)
+            | Command::AgentProcessIssue(_)
+            | Command::AgentProcessRetire(_)
             | Command::IdResolve(_)
             | Command::HistoryRecall(_)
             | Command::HistoryReceived(_)
