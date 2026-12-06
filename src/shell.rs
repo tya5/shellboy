@@ -284,7 +284,7 @@ pub struct ShellExecution {
 
 enum SpawnProgram<'a> {
     Shell(&'a str),
-    #[cfg(all(test, any(unix, windows)))]
+    #[cfg(any(unix, windows))]
     Handler {
         executable: &'a str,
         arguments: &'a [String],
@@ -560,8 +560,8 @@ impl ShellSupervisor {
         .await
     }
 
-    #[cfg(all(test, any(unix, windows)))]
-    async fn spawn_handler(
+    #[cfg(any(unix, windows))]
+    pub(crate) async fn spawn_handler(
         &self,
         execution_id: String,
         cwd: PathBuf,
@@ -695,7 +695,6 @@ impl ShellSupervisor {
                     })
                     .collect::<Result<BTreeMap<_, _>, ApiError>>()?,
             ),
-            #[cfg(test)]
             SpawnProgram::Handler {
                 executable,
                 arguments,

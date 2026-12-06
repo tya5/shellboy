@@ -1561,6 +1561,13 @@ impl Validate for Command {
                 crate::credential_store::check_connection_name(&a.connection)
             }
             Self::ConnectionTest(a) => a.validate(),
+            Self::AgentTurnWait(a) => validate_handler(&a.handler),
+            Self::AgentCheckFinish(a) => {
+                validate_handler(&a.handler)?;
+                uuid::Uuid::parse_str(&a.check_id)
+                    .map(|_| ())
+                    .map_err(|_| invalid("invalid check_id"))
+            }
             Self::EventsWait(a) => a.validate(),
         }
     }
@@ -1734,4 +1741,14 @@ pub(crate) fn layer_source(
             "Supply exactly one instruction file or inline text",
         )),
     }
+}
+
+fn validate_handler(key: &shellboy_protocol::agent::HandlerKey) -> Result<(), ApiError> {
+    if key.connection.is_empty()
+        || key.connection.len() > super::MAX_CONNECTION_NAME_BYTES
+        || uuid::Uuid::parse_str(&key.token).is_err()
+    {
+        return Err(invalid("invalid agent handler identity"));
+    }
+    Ok(())
 }

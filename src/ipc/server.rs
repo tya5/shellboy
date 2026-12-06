@@ -73,7 +73,10 @@ pub(super) struct WorkAdmission {
     memory_observation: Arc<Semaphore>,
 }
 pub(crate) fn is_wait(command: &Command) -> bool {
-    matches!(command, Command::Wait(_) | Command::EventsWait(_))
+    matches!(
+        command,
+        Command::Wait(_) | Command::EventsWait(_) | Command::AgentTurnWait(_)
+    )
 }
 
 impl WorkAdmission {
