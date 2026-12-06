@@ -86,7 +86,8 @@ impl Control {
         let connection = args.connection.clone();
         let mut result = self
             .credential_write(move |config_path, revision| {
-                let known = known_connection(&config, config_path, &args.connection, None)?;
+                let state = revision.read(config_path, None)?;
+                let known = known_connection(&config, config_path, &args.connection, &state)?;
                 if !known.stored_key_allowed() {
                     return Err(ApiError::new(
                         ErrorCode::InvalidArgument,
@@ -136,9 +137,8 @@ impl Control {
         let (mut result, cleared) = self
             .credential_write(move |config_path, revision| {
                 let path = credential_store::path_beside(config_path);
-                if let Some(token) = args.settings_precondition.as_deref() {
-                    let state = crate::config_edit::read_state(config_path)?;
-                    revision.check(token, &state)?;
+                if args.settings_precondition.is_some() {
+                    revision.read(config_path, args.settings_precondition.as_deref())?;
                 }
                 let outcome = credential_store::clear(&path, &args.connection)?;
                 config.stored_keys.set(&args.connection, false);
@@ -147,7 +147,11 @@ impl Control {
                     change_clock.record_config_changed();
                 }
                 // A removed or unknown connection is still cleaned up; its source is then none.
-                let source = known_connection(&config, config_path, &args.connection, None)
+                let source = revision
+                    .read(config_path, None)
+                    .and_then(|state| {
+                        known_connection(&config, config_path, &args.connection, &state)
+                    })
                     .map_or(KeySource::None, |known| known.key_source(env_value, false));
                 Ok((
                     crate::protocol::CredentialsClearResult {
@@ -181,11 +185,26 @@ impl Control {
     ) -> Result<Value, ApiError> {
         let config = self.store.config.clone();
         let post_model = args.post_model.clone();
+        let saved_path = args
+            .connection
+            .as_ref()
+            .and(config.source.as_ref())
+            .map(|source| source.path.clone());
+        let guard = if saved_path.is_some() {
+            Some(self.settings_guard(&disconnected).await?)
+        } else {
+            None
+        };
         let test = self
             .attachments
             .control_files()
             .execute(self.config_deadline(), disconnected, move || {
-                prepare_test(&config, &args, None)
+                let mut guard = guard;
+                let observed = match (guard.as_mut(), saved_path.as_deref()) {
+                    (Some(revision), Some(path)) => Some(revision.read(path, None)?),
+                    _ => None,
+                };
+                prepare_test(&config, &args, observed.as_ref())
             })
             .await?;
         Self::run_connection_test(test, post_model).await
@@ -203,13 +222,7 @@ impl Control {
         self.attachments
             .control_files()
             .execute(self.config_deadline(), disconnected, move || {
-                let state = crate::config_edit::read_state(&path)?;
-                guard.check(
-                    args.settings_precondition
-                        .as_deref()
-                        .expect("guarded check"),
-                    &state,
-                )?;
+                let state = guard.read(&path, args.settings_precondition.as_deref())?;
                 if let Some(name) = args.connection.as_deref()
                     && let Some(agent) = clients.snapshot().agent(name).cloned()
                 {
@@ -308,12 +321,9 @@ fn known_connection(
     loaded: &crate::config::Config,
     config_path: &Path,
     name: &str,
-    observed: Option<&crate::config_edit::FileState>,
+    observed: &crate::config_edit::FileState,
 ) -> Result<Connection, ApiError> {
-    let saved = match observed {
-        Some(state) => crate::config_edit::connection_from_state(state, config_path, name)?,
-        None => crate::config_edit::saved_connection(config_path, name)?,
-    };
+    let saved = crate::config_edit::connection_from_state(observed, config_path, name)?;
     if let Some(saved) = saved {
         return Ok(saved);
     }
@@ -442,13 +452,18 @@ fn prepare_test(
     let config_path = loaded.source.as_ref().map(|source| source.path.as_path());
     if let Some(name) = &args.connection {
         let mut connection = match config_path {
-            Some(path) => known_connection(loaded, path, name, observed)?,
+            Some(path) => known_connection(
+                loaded,
+                path,
+                name,
+                observed.expect("saved definition observed by its owner"),
+            )?,
             None => loaded.connections.get(name).cloned().ok_or_else(|| {
                 ApiError::new(ErrorCode::ConfigInvalid, "Connection is not configured")
             })?,
         };
         let credentials = config_path.map(credential_store::path_beside);
-        if observed.is_some() {
+        if args.settings_precondition.is_some() {
             return prepare_http_auth(
                 Test::new(Some(name.clone()), connection, "none", None),
                 credentials.as_deref(),
@@ -513,7 +528,7 @@ fn prepare_test(
         source_name(connection.key_source(env_value, false))
     };
     let test = Test::new(None, connection, source, None);
-    if observed.is_some() {
+    if args.settings_precondition.is_some() {
         prepare_http_auth(test, None, args.post_model.is_some())
     } else {
         Ok(test)

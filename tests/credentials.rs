@@ -1731,6 +1731,16 @@ async fn settings_precondition_rejects_replaced_targets_at_the_native_owner() {
         std::fs::write(&config_path, &before).unwrap();
         reject(invoke(clear(token(&before_cas))).await.unwrap());
 
+        // An unguarded Check uses the saved endpoint, not the old loaded one.
+        let opened = read().await;
+        std::fs::write(&config_path, config(&replacement.url)).unwrap();
+        let checked = invoke(test_saved("proxy")).await.unwrap().result.unwrap();
+        assert_eq!(checked["ok"], true, "{checked:?}");
+        assert_eq!(replacement.seen().len(), 1);
+        assert_eq!(original.seen().len(), 1);
+        std::fs::write(&config_path, &before).unwrap();
+        reject(invoke(clear(token(&opened))).await.unwrap());
+
         let before_aba = read().await;
         assert!(
             invoke(edit(None, "connections.proxy", None))

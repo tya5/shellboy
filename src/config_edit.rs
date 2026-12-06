@@ -758,20 +758,13 @@ fn read_with_key(
         "restart": {"all_fields_require_restart": false},
     });
     if let Some((_, revision)) = owner {
-        result["settings_precondition"] = json!(revision.observe(&state));
+        result["settings_precondition"] = json!(revision.observe(&state, None)?);
     }
     for (field, notice) in move_notices_from_snapshot(startup, &source.path, snapshot.as_ref()) {
         result[field] = json!(notice);
     }
     Ok(result)
 }
-/// The connection as the configuration file holds it now, and whether the file parses.
-/// Blocking.
-pub(crate) fn saved_connection(path: &Path, name: &str) -> Result<Option<Connection>, ApiError> {
-    let state = read_state(path)?;
-    connection_from_state(&state, path, name)
-}
-
 pub(crate) fn connection_from_state(
     state: &FileState,
     path: &Path,
@@ -917,7 +910,12 @@ impl Default for SettingsRevision {
 }
 
 impl SettingsRevision {
-    fn observe(&mut self, state: &FileState) -> uuid::Uuid {
+    /// Record what the owner read, then optionally compare an opening token.
+    pub(crate) fn observe(
+        &mut self,
+        state: &FileState,
+        expected: Option<&str>,
+    ) -> Result<uuid::Uuid, ApiError> {
         if !self
             .file
             .as_ref()
@@ -926,19 +924,24 @@ impl SettingsRevision {
             self.advance();
             self.file = Some((state.present, state.hash.clone()));
         }
-        self.token
+        if expected.is_some_and(|token| uuid::Uuid::parse_str(token).ok() != Some(self.token)) {
+            return Err(settings_changed());
+        }
+        Ok(self.token)
+    }
+
+    pub(crate) fn read(
+        &mut self,
+        path: &Path,
+        expected: Option<&str>,
+    ) -> Result<FileState, ApiError> {
+        let state = read_state(path)?;
+        self.observe(&state, expected)?;
+        Ok(state)
     }
 
     pub(crate) fn advance(&mut self) {
         self.token = uuid::Uuid::new_v4();
-    }
-
-    pub(crate) fn check(&mut self, token: &str, state: &FileState) -> Result<(), ApiError> {
-        if uuid::Uuid::parse_str(token).ok() == Some(self.observe(state)) {
-            Ok(())
-        } else {
-            Err(settings_changed())
-        }
     }
 }
 
@@ -980,10 +983,7 @@ fn apply_runtime(
 ) -> Result<Applied, ApiError> {
     let state = read_state(path)?;
     if let Some((token, revision)) = &mut settings {
-        revision.observe(&state);
-        if let Some(token) = token {
-            revision.check(token, &state)?;
-        }
+        revision.observe(&state, *token)?;
     }
     if expected_hash.is_some_and(|expected| state.hash != expected) {
         return Err(conflict(&state.hash));
@@ -1125,10 +1125,7 @@ fn apply_runtime(
             replace,
             |current| {
                 if let Some((token, revision)) = &mut settings {
-                    revision.observe(current);
-                    if let Some(token) = token {
-                        revision.check(token, current)?;
-                    }
+                    revision.observe(current, *token)?;
                 }
                 Ok(())
             },
@@ -1140,10 +1137,7 @@ fn apply_runtime(
         if !written {
             let current = read_state(path)?;
             if let Some((token, revision)) = &mut settings {
-                revision.observe(&current);
-                if let Some(token) = token {
-                    revision.check(token, &current)?;
-                }
+                revision.observe(&current, *token)?;
             }
             if current.hash != state.hash {
                 return Err(conflict(&current.hash));
