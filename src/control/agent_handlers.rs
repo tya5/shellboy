@@ -429,93 +429,142 @@ mod tests {
                 let wait = Command::AgentTurnWait(WaitArgs {
                     handler: key.clone(),
                 });
-                let first = invoke(wait.clone(), None).await.unwrap();
-                let grant = first.result.unwrap_or_else(|| panic!("{:?}", first.error));
-                assert_eq!(grant["kind"], "turn");
-                assert!(grant["input"].to_string().contains("fixture input"));
-                assert_eq!(
-                    invoke(wait, Some(first.operation_id))
+                let mut ask_run = None;
+                for prompt in 0..3 {
+                    let first = invoke(wait.clone(), None).await.unwrap();
+                    let grant = first.result.unwrap_or_else(|| panic!("{:?}", first.error));
+                    assert_eq!(grant["kind"], "turn");
+                    let input = grant["input"].as_array().unwrap();
+                    let texts = input
+                        .iter()
+                        .filter_map(|item| item.pointer("/content/0/text").and_then(Value::as_str));
+                    match prompt {
+                        0 => {
+                            assert!(texts.clone().any(|text| text == "fixture input"));
+                            assert!(grant["backend_session"].is_null());
+                        }
+                        1 => {
+                            assert!(texts.clone().any(|text| text.contains("fixture ask")));
+                            assert_eq!(grant["backend_session"], "fixture-session");
+                            ask_run = Some(grant["run_id"].clone());
+                        }
+                        _ => {
+                            assert_eq!(Some(&grant["run_id"]), ask_run.as_ref());
+                            let reminder = texts
+                                .filter_map(|text| text.strip_prefix("Shellboy event v1: "))
+                                .filter_map(|record| serde_json::from_str::<Value>(record).ok())
+                                .find(|record| record["kind"] == "reply_reminder")
+                                .expect("ordinary Ask reminder");
+                            let message_id =
+                                reminder["message_ids"][0].as_str().unwrap().to_owned();
+                            let reply = invoke(
+                                Command::MessageGet(crate::protocol::MessageTarget {
+                                    message_id,
+                                    source_thread_id: None,
+                                }),
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            assert_eq!(
+                                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))["reply"]
+                                    ["state"],
+                                "pending"
+                            );
+                        }
+                    }
+                    assert_eq!(
+                        invoke(wait.clone(), Some(first.operation_id))
+                            .await
+                            .unwrap()
+                            .result
+                            .unwrap(),
+                        grant
+                    );
+                    let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
+                    let append = |update| {
+                        Command::AgentTurnAppend(AppendArgs {
+                            handler: key.clone(),
+                            attempt_id: attempt_id.clone(),
+                            update,
+                        })
+                    };
+                    let text = append(Update::Text {
+                        delta: "delegated answer".into(),
+                    });
+                    let acknowledged = invoke(text.clone(), None).await.unwrap();
+                    assert_eq!(acknowledged.result.unwrap()["kind"], "accepted");
+                    assert_eq!(
+                        invoke(text.clone(), Some(acknowledged.operation_id.clone()))
+                            .await
+                            .unwrap()
+                            .result
+                            .unwrap()["kind"],
+                        "accepted"
+                    );
+                    assert_eq!(
+                        invoke(
+                            append(Update::Text {
+                                delta: "changed".into()
+                            }),
+                            Some(acknowledged.operation_id.clone())
+                        )
                         .await
                         .unwrap()
-                        .result
-                        .unwrap(),
-                    grant
-                );
-                let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
-                let append = |update| {
-                    Command::AgentTurnAppend(AppendArgs {
+                        .error
+                        .unwrap()
+                        .code,
+                        ErrorCode::OperationConflict
+                    );
+                    for update in [
+                        Update::ToolCall {
+                            call_id: "external".into(),
+                            name: "fixture".into(),
+                            arguments: "{}".into(),
+                        },
+                        Update::ToolResult {
+                            call_id: "external".into(),
+                            output: "delegated tool result".into(),
+                        },
+                    ] {
+                        let response = invoke(append(update), None).await.unwrap();
+                        assert_eq!(
+                            response
+                                .result
+                                .unwrap_or_else(|| panic!("{:?}", response.error))["kind"],
+                            "accepted"
+                        );
+                    }
+                    let finish = Command::AgentTurnFinish(FinishArgs {
                         handler: key.clone(),
-                        attempt_id: attempt_id.clone(),
-                        update,
-                    })
-                };
-                let text = append(Update::Text {
-                    delta: "delegated answer".into(),
-                });
-                let acknowledged = invoke(text.clone(), None).await.unwrap();
-                assert_eq!(acknowledged.result.unwrap()["kind"], "accepted");
-                assert_eq!(
-                    invoke(text, Some(acknowledged.operation_id.clone()))
-                        .await
-                        .unwrap()
-                        .result
-                        .unwrap()["kind"],
-                    "accepted"
-                );
-                assert_eq!(
-                    invoke(
-                        append(Update::Text {
-                            delta: "changed".into()
-                        }),
-                        Some(acknowledged.operation_id)
-                    )
-                    .await
-                    .unwrap()
-                    .error
-                    .unwrap()
-                    .code,
-                    ErrorCode::OperationConflict
-                );
-                for update in [
-                    Update::ToolCall {
-                        call_id: "external".into(),
-                        name: "fixture".into(),
-                        arguments: "{}".into(),
-                    },
-                    Update::ToolResult {
-                        call_id: "external".into(),
-                        output: "delegated tool result".into(),
-                    },
-                ] {
-                    let response = invoke(append(update), None).await.unwrap();
+                        attempt_id,
+                        outcome: Outcome::Completed,
+                        backend_session: Some("fixture-session".into()),
+                    });
+                    let response = invoke(finish.clone(), None).await.unwrap();
                     assert_eq!(
                         response
                             .result
                             .unwrap_or_else(|| panic!("{:?}", response.error))["kind"],
+                        "reported"
+                    );
+                    assert_eq!(
+                        invoke(finish, Some(response.operation_id))
+                            .await
+                            .unwrap()
+                            .result
+                            .unwrap()["kind"],
+                        "reported"
+                    );
+                    assert_eq!(
+                        invoke(text, Some(acknowledged.operation_id))
+                            .await
+                            .unwrap()
+                            .result
+                            .unwrap()["kind"],
                         "accepted"
                     );
                 }
-                let finish = Command::AgentTurnFinish(FinishArgs {
-                    handler: key,
-                    attempt_id,
-                    outcome: Outcome::Completed,
-                    backend_session: Some("fixture-session".into()),
-                });
-                let response = invoke(finish.clone(), None).await.unwrap();
-                assert_eq!(
-                    response
-                        .result
-                        .unwrap_or_else(|| panic!("{:?}", response.error))["kind"],
-                    "reported"
-                );
-                assert_eq!(
-                    invoke(finish, Some(response.operation_id))
-                        .await
-                        .unwrap()
-                        .result
-                        .unwrap()["kind"],
-                    "reported"
-                );
             });
     }
 
@@ -541,9 +590,23 @@ mod tests {
             let run = accepted["run_id"].as_str().unwrap().to_owned();
             let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
             assert!(waited.ok, "{:?}", waited.error);
+            let asked = invoke(Command::MessageAsk(crate::protocol::MessageAskArgs { human: true, sender_label: None, thread_id: Some(thread.clone()), to: None, deliver: crate::protocol::Deliver::Next, answer_schema: None, text: "fixture ask".into() })).await.unwrap();
+            let asked = asked.result.unwrap_or_else(|| panic!("{:?}", asked.error));
+            let message_id = asked["message_id"].as_str().unwrap().to_owned();
+            let ask_run = asked["run_id"].as_str().unwrap().to_owned();
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: ask_run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
+            assert!(waited.ok, "{:?}", waited.error);
             let completion = control.agent_handlers.entries.lock().await["fixture"].completion.clone();
             let mut completion = completion;
             assert_eq!(completion.wait_for(Option::is_some).await.unwrap().as_ref().unwrap().exit_code, Some(0), "{}", std::fs::read_to_string(data.join("turn-child-panic.txt")).unwrap_or_default());
+            let settled = invoke(Command::MessageGet(crate::protocol::MessageTarget { message_id: message_id.clone(), source_thread_id: None })).await.unwrap();
+            assert_eq!(settled.result.unwrap_or_else(|| panic!("{:?}", settled.error))["reply"]["state"], "ignored");
+            let ask_witness = owner.db.call(move |db| {
+                let turns = db.query_row("SELECT count(*) FROM turn WHERE run_id=?1 AND state='completed' AND answer_node_id IS NOT NULL", [&ask_run], |r| r.get::<_,i64>(0))?;
+                let reminders = db.query_row("SELECT count(*) FROM event e JOIN json_each(e.payload_ref_json,'$.messages') m WHERE e.target_run_id=?1 AND e.kind='reply_reminder' AND json_extract(m.value,'$.message_id')=?2", rusqlite::params![ask_run,message_id], |r| r.get::<_,i64>(0))?;
+                Ok((turns, reminders))
+            }).await.unwrap();
+            assert_eq!(ask_witness, (2, 1));
             let witness = owner.db.call(move |db| {
                 Ok(db.query_row("SELECT r.state,t.backend_session,json_extract(a.payload_json,'$.output[0].content[0].text'),json_extract(o.payload_json,'$.item.output') FROM run r JOIN thread t ON t.id=r.thread_id JOIN turn u ON u.run_id=r.id JOIN node a ON a.id=u.answer_node_id JOIN node o ON o.turn_id=u.id AND o.kind='tool_result' WHERE r.id=?1 AND t.id=?2", rusqlite::params![run,thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?)
             }).await.unwrap();
