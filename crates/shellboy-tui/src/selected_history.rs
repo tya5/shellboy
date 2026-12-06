@@ -4,10 +4,13 @@ use crate::host::Host;
 use shellboy_protocol::{
     Command,
     command_args::{
-        HistoryDisplayPosition, HistoryDisplayRead, HistoryDisplaySelection, HistoryReadArgs,
-        HistoryWindowArgs,
+        ConversationObserveArgs, HistoryDisplayPosition, HistoryDisplayRead,
+        HistoryDisplaySelection, HistoryReadArgs, HistoryWindowArgs, PaintedReply,
     },
-    history_reply::{HistoryBody, HistorySnippet, HistoryWindow, HistoryWindowObservation},
+    history_reply::{
+        ConversationObservation, HistoryBody, HistorySnippet, HistoryWindow,
+        HistoryWindowObservation,
+    },
     states::ErrorCode,
     wire_defaults::MAX_BODY_BYTES,
 };
@@ -55,6 +58,37 @@ impl<'a, H: Host> Owner<'a, H> {
         Ok(window)
     }
 
+    pub(crate) async fn conversation(
+        &self,
+        args: HistoryWindowArgs,
+        painted: Option<PaintedReply>,
+    ) -> Result<ConversationObservation, H::Error> {
+        let thread = args.thread_id;
+        let observed: ConversationObservation = self
+            .call(Command::ConversationObserve(ConversationObserveArgs {
+                thread_id: thread.clone(),
+                observe_node_ids: args.observe_node_ids,
+                ordinal: args.ordinal,
+                node_id: args.node_id,
+                expect_node_id: args.expect_node_id,
+                before: args.before,
+                after: args.after,
+                painted,
+            }))
+            .await?;
+        if observed.instance_id != self.instance
+            || observed.window.thread_id != thread
+            || !observed
+                .window
+                .observation
+                .as_ref()
+                .is_some_and(|facts| facts.read_sequence == observed.read_sequence)
+        {
+            return Err(invalid_response::<H>());
+        }
+        Ok(observed)
+    }
+
     /// One fenced window, then each node's extent at that selection revision,
     /// keeping the window's mutable facts from the same owner observation.
     pub async fn selected(
@@ -64,7 +98,18 @@ impl<'a, H: Host> Owner<'a, H> {
         keep: impl FnOnce(&[HistorySnippet]) -> std::ops::Range<usize>,
         position: impl Fn(&HistorySnippet) -> HistoryDisplayPosition,
     ) -> Result<SelectedWindow, H::Error> {
-        let mut window = self.window(args).await?;
+        let window = self.window(args).await?;
+        self.hydrate_window(window, expected_revision, keep, position)
+            .await
+    }
+
+    pub(crate) async fn hydrate_window(
+        &self,
+        mut window: HistoryWindow,
+        expected_revision: Option<u64>,
+        keep: impl FnOnce(&[HistorySnippet]) -> std::ops::Range<usize>,
+        position: impl Fn(&HistorySnippet) -> HistoryDisplayPosition,
+    ) -> Result<SelectedWindow, H::Error> {
         if expected_revision.is_some_and(|revision| window.revision != revision) {
             return Err(H::error(
                 ErrorCode::CursorExpired,
