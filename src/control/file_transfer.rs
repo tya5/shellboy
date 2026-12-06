@@ -371,33 +371,36 @@ mod tests {
             bytes_base64: String::new(),
             next_offset: None,
         };
-        // Arrange for the seven-digit cursor plus the next base64 block
-        // to exactly fill the frame. Its eighth digit must reject that block.
-        page.next_offset = Some(9_999_999);
-        let empty = crate::protocol::encode_frame(&Response::success("", &page))
-            .unwrap()
-            .len();
-        let op = "x".repeat((MAX_FRAME_BYTES - empty) % 4);
-        let capacity = (MAX_FRAME_BYTES - empty - op.len()) / 4 * 3;
-        let offset = 10_000_000 - (capacity - 2) as u64;
-        page.next_offset = None;
-        let len = page_len(&mut page, offset, &op).unwrap();
-        assert_eq!(page.next_offset, Some(9_999_999));
-        page.bytes_base64 = STANDARD.encode(vec![0; len]);
-        assert!(crate::protocol::encode_frame(&Response::success(&op, &page)).is_ok());
-        page.bytes_base64 = STANDARD.encode(vec![0; len + 1]);
+        let op = "fixture-page";
+        let boundary = 10_000_000;
+        let template = page.clone();
+        let encode = |len: usize, offset: u64| {
+            let mut reply = template.clone();
+            reply.next_offset = Some(offset + len as u64);
+            reply.bytes_base64 = STANDARD.encode(vec![0; len]);
+            crate::protocol::encode_frame(&Response::success(op, reply))
+        };
+        // Find the last candidate that fits at the wider cursor. Each probe
+        // describes a real page ending at that cursor, at its own offset.
+        let (mut fits, mut exceeds) = (0, MAX_FRAME_BYTES + 1);
+        while exceeds - fits > 1 {
+            let len = fits + (exceeds - fits) / 2;
+            match encode(len, boundary - len as u64) {
+                Ok(_) => fits = len,
+                Err(error) => {
+                    assert_eq!(error.code, ErrorCode::InputLimit);
+                    exceeds = len;
+                }
+            }
+        }
+        let offset = boundary - exceeds as u64;
+        let len = page_len(&mut page, offset, op).unwrap();
+        assert_eq!(offset + len as u64, boundary - 1);
+        assert_eq!(page.next_offset, Some(boundary - 1));
+        assert!(encode(len, offset).is_ok());
+        assert_eq!(offset + len as u64 + 1, boundary);
         assert_eq!(
-            crate::protocol::encode_frame(&Response::success(&op, &page))
-                .unwrap()
-                .len(),
-            MAX_FRAME_BYTES
-        );
-        page.next_offset = Some(offset + len as u64 + 1);
-        assert_eq!(page.next_offset, Some(10_000_000));
-        assert_eq!(
-            crate::protocol::encode_frame(&Response::success(&op, &page))
-                .unwrap_err()
-                .code,
+            encode(len + 1, offset).unwrap_err().code,
             ErrorCode::InputLimit
         );
     }
@@ -443,6 +446,10 @@ mod tests {
     #[tokio::test]
     async fn file_read_reaps_after_bad_child_frame() {
         let mut child = parked_reader("printf '\\000\\000\\000\\000'; kill -STOP $$");
+        let (before_wait, _) = tokio::sync::oneshot::channel();
+        let (permit, permit_wait) = tokio::sync::oneshot::channel();
+        permit.send(()).unwrap();
+        let (after_wait, mut reaped) = tokio::sync::oneshot::channel();
         let error = crate::test_watchdog::watchdog(
             "reap file reader after malformed frame",
             finish_child(
@@ -450,13 +457,22 @@ mod tests {
                 &request("probe".into()),
                 &CancellationToken::new(),
                 &CancellationToken::new(),
-                None,
+                Some(ReapProbe {
+                    before_wait,
+                    permit_wait,
+                    after_wait,
+                }),
             ),
         )
         .await
         .unwrap()
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::IoFailed);
-        assert_killed(child.wait().await.unwrap());
+        assert_killed(
+            reaped
+                .try_recv()
+                .expect("production wait reaped before returning"),
+        );
+        assert!(child.id().is_none());
     }
 }
