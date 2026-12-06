@@ -3925,15 +3925,71 @@ async fn selected_reply_replacement_fences_late_adoption() {
             .unwrap()
     );
     let successor = id();
-    control.change_clock.reserve_reply(
-        &snapshot.thread,
-        &snapshot.run,
-        &snapshot.turn,
-        &b,
-        successor.clone(),
+    let clock = control.change_clock.clone();
+    let (thread, run, turn) = (
+        snapshot.thread.clone(),
+        snapshot.run.clone(),
+        snapshot.turn.clone(),
     );
-    let next = control.admit_live_stream(&snapshot.thread, &b, None).await;
-    assert!(next.record(0, "successor", false));
+    let next_id = successor.clone();
+    let (entered, held) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let replacement = control
+        .store
+        .database
+        .try_call(move |_| {
+            let _ = entered.send(());
+            if wait.recv().is_ok() {
+                clock.reserve_reply(&thread, &run, &turn, &b, next_id);
+                assert!(
+                    clock
+                        .live_text_guard(&thread, &b)
+                        .record(0, "successor", false)
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+    crate::test_watchdog::watchdog("replacement holds the writer", held)
+        .await
+        .unwrap()
+        .unwrap();
+    let admission = control.store.admit_conversation(
+        crate::protocol::ConversationObserveArgs {
+            thread_id: snapshot.thread.clone(),
+            observe_node_ids: Vec::new(),
+            ordinal: None,
+            node_id: None,
+            expect_node_id: None,
+            before: 0,
+            after: 0,
+            painted: Some(crate::protocol::PaintedReply {
+                instance_id: control.store.instance_id.clone(),
+                thread_id: snapshot.thread.clone(),
+                reply_id: old_reply,
+                start: 0,
+                end: 8,
+                sha256: crate::digest::sha256_hex(b"obsolete"),
+            }),
+        },
+        control.message_holds(),
+        "reply-replacement-witness",
+        false,
+    );
+    let admitted =
+        crate::test_watchdog::watchdog("selected cut admitted behind replacement", admission)
+            .await
+            .unwrap()
+            .unwrap();
+    tokio::pin!(admitted);
+    assert!(futures_util::poll!(admitted.as_mut()).is_pending());
+    release.send(()).unwrap();
+    let observed = crate::test_watchdog::watchdog("selected cut after replacement", admitted)
+        .await
+        .unwrap()
+        .unwrap()
+        .result;
+    replacement.receive().await.unwrap();
     assert!(!producer.record(8, "late", false));
     drop(producer);
     assert!(
@@ -3949,37 +4005,9 @@ async fn selected_reply_replacement_fences_late_adoption() {
         .await
         .unwrap()
     );
-    let observed = control
-        .store
-        .observe_conversation(
-            crate::protocol::ConversationObserveArgs {
-                thread_id: snapshot.thread.clone(),
-                observe_node_ids: Vec::new(),
-                ordinal: None,
-                node_id: None,
-                expect_node_id: None,
-                before: 0,
-                after: 0,
-                painted: Some(crate::protocol::PaintedReply {
-                    instance_id: control.store.instance_id.clone(),
-                    thread_id: snapshot.thread.clone(),
-                    reply_id: old_reply,
-                    start: 0,
-                    end: 8,
-                    sha256: crate::digest::sha256_hex(b"obsolete"),
-                }),
-            },
-            control.message_holds(),
-            "reply-replacement-witness",
-            false,
-        )
-        .await
-        .unwrap()
-        .result;
     assert_eq!(observed["painted"]["state"], "not_kept");
     assert_eq!(observed["live"]["reply_id"], successor);
     assert_eq!(observed["live"]["text"], "successor");
-    drop(next);
     assert!(
         observed["window"]["items"]
             .as_array()

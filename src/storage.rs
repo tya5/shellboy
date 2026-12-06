@@ -1275,6 +1275,22 @@ impl DbWorker {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T, StorageError> + Send + 'static,
     {
+        self.admit_with_requester(requester, operation)
+            .await?
+            .receive()
+            .await
+    }
+
+    /// Return the receipt after writer admission, separately from completion.
+    pub(crate) async fn admit_with_requester<T, F>(
+        &self,
+        requester: Option<&'static str>,
+        operation: F,
+    ) -> Result<DbReply<T>, StorageError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T, StorageError> + Send + 'static,
+    {
         let (mut command, reply) = make_job(operation);
         if let Command::Run {
             requester: slot, ..
@@ -1283,7 +1299,7 @@ impl DbWorker {
             *slot = requester;
         }
         self.admit(Lane::Foreground, command).await?;
-        reply.receive().await
+        Ok(reply)
     }
 
     /// Background lane, reached only through [`BackgroundRequester::unit`]:

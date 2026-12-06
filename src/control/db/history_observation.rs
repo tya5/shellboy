@@ -24,6 +24,18 @@ impl Store {
         operation: &str,
         shell: bool,
     ) -> Result<MutationResult> {
+        self.admit_conversation(args, holds, operation, shell)
+            .await?
+            .await
+    }
+
+    pub(in crate::control) async fn admit_conversation(
+        &self,
+        args: crate::protocol::ConversationObserveArgs,
+        holds: MessageHolds,
+        operation: &str,
+        shell: bool,
+    ) -> Result<impl std::future::Future<Output = Result<MutationResult>> + use<>> {
         use shellboy_protocol::history_reply::{ConversationObservation, ReplyDisposition};
         if args.before.saturating_add(args.after).saturating_add(1) > 50 {
             return Err(error(
@@ -35,9 +47,9 @@ impl Store {
         let clock = self.change_clock.clone();
         let foreground = holds.capture_foreground(args.thread_id.clone()).await;
         let requester = Some(if shell { "shell" } else { "external" });
-        let (mut reply, proof) = self
+        let cut = self
             .database
-            .call_with_requester(requester, move |db| {
+            .admit_with_requester(requester, move |db| {
                 Ok((|| {
                     let tx = db.transaction().map_err(sql_error)?;
                     // The writer orders the stamp, live membership and saved window
@@ -137,23 +149,30 @@ impl Store {
                 })())
             })
             .await
-            .map_err(StorageError::into_api_error)??;
-        if let (Some(ReplyDisposition::Saved { window_matches, .. }), Some((json, painted))) =
-            (&mut reply.painted, proof)
-        {
-            *window_matches = matches_painted_reply(&json, &painted);
-        }
-        let value = serde_json::to_value(reply).map_err(|_| {
-            error(
-                ErrorCode::InvalidState,
-                "Conversation observation serialization failed",
-            )
-        })?;
-        MutationResult::value(history::rpc::finish(
-            "conversation.observe",
-            operation,
-            value,
-        )?)
+            .map_err(StorageError::into_api_error)?;
+        let operation = operation.to_owned();
+        Ok(async move {
+            let (mut reply, proof) = cut
+                .receive()
+                .await
+                .map_err(StorageError::into_api_error)??;
+            if let (Some(ReplyDisposition::Saved { window_matches, .. }), Some((json, painted))) =
+                (&mut reply.painted, proof)
+            {
+                *window_matches = matches_painted_reply(&json, &painted);
+            }
+            let value = serde_json::to_value(reply).map_err(|_| {
+                error(
+                    ErrorCode::InvalidState,
+                    "Conversation observation serialization failed",
+                )
+            })?;
+            MutationResult::value(history::rpc::finish(
+                "conversation.observe",
+                &operation,
+                value,
+            )?)
+        })
     }
 
     pub(in crate::control) async fn observe_history_window(
