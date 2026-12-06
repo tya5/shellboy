@@ -80,7 +80,7 @@ pub(super) fn preview_prune_roots<'a>(
     thread: &str,
     budget: &mut usize,
 ) -> rusqlite::Result<Option<Vec<String>>> {
-    let mut root = db.prepare_cached(&PREVIEW_ROOT_SQL)?;
+    let mut root = db.prepare_cached(PREVIEW_ROOT_SQL)?;
     let mut reverse = db.prepare_cached(&format!("SELECT r.id,r.output_node_id,{RETAINED_PROVENANCE} FROM replacement_source s INDEXED BY replacement_source_reverse CROSS JOIN replacement r ON r.id=s.replacement_id WHERE s.source_node_id=?1"))?;
     let mut kept = Vec::new();
     for source in sources {
