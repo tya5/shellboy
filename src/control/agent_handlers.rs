@@ -1266,6 +1266,7 @@ mod tests {
 
     #[tokio::test]
     async fn native_pull_keeps_competing_work_and_reuses_handler_past_replay_limit() {
+        use shellboy_protocol::agent::{FinishArgs, Outcome};
         crate::test_watchdog::watchdog("native delegated Turn retirement", async {
             let root = tempfile::tempdir().unwrap();
             let config = root.path().join("config.toml");
