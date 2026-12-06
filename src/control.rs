@@ -20,6 +20,7 @@ pub(crate) mod pending_messages;
 mod request_admission;
 mod runtime;
 mod schedule;
+mod file_transfer;
 pub(crate) mod service_endpoint;
 pub(crate) mod submission_retention;
 #[cfg(test)]
