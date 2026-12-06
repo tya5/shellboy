@@ -8,9 +8,15 @@ pub(crate) enum CommandRoute {
     Runtime,
     StatusProjection,
 }
+pub(crate) enum ObservationCancellation {
+    Drop,
+    Finish,
+    FileReader,
+}
 pub(crate) trait CommandPolicy {
     fn route(&self) -> CommandRoute;
     fn requires_receipt(&self) -> bool;
+    fn observation_cancellation(&self) -> ObservationCancellation;
     fn runtime_cancellable(&self) -> bool;
     fn runtime_allowed_while_stopping(&self) -> bool;
     fn changes_context(&self) -> bool;
@@ -111,6 +117,7 @@ impl CommandPolicy for Command {
             Self::HistoryWindow(_) => CommandRoute::Database,
             Self::HistoryRecall(_) => CommandRoute::Database,
             Self::HistoryReceived(_) => CommandRoute::Database,
+            Self::FileRead(_) => CommandRoute::Runtime,
             Self::HistoryRead(_) => CommandRoute::Database,
             Self::HistorySearch(_) => CommandRoute::Runtime,
             Self::HistoryExport(_) => CommandRoute::Database,
@@ -166,6 +173,13 @@ impl CommandPolicy for Command {
             _ => !self.is_read_only(),
         }
     }
+    fn observation_cancellation(&self) -> ObservationCancellation {
+        match self {
+            Self::FileRead(_) => ObservationCancellation::FileReader,
+            _ if self.runtime_cancellable() => ObservationCancellation::Drop,
+            _ => ObservationCancellation::Finish,
+        }
+    }
     /// May owner shutdown drop the runtime action before receipt finalization?
     fn runtime_cancellable(&self) -> bool {
         match self {
@@ -218,6 +232,7 @@ impl CommandPolicy for Command {
             | Self::DocsSourceGet(_)
             | Self::DocsSourceList(_)
             | Self::ConfigGet(_) => true,
+            Self::FileRead(_) => false,
             Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
             Self::DraftImage(_) => false,
             Self::OwnerShutdown(_)
@@ -384,6 +399,7 @@ impl CommandPolicy for Command {
             | Self::HistoryWindow(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
+            | Self::FileRead(_)
             | Self::HistoryRead(_)
             | Self::HistorySearch(_)
             | Self::ThreadSize(_)
@@ -514,6 +530,7 @@ impl CommandPolicy for Command {
             | Self::HistoryWindow(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
+            | Self::FileRead(_)
             | Self::HistoryRead(_)
             | Self::HistorySearch(_)
             | Self::ThreadSize(_)

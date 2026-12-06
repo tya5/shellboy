@@ -230,11 +230,17 @@ impl Control {
                 "Cannot encode Thread storage measurement",
             );
         }
-        if !request.command.runtime_cancellable() {
-            // IndexStatus is an already queued finite DB read, as before.
-            return self
-                .runtime_action(request, caller, disconnected, None)
-                .await;
+        use crate::protocol::ObservationCancellation;
+        match request.command.observation_cancellation() {
+            ObservationCancellation::FileReader => {
+                return super::file_transfer::read_in_child(self, request, &disconnected).await;
+            }
+            ObservationCancellation::Finish => {
+                return self
+                    .runtime_action(request, caller, disconnected, None)
+                    .await;
+            }
+            ObservationCancellation::Drop => {}
         }
         let cancelled = disconnected.clone();
         // The outer admitted request owns this bounded observation. Existing

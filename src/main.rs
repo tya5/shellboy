@@ -85,6 +85,12 @@ fn cli_parse_error(error: &clap::Error, words: &[String]) -> ApiError {
 }
 
 fn main() -> ExitCode {
+    let mut argv = std::env::args_os().skip(1);
+    if argv.next().as_deref() == Some(std::ffi::OsStr::new(shellboy::control::FILE_READ_CHILD_ARG))
+        && argv.next().is_none()
+    {
+        return shellboy::control::run_file_read_child();
+    }
     let cli = match command_with_stability()
         .try_get_matches()
         .and_then(|matches| Cli::from_arg_matches(&matches))
@@ -652,6 +658,48 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
                     cli.operation_id.clone(),
                 )
                 .await;
+            }
+            if let Some(CliCommand::File {
+                command: shellboy::cli::FileCommand::Read(options),
+            }) = &cli.command
+                && let Some(thread_id) = options.thread_id
+            {
+                use shellboy::protocol::{Command, ThreadGetArgs};
+                let endpoint = ipc::ReadEndpoint::select(&data_dir).await?;
+                let reply = endpoint
+                    .call(
+                        Command::ThreadGet(ThreadGetArgs {
+                            thread_id: Some(thread_id.to_string()),
+                            display: false,
+                        }),
+                        None,
+                        caller_origin.clone(),
+                    )
+                    .await?;
+                if !reply.ok {
+                    return Ok(reply);
+                }
+                let thread = reply.result.ok_or_else(|| {
+                    ApiError::new(ErrorCode::InvalidState, "Missing Thread details")
+                })?;
+                let id = thread_id.to_string();
+                if thread["thread_id"].as_str() != Some(id.as_str())
+                    || !thread["archived_at"].is_null()
+                {
+                    return Err(ApiError::new(
+                        ErrorCode::ThreadNotFound,
+                        "File read requires the exact live Thread",
+                    ));
+                }
+                let cwd = thread["cwd"].as_str().map(Path::new);
+                let args = options.args(cwd)?;
+                return endpoint
+                    .call(
+                        Command::FileRead(args),
+                        cli.operation_id.clone(),
+                        caller_origin,
+                    )
+                    .await;
             }
             let command = cli
                 .clone()

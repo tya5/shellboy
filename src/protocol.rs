@@ -1,4 +1,5 @@
 //! Versioned local-operation contracts shared by CLI, Control, and TUI.
+pub use shellboy_protocol::file_transfer::{FileIdentity, FileKind, FilePage, FileReadArgs};
 pub use shellboy_protocol::layer::{
     LayerArgs, LayerListArgs, LayerReadArgs, LayerReadCursor, LayerReadResult, LayerResult,
 };
@@ -53,7 +54,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 states!(RunStopSettlementFailure { Storage => "storage", Invariant => "invariant" });
 
-pub const PROTOCOL_VERSION: u32 = 100;
+pub const PROTOCOL_VERSION: u32 = 102;
 pub const PROTOCOL_CAPABILITIES: &[&str] = &[
     "events.reasoning_activity",
     "id.resolve",
@@ -580,7 +581,7 @@ record!(DraftSaveResult {
 
 pub use shellboy_protocol::{Command, command_args::*};
 mod command;
-pub(crate) use command::{CommandPolicy, CommandRoute};
+pub(crate) use command::{CommandPolicy, CommandRoute, ObservationCancellation};
 
 pub(crate) mod validation;
 pub use validation::Validate;

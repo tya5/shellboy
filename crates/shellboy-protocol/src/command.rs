@@ -1,6 +1,7 @@
 use crate::{
     command_args::*,
     execution::*,
+    file_transfer::FileReadArgs,
     layer::{LayerArgs, LayerListArgs, LayerReadArgs},
     receipt::OperationTarget,
     service::*,
@@ -192,6 +193,8 @@ pub enum Command {
     HistoryRecall(HistoryRecallArgs),
     #[serde(rename = "history.received")]
     HistoryReceived(HistoryReceivedArgs),
+    #[serde(rename = "file.read")]
+    FileRead(FileReadArgs),
     #[serde(rename = "history.read")]
     HistoryRead(HistoryReadArgs),
     #[serde(rename = "history.search")]
@@ -364,6 +367,7 @@ impl Command {
             Self::HistoryWindow(_) => "history.window",
             Self::HistoryRecall(_) => "history.recall",
             Self::HistoryReceived(_) => "history.received",
+            Self::FileRead(_) => "file.read",
             Self::HistoryRead(_) => "history.read",
             Self::HistorySearch(_) => "history.search",
             Self::HistoryExport(_) => "history.export",
@@ -470,6 +474,7 @@ impl Command {
             | Self::HistoryWindow(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
+            | Self::FileRead(_)
             | Self::HistoryRead(_)
             | Self::HistorySearch(_)
             | Self::HistoryExport(_)

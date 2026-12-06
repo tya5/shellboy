@@ -189,6 +189,11 @@ pub enum CliCommand {
         #[command(subcommand)]
         command: EventsCommand,
     },
+    /// Read a bounded page of an owner-readable regular file.
+    File {
+        #[command(subcommand)]
+        command: FileCommand,
+    },
     /// Inspect original history and search the active embedding space.
     History {
         #[command(subcommand)]
@@ -805,6 +810,69 @@ pub enum TurnCommand {
     Interrupt(TurnOptions),
 }
 #[derive(Debug, Clone, Subcommand)]
+pub enum FileCommand {
+    /// Read a regular file page and return its identity and base64 bytes.
+    Read(FileReadOptions),
+}
+
+#[derive(clap::Args, Debug, Clone)]
+pub struct FileReadOptions {
+    /// Absolute path on the owner, or a path relative to --thread's cwd.
+    pub path: String,
+    /// Exact Thread UUID for a relative path (not a prefix).
+    #[arg(long = "thread", value_parser = clap::value_parser!(uuid::Uuid))]
+    pub thread_id: Option<uuid::Uuid>,
+    /// Byte offset returned by the previous page.
+    #[arg(long, default_value_t = 0)]
+    pub offset: u64,
+    /// The previous page's identity as a JSON object.
+    #[arg(long)]
+    pub expect: Option<String>,
+}
+
+impl FileReadOptions {
+    pub fn args(&self, thread_cwd: Option<&Path>) -> Result<wire::FileReadArgs, ApiError> {
+        let path = Path::new(&self.path);
+        let path = match (path.is_absolute(), self.thread_id, thread_cwd) {
+            (true, None, _) => path.to_path_buf(),
+            (false, Some(_), Some(cwd)) if cwd.is_absolute() && !self.path.is_empty() => {
+                if path.has_root()
+                    || matches!(
+                        path.components().next(),
+                        Some(std::path::Component::Prefix(_))
+                    )
+                {
+                    return Err(invalid("File path must be relative to the Thread cwd"));
+                }
+                cwd.join(path)
+            }
+            _ => {
+                return Err(invalid(
+                    "Use an absolute file path, or a relative path with an exact --thread",
+                ));
+            }
+        };
+        let expected = self
+            .expect
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|_| invalid("--expect must be a file identity JSON object"))?;
+        let args = wire::FileReadArgs {
+            path: path
+                .to_str()
+                .ok_or_else(|| invalid("File path must be UTF-8"))?
+                .to_owned(),
+            offset: self.offset,
+            expected,
+        };
+        use crate::protocol::ValidateArgument;
+        args.validate()?;
+        Ok(args)
+    }
+}
+
+#[derive(Subcommand, Debug, Clone)]
 pub enum HistoryCommand {
     List(HistoryListOptions),
     /// Read the selected path around an end, position or node: bounded, no cursor.
@@ -2984,6 +3052,9 @@ impl Cli {
                 include_reasoning_activity: a.reasoning_activity,
                 include_output: a.output,
             }),
+            CliCommand::File {
+                command: FileCommand::Read(options),
+            } => C::FileRead(options.args(None)?),
             CliCommand::History { command } => match command {
                 HistoryCommand::List(a) => C::HistoryList(wire::HistoryListArgs {
                     excerpt_chars: a.excerpt_chars,

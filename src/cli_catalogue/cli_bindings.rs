@@ -655,6 +655,17 @@ const MEANINGS: &[Meaning] = &[
         None,
     ),
     (
+        OperationId::FileRead,
+        &["file", "read"],
+        &[
+            ("path", FieldId::Path),
+            ("thread_id", FieldId::Thread),
+            ("offset", FieldId::FileOffset),
+            ("expect", FieldId::FileIdentity),
+        ],
+        None,
+    ),
+    (
         OperationId::HistoryRead,
         &["history", "read"],
         &[

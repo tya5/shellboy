@@ -11,6 +11,7 @@ pub(crate) mod interruption;
 mod layers;
 #[cfg(test)]
 pub(crate) use layers::scoped_layers;
+mod file_transfer;
 mod live;
 mod live_admission;
 mod memory;
@@ -21,6 +22,8 @@ pub(crate) mod pending_messages;
 mod request_admission;
 mod runtime;
 mod schedule;
+#[doc(hidden)]
+pub use file_transfer::{FILE_READ_CHILD_ARG, run_file_read_child};
 pub(crate) mod service_endpoint;
 pub(crate) mod submission_retention;
 #[cfg(test)]
@@ -164,6 +167,8 @@ enum DraftSendPreparation {
 }
 
 pub struct Control {
+    #[cfg(all(test, unix))]
+    file_read_probe: std::sync::Mutex<Option<file_transfer::ReaderProbe>>,
     #[cfg(test)]
     memory_samples: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -459,6 +464,8 @@ impl Control {
         gc.set_change_clock(change_clock.clone());
         let changed = Arc::new(Notify::new());
         Arc::new(Self {
+            #[cfg(all(test, unix))]
+            file_read_probe: std::sync::Mutex::new(None),
             #[cfg(test)]
             memory_samples: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]

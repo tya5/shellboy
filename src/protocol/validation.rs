@@ -748,6 +748,35 @@ impl HistoryListValidation for HistoryListArgs {
     }
 }
 
+impl ValidateArgument for FileReadArgs {
+    fn validate(&self) -> Result<(), ApiError> {
+        if !std::path::Path::new(&self.path).is_absolute() || self.path.contains('\0') {
+            return Err(invalid("file.read requires an absolute path without NUL"));
+        }
+        if self.offset != 0 && self.expected.is_none() {
+            return Err(invalid(
+                "A nonzero file offset requires the previous page identity",
+            ));
+        }
+        if let Some(identity) = &self.expected {
+            for key in [&identity.volume, &identity.file] {
+                if key.len() > 20 || key.parse::<u64>().is_err() {
+                    return Err(invalid(
+                        "File identity keys must be unsigned decimal integers",
+                    ));
+                }
+            }
+            if identity.modified_at.len() > 64 {
+                return Err(invalid("File identity modification time is too long"));
+            }
+            rfc3339(&identity.modified_at, || {
+                invalid("File identity modification time must be RFC3339")
+            })?;
+        }
+        Ok(())
+    }
+}
+
 impl ValidateArgument for HistoryReadArgs {
     fn validate(&self) -> Result<(), ApiError> {
         if let Some(ids) = &self.node_ids {
@@ -1492,6 +1521,7 @@ impl Validate for Command {
                 }
                 Ok(())
             }
+            Self::FileRead(a) => a.validate(),
             Self::HistoryRead(a) => a.validate(),
             Self::HistorySearch(a) => a.validate(),
             Self::HistoryExport(a) => limit(a.limit, MAX_LIST_LIMIT),

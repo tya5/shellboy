@@ -160,6 +160,7 @@ fn operation_label_for(
         OperationId::Wait => local!(language, "待機 · 条件を観測", "Wait · Observe conditions"),
         OperationId::HistoryList => local!(language, "履歴 · 一覧", "History · List"),
         OperationId::HistoryWindow => local!(language, "履歴 · 位置で読む", "History · Window"),
+        OperationId::FileRead => local!(language, "ファイル · 読み取り", "File · Read"),
         OperationId::HistoryRead => local!(language, "履歴 · 原文", "History · Original"),
         OperationId::HistorySearch => local!(language, "履歴 · 検索", "History · Search"),
         OperationId::HistoryRelations => local!(language, "履歴 · 関係", "History · Relationships"),
@@ -598,6 +599,11 @@ fn operation_meaning_for(
             "採用経路を位置（末尾・位置・ノード）を基準に前後の件数だけ読み、全体の件数と経路の版を返します。",
             "Read the adopted path around an end, position or node by item counts, returning the total length and path revision."
         ),
+        OperationId::FileRead => local!(
+            language,
+            "通常ファイルを1ページ読み取ります。",
+            "Read one page of a regular file."
+        ),
         OperationId::HistoryRead => local!(
             language,
             "指定ノードの保存原文と出典を取得します。終了メッセージのみを選ぶと推論や途中説明を除きます。",
@@ -905,6 +911,8 @@ fn field_label_for(id: FieldId, language: crate::shared::startup::UiLanguage) ->
         FieldId::EndMessageOnly => local!(language, "終了メッセージのみ", "End message only"),
         FieldId::Parts => local!(language, "要約partの一覧", "Summary parts"),
         FieldId::Display => local!(language, "表示ソースの末尾", "Display source tail"),
+        FieldId::FileOffset => local!(language, "バイト位置", "Byte offset"),
+        FieldId::FileIdentity => local!(language, "ファイルの識別情報", "File identity"),
         FieldId::DisplayOffset => local!(language, "表示ソースの位置", "Display source offset"),
         FieldId::DisplayFromEnd => local!(
             language,
@@ -1467,6 +1475,16 @@ fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> 
             language,
             "原文ではなく表示ソースの末尾を取得します。最初の頁は型付きの概要を含みます。位置・要約part・終了メッセージとは同時に指定できません。",
             "Read the display-source tail rather than original text; the first page includes a typed outline. Do not combine with an offset, summary parts or end message only."
+        ),
+        FieldId::FileOffset => local!(
+            language,
+            "前のページの次の位置を指定します。",
+            "Use the next offset from the previous page."
+        ),
+        FieldId::FileIdentity => local!(
+            language,
+            "前のページの識別情報をJSONで指定します。",
+            "Use the identity JSON object from the previous page."
         ),
         FieldId::DisplayOffset => local!(
             language,

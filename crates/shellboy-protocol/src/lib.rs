@@ -14,6 +14,7 @@ pub mod agent;
 pub mod attachment_reply;
 pub mod compaction_marker;
 pub mod execution;
+pub mod file_transfer;
 pub mod history_display;
 pub mod history_reply;
 pub mod index_reply;
