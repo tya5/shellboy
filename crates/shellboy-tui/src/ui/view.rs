@@ -596,6 +596,27 @@ impl<H: Host> ThreadView<H> {
     }
 
     pub(super) fn observe_preview(&mut self, frame: UiNode) -> Vec<UiAction<H::ClientOperation>> {
+        let mut actions = Vec::new();
+        if let Some(previous) = self
+            .visible_preview_id()
+            .filter(|id| *id != frame.node_id)
+            .map(str::to_owned)
+        {
+            self.committed_nodes.remove(&previous);
+            actions.extend(self.settle_stream(&previous));
+            if let Some(thread_id) = self.thread_id.clone() {
+                actions.push(UiAction::ResyncPreview {
+                    thread_id,
+                    generation: self.generation,
+                    attempt_id: previous,
+                });
+            }
+        }
+        // Following a cursor reset, the first frame can be empty for the
+        // same attempt. It is not evidence that its displayed body changed.
+        if frame.text.is_empty() && self.visible_preview_id() == Some(&frame.node_id) {
+            return actions;
+        }
         if frame
             .presentation
             .preview_source
@@ -605,11 +626,11 @@ impl<H: Host> ThreadView<H> {
             // Keep the latest bounded frame after acknowledging delivery; a
             // matching saved install must not depend on a second delta.
             self.unconfirmed_preview = Some(frame);
-            return Vec::new();
+            return actions;
         }
         self.clear_unconfirmed_preview();
         self.on_stream(frame);
-        Vec::new()
+        actions
     }
 
     pub(super) fn clear_unconfirmed_preview(&mut self) {
@@ -626,55 +647,14 @@ impl<H: Host> ThreadView<H> {
         }
     }
 
-    pub(super) fn preview_bodies(&self) -> impl Iterator<Item = &UiNode> {
-        self.nodes
-            .iter()
-            .filter(|node| self.is_preview_body(node))
-            .chain(self.unconfirmed_preview.iter())
-    }
-
-    fn is_preview_body(&self, node: &UiNode) -> bool {
-        self.provisional_nodes.contains(&node.node_id) && node.role != "received_response"
-    }
-
-    pub(super) fn replacing_preview_bytes(&self, frame: &UiNode) -> usize {
-        let staged = self
-            .unconfirmed_preview
-            .as_ref()
-            .map_or(0, UiNode::cached_bytes);
-        if frame
-            .presentation
-            .preview_source
-            .as_ref()
-            .is_some_and(|source| !self.accepts_preview(source))
-        {
-            return staged;
-        }
-        staged
-            + self
-                .nodes
-                .iter()
-                .find(|node| {
-                    node.node_id == frame.node_id
-                        && self.is_preview_body(node)
-                        && (self.navigation.follow()
-                            || self.navigation.anchor.node_id.as_deref() != Some(&frame.node_id)
-                            || (frame.base_char_offset
-                                ..frame
-                                    .base_char_offset
-                                    .saturating_add(frame.text.chars().count()))
-                                .contains(&self.navigation.anchor.char_offset))
-                })
-                .map_or(0, UiNode::cached_bytes)
-    }
-
-    pub(super) fn visible_preview_ids(&self) -> Vec<String> {
+    pub(super) fn visible_preview_id(&self) -> Option<&str> {
         self.nodes
             .iter()
             .rev()
-            .filter(|node| self.is_preview_body(node))
-            .map(|node| node.node_id.clone())
-            .collect()
+            .find(|node| {
+                self.provisional_nodes.contains(&node.node_id) && node.role != "received_response"
+            })
+            .map(|node| node.node_id.as_str())
     }
 
     pub(super) fn reconcile_saved_preview(&mut self) -> Vec<UiAction<H::ClientOperation>> {
@@ -980,7 +960,7 @@ impl<H: Host> ThreadView<H> {
             reasoning_ranges,
             presentation,
         } = incoming;
-        if !text.is_empty() || presentation.preview_display_limited {
+        if !text.is_empty() {
             self.activity.stream(&node_id);
         }
         let previous_total = self.body_storage_bytes.get();

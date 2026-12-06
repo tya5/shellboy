@@ -194,6 +194,8 @@ impl Display {
         gap: bool,
         source: &crate::presentation::PreviewSource,
     ) {
+        self.windows
+            .retain(|window| window.thread != thread || window.attempt == attempt);
         // Provisional answer coordinates exclude all private reasoning bytes.
         let offset = self
             .windows
@@ -206,6 +208,7 @@ impl Display {
             .iter_mut()
             .find(|w| w.thread == thread && w.attempt == attempt)
         {
+            window.body.dirty |= window.body.source.is_none();
             window.source_gap |= gap;
             window.body.source = Some(source.clone());
         }
@@ -299,7 +302,11 @@ impl Prepared {
         if cancel.is_cancelled() {
             return Ok(Outcome::Cancelled);
         }
-        let Some(node) = frame.node.take().filter(|node| !node.text.is_empty()) else {
+        let Some(node) = frame
+            .node
+            .take()
+            .filter(|node| frame.source.is_some() || !node.text.is_empty())
+        else {
             return Ok(Outcome::Unchanged);
         };
         let ack = Arc::new(Notify::new());

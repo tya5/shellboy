@@ -705,7 +705,7 @@ where
     let mut live_output = live_output::Observation::default();
     let mut control_tasks = JoinSet::new();
     let mut streams = streaming::Display::default();
-    let mut preview_resync: Option<refresh::PreviewResync> = None;
+    let mut preview_resync: Option<(String, u64, String)> = None;
     let mut stream_inflight = false;
     let mut stream_retry: Option<Box<streaming::Prepared>> = None;
     let mut stream_next = tokio::time::Instant::now();
@@ -841,10 +841,10 @@ where
             let tool_scope = visible.then(|| selection.tool_scope.clone()).flatten();
             let attempt_ids = preview_resync
                 .as_ref()
-                .filter(|resync| {
-                    visible && resync.thread == thread && Some(resync.generation) == generation
+                .filter(|(owner, active_generation, _)| {
+                    visible && owner == &thread && Some(*active_generation) == generation
                 })
-                .map(refresh::PreviewResync::batch)
+                .map(|(_, _, attempt)| vec![attempt.clone()])
                 .unwrap_or_default();
             let known = known_submissions.get(&thread).cloned().unwrap_or_default();
             read_workers.spawn(refresh::run::<H>(
@@ -2030,19 +2030,19 @@ where
                             status(&updates,Some(thread_id),H::error(ErrorCode::InputLimit,message)).await;
                         }
                     }
-                    UiAction::ResyncPreview {thread_id,generation,attempt_ids} => {
+                    UiAction::ResyncPreview {thread_id,generation,attempt_id} => {
                         if selection.active_thread.as_deref() == Some(&thread_id)
                             && selection.generations.get(&thread_id) == Some(&generation) {
-                            preview_resync = Some(refresh::PreviewResync::new(thread_id.clone(), generation, attempt_ids));
+                            preview_resync = Some((thread_id.clone(), generation, attempt_id));
                             dirty_threads.insert(thread_id);
                         }
                     }
                     UiAction::AcceptPreviewResync {thread_id,generation,observed,visible} => {
-                        if selection.active_thread.as_deref() == Some(&thread_id)
-                            && selection.generations.get(&thread_id) == Some(&generation)
-                            && let Some(resync) = preview_resync.as_mut().filter(|resync| resync.thread == thread_id && resync.generation == generation)
-                            && resync.accept(&observed, &visible) {
-                            dirty_threads.insert(thread_id);
+                        if preview_resync.as_ref().is_some_and(|(owner, current_generation, id)| {
+                            owner == &thread_id && *current_generation == generation
+                                && observed.contains(id) && visible.as_ref() != Some(id)
+                        }) {
+                            preview_resync = None;
                         }
                     }
                     UiAction::RefreshTools {
@@ -3251,11 +3251,7 @@ where
                                     attempt_id: live.attempt_id.clone(), observed_at,
                                 }).await;
                             }
-                            if live.gap {
-                                // A gap can contain only omitted reasoning; retain its
-                                // provenance even when there is no answer to render yet.
-                                streams.observe_answer(thread, &live.attempt_id, "", true, &source);
-                            }
+                            streams.observe_answer(thread, &live.attempt_id, "", live.gap, &source);
                             for delta in live.deltas.into_iter().filter(|delta| !delta.reasoning) {
                                 streams.observe_answer(thread, &live.attempt_id, &delta.text, false, &source);
                             }

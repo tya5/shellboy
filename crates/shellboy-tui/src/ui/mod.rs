@@ -1213,7 +1213,7 @@ impl<H: Host> UiState<H> {
                 .filter_map(|entry| view.settle_stream(&entry.attempt_id))
                 .collect::<Vec<_>>();
             if !observed.is_empty() {
-                let visible = view.visible_preview_ids();
+                let visible = view.visible_preview_id().map(str::to_owned);
                 self.deferred_actions.push(UiAction::AcceptPreviewResync {
                     thread_id: thread.clone(),
                     generation,
@@ -2029,7 +2029,7 @@ impl<H: Host> UiState<H> {
                 if verified && !self.view().matches(&thread_id, generation) {
                     return;
                 }
-                let mut frame = UiNode {
+                let frame = UiNode {
                     node_id,
                     role,
                     text,
@@ -2038,9 +2038,6 @@ impl<H: Host> UiState<H> {
                     reasoning_ranges,
                     presentation,
                 };
-                if verified && !self.admit_preview_body(&mut frame) {
-                    return;
-                }
                 let Some(view) = self.view_for(&thread_id, generation) else {
                     return;
                 };
@@ -2103,12 +2100,13 @@ impl<H: Host> UiState<H> {
                         // Cursor loss says nothing about which visible body was adopted.
                         view.activity.clear_receive_observation();
                         view.clear_unconfirmed_preview();
-                        let attempt_ids = view.visible_preview_ids();
-                        self.deferred_actions.push(UiAction::ResyncPreview {
-                            thread_id,
-                            generation,
-                            attempt_ids,
-                        });
+                        if let Some(attempt_id) = view.visible_preview_id().map(str::to_owned) {
+                            self.deferred_actions.push(UiAction::ResyncPreview {
+                                thread_id,
+                                generation,
+                                attempt_id,
+                            });
+                        }
                     }
                 }
             }
@@ -4861,7 +4859,7 @@ cursor: None,
     }
     fn view_is_evictable(&self, key: &str, view: &ThreadView<H>) -> bool {
         key != self.active
-            && view.visible_preview_ids().is_empty()
+            && view.visible_preview_id().is_none()
             && !view
                 .clipboard_pins
                 .iter()
@@ -5124,48 +5122,11 @@ cursor: None,
         }
         // The most recent current unsaved source cannot
         // be hydrated from history by its attempt ID until a commit exists.
-        working.extend(self.view().visible_preview_ids());
+        working.extend(self.view().visible_preview_id().map(str::to_owned));
         working.sort();
         working.dedup();
         working
     }
-    fn admit_preview_body(&self, frame: &mut UiNode) -> bool {
-        let view = self.view();
-        let existing = view
-            .nodes()
-            .iter()
-            .find(|node| node.node_id == frame.node_id);
-        if existing.is_some_and(|node| node.presentation.preview_display_limited) {
-            return false;
-        }
-        let charged = self
-            .views
-            .values()
-            .flat_map(ThreadView::preview_bodies)
-            .map(UiNode::cached_bytes)
-            .fold(0usize, usize::saturating_add);
-        let required = charged
-            .saturating_sub(view.replacing_preview_bytes(frame))
-            .saturating_add(frame.cached_bytes());
-        if required as u64 <= H::body_cache_bytes(&self.config) {
-            return true;
-        }
-        if existing.is_some() {
-            return false; // Keep previously admitted text intact.
-        }
-        let source = frame.presentation.preview_source.take();
-        frame.text = String::new();
-        frame.reasoning_ranges = Vec::new();
-        frame.base_char_offset = 0;
-        frame.total_chars = 0;
-        frame.presentation = NodePresentation {
-            preview_source: source,
-            preview_display_limited: true,
-            ..Default::default()
-        };
-        true
-    }
-
     fn trim_bodies(&mut self) {
         #[cfg(test)]
         {
@@ -8237,9 +8198,13 @@ mod tool_refresh_tests {
             ui.apply(update);
             frame(&mut ui, 1);
         }
-        assert!(ui.take_deferred_actions().iter().any(|action| matches!(action,
-            UiAction::ResyncPreview { attempt_ids, .. } if attempt_ids.as_slice() == ["attempt"]
-        )));
+        assert!(
+            ui.take_deferred_actions()
+                .iter()
+                .any(|action| matches!(action,
+                    UiAction::ResyncPreview { attempt_id, .. } if attempt_id == "attempt"
+                ))
+        );
         let mut unrelated = self::frame(&ui, 1, None);
         if let UiUpdate::CurrentView {
             committed, history, ..
@@ -8300,75 +8265,6 @@ mod tool_refresh_tests {
         frame(&mut ui, 1);
         ui.apply(end(NotAdopted));
         frame(&mut ui, 0);
-    }
-
-    #[test]
-    fn lost_preview_ends_cannot_overrun_the_body_budget() {
-        let mut ui = UiState::<TestHost>::new(
-            &Facts::with_language(shellboy_protocol::startup::UiLanguage::En),
-            PathBuf::from("/"),
-        );
-        ui.select_thread("t".into());
-        ui.config.body_cache_bytes = 64;
-        let generation = ui.view().generation;
-        for i in 0..18 {
-            let text: String = format!("answer for attempt {i}: {}", "x".repeat(30))
-                .into_boxed_str()
-                .into();
-            ui.apply(UiUpdate::Stream {
-                thread_id: "t".into(),
-                generation,
-                node_id: format!("attempt-{i}"),
-                role: "assistant".into(),
-                base_char_offset: 0,
-                total_chars: text.len(),
-                text,
-                reasoning_ranges: vec![],
-                presentation: NodePresentation::default(),
-                ack: Some(Arc::new(tokio::sync::Notify::new())),
-            });
-        }
-        ui.apply(UiUpdate::PreviewGap {
-            thread_id: "t".into(),
-            generation,
-            attempt_id: None,
-        });
-        let actions = ui.take_deferred_actions();
-        let ids = actions
-            .iter()
-            .find_map(|action| match action {
-                UiAction::ResyncPreview { attempt_ids, .. } => Some(attempt_ids),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(ids.len(), 18);
-        assert!(
-            ui.view()
-                .preview_bodies()
-                .map(UiNode::cached_bytes)
-                .sum::<usize>()
-                <= 64
-        );
-        assert!(
-            ui.view().nodes()[0]
-                .text
-                .starts_with("answer for attempt 0")
-        );
-        for node in &ui.view().nodes()[1..] {
-            assert!(node.text.is_empty());
-            assert!(node.presentation.preview_display_limited);
-        }
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 26)).unwrap();
-        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-        let rendered: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|cell| cell.symbol())
-            .collect();
-        assert!(rendered.contains("receiving reply (display limit)"));
     }
 
     #[test]
