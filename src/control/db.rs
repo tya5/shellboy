@@ -2224,7 +2224,7 @@ impl Store {
             crate::compaction::a_state::scope_tx(tx, &id, profile, model)
                 .map_err(StorageError::into_api_error)?;
         }
-        tx.execute("UPDATE thread SET cwd=?2,profile_id=?3,model_id=?4,effort=?5,revision=revision+1,profile_revision=profile_revision+1,reasoning_epoch=reasoning_epoch+?6,updated_at=?7,title=COALESCE(?8,title) WHERE id=?1",params![id,cwd.to_string_lossy(),profile,model,effort,i64::from(changed),now,title]).map_err(sql_error)?;
+        tx.execute("UPDATE thread SET cwd=?2,profile_id=?3,backend_session=CASE WHEN profile_id<>?3 THEN NULL ELSE backend_session END,model_id=?4,effort=?5,revision=revision+1,profile_revision=profile_revision+1,reasoning_epoch=reasoning_epoch+?6,updated_at=?7,title=COALESCE(?8,title) WHERE id=?1",params![id,cwd.to_string_lossy(),profile,model,effort,i64::from(changed),now,title]).map_err(sql_error)?;
         if let Some(path) = &args.agents {
             self.set_agents_tx(tx, &id, path, caller, now)?;
         }
@@ -5515,6 +5515,77 @@ mod agents_reference_tests {
             fork["agents_path"], parent["agents_path"],
             "Control must keep the verified override even though History rejects raw overrides"
         );
+    }
+
+    #[tokio::test]
+    async fn thread_settings_keep_session_until_connection_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let db = DbWorker::open(root.path().join("session.db"))
+            .await
+            .unwrap();
+        let config = Config::parse(
+            r#"
+            default_connection = 'agent'
+            default_model = 'synthetic'
+            [connections.agent]
+            kind = 'agent'
+            handler = {command = ['unused-handler']}
+            [connections.model]
+            base_url = 'http://127.0.0.1:1/v1'
+        "#,
+        )
+        .unwrap();
+        let store = Store::new(db, Arc::new(config), root.path().into(), "fixture".into());
+        let created = store
+            .execute(req(create(None, None, None)), None)
+            .await
+            .unwrap()
+            .result;
+        let thread = created["thread_id"].as_str().unwrap().to_owned();
+        let seed = thread.clone();
+        store
+            .database
+            .call(move |db| {
+                db.execute(
+                    "UPDATE thread SET backend_session='opaque-ref' WHERE id=?1",
+                    [&seed],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        for (connection, expected_session) in [
+            ("agent", Some("opaque-ref")),
+            ("model", None),
+            ("agent", None),
+        ] {
+            let result = store
+                .execute(
+                    req(Command::ThreadSet(Box::new(ThreadSetArgs {
+                        thread_id: Some(thread.clone()),
+                        connection: Some(connection.into()),
+                        ..Default::default()
+                    }))),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.result["connection"], connection);
+            assert!(result.result.get("backend_session").is_none());
+            let id = thread.clone();
+            let session: Option<String> = store
+                .database
+                .call(move |db| {
+                    Ok(db.query_row(
+                        "SELECT backend_session FROM thread WHERE id=?1",
+                        [&id],
+                        |r| r.get(0),
+                    )?)
+                })
+                .await
+                .unwrap();
+            assert_eq!(session.as_deref(), expected_session);
+        }
     }
 
     #[tokio::test]
