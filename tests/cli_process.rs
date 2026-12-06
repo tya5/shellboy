@@ -3661,3 +3661,15 @@ async fn cli_delete_set_previews_and_deletes_only_the_confirmed_threads() {
     owner.shutdown().await.unwrap();
     serving.await.unwrap();
 }
+
+#[test]
+fn welcome_banner_matches_the_binary_product_version() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let version = std::str::from_utf8(&output.stdout).unwrap();
+    let (product, _) = version.split_once(" (protocol ").unwrap();
+    assert_eq!(shellboy_tui::welcome::version_banner().content, product);
+}
