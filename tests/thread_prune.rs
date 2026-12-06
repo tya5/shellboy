@@ -92,12 +92,18 @@ impl Fixture {
         self.db
             .call(move |db| {
                 let tx = db.transaction()?;
-                let preview = prune_thread(&tx, "live", Some(&before), None);
+                let preview = prune_thread(&tx, "live", Some(&before), None, "test-operation");
                 let result = if dry_run {
                     preview
                 } else {
                     preview.and_then(|p| {
-                        prune_thread(&tx, "live", Some(&before), p["preview_marker"].as_str())
+                        prune_thread(
+                            &tx,
+                            "live",
+                            Some(&before),
+                            p["preview_marker"].as_str(),
+                            "test-operation",
+                        )
                     })
                 };
                 if result.is_ok() {
@@ -391,7 +397,8 @@ async fn a_new_pin_stales_the_preview_and_unpin_does_not_release_a_skipped_unit(
     .unwrap();
     f.db.call(move |db| {
         let tx = db.transaction()?;
-        let error = prune_thread(&tx, "live", Some("tail"), Some(&marker)).unwrap_err();
+        let error =
+            prune_thread(&tx, "live", Some("tail"), Some(&marker), "test-operation").unwrap_err();
         assert_eq!(error.code, ErrorCode::PreviewStale);
         assert_eq!(scalar(&tx, "SELECT count(*) FROM gc_job")?, 0);
         assert_eq!(
@@ -440,6 +447,7 @@ async fn changing_an_original_without_changing_counts_or_bytes_stales_confirmati
             "live",
             Some("tail"),
             previous["preview_marker"].as_str(),
+            "test-operation",
         )
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::PreviewStale);

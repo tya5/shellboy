@@ -1827,13 +1827,14 @@ async fn history_search_stops_returning_an_indexed_original_after_prune() {
     f.db.call(|db| {
         use shellboy::history::prune::prune_thread;
         let tx = db.transaction()?;
-        let preview = prune_thread(&tx, "prune-thread", None, None).unwrap();
+        let preview = prune_thread(&tx, "prune-thread", None, None, "test-operation").unwrap();
         assert_eq!(preview["source_node_ids"], json!(["original"]));
         prune_thread(
             &tx,
             "prune-thread",
             None,
             preview["preview_marker"].as_str(),
+            "test-operation",
         )
         .unwrap();
         tx.commit()?;
