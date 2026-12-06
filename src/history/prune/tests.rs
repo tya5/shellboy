@@ -2,7 +2,7 @@ use crate::protocol::{Command, Request, ThreadPruneArgs};
 
 #[tokio::test]
 async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
-    use std::{path::PathBuf, process::Stdio, time::Duration};
+    use std::{path::PathBuf, process::Stdio};
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     const CHILD_DATA: &str = "SHELLBOY_TEST_PRUNE_CRASH_DATA";
@@ -41,7 +41,7 @@ async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
         std::future::pending::<()>().await;
         return;
     }
-    tokio::time::timeout(Duration::from_secs(30), async {
+    crate::test_watchdog::watchdog("prune crash and ordinary startup recovery", async {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let db = crate::storage::DbWorker::open(root.join("shellboy.db")).await.unwrap();
@@ -84,5 +84,5 @@ async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
         }).await.unwrap();
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
-    }).await.expect("crash and ordinary startup maintenance complete");
+    }).await;
 }
