@@ -107,7 +107,7 @@ pub fn prune_thread(
         let mut rows = statement
             .query(params![thread, boundary])
             .map_err(sql_error)?;
-        let mut level = Vec::new();
+        let mut level: Vec<(String, String, bool)> = Vec::new();
         let mut already_pruned = 0u64;
         while let Some(row) = rows.next().map_err(sql_error)? {
             remaining_work = remaining_work.checked_sub(1).ok_or_else(too_large)?;
