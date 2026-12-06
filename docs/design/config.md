@@ -395,3 +395,22 @@ not release that guard early. There is no new worker, table, queue, event, migra
 `applied_to_running_owner`; the result-level flags are ORs of the corresponding entry flags, so a mixed live/restart
 edit may return both true. No effective changes means both false. A shared connection edit applies to conversation at the next Run. The separate `embedding_connection.field_state` compares the same saved fields with the startup embedding definition and reports pending changes at start. Direct file-only `config_edit::apply` has no running owner and
 does not hot-apply. Credentials retain their existing next-request lookup and secret-redaction contract.
+
+### Settings precondition (#614)
+
+The native owner adds `settings_precondition` to `config.get`. It is an opaque,
+random owner-local revision, not a secret fingerprint or authorization token.
+Successful config publication, credential writes (including replacements), and
+owner-observed saved-file changes invalidate old revisions. A new owner has a
+new revision. Byte-identical external changes the owner never observes cannot
+be detected; this does not add a file watcher or support live hand-edits of
+`credentials.toml`.
+
+`config.set`, `credentials.clear`, and `connection.test` accept an optional
+`settings_precondition`. Compare it inside the existing configuration guard
+before mutation or Check preparation. Refusal is `operation_conflict` with
+`details.reason = "target_changed"` and `request_may_have_been_applied = false`.
+Callers must reopen against a fresh view, not silently retry. Check captures the
+selected definition and stored-key input while preparing, then releases the
+guard before any provider I/O. Calls omitting the precondition keep their
+existing command behavior.

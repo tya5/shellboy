@@ -1581,8 +1581,8 @@ async fn a_stored_key_change_wakes_a_config_wait_and_a_refused_one_does_not() {
         let mut cursor = refused["change_cursor"].as_str().map(str::to_owned);
         let steps = [
             (set("proxy", KEY), true),
-            (set("proxy", KEY), false),
-            (set("proxy", "sk-replacement-key"), false),
+            (set("proxy", KEY), true),
+            (set("proxy", "sk-replacement-key"), true),
             (clear("proxy"), true),
             (clear("proxy"), false),
         ];
@@ -1603,6 +1603,123 @@ async fn a_stored_key_change_wakes_a_config_wait_and_a_refused_one_does_not() {
         call(&control, set("proxy", KEY)).await.unwrap();
         let seen = call(&control, wait(cursor.take())).await.unwrap();
         assert_eq!(seen["config_changed"], true);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_precondition_rejects_replaced_targets_at_the_native_owner() {
+    crate::test_watchdog::watchdog("native Settings precondition", async {
+        let root = tempfile::tempdir().unwrap();
+        let original = mock().await;
+        let replacement = mock().await;
+        let config_path = write_config(root.path(), &proxy_config(&original.url, ""));
+        let (owner, control) = start(root.path()).await;
+        let (rpc, receive) = tokio::sync::mpsc::channel(8);
+        let server = shellboy::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+        let dispatch = tokio::spawn(control.clone().serve(receive));
+        control.start().await.unwrap();
+        let data = root.path().join("data");
+        let invoke = |command| shellboy::ipc::call(&data, command, None, None);
+        let read = || async {
+            invoke(Command::ConfigGet(ConfigGetArgs {}))
+                .await
+                .unwrap()
+                .result
+                .unwrap()
+        };
+        let token = |value: &Value| value["settings_precondition"].as_str().unwrap().to_owned();
+        let check = |stamp| {
+            Command::ConnectionTest(ConnectionTestArgs {
+                connection: Some("proxy".into()),
+                settings_precondition: Some(stamp),
+                ..Default::default()
+            })
+        };
+        let clear = |stamp| {
+            Command::CredentialsClear(CredentialsClearArgs {
+                connection: "proxy".into(),
+                settings_precondition: Some(stamp),
+            })
+        };
+        let edit = |stamp, field: &str, value| {
+            Command::ConfigSet(ConfigSetArgs {
+                settings_precondition: stamp,
+                expected_hash: None,
+                changes: vec![shellboy::protocol::ConfigChange {
+                    field: field.into(),
+                    value,
+                }],
+            })
+        };
+        let reject = |response: shellboy::protocol::Response<Value>| {
+            assert!(!response.ok);
+            let error = response.error.unwrap();
+            assert_eq!(error.code, ErrorCode::OperationConflict);
+            let details = error.details.unwrap();
+            assert_eq!(details["reason"], "target_changed");
+            assert_eq!(details["request_may_have_been_applied"], false);
+        };
+        assert!(invoke(set("proxy", KEY)).await.unwrap().ok);
+        let first = read().await;
+        assert_eq!(token(&read().await), token(&first));
+        assert!(invoke(set("proxy", OTHER_KEY)).await.unwrap().ok);
+        let second = read().await;
+        assert_eq!(
+            first["file"]["credential_source"],
+            second["file"]["credential_source"]
+        );
+        reject(invoke(clear(token(&first))).await.unwrap());
+        reject(invoke(check(token(&first))).await.unwrap());
+        assert!(original.seen().is_empty());
+        original.require(Some(OTHER_KEY));
+        let accepted = invoke(check(token(&second))).await.unwrap().result.unwrap();
+        assert_eq!(accepted["ok"], true, "{accepted:?}");
+        assert_eq!(original.seen().len(), 1);
+
+        let before = std::fs::read(&config_path).unwrap();
+        std::fs::write(&config_path, proxy_config(&replacement.url, "")).unwrap();
+        reject(invoke(check(token(&second))).await.unwrap());
+        reject(
+            invoke(edit(
+                Some(token(&second)),
+                "default_model",
+                Some(json!("different")),
+            ))
+            .await
+            .unwrap(),
+        );
+        assert!(replacement.seen().is_empty());
+        assert_eq!(
+            std::fs::read_to_string(&config_path).unwrap(),
+            proxy_config(&replacement.url, "")
+        );
+        // The owner saw the intervening replacement even though the saved bytes return.
+        std::fs::write(&config_path, &before).unwrap();
+        reject(invoke(clear(token(&second))).await.unwrap());
+
+        let before_aba = read().await;
+        assert!(
+            invoke(edit(None, "connections.proxy", None))
+                .await
+                .unwrap()
+                .ok
+        );
+        std::fs::write(&config_path, &before).unwrap();
+        let hash = read().await;
+        let adopted = invoke(Command::ConfigAdopt(shellboy::protocol::ConfigAdoptArgs {
+            expected_hash: hash["file"]["content_hash"].as_str().unwrap().into(),
+        }))
+        .await
+        .unwrap();
+        assert!(adopted.ok, "{:?}", adopted.error);
+        assert_eq!(std::fs::read(&config_path).unwrap(), before);
+        reject(invoke(clear(token(&before_aba))).await.unwrap());
+        assert!(invoke(clear(token(&read().await))).await.unwrap().ok);
+        server.shutdown().await.unwrap();
+        dispatch.await.unwrap().unwrap();
+        owner.shutdown().await.unwrap();
     })
     .await
     .unwrap();
