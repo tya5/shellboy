@@ -920,9 +920,9 @@ mod tests {
 
     #[test]
     fn measured_welcome_renders_shadow_art_only_when_it_fits() {
+        use crate::text_width::{clear_terminal_width, set_terminal_width};
         use ratatui::style::Color;
         use shellboy_protocol::startup::{PaletteMode, UiLanguage};
-        use crate::text_width::{clear_terminal_width, set_terminal_width};
 
         for (mode, first, last) in [(PaletteMode::Dark, 121, 81), (PaletteMode::Light, 30, 18)] {
             set_terminal_width(Some(1));
@@ -934,9 +934,12 @@ mod tests {
             assert!(rich[5].spans.iter().all(|span| !span.content.contains('█')));
             let monochrome = logo_welcome(UiLanguage::Ja, mode, true, 78, 7);
             assert_eq!(plain(&monochrome), plain(&rich));
-            assert!(monochrome.iter().flat_map(|line| &line.spans).all(|span| {
-                matches!(span.style.fg, None | Some(Color::Reset))
-            }));
+            assert!(
+                monochrome
+                    .iter()
+                    .flat_map(|line| &line.spans)
+                    .all(|span| { matches!(span.style.fg, None | Some(Color::Reset)) })
+            );
             let narrow = plain(&logo_welcome(UiLanguage::Ja, mode, false, 77, 7));
             assert!(narrow.contains("|____") && !narrow.contains('█'));
             let short = plain(&logo_welcome(UiLanguage::Ja, mode, false, 78, 6));
