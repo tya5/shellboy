@@ -1924,8 +1924,8 @@ This command needs a running owner and reads only regular files with the same
 filesystem authority as the owner's shell. A relative path uses the exact live
 Thread's saved cwd, not the CLI process cwd. The identity includes size in bytes,
 modification time, and filesystem identity keys. The decoded page is bounded
-by `MAX_FILE_PAGE_BYTES` (derived from the 8 MiB IPC frame bound, allowing for
-base64 and the envelope); there is no separate limit on the total file size.
+by the 8 MiB IPC frame bound after accounting for the encoded reply envelope
+and base64 expansion; there is no separate limit on the total file size.
 Stop requesting pages to cancel. On `operation_conflict` with reason
 `file_changed`, discard any partial bytes and start a new transfer. This is not
 an immutable file snapshot.

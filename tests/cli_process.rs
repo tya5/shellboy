@@ -3677,7 +3677,7 @@ fn welcome_banner_matches_the_binary_product_version() {
 #[tokio::test]
 async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    use shellboy::protocol::{Command as Wire, FilePage, FileReadArgs, MAX_FILE_PAGE_BYTES};
+    use shellboy::protocol::{Command as Wire, FilePage, FileReadArgs, MAX_FRAME_BYTES};
     use std::{io::Write, process::Stdio};
     use tokio::io::BufReader;
 
@@ -3709,7 +3709,9 @@ async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() 
         let work = root.path().join("work");
         std::fs::create_dir(&work).unwrap();
         let path = work.join("bytes.bin");
-        let bytes: Vec<_> = (0..MAX_FILE_PAGE_BYTES).map(|i| (i % 251) as u8).collect();
+        let bytes: Vec<_> = (0..MAX_FRAME_BYTES / 4 * 3)
+            .map(|i| (i % 251) as u8)
+            .collect();
         let tail = b"\x00\xffend";
         let mut file = std::fs::File::create(&path).unwrap();
         file.write_all(&bytes).unwrap();
@@ -3734,8 +3736,10 @@ async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() 
             serde_json::from_slice(&first.stdout).unwrap();
         let page: FilePage = serde_json::from_value(response.result.unwrap()).unwrap();
         assert_eq!(page.identity.size, (bytes.len() + tail.len()) as u64);
-        assert_eq!(page.next_offset, Some(bytes.len() as u64));
-        assert!(STANDARD.decode(&page.bytes_base64).unwrap() == bytes);
+        let next = page.next_offset.unwrap() as usize;
+        assert!(next < bytes.len());
+        assert_eq!(STANDARD.decode(&page.bytes_base64).unwrap(), bytes[..next]);
+        assert!(first.stdout.len() >= MAX_FRAME_BYTES - 3);
 
         let args = FileReadArgs {
             path: path.to_str().unwrap().to_owned(),
@@ -3747,7 +3751,10 @@ async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() 
         let last: FilePage = serde_json::from_value(reply.result.unwrap()).unwrap();
         assert_eq!(last.identity, page.identity);
         assert_eq!(last.next_offset, None);
-        assert_eq!(STANDARD.decode(last.bytes_base64).unwrap(), tail);
+        assert_eq!(
+            STANDARD.decode(last.bytes_base64).unwrap(),
+            [&bytes[next..], tail].concat()
+        );
 
         // Replacement has the same size. The path now names a different file.
         let replacement = work.join("replacement");

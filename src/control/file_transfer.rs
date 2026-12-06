@@ -276,3 +276,61 @@ pub fn run_file_read_child() -> std::process::ExitCode {
         std::process::ExitCode::FAILURE
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::process::Stdio;
+
+    #[tokio::test]
+    async fn file_read_reaps_before_returning_after_cancellation_or_pipe_failure() {
+        for mode in ["disconnect", "stop", "bad_frame"] {
+            let stop = CancellationToken::new();
+            let disconnected = CancellationToken::new();
+            let request = Request::new(
+                "probe",
+                Command::FileRead(FileReadArgs {
+                    path: "/fixture".into(),
+                    offset: 0,
+                    expected: None,
+                }),
+            );
+            let script = if mode == "bad_frame" {
+                "printf '\\000\\000\\000\\000'; exec sleep 60"
+            } else {
+                "exec sleep 60"
+            };
+            let mut child = tokio::process::Command::new("/bin/sh")
+                .args(["-c", script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            match mode {
+                "disconnect" => disconnected.cancel(),
+                "stop" => stop.cancel(),
+                _ => {}
+            }
+            let error = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                finish_child(&mut child, &request, &stop, &disconnected),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(
+                error.code,
+                if mode == "bad_frame" {
+                    ErrorCode::IoFailed
+                } else {
+                    ErrorCode::InvalidState
+                }
+            );
+            assert!(
+                child.id().is_none(),
+                "the wait must have reaped the process for {mode}"
+            );
+        }
+    }
+}
