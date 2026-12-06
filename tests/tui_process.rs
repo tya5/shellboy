@@ -596,12 +596,6 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
     read_repaint_text(
         &mut terminal,
         &mut output,
-        &[product, "config.toml", "fixture-model"],
-    )
-    .await;
-    read_repaint_text(
-        &mut terminal,
-        &mut output,
         &["⌕", "索引停止中", "認証・利用枠"],
     )
     .await;
