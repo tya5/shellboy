@@ -435,6 +435,101 @@ async fn tui_startup_can_terminate_while_credential_inspection_is_blocked() {
     assert!(!data.join("endpoint.json").exists());
 }
 
+fn open_test_pty() -> (File, File) {
+    let mut master = -1;
+    let mut slave = -1;
+    let mut size = libc::winsize {
+        ws_row: 28,
+        ws_col: 100,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: pointers refer to live output descriptors and an initialized size;
+    // ownership of successful returned descriptors transfers immediately to File.
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::addr_of_mut!(size),
+            )
+        },
+        0
+    );
+    let terminal = unsafe { File::from_raw_fd(master) };
+    let slave = unsafe { File::from_raw_fd(slave) };
+    // SAFETY: fcntl changes flags on this live owned pty only.
+    let flags = unsafe { libc::fcntl(terminal.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(
+        unsafe {
+            libc::fcntl(
+                terminal.as_raw_fd(),
+                libc::F_SETFL,
+                flags | libc::O_NONBLOCK,
+            )
+        },
+        0
+    );
+    (terminal, slave)
+}
+
+#[tokio::test]
+async fn real_tui_draws_box_borders_after_wezterm_cursor_reports() {
+    let binary = std::env::var_os("SHELLBOY_TEST_CLI_BINARY")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_shellboy").into());
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    let data = root.path().join("data");
+    std::fs::write(&config, "").unwrap();
+    let (mut terminal, slave) = open_test_pty();
+    let mut command = tokio::process::Command::new(&binary);
+    crate::pty_session::isolate_child(&mut command);
+    let mut child = command
+        .arg("--config")
+        .arg(&config)
+        .arg("--data-dir")
+        .arg(&data)
+        .current_dir(root.path())
+        .env("TERM", "xterm-256color")
+        .stdin(slave.try_clone().unwrap())
+        .stdout(slave.try_clone().unwrap())
+        .stderr(slave)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut output = Vec::new();
+    read_until(&mut terminal, &mut output, b"F1").await;
+    let width_query = b"\x1b[6n";
+    assert_eq!(
+        output
+            .windows(width_query.len())
+            .filter(|bytes| *bytes == width_query)
+            .count(),
+        2
+    );
+    // WezTerm 20240203-110809-5046fc22 replies with standard CPR.
+    terminal.write_all(b"\x1b[11;2R\x1b[11;3R").unwrap();
+    collect_matching(
+        &mut terminal,
+        &mut output,
+        "measured narrow composer border",
+        |bytes| emitted_text(bytes).contains('\u{250c}'),
+    )
+    .await;
+    read_until_ready(&mut terminal, &mut output).await;
+    let pid = i32::try_from(child.id().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    read_until(&mut terminal, &mut output, b"\x1b[?1049l").await;
+    let status = crate::test_watchdog::watchdog("quit after measured composer frame", child.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(status.success(), "{status}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
     let binary = std::env::var_os("SHELLBOY_TEST_CLI_BINARY")
@@ -534,43 +629,7 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
         .unwrap();
         stream.write_all(complete.as_bytes()).await.unwrap();
     });
-    let mut master = -1;
-    let mut slave = -1;
-    let mut size = libc::winsize {
-        ws_row: 28,
-        ws_col: 100,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    // SAFETY: pointers refer to live output descriptors and an initialized size;
-    // ownership of successful returned descriptors transfers immediately to File.
-    assert_eq!(
-        unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::addr_of_mut!(size),
-            )
-        },
-        0
-    );
-    let mut terminal = unsafe { File::from_raw_fd(master) };
-    let slave = unsafe { File::from_raw_fd(slave) };
-    // SAFETY: fcntl changes flags on this live owned pty only.
-    let flags = unsafe { libc::fcntl(terminal.as_raw_fd(), libc::F_GETFL) };
-    assert!(flags >= 0);
-    assert_eq!(
-        unsafe {
-            libc::fcntl(
-                terminal.as_raw_fd(),
-                libc::F_SETFL,
-                flags | libc::O_NONBLOCK,
-            )
-        },
-        0
-    );
+    let (mut terminal, slave) = open_test_pty();
     let mut foreign_output = slave.try_clone().unwrap();
     let mut child_command = tokio::process::Command::new(&binary);
     crate::pty_session::isolate_child(&mut child_command);
@@ -592,23 +651,6 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
     // The bootstrap screen also contains F1; only the composer footer proves
     // the interactive UI is ready to accept thread-management input.
     read_until(&mut terminal, &mut output, b"F1").await;
-    let width_query = b"\x1b[6n";
-    assert_eq!(
-        output
-            .windows(width_query.len())
-            .filter(|bytes| *bytes == width_query)
-            .count(),
-        2
-    );
-    // WezTerm 20240203-110809-5046fc22 replies with standard CPR.
-    terminal.write_all(b"\x1b[11;2R\x1b[11;3R").unwrap();
-    collect_matching(
-        &mut terminal,
-        &mut output,
-        "measured narrow composer border",
-        |bytes| emitted_text(bytes).contains('\u{250c}'),
-    )
-    .await;
     read_until_ready(&mut terminal, &mut output).await;
     read_repaint_text(
         &mut terminal,
