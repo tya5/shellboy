@@ -8,6 +8,7 @@ use tokio::sync::oneshot;
 const MAX_UPDATES: usize = 512;
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 
+#[derive(Clone)]
 pub(in crate::control) enum TurnCall {
     Grant(String),
     Append(String, Update),
@@ -22,11 +23,11 @@ pub(in crate::control) struct TurnLane {
     pub(in crate::control) pull: Option<String>,
     pub(in crate::control) commands: mpsc::Sender<Request>,
     pub(in crate::control) cancel: CancellationToken,
-    pub(in crate::control) terminal: Arc<OnceLock<Terminal>>,
+    pub(in crate::control) terminal: Arc<OnceLock<Arc<Terminal>>>,
 }
 
 pub(in crate::control) struct Terminal {
-    finish: (String, Outcome, Option<String>, Option<AttemptUsage>),
+    finish: String,
     appends: HashMap<String, String>,
     result: Value,
 }
@@ -34,14 +35,14 @@ impl Terminal {
     pub(in crate::control) fn reply(&self, call: TurnCall) -> Reply {
         match call {
             TurnCall::Finish(operation, outcome, session, usage)
-                if self.finish.0 == operation
-                    && self.finish.1 == outcome
-                    && self.finish.2 == session
-                    && self.finish.3 == usage =>
+                if self.finish == finish_digest(&operation, outcome, &session, usage) =>
             {
                 Ok(self.result.clone())
             }
-            TurnCall::Append(operation, update) => match self.appends.get(&operation) {
+            TurnCall::Append(operation, update) => match self
+                .appends
+                .get(&crate::digest::sha256_hex(&operation))
+            {
                 Some(previous) if previous == &digest(&update) => Ok(json!({"kind":"accepted"})),
                 Some(_) => Err(conflict("Agent append changed on replay")),
                 None => Ok(json!({"kind":"cancelled"})),
@@ -69,6 +70,17 @@ fn grant_frame_bytes(pull: &str, grant: &Value) -> Result<usize, ApiError> {
 fn conflict(message: &str) -> ApiError {
     ApiError::new(ErrorCode::OperationConflict, message)
 }
+fn finish_digest(
+    operation: &str,
+    outcome: Outcome,
+    session: &Option<String>,
+    usage: Option<AttemptUsage>,
+) -> String {
+    crate::digest::sha256_hex(
+        serde_json::to_vec(&(operation, outcome, session, usage))
+            .expect("serializable agent finish"),
+    )
+}
 fn digest(value: &Update) -> String {
     crate::digest::sha256_hex(serde_json::to_vec(value).expect("serializable agent update"))
 }
@@ -88,6 +100,7 @@ impl Output {
         update: Update,
         live: &change_clock::LiveTextGuard<'_>,
     ) -> Reply {
+        let operation = crate::digest::sha256_hex(operation);
         let body = digest(&update);
         if let Some(previous) = self.appends.get(&operation) {
             return if previous == &body {
@@ -225,173 +238,177 @@ pub(super) async fn drive(
         Ok(completion) => completion,
         Err(error) => return fail_turn(control, snapshot, error).await,
     };
-    let cancellation = || json!({"kind":"cancelled","attempt_id":attempt});
-    let mut output = Output::default();
-    let mut live = None;
-    let mut interrupted = false;
-    loop {
-        let (request, reply) = tokio::select! { biased;
-            _ = async { let _ = completion.wait_for(Option::is_some).await; } => {
-                if interrupted || cancel.is_cancelled() {
-                    return if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) } else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await };
-                }
-                let error = invalid("Agent handler stopped before finishing the Turn");
-                return recover(control, snapshot, error, live.is_some().then(|| attempt.clone())).await;
-            },
-            _ = cancel.cancelled(), if !interrupted => {
-                if live.is_none() { return Ok(()); }
-                interrupted = true;
-                control.waits.keyed.publish([super::super::agent_handlers::wake(connection)]);
-                continue;
-            },
-            request = receive.recv() => request.ok_or_else(|| invalid("Agent Turn lane retired"))?,
-        };
-        let result = match request {
-            TurnCall::Grant(pull) => {
-                if cancel.is_cancelled() {
-                    Ok(cancellation())
-                } else if live.is_some() {
-                    Ok(grant.clone())
-                } else {
-                    let _config = control.config_write.lock().await;
-                    if let Err(error) = control.require_agent_generation(connection, &generation) {
-                        let _ = reply.send(Err(error.clone()));
-                        return fail_turn(control, snapshot, error).await;
+    let outcome = async {
+        let cancellation = || json!({"kind":"cancelled","attempt_id":attempt});
+        let mut output = Output::default();
+        let mut live = None;
+        let mut interrupted = false;
+        loop {
+            let (request, reply) = tokio::select! { biased;
+                _ = async { let _ = completion.wait_for(Option::is_some).await; } => {
+                    if interrupted || cancel.is_cancelled() {
+                        return if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) } else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await };
                     }
-                    let bytes = match grant_frame_bytes(&pull, &grant) {
-                        Ok(bytes) => bytes,
-                        Err(error) => {
-                            let result = fail_turn(control, snapshot, error.clone()).await;
-                            let _ = reply.send(Err(error));
-                            return result;
+                    let error = invalid("Agent handler stopped before finishing the Turn");
+                    return recover(control, snapshot, error, live.is_some().then(|| attempt.clone())).await;
+                },
+                _ = cancel.cancelled(), if !interrupted => {
+                    if live.is_none() { return Ok(()); }
+                    interrupted = true;
+                    control.waits.keyed.publish([super::super::agent_handlers::wake(connection)]);
+                    continue;
+                },
+                request = receive.recv() => request.ok_or_else(|| invalid("Agent Turn lane retired"))?,
+            };
+            let result = match request {
+                TurnCall::Grant(pull) => {
+                    if cancel.is_cancelled() {
+                        Ok(cancellation())
+                    } else if live.is_some() {
+                        Ok(grant.clone())
+                    } else {
+                        let _config = control.config_write.lock().await;
+                        if let Err(error) = control.require_agent_generation(connection, &generation) {
+                            let _ = reply.send(Err(error.clone()));
+                            return fail_turn(control, snapshot, error).await;
                         }
-                    };
-                    let admitted = admit_attempt_with_digest(
-                        control,
-                        snapshot,
-                        &attempt,
-                        prepared.clone(),
-                        bytes as u64,
-                        0,
-                        None,
-                    )
-                    .await;
-                    match admitted {
-                        Ok(true) => {}
-                        Ok(false) => {
+                        let bytes = match grant_frame_bytes(&pull, &grant) {
+                            Ok(bytes) => bytes,
+                            Err(error) => {
+                                let result = fail_turn(control, snapshot, error.clone()).await;
+                                let _ = reply.send(Err(error));
+                                return result;
+                            }
+                        };
+                        let admitted = admit_attempt_with_digest(
+                            control,
+                            snapshot,
+                            &attempt,
+                            prepared.clone(),
+                            bytes as u64,
+                            0,
+                            None,
+                        )
+                        .await;
+                        match admitted {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                let _ = reply.send(Ok(cancellation()));
+                                return Ok(());
+                            }
+                            Err(error) => {
+                                let _ = reply.send(Err(error.clone()));
+                                return Err(error);
+                            }
+                        }
+                        let boundary = snapshot
+                            .input
+                            .as_ref()
+                            .and_then(|lease| lease.selected_tail());
+                        live = Some(
+                            control
+                                .admit_live_stream(&snapshot.thread, &attempt, boundary)
+                                .await,
+                        );
+                        Ok(grant.clone())
+                    }
+                }
+                TurnCall::Append(operation, update) => {
+                    if let Some(previous) = output.appends.get(&operation) {
+                        if previous == &digest(&update) {
+                            Ok(json!({"kind":"accepted"}))
+                        } else {
+                            Err(conflict("Agent append changed on replay"))
+                        }
+                    } else if cancel.is_cancelled() {
+                        Ok(cancellation())
+                    } else if let Some(live) = &live {
+                        output.append(operation, update, live)
+                    } else {
+                        Err(conflict("Agent Turn is not admitted"))
+                    }
+                }
+                TurnCall::Finish(operation, outcome, session, usage) => {
+                    if live.is_none() {
+                        Err(conflict("Agent Turn is not admitted"))
+                    } else if cancel.is_cancelled() {
+                        if outcome != Outcome::Cancelled {
+                            Ok(cancellation())
+                        } else {
+                            let _ = terminal.set(Arc::new(Terminal {
+                                finish: finish_digest(&operation, outcome, &session, usage),
+                                appends: output.appends,
+                                result: cancellation(),
+                            }));
                             let _ = reply.send(Ok(cancellation()));
                             return Ok(());
                         }
-                        Err(error) => {
-                            let _ = reply.send(Err(error.clone()));
-                            return Err(error);
-                        }
-                    }
-                    let boundary = snapshot
-                        .input
-                        .as_ref()
-                        .and_then(|lease| lease.selected_tail());
-                    live = Some(
-                        control
-                            .admit_live_stream(&snapshot.thread, &attempt, boundary)
-                            .await,
-                    );
-                    Ok(grant.clone())
-                }
-            }
-            TurnCall::Append(operation, update) => {
-                if let Some(previous) = output.appends.get(&operation) {
-                    if previous == &digest(&update) {
-                        Ok(json!({"kind":"accepted"}))
-                    } else {
-                        Err(conflict("Agent append changed on replay"))
-                    }
-                } else if cancel.is_cancelled() {
-                    Ok(cancellation())
-                } else if let Some(live) = &live {
-                    output.append(operation, update, live)
-                } else {
-                    Err(conflict("Agent Turn is not admitted"))
-                }
-            }
-            TurnCall::Finish(operation, outcome, session, usage) => {
-                if live.is_none() {
-                    Err(conflict("Agent Turn is not admitted"))
-                } else if cancel.is_cancelled() {
-                    if outcome != Outcome::Cancelled {
-                        Ok(cancellation())
-                    } else {
-                        let _ = terminal.set(Terminal {
-                            finish: (operation, outcome, session, usage),
+                    } else if outcome != Outcome::Completed {
+                        let error = invalid("Agent reported an unsuccessful Turn");
+                        recover(control, snapshot, error, Some(attempt.clone())).await?;
+                        let result = json!({"kind":"reported"});
+                        let _ = terminal.set(Arc::new(Terminal {
+                            finish: finish_digest(&operation, outcome, &session, usage),
                             appends: output.appends,
-                            result: cancellation(),
-                        });
-                        let _ = reply.send(Ok(cancellation()));
+                            result: result.clone(),
+                        }));
+                        let _ = reply.send(Ok(result));
                         return Ok(());
-                    }
-                } else if outcome != Outcome::Completed {
-                    let error = invalid("Agent reported an unsuccessful Turn");
-                    recover(control, snapshot, error, Some(attempt.clone())).await?;
-                    let result = json!({"kind":"reported"});
-                    let _ = terminal.set(Terminal {
-                        finish: (operation, outcome, session, usage),
-                        appends: output.appends,
-                        result: result.clone(),
-                    });
-                    let _ = reply.send(Ok(result));
-                    return Ok(());
-                } else {
-                    let _config = control.config_write.lock().await;
-                    control.require_agent_generation(connection, &generation)?;
-                    let mut raw = json!({"id":attempt,"status":"completed","output":output.items});
-                    if let Some(usage) = usage {
-                        raw["usage"] = crate::usage::StandardUsage::from(usage).to_value();
-                    }
-                    let response = model::ModelResponse::completed(raw, true)
-                        .map_err(|_| invalid("Agent output cannot be adopted"))?;
-                    let effects = adoption::AdoptionEffects {
-                        group: None,
-                        partial_attempts: Vec::new(),
-                        delegated: Some(adoption::DelegatedFinish {
-                            operation: operation.clone(),
-                            backend_session: session.clone().map(|reference| {
-                                crate::config::AgentSession::bind(
-                                    connection,
-                                    &generation.definition,
-                                    reference,
-                                )
-                            }),
-                            tool_results: output.tool_results.clone(),
-                        }),
-                    };
-                    match adoption::adopt_answer(
-                        control,
-                        snapshot,
-                        &attempt,
-                        &response,
-                        prepared.clone(),
-                        effects,
-                    )
-                    .await
-                    {
-                        Ok(true) => {
-                            let result = json!({"kind":"reported"});
-                            let _ = terminal.set(Terminal {
-                                finish: (operation, outcome, session, usage),
-                                appends: output.appends,
-                                result: result.clone(),
-                            });
-                            let _ = reply.send(Ok(result));
-                            return Ok(());
+                    } else {
+                        let _config = control.config_write.lock().await;
+                        control.require_agent_generation(connection, &generation)?;
+                        let mut raw = json!({"id":attempt,"status":"completed","output":output.items});
+                        if let Some(usage) = usage {
+                            raw["usage"] = crate::usage::StandardUsage::from(usage).to_value();
                         }
-                        Ok(false) => Ok(cancellation()),
-                        Err(error) => Err(error),
+                        let response = model::ModelResponse::completed(raw, true)
+                            .map_err(|_| invalid("Agent output cannot be adopted"))?;
+                        let effects = adoption::AdoptionEffects {
+                            group: None,
+                            partial_attempts: Vec::new(),
+                            delegated: Some(adoption::DelegatedFinish {
+                                operation: operation.clone(),
+                                backend_session: session.clone().map(|reference| {
+                                    crate::config::AgentSession::bind(
+                                        connection,
+                                        &generation.definition,
+                                        reference,
+                                    )
+                                }),
+                                tool_results: output.tool_results.clone(),
+                            }),
+                        };
+                        match adoption::adopt_answer(
+                            control,
+                            snapshot,
+                            &attempt,
+                            &response,
+                            prepared.clone(),
+                            effects,
+                        )
+                        .await
+                        {
+                            Ok(true) => {
+                                let result = json!({"kind":"reported"});
+                                let _ = terminal.set(Arc::new(Terminal {
+                                    finish: finish_digest(&operation, outcome, &session, usage),
+                                    appends: output.appends,
+                                    result: result.clone(),
+                                }));
+                                let _ = reply.send(Ok(result));
+                                return Ok(());
+                            }
+                            Ok(false) => Ok(cancellation()),
+                            Err(error) => Err(error),
+                        }
                     }
                 }
-            }
-        };
-        let _ = reply.send(result);
-    }
+            };
+            let _ = reply.send(result);
+        }
+    }.await;
+    control.retire_agent_turn(connection, &attempt).await;
+    outcome
 }
 
 #[cfg(test)]

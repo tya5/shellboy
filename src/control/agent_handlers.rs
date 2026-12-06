@@ -4,8 +4,9 @@ use crate::{
     model::http::AgentGeneration,
     shell::{ShellCompletion, ShellExecution, ShellHandle},
 };
-use driver::delegated::{TurnCall, TurnLane};
+use driver::delegated::{Terminal, TurnCall, TurnLane};
 use shellboy_protocol::agent::{CheckFinishArgs, CheckReport, HandlerKey};
+use std::collections::VecDeque;
 use tokio::sync::watch;
 
 #[derive(Default)]
@@ -20,6 +21,68 @@ struct Handler {
     completion: watch::Receiver<Option<ShellCompletion>>,
     check: Option<Check>,
     turns: Vec<TurnLane>,
+    retired: RetiredTurns,
+}
+
+// Full replay receipts are bounded independently of live work. Pull digests
+// remain until handler exit so an expired pull can never claim another Turn.
+const TURN_REPLAY_LIMIT: usize = 256;
+
+#[derive(Default)]
+struct RetiredTurns {
+    pulls: HashMap<String, String>,
+    recent: VecDeque<RetiredTurn>,
+}
+
+struct RetiredTurn {
+    attempt: String,
+    cancelled: bool,
+    terminal: Option<Arc<Terminal>>,
+}
+
+impl RetiredTurn {
+    fn observation(&self) -> Value {
+        let kind = if self.cancelled {
+            "cancelled"
+        } else {
+            "retired"
+        };
+        json!({"kind":kind,"attempt_id":self.attempt})
+    }
+}
+
+impl RetiredTurns {
+    fn insert(&mut self, lane: TurnLane) {
+        let Some(pull) = lane.pull else { return };
+        self.pulls
+            .insert(crate::digest::sha256_hex(pull), lane.attempt.clone());
+        if self.recent.len() == TURN_REPLAY_LIMIT {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(RetiredTurn {
+            attempt: lane.attempt,
+            cancelled: lane.cancel.is_cancelled(),
+            terminal: lane.terminal.get().cloned(),
+        });
+    }
+
+    fn exact(&self, attempt: &str) -> Option<&RetiredTurn> {
+        self.recent.iter().find(|turn| turn.attempt == attempt)
+    }
+
+    fn pull(&self, pull: &str) -> Option<Result<Value, ApiError>> {
+        let attempt = self.pulls.get(&crate::digest::sha256_hex(pull))?;
+        Some(
+            self.exact(attempt)
+                .map(RetiredTurn::observation)
+                .ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::OperationExpired,
+                        "Agent pull replay window expired",
+                    )
+                }),
+        )
+    }
 }
 
 struct Check {
@@ -150,6 +213,7 @@ impl Control {
                     completion,
                     check: None,
                     turns: Vec::new(),
+                    retired: RetiredTurns::default(),
                 },
             );
         }
@@ -214,10 +278,6 @@ impl Control {
         let handler = self
             .ensure_agent_handler(&mut entries, connection, generation)
             .await?;
-        // Unclaimed work whose driver retired has no pull to replay.
-        handler
-            .turns
-            .retain(|turn| turn.pull.is_some() || !turn.commands.is_closed());
         if handler.turns.len() >= 256 {
             return Err(failure("Agent handler work limit reached"));
         }
@@ -226,16 +286,35 @@ impl Control {
         Ok(handler.completion.clone())
     }
 
+    pub(super) async fn retire_agent_turn(&self, connection: &str, attempt: &str) {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        if let Some(handler) = entries.get_mut(connection)
+            && let Some(index) = handler
+                .turns
+                .iter()
+                .position(|turn| turn.attempt == attempt)
+        {
+            let lane = handler.turns.remove(index);
+            handler.retired.insert(lane);
+        }
+    }
+
     pub(super) async fn update_agent_turn(
         &self,
         key: HandlerKey,
         attempt: &str,
         call: TurnCall,
     ) -> Result<Value, ApiError> {
-        let sender = {
+        let (sender, terminal) = {
             let mut entries = self.agent_handlers.entries.lock().await;
             let handler = exact_handler(&mut entries, &key)?;
             self.require_agent_generation(&key.connection, &handler.generation)?;
+            if let Some(retired) = handler.retired.exact(attempt) {
+                return retired.terminal.as_ref().map_or_else(
+                    || Err(failure("Agent Turn retired without a finish receipt")),
+                    |finished| finished.reply(call),
+                );
+            }
             let turn = handler
                 .turns
                 .iter()
@@ -244,9 +323,15 @@ impl Control {
             if let Some(finished) = turn.terminal.get() {
                 return finished.reply(call);
             }
-            turn.commands.clone()
+            (turn.commands.clone(), turn.terminal.clone())
         };
-        driver::delegated::call(&sender, call).await
+        let result = driver::delegated::call(&sender, call.clone()).await;
+        if result.is_err()
+            && let Some(finished) = terminal.get()
+        {
+            return finished.reply(call);
+        }
+        result
     }
 
     pub(super) async fn wait_agent_handler(
@@ -264,6 +349,9 @@ impl Control {
             self.require_agent_generation(&key.connection, &handler.generation)?;
             let mut completion = handler.completion.clone();
             if let Some(attempt) = attempt {
+                if let Some(retired) = handler.retired.exact(attempt) {
+                    return Ok(retired.observation());
+                }
                 let turn = handler
                     .turns
                     .iter()
@@ -279,13 +367,24 @@ impl Control {
                     _ = tokio::time::sleep_until(deadline) => Ok(json!({"kind":"timeout","attempt_id":attempt})),
                 };
             }
+            if let Some(replay) = handler.retired.pull(&pull) {
+                return replay;
+            }
             if let Some(turn) = handler
                 .turns
                 .iter()
                 .find(|turn| turn.pull.as_deref() == Some(&pull))
             {
-                if turn.cancel.is_cancelled() || turn.commands.is_closed() {
-                    return Ok(json!({"kind":"cancelled","attempt_id":turn.attempt}));
+                if turn.cancel.is_cancelled()
+                    || turn.commands.is_closed()
+                    || turn.terminal.get().is_some()
+                {
+                    let kind = if turn.cancel.is_cancelled() {
+                        "cancelled"
+                    } else {
+                        "retired"
+                    };
+                    return Ok(json!({"kind":kind,"attempt_id":turn.attempt}));
                 }
                 let sender = turn.commands.clone();
                 drop(entries);
@@ -371,6 +470,34 @@ fn exact_handler<'a>(
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
+    #[test]
+    fn retired_pull_expires_without_becoming_a_fresh_pull() {
+        let mut retired = RetiredTurns::default();
+        for number in 0..=TURN_REPLAY_LIMIT {
+            let (commands, mut inbox) = tokio::sync::mpsc::channel(1);
+            retired.insert(TurnLane {
+                attempt: format!("attempt-{number}"),
+                pull: Some(format!("pull-{number}")),
+                commands,
+                cancel: CancellationToken::new(),
+                terminal: Arc::new(std::sync::OnceLock::new()),
+            });
+            assert!(matches!(
+                inbox.try_recv(),
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+            ));
+        }
+        assert_eq!(
+            retired.pull("pull-0").unwrap().unwrap_err().code,
+            ErrorCode::OperationExpired
+        );
+        assert_eq!(
+            retired.pull("pull-1").unwrap().unwrap(),
+            json!({"kind":"retired","attempt_id":"attempt-1"})
+        );
+        assert!(retired.pull("new").is_none());
+    }
+
     use shellboy_protocol::agent::{AuthState, Capabilities, WaitArgs};
 
     const CHILD: &str = "control::agent_handlers::tests::check_child";
@@ -598,7 +725,7 @@ mod tests {
                         }
                     }
                     assert_eq!(
-                        invoke(wait.clone(), Some(first.operation_id))
+                        invoke(wait.clone(), Some(first.operation_id.clone()))
                             .await
                             .unwrap()
                             .result
@@ -706,6 +833,13 @@ mod tests {
                             .result
                             .unwrap()["kind"],
                         "accepted"
+                    );
+                    let retired = invoke(wait.clone(), Some(first.operation_id))
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        retired.result.unwrap(),
+                        json!({"kind":"retired","attempt_id":grant["attempt_id"]})
                     );
                 }
             });

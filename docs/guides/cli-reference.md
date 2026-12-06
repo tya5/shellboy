@@ -171,6 +171,9 @@ request. Use a fresh operation ID for new work and reuse the same ID and
 payload for an exact replay. To observe cancellation or retirement without claiming
 new work, send `agent.turn.wait` with the claimed `args.attempt_id` on a
 separate relay from any concurrent requests. Omit that field to pull work.
+A settled pull replays its disposition, not another grant. The handler launch
+retains full replay facts for its 256 most recently retired claims. An older
+pull returns `operation_expired` rather than accepting new work under that ID.
 The relay does not retry or rewrite requests.
 Check `ok` on every response; if a line cannot be decoded far enough to
 identify its operation, the error has an empty `operation_id`. Close stdin
