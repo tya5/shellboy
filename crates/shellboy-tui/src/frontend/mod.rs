@@ -2033,15 +2033,12 @@ where
                     UiAction::ResyncPreview {thread_id,generation,attempt_id} => {
                         if selection.active_thread.as_deref() == Some(&thread_id)
                             && selection.generations.get(&thread_id) == Some(&generation) {
-                            preview_resync = Some((thread_id.clone(), generation, attempt_id));
-                            dirty_threads.insert(thread_id);
+                            let pending = preview_resync.get_or_insert_with(|| (thread_id.clone(), generation, attempt_id.clone()));
+                            if pending.2 == attempt_id { dirty_threads.insert(thread_id); }
                         }
                     }
-                    UiAction::AcceptPreviewResync {thread_id,generation,observed,visible} => {
-                        if preview_resync.as_ref().is_some_and(|(owner, current_generation, id)| {
-                            owner == &thread_id && *current_generation == generation
-                                && observed.contains(id) && visible.as_ref() != Some(id)
-                        }) {
+                    UiAction::AcceptPreviewResync {thread_id,generation,attempt_id} => {
+                        if preview_resync.as_ref() == Some(&(thread_id, generation, attempt_id)) {
                             preview_resync = None;
                         }
                     }

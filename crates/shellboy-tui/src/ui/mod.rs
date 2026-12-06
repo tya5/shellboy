@@ -1202,24 +1202,16 @@ impl<H: Host> UiState<H> {
         }
         self.apply_inner(history);
         if let Some(view) = self.view_for(&thread, generation) {
-            use shellboy_protocol::history_reply::HistoryAttemptOutcome;
-            let observed: Vec<_> = attempt_outcomes
-                .iter()
-                .map(|entry| entry.attempt_id.clone())
-                .collect();
-            let actions = attempt_outcomes
-                .into_iter()
-                .filter(|entry| entry.outcome == HistoryAttemptOutcome::NotAdopted)
-                .filter_map(|entry| view.settle_stream(&entry.attempt_id))
-                .collect::<Vec<_>>();
-            if !observed.is_empty() {
-                let visible = view.visible_preview_id().map(str::to_owned);
-                self.deferred_actions.push(UiAction::AcceptPreviewResync {
-                    thread_id: thread.clone(),
-                    generation,
-                    observed,
-                    visible,
-                });
+            let mut actions = Vec::new();
+            for entry in attempt_outcomes {
+                if view.accept_preview_outcome(&entry) {
+                    actions.push(UiAction::AcceptPreviewResync {
+                        thread_id: thread.clone(),
+                        generation,
+                        attempt_id: entry.attempt_id,
+                    });
+                    actions.extend(view.reconcile_saved_preview());
+                }
             }
             self.deferred_actions.extend(actions);
         }
@@ -2099,7 +2091,6 @@ impl<H: Host> UiState<H> {
                     } else {
                         // Cursor loss says nothing about which visible body was adopted.
                         view.activity.clear_receive_observation();
-                        view.clear_unconfirmed_preview();
                         if let Some(attempt_id) = view.visible_preview_id().map(str::to_owned) {
                             self.deferred_actions.push(UiAction::ResyncPreview {
                                 thread_id,
@@ -2124,7 +2115,14 @@ impl<H: Host> UiState<H> {
                             *outcome
                                 == shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted
                         })
-                        .filter_map(|(attempt, _)| view.settle_stream(attempt))
+                        .filter_map(|(attempt, _)| {
+                            if view.visible_preview_id() == Some(attempt)
+                                && view.preview_handoff(attempt).is_some()
+                            {
+                                return None;
+                            }
+                            view.settle_stream(attempt)
+                        })
                         .collect::<Vec<_>>();
                     self.deferred_actions.extend(actions);
                 }
@@ -3252,7 +3250,6 @@ impl<H: Host> UiState<H> {
             key
         };
         self.active_view_mut().items.cancel_pending();
-        self.active_view_mut().clear_unconfirmed_preview();
         self.adopt_view(key);
         self.active_view_mut().items.cancel_pending();
         self.thread_browser.close();
@@ -3269,6 +3266,13 @@ impl<H: Host> UiState<H> {
             view_revision: view.navigation.view_revision,
             known_view: remembered,
         });
+        if let Some(attempt_id) = view.visible_preview_id().map(str::to_owned) {
+            actions.push(UiAction::ResyncPreview {
+                thread_id,
+                generation,
+                attempt_id,
+            });
+        }
         self.trim_bodies();
         self.dirty = true;
         actions

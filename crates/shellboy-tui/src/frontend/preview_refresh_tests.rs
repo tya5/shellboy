@@ -133,12 +133,19 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
             terminal.draw(|frame| crate::ui::draw(frame, ui)).unwrap();
             terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect::<String>()
         };
-        ui.apply(stream("first", "older answer"));
-        assert!(rendered(&mut ui).contains("older answer"));
-        ui.apply(gap());
+        ui.apply(stream("first", "retained answer"));
+        assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
+        ui.apply(stream("second", "new answer"));
+        let before = rendered(&mut ui);
+        assert_eq!(before.matches("retained answer").count(), 1);
+        assert!(!before.contains("new answer"));
         flush(&mut ui);
         let (failed, reply) = deadline.receive(&requests).unwrap();
         assert_eq!(failed, ["first"]);
+        ui.apply(gap());
+        // Cursor loss must qualify A, not overwrite its outstanding lookup with B.
+        assert!(ui.take_deferred_actions().into_iter().all(|action| !matches!(action,
+            UiAction::ResyncPreview { attempt_id, .. } if attempt_id != "first")));
         reply.send(Err(TestError::new(ErrorCode::IoFailed, "fixture failure"))).unwrap();
         loop {
             let update = deadline.receive(&incoming).unwrap();
@@ -147,48 +154,40 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
                 ui.apply(update); break;
             }
         }
-        assert!(rendered(&mut ui).contains("older answer"));
+        assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
         demand(1);
         let (retry, reply) = deadline.receive(&requests).unwrap();
         assert_eq!(retry, ["first"]);
         reply.send(Ok(page(&retry, false, 1, None))).unwrap();
-        ui.apply(current("retry"));
+        ui.apply(current("inconclusive retry"));
         flush(&mut ui);
-        assert!(rendered(&mut ui).contains("older answer"));
-
-        ui.apply(stream("second", ""));
-        assert!(!rendered(&mut ui).contains("older answer"));
-        assert_eq!(ui.view().nodes().iter().map(|node| node.node_id.as_str()).collect::<Vec<_>>(), ["second"]);
-        flush(&mut ui);
-        let (superseded, reply) = deadline.receive(&requests).unwrap();
-        assert_eq!(superseded, ["first"]);
-        reply.send(Ok(page(&superseded, false, 2, None))).unwrap();
-        ui.apply(current("superseded"));
-        flush(&mut ui);
-        ui.apply(stream("second", "retained answer"));
         assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
-        ui.apply(gap());
-        flush(&mut ui);
+        demand(2);
         let (adopted, reply) = deadline.receive(&requests).unwrap();
-        assert_eq!(adopted, ["second"]);
-        reply.send(Ok(page(&adopted, false, 3, Some("second")))).unwrap();
-        ui.apply(current("adoption"));
-        assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
-        assert_eq!(ui.view().nodes()[0].node_id, "saved-answer");
+        assert_eq!(adopted, ["first"]);
+        reply.send(Ok(page(&adopted, false, 2, Some("first")))).unwrap();
+        ui.apply(current("adopted predecessor"));
+        let after = rendered(&mut ui);
+        assert_eq!(after.matches("retained answer").count(), 1);
+        assert!(after.contains("new answer"));
         flush(&mut ui);
 
-        ui.apply(stream("third", "stays visible"));
         ui.apply(gap());
         flush(&mut ui);
         let (stale, reply) = deadline.receive(&requests).unwrap();
-        assert_eq!(stale, ["third"]);
-        reply.send(Ok(page(&stale, true, 4, None))).unwrap();
+        assert_eq!(stale, ["second"]);
+        reply.send(Ok(page(&stale, true, 3, None))).unwrap();
         let stale = current("stale completion");
         for action in ui.select_thread("other".into()) { send.try_send(action).unwrap(); }
         ui.apply(stale);
         assert!(!ui.take_deferred_actions().into_iter().any(|action| matches!(action, UiAction::AcceptPreviewResync { .. })));
-        ui.select_thread("fixture".into());
-        assert!(rendered(&mut ui).contains("stays visible"));
+        for action in ui.select_thread("fixture".into()) { send.try_send(action).unwrap(); }
+        assert!(rendered(&mut ui).contains("new answer"));
+        let (reactivated, reply) = deadline.receive(&requests).unwrap();
+        assert_eq!(reactivated, ["second"]);
+        reply.send(Ok(page(&reactivated, true, 4, None))).unwrap();
+        ui.apply(current("reactivated rejection"));
+        assert!(!rendered(&mut ui).contains("new answer"));
     }).await;
     runner.abort();
     *TEST_PROBE.lock().unwrap() = None;

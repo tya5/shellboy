@@ -596,26 +596,36 @@ impl<H: Host> ThreadView<H> {
     }
 
     pub(super) fn observe_preview(&mut self, frame: UiNode) -> Vec<UiAction<H::ClientOperation>> {
-        let mut actions = Vec::new();
         if let Some(previous) = self
             .visible_preview_id()
             .filter(|id| *id != frame.node_id)
             .map(str::to_owned)
         {
-            self.committed_nodes.remove(&previous);
-            let _ = self.remove_stream(&previous, false);
-            if let Some(thread_id) = self.thread_id.clone() {
-                actions.push(UiAction::ResyncPreview {
+            let already_staged = self.preview_handoff(&previous).is_some();
+            if !frame.text.is_empty()
+                || self
+                    .unconfirmed_preview
+                    .as_ref()
+                    .is_none_or(|staged| staged.node_id != frame.node_id)
+            {
+                self.unconfirmed_preview = Some(frame);
+            }
+            return self
+                .thread_id
+                .clone()
+                .filter(|_| !already_staged)
+                .map(|thread_id| UiAction::ResyncPreview {
                     thread_id,
                     generation: self.generation,
                     attempt_id: previous,
-                });
-            }
+                })
+                .into_iter()
+                .collect();
         }
         // Following a cursor reset, the first frame can be empty for the
         // same attempt. It is not evidence that its displayed body changed.
         if frame.text.is_empty() && self.visible_preview_id() == Some(&frame.node_id) {
-            return actions;
+            return Vec::new();
         }
         if frame
             .presentation
@@ -626,11 +636,11 @@ impl<H: Host> ThreadView<H> {
             // Keep the latest bounded frame after acknowledging delivery; a
             // matching saved install must not depend on a second delta.
             self.unconfirmed_preview = Some(frame);
-            return actions;
+            return Vec::new();
         }
-        self.clear_unconfirmed_preview();
+        self.clear_unconfirmed_attempt(&frame.node_id);
         self.on_stream(frame);
-        actions
+        Vec::new()
     }
 
     pub(super) fn clear_unconfirmed_preview(&mut self) {
@@ -657,16 +667,50 @@ impl<H: Host> ThreadView<H> {
             .map(|node| node.node_id.as_str())
     }
 
+    pub(super) fn preview_handoff(&self, visible: &str) -> Option<&UiNode> {
+        self.unconfirmed_preview
+            .as_ref()
+            .filter(|frame| frame.node_id != visible)
+    }
+
+    pub(super) fn accept_preview_outcome(
+        &mut self,
+        entry: &shellboy_protocol::history_reply::HistoryAttemptObservation,
+    ) -> bool {
+        use shellboy_protocol::history_reply::HistoryAttemptOutcome;
+        let attempt = &entry.attempt_id;
+        match &entry.outcome {
+            HistoryAttemptOutcome::Adopted { node_id: saved } => {
+                self.visible_preview_id() != Some(attempt)
+                    && self.nodes.iter().any(|node| {
+                        &node.node_id == saved
+                            && !node.presentation.body_evicted
+                            && (node.total_chars == 0 || !node.text.is_empty())
+                    })
+            }
+            HistoryAttemptOutcome::NotAdopted | HistoryAttemptOutcome::UnknownAttempt
+                if self.visible_preview_id() == Some(attempt)
+                    && (entry.outcome == HistoryAttemptOutcome::NotAdopted
+                        || self.preview_handoff(attempt).is_some()) =>
+            {
+                self.committed_nodes.remove(attempt);
+                let _ = self.remove_stream(attempt, false);
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn reconcile_saved_preview(&mut self) -> Vec<UiAction<H::ClientOperation>> {
-        if let Some((_, _, tail)) = &self.saved_tail
-            && self.unconfirmed_preview.as_ref().is_some_and(|frame| {
-                frame
+        if self.unconfirmed_preview.as_ref().is_some_and(|frame| {
+            self.visible_preview_id()
+                .is_none_or(|id| id == frame.node_id)
+                && frame
                     .presentation
                     .preview_source
                     .as_ref()
-                    .is_some_and(|source| &source.input_through_node_id == tail)
-            })
-            && let Some(frame) = self.unconfirmed_preview.take()
+                    .is_none_or(|source| self.accepts_preview(source))
+        }) && let Some(frame) = self.unconfirmed_preview.take()
         {
             return self.observe_preview(frame);
         }
