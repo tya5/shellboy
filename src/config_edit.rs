@@ -149,11 +149,9 @@ fn fields(config: &Config) -> BTreeMap<String, Leaf> {
 fn connection_fields(out: &mut Fields, name: &str, connection: &Connection) {
     if let Some(agent) = &connection.agent {
         out.plain(&["connections", name, "kind"], "agent");
-        // Compare literal argv for config adoption without projecting it in diagnostics.
-        out.add(
+        out.plain(
             &["connections", name, "handler", "command"],
-            json!(agent.command()),
-            Class::Secret,
+            agent.command(),
         );
         return;
     }
@@ -1923,4 +1921,30 @@ TOKEN = { env = 'AKIA0123456789ABCDEF' }
         REDACTED
     );
     assert_eq!(shown["shell"]["env"]["TOKEN"], json!({"env":REDACTED}));
+}
+
+#[cfg(test)]
+#[test]
+fn config_projection_reads_literal_handler_argv_and_scrubs_credential_values() {
+    let config = Config::parse(
+        r#"
+[connections.local]
+kind = 'agent'
+handler.command = ['fixture tool', '--flag', 'a b', '']
+[connections.scrubbed]
+kind = 'agent'
+handler.command = ['fixture', 'Bearer fixture-test-only']
+"#,
+    )
+    .unwrap();
+    let (shown, hidden) = view(&config);
+    assert_eq!(
+        shown["connections"]["local"]["handler"]["command"],
+        json!(["fixture tool", "--flag", "a b", ""])
+    );
+    assert_eq!(
+        shown["connections"]["scrubbed"]["handler"]["command"],
+        json!(["fixture", REDACTED])
+    );
+    assert_eq!(hidden, ["connections.scrubbed.handler.command"]);
 }
