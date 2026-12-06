@@ -200,6 +200,13 @@ async fn outstanding_now_receipt_applies_at_the_normal_driver_boundary() {
     )
     .await
     .unwrap();
+    control.change_clock.reserve_reply(
+        &snapshot.thread,
+        &snapshot.run,
+        &snapshot.turn,
+        "legacy-boundary",
+        id(),
+    );
     assert!(
         adopt_response(
             &control,
@@ -901,6 +908,13 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
     )
     .await
     .unwrap();
+    control.change_clock.reserve_reply(
+        &snapshot.thread,
+        &snapshot.run,
+        &snapshot.turn,
+        "deduplicated-attempt",
+        id(),
+    );
     assert!(
         adopt_response(
             &control,
@@ -1200,6 +1214,13 @@ async fn saved_tool_result_notifies_its_selected_history_only_after_commit() {
         )
         .await
         .unwrap();
+        control.change_clock.reserve_reply(
+            &snapshot.thread,
+            &snapshot.run,
+            &snapshot.turn,
+            "result-attempt",
+            id(),
+        );
         assert!(
             adopt_response(
                 &control,
@@ -1296,6 +1317,13 @@ async fn already_admitted_tool_calls_cannot_create_an_execution_or_spawn_again()
         )
         .await
         .unwrap();
+        control.change_clock.reserve_reply(
+            &snapshot.thread,
+            &snapshot.run,
+            &snapshot.turn,
+            "tool-attempt",
+            id(),
+        );
         assert!(
             adopt_response(
                 &control,
@@ -2495,6 +2523,13 @@ async fn ordinary_admission_and_completion_preserve_long_model_names_with_gc_ena
             )
             .await
             .unwrap();
+            control.change_clock.reserve_reply(
+                &snapshot.thread,
+                &snapshot.run,
+                &snapshot.turn,
+                &attempt,
+                id(),
+            );
             assert!(
                 adopt_response(
                     &control,
@@ -3387,104 +3422,6 @@ async fn received_attempt_fence(truncated: bool) {
 }
 
 #[tokio::test]
-async fn extra_instruction_warning_survives_snapshot_replay() {
-    use crate::protocol::{LayerArgs, StatusArgs};
-    use shellboy_protocol::thread_reply::InstructionWarningReason;
-    let (root, owner, control, accepted) = fixture("http://127.0.0.1:1").await;
-    let missing = root.path().join("missing.md");
-    let good = root.path().join("good.md");
-    std::fs::write(&good, "valid common instructions").unwrap();
-    for (order, path) in [&missing, &good].into_iter().enumerate() {
-        let response = control
-            .request(Request::new(
-                format!(
-                    "{}:layer-warning-{order}",
-                    control.store.operation_epoch.current()
-                ),
-                Command::LayerAdd(LayerArgs {
-                    thread_id: None,
-                    owner: None,
-                    id: Some(format!("warning-{order}")),
-                    file: Some(path.to_str().unwrap().into()),
-                    text: None,
-                    order: Some(order as i64),
-                    registration_id: None,
-                    enabled: None,
-                }),
-            ))
-            .await;
-        assert!(response.ok, "{:?}", response.error);
-    }
-
-    let snapshot = ready(&control, &accepted).await;
-    let prompt = turn_instructions(&control, &snapshot)
-        .await
-        .unwrap()
-        .unwrap();
-    let project_items = |head: &crate::instructions::CapturedHead| {
-        super::request::leading_items(&snapshot.agents, Some(head), head.preamble.as_deref())
-            .unwrap()
-    };
-    std::fs::write(&missing, "made available after preparation").unwrap();
-    let replay = turn_instructions(&control, &snapshot)
-        .await
-        .unwrap()
-        .unwrap();
-    for head in [&prompt, &replay] {
-        let items = project_items(head);
-        let contains = |marker: &str| {
-            items.iter().any(|item| {
-                item["role"] == "developer"
-                    && item["content"][0]["text"]
-                        .as_str()
-                        .is_some_and(|text| text.contains(marker))
-            })
-        };
-        assert!(contains("valid common instructions"));
-        assert!(!contains("made available after preparation"));
-    }
-    let thread_id = snapshot.thread.clone();
-    let run_id = snapshot.run.clone();
-    let instance = owner.instance_id.clone();
-    let epoch = control.store.operation_epoch.current();
-    let (thread, status) = control
-        .store
-        .database
-        .call(move |db| {
-            let thread = super::super::db::thread_details(db, &thread_id).unwrap();
-            let status = crate::status::snapshot(
-                db,
-                &StatusArgs {
-                    run_id: Some(run_id.clone()),
-                    all: true,
-                    ..StatusArgs::default()
-                },
-                &instance,
-                &epoch,
-            )
-            .unwrap();
-            Ok((thread, status))
-        })
-        .await
-        .unwrap();
-    let run = status
-        .page
-        .items
-        .iter()
-        .find(|item| item.kind == "run")
-        .unwrap();
-    assert_eq!(run.instruction_warning_count, Some(1));
-    let warning = thread
-        .instruction_warnings
-        .iter()
-        .find(|warning| warning.path == missing)
-        .expect("missing source warning");
-    assert_eq!(warning.reason, InstructionWarningReason::NotFound);
-    assert!(thread.recovery_reason.is_none());
-    close(control, owner).await;
-}
-
-#[tokio::test]
 async fn backend_session_is_atomic_with_answer_adoption() {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
     let snapshot = ready(&control, &accepted).await;
@@ -3630,7 +3567,119 @@ async fn backend_session_is_atomic_with_answer_adoption() {
 }
 
 #[tokio::test]
+async fn extra_instruction_warning_survives_snapshot_replay() {
+    use crate::protocol::{LayerArgs, StatusArgs};
+    use shellboy_protocol::thread_reply::InstructionWarningReason;
+    let (root, owner, control, accepted) = fixture("http://127.0.0.1:1").await;
+    let missing = root.path().join("missing.md");
+    let good = root.path().join("good.md");
+    std::fs::write(&good, "valid common instructions").unwrap();
+    for (order, path) in [&missing, &good].into_iter().enumerate() {
+        let response = control
+            .request(Request::new(
+                format!(
+                    "{}:layer-warning-{order}",
+                    control.store.operation_epoch.current()
+                ),
+                Command::LayerAdd(LayerArgs {
+                    thread_id: None,
+                    owner: None,
+                    id: Some(format!("warning-{order}")),
+                    file: Some(path.to_str().unwrap().into()),
+                    text: None,
+                    order: Some(order as i64),
+                    registration_id: None,
+                    enabled: None,
+                }),
+            ))
+            .await;
+        assert!(response.ok, "{:?}", response.error);
+    }
+
+    let snapshot = ready(&control, &accepted).await;
+    let prompt = turn_instructions(&control, &snapshot)
+        .await
+        .unwrap()
+        .unwrap();
+    let project_items = |head: &crate::instructions::CapturedHead| {
+        super::request::leading_items(&snapshot.agents, Some(head), head.preamble.as_deref())
+            .unwrap()
+    };
+    std::fs::write(&missing, "made available after preparation").unwrap();
+    let replay = turn_instructions(&control, &snapshot)
+        .await
+        .unwrap()
+        .unwrap();
+    for head in [&prompt, &replay] {
+        let items = project_items(head);
+        let contains = |marker: &str| {
+            items.iter().any(|item| {
+                item["role"] == "developer"
+                    && item["content"][0]["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains(marker))
+            })
+        };
+        assert!(contains("valid common instructions"));
+        assert!(!contains("made available after preparation"));
+    }
+    let thread_id = snapshot.thread.clone();
+    let run_id = snapshot.run.clone();
+    let instance = owner.instance_id.clone();
+    let epoch = control.store.operation_epoch.current();
+    let (thread, status) = control
+        .store
+        .database
+        .call(move |db| {
+            let thread = super::super::db::thread_details(db, &thread_id).unwrap();
+            let status = crate::status::snapshot(
+                db,
+                &StatusArgs {
+                    run_id: Some(run_id.clone()),
+                    all: true,
+                    ..StatusArgs::default()
+                },
+                &instance,
+                &epoch,
+            )
+            .unwrap();
+            Ok((thread, status))
+        })
+        .await
+        .unwrap();
+    let run = status
+        .page
+        .items
+        .iter()
+        .find(|item| item.kind == "run")
+        .unwrap();
+    assert_eq!(run.instruction_warning_count, Some(1));
+    let warning = thread
+        .instruction_warnings
+        .iter()
+        .find(|warning| warning.path == missing)
+        .expect("missing source warning");
+    assert_eq!(warning.reason, InstructionWarningReason::NotFound);
+    assert!(thread.recovery_reason.is_none());
+    close(control, owner).await;
+}
+
+#[tokio::test]
 async fn selected_reply_keeps_reserved_id_across_producer_close_and_adoption() {
+    selected_reply_adoption_cut(false, false).await;
+}
+
+#[tokio::test]
+async fn selected_reply_output_limit_keeps_the_reserved_id() {
+    selected_reply_adoption_cut(true, false).await;
+}
+
+#[tokio::test]
+async fn selected_reply_proof_ceiling_preserves_saved_membership() {
+    selected_reply_adoption_cut(false, true).await;
+}
+
+async fn selected_reply_adoption_cut(limited: bool, large: bool) {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
     let snapshot = ready(&control, &accepted).await;
     let prepared = Arc::new(
@@ -3652,9 +3701,13 @@ async fn selected_reply_keeps_reserved_id_across_producer_close_and_adoption() {
             .unwrap()
     );
     let reply_id = id();
-    control
-        .change_clock
-        .reserve_reply(&snapshot.thread, &attempt, reply_id.clone());
+    control.change_clock.reserve_reply(
+        &snapshot.thread,
+        &snapshot.run,
+        &snapshot.turn,
+        &attempt,
+        reply_id.clone(),
+    );
     let observe = |node_id: Option<String>, painted: &[u8]| {
         control.store.observe_conversation(
             crate::protocol::ConversationObserveArgs {
@@ -3680,22 +3733,62 @@ async fn selected_reply_keeps_reserved_id_across_producer_close_and_adoption() {
     let producer = control
         .admit_live_stream(&snapshot.thread, &attempt, None)
         .await;
-    assert!(producer.record(0, "visible", false));
+    assert!(producer.record(0, "visi", false));
+    assert!(producer.record(0, "private", true));
+    assert!(producer.record(4, "ble", false));
     drop(producer);
     let before = observe(None, b"visible").await.unwrap().result;
     assert_eq!(before["live"]["reply_id"], reply_id);
     assert_eq!(before["live"]["text"], "visible");
     assert_eq!(before["painted"]["state"], "live");
-    let response = model::ModelResponse::completed(json!({"id":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"visible answer"}]}]}), true).unwrap();
-    model::request_path::persist_received_attempt(
-        &control.store.database,
-        &attempt,
-        model::request_path::AttemptKind::Conversation,
-        false,
-        &Ok(response.clone()),
-    )
-    .await
-    .unwrap();
+    let suffix = if large {
+        "a".repeat(crate::protocol::MAX_BODY_BYTES as usize)
+    } else {
+        " answer".into()
+    };
+    let mut raw = json!({"id":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"vi"},{"type":"output_text","text":"si"}]},{"type":"function_call","name":"shell","call_id":"call-proof","arguments":"{\"command\":\"echo proof\"}"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":format!("ble{suffix}")}]}]});
+    let response = if limited {
+        raw["status"] = json!("incomplete");
+        let mut failure =
+            model::http::AttemptFailure::from(model::ModelError::new("output_limit", "fixture"));
+        failure.raw_response = Some(raw.clone());
+        let saved = attempt.clone();
+        control
+            .store
+            .database
+            .call(move |db| {
+                model::request_path::incomplete_attempt(
+                    db,
+                    &saved,
+                    &json!({"error":{"kind":"output_limit"},"raw_response":raw}),
+                    &now(),
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        model::ModelResponse::truncated(
+            failure,
+            shellboy_protocol::history_reply::AttemptOutputLimit {
+                stop: true,
+                sent_max_tokens: Some(32),
+                source: None,
+                connection: "fixture".into(),
+            },
+        )
+    } else {
+        let response = model::ModelResponse::completed(raw, true).unwrap();
+        model::request_path::persist_received_attempt(
+            &control.store.database,
+            &attempt,
+            model::request_path::AttemptKind::Conversation,
+            false,
+            &Ok(response.clone()),
+        )
+        .await
+        .unwrap();
+        response
+    };
     assert_eq!(
         observe(None, b"visible").await.unwrap().result["painted"]["state"],
         "live"
@@ -3746,7 +3839,7 @@ async fn selected_reply_keeps_reserved_id_across_producer_close_and_adoption() {
     assert!(saved.get("live").is_none());
     assert_eq!(saved["window"]["items"][0]["node_id"], reply_id);
     assert_eq!(saved["painted"]["state"], "saved");
-    assert_eq!(saved["painted"]["window_matches"], true);
+    assert_eq!(saved["painted"]["window_matches"], !large);
     assert!(saved["read_sequence"].as_u64().unwrap() > before["read_sequence"].as_u64().unwrap());
     assert!(
         !adopt_response(
@@ -3798,9 +3891,13 @@ async fn selected_reply_replacement_fences_late_adoption() {
             .unwrap()
     );
     let old_reply = id();
-    control
-        .change_clock
-        .reserve_reply(&snapshot.thread, &a, old_reply.clone());
+    control.change_clock.reserve_reply(
+        &snapshot.thread,
+        &snapshot.run,
+        &snapshot.turn,
+        &a,
+        old_reply.clone(),
+    );
     let producer = control.admit_live_stream(&snapshot.thread, &a, None).await;
     assert!(producer.record(0, "obsolete", false));
     let response = model::ModelResponse::completed(json!({"id":"old-response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"obsolete"}]}]}), true).unwrap();
@@ -3820,9 +3917,13 @@ async fn selected_reply_replacement_fences_late_adoption() {
             .unwrap()
     );
     let successor = id();
-    control
-        .change_clock
-        .reserve_reply(&snapshot.thread, &b, successor.clone());
+    control.change_clock.reserve_reply(
+        &snapshot.thread,
+        &snapshot.run,
+        &snapshot.turn,
+        &b,
+        successor.clone(),
+    );
     assert!(!producer.record(8, "late", false));
     drop(producer);
     assert!(
@@ -3872,6 +3973,68 @@ async fn selected_reply_replacement_fences_late_adoption() {
             .iter()
             .all(|row| row["kind"] != "assistant_response")
     );
+    drop(snapshot);
+    close(control, owner).await;
+}
+
+#[tokio::test]
+async fn selected_reply_stop_retires_without_successor_or_provider_outcome() {
+    let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
+    let snapshot = ready(&control, &accepted).await;
+    let prepared = Arc::new(
+        control
+            .attachments
+            .prepare_at_revision(
+                &snapshot.thread,
+                CancellationToken::new(),
+                false,
+                snapshot.selection,
+            )
+            .await
+            .unwrap(),
+    );
+    let attempt = id();
+    assert!(
+        admit_attempt(&control, &snapshot, &attempt, prepared, 0, 0)
+            .await
+            .unwrap()
+    );
+    let reply_id = id();
+    control.change_clock.reserve_reply(
+        &snapshot.thread,
+        &snapshot.run,
+        &snapshot.turn,
+        &attempt,
+        reply_id.clone(),
+    );
+    let producer = control
+        .admit_live_stream(&snapshot.thread, &attempt, None)
+        .await;
+    assert!(producer.record(0, "live", false));
+    let observe = || {
+        control.store.observe_conversation(
+        serde_json::from_value(json!({"thread_id":snapshot.thread,"before":0,"after":0,"painted":{
+            "instance_id":control.store.instance_id,"thread_id":snapshot.thread,"reply_id":reply_id,
+            "start":0,"end":4,"sha256":crate::digest::sha256_hex(b"live")
+        }})).unwrap(), control.change_clock.clone(), "reply-stop-witness")
+    };
+    assert_eq!(observe().await.unwrap().result["painted"]["state"], "live");
+    control
+        .store
+        .execute(
+            Request::new(
+                format!("{}:reply-stop", owner.operation_epoch.current()),
+                Command::RunStop(crate::protocol::RunStopTarget::exact(snapshot.run.clone())),
+            ),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(!producer.record(4, "late", false));
+    drop(producer);
+    let after = observe().await.unwrap().result;
+    assert!(after.get("live").is_none());
+    assert_eq!(after["painted"]["state"], "not_kept");
     drop(snapshot);
     close(control, owner).await;
 }

@@ -475,7 +475,7 @@ impl Control {
             attachments.clone(),
         ));
         let waits = wait::WaitRegistry::new(store.database.wait_wakes());
-        let change_clock = Arc::new(change_clock::ChangeClock::new(waits.keyed.clone()));
+        let change_clock = store.change_clock.clone();
         index.set_change_clock(change_clock.clone());
         gc.set_change_clock(change_clock.clone());
         let changed = Arc::new(Notify::new());

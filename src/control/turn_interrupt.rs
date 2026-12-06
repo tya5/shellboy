@@ -115,6 +115,7 @@ pub(super) async fn admit_locked(
     };
     let saved_thread = thread.to_owned();
     let saved_turn = turn.to_owned();
+    let reply_clock = control.change_clock.clone();
     let outcome = control.store.database.call(move |db| {
             let tx=db.transaction()?;
             let row:Option<(String,String,String,Option<String>,bool)>=tx.query_row(
@@ -131,6 +132,7 @@ pub(super) async fn admit_locked(
                 tx.execute("UPDATE turn SET interrupt_requested_at=?2,generation=generation+1 WHERE id=?1 AND interrupt_requested_at IS NULL",params![saved_turn,at])?;
                 tx.execute("UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",params![saved_thread,at])?;
                 tx.commit()?;
+                reply_clock.retire_turn_reply(&saved_thread, &saved_turn);
                 (at, true)
             };
             Ok(json!(crate::protocol::TurnInterruptResult {

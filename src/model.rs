@@ -321,6 +321,14 @@ pub struct ToolCall {
     pub args: Result<ShellToolArgs, String>,
     pub unknown_arguments: Vec<String>,
 }
+pub(crate) fn public_reply_part(part: &Value) -> Option<&str> {
+    match part["type"].as_str()? {
+        "output_text" => part["text"].as_str(),
+        "refusal" => part["refusal"].as_str(),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ModelResponse {
     pub raw: Value,
@@ -554,8 +562,7 @@ impl ModelResponse {
                             })?;
                     for part in content {
                         let body = match part.get("type").and_then(Value::as_str) {
-                            Some("output_text") => part.get("text").and_then(Value::as_str),
-                            Some("refusal") => part.get("refusal").and_then(Value::as_str),
+                            Some("output_text" | "refusal") => public_reply_part(part),
                             _ => {
                                 return Err(ModelError::new(
                                     "unsupported_item",

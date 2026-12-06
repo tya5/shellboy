@@ -1016,6 +1016,7 @@ async fn recover_with_observation(
     let thread_id = snapshot.thread.clone();
     let snapshot = snapshot.clone();
     let wait_wakes = control.waits.keyed.clone();
+    let reply_clock = control.change_clock.clone();
     let recovered = control
         .store
         .database
@@ -1046,6 +1047,7 @@ async fn recover_with_observation(
                 save_received_failure(&tx, &snapshot.turn, &body)?;
             }
             tx.commit()?;
+            reply_clock.retire_turn_reply(&snapshot.thread, &snapshot.turn);
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok(recovered)
         })
@@ -1157,6 +1159,7 @@ async fn try_drain_and_stop(
     let reported_cancellation = report.is_some();
     let preserve_usage_waits = control.store.config.recovery.auto_retry_usage_limit;
     let stop = control.stop.clone();
+    let reply_clock = control.change_clock.clone();
     let owned = control
         .store
         .database
@@ -1181,6 +1184,9 @@ async fn try_drain_and_stop(
                 )?;
             }
             tx.commit()?;
+            for (run, _) in &owned {
+                reply_clock.retire_run_reply(run);
+            }
             Ok(owned)
         })
         .await?;
