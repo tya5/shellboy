@@ -40,6 +40,36 @@ impl AgentConnection {
     }
 }
 
+/// The opaque session and its stable definition identity share one Thread column.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct AgentSession {
+    definition: String,
+    session: String,
+}
+
+impl AgentSession {
+    pub(crate) fn bind(connection: &str, config: &AgentConnection, session: String) -> Self {
+        let definition = crate::digest::sha256_hex(
+            serde_json::to_vec(&("agent-session-v1", connection, config.command()))
+                .expect("literal argv serializes"),
+        );
+        Self {
+            definition,
+            session,
+        }
+    }
+
+    pub(crate) fn encode(&self) -> String {
+        serde_json::to_string(self).expect("session envelope serializes")
+    }
+
+    pub(crate) fn recover(raw: &str, connection: &str, config: &AgentConnection) -> Option<String> {
+        let saved: Self = serde_json::from_str(raw).ok()?;
+        let current = Self::bind(connection, config, saved.session);
+        (saved.definition == current.definition).then_some(current.session)
+    }
+}
+
 impl<'de> Deserialize<'de> for Connection {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Self::deserialize(deserializer)
@@ -59,6 +89,29 @@ impl Serialize for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_session_requires_the_same_literal_connection_definition() {
+        let parse = |argv| {
+            let text = format!("[connections.agent]\nkind='agent'\nhandler.command={argv}\n");
+            Config::parse(&text).unwrap().connections["agent"]
+                .agent
+                .clone()
+                .unwrap()
+        };
+        let old = parse("['fixture', 'a b']");
+        let saved = AgentSession::bind("agent", &old, "opaque".into()).encode();
+        assert_eq!(
+            AgentSession::recover(&saved, "agent", &parse("['fixture', 'a b']")).as_deref(),
+            Some("opaque")
+        );
+        assert_eq!(
+            AgentSession::recover(&saved, "agent", &parse("['fixture', 'a', 'b']")),
+            None
+        );
+        assert_eq!(AgentSession::recover(&saved, "other", &old), None);
+        assert_eq!(AgentSession::recover("opaque", "agent", &old), None);
+    }
 
     #[test]
     fn parses_agent_argv_without_model_http_validation() {

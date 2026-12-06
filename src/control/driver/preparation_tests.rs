@@ -3498,6 +3498,11 @@ async fn backend_session_is_atomic_with_answer_adoption() {
             .await
             .unwrap(),
     );
+    let cfg = crate::config::Config::parse(
+        "[connections.agent]\nkind='agent'\nhandler.command=['fixture']\n",
+    )
+    .unwrap();
+    let definition = cfg.connections["agent"].agent.as_ref().unwrap();
     let attempt = "agent-session-adoption";
     assert!(
         admit_attempt(&control, &snapshot, attempt, prepared.clone(), 0, 0)
@@ -3526,7 +3531,11 @@ async fn backend_session_is_atomic_with_answer_adoption() {
                 partial_attempts: Vec::new(),
                 delegated: Some(adoption::DelegatedFinish {
                     operation: operation.into(),
-                    backend_session: Some(session.into()),
+                    backend_session: Some(crate::config::AgentSession::bind(
+                        &snapshot.profile,
+                        definition,
+                        session.into(),
+                    )),
                     tool_results: vec![adoption::DelegatedToolResult {
                         call_id: "external-call".into(),
                         output: result.into(),
@@ -3538,6 +3547,8 @@ async fn backend_session_is_atomic_with_answer_adoption() {
     let read = || {
         let thread = snapshot.thread.clone();
         let turn = snapshot.turn.clone();
+        let profile = snapshot.profile.clone();
+        let definition = definition.clone();
         control.store.database.call(move |db| {
             let session = db.query_row(
                 "SELECT backend_session FROM thread WHERE id=?1",
@@ -3555,7 +3566,7 @@ async fn backend_session_is_atomic_with_answer_adoption() {
                 |r| r.get::<_, String>(0),
             ).optional()?;
             let shell_count = db.query_row("SELECT count(*) FROM shell_execution WHERE turn_id=?1", [&turn], |r| r.get::<_,i64>(0))?;
-            Ok((session, answer_count, external_result, shell_count))
+            Ok((session.and_then(|raw| crate::config::AgentSession::recover(&raw, &profile, &definition)), answer_count, external_result, shell_count))
         })
     };
     assert!(

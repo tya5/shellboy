@@ -447,6 +447,17 @@ mod tests {
                         0 => {
                             assert!(texts.clone().any(|text| text == "fixture input"));
                             assert!(grant["backend_session"].is_null());
+                            let edited = invoke(
+                                Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                                    thread_id: grant["thread_id"].as_str().map(str::to_owned),
+                                    agents: Some(String::new()),
+                                    ..Default::default()
+                                })),
+                                None,
+                            )
+                            .await
+                            .unwrap();
+                            assert!(edited.ok, "{:?}", edited.error);
                         }
                         1 => {
                             assert!(texts.clone().any(|text| text.contains("fixture ask")));
@@ -715,7 +726,7 @@ mod tests {
             let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: crash_run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
             assert_eq!(waited.result.unwrap_or_else(|| panic!("{:?}", waited.error))["status"], "recovery_wait");
             let crash_witness = owner.db.call(move |db| {
-                Ok(db.query_row("SELECT u.state,u.answer_node_id IS NULL,a.state,json_extract(a.error_json,'$.kind'),t.backend_session FROM turn u JOIN model_attempt a ON a.turn_id=u.id JOIN thread t ON t.id=u.thread_id WHERE u.run_id=?1", [&crash_run], |r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?)
+                Ok(db.query_row("SELECT u.state,u.answer_node_id IS NULL,a.state,json_extract(a.error_json,'$.kind'),json_extract(t.backend_session,'$.session') FROM turn u JOIN model_attempt a ON a.turn_id=u.id JOIN thread t ON t.id=u.thread_id WHERE u.run_id=?1", [&crash_run], |r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?)
             }).await.unwrap();
             assert_eq!(crash_witness, ("recovery_wait".into(), true, "incomplete".into(), "agent_interrupted".into(), "fixture-session".into()));
             let completion = control.agent_handlers.entries.lock().await["fixture"].completion.clone();
@@ -732,7 +743,7 @@ mod tests {
             }).await.unwrap();
             assert_eq!(ask_witness, (2, 1, 2));
             let witness = owner.db.call(move |db| {
-                Ok(db.query_row("SELECT r.state,t.backend_session,json_extract(a.payload_json,'$.output[0].content[0].text'),json_extract(o.payload_json,'$.item.output'),m.usage_json FROM run r JOIN thread t ON t.id=r.thread_id JOIN turn u ON u.run_id=r.id JOIN node a ON a.id=u.answer_node_id JOIN model_attempt m ON m.turn_id=u.id JOIN node o ON o.turn_id=u.id AND o.kind='tool_result' WHERE r.id=?1 AND t.id=?2", rusqlite::params![run,thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?, r.get::<_,String>(4)?)))?)
+                Ok(db.query_row("SELECT r.state,json_extract(t.backend_session,'$.session'),json_extract(a.payload_json,'$.output[0].content[0].text'),json_extract(o.payload_json,'$.item.output'),m.usage_json FROM run r JOIN thread t ON t.id=r.thread_id JOIN turn u ON u.run_id=r.id JOIN node a ON a.id=u.answer_node_id JOIN model_attempt m ON m.turn_id=u.id JOIN node o ON o.turn_id=u.id AND o.kind='tool_result' WHERE r.id=?1 AND t.id=?2", rusqlite::params![run,thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?, r.get::<_,String>(4)?)))?)
             }).await.unwrap();
             assert_eq!((witness.0, witness.1, witness.2, witness.3), ("completed".into(), "fixture-session".into(), "delegated answer".into(), "delegated tool result".into()));
             assert_eq!(serde_json::from_str::<Value>(&witness.4).unwrap(), json!({"input_tokens":11,"output_tokens":3,"input_tokens_details":{"cached_tokens":0}}));

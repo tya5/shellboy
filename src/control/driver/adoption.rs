@@ -32,7 +32,7 @@ pub(super) struct AdoptionEffects {
 
 pub(super) struct DelegatedFinish {
     pub(super) operation: String,
-    pub(super) backend_session: Option<String>,
+    pub(super) backend_session: Option<crate::config::AgentSession>,
     pub(super) tool_results: Vec<DelegatedToolResult>,
 }
 
@@ -192,7 +192,7 @@ pub(super) async fn adopt_answer(
             // A session belongs to the connection cut that produced the answer.
             // A later settings edit may still permit History adoption, but not retarget that session.
             if let Some((finish, _, _)) = &delegated && let Some(session) = &finish.backend_session {
-                tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND profile_revision=?4 AND deleted_at IS NULL",params![current.thread,session,current.profile,current.profile_revision])?;
+                tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
             }
             save_partial_attempts(&tx,&current,&partial_attempts)?;
             // Replay the exact non-binary suffix sent before this answer. It

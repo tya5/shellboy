@@ -195,6 +195,9 @@ pub(super) async fn drive(
             Ok((session, input))
         }).await.map_err(storage_error)?
     };
+    let session = session.and_then(|raw| {
+        crate::config::AgentSession::recover(&raw, connection, &generation.definition)
+    });
     let attachments = prepared.placements.iter().map(|part| json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content})).collect::<Vec<_>>();
     let grant = json!({"kind":"turn","attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"backend_session":session,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens});
     let bytes = serde_json::to_vec(&grant)
@@ -343,7 +346,13 @@ pub(super) async fn drive(
                         partial_attempts: Vec::new(),
                         delegated: Some(adoption::DelegatedFinish {
                             operation: operation.clone(),
-                            backend_session: session.clone(),
+                            backend_session: session.clone().map(|reference| {
+                                crate::config::AgentSession::bind(
+                                    connection,
+                                    &generation.definition,
+                                    reference,
+                                )
+                            }),
                             tool_results: output.tool_results.clone(),
                         }),
                     };

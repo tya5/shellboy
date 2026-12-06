@@ -263,6 +263,7 @@ pub struct Connection {
 }
 mod agent_connection;
 pub use agent_connection::AgentConnection;
+pub(crate) use agent_connection::AgentSession;
 mod model_filter;
 pub use model_filter::ModelFilter;
 
