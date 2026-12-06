@@ -567,18 +567,6 @@ impl Control {
         self.change_clock.live_text_guard(thread, "fixture-attempt")
     }
     #[cfg(test)]
-    pub(crate) fn fixture_selected_reply(&self, thread: &str, reply: String, text: &str) {
-        self.change_clock.reserve_reply(
-            thread,
-            "target-run",
-            "target-run",
-            "fixture-attempt",
-            reply,
-        );
-        let live = self.fixture_live_text(thread);
-        assert!(live.record(0, text, false));
-    }
-    #[cfg(test)]
     pub(crate) fn expire_saved_event_cursor_for_test(&self) {
         for i in 0..=change_clock::MAX_CHANGE_THREADS {
             self.change_clock.record(&format!("fixture-gap-{i}"));

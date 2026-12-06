@@ -120,6 +120,9 @@ pub mod usage_totals;
 
 pub(crate) mod readback;
 #[cfg(test)]
+#[path = "../tests/support/streaming_provider.rs"]
+mod test_streaming_provider;
+#[cfg(test)]
 #[path = "../tests/support/watchdog.rs"]
 pub(crate) mod test_watchdog;
 pub(crate) mod thread_header;

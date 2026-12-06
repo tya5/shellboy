@@ -350,6 +350,27 @@ impl LiveRegistry {
         }
     }
 
+    // Snapshot the optional presentation binding before queuing a writer cut.
+    // The registry may itself be waiting for writer work.
+    pub(super) async fn capture_foreground(
+        &self,
+        thread: String,
+    ) -> impl Fn(&str, &str) -> Result<Option<String>, ()> + use<> {
+        let drivers = self.drivers.lock().await;
+        let binding = drivers.get(&thread).map(|slot| {
+            (
+                slot.run_id.clone(),
+                Self::foreground_in(&drivers, &thread, &slot.run_id),
+            )
+        });
+        move |requested, run| match &binding {
+            _ if requested != thread => Err(()),
+            Some((captured, execution)) if captured == run => execution.clone(),
+            Some(_) => Err(()),
+            None => Ok(None),
+        }
+    }
+
     /// Only for read-only WAL inspections on the blocking inspection lane.
     /// Registry holders can await the writer, so never call from that worker.
     pub(super) fn inspect_foreground(&self, thread: &str, run: &str) -> Result<Option<String>, ()> {

@@ -29,26 +29,46 @@ impl MessageHolds {
         Self(Arc::new(LiveRegistry::default()))
     }
 
-    /// Project only the supplied rows, reusing the driver's ordered admission
-    /// plan and one live binding observation per Turn in this read snapshot.
+    pub(crate) async fn capture_foreground(
+        &self,
+        thread: String,
+    ) -> impl Fn(&str, &str) -> Result<Option<String>, ()> + use<> {
+        self.0.capture_foreground(thread).await
+    }
+
     /// Run on the blocking inspection lane, never on the writer.
     pub(crate) fn read<'a>(
         &self,
         db: &rusqlite::Connection,
         messages: impl IntoIterator<Item = &'a str>,
     ) -> rusqlite::Result<Vec<Option<MessageHeldBy>>> {
+        Self::read_with(db, messages, &|thread, run| {
+            self.inspect_foreground(thread, run)
+        })
+    }
+
+    pub(crate) fn inspect_foreground(&self, thread: &str, run: &str) -> Result<Option<String>, ()> {
+        self.0.inspect_foreground(thread, run)
+    }
+
+    /// Reuse the driver's admission plan with one foreground binding per Turn.
+    pub(crate) fn read_with<'a>(
+        db: &rusqlite::Connection,
+        messages: impl IntoIterator<Item = &'a str>,
+        foreground: &impl Fn(&str, &str) -> Result<Option<String>, ()>,
+    ) -> rusqlite::Result<Vec<Option<MessageHeldBy>>> {
         let mut turns = TurnDecisions::new();
         messages
             .into_iter()
-            .map(|id| self.read_one(db, id, &mut turns))
+            .map(|id| Self::read_one(db, id, &mut turns, foreground))
             .collect()
     }
 
     fn read_one(
-        &self,
         db: &rusqlite::Connection,
         message: &str,
         turns: &mut TurnDecisions,
+        foreground: &impl Fn(&str, &str) -> Result<Option<String>, ()>,
     ) -> rusqlite::Result<Option<MessageHeldBy>> {
         let row = db
             .query_row(
@@ -96,7 +116,7 @@ impl MessageHolds {
             Entry::Vacant(entry) => {
                 let (thread, run, turn) = entry.key();
                 let (_, plan) = super::plan_turn_input(db, thread, turn, &now())?;
-                let blocker = match self.0.inspect_foreground(thread, run) {
+                let blocker = match foreground(thread, run) {
                     Ok(execution) => phase(db, thread, run, turn, execution)?,
                     Err(()) => Some(MessageHeldBy::Unknown),
                 };

@@ -1552,7 +1552,7 @@ mod current_view {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn current_view_read_does_not_require_writer_admission() {
+    async fn ordinary_history_and_receipts_do_not_require_writer_admission() {
         let root = tempfile::tempdir().unwrap();
         let owner = DataOwner::start(None, Some(root.path().join("data")), root.path().into())
             .await
@@ -1598,7 +1598,24 @@ mod current_view {
             .await
             .unwrap()
             .unwrap();
-        let view = refresh(&send, &incoming, 3, 8, vec![]).await;
+        let window = crate::test_watchdog::watchdog(
+            "ordinary HistoryWindow while writer held",
+            selected_owner(&control).call::<shellboy_protocol::history_reply::HistoryWindow>(
+                crate::protocol::Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                    thread_id: "t".into(),
+                    before: 1,
+                    after: 0,
+                    ordinal: None,
+                    node_id: None,
+                    expect_node_id: None,
+                    include_observation: true,
+                    observe_node_ids: vec![],
+                    items: false,
+                    excerpt_chars: 0,
+                }),
+            ),
+        )
+        .await;
         let receipts = crate::test_watchdog::watchdog(
             "receipt read while writer held",
             Native::read_receipt_states(selected_owner(&control), &["held-paired".into()]),
@@ -1610,17 +1627,8 @@ mod current_view {
             receipts.unwrap().unwrap(),
             [("held-paired".into(), ReceiptStatus::Held)]
         );
-        let UiUpdate::CurrentView {
-            details, history, ..
-        } = view
-        else {
-            unreachable!()
-        };
-        assert_eq!(details.title, "paired saved name");
-        let UiUpdate::History { pending, .. } = *history else {
-            panic!("paired history")
-        };
-        assert_eq!(pending.items[0].message_id, "held-paired");
+        let observation = window.unwrap().unwrap().observation.unwrap();
+        assert_eq!(observation.pending.items[0].message_id, "held-paired");
         send.try_send(UiAction::Quit).unwrap();
         finish_bridge(bridge, &incoming).await;
         dispatcher.await.unwrap();

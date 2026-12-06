@@ -343,13 +343,19 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
 async fn selected_reply_recovers_through_native_dispatch_without_another_provider_event() {
     use crate::{
         ipc::{Invocation, LocalServer},
-        protocol::{ApiError, Command, ErrorCode, Response},
-        tui_attached_fixture::unbound_fixture,
+        protocol::{
+            ApiError, Command, Deliver, ErrorCode, MessageSendArgs, Response, ThreadCreateArgs,
+        },
+        test_streaming_provider::{provider, sse},
+        tui_attached_fixture::fixture_at,
     };
     use ratatui::{Terminal, backend::TestBackend};
+    use serde_json::json;
     use shellboy_tui::ui::{UiState, draw};
-    let (root, owner, control) = unbound_fixture("en").await;
-    let reply = uuid::Uuid::new_v4().to_string();
+    let (url, mut model_requests, model_server) = provider().await;
+    let (root, owner, control) = fixture_at("en", &url).await;
+    let data_dir = owner.loaded.data_dir.clone();
+    let text = "continuously visible answer";
     let (rpc, mut calls) = tokio::sync::mpsc::channel::<Invocation>(16);
     let server = LocalServer::bind(&owner, rpc).await.unwrap();
     let (dispatch, requests) = tokio::sync::mpsc::channel(16);
@@ -384,9 +390,28 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
         owner,
         server,
     ));
+    let created = crate::ipc::call(
+        &data_dir,
+        Command::ThreadCreate(ThreadCreateArgs {
+            agents: None,
+            cwd: None,
+            parent_thread_id: None,
+            connection: None,
+            model: None,
+            effort: None,
+        }),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let thread = created.result.expect("created Thread")["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let mut incoming = Some(incoming);
     let mut selected = None;
-    for action in ui.select_thread("thread".into()) {
+    for action in ui.select_thread(thread.clone()) {
         if let UiAction::SelectThread {
             generation,
             reply_scope,
@@ -407,41 +432,54 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
         loop {
             let update = next_on_blocking_worker(&mut incoming, &deadline).await;
             let selected = matches!(&update, UiUpdate::History { thread_id, generation: g, .. }
-                if thread_id == "thread" && *g == generation);
+                if thread_id == &thread && *g == generation);
             ui.apply(update);
             if selected {
                 break;
             }
         }
-        control.fixture_selected_reply("thread", reply.clone(), "continuously visible answer");
-        send.try_send(UiAction::RenderWidth { width: 80 }).unwrap();
-        let mut painted = false;
+        let admitted = crate::ipc::call(&data_dir, Command::MessageSend(MessageSendArgs {
+            max_model_requests: None, resume_recovery: false, human: false, sender_label: None,
+            deliver: Deliver::Next, thread_id: Some(thread.clone()), text: "Show a reply".into(),
+        }), None, None).await.unwrap();
+        assert!(admitted.ok, "{:?}", admitted.error);
+        let provider = model_requests.recv().await.unwrap();
+        assert!(provider.body["input"].is_array());
+        provider.delta(text);
+        let mut reply = None;
         let mut failed = false;
         loop {
             let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-            let first = matches!(&update, UiUpdate::CurrentView { reply: Some(cut), .. }
-                if cut.requested.is_none() && cut.successor.as_ref().is_some_and(|(stamp, _)| stamp.reply_id == reply));
+            let first = match &update {
+                UiUpdate::CurrentView { reply: Some(cut), .. } if cut.requested.is_none() =>
+                    cut.successor.as_ref().map(|(stamp, _)| stamp.reply_id.clone()),
+                _ => None,
+            };
             let refusal = matches!(&update, UiUpdate::LoadFailed { message, .. }
                 if message.contains("fixture observation refused"));
             let recovered = matches!(&update, UiUpdate::CurrentView { reply: Some(cut), .. }
-                if cut.requested.as_ref().is_some_and(|stamp| stamp.reply_id == reply)
+                if cut.requested.as_ref().is_some_and(|stamp| Some(&stamp.reply_id) == reply.as_ref())
                 && matches!(cut.disposition, Some(shellboy_protocol::history_reply::ReplyDisposition::Live)));
             ui.apply(update);
-            if first || painted {
+            if first.is_some() || reply.is_some() {
                 let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
                 let visible = frame.buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
-                assert_eq!(visible.matches("continuously visible answer").count(), 1);
-            }
-            if first && !painted {
-                painted = true;
-                send.try_send(UiAction::RenderWidth { width: 81 }).unwrap();
+                let count = visible.matches(text).count();
+                if reply.is_some() {
+                    assert_eq!(count, 1);
+                } else if count == 1 {
+                    reply = first;
+                    send.try_send(UiAction::RenderWidth { width: 81 }).unwrap();
+                } else {
+                    assert_eq!(count, 0);
+                }
             }
             if refusal {
-                assert!(painted);
+                assert!(reply.is_some());
                 failed = true;
                 assert!(pending(), "native refusal must not cover the selected demand");
                 // A tool refresh provides an ordinary observation opportunity without waking reply demand.
-                send.try_send(UiAction::RefreshTools { thread_id: "thread".into(), generation,
+                send.try_send(UiAction::RefreshTools { thread_id: thread.clone(), generation,
                     revision: 1, view_revision: 0, anchor: None, nodes: vec![] }).unwrap();
             }
             if failed && recovered {
@@ -449,11 +487,29 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
                 break;
             }
         }
+        provider.raw(sse(&json!({"type":"response.completed","response":{
+            "id":"native-reply", "status":"completed", "output":[{"type":"message", "role":"assistant",
+                "status":"completed", "content":[{"type":"output_text","text":text}]}]
+        }})));
+        drop(provider);
+        loop {
+            let update = next_on_blocking_worker(&mut incoming, &deadline).await;
+            let saved = matches!(&update, UiUpdate::CurrentView { reply: Some(cut), .. }
+                if cut.requested.as_ref().is_some_and(|stamp| Some(&stamp.reply_id) == reply.as_ref())
+                && matches!(cut.disposition, Some(shellboy_protocol::history_reply::ReplyDisposition::Saved { window_matches: true, .. })));
+            ui.apply(update);
+            let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+            let visible = frame.buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
+            assert_eq!(visible.matches(text).count(), 1);
+            if saved { break; }
+        }
     }).await.unwrap();
     send.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming.unwrap()).await;
     relay.await.unwrap();
     serving.await.unwrap();
+    model_server.abort();
+    assert!(model_server.await.unwrap_err().is_cancelled());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
