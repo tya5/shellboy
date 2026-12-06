@@ -3685,7 +3685,7 @@ async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() 
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
         let config = root.path().join("config.toml");
-        std::fs::write(&config, "").unwrap();
+        std::fs::write(&config, CLI_OWNER_CONFIG).unwrap();
         let cli = || {
             let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"));
             cmd.env_clear()
