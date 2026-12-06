@@ -58,19 +58,13 @@ are user data and the filter leaves them unchanged; no sequence is stripped.
 The existing UTF-8 text decoding remains unchanged, including its replacement
 of invalid bytes. Outside paste, a response is accepted only while its corresponding query is outstanding,
 and each query consumes at most one response. A matching sequence after the
-query is answered or when none was sent remains ordinary input. Plain DSR's
-`ESC [ 1 ; 2 R` collides with Shift+F3 on some terminals. Prefer DEC-private
-DSR (`ESC [ ? 6 n`, response `ESC [ ? row ; column R`) on terminals that
-support it without collision. Where it cannot be distinguished, the outstanding
-query rule bounds a collision to one key while that query is pending. This does
-not use a timeout to turn an unmeasured capability into a guess. A terminal reply
-interleaved within a paste block is treated as pasted data; terminals are
-assumed not to interleave their replies within a paste in practice.
-No response leaves the capability unmeasured indefinitely. A successful width measurement becomes known and causes one
-redraw when layout changes. The last successful width per terminal program and
-version (or TERM) is only an initial baseline; a new successful measurement
-refreshes it. Unknown identity and guesses are never cached. If no cache exists,
-use conservative fallback glyphs and widths. No user width setting exists.
+query is answered or when none was sent remains ordinary input. Standard CPR
+must match the probe row, which cannot be confused with the row encoded by
+modified F3. A response inside a paste block is treated as pasted data; terminals
+are assumed not to interleave their replies within a paste in practice.
+No response leaves the capability unmeasured. A successful width measurement
+requests one redraw when layout changes. Until then use conservative fallback
+glyphs and widths; no width is persisted or guessed. No user width setting exists.
 Neither locale nor terminal name infers width. F1 help reports the result;
 diagnostics record measured mismatch with upstream Ratatui.
 

@@ -45,8 +45,8 @@ impl Decoder {
         if measure_width {
             self.filter.expect(Kind::Cursor);
             self.filter.expect(Kind::Cursor);
-            // Save/restore the cursor and erase the probe before the first frame.
-            b"\x1b[?u\x1b[c\x1b7\x1b[11;1H\xc2\xb7\x1b[?6n\xc2\xb7\x1b[?6n\x1b[2K\x1b8"
+            // Match CPR on row 11, away from the row-1 modified F3 sequence.
+            b"\x1b[?u\x1b[c\x1b7\x1b[11;1H\xc2\xb7\x1b[6n\xc2\xb7\x1b[6n\x1b[2K\x1b8"
         } else {
             b"\x1b[?u\x1b[c"
         }
@@ -56,11 +56,7 @@ impl Decoder {
             Kind::Keyboard => self.keyboard = Capability::Measured(true),
             Kind::DeviceAttributes => self.attributes = Capability::Measured(true),
             Kind::Cursor => {
-                if reply.values[0] != 11 {
-                    self.cursor.push(0);
-                } else {
-                    self.cursor.push(reply.values[1]);
-                }
+                self.cursor.push(reply.values[1]);
                 if self.cursor.len() == 2 {
                     self.width = match self.cursor.as_slice() {
                         [2, 3] => Capability::Measured(1),
@@ -232,7 +228,7 @@ mod tests {
     fn keyboard_flags_never_wait_for_device_attributes() {
         let mut decoder = Decoder::default();
         decoder.queries(true);
-        for fragment in b"a\x1b[?1ub\x1b[?11;2Rc\x1b[?11;3Rd".chunks(1) {
+        for fragment in b"a\x1b[?1ub\x1b[11;2Rc\x1b[11;3Rd".chunks(1) {
             decoder.feed(fragment);
         }
         assert_eq!(typed(&mut decoder), "abcd");
@@ -247,12 +243,12 @@ mod tests {
     fn paste_uses_existing_lossy_utf8_and_never_consumes_query_replies() {
         let mut decoder = Decoder::default();
         decoder.queries(true);
-        for fragment in b"\x1b[200~\xff\x1b[?1u\x1b[?11;2R\x1b[201~".chunks(2) {
+        for fragment in b"\x1b[200~\xff\x1b[?1u\x1b[11;2R\x1b[201~".chunks(2) {
             decoder.feed(fragment);
         }
         assert_eq!(
             decoder.events.pop_front(),
-            Some(Event::Paste("\u{fffd}\x1b[?1u\x1b[?11;2R".into()))
+            Some(Event::Paste("\u{fffd}\x1b[?1u\x1b[11;2R".into()))
         );
         assert_eq!(decoder.keyboard, Capability::Unmeasured);
         assert_eq!(decoder.width, Capability::Unmeasured);
@@ -261,10 +257,10 @@ mod tests {
     fn partial_reply_survives_idle_without_releasing_its_tail_as_keys() {
         let mut decoder = Decoder::default();
         decoder.queries(true);
-        decoder.feed(b"\x1b[?11;");
+        decoder.feed(b"\x1b[11;");
         decoder.finish_escape();
         assert!(decoder.events.is_empty());
-        decoder.feed(b"3R\x1b[?11;5Rz");
+        decoder.feed(b"3R\x1b[11;5Rz");
         assert_eq!(decoder.width, Capability::Measured(2));
         assert_eq!(typed(&mut decoder), "z");
     }
@@ -303,13 +299,15 @@ mod tests {
             )))
         );
         assert_eq!(decoder.width, Capability::Unmeasured);
+        decoder.feed(b"\x1b[11;2R\x1b[11;3R");
+        assert_eq!(decoder.width, Capability::Measured(1));
     }
 
     #[test]
     fn inconsistent_measurement_is_not_a_guess() {
         let mut decoder = Decoder::default();
         decoder.queries(true);
-        decoder.feed(b"\x1b[?11;2R\x1b[?11;5R");
+        decoder.feed(b"\x1b[11;2R\x1b[11;5R");
         assert_eq!(decoder.width, Capability::Unmeasured);
     }
 }

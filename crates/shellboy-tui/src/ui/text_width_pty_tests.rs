@@ -129,7 +129,7 @@ fn run_fixture(replies: &[u8]) -> String {
                 .any(|w| w == b"FRAME_WRITTEN")
         {
             assert!(
-                output.windows(b"\x1b[?6n".len()).any(|w| w == b"\x1b[?6n"),
+                output.windows(b"\x1b[6n".len()).any(|w| w == b"\x1b[6n"),
                 "queries precede frame"
             );
             master.write_all(replies).unwrap();
@@ -167,7 +167,7 @@ fn first_frame_and_input_do_not_wait_for_any_capability_reply() {
 }
 #[test]
 fn keyboard_reply_without_da_and_late_width_preserve_input() {
-    let output = run_fixture(b"\x1b[?1u\x1b[?11;2R\x1b[?11;3R");
+    let output = run_fixture(b"\x1b[?1u\x1b[11;2R\x1b[11;3R");
     assert!(
         output.contains("PROBE_RESULT=Some(1);KEYBOARD=true;TYPED=\"ab\""),
         "{output}"
@@ -176,8 +176,8 @@ fn keyboard_reply_without_da_and_late_width_preserve_input() {
 #[test]
 fn wide_inconsistent_and_paste_observations_are_distinct() {
     for (reply, expected) in [
-        (b"\x1b[?11;3R\x1b[?11;5R".as_slice(), "Some(2)"),
-        (b"\x1b[?11;2R\x1b[?11;5R".as_slice(), "None"),
+        (b"\x1b[11;3R\x1b[11;5R".as_slice(), "Some(2)"),
+        (b"\x1b[11;2R\x1b[11;5R".as_slice(), "None"),
         (b"\x1b[200~x\x1b[?1u\x1b[201~".as_slice(), "None"),
     ] {
         let output = run_fixture(reply);

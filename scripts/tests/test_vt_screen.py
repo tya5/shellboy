@@ -15,8 +15,8 @@ class VtScreenTests(unittest.TestCase):
         screen.feed('u')
         self.assertTrue(screen.text().startswith('ready'))
 
-    def test_private_cursor_query_is_ignored_across_every_split(self):
-        query = '\x1b[?6n'
+    def test_cursor_query_is_ignored_across_every_split(self):
+        query = '\x1b[6n'
         for split in range(len(query) + 1):
             screen = vt.Screen(12, 2)
             screen.feed('ready' + query[:split])
