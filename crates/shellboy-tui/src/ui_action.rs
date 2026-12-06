@@ -102,6 +102,12 @@ pub enum UiAction<C> {
         generation: u64,
         attempt_ids: Vec<String>,
     },
+    AcceptPreviewResync {
+        thread_id: String,
+        generation: u64,
+        observed: Vec<String>,
+        visible: Vec<String>,
+    },
     RefreshTools {
         thread_id: String,
         generation: u64,

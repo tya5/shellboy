@@ -21,6 +21,49 @@ pub(super) struct Query {
     pub attempt_ids: Vec<String>,
 }
 
+/// The first pass covers every ID; inconclusive IDs only rotate on normal demand.
+pub(super) struct PreviewResync {
+    pub thread: String,
+    pub generation: u64,
+    unserved: std::collections::VecDeque<String>,
+    recheck: std::collections::VecDeque<String>,
+}
+
+impl PreviewResync {
+    pub fn new(thread: String, generation: u64, ids: Vec<String>) -> Self {
+        Self {
+            thread,
+            generation,
+            unserved: ids.into(),
+            recheck: Default::default(),
+        }
+    }
+
+    pub fn batch(&self) -> Vec<String> {
+        let queue = if self.unserved.is_empty() {
+            &self.recheck
+        } else {
+            &self.unserved
+        };
+        queue
+            .iter()
+            .take(shellboy_protocol::history_reply::MAX_HISTORY_ATTEMPT_IDS)
+            .cloned()
+            .collect()
+    }
+
+    pub fn accept(&mut self, observed: &[String], visible: &[String]) -> bool {
+        self.unserved
+            .retain(|id| visible.contains(id) && !observed.contains(id));
+        self.recheck
+            .retain(|id| visible.contains(id) && !observed.contains(id));
+        // Ignore results for an unrelated read or an ID the new selection did not request.
+        self.recheck
+            .extend(observed.iter().filter(|id| visible.contains(id)).cloned());
+        !observed.is_empty() && !self.unserved.is_empty()
+    }
+}
+
 /// Pinned tool nodes outside the window share its observation, at most 128.
 const TOOL_SCOPE_NODES: usize = 128;
 

@@ -633,7 +633,6 @@ impl<H: Host> ThreadView<H> {
             .filter(|node| {
                 self.provisional_nodes.contains(&node.node_id) && node.role != "received_response"
             })
-            .take(shellboy_protocol::history_reply::MAX_HISTORY_ATTEMPT_IDS)
             .map(|node| node.node_id.clone())
             .collect()
     }
@@ -1796,17 +1795,6 @@ impl<H: Host> ThreadView<H> {
                 .into_vec();
         }
         (old - self.nodes.capacity()) * std::mem::size_of::<UiNode>()
-    }
-    pub(super) fn current_uncommitted_preview(&self) -> Option<String> {
-        self.nodes
-            .iter()
-            .rev()
-            .find(|node| {
-                self.provisional_nodes.contains(&node.node_id)
-                    && !self.committed_nodes.contains_key(&node.node_id)
-                    && node.role != "received_response"
-            })
-            .map(|node| node.node_id.clone())
     }
     /// Committed preview IDs name attempts, not history nodes. An offscreen
     /// preview can be dropped as a unit once its canonical source is saved;

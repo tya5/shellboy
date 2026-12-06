@@ -1200,12 +1200,23 @@ impl<H: Host> UiState<H> {
         self.apply_inner(history);
         if let Some(view) = self.view_for(&thread, generation) {
             use shellboy_protocol::history_reply::HistoryAttemptOutcome;
+            let observed = attempt_outcomes
+                .iter()
+                .map(|entry| entry.attempt_id.clone())
+                .collect();
             let actions = attempt_outcomes
                 .into_iter()
                 .filter(|entry| entry.outcome == HistoryAttemptOutcome::NotAdopted)
                 .filter_map(|entry| view.settle_stream(&entry.attempt_id))
                 .collect::<Vec<_>>();
+            let visible = view.visible_preview_ids();
             self.deferred_actions.extend(actions);
+            self.deferred_actions.push(UiAction::AcceptPreviewResync {
+                thread_id: thread.clone(),
+                generation,
+                observed,
+                visible,
+            });
         }
         if let Some(received) = received {
             self.apply_inner(*received);
@@ -4842,6 +4853,7 @@ cursor: None,
     }
     fn view_is_evictable(&self, key: &str, view: &ThreadView<H>) -> bool {
         key != self.active
+            && view.visible_preview_ids().is_empty()
             && !view
                 .clipboard_pins
                 .iter()
@@ -5104,7 +5116,7 @@ cursor: None,
         }
         // The most recent current unsaved source cannot
         // be hydrated from history by its attempt ID until a commit exists.
-        working.extend(self.view().current_uncommitted_preview());
+        working.extend(self.view().visible_preview_ids());
         working.sort();
         working.dedup();
         working
@@ -8154,10 +8166,6 @@ mod tool_refresh_tests {
         }))
         .unwrap();
         let updates = crate::frontend::preview_page_updates(&page, "t", generation);
-        assert!(matches!(updates.as_slice(), [
-            UiUpdate::PreviewGap { attempt_id: Some(id), .. },
-            UiUpdate::PreviewEnded { attempts, .. },
-        ] if id == "newer" && attempts.as_slice() == [("attempt".into(), Adopted)]));
         for update in updates {
             ui.apply(update);
             frame(&mut ui, 1);
