@@ -184,7 +184,14 @@ pub(super) async fn read_in_child(
     let probe = control.file_read_probe.lock().unwrap().take();
     #[cfg(all(test, unix))]
     if let Some(mut probe) = probe {
-        return finish_child(&mut probe.child, &request, stop, disconnected, Some(probe.reap)).await;
+        return finish_child(
+            &mut probe.child,
+            &request,
+            stop,
+            disconnected,
+            Some(probe.reap),
+        )
+        .await;
     }
     let exe = std::env::current_exe().map_err(|_| read_failed())?;
     let mut child = tokio::process::Command::new(exe)
@@ -195,7 +202,15 @@ pub(super) async fn read_in_child(
         .kill_on_drop(true)
         .spawn()
         .map_err(|_| read_failed())?;
-    finish_child(&mut child, &request, stop, disconnected, #[cfg(all(test, unix))] None).await
+    finish_child(
+        &mut child,
+        &request,
+        stop,
+        disconnected,
+        #[cfg(all(test, unix))]
+        None,
+    )
+    .await
 }
 
 #[cfg(all(test, unix))]
@@ -251,7 +266,9 @@ async fn finish_child(
                 let _ = probe.before_wait.send(());
                 let _ = probe.permit_wait.await;
                 Some(probe.after_wait)
-            } else { None };
+            } else {
+                None
+            };
             child.wait().await.map_err(|_| read_failed())?;
             #[cfg(all(test, unix))]
             if let Some(reaped) = probe {
@@ -276,14 +293,20 @@ pub fn run_file_read_child() -> std::process::ExitCode {
     let run = || -> Option<()> {
         let runtime = tokio::runtime::Builder::new_current_thread().build().ok()?;
         runtime.block_on(async {
-            let request: Request = crate::protocol::read_frame(&mut tokio::io::stdin()).await.ok()??;
+            let request: Request = crate::protocol::read_frame(&mut tokio::io::stdin())
+                .await
+                .ok()??;
             request.validate().ok()?;
-            let Command::FileRead(args) = request.command else { return None };
+            let Command::FileRead(args) = request.command else {
+                return None;
+            };
             let reply = match read(args, &request.operation_id) {
                 Ok(page) => Response::success(request.operation_id, page),
                 Err(error) => Response::failure(request.operation_id, error),
             };
-            crate::protocol::write_frame(&mut tokio::io::stdout(), &reply).await.ok()
+            crate::protocol::write_frame(&mut tokio::io::stdout(), &reply)
+                .await
+                .ok()
         })
     };
     if run().is_some() {
@@ -299,9 +322,14 @@ mod tests {
     use std::process::Stdio;
 
     fn request(id: String) -> Request {
-        Request::new(id, Command::FileRead(FileReadArgs {
-            path: "/fixture".into(), offset: 0, expected: None,
-        }))
+        Request::new(
+            id,
+            Command::FileRead(FileReadArgs {
+                path: "/fixture".into(),
+                offset: 0,
+                expected: None,
+            }),
+        )
     }
 
     #[tokio::test]
@@ -349,10 +377,24 @@ mod tests {
     async fn file_read_reaps_after_bad_child_frame() {
         let mut child = tokio::process::Command::new("/bin/sh")
             .args(["-c", "printf '\\000\\000\\000\\000'; exec sleep 60"])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
-        let error = tokio::time::timeout(std::time::Duration::from_secs(5), finish_child(
-            &mut child, &request("probe".into()), &CancellationToken::new(), &CancellationToken::new(), None,
-        )).await.unwrap().unwrap_err();
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            finish_child(
+                &mut child,
+                &request("probe".into()),
+                &CancellationToken::new(),
+                &CancellationToken::new(),
+                None,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
         assert_eq!(error.code, ErrorCode::IoFailed);
         assert!(child.id().is_none());
     }
