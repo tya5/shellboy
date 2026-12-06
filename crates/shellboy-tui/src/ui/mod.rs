@@ -8120,7 +8120,7 @@ mod tool_refresh_tests {
             ["saved"]
         );
         assert!(
-            matches!(ui.take_deferred_actions().as_slice(), [UiAction::PreviewSettled {attempt_id, ..}] if attempt_id == "attempt"),
+            matches!(ui.take_deferred_actions().as_slice(), [UiAction::PreviewSettled {attempt_id, ..}] if attempt_id == "preview"),
             "viewport replacement settles exactly once without a second read"
         );
         ui.apply(receive());
