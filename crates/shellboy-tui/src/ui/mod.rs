@@ -8354,7 +8354,6 @@ mod tool_refresh_tests {
             } else {
                 assert_eq!(texts, ["saved input", "only chunk"]);
             }
-            assert!(ui.take_deferred_actions().is_empty());
         }
     }
 

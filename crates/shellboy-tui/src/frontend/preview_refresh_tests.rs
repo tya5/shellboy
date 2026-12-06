@@ -172,6 +172,46 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         assert!(!rendered(&mut ui).contains("next answer"));
         flush(&mut ui);
 
+        // B is unqualified against the current saved tail and has never
+        // rendered. Its exact end must win over a later matching History page.
+        let staged = |key: &str, text: &str, tail: Option<&str>| UiUpdate::Stream {
+            thread_id:"fixture".into(),generation,node_id:key.into(),role:"assistant".into(),
+            text:text.into(),base_char_offset:0,total_chars:text.len(),reasoning_ranges:vec![],
+            presentation:crate::presentation::NodePresentation {
+                preview_source:Some(crate::presentation::PreviewSource {input_through_node_id:tail.map(str::to_owned)}),
+                ..Default::default()
+            },ack:Some(Arc::new(tokio::sync::Notify::new())),
+        };
+        ui.apply(staged("pending", "pending predecessor", None));
+        ui.apply(staged("unqualified", "must not return", Some("saved-answer")));
+        assert!(rendered(&mut ui).contains("pending predecessor"));
+        assert!(!rendered(&mut ui).contains("must not return"));
+        flush(&mut ui);
+        let (pending, reply) = deadline.receive(&requests).unwrap();
+        assert_eq!(pending, ["pending"]);
+        deliver_events(&mut ui, "text", json!([{"thread_id":"fixture","attempt_id":"unqualified",
+            "gap":true,"deltas":[],"input_through_node_id":"saved-answer"}]), Value::Null);
+        reject(&mut ui, "unqualified");
+        assert!(rendered(&mut ui).contains("pending predecessor"));
+        flush(&mut ui);
+        reply.send(Ok(page(&pending, false, 3, Some("pending")))).unwrap();
+        ui.apply(current("matching tail after staged rejection"));
+        let after = rendered(&mut ui);
+        assert_eq!(after.matches("retained answer").count(), 1);
+        assert!(!after.contains("pending predecessor"));
+        assert!(!after.contains("must not return"));
+        flush(&mut ui);
+        // A fresh gap must reach the owner directly: neither retired key can
+        // generate a second lookup or hold this request behind itself.
+        ui.apply(staged("fresh", "fresh response", Some("saved-answer")));
+        gap(&mut ui);
+        flush(&mut ui);
+        let (fresh, reply) = deadline.receive(&requests).unwrap();
+        assert_eq!(fresh, ["fresh"]);
+        reply.send(Ok(page(&fresh, true, 4, None))).unwrap();
+        ui.apply(current("fresh rejection"));
+        flush(&mut ui);
+
         ui.apply(stream("first", "retained answer"));
         assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
         ui.apply(stream("second", "new answer"));
@@ -194,7 +234,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
         let (retry, reply) = deadline.receive(&requests).unwrap();
         assert_eq!(retry, ["first"]);
-        reply.send(Ok(page(&retry, false, 3, None))).unwrap();
+        reply.send(Ok(page(&retry, false, 5, None))).unwrap();
         ui.apply(current("inconclusive retry"));
         flush(&mut ui);
         assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
@@ -202,7 +242,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         send.try_send(UiAction::LoadHistory {thread_id:"fixture".into(), generation, before_cursor:None}).unwrap();
         let (ordinary, reply) = deadline.receive(&requests).unwrap();
         assert!(ordinary.is_empty());
-        reply.send(Ok(page(&ordinary, false, 4, Some("first")))).unwrap();
+        reply.send(Ok(page(&ordinary, false, 6, Some("first")))).unwrap();
         loop {
             let update = deadline.receive(&incoming).unwrap();
             let saved = matches!(&update, UiUpdate::History {nodes,..} if nodes.iter().any(|node| node.node_id == "saved-answer"));
@@ -217,7 +257,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
 
         let (stale, reply) = deadline.receive(&requests).unwrap();
         assert_eq!(stale, ["second"]);
-        reply.send(Ok(page(&stale, true, 5, None))).unwrap();
+        reply.send(Ok(page(&stale, true, 7, None))).unwrap();
         let stale = current("stale completion");
         for action in ui.select_thread("other".into()) { send.try_send(action).unwrap(); }
         ui.apply(stale);
@@ -226,50 +266,11 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         assert!(rendered(&mut ui).contains("new answer"));
         let (reactivated, reply) = deadline.receive(&requests).unwrap();
         assert_eq!(reactivated, ["second"]);
-        reply.send(Ok(page(&reactivated, true, 6, None))).unwrap();
+        reply.send(Ok(page(&reactivated, true, 8, None))).unwrap();
         ui.apply(current("reactivated rejection"));
         assert!(!rendered(&mut ui).contains("new answer"));
         flush(&mut ui);
 
-        // B is unqualified against the current saved tail and has never
-        // rendered. Its exact end must win over a later matching History page.
-        let generation = ui.view().generation;
-        let staged = |key: &str, text: &str, tail: Option<&str>| UiUpdate::Stream {
-            thread_id:"fixture".into(),generation,node_id:key.into(),role:"assistant".into(),
-            text:text.into(),base_char_offset:0,total_chars:text.len(),reasoning_ranges:vec![],
-            presentation:crate::presentation::NodePresentation {
-                preview_source:Some(crate::presentation::PreviewSource {input_through_node_id:tail.map(str::to_owned)}),
-                ..Default::default()
-            },ack:Some(Arc::new(tokio::sync::Notify::new())),
-        };
-        ui.apply(staged("pending", "pending predecessor", None));
-        ui.apply(staged("unqualified", "must not return", Some("saved-answer")));
-        assert!(rendered(&mut ui).contains("pending predecessor"));
-        assert!(!rendered(&mut ui).contains("must not return"));
-        flush(&mut ui);
-        let (pending, reply) = deadline.receive(&requests).unwrap();
-        assert_eq!(pending, ["pending"]);
-        deliver_events(&mut ui, "text", json!([{"thread_id":"fixture","attempt_id":"unqualified",
-            "gap":true,"deltas":[],"input_through_node_id":"saved-answer"}]), Value::Null);
-        reject(&mut ui, "unqualified");
-        assert!(rendered(&mut ui).contains("pending predecessor"));
-        flush(&mut ui);
-        reply.send(Ok(page(&pending, false, 7, Some("pending")))).unwrap();
-        ui.apply(current("matching tail after staged rejection"));
-        let after = rendered(&mut ui);
-        assert_eq!(after.matches("retained answer").count(), 1);
-        assert!(!after.contains("pending predecessor"));
-        assert!(!after.contains("must not return"));
-        flush(&mut ui);
-        // A fresh gap must reach the owner directly: neither retired key can
-        // generate a second lookup or hold this request behind itself.
-        ui.apply(staged("fresh", "fresh response", Some("saved-answer")));
-        gap(&mut ui);
-        flush(&mut ui);
-        let (fresh, reply) = deadline.receive(&requests).unwrap();
-        assert_eq!(fresh, ["fresh"]);
-        reply.send(Ok(page(&fresh, true, 8, None))).unwrap();
-        ui.apply(current("fresh rejection"));
 
 
     }).await;
