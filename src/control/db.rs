@@ -7565,8 +7565,6 @@ mod inspection_isolation_tests {
         });
         let id = owner.operation_epoch.mint();
         let operation = start_thread_size(&data, &id);
-        // The existence lookup is shorter than one progress interval. The
-        // first callback runs in the sizing scan, after it pins the snapshot.
         let cancelled = watchdog(
             "writer and public cancel while Thread measurement is inside SQLite",
             async {
