@@ -52,9 +52,10 @@ fn save_delegated_tools(
     attempt: &str,
     group: &str,
     output: &[Value],
-    results: &[DelegatedToolResult],
+    finish: &DelegatedFinish,
 ) -> Result<(), crate::storage::StorageError> {
-    let mut by_call = results
+    let mut by_call = finish
+        .tool_results
         .iter()
         .map(|result| (result.call_id.as_str(), result))
         .collect::<std::collections::HashMap<_, _>>();
@@ -64,7 +65,7 @@ fn save_delegated_tools(
             "Delegated tool calls and results do not match",
         )
     };
-    if by_call.len() != results.len() {
+    if by_call.len() != finish.tool_results.len() {
         return Err(mismatch().into());
     }
     tx.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES(?1,?2,?3,'completed',?4)", params![group,attempt,current.turn,now()])?;
@@ -85,13 +86,17 @@ fn save_delegated_tools(
         let result = by_call.remove(call).ok_or_else(mismatch)?;
         let node = id();
         tx.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state) VALUES(?1,?2,?3,?4,?5,'completed')", params![group,call,ordinal as i64,name,arguments])?;
+        let mut payload = json!({"item":{"type":"function_call_output","call_id":call,"output":result.output},"group_id":group});
+        if let Some(decision) = finish.tool_approvals.get(call) {
+            payload["policy_decision"] = json!(decision);
+        }
         history::append_node(
             tx,
             &current.thread,
             &node,
             Some(&current.turn),
             "tool_result",
-            &json!({"item":{"type":"function_call_output","call_id":call,"output":result.output},"group_id":group}),
+            &payload,
             &now(),
         )?;
         tx.execute(
@@ -203,11 +208,7 @@ pub(super) async fn adopt_answer(
                 history::append_node(&tx,&current.thread,&id(),Some(&current.turn),"event",notice,&now())?;
             }
             let node=id();
-            let mut payload = json!({"output":output,"reasoning_epoch":current.epoch,"group_id":group_id});
-            if let Some((finish, _, _)) = &delegated && !finish.tool_approvals.is_empty() {
-                // History metadata, separate from provider-facing output items.
-                payload["tool_approvals"] = json!(finish.tool_approvals);
-            }
+            let payload = json!({"output":output,"reasoning_epoch":current.epoch,"group_id":group_id});
             history::append_node(&tx,&current.thread,&node,Some(&current.turn),"assistant_response",&payload,&now())?;
             tx.execute("UPDATE node SET cwd=?2 WHERE id=?1",params![node,current.cwd.to_string_lossy()])?;
             if is_output_limited {
@@ -225,7 +226,7 @@ pub(super) async fn adopt_answer(
             for event in &current.events{crate::control::message_delivery::settle_notification_tx(&tx,event,&current.run,Some(&attempt_id))?;}
             let completed = if let Some((finish, _, _)) = &delegated {
                 if let Some(group) = &group_id {
-                    save_delegated_tools(&tx, &index, &current, &attempt_id, group, &output, &finish.tool_results)?;
+                    save_delegated_tools(&tx, &index, &current, &attempt_id, group, &output, finish)?;
                 } else if !finish.tool_results.is_empty() {
                     return Err(ApiError::new(ErrorCode::InvalidArgument, "Delegated tool results have no calls").into());
                 }

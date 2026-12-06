@@ -1660,11 +1660,16 @@ impl Validate for Command {
 }
 
 fn validate_agent_launch_id(execution: &str) -> Result<(), ApiError> {
-    uuid::Uuid::parse_str(execution)
-        .ok()
-        .filter(|uuid| uuid.to_string() == execution)
-        .map(|_| ())
-        .ok_or_else(|| invalid("invalid canonical launch_id"))
+    let nonce = execution.split_once(':').map(|(_, nonce)| nonce);
+    if execution.len() <= MAX_OPAQUE_TOKEN_BYTES
+        && nonce.is_some_and(|nonce| {
+            uuid::Uuid::parse_str(nonce).is_ok_and(|uuid| uuid.to_string() == nonce)
+        })
+    {
+        Ok(())
+    } else {
+        Err(invalid("invalid epoch-qualified launch_id"))
+    }
 }
 
 fn validate_agent_attempt(

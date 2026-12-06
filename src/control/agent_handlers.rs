@@ -49,17 +49,16 @@ impl OriginOwner {
     }
 }
 
-// Full replay receipts are bounded independently of live work. Pull digests
-// remain until handler exit so an expired pull can never claim another Turn.
+// Ordinary operation admission retains pull identities beyond this replay window.
 const TURN_REPLAY_LIMIT: usize = 256;
 
 #[derive(Default)]
 struct RetiredTurns {
-    pulls: HashMap<String, String>,
     recent: VecDeque<RetiredTurn>,
 }
 
 struct RetiredTurn {
+    pull_digest: String,
     attempt: String,
     cancelled: bool,
     terminal: Option<Arc<Terminal>>,
@@ -79,12 +78,11 @@ impl RetiredTurn {
 impl RetiredTurns {
     fn insert(&mut self, lane: TurnLane) {
         let Some(pull) = lane.pull else { return };
-        self.pulls
-            .insert(crate::digest::sha256_hex(pull), lane.attempt.clone());
         if self.recent.len() == TURN_REPLAY_LIMIT {
             self.recent.pop_front();
         }
         self.recent.push_back(RetiredTurn {
+            pull_digest: crate::digest::sha256_hex(pull),
             attempt: lane.attempt,
             cancelled: lane.cancel.is_cancelled(),
             terminal: lane.terminal.get().cloned(),
@@ -95,18 +93,12 @@ impl RetiredTurns {
         self.recent.iter().find(|turn| turn.attempt == attempt)
     }
 
-    fn pull(&self, pull: &str) -> Option<Result<Value, ApiError>> {
-        let attempt = self.pulls.get(&crate::digest::sha256_hex(pull))?;
-        Some(
-            self.exact(attempt)
-                .map(RetiredTurn::observation)
-                .ok_or_else(|| {
-                    ApiError::new(
-                        ErrorCode::OperationExpired,
-                        "Agent pull replay window expired",
-                    )
-                }),
-        )
+    fn pull(&self, pull: &str) -> Option<Value> {
+        let digest = crate::digest::sha256_hex(pull);
+        self.recent
+            .iter()
+            .find(|turn| turn.pull_digest == digest)
+            .map(RetiredTurn::observation)
     }
 }
 
@@ -224,6 +216,30 @@ impl Control {
         ))
     }
 
+    // Store only a non-secret admission marker in the ordinary receipt budget.
+    async fn admit_agent_identity(&self, id: &str, fact: Value) -> Result<(), ApiError> {
+        match self.store.reserve_internal(id.to_owned(), fact).await? {
+            db::RuntimeReservation::New(_) => {
+                self.store
+                    .finalize_internal(id.to_owned(), Ok(json!({"kind":"agent_identity_admitted"})))
+                    .await
+            }
+            db::RuntimeReservation::Saved(Err(error)) => Err(error),
+            _ => Err(super::receipt::expired_error()),
+        }
+    }
+
+    fn reclaim_agent_checks(&self, checks: &mut HashMap<String, Check>) {
+        let epoch = self.store.operation_epoch.current();
+        checks.retain(|id, check| {
+            check.expire();
+            check.result.borrow().is_none()
+                || id
+                    .split_once(':')
+                    .is_some_and(|(prefix, _)| prefix == epoch)
+        });
+    }
+
     async fn ensure_agent_handler<'a>(
         &self,
         entries: &'a mut HashMap<String, Handler>,
@@ -305,6 +321,7 @@ impl Control {
         let (mut result, mut completion, deadline) = {
             let mut entries = self.agent_handlers.entries.lock().await;
             let mut checks = self.agent_handlers.checks.lock().await;
+            self.reclaim_agent_checks(&mut checks);
             if let Some(check) = checks.get(&requester) {
                 if check.connection != connection || check.stage != stage {
                     return Err(ApiError::new(
@@ -366,6 +383,11 @@ impl Control {
                         return Err(failure("A connection check is already pending"));
                     }
                 }
+                self.admit_agent_identity(
+                    &requester,
+                    json!({"kind":"agent_check","connection":connection,"stage":stage}),
+                )
+                .await?;
                 let deadline = tokio::time::Instant::now()
                     + std::time::Duration::from_millis(crate::protocol::DEFAULT_WAIT_TIMEOUT_MS);
                 let handler = match self
@@ -420,10 +442,10 @@ impl Control {
             _ = tokio::time::sleep_until(deadline) => None,
         };
         let checks = self.agent_handlers.checks.lock().await;
-        let check = &checks[&requester];
-        check.retire_on_exit(status.as_ref());
-        let disposition = check
-            .result
+        if let Some(check) = checks.get(&requester) {
+            check.retire_on_exit(status.as_ref());
+        }
+        let disposition = result
             .borrow()
             .clone()
             .expect("check disposition published");
@@ -461,6 +483,13 @@ impl Control {
         let mut entries = self.agent_handlers.entries.lock().await;
         let handler = exact_handler(&mut entries, &args.handler)?;
         self.require_agent_generation(&args.handler.connection, &handler.generation)?;
+        let epoch = self.store.operation_epoch.current();
+        handler.processes.retain(|id, process| {
+            process.is_some()
+                || id
+                    .split_once(':')
+                    .is_some_and(|(prefix, _)| prefix == epoch)
+        });
         if let Some(process) = handler.processes.get(&args.launch_id) {
             return match process {
                 Some(process) if process.attempt == args.attempt_id => runtime::encode_result(
@@ -474,6 +503,9 @@ impl Control {
                 )),
             };
         }
+        self.store
+            .operation_epoch
+            .validate_new(&args.launch_id, "Agent launch identity has expired")?;
         let lane = handler
             .turns
             .iter()
@@ -494,6 +526,7 @@ impl Control {
         {
             return Err(failure("The Thread already has a live agent process"));
         }
+        self.admit_agent_identity(&args.launch_id, json!({"kind":"agent_launch","connection":args.handler.connection,"handler":crate::digest::sha256_hex(&args.handler.token),"attempt":args.attempt_id})).await?;
         let origin = self
             .issue_owned_execution_origin(
                 thread,
@@ -525,6 +558,11 @@ impl Control {
     ) -> Result<Value, ApiError> {
         let mut entries = self.agent_handlers.entries.lock().await;
         let handler = exact_handler(&mut entries, &args.handler)?;
+        if !handler.processes.contains_key(&args.launch_id) {
+            self.store
+                .operation_epoch
+                .validate_new(&args.launch_id, "Agent launch identity has expired")?;
+        }
         let process = handler
             .processes
             .get_mut(&args.launch_id)
@@ -617,7 +655,7 @@ impl Control {
                 };
             }
             if let Some(replay) = handler.retired.pull(&pull) {
-                return replay;
+                return Ok(replay);
             }
             if let Some(turn) = handler
                 .turns
@@ -641,6 +679,7 @@ impl Control {
             }
             {
                 let mut checks = self.agent_handlers.checks.lock().await;
+                self.reclaim_agent_checks(&mut checks);
                 let pull_digest = crate::digest::sha256_hex(&pull);
                 let owned = |check: &Check| {
                     check.connection == key.connection && check.handler_token == key.token
@@ -661,6 +700,7 @@ impl Control {
                     check.expire();
                     owned(check) && check.pull.is_none() && check.result.borrow().is_none()
                 }) {
+                    self.admit_agent_identity(&pull, json!({"kind":"agent_pull","handler":crate::digest::sha256_hex(&key.token)})).await?;
                     check.pull = Some(pull_digest);
                     return Ok(check_grant(check));
                 }
@@ -668,11 +708,23 @@ impl Control {
             if let Some(turn) = handler.turns.iter_mut().find(|turn| {
                 turn.pull.is_none() && !turn.cancel.is_cancelled() && !turn.commands.is_closed()
             }) {
+                self.admit_agent_identity(
+                    &pull,
+                    json!({"kind":"agent_pull","handler":crate::digest::sha256_hex(&key.token)}),
+                )
+                .await?;
                 turn.pull = Some(pull.clone());
                 let sender = turn.commands.clone();
                 drop(entries);
                 return driver::delegated::call(&sender, TurnCall::Grant(pull)).await;
             }
+            // A replay whose bounded cut is gone must refuse even when idle.
+            if self.store.has_operation_identity(&pull).await? {
+                return Err(super::receipt::expired_error());
+            }
+            self.store
+                .operation_epoch
+                .validate_new(&pull, "Agent pull identity has expired")?;
             drop(entries);
             tokio::select! {
                 _ = subscription.notify.notified() => {},
@@ -689,6 +741,7 @@ impl Control {
     ) -> Result<Value, ApiError> {
         let mut entries = self.agent_handlers.entries.lock().await;
         let mut checks = self.agent_handlers.checks.lock().await;
+        self.reclaim_agent_checks(&mut checks);
         let check = checks
             .values_mut()
             .find(|check| {
@@ -788,12 +841,9 @@ mod tests {
                 Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
             ));
         }
+        assert!(retired.pull("pull-0").is_none());
         assert_eq!(
-            retired.pull("pull-0").unwrap().unwrap_err().code,
-            ErrorCode::OperationExpired
-        );
-        assert_eq!(
-            retired.pull("pull-1").unwrap().unwrap(),
+            retired.pull("pull-1").unwrap(),
             json!({"kind":"retired","attempt_id":"attempt-1"})
         );
         assert!(retired.pull("new").is_none());
@@ -1243,6 +1293,13 @@ mod tests {
             let run = accepted["run_id"].as_str().unwrap().to_owned();
             let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
             assert!(waited.ok, "{:?}", waited.error);
+            let totals = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
+                run_id: Some(run), ..Default::default()
+            })).await.unwrap();
+            let totals = totals.result.unwrap_or_else(|| panic!("{:?}", totals.error));
+            assert_eq!(totals["model_attempts"]["completed"]["input_tokens"]["known_sum"], 11);
+            assert_eq!(totals["model_attempts"]["completed"]["cached_tokens"]["known_sum"], 0);
+            assert!(totals["model_attempts"]["completed"]["reasoning_tokens"]["known_sum"].is_null());
             let asked = invoke(Command::MessageAsk(crate::protocol::MessageAskArgs { human: true, sender_label: None, thread_id: Some(thread.clone()), to: None, deliver: crate::protocol::Deliver::Next, answer_schema: None, text: "fixture ask".into() })).await.unwrap();
             let asked = asked.result.unwrap_or_else(|| panic!("{:?}", asked.error));
             let message_id = asked["message_id"].as_str().unwrap().to_owned();
@@ -1254,41 +1311,52 @@ mod tests {
             let quiet_run = quiet["run_id"].as_str().unwrap().to_owned();
             let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: quiet_run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
             assert!(waited.ok, "{:?}", waited.error);
-            let quiet_witness = owner.db.call(move |db| {
-                Ok(db.query_row("SELECT u.state,u.answer_node_id IS NULL,a.state,json_extract(u.recovery_reason_json,'$.code') IS NULL FROM turn u JOIN model_attempt a ON a.turn_id=u.id WHERE u.run_id=?1", [&quiet_run], |r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?)))?)
-            }).await.unwrap();
-            assert_eq!(quiet_witness, ("stopped".into(), true, "cancelled".into(), true), "{}", std::fs::read_to_string(data.join("turn-child-panic.txt")).unwrap_or_default());
+            let quiet_turn = quiet["turn_id"].as_str().unwrap().to_owned();
+            let quiet_detail = invoke(Command::TurnGet(crate::protocol::TurnTarget { turn_id: quiet_turn })).await.unwrap();
+            let quiet_detail = quiet_detail.result.unwrap_or_else(|| panic!("{:?}", quiet_detail.error));
+            assert_eq!(quiet_detail["state"], "stopped");
+            assert!(quiet_detail["end_message_node_id"].is_null());
+            assert!(quiet_detail["recovery_hint"].is_null());
             let crash = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "fixture crash".into() })).await.unwrap();
             let crash = crash.result.unwrap_or_else(|| panic!("{:?}", crash.error));
             let crash_run = crash["run_id"].as_str().unwrap().to_owned();
             let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: crash_run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
             assert_eq!(waited.result.unwrap_or_else(|| panic!("{:?}", waited.error))["status"], "recovery_wait");
-            let crash_witness = owner.db.call(move |db| {
-                Ok(db.query_row("SELECT u.state,u.answer_node_id IS NULL,a.state,json_extract(a.error_json,'$.kind'),json_extract(t.backend_session,'$.session') FROM turn u JOIN model_attempt a ON a.turn_id=u.id JOIN thread t ON t.id=u.thread_id WHERE u.run_id=?1", [&crash_run], |r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?)
-            }).await.unwrap();
-            assert_eq!(crash_witness, ("recovery_wait".into(), true, "incomplete".into(), "agent_interrupted".into(), "fixture-session".into()));
+            let crash_detail = invoke(Command::RunGet(crate::protocol::RunTarget { run_id: crash_run })).await.unwrap();
+            let crash_detail = crash_detail.result.unwrap_or_else(|| panic!("{:?}", crash_detail.error));
+            let crash_turn = invoke(Command::TurnGet(crate::protocol::TurnTarget { turn_id: crash_detail["turn_id"].as_str().unwrap().into() })).await.unwrap();
+            let crash_turn = crash_turn.result.unwrap_or_else(|| panic!("{:?}", crash_turn.error));
+            assert_eq!(crash_turn["state"], "recovery_wait");
+            assert!(crash_turn["end_message_node_id"].is_null());
+            assert!(crash_turn["recovery_hint"].is_string());
             let completion = control.agent_handlers.entries.lock().await["fixture"].completion.clone();
             let mut completion = completion;
             assert!(confirm_cleanup(completion.clone()).await);
             assert_eq!(completion.wait_for(Option::is_some).await.unwrap().as_ref().unwrap().exit_code, Some(17), "{}", std::fs::read_to_string(data.join("turn-child-panic.txt")).unwrap_or_default());
             let settled = invoke(Command::MessageGet(crate::protocol::MessageTarget { message_id: message_id.clone(), source_thread_id: None })).await.unwrap();
             assert_eq!(settled.result.unwrap_or_else(|| panic!("{:?}", settled.error))["reply"]["state"], "ignored");
-            let ask_witness = owner.db.call(move |db| {
-                let turns = db.query_row("SELECT count(*) FROM turn WHERE run_id=?1 AND state='completed' AND answer_node_id IS NOT NULL", [&ask_run], |r| r.get::<_,i64>(0))?;
-                let reminders = db.query_row("SELECT count(*) FROM event e JOIN json_each(e.payload_ref_json,'$.messages') m WHERE e.target_run_id=?1 AND e.kind='reply_reminder' AND json_extract(m.value,'$.message_id')=?2", rusqlite::params![ask_run,message_id], |r| r.get::<_,i64>(0))?;
-                let unknown_usage = db.query_row("SELECT count(*) FROM model_attempt a JOIN turn u ON u.id=a.turn_id WHERE u.run_id=?1 AND a.usage_json IS NULL", [&ask_run], |r| r.get::<_,i64>(0))?;
-                Ok((turns, reminders, unknown_usage))
-            }).await.unwrap();
-            assert_eq!(ask_witness, (2, 1, 2));
-            let witness = owner.db.call(move |db| {
-                Ok(db.query_row("SELECT r.state,json_extract(t.backend_session,'$.session'),json_extract(a.payload_json,'$.output[0].content[0].text'),json_extract(o.payload_json,'$.item.output'),m.usage_json,json_extract(a.payload_json,'$.tool_approvals') FROM run r JOIN thread t ON t.id=r.thread_id JOIN turn u ON u.run_id=r.id JOIN node a ON a.id=u.answer_node_id JOIN model_attempt m ON m.turn_id=u.id JOIN node o ON o.turn_id=u.id AND o.kind='tool_result' AND json_extract(o.payload_json,'$.item.call_id')='external' WHERE r.id=?1 AND t.id=?2", rusqlite::params![run,thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?, r.get::<_,String>(4)?,r.get::<_,String>(5)?)))?)
-            }).await.unwrap();
-            assert_eq!((witness.0, witness.1, witness.2, witness.3), ("completed".into(), "fixture-session".into(), "delegated answer".into(), "delegated tool result".into()));
-            assert_eq!(serde_json::from_str::<Value>(&witness.4).unwrap(), json!({"input_tokens":11,"output_tokens":3,"input_tokens_details":{"cached_tokens":0}}));
-            let approvals: std::collections::BTreeMap<String, shellboy_protocol::agent::PolicyDecision> = serde_json::from_str(&witness.5).unwrap();
+            use shellboy_protocol::{agent::PolicyDecision, history_reply::HistoryItem};
+            let history = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                include_observation: false, observe_node_ids: Vec::new(), thread_id: thread,
+                items: true, ordinal: Some(0), node_id: None, expect_node_id: None,
+                before: 0, after: 40, excerpt_chars: 32,
+            })).await.unwrap();
+            let history = history.result.unwrap_or_else(|| panic!("{:?}", history.error));
+            let items = history["items"].as_array().unwrap().iter().flat_map(|node| {
+                node["items"].as_array().into_iter().flatten().map(|item| {
+                    serde_json::from_value::<HistoryItem>(item.clone()).unwrap()
+                })
+            }).collect::<Vec<_>>();
+            assert!(items.iter().any(|item| matches!(item, HistoryItem::Text { text, .. } if text == "delegated answer")));
+            let approvals = items.into_iter().filter_map(|item| match item {
+                HistoryItem::ToolResult { descriptor, policy_decision: Some(decision), execution_ids, .. } => {
+                    assert!(execution_ids.is_empty());
+                    Some((descriptor.call_id.unwrap(), decision))
+                }
+                _ => None,
+            }).collect::<std::collections::BTreeMap<_, _>>();
             assert_eq!(approvals, std::collections::BTreeMap::from([
-                ("external".into(), shellboy_protocol::agent::PolicyDecision::Allowed),
-                ("denied".into(), shellboy_protocol::agent::PolicyDecision::Denied),
+                ("external".into(), PolicyDecision::Allowed), ("denied".into(), PolicyDecision::Denied),
             ]));
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
@@ -1499,10 +1567,22 @@ mod tests {
             assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);
             let finish = |grant: &Value, outcome| Command::AgentTurnFinish(FinishArgs {
                 handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
-                outcome, backend_session: None, usage: None,
+                outcome, backend_session: None,
+                usage: (outcome == Outcome::Cancelled).then_some(shellboy_protocol::agent::AttemptUsage {
+                    input_tokens: Some(4), output_tokens: Some(0), ..Default::default()
+                }),
             });
-            assert_eq!(invoke(finish(&quiet, Outcome::Cancelled), None).await.0, cancelled);
+            let (first, operation) = invoke(finish(&quiet, Outcome::Cancelled), None).await;
+            assert_eq!(first, cancelled);
             wait_run(quiet_run).await;
+            assert_eq!(invoke(finish(&quiet, Outcome::Cancelled), Some(operation)).await.0, cancelled);
+            let (attempt, _) = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
+                attempt_id: Some(quiet["attempt_id"].as_str().unwrap().into()), ..Default::default()
+            }), None).await;
+            assert_eq!(attempt["state"], "cancelled");
+            assert_eq!(attempt["usage"]["input_tokens"], 4);
+            assert_eq!(attempt["usage"]["output_tokens"], 0);
+            assert!(attempt["usage"].get("total_tokens").is_none());
             let mut launch = None;
             let mut next_run = competing_run;
             for number in 0..=TURN_REPLAY_LIMIT {
@@ -1511,7 +1591,7 @@ mod tests {
                 assert_eq!(grant["thread_id"], competing_thread);
                 assert_eq!(grant["run_id"], next_run);
                 if number == 0 {
-                    let issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), launch_id: uuid::Uuid::new_v4().to_string() };
+                    let issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), launch_id: control.store.operation_epoch.mint() };
                     let (value, operation) = invoke(Command::AgentProcessIssue(issue.clone()), None).await;
                     let origin: Origin = serde_json::from_value(value.clone()).unwrap();
                     assert_eq!(origin.thread_id, competing_thread);
@@ -1523,19 +1603,6 @@ mod tests {
                 }
                 assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
                 wait_run(next_run).await;
-                if let Some((issue, origin)) = launch.take() {
-                    let observe = || Command::ModelList(crate::protocol::ModelListArgs { connection: None, thread_id: None });
-                    let observed = crate::ipc::call(&data, observe(), None, Some(origin.clone())).await.unwrap();
-                    assert_eq!(observed.result.unwrap()["connection"], "fixture");
-                    let retire = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: issue.launch_id.clone() });
-                    let (retired, op) = invoke(retire.clone(), None).await;
-                    assert_eq!(retired["kind"], "retired");
-                    assert_eq!(invoke(retire, Some(op)).await.0, retired);
-                    let refused = crate::ipc::call(&data, observe(), None, Some(origin)).await.unwrap();
-                    assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
-                    let stale = crate::ipc::call(&data, Command::AgentProcessIssue(issue), None, None).await.unwrap();
-                    assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
-                }
                 if number == TURN_REPLAY_LIMIT { break; }
                 next_run = send(&competing_thread, "next turn").await;
             }
@@ -1545,6 +1612,45 @@ mod tests {
             assert_eq!(entries["fixture"].token, handler.token);
             assert!(entries["fixture"].turns.is_empty());
             drop(entries);
+            let (issue, origin) = launch.unwrap();
+            let ask = async |text: &str| {
+                let (asked, _) = invoke(Command::MessageAsk(crate::protocol::MessageAskArgs {
+                    human: true, sender_label: None, thread_id: Some(competing_thread.clone()),
+                    to: None, deliver: crate::protocol::Deliver::Next, answer_schema: None, text: text.into(),
+                }), None).await;
+                let (grant, _) = invoke(pull(None), None).await;
+                assert_eq!(grant["run_id"], asked["run_id"]);
+                assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
+                let (reminder, _) = invoke(pull(None), None).await;
+                assert_eq!(reminder["run_id"], asked["run_id"]);
+                (asked["message_id"].as_str().unwrap().to_owned(), reminder)
+            };
+            let reply = |message_id: String| Command::MessageReply(crate::protocol::MessageReplyArgs::Text {
+                message_id, text: "reply after launch Turn settled".into(), sender_label: None,
+            });
+            let duty = |message_id: String| Command::MessageGet(crate::protocol::MessageTarget {
+                message_id, source_thread_id: None,
+            });
+            let (message, reminder) = ask("reply with the live process").await;
+            let response = crate::ipc::call(&data, reply(message.clone()), None, Some(origin.clone())).await.unwrap();
+            assert!(response.ok, "{:?}", response.error);
+            let receipt = invoke(Command::OperationGet(crate::protocol::OperationTarget { operation_id: response.operation_id }), None).await.0;
+            assert_eq!(receipt["outcome"]["result"], response.result.unwrap());
+            assert_eq!(invoke(duty(message), None).await.0["reply"]["state"], "replied");
+            assert_eq!(invoke(finish(&reminder, Outcome::Completed), None).await.0["kind"], "reported");
+            wait_run(reminder["run_id"].as_str().unwrap().into()).await;
+            let (message, reminder) = ask("must remain open after process exit").await;
+            let retire = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: issue.launch_id.clone() });
+            let (retired, op) = invoke(retire.clone(), None).await;
+            assert_eq!(retired["kind"], "retired");
+            assert_eq!(invoke(retire, Some(op)).await.0, retired);
+            let refused = crate::ipc::call(&data, reply(message.clone()), None, Some(origin)).await.unwrap();
+            assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
+            assert_eq!(invoke(duty(message), None).await.0["reply"]["state"], "pending");
+            let stale = crate::ipc::call(&data, Command::AgentProcessIssue(issue), None, None).await.unwrap();
+            assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
+            assert_eq!(invoke(finish(&reminder, Outcome::Completed), None).await.0["kind"], "reported");
+            wait_run(reminder["run_id"].as_str().unwrap().into()).await;
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();

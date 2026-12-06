@@ -872,6 +872,40 @@ pub(crate) fn complete_delegated_attempt(
     Ok(())
 }
 
+pub(crate) fn settle_incomplete_delegated_attempt(
+    tx: &rusqlite::Transaction<'_>,
+    attempt: &str,
+    mut error: Value,
+    usage: Option<StandardUsage>,
+    at: &str,
+) -> Result<(), StorageError> {
+    if let Some(usage) = usage {
+        error["raw_response"] = json!({"usage":usage.to_value()});
+    }
+    write_outcome(tx, attempt, &error, "incomplete", at, None, None)?;
+    Ok(())
+}
+
+// The ordinary interrupt/stop barrier still owns the terminal state. Record
+// counters from the exact finishing producer before returning to that barrier.
+pub(crate) fn record_cancelled_delegated_usage(
+    db: &SqlConnection,
+    attempt: &str,
+    turn: &str,
+    generation: i64,
+    usage: StandardUsage,
+) -> Result<(), StorageError> {
+    let changed = db.execute("UPDATE model_attempt SET usage_json=?4 WHERE id=?1 AND turn_id=?2 AND generation=?3 AND state='inflight' AND json_extract(input_manifest_json,'$.backend_kind')='agent'",params![attempt,turn,generation,usage.to_value().to_string()])?;
+    if changed != 1 {
+        return Err(ApiError::new(
+            ErrorCode::OperationConflict,
+            "Delegated attempt is no longer inflight",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 fn write_outcome(
     db: &SqlConnection,
     attempt: &str,

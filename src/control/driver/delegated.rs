@@ -361,6 +361,14 @@ pub(super) async fn drive(
                         if outcome != Outcome::Cancelled {
                             Ok(cancellation())
                         } else {
+                            if let Some(usage) = usage {
+                                let attempt = attempt.clone();
+                                let turn = snapshot.turn.clone();
+                                let generation = snapshot.generation;
+                                control.store.database.call(move |db| {
+                                    model::request_path::record_cancelled_delegated_usage(db, &attempt, &turn, generation, usage.into())
+                                }).await.map_err(storage_error)?;
+                            }
                             let _ = terminal.set(Arc::new(Terminal {
                                 finish: finish_digest(&operation, outcome, &session, usage),
                                 appends: output.appends,
@@ -371,7 +379,7 @@ pub(super) async fn drive(
                         }
                     } else if outcome != Outcome::Completed {
                         let error = invalid("Agent reported an unsuccessful Turn");
-                        recover(control, snapshot, error, Some(attempt.clone())).await?;
+                        recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), usage.map(Into::into)).await?;
                         let result = json!({"kind":"reported"});
                         let _ = terminal.set(Arc::new(Terminal {
                             finish: finish_digest(&operation, outcome, &session, usage),

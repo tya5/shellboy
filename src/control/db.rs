@@ -988,6 +988,20 @@ impl Store {
             conflict
         })
     }
+    pub(super) async fn has_operation_identity(&self, id: &str) -> Result<bool> {
+        let id = id.to_owned();
+        self.database
+            .call(move |db| {
+                Ok(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM operation_receipt WHERE operation_id=?1)",
+                    [id],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .map_err(StorageError::into_api_error)
+    }
+
     pub async fn reserve_internal(
         &self,
         operation_id: String,

@@ -330,6 +330,9 @@ pub enum HistoryItem {
         item_identity: String,
         execution_ids: Vec<String>,
         descriptor: ToolDescriptor,
+        /// Handler policy on this exact call, independent of execution detail.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        policy_decision: Option<crate::agent::PolicyDecision>,
         detail_availability: ToolDetailAvailability,
     },
     ReasoningUnavailable {

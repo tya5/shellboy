@@ -172,7 +172,8 @@ payload for an exact replay. To observe cancellation or retirement without claim
 new work, send `agent.turn.wait` with the claimed `args.attempt_id` on a
 separate relay from any concurrent requests. Omit that field to pull work.
 To launch a Thread's agent process, call `agent.process.issue` with the live
-claim's `attempt_id` and a new canonical UUID `launch_id`. Core returns the
+claim's `attempt_id` and a new `<operation_epoch>:<uuid>` `launch_id`. Read
+the current operation epoch from the owner Welcome or `shellboy status`. Core returns the
 ordinary origin tuple and token for the agent process environment. Keep the
 launch tuple fixed across Turns. After the process exits, report that exact
 `launch_id` with `agent.process.retire`. Exact replay cannot revive a retired
@@ -182,8 +183,9 @@ and `decision: "allowed"` or `"denied"` to record an automatic handler policy
 outcome between the tool call and its result. Core records it with the adopted
 answer, keyed by call ID. This neither authorizes tool execution nor represents
 human consent. Route human decisions through ordinary Thread questions and replies.
-A settled pull replays its disposition, not another grant. The handler launch
-retains full replay facts for its 256 most recently retired claims. An older
+Fresh pulls use an ID in the current owner operation epoch. A settled pull
+replays its disposition, not another grant. The handler retains full replay
+facts for its 256 most recently retired claims. An older
 pull returns `operation_expired` rather than accepting new work under that ID.
 The relay does not retry or rewrite requests.
 Check `ok` on every response; if a line cannot be decoded far enough to

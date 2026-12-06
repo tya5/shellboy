@@ -6547,6 +6547,17 @@
             "kind": {
               "const": "tool_result",
               "type": "string"
+            },
+            "policy_decision": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/PolicyDecision"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Handler policy on this exact call, independent of execution detail."
             }
           },
           "required": [
@@ -11261,7 +11272,7 @@
           "$ref": "#/definitions/HandlerKey"
         },
         "launch_id": {
-          "description": "Stable UUID for this launch, chosen before sending the request.",
+          "description": "Stable owner operation-epoch ID with a canonical UUID nonce for this launch.",
           "type": "string"
         }
       },

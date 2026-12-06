@@ -144,6 +144,7 @@ pub(super) async fn retry_or_recover(
         Some(attempt),
         trusted_observation,
         partial_attempts,
+        None,
     )
     .await?;
     Err(error)

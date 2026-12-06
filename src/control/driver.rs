@@ -977,7 +977,7 @@ async fn recover(
     error: ApiError,
     attempt: Option<String>,
 ) -> Result<(), ApiError> {
-    recover_with_observation(control, snapshot, error, attempt, None, Vec::new()).await
+    recover_with_observation(control, snapshot, error, attempt, None, Vec::new(), None).await
 }
 async fn recover_with_observation(
     control: &Arc<Control>,
@@ -986,6 +986,7 @@ async fn recover_with_observation(
     attempt: Option<String>,
     observation: Option<trim_observation::DriverTrimObservation>,
     partial_attempts: Vec<String>,
+    agent_usage: Option<crate::usage::StandardUsage>,
 ) -> Result<(), ApiError> {
     let error = crate::config_setup::enrich(
         &control.store.config,
@@ -1029,10 +1030,11 @@ async fn recover_with_observation(
             if let Some(attempt) = attempt {
                 if snapshot.clients.agent(&snapshot.profile).is_some() {
                     let body = json!({"kind":"agent_interrupted","error":error});
-                    let changed = tx.execute("UPDATE model_attempt SET state='incomplete',ended_at=?4,error_json=?5 WHERE id=?1 AND turn_id=?2 AND generation=?3 AND state='inflight' AND json_extract(input_manifest_json,'$.backend_kind')='agent'", params![attempt,snapshot.turn,snapshot.generation,now(),body.to_string()])?;
-                    if changed != 1 {
+                    let owned: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM model_attempt WHERE id=?1 AND turn_id=?2 AND generation=?3 AND state='inflight' AND json_extract(input_manifest_json,'$.backend_kind')='agent')", params![attempt,snapshot.turn,snapshot.generation], |row| row.get(0))?;
+                    if !owned {
                         return Err(ApiError::new(ErrorCode::OperationConflict, "Delegated attempt is no longer inflight").into());
                     }
+                    model::request_path::settle_incomplete_delegated_attempt(&tx, &attempt, body, agent_usage, &now())?;
                 }
                 if let Some(observation) = &observation {
                     observation.persist_trim(&tx, &attempt)?;

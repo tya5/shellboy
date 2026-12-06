@@ -29,7 +29,7 @@ pub struct WaitArgs {
 pub struct ProcessIssueArgs {
     pub handler: HandlerKey,
     pub attempt_id: String,
-    /// Stable UUID for this launch, chosen before sending the request.
+    /// Stable owner operation-epoch ID with a canonical UUID nonce for this launch.
     pub launch_id: String,
 }
 
