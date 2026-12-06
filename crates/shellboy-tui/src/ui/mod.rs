@@ -1172,7 +1172,8 @@ impl<H: Host> UiState<H> {
         {
             return;
         }
-        let rejected = view.settled_lost_preview(&details);
+        let settled = view.turn_id.is_some()
+            && (view.turn_id != details.turn_id || details.recovery_reason.is_some());
         let read_revision = *read_revision;
         // Children have all been checked before any mutation. Retain paid stream
         // bindings before the canonical page and trim once after the whole frame.
@@ -1195,7 +1196,7 @@ impl<H: Host> UiState<H> {
                 node_id,
             });
         }
-        self.apply_inner_with_settlement(history, rejected.as_deref());
+        self.apply_inner_with_settlement(history, settled);
         if let Some(received) = received {
             self.apply_inner(*received);
         }
@@ -1212,13 +1213,13 @@ impl<H: Host> UiState<H> {
         self.dirty = true;
     }
     fn apply_inner(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
-        self.apply_inner_with_settlement(update, None);
+        self.apply_inner_with_settlement(update, false);
     }
 
     fn apply_inner_with_settlement(
         &mut self,
         update: UiUpdate<H::Error, H::ContentFilterFacts>,
-        rejected: Option<&str>,
+        settled: bool,
     ) {
         let language = H::language(&self.config);
         if let UiUpdate::ProgramStatus(snapshot) = update {
@@ -1971,7 +1972,7 @@ impl<H: Host> UiState<H> {
                 view.pending_messages = pending;
                 view.reconcile_saved_inputs();
                 if !append {
-                    let retired = view.reconcile_saved_preview(rejected, None);
+                    let retired = view.reconcile_saved_preview(settled, None);
                     self.deferred_actions.extend(retired);
                 }
             }
@@ -2082,7 +2083,8 @@ impl<H: Host> UiState<H> {
                         }
                     } else {
                         // Cursor loss says nothing about which visible body was adopted.
-                        view.lose_preview_cursor();
+                        view.activity.clear_receive_observation();
+                        view.clear_unconfirmed_preview();
                     }
                 }
             }
@@ -2349,7 +2351,7 @@ impl<H: Host> UiState<H> {
                         window_reply.is_some(),
                     );
                     if !refresh_tail {
-                        let retired = view.reconcile_saved_preview(None, Some(anchor));
+                        let retired = view.reconcile_saved_preview(false, Some(anchor));
                         self.deferred_actions.extend(retired);
                     }
                     if refresh_tail {

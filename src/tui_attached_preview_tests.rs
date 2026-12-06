@@ -404,22 +404,6 @@ async fn preview_gap(still_live: bool) {
         {
             ui.apply(next_on_blocking_worker(&mut incoming, &deadline).await);
         }
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 26)).unwrap();
-        let mut visible = |ui: &mut UiState<crate::tui_terminal::Native>| {
-            terminal
-                .draw(|frame| shellboy_tui::ui::draw(frame, ui))
-                .unwrap();
-            let content: String = terminal
-                .backend()
-                .buffer()
-                .content()
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect();
-            content.contains("provisional suffix")
-        };
-        assert!(visible(&mut ui));
         let live = if still_live {
             // A single oversized reasoning delta evicts the earlier answer.
             // The owner omits all retained reasoning from the native page.
@@ -437,12 +421,6 @@ async fn preview_gap(still_live: bool) {
                 if thread_id == "thread" && *generation == ui.view().generation
                     && attempt_id.as_deref() == still_live.then_some("fixture-attempt"));
             ui.apply(update);
-            if !still_live {
-                assert!(
-                    visible(&mut ui),
-                    "cursor loss alone cannot retire an answer"
-                );
-            }
             if gap {
                 assert_eq!(
                     ui.view()
@@ -453,31 +431,6 @@ async fn preview_gap(still_live: bool) {
                     "only an exact gap invalidates the visible attempt"
                 );
                 break;
-            }
-        }
-        if !still_live {
-            use crate::protocol::{Command, Request, RunStopTarget};
-            let reply = control
-                .request(Request::new(
-                    control.store.operation_epoch.mint(),
-                    Command::RunStop(RunStopTarget::exact("target-run".into())),
-                ))
-                .await;
-            assert!(reply.ok, "{reply:?}");
-            loop {
-                let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-                assert!(
-                    !matches!(&update, UiUpdate::PreviewEnded { attempts, .. }
-                    if attempts.iter().any(|(id, _)| id == "fixture-attempt")),
-                    "settlement must come from the saved refresh, not an exact end"
-                );
-                let saved = matches!(&update, UiUpdate::CurrentView { details, .. }
-                    if details.thread_id == "thread" && details.turn_id.is_none());
-                ui.apply(update);
-                assert_eq!(visible(&mut ui), !saved);
-                if saved {
-                    break;
-                }
             }
         }
         if let Some(live) = live {

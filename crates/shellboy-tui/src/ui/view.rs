@@ -58,8 +58,6 @@ pub struct ThreadView<H: Host> {
     pub total_nodes: u64,
     saved_tail: Option<(u64, u64, Option<String>)>,
     unconfirmed_preview: Option<UiNode>,
-    saved_live_attempt: Option<(String, String)>,
-    lost_preview: Option<(String, String)>,
     notice_anchor: Option<(u64, u64, String)>,
     pub status: String,
     pub pending: BTreeMap<u64, PendingSend>,
@@ -394,8 +392,6 @@ impl<H: Host> ThreadView<H> {
             total_nodes: 0,
             saved_tail: None,
             unconfirmed_preview: None,
-            saved_live_attempt: None,
-            lost_preview: None,
             notice_anchor: None,
             status: crate::ui::i18n::local!(language, "入力できます", "Ready for input").into(),
             pending: BTreeMap::new(),
@@ -617,37 +613,6 @@ impl<H: Host> ThreadView<H> {
         retired
     }
 
-    pub(super) fn lose_preview_cursor(&mut self) {
-        self.activity.clear_receive_observation();
-        self.clear_unconfirmed_preview();
-        if let Some(attempt) = self.current_uncommitted_preview()
-            && let Some((id, turn)) = &self.saved_live_attempt
-            && id == &attempt
-        {
-            self.lost_preview = Some((attempt, turn.clone()));
-        }
-    }
-
-    pub(super) fn settled_lost_preview(&self, details: &ThreadDetails) -> Option<String> {
-        use shellboy_protocol::states::TurnState;
-        let (attempt, turn) = self.lost_preview.as_ref()?;
-        // The paired header was read before the saved tail. A matching live
-        // Turn leaves the outcome unresolved; the page's commit binding wins.
-        (details.turn_id.as_ref() != Some(turn)
-            || details
-                .activity
-                .as_ref()
-                .and_then(|activity| activity.turn.as_ref())
-                .is_some_and(|current| {
-                    &current.turn_id == turn
-                        && matches!(
-                            current.state,
-                            TurnState::Completed | TurnState::Stopped | TurnState::Failed
-                        )
-                }))
-        .then(|| attempt.clone())
-    }
-
     pub(super) fn clear_unconfirmed_preview(&mut self) {
         self.unconfirmed_preview = None;
     }
@@ -664,7 +629,7 @@ impl<H: Host> ThreadView<H> {
 
     pub(super) fn reconcile_saved_preview(
         &mut self,
-        rejected: Option<&str>,
+        settled: bool,
         installed_anchor: Option<ViewAnchor>,
     ) -> Vec<UiAction<H::ClientOperation>> {
         let retired = self
@@ -673,7 +638,7 @@ impl<H: Host> ThreadView<H> {
             .filter(|node| {
                 self.provisional_nodes.contains(&node.node_id)
                     && node.role != "received_response"
-                    && (rejected == Some(node.node_id.as_str())
+                    && (settled
                         || node
                             .presentation
                             .preview_source
@@ -682,7 +647,7 @@ impl<H: Host> ThreadView<H> {
             })
             .map(|node| node.node_id.clone())
             .collect::<Vec<_>>();
-        if !retired.is_empty() {
+        if settled || !retired.is_empty() {
             self.activity.clear_receive_observation();
         }
         if let Some(anchor) = installed_anchor
@@ -823,12 +788,6 @@ impl<H: Host> ThreadView<H> {
         self.auto_compact_at = details.auto_compact_at;
         self.title = details.title;
         self.run_id = details.run_id;
-        self.saved_live_attempt = details.activity.as_ref().and_then(|activity| {
-            Some((
-                activity.current_attempt.as_ref()?.attempt_id.clone(),
-                activity.turn.as_ref()?.turn_id.clone(),
-            ))
-        });
         self.turn_id = details.turn_id;
         self.state = if details.recovery_reason.is_some() {
             crate::ui::i18n::local!(self.language, "復旧待ち", "Waiting for recovery").into()
@@ -2273,13 +2232,6 @@ mod owner_tests {
 impl<H: Host> ThreadView<H> {
     pub(super) fn settle_stream(&mut self, attempt: &str) -> Option<UiAction<H::ClientOperation>> {
         self.clear_unconfirmed_attempt(attempt);
-        if self
-            .lost_preview
-            .as_ref()
-            .is_some_and(|(id, _)| id == attempt)
-        {
-            self.lost_preview = None;
-        }
         // A stale terminal read must not discard a source already committed.
         if self.committed_nodes.contains_key(attempt) {
             return None;
