@@ -66,6 +66,66 @@ impl AgentHandlers {
 }
 
 impl Control {
+    async fn ensure_agent_handler<'a>(
+        &self,
+        entries: &'a mut HashMap<String, Handler>,
+        connection: &str,
+        definition: AgentConnection,
+    ) -> Result<&'a mut Handler, ApiError> {
+        if self.shell.starts_closed() {
+            return Err(failure("Owner is shutting down"));
+        }
+        if let Some(prior) = entries.get(connection) {
+            if prior.definition != definition {
+                return Err(failure(
+                    "Agent connection changed while its handler is owned",
+                ));
+            }
+            if prior.completion.borrow().is_some() || prior.completion.has_changed().is_err() {
+                if !confirm_cleanup(prior.completion.clone()).await {
+                    return Err(failure("Prior agent handler cleanup was not confirmed"));
+                }
+                entries.remove(connection);
+            }
+        }
+        if !entries.contains_key(connection) {
+            let mut env = driver::shell_output::cli_environment(self, "");
+            let token = uuid::Uuid::new_v4().to_string();
+            env.insert("SHELLBOY_AGENT_HANDLER_TOKEN".into(), token.clone());
+            env.insert("SHELLBOY_AGENT_CONNECTION".into(), connection.into());
+            let ShellExecution {
+                handle,
+                events,
+                completion,
+            } = self
+                .shell
+                .spawn_handler(
+                    uuid::Uuid::new_v4().to_string(),
+                    self.store.startup_cwd.clone(),
+                    definition.command(),
+                    env,
+                )
+                .await?;
+            // Check output is typed IPC only. Drain native pipes without retaining
+            // or publishing a competing Shell or History record.
+            tokio::spawn(async move {
+                let mut events = events;
+                while events.recv().await.is_some() {}
+            });
+            entries.insert(
+                connection.into(),
+                Handler {
+                    definition,
+                    token,
+                    handle,
+                    completion,
+                    check: None,
+                },
+            );
+        }
+        Ok(entries.get_mut(connection).expect("handler installed"))
+    }
+
     // The native launch gate is also closed by begin_shutdown. A spawned process
     // is published under this lock before a waiter or shutdown can inspect it.
     pub(super) async fn check_agent_connection(
@@ -76,58 +136,9 @@ impl Control {
     ) -> Result<Value, ApiError> {
         let (mut result, mut completion) = {
             let mut entries = self.agent_handlers.entries.lock().await;
-            if self.shell.starts_closed() {
-                return Err(failure("Owner is shutting down"));
-            }
-            if let Some(prior) = entries.get(connection) {
-                if prior.definition != definition {
-                    return Err(failure(
-                        "Agent connection changed while its handler is owned",
-                    ));
-                }
-                if prior.completion.borrow().is_some() || prior.completion.has_changed().is_err() {
-                    if !confirm_cleanup(prior.completion.clone()).await {
-                        return Err(failure("Prior agent handler cleanup was not confirmed"));
-                    }
-                    entries.remove(connection);
-                }
-            }
-            if !entries.contains_key(connection) {
-                let mut env = driver::shell_output::cli_environment(self, "");
-                let token = uuid::Uuid::new_v4().to_string();
-                env.insert("SHELLBOY_AGENT_HANDLER_TOKEN".into(), token.clone());
-                env.insert("SHELLBOY_AGENT_CONNECTION".into(), connection.into());
-                let ShellExecution {
-                    handle,
-                    events,
-                    completion,
-                } = self
-                    .shell
-                    .spawn_handler(
-                        uuid::Uuid::new_v4().to_string(),
-                        self.store.startup_cwd.clone(),
-                        definition.command(),
-                        env,
-                    )
-                    .await?;
-                // Check output is typed IPC only. Drain native pipes without retaining
-                // or publishing a competing Shell or History record.
-                tokio::spawn(async move {
-                    let mut events = events;
-                    while events.recv().await.is_some() {}
-                });
-                entries.insert(
-                    connection.into(),
-                    Handler {
-                        definition,
-                        token,
-                        handle,
-                        completion,
-                        check: None,
-                    },
-                );
-            }
-            let handler = entries.get_mut(connection).expect("handler installed");
+            let handler = self
+                .ensure_agent_handler(&mut entries, connection, definition)
+                .await?;
             if let Some(check) = &handler.check
                 && check.requester != requester
                 && check.report.borrow().is_none()
