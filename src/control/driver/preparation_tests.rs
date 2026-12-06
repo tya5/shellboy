@@ -3819,7 +3819,7 @@ async fn selected_reply_replacement_fences_late_adoption() {
             painted: Some(crate::protocol::PaintedReply {
                 instance_id: control.store.instance_id.clone(),
                 thread_id: snapshot.thread.clone(),
-                reply_id: old_reply,
+                reply_id: old_reply.clone(),
                 start: 0,
                 end: 8,
                 sha256: crate::digest::sha256_hex(b"obsolete"),
@@ -3861,13 +3861,29 @@ async fn selected_reply_replacement_fences_late_adoption() {
     assert_eq!(observed["painted"]["state"], "not_kept");
     assert_eq!(observed["live"]["reply_id"], successor);
     assert_eq!(observed["live"]["text"], "successor");
-    assert!(
-        observed["window"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row["kind"] != "assistant_response")
-    );
+    let absent = control
+        .store
+        .execute(
+            Request::new(
+                format!("{}:rejected-reply-history", owner.operation_epoch.current()),
+                Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                    thread_id: snapshot.thread.clone(),
+                    node_id: Some(old_reply),
+                    ordinal: None,
+                    expect_node_id: None,
+                    before: 0,
+                    after: 0,
+                    include_observation: false,
+                    observe_node_ids: vec![],
+                    items: false,
+                    excerpt_chars: 0,
+                }),
+            ),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(absent.code, ErrorCode::CursorExpired);
     drop(snapshot);
     close(control, owner).await;
 }
