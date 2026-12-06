@@ -76,17 +76,25 @@ async fn read_current<H: Host>(
                 .collect()
         })
         .unwrap_or_default();
-    let page = history_reader::read_page(
-        language,
-        owner,
-        render_width,
-        known,
-        history_reader::window_args(thread, Anchor::Tail, 49, 0, pinned),
-        None,
-        |items| 0..items.len(),
-        |_| None,
-    )
-    .await?;
+    let cut = owner
+        .conversation(
+            history_reader::window_args(thread, Anchor::Tail, 49, 0, pinned),
+            None,
+        )
+        .await?;
+    let window = owner
+        .hydrate_window(
+            cut.window,
+            None,
+            |items| 0..items.len(),
+            |_| shellboy_protocol::command_args::HistoryDisplayPosition::Tail,
+        )
+        .await?;
+    let page =
+        history_reader::project_page(language, owner, render_width, known, thread, window, |_| {
+            None
+        })
+        .await?;
     let before_cursor =
         history_reader::before_cursor::<H>(thread, page.info.first, page.info.revision)?;
     let read_revision = page.info.read_revision;
