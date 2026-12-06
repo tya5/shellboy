@@ -1256,6 +1256,99 @@ mod tests {
     }
 
     #[test]
+    fn idle_pull_child() {
+        if std::env::var_os("SHELLBOY_AGENT_HANDLER_TOKEN").is_some() {
+            loop {
+                std::thread::park();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn native_pull_keeps_competing_work_and_reuses_handler_past_replay_limit() {
+        crate::test_watchdog::watchdog("native delegated Turn retirement", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+
+            let invoke = async |command, operation| {
+                let reply = crate::ipc::call(&data, command, operation, None).await.unwrap();
+                (reply.result.unwrap_or_else(|| panic!("{:?}", reply.error)), reply.operation_id)
+            };
+            let create = async || invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            }), None).await.0["thread_id"].as_str().unwrap().to_owned();
+            let quiet_thread = create().await;
+            let competing_thread = create().await;
+            let send = async |thread: &str, text: &str| invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(thread.into()), text: text.into(), deliver: crate::protocol::Deliver::Next,
+                sender_label: None, max_model_requests: None, resume_recovery: false,
+            }), None).await.0["run_id"].as_str().unwrap().to_owned();
+            let wait_run = async |run_id| {
+                let (result, _) = invoke(Command::Wait(crate::protocol::WaitArgs {
+                    conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id }],
+                    timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
+                }), None).await;
+                assert_eq!(result["status"], "satisfied");
+            };
+
+            let publication = control.waits.keyed.subscribe([wake("fixture")]);
+            let quiet_run = send(&quiet_thread, "quiet turn").await;
+            publication.notify.notified().await;
+            let handler = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await["fixture"].token.clone() };
+            let pull = |attempt_id| Command::AgentTurnWait(WaitArgs { handler: handler.clone(), attempt_id });
+            let (quiet, quiet_pull) = invoke(pull(None), None).await;
+            assert_eq!(quiet["run_id"], quiet_run);
+            let quiet_attempt = quiet["attempt_id"].as_str().unwrap().to_owned();
+            let competing_run = send(&competing_thread, "already queued").await;
+            publication.notify.notified().await;
+            let interrupted = invoke(Command::TurnInterrupt(crate::protocol::TurnTarget {
+                turn_id: quiet["turn_id"].as_str().unwrap().into(),
+            }), None).await.0;
+            assert_eq!(interrupted["requested"], true);
+            let cancelled = json!({"kind":"cancelled","attempt_id":quiet_attempt});
+            assert_eq!(invoke(pull(Some(quiet_attempt)), None).await.0, cancelled);
+            assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);
+            let finish = |grant: &Value, outcome| Command::AgentTurnFinish(FinishArgs {
+                handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                outcome, backend_session: None, usage: None,
+            });
+            assert_eq!(invoke(finish(&quiet, Outcome::Cancelled), None).await.0, cancelled);
+            wait_run(quiet_run).await;
+            let mut next_run = competing_run;
+            for number in 0..=TURN_REPLAY_LIMIT {
+                let (grant, _) = invoke(pull(None), None).await;
+                assert_eq!(grant["kind"], "turn");
+                assert_eq!(grant["thread_id"], competing_thread);
+                assert_eq!(grant["run_id"], next_run);
+                assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
+                wait_run(next_run).await;
+                if number == TURN_REPLAY_LIMIT { break; }
+                next_run = send(&competing_thread, "next turn").await;
+            }
+            let expired = crate::ipc::call(&data, pull(None), Some(quiet_pull), None).await.unwrap();
+            assert_eq!(expired.error.unwrap().code, ErrorCode::OperationExpired);
+            let entries = control.agent_handlers.entries.lock().await;
+            assert_eq!(entries["fixture"].token, handler.token);
+            assert!(entries["fixture"].turns.is_empty());
+            drop(entries);
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[test]
     fn exit_before_check_child() {
         if std::env::var_os("SHELLBOY_AGENT_HANDLER_TOKEN").is_some() {
             eprintln!("fixture stderr must not appear in the report");

@@ -1,6 +1,4 @@
 //! Independent operation admission and per-Thread drivers on one async runtime.
-#[cfg(test)]
-mod agent_delegation;
 mod agent_handlers;
 mod change_clock;
 pub(crate) use change_clock::{ChangeClock, Mark as ChangeMark};
