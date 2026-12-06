@@ -335,7 +335,7 @@ mod tests {
     #[tokio::test]
     async fn file_read_admission_stays_held_until_cancelled_reader_is_reaped() {
         use tokio::io::AsyncReadExt;
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        crate::test_watchdog::watchdog("cancel and reap admitted file readers", async {
             for stop_owner in [false, true] {
                 let root = tempfile::tempdir().unwrap();
                 let config = root.path().join("config.toml");
@@ -382,8 +382,8 @@ mod tests {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
-        let error = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
+        let error = crate::test_watchdog::watchdog(
+            "reap file reader after malformed frame",
             finish_child(
                 &mut child,
                 &request("probe".into()),
