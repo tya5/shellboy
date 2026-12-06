@@ -1738,9 +1738,13 @@ mod tests {
                     owner.operation_epoch.roll();
                     let stale = relay(pull(None), stale_pull.clone()).await;
                     assert_eq!(stale.operation_id, stale_pull);
-                    assert_eq!(stale.error.unwrap().code, ErrorCode::OperationExpired);
+                    let error = stale.error.unwrap();
+                    assert_eq!(error.code, ErrorCode::OperationExpired);
+                    assert_eq!(error.details.unwrap()["reason"], "operation_epoch_stale");
                     let stale = relay(Command::AgentProcessIssue(issue.clone()), "stale-launch".into()).await;
-                    assert_eq!(stale.error.unwrap().code, ErrorCode::OperationExpired);
+                    let error = stale.error.unwrap();
+                    assert_eq!(error.code, ErrorCode::OperationExpired);
+                    assert_eq!(error.details.unwrap()["reason"], "operation_epoch_stale");
                     issue.launch_id = nonce.clone();
                     let response = relay(Command::AgentProcessIssue(issue.clone()), "fresh-launch".into()).await;
                     assert!(response.ok, "{:?}", response.error);

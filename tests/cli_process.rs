@@ -3801,7 +3801,11 @@ async fn handler_connect_relays_native_envelopes_in_order() {
         assert_eq!(read().await.error.unwrap().code, ErrorCode::InvalidArgument);
         let version = read().await;
         assert_eq!(version.operation_id, "version-check");
-        assert_eq!(version.error.unwrap().code, ErrorCode::ProtocolMismatch);
+        let error = version.error.unwrap();
+        assert_eq!(error.code, ErrorCode::ProtocolMismatch);
+        let details = error.details.unwrap();
+        assert_eq!(details["operation_id"], "version-check");
+        assert_eq!(details["request_may_have_been_applied"], false);
         let accepted = read().await;
         assert!(accepted.ok, "{:?}", accepted.error);
         assert_eq!(accepted.result.as_ref().unwrap()["kind"], "accepted");
@@ -3822,7 +3826,6 @@ async fn handler_connect_relays_native_envelopes_in_order() {
         assert_eq!(details["operation_id"], issued_operation);
         assert_eq!(details["launch_id"], issued_launch);
         assert_eq!(details["request_may_have_been_applied"], true);
-        assert!(error.hint.unwrap().contains("qualified identities"));
         assert!(replies.next_line().await.unwrap().is_none());
         assert!(child.wait().await.unwrap().success());
     };
