@@ -1103,6 +1103,7 @@ mod current_view {
             generation,
             revision,
             view_revision: 3,
+            anchor: None,
             nodes,
         })
         .unwrap();
@@ -1362,6 +1363,7 @@ mod current_view {
         let scope = ToolObservation {
             revision: 7,
             view_revision: 3,
+            anchor: None,
             nodes: vec![UiNode {
                 node_id: "call-source".into(),
                 presentation: NodePresentation {

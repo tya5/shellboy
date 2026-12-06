@@ -7,6 +7,7 @@ use tokio_util::sync::CancellationToken;
 pub struct ToolObservation {
     pub revision: u64,
     pub view_revision: u64,
+    pub anchor: Option<shellboy_protocol::draft::ViewAnchor>,
     pub nodes: Vec<UiNode>,
 }
 #[derive(Default)]

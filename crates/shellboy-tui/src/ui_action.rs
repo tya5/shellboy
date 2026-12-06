@@ -102,6 +102,7 @@ pub enum UiAction<C> {
         generation: u64,
         revision: u64,
         view_revision: u64,
+        anchor: Option<ViewAnchor>,
         nodes: Vec<UiNode>,
     },
     ClearToolObservation {
