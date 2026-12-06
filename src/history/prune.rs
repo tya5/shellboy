@@ -155,18 +155,20 @@ pub fn prune_thread(
             // Facts and closure in one pass; the limit trips as sources arrive.
             let rows = {
                 let mut statement = tx.prepare_cached("SELECT n.id,COALESCE(octet_length(n.payload_json),0),n.payload_revision,n.created_at,
-                    n.kind IN ('summary','spill') AND EXISTS(SELECT 1 FROM replacement marker JOIN thread_replacement tr ON tr.replacement_id=marker.id WHERE marker.output_node_id=n.id AND tr.thread_id=?2)
-                    FROM replacement_source s JOIN node n ON n.id=s.source_node_id WHERE s.replacement_id=?1 LIMIT ?3").map_err(sql_error)?;
+                    n.kind IN ('summary','spill'),n.kind='spill'
+                    FROM replacement_source s CROSS JOIN node n ON n.id=s.source_node_id WHERE s.replacement_id=?1 LIMIT ?2").map_err(sql_error)?;
                 statement
-                    .query_map(params![id, thread, (edges + 1) as i64], |r| {
+                    .query_map(params![id, (edges + 1) as i64], |r| {
                         Ok((
                             r.get::<_, String>(0)?,
                             Original {
                                 bytes: r.get(1)?,
                                 revision: r.get(2)?,
                                 created_at: r.get(3)?,
-                                retained_marker: r.get(4)?,
+                                retained_marker: false,
                             },
+                            r.get::<_, bool>(4)?,
+                            r.get::<_, bool>(5)?,
                         ))
                     })
                     .map_err(sql_error)?
@@ -175,28 +177,31 @@ pub fn prune_thread(
             };
             edges = edges.checked_sub(rows.len()).ok_or_else(too_large)?;
             let mut sources = Vec::with_capacity(rows.len());
-            for (source, fact) in rows {
+            let mut lookup = tx
+                .prepare_cached(
+                    "SELECT r.id,r.state,tr.thread_id IS NOT NULL
+                 FROM replacement r INDEXED BY replacement_output_node
+                 LEFT JOIN thread_replacement tr ON tr.thread_id=?2 AND tr.replacement_id=r.id
+                 WHERE r.output_node_id=?1",
+                )
+                .map_err(sql_error)?;
+            for (source, mut fact, marker_kind, spill) in rows {
+                let mut candidates = lookup.query(params![source, thread]).map_err(sql_error)?;
+                while let Some(row) = candidates.next().map_err(sql_error)? {
+                    remaining_work = remaining_work.checked_sub(1).ok_or_else(too_large)?;
+                    if !row.get::<_, bool>(2).map_err(sql_error)? {
+                        continue;
+                    }
+                    fact.retained_marker |= marker_kind;
+                    if row.get::<_, String>(1).map_err(sql_error)? == "completed" {
+                        if next.len() == CLOSURE_LIMIT {
+                            return Err(too_large());
+                        }
+                        next.push((row.get(0).map_err(sql_error)?, source.clone(), spill));
+                    }
+                }
                 facts.insert(source.clone(), fact);
                 sources.push(source);
-            }
-            for source in &sources {
-                // A source that is itself an adopted replacement output of this
-                // Thread (a nested summary) is part of the same closure.
-                let mut statement = tx
-                    .prepare_cached("SELECT r.id,r.output_node_id,n.kind='spill' FROM replacement r JOIN thread_replacement tr ON tr.replacement_id=r.id AND tr.thread_id=?2 JOIN node n ON n.id=r.output_node_id WHERE r.output_node_id=?1 AND r.state='completed' LIMIT ?3")
-                    .map_err(sql_error)?;
-                let found = statement
-                    .query_map(
-                        params![source, thread, (CLOSURE_LIMIT + 1 - next.len()) as i64],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                    )
-                    .map_err(sql_error)?
-                    .collect::<rusqlite::Result<Vec<(String, String, bool)>>>()
-                    .map_err(sql_error)?;
-                next.extend(found);
-                if next.len() > CLOSURE_LIMIT {
-                    return Err(too_large());
-                }
             }
             sources.sort_unstable();
             chosen.push(Candidate {
