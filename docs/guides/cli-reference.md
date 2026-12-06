@@ -289,7 +289,7 @@ Ask **who changes it** to find where it is stored, then **what would break if it
 |---|---|
 | `config get` | Compares the file and loaded owner settings. `differing_fields` is about values; `differs` can also reflect byte changes. Neither adopts a setting. |
 | `config set` | Reports adoption and restart requirements, not which settings a prepared Run or Turn captured. |
-| `connection test` with a name | Reads the saved definition first; if the name is not saved, it can use the loaded definition. This is a diagnostic, not an adoption or conversation readback. |
+| `connection test` with a name | Model diagnostics prefer the saved definition and fall back to the loaded one. External agent checks use the loaded definition. Neither adopts a setting or reads back a conversation. |
 
 `config get` includes an opaque `definition_id` on each connection under
 `loaded.values.connections` and `file.values.connections`. It identifies the
@@ -305,7 +305,7 @@ For exact activation boundaries and current exceptions, see the [standing state 
 |---|---|
 | `credentials set --connection NAME` | Store the API key read from **standard input** for a connection in the file. One trailing line break is dropped; the key is refused from a terminal (it would be echoed) and there is no argument for it. Result: `connection`, `stored`, `replaced`, `key_source`, `credentials_path`, `permissions_tightened`, `changed_by`. Never returns the key. Same `--operation-id` replays the saved outcome |
 | `credentials clear --connection NAME` | Remove that connection's stored key. Result: `cleared` (false when there was none; nothing is written), `key_source`, `credentials_path` |
-| `connection test --connection NAME` or `--base-url URL [--api DIALECT] [--api-key-stdin \| --api-key-env VAR] [--api-key-header NAME] [--no-ssl-verify]` | Send one model-catalog GET by default for a saved connection or an unsaved candidate. Result: `sent`, `ok`, `http_status`, `failure` (`auth`, `url`, `rate_limited`, `server`, `http_status`, `timeout`, `unreachable`, `credential_missing`, `invalid_configuration`, `response`), `models`, `model_count`, `credential` (`source`, `api_key_env`, `env_set`). `ok` means a catalog answered, not that the key is valid. Transport failures may include a redacted `transport_cause` and a `hint` specific to that cause (including VPN reachability or proxy settings where applicable). No receipt |
+| `connection test --connection NAME` or `--base-url URL [--api DIALECT] [--api-key-stdin \| --api-key-env VAR] [--api-key-header NAME] [--no-ssl-verify]` | For model connections, send one model-catalog GET by default for a saved connection or an unsaved candidate. Result: `sent`, `ok`, `http_status`, `failure` (`auth`, `url`, `rate_limited`, `server`, `http_status`, `timeout`, `unreachable`, `credential_missing`, `invalid_configuration`, `response`), `models`, `model_count`, `credential` (`source`, `api_key_env`, `env_set`). `ok` means a catalog answered, not that the key is valid. Transport failures may include a redacted `transport_cause` and a `hint` specific to that cause (including VPN reachability or proxy settings where applicable). No receipt |
 
 ```sh
 printf %s "$KEY" | shellboy credentials set --connection proxy
@@ -334,12 +334,19 @@ supported settings and errors at use time.
 `config get` adds `credential_source` (`env`, `stored` or `none` per connection) and `credentials_file`. The key is plain
 text in `credentials.toml`: see [configuration](configuration.md#store-a-key-and-check-a-connection).
 
-For a saved agent connection, the default `connection test --connection NAME`
-only checks launch, handshake, and authorization status. Use
+For a configured agent connection, the default `connection test --connection NAME`
+checks launch, protocol handshake, and reported authorization status against the
+running owner's loaded definition. It does not send a prompt or create a Thread.
+`launch_failure` can be `not_found`, `not_executable`, or `exited` (with exit
+status when available). Check the executable and its permissions for the first
+two; for `exited`, check the handler's startup configuration. Use
 `connection test --connection NAME --try-reply` to authorize one tiny prompt,
-which may consume quota. An `uncertain` reply check is not retried. An exact
-replay with the same operation ID and stage returns its disposition; it does
-not authorize a second prompt. Handler IPC carries the stage in both the
+which may consume quota. This is not `--post-model`, which is for model
+connections. `unavailable` means the check could not be completed; an
+`uncertain` reply check may have used the prompt without a confirmed answer.
+The relay and Core do not retry it automatically. Replaying the exact request
+with the same operation ID returns its disposition while its receipt is retained;
+it does not authorize a second prompt. Handler IPC carries the stage in both the
 check grant and the `agent.check.finish` report. Only a `reply` grant carries
 a prompt. Successful handshakes can declare selectable IDs in
 `capabilities.models`. `model list` returns those IDs for the current agent

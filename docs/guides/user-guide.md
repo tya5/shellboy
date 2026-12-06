@@ -172,7 +172,7 @@ Ask **who changes it** to find where it is stored, then **what would break if it
 |---|---|
 | Edited `config.toml` | Run `config get` to compare saved and loaded values. Core does not watch the file; reading it does not apply the edit. |
 | Used `config set` | Check `applied_to_running_owner` and `restart_required`. Adoption is not the same as changing the inputs of work already in progress. For TUI-only settings, reopen the TUI. |
-| Tested a named connection | `connection test` checks the saved definition first. Success after a hand edit does not show that conversations are using the edit. |
+| Tested a named connection | Model checks prefer the saved definition; external agent checks use the loaded definition. A check does not apply hand edits or prove an existing conversation captured them. |
 
 For exact activation boundaries and current exceptions, see the [standing state policy](../design/state-policy.md). Adopted connection edits normally apply to the next **conversation Run**, not to an already captured Run. No command reports saved, effective, and applies-at values for every setting.
 
@@ -475,6 +475,35 @@ Changes apply to subsequent requests, without rewriting communication already se
 
 Configured connection names are limited to 256 UTF-8 bytes. If an older config
 is rejected, see [how to rename the connection](configuration.md#connection-names).
+
+### Use an external agent connection
+
+An external agent connection runs a compatible handler instead of calling a model HTTP endpoint.
+Install the handler and follow its setup instructions, then add a named connection to `config.toml`:
+
+```toml
+[connections.local_agent]
+kind = "agent"
+handler.command = ["/path/to/handler"]
+```
+
+Replace the placeholder with the handler executable. Add arguments as separate strings; Core does
+not interpret shell syntax or split arguments at spaces. Do not put secrets in the command.
+Check `config get` to confirm the running owner loaded the definition before selecting it.
+
+- `shellboy connection test --connection local_agent` starts or contacts the handler and checks
+  its handshake without sending a prompt. A launch refusal can identify a missing or non-executable
+  command or a process that exited before the handshake. Check the reported facts before changing
+  the configuration; a successful handshake does not prove the agent can answer.
+- Add `--try-reply` only if you want to send one short diagnostic prompt, which may consume quota.
+  Neither stage creates a conversation. An uncertain reply means the prompt may have run without
+  a confirmed response; Shellboy does not retry it automatically.
+- Once the handler has declared model IDs, use `/models local_agent` or `/model local_agent MODEL_ID`.
+  The list comes from the handler's latest successful handshake for the loaded definition. Listing
+  does not start the handler; an unchecked handler or one that declares no model IDs lists none.
+
+See [the CLI reference](cli-reference.md#stored-keys-and-connection-test-3-commands) for diagnostic
+outcomes and [the handler relay](cli-reference.md#handler-stdio-relay) if you maintain a handler.
 
 ### Filter a shared proxy's model list
 
