@@ -337,9 +337,10 @@ text in `credentials.toml`: see [configuration](configuration.md#store-a-key-and
 For a configured agent connection, the default `connection test --connection NAME`
 checks launch, protocol handshake, and reported authorization status against the
 running owner's loaded definition. It does not send a prompt or create a Thread.
-`launch_failure` can be `not_found`, `not_executable`, or `exited` (with exit
-status when available). Check the executable and its permissions for the first
-two; for `exited`, check the handler's startup configuration. Use
+`launch_failure` is an object with `kind`: `not_found`, `not_executable`, or
+`exited`. For `exited`, `code` and `signal` give any available exit details.
+Check the executable and its permissions for the first two; for `exited`, check
+the handler's startup configuration. Use
 `connection test --connection NAME --try-reply` to authorize one tiny prompt,
 which may consume quota. This is not `--post-model`, which is for model
 connections. `unavailable` means the check could not be completed; an

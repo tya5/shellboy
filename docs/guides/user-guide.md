@@ -498,9 +498,11 @@ Check `config get` to confirm the running owner loaded the definition before sel
 - Add `--try-reply` only if you want to send one short diagnostic prompt, which may consume quota.
   Neither stage creates a conversation. An uncertain reply means the prompt may have run without
   a confirmed response; Shellboy does not retry it automatically.
-- Once the handler has declared model IDs, use `/models local_agent` or `/model local_agent MODEL_ID`.
-  The list comes from the handler's latest successful handshake for the loaded definition. Listing
-  does not start the handler; an unchecked handler or one that declares no model IDs lists none.
+- Use `/models local_agent` to see the model IDs currently published for the loaded agent
+  definition, or `/model local_agent MODEL_ID` to set an ID directly. Listing does not start the
+  handler. If no capabilities are published or the handler declares no IDs, the list is empty.
+  A later handshake that reports a launch or protocol failure, or a handler replacement, can
+  clear previously published capabilities.
 
 See [the CLI reference](cli-reference.md#stored-keys-and-connection-test-3-commands) for diagnostic
 outcomes and [the handler relay](cli-reference.md#handler-stdio-relay) if you maintain a handler.
