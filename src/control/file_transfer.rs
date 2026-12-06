@@ -171,13 +171,20 @@ pub const FILE_READ_CHILD_ARG: &str = "--internal-file-read-page";
 
 // Only the short-lived child resolves or opens the target, including a live DB.
 pub(super) async fn read_in_child(
+    control: &super::Control,
     request: Request,
-    stop: &CancellationToken,
     disconnected: &CancellationToken,
 ) -> Result<serde_json::Value> {
     use std::process::Stdio;
+    let stop = &control.stop;
     if stop.is_cancelled() || disconnected.is_cancelled() {
         return Err(cancelled());
+    }
+    #[cfg(all(test, unix))]
+    let probe = control.file_read_probe.lock().unwrap().take();
+    #[cfg(all(test, unix))]
+    if let Some(mut probe) = probe {
+        return finish_child(&mut probe.child, &request, stop, disconnected, Some(probe.reap)).await;
     }
     let exe = std::env::current_exe().map_err(|_| read_failed())?;
     let mut child = tokio::process::Command::new(exe)
@@ -188,7 +195,20 @@ pub(super) async fn read_in_child(
         .kill_on_drop(true)
         .spawn()
         .map_err(|_| read_failed())?;
-    finish_child(&mut child, &request, stop, disconnected).await
+    finish_child(&mut child, &request, stop, disconnected, #[cfg(all(test, unix))] None).await
+}
+
+#[cfg(all(test, unix))]
+pub(super) struct ReaderProbe {
+    child: tokio::process::Child,
+    reap: ReapProbe,
+}
+
+#[cfg(all(test, unix))]
+struct ReapProbe {
+    before_wait: tokio::sync::oneshot::Sender<()>,
+    permit_wait: tokio::sync::oneshot::Receiver<()>,
+    after_wait: tokio::sync::oneshot::Sender<()>,
 }
 
 async fn finish_child(
@@ -196,6 +216,7 @@ async fn finish_child(
     request: &Request,
     stop: &CancellationToken,
     disconnected: &CancellationToken,
+    #[cfg(all(test, unix))] probe: Option<ReapProbe>,
 ) -> Result<serde_json::Value> {
     use tokio::io::AsyncWriteExt;
     let exchange = async {
@@ -225,7 +246,18 @@ async fn finish_child(
             // Even if signaling fails (for example, the child already exited),
             // collect its status before returning to the admitted request.
             let _ = child.start_kill();
+            #[cfg(all(test, unix))]
+            let probe = if let Some(probe) = probe {
+                let _ = probe.before_wait.send(());
+                let _ = probe.permit_wait.await;
+                Some(probe.after_wait)
+            } else { None };
             child.wait().await.map_err(|_| read_failed())?;
+            #[cfg(all(test, unix))]
+            if let Some(reaped) = probe {
+                assert!(child.id().is_none());
+                let _ = reaped.send(());
+            }
             return Err(error);
         }
     };
@@ -241,34 +273,18 @@ fn cancelled() -> ApiError {
 }
 
 pub fn run_file_read_child() -> std::process::ExitCode {
-    use std::io::Write;
     let run = || -> Option<()> {
-        let mut stdin = std::io::stdin().lock();
-        let mut header = [0; 4];
-        stdin.read_exact(&mut header).ok()?;
-        let size = u32::from_be_bytes(header) as usize;
-        if size == 0 || size > MAX_FRAME_BYTES {
-            return None;
-        }
-        let mut body = Vec::new();
-        stdin.take(size as u64).read_to_end(&mut body).ok()?;
-        if body.len() != size {
-            return None;
-        }
-        let request: Request = serde_json::from_slice(&body).ok()?;
-        request.validate().ok()?;
-        let Command::FileRead(args) = request.command else {
-            return None;
-        };
-        let reply = match read(args, &request.operation_id) {
-            Ok(page) => Response::success(request.operation_id, page),
-            Err(error) => Response::failure(request.operation_id, error),
-        };
-        let bytes = crate::protocol::encode_frame(&reply).ok()?;
-        let mut stdout = std::io::stdout().lock();
-        stdout.write_all(&(bytes.len() as u32).to_be_bytes()).ok()?;
-        stdout.write_all(&bytes).ok()?;
-        stdout.flush().ok()
+        let runtime = tokio::runtime::Builder::new_current_thread().build().ok()?;
+        runtime.block_on(async {
+            let request: Request = crate::protocol::read_frame(&mut tokio::io::stdin()).await.ok()??;
+            request.validate().ok()?;
+            let Command::FileRead(args) = request.command else { return None };
+            let reply = match read(args, &request.operation_id) {
+                Ok(page) => Response::success(request.operation_id, page),
+                Err(error) => Response::failure(request.operation_id, error),
+            };
+            crate::protocol::write_frame(&mut tokio::io::stdout(), &reply).await.ok()
+        })
     };
     if run().is_some() {
         std::process::ExitCode::SUCCESS
@@ -282,55 +298,62 @@ mod tests {
     use super::*;
     use std::process::Stdio;
 
+    fn request(id: String) -> Request {
+        Request::new(id, Command::FileRead(FileReadArgs {
+            path: "/fixture".into(), offset: 0, expected: None,
+        }))
+    }
+
     #[tokio::test]
-    async fn file_read_reaps_before_returning_after_cancellation_or_pipe_failure() {
-        for mode in ["disconnect", "stop", "bad_frame"] {
-            let stop = CancellationToken::new();
-            let disconnected = CancellationToken::new();
-            let request = Request::new(
-                "probe",
-                Command::FileRead(FileReadArgs {
-                    path: "/fixture".into(),
-                    offset: 0,
-                    expected: None,
-                }),
-            );
-            let script = if mode == "bad_frame" {
-                "printf '\\000\\000\\000\\000'; exec sleep 60"
-            } else {
-                "exec sleep 60"
-            };
-            let mut child = tokio::process::Command::new("/bin/sh")
-                .args(["-c", script])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            match mode {
-                "disconnect" => disconnected.cancel(),
-                "stop" => stop.cancel(),
-                _ => {}
+    async fn file_read_admission_stays_held_until_cancelled_reader_is_reaped() {
+        use tokio::io::AsyncReadExt;
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            for stop_owner in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                let config = root.path().join("config.toml");
+                std::fs::write(&config, "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
+                let owner = crate::app::DataOwner::start(Some(config), Some(root.path().join("data")), root.path().into()).await.unwrap();
+                let control = super::super::Control::new(&owner, root.path().into());
+                let mut child = tokio::process::Command::new("/bin/sh")
+                    .args(["-c", "cat >/dev/null; printf R >&2; exec sleep 60"])
+                    .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+                    .kill_on_drop(true).spawn().unwrap();
+                let mut ready = child.stderr.take().unwrap();
+                let (before_wait, waiting) = tokio::sync::oneshot::channel();
+                let (permit, permit_wait) = tokio::sync::oneshot::channel();
+                let (after_wait, reaped) = tokio::sync::oneshot::channel();
+                *control.file_read_probe.lock().unwrap() = Some(ReaderProbe { child, reap: ReapProbe { before_wait, permit_wait, after_wait } });
+                let disconnect = CancellationToken::new();
+                let request = request(control.operation_epoch.mint());
+                let response = tokio::spawn({
+                    let control = control.clone();
+                    let disconnect = disconnect.clone();
+                    async move { control.request_cancellable(request, disconnect).await }
+                });
+                assert_eq!(ready.read_u8().await.unwrap(), b'R');
+                assert_eq!(control.admission.active_count(), 1);
+                if stop_owner { control.stop.cancel(); } else { disconnect.cancel(); }
+                waiting.await.unwrap();
+                assert_eq!(control.admission.active_count(), 1);
+                assert!(!response.is_finished());
+                permit.send(()).unwrap();
+                reaped.await.unwrap();
+                let reply = response.await.unwrap();
+                assert_eq!(reply.error.unwrap().code, ErrorCode::InvalidState);
+                assert_eq!(control.admission.active_count(), 0);
             }
-            let error = tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                finish_child(&mut child, &request, &stop, &disconnected),
-            )
-            .await
-            .unwrap()
-            .unwrap_err();
-            assert_eq!(
-                error.code,
-                if mode == "bad_frame" {
-                    ErrorCode::IoFailed
-                } else {
-                    ErrorCode::InvalidState
-                }
-            );
-            assert!(
-                child.id().is_none(),
-                "the wait must have reaped the process for {mode}"
-            );
-        }
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn file_read_reaps_after_bad_child_frame() {
+        let mut child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "printf '\\000\\000\\000\\000'; exec sleep 60"])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+        let error = tokio::time::timeout(std::time::Duration::from_secs(5), finish_child(
+            &mut child, &request("probe".into()), &CancellationToken::new(), &CancellationToken::new(), None,
+        )).await.unwrap().unwrap_err();
+        assert_eq!(error.code, ErrorCode::IoFailed);
+        assert!(child.id().is_none());
     }
 }
