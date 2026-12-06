@@ -116,6 +116,7 @@ pub enum UiUpdate<E, F> {
         received: Option<Box<UiUpdate<E, F>>>,
         tool_facts: Option<ToolObservation>,
         committed: Vec<(String, String)>,
+        attempt_outcomes: Vec<shellboy_protocol::history_reply::HistoryAttemptObservation>,
     },
     SendOperation {
         draft_id: String,

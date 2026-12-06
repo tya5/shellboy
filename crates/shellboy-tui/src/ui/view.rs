@@ -608,9 +608,8 @@ impl<H: Host> ThreadView<H> {
             return Vec::new();
         }
         self.clear_unconfirmed_preview();
-        let retired = self.settle_other_streams(&frame.node_id);
         self.on_stream(frame);
-        retired
+        Vec::new()
     }
 
     pub(super) fn clear_unconfirmed_preview(&mut self) {
@@ -627,61 +626,19 @@ impl<H: Host> ThreadView<H> {
         }
     }
 
-    pub(super) fn reconcile_saved_preview(
-        &mut self,
-        settled: bool,
-        installed_anchor: Option<ViewAnchor>,
-    ) -> Vec<UiAction<H::ClientOperation>> {
-        let retired = self
-            .nodes
+    pub(super) fn visible_preview_ids(&self) -> Vec<String> {
+        self.nodes
             .iter()
+            .rev()
             .filter(|node| {
-                self.provisional_nodes.contains(&node.node_id)
-                    && node.role != "received_response"
-                    && (settled
-                        || node
-                            .presentation
-                            .preview_source
-                            .as_ref()
-                            .is_some_and(|source| !self.accepts_preview(source)))
+                self.provisional_nodes.contains(&node.node_id) && node.role != "received_response"
             })
+            .take(shellboy_protocol::history_reply::MAX_HISTORY_ATTEMPT_IDS)
             .map(|node| node.node_id.clone())
-            .collect::<Vec<_>>();
-        if settled || !retired.is_empty() {
-            self.activity.clear_receive_observation();
-        }
-        if let Some(anchor) = installed_anchor
-            && self
-                .navigation
-                .anchor
-                .node_id
-                .as_ref()
-                .is_some_and(|id| retired.contains(id))
-        {
-            // The replacement already supplies a saved viewport; retiring the
-            // transient anchor must not start another rebase.
-            self.navigation.anchor = if anchor.node_id.as_ref().is_some_and(|id| {
-                !self.provisional_nodes.contains(id)
-                    && self.nodes.iter().any(|node| &node.node_id == id)
-            }) {
-                anchor
-            } else {
-                ViewAnchor {
-                    node_id: self
-                        .nodes
-                        .iter()
-                        .rev()
-                        .find(|node| !self.provisional_nodes.contains(&node.node_id))
-                        .map(|node| node.node_id.clone()),
-                    char_offset: 0,
-                }
-            };
-            self.navigation.scroll.within = 0;
-        }
-        let mut actions = retired
-            .iter()
-            .filter_map(|id| self.settle_stream(id))
-            .collect::<Vec<_>>();
+            .collect()
+    }
+
+    pub(super) fn reconcile_saved_preview(&mut self) -> Vec<UiAction<H::ClientOperation>> {
         if let Some((_, _, tail)) = &self.saved_tail
             && self.unconfirmed_preview.as_ref().is_some_and(|frame| {
                 frame
@@ -692,9 +649,9 @@ impl<H: Host> ThreadView<H> {
             })
             && let Some(frame) = self.unconfirmed_preview.take()
         {
-            actions.extend(self.observe_preview(frame));
+            return self.observe_preview(frame);
         }
-        actions
+        Vec::new()
     }
 
     fn observe_saved_tail(&mut self, nodes: &[UiNode], first: u64, revision: u64, total: u64) {
@@ -2291,27 +2248,6 @@ impl<H: Host> ThreadView<H> {
                     ..Default::default()
                 },
             })
-            .collect()
-    }
-    pub(super) fn settle_other_streams(
-        &mut self,
-        current: &str,
-    ) -> Vec<UiAction<H::ClientOperation>> {
-        let previous = self
-            .provisional_nodes
-            .iter()
-            .filter(|id| {
-                id.as_str() != current
-                    && !self
-                        .nodes
-                        .iter()
-                        .any(|n| &n.node_id == *id && n.role == "received_response")
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        previous
-            .into_iter()
-            .filter_map(|id| self.settle_stream(&id))
             .collect()
     }
 }

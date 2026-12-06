@@ -97,6 +97,11 @@ pub enum UiAction<C> {
         context: ManagementContext,
         action: Box<UiAction<C>>,
     },
+    ResyncPreview {
+        thread_id: String,
+        generation: u64,
+        attempt_ids: Vec<String>,
+    },
     RefreshTools {
         thread_id: String,
         generation: u64,

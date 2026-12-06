@@ -703,6 +703,7 @@ where
     let mut live_output = live_output::Observation::default();
     let mut control_tasks = JoinSet::new();
     let mut streams = streaming::Display::default();
+    let mut preview_resync = None;
     let mut stream_inflight = false;
     let mut stream_retry: Option<Box<streaming::Prepared>> = None;
     let mut stream_next = tokio::time::Instant::now();
@@ -836,6 +837,20 @@ where
             refreshing.insert(thread.clone());
             selection.refresh_started(&thread, tokio::time::Instant::now());
             let tool_scope = visible.then(|| selection.tool_scope.clone()).flatten();
+            let attempt_ids =
+                if preview_resync
+                    .as_ref()
+                    .is_some_and(|(id, scoped_generation, _)| {
+                        id == &thread && Some(*scoped_generation) == generation
+                    })
+                {
+                    preview_resync
+                        .take()
+                        .map(|(_, _, ids)| ids)
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
             let known = known_submissions.get(&thread).cloned().unwrap_or_default();
             read_workers.spawn(refresh::run::<H>(
                 refresh::Query {
@@ -849,6 +864,7 @@ where
                     render_width,
                     known,
                     tool_scope,
+                    attempt_ids,
                 },
                 config.clone(),
                 updates.worker(),
@@ -2015,6 +2031,13 @@ where
                         if selection.active_thread.as_deref()==Some(&thread_id) && selection.generations.get(&thread_id)==Some(&generation)
                             && let Err(message)=live_output.observe(thread_id.clone(),generation,revision,executions,open) {
                             status(&updates,Some(thread_id),H::error(ErrorCode::InputLimit,message)).await;
+                        }
+                    }
+                    UiAction::ResyncPreview {thread_id,generation,attempt_ids} => {
+                        if selection.active_thread.as_deref() == Some(&thread_id)
+                            && selection.generations.get(&thread_id) == Some(&generation) {
+                            preview_resync = Some((thread_id.clone(), generation, attempt_ids));
+                            dirty_threads.insert(thread_id);
                         }
                     }
                     UiAction::RefreshTools {
@@ -3202,7 +3225,9 @@ where
                                 }
                                 _ => unreachable!("preview controls only"),
                             }
-                            dirty_threads.insert(thread.clone());
+                            if !matches!(&change, UiUpdate::PreviewGap { attempt_id: None, .. }) {
+                                dirty_threads.insert(thread.clone());
+                            }
                             update(&updates, change).await;
                         }
                         let ended = page.attempt_ends.unwrap_or_default();

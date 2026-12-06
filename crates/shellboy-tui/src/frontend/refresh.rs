@@ -18,6 +18,7 @@ pub(super) struct Query {
     pub render_width: u16,
     pub tool_scope: Option<ToolObservation>,
     pub known: Vec<KnownSubmission>,
+    pub attempt_ids: Vec<String>,
 }
 
 /// Pinned tool nodes outside the window share its observation, at most 128.
@@ -52,6 +53,7 @@ async fn read_current<H: Host>(
     thread: &str,
     render_width: u16,
     known: &[KnownSubmission],
+    attempt_ids: Vec<String>,
     mut tool_scope: Option<ToolObservation>,
     stop: CancellationToken,
 ) -> Result<Current<H::ContentFilterFacts>, H::Error> {
@@ -76,12 +78,14 @@ async fn read_current<H: Host>(
                 .collect()
         })
         .unwrap_or_default();
+    let mut args = history_reader::window_args(thread, Anchor::Tail, 49, 0, pinned);
+    args.attempt_ids = attempt_ids;
     let page = history_reader::read_page(
         language,
         owner,
         render_width,
         known,
-        history_reader::window_args(thread, Anchor::Tail, 49, 0, pinned),
+        args,
         None,
         |items| 0..items.len(),
         |_| None,
@@ -141,6 +145,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
         render_width,
         tool_scope,
         known,
+        attempt_ids,
     } = query;
     let _permit = permit;
     let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance_id);
@@ -160,12 +165,12 @@ pub(super) async fn run<H: Host<Error: Clone>>(
             let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:Some(Err(error)),epoch,generation:Some(generation)}).await;
             return;
         };
-        let current = read_current::<H>(&config, &owner, &thread, render_width, &known, tool_scope, stop.clone()).await;
+        let current = read_current::<H>(&config, &owner, &thread, render_width, &known, attempt_ids, tool_scope, stop.clone()).await;
         drop(_progress_permit);
         let mut settled_submissions = Vec::new();
         let result: Result<ActivityProjection<H::ContentFilterFacts>, H::Error>=async {
             let Current {details, page, before_cursor, received, activity, context_usage, mut tool_scope} = current?;
-            let Page {mut nodes, info, ..} = page;
+            let Page {mut nodes, info, observation, ..} = page;
             let page_len=nodes.len();
             if let Some(scope)=&mut tool_scope {nodes.append(&mut scope.nodes);}
             // Raw previews are owned by visible UI items, not every Changed snapshot.
@@ -184,6 +189,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                     first_ordinal:info.first,selection_revision:info.revision,total_nodes:info.total,
                 }),
                 received,tool_facts:tool_scope,committed:info.committed,
+                attempt_outcomes: observation.attempt_outcomes,
             }).await;
             Ok(activity)
         }.await;
@@ -223,6 +229,7 @@ mod tests {
             "t",
             80,
             &[],
+            Vec::new(),
             Some(scope),
             CancellationToken::new(),
         )

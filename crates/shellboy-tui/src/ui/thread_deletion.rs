@@ -486,6 +486,7 @@ fn targets_deleted<C>(
         | UiAction::ActivateDraft { draft_id }
         | UiAction::RestoreSnapshot { draft_id, .. } => drafts.contains(draft_id),
         UiAction::ClearToolObservation { thread_id, .. }
+        | UiAction::ResyncPreview { thread_id, .. }
         | UiAction::RefreshTools { thread_id, .. }
         | UiAction::LoadReceived { thread_id, .. }
         | UiAction::RecallInput { thread_id, .. }

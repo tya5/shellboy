@@ -980,6 +980,7 @@ impl<H: Host> UiState<H> {
             received,
             tool_facts,
             committed,
+            attempt_outcomes,
         } = update
         {
             self.apply_current_view(
@@ -989,6 +990,7 @@ impl<H: Host> UiState<H> {
                 received,
                 tool_facts,
                 committed,
+                attempt_outcomes,
             );
             return;
         }
@@ -1123,6 +1125,7 @@ impl<H: Host> UiState<H> {
         received: Option<Box<UiUpdate<H::Error, H::ContentFilterFacts>>>,
         tool_facts: Option<ToolObservation>,
         committed: Vec<(String, String)>,
+        attempt_outcomes: Vec<shellboy_protocol::history_reply::HistoryAttemptObservation>,
     ) {
         let thread = details.thread_id.clone();
         let UiUpdate::History {
@@ -1172,8 +1175,6 @@ impl<H: Host> UiState<H> {
         {
             return;
         }
-        let settled = view.turn_id.is_some()
-            && (view.turn_id != details.turn_id || details.recovery_reason.is_some());
         let read_revision = *read_revision;
         // Children have all been checked before any mutation. Retain paid stream
         // bindings before the canonical page and trim once after the whole frame.
@@ -1196,7 +1197,20 @@ impl<H: Host> UiState<H> {
                 node_id,
             });
         }
-        self.apply_inner_with_settlement(history, settled);
+        self.apply_inner(history);
+        if let Some(view) = self.view_for(&thread, generation) {
+            use shellboy_protocol::history_reply::HistoryAttemptOutcome;
+            self.deferred_actions.extend(
+                attempt_outcomes
+                    .into_iter()
+                    .filter_map(|entry| {
+                        matches!(entry.outcome, HistoryAttemptOutcome::NotAdopted)
+                            .then(|| view.settle_stream(&entry.attempt_id))
+                            .flatten()
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
         if let Some(received) = received {
             self.apply_inner(*received);
         }
@@ -1213,14 +1227,6 @@ impl<H: Host> UiState<H> {
         self.dirty = true;
     }
     fn apply_inner(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
-        self.apply_inner_with_settlement(update, false);
-    }
-
-    fn apply_inner_with_settlement(
-        &mut self,
-        update: UiUpdate<H::Error, H::ContentFilterFacts>,
-        settled: bool,
-    ) {
         let language = H::language(&self.config);
         if let UiUpdate::ProgramStatus(snapshot) = update {
             if !H::program_status_enabled(&self.config) {
@@ -1972,7 +1978,7 @@ impl<H: Host> UiState<H> {
                 view.pending_messages = pending;
                 view.reconcile_saved_inputs();
                 if !append {
-                    let retired = view.reconcile_saved_preview(settled, None);
+                    let retired = view.reconcile_saved_preview();
                     self.deferred_actions.extend(retired);
                 }
             }
@@ -2078,13 +2084,16 @@ impl<H: Host> UiState<H> {
                 if view.matches(&thread_id, generation) {
                     if let Some(attempt) = attempt_id {
                         view.activity.clear_receive_for(&attempt);
-                        if let Some(action) = view.settle_stream(&attempt) {
-                            self.deferred_actions.push(action);
-                        }
                     } else {
                         // Cursor loss says nothing about which visible body was adopted.
                         view.activity.clear_receive_observation();
                         view.clear_unconfirmed_preview();
+                        let attempt_ids = view.visible_preview_ids();
+                        self.deferred_actions.push(UiAction::ResyncPreview {
+                            thread_id,
+                            generation,
+                            attempt_ids,
+                        });
                     }
                 }
             }
@@ -2351,7 +2360,7 @@ impl<H: Host> UiState<H> {
                         window_reply.is_some(),
                     );
                     if !refresh_tail {
-                        let retired = view.reconcile_saved_preview(false, Some(anchor));
+                        let retired = view.reconcile_saved_preview();
                         self.deferred_actions.extend(retired);
                     }
                     if refresh_tail {
@@ -7977,6 +7986,7 @@ mod tool_refresh_tests {
             received: None,
             tool_facts: facts,
             committed: vec![],
+            attempt_outcomes: vec![],
         }
     }
     fn paused() -> UiState<TestHost> {
