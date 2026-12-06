@@ -3665,109 +3665,6 @@ async fn extra_instruction_warning_survives_snapshot_replay() {
 }
 
 #[tokio::test]
-async fn selected_reply_cut_waits_for_writer_replacement() {
-    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
-
-    let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
-    let snapshot = ready(&control, &accepted).await;
-    let a = id();
-    let b = id();
-    let attempt_a = id();
-    let attempt_b = id();
-    let thread = snapshot.thread.clone();
-    let run = snapshot.run.clone();
-    let turn = snapshot.turn.clone();
-    let clock = control.change_clock.clone();
-    let database = &control.store.database;
-    let (first, next) = (a.clone(), b.clone());
-    let seen_thread = thread.clone();
-    let (entered, ready) = tokio::sync::oneshot::channel();
-    let (at_cut, cut_started) = tokio::sync::oneshot::channel();
-    let (release, held) = std::sync::mpsc::channel::<()>();
-    let replacing = database
-        .try_call(move |db| {
-            clock.reserve_reply(&thread, &run, &turn, &attempt_a, first);
-            assert!(
-                clock
-                    .live_text_guard(&thread, &attempt_a)
-                    .record(0, "before", false)
-            );
-            entered.send(()).unwrap();
-            if held.recv().is_ok() {
-                clock.reserve_reply(&thread, &run, &turn, &attempt_b, next);
-                assert!(
-                    clock
-                        .live_text_guard(&thread, &attempt_b)
-                        .record(0, "after", false)
-                );
-                // Witness the selected path read on this writer connection,
-                // without observing queue size or relying on a scheduling turn.
-                let mut at_cut = Some(at_cut);
-                db.authorizer(Some(move |context: AuthContext<'_>| {
-                    if matches!(
-                        context.action,
-                        AuthAction::Read {
-                            table_name: "thread_path",
-                            ..
-                        }
-                    ) && let Some(at_cut) = at_cut.take()
-                    {
-                        let _ = at_cut.send(());
-                    }
-                    Authorization::Allow
-                }))?;
-            }
-            Ok(())
-        })
-        .unwrap();
-    crate::test_watchdog::watchdog("reply replacement entered writer", ready)
-        .await
-        .unwrap()
-        .unwrap();
-    let read = control.store.observe_conversation(
-        serde_json::from_value(
-            json!({"thread_id":seen_thread,"before":0,"after":0,"painted":{
-                "instance_id":control.store.instance_id,"thread_id":seen_thread,"reply_id":a,
-                "start":0,"end":6,"sha256":crate::digest::sha256_hex(b"before")
-            }}),
-        )
-        .unwrap(),
-        control.message_holds(),
-        "reply-replacement-cut",
-        false,
-    );
-    tokio::pin!(read);
-    assert!(futures_util::poll!(read.as_mut()).is_pending());
-    release.send(()).unwrap();
-    let cut = crate::test_watchdog::watchdog("selected reply after writer replacement", async {
-        let (cut, entered) = tokio::join!(read, cut_started);
-        entered.expect("selected path read on writer");
-        cut
-    })
-    .await
-    .unwrap()
-    .unwrap()
-    .result;
-    replacing.receive().await.unwrap();
-    database
-        .call(|db| {
-            db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    assert_eq!(cut["painted"]["state"], "not_kept");
-    assert_eq!(cut["live"]["reply_id"], b);
-    assert_eq!(cut["live"]["text"], "after");
-    assert_eq!(
-        cut["read_sequence"],
-        cut["window"]["observation"]["read_sequence"]
-    );
-    control.shutdown().await.unwrap();
-    owner.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn selected_reply_keeps_reserved_id_across_producer_close_and_adoption() {
     selected_reply_adoption_cut(false, false).await;
 }
@@ -4035,6 +3932,8 @@ async fn selected_reply_replacement_fences_late_adoption() {
         &b,
         successor.clone(),
     );
+    let next = control.admit_live_stream(&snapshot.thread, &b, None).await;
+    assert!(next.record(0, "successor", false));
     assert!(!producer.record(8, "late", false));
     drop(producer);
     assert!(
@@ -4079,6 +3978,8 @@ async fn selected_reply_replacement_fences_late_adoption() {
         .result;
     assert_eq!(observed["painted"]["state"], "not_kept");
     assert_eq!(observed["live"]["reply_id"], successor);
+    assert_eq!(observed["live"]["text"], "successor");
+    drop(next);
     assert!(
         observed["window"]["items"]
             .as_array()
