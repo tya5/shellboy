@@ -125,10 +125,7 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         };
         let demand = |revision| send.try_send(UiAction::RefreshTools {thread_id:"fixture".into(), generation,revision,view_revision:0,nodes:vec![]}).unwrap();
         let current = |stage: &str| loop {
-            let update = deadline.receive(&incoming).unwrap();
-            if let UiUpdate::LoadFailed { message, view_revision: None, .. } = &update {
-                panic!("selected refresh {stage} failed: {message}");
-            }
+            let update = deadline.receive(&incoming).unwrap_or_else(|error| panic!("selected refresh {stage}: {error:?}"));
             if matches!(&update, UiUpdate::CurrentView {attempt_outcomes,..} if !attempt_outcomes.is_empty()) { break update; }
         };
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 32)).unwrap();
