@@ -7329,7 +7329,7 @@ pub(crate) async fn read_only<T: Send + 'static>(
 pub(crate) async fn read_only_with_cancel<T: Send + 'static>(
     database: &DbWorker,
     kind: &'static str,
-    cancel: Option<Box<dyn Fn() -> bool + Send>>,
+    cancel: Option<tokio_util::sync::CancellationToken>,
     read: impl FnOnce(&rusqlite::Transaction<'_>) -> std::result::Result<T, StorageError>
     + Send
     + 'static,
@@ -7337,9 +7337,12 @@ pub(crate) async fn read_only_with_cancel<T: Send + 'static>(
     let path = database.path().to_path_buf();
     let observer = database.clone();
     let queued_at = std::time::Instant::now();
-    inspection_work(move || {
+    let progress = cancel
+        .clone()
+        .map(|signal| Box::new(move || signal.is_cancelled()) as Box<dyn Fn() -> bool + Send>);
+    inspection_work_until(cancel.as_ref(), move || {
         let mut db = open_inspection(&path)?;
-        observer.observe_inspection_with_cancel(&mut db, kind, queued_at, None, cancel, |db| {
+        observer.observe_inspection_with_cancel(&mut db, kind, queued_at, None, progress, |db| {
             let tx = db.transaction().map_err(sql_error)?;
             let value = read(&tx).map_err(StorageError::into_api_error)?;
             tx.commit().map_err(sql_error)?;
@@ -7352,20 +7355,35 @@ pub(crate) async fn read_only_with_cancel<T: Send + 'static>(
 async fn inspection_work<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T> {
-    static SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
-        std::sync::OnceLock::new();
-    let permit = SLOTS
-        .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)))
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
+    inspection_work_until(None, work).await
+}
+
+async fn inspection_work_until<T: Send + 'static>(
+    cancel: Option<&tokio_util::sync::CancellationToken>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T> {
+    let admission = inspection_slots().clone().acquire_owned();
+    let permit = if let Some(signal) = cancel {
+        tokio::select! {
+            biased;
+            _ = signal.cancelled() => return Err(error(ErrorCode::InvalidState, "Inspection cancelled before starting")),
+            permit = admission => permit,
+        }
+    } else {
+        admission.await
+    }.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         work()
     })
     .await
     .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))
+}
+
+fn inspection_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
+    static SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
+        std::sync::OnceLock::new();
+    SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)))
 }
 
 fn open_inspection(path: &std::path::Path) -> Result<rusqlite::Connection> {
@@ -7416,6 +7434,127 @@ mod inspection_isolation_tests {
             read.await.unwrap().unwrap();
         }
         assert_eq!(projection.unwrap().unwrap(), 42);
+    }
+
+    #[tokio::test]
+    async fn thread_size_public_cancel_settles_while_inspection_slots_are_held() {
+        use crate::{
+            ipc,
+            protocol::{OperationTarget, ThreadSizeArgs, ThreadSizeResult},
+            test_watchdog::watchdog,
+        };
+        let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+        control.start().await.unwrap();
+        let data = root.path().join("data");
+        let (enter, entered) = tokio::sync::oneshot::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let permits = watchdog(
+            "reserve inspection slots",
+            inspection_slots().clone().acquire_many_owned(2),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let path = owner.db.path().to_owned();
+        let reader = tokio::task::spawn_blocking(move || {
+            let _permits = permits;
+            let mut db = open_inspection(&path).unwrap();
+            let tx = db.transaction().unwrap();
+            let title = || {
+                tx.query_row("SELECT title FROM thread WHERE id='thread'", [], |row| {
+                    row.get::<_, String>(0)
+                })
+                .unwrap()
+            };
+            let original = title();
+            enter.send(()).unwrap();
+            let _ = held.recv();
+            assert_eq!(title(), original);
+        });
+        watchdog("inspection snapshot held", entered)
+            .await
+            .unwrap()
+            .unwrap();
+        let id = owner.operation_epoch.mint();
+        let operation = tokio::spawn({
+            let data = data.clone();
+            let id = id.clone();
+            async move {
+                ipc::call(
+                    &data,
+                    Command::ThreadSize(ThreadSizeArgs {
+                        thread_id: "thread".into(),
+                    }),
+                    Some(id),
+                    None,
+                )
+                .await
+                .unwrap()
+            }
+        });
+        let observed = watchdog(
+            "cancel public measurement before inspection slots release",
+            async {
+                loop {
+                    if control.runtime_operations.lock().await.contains_key(&id) {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                owner
+                    .db
+                    .call(|db| {
+                        assert_eq!(
+                            db.execute(
+                                "UPDATE thread SET title='writer progressed' WHERE id='thread'",
+                                []
+                            )?,
+                            1
+                        );
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+                let cancelled = ipc::call(
+                    &data,
+                    Command::OperationCancel(OperationTarget {
+                        operation_id: id.clone(),
+                    }),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+                assert_eq!(cancelled.result.unwrap()["cancel_requested"], true);
+                let response = operation.await.unwrap();
+                let has_receipt: bool = owner
+                    .db
+                    .call(move |db| {
+                        Ok(db.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM operation_receipt WHERE operation_id=?1)",
+                            [id],
+                            |row| row.get(0),
+                        )?)
+                    })
+                    .await
+                    .unwrap();
+                assert!(!has_receipt);
+
+                serde_json::from_value::<ThreadSizeResult>(response.result.unwrap()).unwrap()
+            },
+        )
+        .await;
+        drop(release);
+        reader.await.unwrap();
+        server.shutdown().await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        assert_eq!(
+            observed.unwrap(),
+            ThreadSizeResult::Cancelled {
+                thread_id: "thread".into()
+            }
+        );
     }
 
     #[tokio::test]
