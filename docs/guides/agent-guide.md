@@ -1484,7 +1484,7 @@ To see how conversations branch, run `shellboy thread branches` or target anothe
 
 Each branch row includes `selection_revision`, the same selected-path revision as `history window` reports in `revision` for that Thread. Compare them before using branch path positions; equal tip or length alone does not establish the same path. `divergence.parent_selection_revision` identifies the revision of the parent path compared for that row. These revisions do not affect family page cursors.
 
-To release disk used by originals you no longer need, prune them explicitly. Read anything you still need first (`shellboy history read --node NODE --limit-bytes 65536`), then run `shellboy thread prune --before NODE --dry-run` (omitting `--thread` targets your own Thread), review `replacements.summaries`, `replacements.spills`, `shared_replacements_kept` and `source_nodes_on_other_live_paths`, and only then run `shellboy thread prune --before NODE`. The prune releases the originals of summaries and spills adopted before NODE; the existing GC reclaims them (to check immediately, run `shellboy storage collect --category history` and read its counts). It cannot be undone: a summary restore and a spill's `original_node_id` lookup cannot recover originals no live consumer retains. `history read` refuses those originals immediately, even before GC; originals still held by live consumers remain readable. GC frees pages inside the database but does not shrink the file (no automatic VACUUM). The full flow is `thread prune` -> GC (`storage collect --category history`) -> `storage vacuum`; the last step is explicit, needs the owner stopped (so it is refused from inside Shellboy) and is the user's to run (`shellboy storage vacuum --dry-run` shows what it would return). Do this only when the task or user asks for it; nothing prunes automatically.
+For consulting about releasing replaced originals, see [Storage cleanup](#storage-cleanup).
 
 Within an authorized deletion task, use `shellboy thread delete-preview --thread THREAD_ID` (add `--descendants` to include descendants) to inspect blocking Runs, targeted descendants, and direct sharing, source, and attachment references. This is neither deletion authorization nor a guarantee of GC capacity; `reclaimable_bytes` is null. Actual delete rechecks current state and commits saved draft/view cleanup with the Thread deletion. `save_failed` means it rolled back; do not report that the Thread was removed. See [Recovery and storage](recovery-and-storage.md) and [CLI reference](cli-reference.md).
 
@@ -1668,10 +1668,15 @@ retained history and can be imported as a **new** Thread; it does not restore
 the original identity, Runs, Turns, or attachments. Export and extraction do
 not trim or delete anything and do not authorize cleanup.
 
-Always run the read-only preview before proposing execution:
+Index conversion (`index shrink`) retains the old vectors for a possible revert.
+It can increase total stored bytes and does not itself return disk space. Do not
+recommend it as a space-saving action. If the person asks about conversion,
+`index shrink --dry-run` previews the conversion and its temporary space needs.
+If the person explicitly asks to delete paid vectors, use the separate read-only
+`shellboy index remove --space ID --dry-run` preview for the exact eligible
+space. Do not treat deletion as a routine follow-up to conversion.
 
-- Index: `shellboy index shrink --dry-run`. Review the conversion, temporary
-  room, and the retained source for a possible revert. This is not index deletion.
+Always run the read-only preview before proposing execution:
 - Exact Thread set: `shellboy thread delete-set --preview ID...`. Review the
   exact IDs and use that preview marker for confirmation; do not add descendants.
 - Replaced originals: on a Core that supports preview-bound prune, run
