@@ -1981,12 +1981,15 @@ impl<H: Host> ThreadView<H> {
             } else {
                 last
             };
-            let removed = self.nodes.remove(index);
-            let selected = !self.provisional_nodes.remove(&removed.node_id);
-            if let Some((attempt, saved)) = self.committed_nodes.remove_entry(&removed.node_id) {
-                *retained = retained
-                    .saturating_sub(expanded_id_bytes(&attempt) + expanded_id_bytes(&saved));
+            let id = self.nodes[index].node_id.clone();
+            if let Some(saved) = self.committed_nodes.get(&id) {
+                *retained =
+                    retained.saturating_sub(expanded_id_bytes(&id) + expanded_id_bytes(saved));
             }
+            let (removed, selected) = match self.retire_preview(&id) {
+                Some((_, node)) => (node, false),
+                None => (self.nodes.remove(index), true),
+            };
             *retained = retained.saturating_sub(removed.metadata_bytes() + removed.cached_bytes());
             if let Some(id) = self.reasoning_expanded.take(&removed.node_id) {
                 *retained = retained.saturating_sub(expanded_id_bytes(&id));

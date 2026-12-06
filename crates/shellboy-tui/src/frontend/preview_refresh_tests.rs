@@ -144,11 +144,14 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         flush(&mut ui);
         let (older, late_reply) = deadline.receive(&requests).unwrap();
         assert_eq!(older, ["rejected-live"]);
+        ui.apply(stream("next", "next answer"));
+        ui.apply(gap());
+        flush(&mut ui);
+        assert!(!rendered(&mut ui).contains("next answer"));
         ui.apply(UiUpdate::PreviewEnded {thread_id:"fixture".into(),generation,
             attempts:vec![("rejected-live".into(), shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted)]});
         assert!(!rendered(&mut ui).contains("ends live"));
-        ui.apply(stream("next", "next answer"));
-        ui.apply(gap());
+        assert!(rendered(&mut ui).contains("next answer"));
         flush(&mut ui);
         late_reply.send(Ok(page(&older, true, 1, None))).unwrap();
         ui.apply(current("late rejection"));
