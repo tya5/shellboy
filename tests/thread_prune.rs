@@ -83,15 +83,6 @@ impl Fixture {
             gc,
         }
     }
-    async fn reopen(self) -> Self {
-        let Self { _temp, db, gc } = self;
-        drop(gc);
-        db.shutdown().await.unwrap();
-        let reopened = DbWorker::open(_temp.path().join("shellboy.db"))
-            .await
-            .unwrap();
-        Self::from_open_db(_temp, reopened)
-    }
     async fn prune(
         &self,
         before: &str,
@@ -474,17 +465,92 @@ async fn a_gc_job_in_progress_before_the_prune_is_conservative_and_the_next_job_
             break;
         }
     }
-    // Confirmation lands between mark and sweep: the older job already marked the originals.
-    let confirmed = f.prune("tail", false).await.unwrap();
-    let confirmed_job = confirmed["gc_job_id"].as_str().unwrap();
+    // The older job has already marked the originals when confirmation lands.
+    f.prune("tail", false).await.unwrap();
     while !f.gc.history_step(&job).await.unwrap().complete {}
     assert_eq!(f.alive(&["a", "b", "big"]).await, [true, true, true]);
-    let f = f.reopen().await;
-    // Startup's normal job selection must recover the exact durable confirmation job.
-    let resumed = f.gc.start_history().await.unwrap().unwrap();
-    assert_eq!(resumed, confirmed_job);
-    while !f.gc.history_step(&resumed).await.unwrap().complete {}
+    f.collect().await;
     assert_eq!(f.alive(&["a", "b", "big"]).await, [false, false, false]);
+}
+
+#[tokio::test]
+async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
+    use std::{path::PathBuf, process::Stdio, time::Duration};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    const CHILD_DATA: &str = "SHELLBOY_TEST_PRUNE_CRASH_DATA";
+    if let Some(root) = std::env::var_os(CHILD_DATA).map(PathBuf::from) {
+        let owner = shellboy::app::DataOwner::start(
+            Some(root.join("config.toml")),
+            Some(root.clone()),
+            root.clone(),
+        )
+        .await
+        .unwrap();
+        let control = shellboy::control::Control::new(&owner, root);
+        // Hold only the existing maintenance requester, not the writer used by confirmation.
+        let _hold = control.gc.hold().await;
+        control.start().await.unwrap();
+        let send = |preview_marker: Option<String>| {
+            control.request(Request::new(
+                owner.operation_epoch.mint(),
+                Command::ThreadPrune(ThreadPruneArgs {
+                    thread_id: Some("live".into()),
+                    before_node_id: Some("tail".into()),
+                    dry_run: preview_marker.is_none(),
+                    preview_marker,
+                }),
+            ))
+        };
+        let preview = send(None).await;
+        assert!(preview.ok, "{:?}", preview.error);
+        let preview = preview.result.unwrap();
+        let confirm = send(Some(preview["preview_marker"].as_str().unwrap().into())).await;
+        assert!(confirm.ok, "{:?}", confirm.error);
+        println!(
+            "prune-confirmed:{}",
+            confirm.result.unwrap()["gc_job_id"].as_str().unwrap()
+        );
+        std::future::pending::<()>().await;
+        return;
+    }
+    crate::test_watchdog::watchdog("crash after committed prune and startup recovery", async {
+        let Fixture { _temp, db, gc } = Fixture::new(basic()).await;
+        drop(gc);
+        db.shutdown().await.unwrap();
+        let root = _temp.path();
+        let config = root.join("config.toml");
+        std::fs::write(&config, "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
+        let mut first = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "thread_prune::confirmed_thread_prune_is_recovered_by_owner_startup_after_crash", "--nocapture"])
+            .env(CHILD_DATA, root).stdout(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+        let mut lines = BufReader::new(first.stdout.take().unwrap()).lines();
+        let job = loop {
+            let line = lines.next_line().await.unwrap().expect("confirmation child exited before its receipt");
+            if let Some(job) = line.strip_prefix("prune-confirmed:") { break job.to_owned(); }
+        };
+        first.kill().await.unwrap();
+        assert!(!first.wait().await.unwrap().success());
+        let observe = || {
+            let conn = Connection::open_with_flags(root.join("shellboy.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            conn.busy_timeout(Duration::from_secs(1)).unwrap();
+            conn.query_row("SELECT state,(SELECT count(*) FROM node WHERE id IN ('a','b','big') AND payload_json IS NOT NULL) FROM gc_job WHERE id=?1", [&job], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).unwrap()
+        };
+        assert_eq!(observe(), ("pending".into(), 3));
+        let mut successor = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+            .arg("serve").arg("--data-dir").arg(root).arg("--config").arg(&config)
+            .current_dir(root).stdin(Stdio::null()).stdout(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+        crate::serve_stdout::wait_for_serve_ready(&mut BufReader::new(successor.stdout.take().unwrap())).await;
+        loop {
+            let (state, remaining) = observe();
+            if state == "done" {
+                assert_eq!(remaining, 0);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        successor.kill().await.unwrap();
+    }).await.unwrap();
 }
 
 #[tokio::test]
