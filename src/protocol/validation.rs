@@ -1568,6 +1568,21 @@ impl Validate for Command {
                 if a.backend_session.as_ref().is_some_and(|s| s.len() > 8192) {
                     return Err(invalid("backend session exceeds byte limit"));
                 }
+                if let Some(u) = a.usage
+                    && [
+                        u.input_tokens,
+                        u.output_tokens,
+                        u.cached_tokens,
+                        u.cache_creation_tokens,
+                        u.reasoning_tokens,
+                        u.total_tokens,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|n| n > i64::MAX as u64)
+                {
+                    return Err(invalid("agent usage counter exceeds saved integer range"));
+                }
                 Ok(())
             }
             Self::AgentCheckFinish(a) => {

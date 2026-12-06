@@ -839,6 +839,7 @@ impl Control {
                         request.operation_id,
                         args.outcome,
                         args.backend_session,
+                        args.usage,
                     ),
                 )
                 .await

@@ -517,6 +517,7 @@ mod tests {
                                     attempt_id: attempt_id.clone(),
                                     outcome,
                                     backend_session,
+                                    usage: None,
                                 })
                             };
                             let late = invoke(
@@ -624,6 +625,12 @@ mod tests {
                         attempt_id,
                         outcome: Outcome::Completed,
                         backend_session: Some("fixture-session".into()),
+                        usage: (prompt == 0).then_some(shellboy_protocol::agent::AttemptUsage {
+                            input_tokens: Some(11),
+                            cached_tokens: Some(0),
+                            output_tokens: Some(3),
+                            ..Default::default()
+                        }),
                     });
                     let response = invoke(finish.clone(), None).await.unwrap();
                     assert_eq!(
@@ -632,6 +639,19 @@ mod tests {
                             .unwrap_or_else(|| panic!("{:?}", response.error))["kind"],
                         "reported"
                     );
+                    if prompt == 0 {
+                        let Command::AgentTurnFinish(mut changed) = finish.clone() else {
+                            unreachable!()
+                        };
+                        changed.usage.as_mut().unwrap().cached_tokens = None;
+                        let replay = invoke(
+                            Command::AgentTurnFinish(changed),
+                            Some(response.operation_id.clone()),
+                        )
+                        .await
+                        .unwrap();
+                        assert_eq!(replay.error.unwrap().code, ErrorCode::OperationConflict);
+                    }
                     assert_eq!(
                         invoke(finish, Some(response.operation_id))
                             .await
@@ -707,13 +727,15 @@ mod tests {
             let ask_witness = owner.db.call(move |db| {
                 let turns = db.query_row("SELECT count(*) FROM turn WHERE run_id=?1 AND state='completed' AND answer_node_id IS NOT NULL", [&ask_run], |r| r.get::<_,i64>(0))?;
                 let reminders = db.query_row("SELECT count(*) FROM event e JOIN json_each(e.payload_ref_json,'$.messages') m WHERE e.target_run_id=?1 AND e.kind='reply_reminder' AND json_extract(m.value,'$.message_id')=?2", rusqlite::params![ask_run,message_id], |r| r.get::<_,i64>(0))?;
-                Ok((turns, reminders))
+                let unknown_usage = db.query_row("SELECT count(*) FROM model_attempt a JOIN turn u ON u.id=a.turn_id WHERE u.run_id=?1 AND a.usage_json IS NULL", [&ask_run], |r| r.get::<_,i64>(0))?;
+                Ok((turns, reminders, unknown_usage))
             }).await.unwrap();
-            assert_eq!(ask_witness, (2, 1));
+            assert_eq!(ask_witness, (2, 1, 2));
             let witness = owner.db.call(move |db| {
-                Ok(db.query_row("SELECT r.state,t.backend_session,json_extract(a.payload_json,'$.output[0].content[0].text'),json_extract(o.payload_json,'$.item.output') FROM run r JOIN thread t ON t.id=r.thread_id JOIN turn u ON u.run_id=r.id JOIN node a ON a.id=u.answer_node_id JOIN node o ON o.turn_id=u.id AND o.kind='tool_result' WHERE r.id=?1 AND t.id=?2", rusqlite::params![run,thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?)
+                Ok(db.query_row("SELECT r.state,t.backend_session,json_extract(a.payload_json,'$.output[0].content[0].text'),json_extract(o.payload_json,'$.item.output'),m.usage_json FROM run r JOIN thread t ON t.id=r.thread_id JOIN turn u ON u.run_id=r.id JOIN node a ON a.id=u.answer_node_id JOIN model_attempt m ON m.turn_id=u.id JOIN node o ON o.turn_id=u.id AND o.kind='tool_result' WHERE r.id=?1 AND t.id=?2", rusqlite::params![run,thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?, r.get::<_,String>(4)?)))?)
             }).await.unwrap();
-            assert_eq!(witness, ("completed".into(), "fixture-session".into(), "delegated answer".into(), "delegated tool result".into()));
+            assert_eq!((witness.0, witness.1, witness.2, witness.3), ("completed".into(), "fixture-session".into(), "delegated answer".into(), "delegated tool result".into()));
+            assert_eq!(serde_json::from_str::<Value>(&witness.4).unwrap(), json!({"input_tokens":11,"output_tokens":3,"input_tokens_details":{"cached_tokens":0}}));
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();

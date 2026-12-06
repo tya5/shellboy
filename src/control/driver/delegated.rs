@@ -1,7 +1,7 @@
 //! The ordinary Thread driver owns the granted attempt and its settlement.
 use super::*;
 use crate::model::http::AgentGeneration;
-use shellboy_protocol::agent::{Outcome, Update};
+use shellboy_protocol::agent::{AttemptUsage, Outcome, Update};
 use std::{collections::HashMap, sync::OnceLock};
 use tokio::sync::oneshot;
 
@@ -11,7 +11,7 @@ const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 pub(in crate::control) enum TurnCall {
     Grant,
     Append(String, Update),
-    Finish(String, Outcome, Option<String>),
+    Finish(String, Outcome, Option<String>, Option<AttemptUsage>),
 }
 
 type Reply = Result<Value, ApiError>;
@@ -26,17 +26,18 @@ pub(in crate::control) struct TurnLane {
 }
 
 pub(in crate::control) struct Terminal {
-    finish: (String, Outcome, Option<String>),
+    finish: (String, Outcome, Option<String>, Option<AttemptUsage>),
     appends: HashMap<String, String>,
     result: Value,
 }
 impl Terminal {
     pub(in crate::control) fn reply(&self, call: TurnCall) -> Reply {
         match call {
-            TurnCall::Finish(operation, outcome, session)
+            TurnCall::Finish(operation, outcome, session, usage)
                 if self.finish.0 == operation
                     && self.finish.1 == outcome
-                    && self.finish.2 == session =>
+                    && self.finish.2 == session
+                    && self.finish.3 == usage =>
             {
                 Ok(self.result.clone())
             }
@@ -302,7 +303,7 @@ pub(super) async fn drive(
                     Err(conflict("Agent Turn is not admitted"))
                 }
             }
-            TurnCall::Finish(operation, outcome, session) => {
+            TurnCall::Finish(operation, outcome, session, usage) => {
                 if live.is_none() {
                     Err(conflict("Agent Turn is not admitted"))
                 } else if cancel.is_cancelled() {
@@ -310,7 +311,7 @@ pub(super) async fn drive(
                         Ok(cancellation())
                     } else {
                         let _ = terminal.set(Terminal {
-                            finish: (operation, outcome, session),
+                            finish: (operation, outcome, session, usage),
                             appends: output.appends,
                             result: cancellation(),
                         });
@@ -322,7 +323,7 @@ pub(super) async fn drive(
                     recover(control, snapshot, error, Some(attempt.clone())).await?;
                     let result = json!({"kind":"reported"});
                     let _ = terminal.set(Terminal {
-                        finish: (operation, outcome, session),
+                        finish: (operation, outcome, session, usage),
                         appends: output.appends,
                         result: result.clone(),
                     });
@@ -331,11 +332,12 @@ pub(super) async fn drive(
                 } else {
                     let _config = control.config_write.lock().await;
                     control.require_agent_generation(connection, &generation)?;
-                    let response = model::ModelResponse::completed(
-                        json!({"id":attempt,"status":"completed","output":output.items}),
-                        true,
-                    )
-                    .map_err(|_| invalid("Agent output cannot be adopted"))?;
+                    let mut raw = json!({"id":attempt,"status":"completed","output":output.items});
+                    if let Some(usage) = usage {
+                        raw["usage"] = crate::usage::StandardUsage::from(usage).to_value();
+                    }
+                    let response = model::ModelResponse::completed(raw, true)
+                        .map_err(|_| invalid("Agent output cannot be adopted"))?;
                     let effects = adoption::AdoptionEffects {
                         group: None,
                         partial_attempts: Vec::new(),
@@ -358,7 +360,7 @@ pub(super) async fn drive(
                         Ok(true) => {
                             let result = json!({"kind":"reported"});
                             let _ = terminal.set(Terminal {
-                                finish: (operation, outcome, session),
+                                finish: (operation, outcome, session, usage),
                                 appends: output.appends,
                                 result: result.clone(),
                             });
