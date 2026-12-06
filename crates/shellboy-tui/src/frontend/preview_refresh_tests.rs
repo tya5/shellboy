@@ -4,7 +4,7 @@ use crate::ui::{
     test_host::{Facts, FixtureClient, FixtureOperation, TestError, TestHost},
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::mpsc as sync};
+use std::sync::mpsc as sync;
 use tokio::sync::oneshot;
 
 type ResponseGate = oneshot::Sender<Result<Value, TestError>>;
@@ -116,14 +116,14 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
         let mut ui = UiState::<TestHost<ScriptedOwner>>::new(&config, cwd);
         for action in ui.select_thread("fixture".into()) { send.try_send(action).unwrap(); }
         let generation = ui.view().generation;
-        let all = (0..19).map(|i| format!("attempt-{i:02}")).collect::<BTreeSet<_>>();
-        for id in &all {
-            ui.apply(UiUpdate::Stream {thread_id:"fixture".into(),generation,node_id:id.clone(),role:"assistant".into(),
-                text:"retained answer".into(),base_char_offset:0,total_chars:15,reasoning_ranges:vec![],
-                presentation:Default::default(),ack:Some(Arc::new(tokio::sync::Notify::new()))});
-        }
-        ui.apply(UiUpdate::PreviewGap {thread_id:"fixture".into(),generation,attempt_id:None});
-        for action in ui.take_deferred_actions() { send.try_send(action).unwrap(); }
+        let stream = |id: &str, text: &str| UiUpdate::Stream {thread_id:"fixture".into(),generation,node_id:id.into(),role:"assistant".into(),
+            text:text.into(),base_char_offset:0,total_chars:text.len(),reasoning_ranges:vec![],
+            presentation:Default::default(),ack:Some(Arc::new(tokio::sync::Notify::new()))};
+        let gap = || UiUpdate::PreviewGap {thread_id:"fixture".into(),generation,attempt_id:None};
+        let flush = |ui: &mut UiState<TestHost<ScriptedOwner>>| {
+            for action in ui.take_deferred_actions() { send.try_send(action).unwrap(); }
+        };
+        let demand = |revision| send.try_send(UiAction::RefreshTools {thread_id:"fixture".into(), generation,revision,view_revision:0,nodes:vec![]}).unwrap();
         let current = |stage: &str| loop {
             let update = deadline.receive(&incoming).unwrap();
             if let UiUpdate::LoadFailed { message, view_revision: None, .. } = &update {
@@ -131,56 +131,67 @@ async fn selected_preview_refresh_retries_and_qualifies_real_history_requests() 
             }
             if matches!(&update, UiUpdate::CurrentView {attempt_outcomes,..} if !attempt_outcomes.is_empty()) { break update; }
         };
-        let ids = |ui: &UiState<TestHost<ScriptedOwner>>| ui.view().nodes().iter().map(|node|node.node_id.clone()).collect::<BTreeSet<_>>();
-        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 84)).unwrap();
-        let mut assert_visible = |ui: &mut UiState<TestHost<ScriptedOwner>>, expected: usize| {
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 32)).unwrap();
+        let mut rendered = |ui: &mut UiState<TestHost<ScriptedOwner>>| {
             terminal.draw(|frame| crate::ui::draw(frame, ui)).unwrap();
-            let rendered: String = terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect();
-            assert_eq!(rendered.matches("retained answer").count(), expected);
+            terminal.backend().buffer().content().iter().map(|cell| cell.symbol()).collect::<String>()
         };
-        assert_visible(&mut ui, all.len());
+        ui.apply(stream("first", "older answer"));
+        assert!(rendered(&mut ui).contains("older answer"));
+        ui.apply(gap());
+        flush(&mut ui);
         let (failed, reply) = deadline.receive(&requests).unwrap();
-        reply.send(Err(TestError::new(ErrorCode::IoFailed, "deliberate selected History failure"))).unwrap();
+        assert_eq!(failed, ["first"]);
+        reply.send(Err(TestError::new(ErrorCode::IoFailed, "fixture failure"))).unwrap();
         loop {
             let update = deadline.receive(&incoming).unwrap();
-            if matches!(&update, UiUpdate::LoadFailed {message,..} if message.contains("deliberate selected History failure")) {
+            if matches!(&update, UiUpdate::LoadFailed {thread_id, generation: failed_generation, view_revision: None, ..}
+                if thread_id == "fixture" && *failed_generation == generation) {
                 ui.apply(update); break;
             }
         }
-        assert_eq!(ids(&ui), all);
-        assert_visible(&mut ui, all.len());
-        send.try_send(UiAction::RefreshTools {thread_id:"fixture".into(), generation,revision:1,view_revision:0,nodes:vec![]}).unwrap();
+        assert!(rendered(&mut ui).contains("older answer"));
+        demand(1);
         let (retry, reply) = deadline.receive(&requests).unwrap();
-        let first = retry.iter().cloned().collect::<BTreeSet<_>>();
-        assert_eq!(failed.into_iter().collect::<BTreeSet<_>>(), first);
-        assert!(retry.len() <= 16);
-        reply.send(Ok(page(&retry, true, 1, None))).unwrap();
+        assert_eq!(retry, ["first"]);
+        reply.send(Ok(page(&retry, false, 1, None))).unwrap();
         ui.apply(current("retry"));
-        assert_eq!(ids(&ui), all.difference(&first).cloned().collect());
-        assert_visible(&mut ui, all.len() - first.len());
-        for action in ui.take_deferred_actions() { send.try_send(action).unwrap(); }
-        let (second, reply) = deadline.receive(&requests).unwrap();
-        assert!(second.len() <= 16);
-        assert_eq!(first.union(&second.iter().cloned().collect()).cloned().collect::<BTreeSet<_>>(), all);
-        let adopted = second.first().unwrap();
-        reply.send(Ok(page(&second, false, 2, Some(adopted)))).unwrap();
-        ui.apply(current("adoption batch"));
-        let unresolved = ids(&ui);
-        let mut expected = all.difference(&first).cloned().collect::<BTreeSet<_>>();
-        assert!(expected.remove(adopted));
-        expected.insert("saved-answer".into());
-        assert_eq!(unresolved, expected);
-        assert_visible(&mut ui, expected.len());
-        for action in ui.take_deferred_actions() { send.try_send(action).unwrap(); }
-        send.try_send(UiAction::RefreshTools {thread_id:"fixture".into(), generation,revision:2,view_revision:0,nodes:vec![]}).unwrap();
+        flush(&mut ui);
+        assert!(rendered(&mut ui).contains("older answer"));
+
+        ui.apply(stream("second", ""));
+        assert!(!rendered(&mut ui).contains("older answer"));
+        assert_eq!(ui.view().nodes().iter().map(|node| node.node_id.as_str()).collect::<Vec<_>>(), ["second"]);
+        flush(&mut ui);
+        let (superseded, reply) = deadline.receive(&requests).unwrap();
+        assert_eq!(superseded, ["first"]);
+        reply.send(Ok(page(&superseded, false, 2, None))).unwrap();
+        ui.apply(current("superseded"));
+        flush(&mut ui);
+        ui.apply(stream("second", "retained answer"));
+        assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
+        ui.apply(gap());
+        flush(&mut ui);
+        let (adopted, reply) = deadline.receive(&requests).unwrap();
+        assert_eq!(adopted, ["second"]);
+        reply.send(Ok(page(&adopted, false, 3, Some("second")))).unwrap();
+        ui.apply(current("adoption"));
+        assert_eq!(rendered(&mut ui).matches("retained answer").count(), 1);
+        assert_eq!(ui.view().nodes()[0].node_id, "saved-answer");
+        flush(&mut ui);
+
+        ui.apply(stream("third", "stays visible"));
+        ui.apply(gap());
+        flush(&mut ui);
         let (stale, reply) = deadline.receive(&requests).unwrap();
-        reply.send(Ok(page(&stale, true, 3, None))).unwrap();
+        assert_eq!(stale, ["third"]);
+        reply.send(Ok(page(&stale, true, 4, None))).unwrap();
         let stale = current("stale completion");
         for action in ui.select_thread("other".into()) { send.try_send(action).unwrap(); }
         ui.apply(stale);
         assert!(!ui.take_deferred_actions().into_iter().any(|action| matches!(action, UiAction::AcceptPreviewResync { .. })));
         ui.select_thread("fixture".into());
-        assert_eq!(ids(&ui), unresolved);
+        assert!(rendered(&mut ui).contains("stays visible"));
     }).await;
     runner.abort();
     *TEST_PROBE.lock().unwrap() = None;
