@@ -386,9 +386,20 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
         server,
     ));
     let mut incoming = Some(incoming);
+    let mut selected = None;
     for action in ui.select_thread("thread".into()) {
+        if let UiAction::SelectThread {
+            generation,
+            reply_scope,
+            ..
+        } = &action
+        {
+            selected = Some((*generation, reply_scope.clone()));
+        }
         send.try_send(action).unwrap();
     }
+    let (generation, selected) = selected.unwrap();
+    let pending = || selected.upgrade().unwrap().lock().unwrap().pending();
     let deadline =
         crate::test_watchdog::deadline::Deadline::new("selected reply dispatch recovery");
     crate::test_watchdog::watchdog("selected reply dispatch recovery", async {
@@ -416,10 +427,13 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
             if refusal {
                 assert!(painted);
                 failed = true;
-                // No producer event after the single initial live answer.
-                send.try_send(UiAction::RenderWidth { width: 82 }).unwrap();
+                assert!(pending(), "native refusal must not cover the selected demand");
+                // A tool refresh provides an ordinary observation opportunity without waking reply demand.
+                send.try_send(UiAction::RefreshTools { thread_id: "thread".into(), generation,
+                    revision: 1, view_revision: 0, anchor: None, nodes: vec![] }).unwrap();
             }
             if failed && recovered {
+                assert!(!pending(), "accepted recovery must cover the failed demand");
                 break;
             }
         }

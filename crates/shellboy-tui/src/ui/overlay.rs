@@ -125,6 +125,7 @@ impl<H: Host> UiState<H> {
             self.active_view_mut()
                 .promote_status_notice(history_interaction::NoticeKind::Info);
         }
+        self.view().publish_reply_viewport();
         self.scope_management_actions(actions)
     }
     pub(super) fn scope_management_actions(

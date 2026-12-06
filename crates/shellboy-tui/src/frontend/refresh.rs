@@ -3,7 +3,7 @@
 //! tool nodes' facts from the same observation.
 use super::*;
 use crate::queue_model::KnownSubmission;
-use crate::ui_update::{AppliedReply, ReplyCut, UiUpdate};
+use crate::ui_update::{AppliedReply, ReplyCut, ReplyViewport, UiUpdate};
 use crate::{context_bar::ContextUsage, selection::ToolObservation};
 use history_reader::{Anchor, Page};
 use shellboy_protocol::command_args::PaintedReply;
@@ -20,7 +20,7 @@ pub(super) struct Query {
     pub render_width: u16,
     pub tool_scope: Option<ToolObservation>,
     pub known: Vec<KnownSubmission>,
-    pub ticket: Option<(u64, AppliedReply)>,
+    pub ticket: Option<(u64, AppliedReply, ReplyViewport)>,
 }
 
 /// Pinned tool nodes outside the window share its observation, at most 128.
@@ -58,7 +58,7 @@ async fn read_current<H: Host>(
     known: &[KnownSubmission],
     mut tool_scope: Option<ToolObservation>,
     stop: CancellationToken,
-    painted: Option<PaintedReply>,
+    (painted, viewport): (Option<PaintedReply>, ReplyViewport),
 ) -> Result<Current<H::ContentFilterFacts>, H::Error> {
     let language = H::language(config);
     if tool_scope
@@ -81,7 +81,7 @@ async fn read_current<H: Host>(
                 .collect()
         })
         .unwrap_or_default();
-    let anchor = tool_scope.as_ref().and_then(|scope| scope.anchor.as_ref());
+    let anchor = viewport.anchor.as_ref();
     let (window_anchor, before, after) = match anchor.and_then(|anchor| anchor.node_id.clone()) {
         Some(node) => (Anchor::Node(node), 24, 25),
         None => (Anchor::Tail, 49, 0),
@@ -104,6 +104,7 @@ async fn read_current<H: Host>(
         requested: painted,
         applied: None,
         ticket: None,
+        viewport: viewport.clone(),
         disposition: cut.painted,
         successor,
     };
@@ -237,8 +238,8 @@ pub(super) async fn run<H: Host<Error: Clone>>(
             let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:Some(Err(error)),epoch,generation:Some(generation)}).await;
             return;
         };
-        let (serial, painted) = ticket.map_or((None, None), |(serial, painted)| (Some(serial), painted));
-        let current = read_current::<H>(&config, &owner, &thread, render_width, &known, tool_scope, stop.clone(), painted).await;
+        let (serial, scope) = ticket.map_or((None, (None, ReplyViewport::default())), |(serial, painted, viewport)| (Some(serial), (painted, viewport)));
+        let current = read_current::<H>(&config, &owner, &thread, render_width, &known, tool_scope, stop.clone(), scope).await;
         drop(_progress_permit);
         let mut settled_submissions = Vec::new();
         let result: Result<ActivityProjection<H::ContentFilterFacts>, H::Error>=async {
@@ -310,7 +311,7 @@ mod tests {
             &[],
             Some(scope),
             CancellationToken::new(),
-            None,
+            (None, ReplyViewport::default()),
         )
         .await
         .err()
