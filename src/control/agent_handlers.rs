@@ -249,13 +249,13 @@ impl Control {
         let epoch = self.store.operation_epoch.current();
         let old = checks
             .iter()
-            .filter_map(|(id, check)| {
-                (check.result.borrow().is_some()
+            .filter(|(id, check)| {
+                check.result.borrow().is_some()
                     && !id
                         .split_once(':')
-                        .is_some_and(|(prefix, _)| prefix == epoch))
-                .then_some(id.clone())
+                        .is_some_and(|(prefix, _)| prefix == epoch)
             })
+            .map(|(id, _)| id.clone())
             .collect::<Vec<_>>();
         for id in old {
             if !self.store.has_operation_identity(&id).await? {

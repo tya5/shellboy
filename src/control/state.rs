@@ -393,6 +393,7 @@ pub(crate) fn admit_run_stop_tx(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn stop_drained_runs(
     tx: &rusqlite::Transaction<'_>,
     owned: &[(String, String)],

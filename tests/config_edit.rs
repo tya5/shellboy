@@ -1029,8 +1029,9 @@ async fn config_get_definition_ids_follow_hidden_definition_changes_only_within_
     let data = root.path().join("data");
     let original = "[connections.fixture]\nkind='agent'\nhandler.command=['fixture','Bearer fixture-old-secret']\n[connections.model]\nbase_url='https://example.com/v1'\n[connections.model.headers]\nX-Token='model-old-secret'\n";
     std::fs::write(&config, original).unwrap();
-    let get =
-        async |control: &Control| request(control, Command::ConfigGet(ConfigGetArgs {})).await;
+    let get = async |control: &std::sync::Arc<Control>| {
+        request(control, Command::ConfigGet(ConfigGetArgs {})).await
+    };
     let definition = |value: &Value, side: &str, name: &str| {
         let id = value[side]["values"]["connections"][name]["definition_id"]
             .as_str()
