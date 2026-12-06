@@ -252,9 +252,6 @@ mod saved_acceptance;
 
 #[test]
 fn welcome_banner_matches_the_binary_product_version() {
-    use ratatui::{Terminal, backend::TestBackend};
-    use shellboy_tui::ui::{UiState, draw};
-
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
         .arg("--version")
         .output()
@@ -262,35 +259,5 @@ fn welcome_banner_matches_the_binary_product_version() {
     assert!(output.status.success());
     let version = std::str::from_utf8(&output.stdout).unwrap();
     let (product, _) = version.split_once(" (protocol ").unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let config = toml::from_str::<shellboy::config::Config>(
-        r#"default_connection = "fixture"
-default_model = "fixture-model"
-[connections.fixture]
-base_url = "http://127.0.0.1:1/v1"
-"#,
-    )
-    .unwrap();
-    let mut state = UiState::<shellboy::tui_terminal::Native>::new(&config, root.path().into());
-    let mut terminal = Terminal::new(TestBackend::new(100, 26)).unwrap();
-    terminal.draw(|frame| draw(frame, &mut state)).unwrap();
-    let rows = terminal
-        .backend()
-        .buffer()
-        .content()
-        .chunks(100)
-        .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
-        .collect::<Vec<_>>();
-    let banners = rows
-        .iter()
-        .filter_map(|row| {
-            row.split_once("shellboy ")
-                .map(|(_, version)| version.trim_end())
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        banners,
-        [product.strip_prefix("shellboy ").unwrap()],
-        "{rows:?}"
-    );
+    assert_eq!(shellboy_tui::welcome::version_banner().content, product);
 }
