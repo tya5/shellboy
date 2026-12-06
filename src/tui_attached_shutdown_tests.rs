@@ -52,6 +52,7 @@ async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_st
             generation: 0,
             selection_revision: 0,
             snapshot: None,
+            reply_scope: Default::default(),
             draft_id: "accepted-send".into(),
             revision: 1,
             thread_id: Some("thread".into()),

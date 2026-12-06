@@ -1681,6 +1681,7 @@ mod queue_recovery {
             generation: 7,
             view_revision: 0,
             known_view: None,
+            reply_scope: Default::default(),
         })
         .unwrap();
         crate::test_watchdog::watchdog("selected consumed draft", async {

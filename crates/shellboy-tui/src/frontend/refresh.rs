@@ -20,8 +20,7 @@ pub(super) struct Query {
     pub render_width: u16,
     pub tool_scope: Option<ToolObservation>,
     pub known: Vec<KnownSubmission>,
-    pub painted: Option<PaintedReply>,
-    pub reply_ticket: Option<u64>,
+    pub ticket: Option<(u64, AppliedReply)>,
 }
 
 /// Pinned tool nodes outside the window share its observation, at most 128.
@@ -104,6 +103,7 @@ async fn read_current<H: Host>(
     let reply = ReplyCut {
         requested: painted,
         applied: None,
+        ticket: None,
         disposition: cut.painted,
         successor,
     };
@@ -217,15 +217,14 @@ pub(super) async fn run<H: Host<Error: Clone>>(
         render_width,
         tool_scope,
         known,
-        painted,
-        reply_ticket,
+        ticket,
     } = query;
     let _permit = permit;
     let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance_id);
     tokio::select! {biased;_=stop.cancelled()=>{},_=async {
         let receipts = H::read_receipt_states(owner, &ids).await;
         if !visible || generation.is_none() {
-            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:None,applied_reply:None,epoch,generation}).await;
+            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:None,epoch,generation}).await;
             return;
         }
         let generation=generation.expect("visible generation checked above");
@@ -235,13 +234,13 @@ pub(super) async fn run<H: Host<Error: Clone>>(
             if let Some(revision)=tool_revision {
                 update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
             }
-            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:Some(Err(error)),applied_reply:None,epoch,generation:Some(generation)}).await;
+            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,progress:Some(Err(error)),epoch,generation:Some(generation)}).await;
             return;
         };
+        let (serial, painted) = ticket.map_or((None, None), |(serial, painted)| (Some(serial), painted));
         let current = read_current::<H>(&config, &owner, &thread, render_width, &known, tool_scope, stop.clone(), painted).await;
         drop(_progress_permit);
         let mut settled_submissions = Vec::new();
-        let mut applied_reply: Option<(u64, AppliedReply)> = None;
         let result: Result<ActivityProjection<H::ContentFilterFacts>, H::Error>=async {
             let Current {details, page, mut reply, before_cursor, received, activity, context_usage, mut tool_scope} = current?;
             let Page {mut nodes, info, ..} = page;
@@ -256,7 +255,10 @@ pub(super) async fn run<H: Host<Error: Clone>>(
             }));
             settled_submissions.extend(info.pending.submitted.iter().map(|entry|entry.operation_id.clone()));
             let (applied, received_apply) = tokio::sync::oneshot::channel();
-            reply.applied = Some(Arc::new(std::sync::Mutex::new(Some(applied))));
+            reply.ticket = serial;
+            if serial.is_some() {
+                reply.applied = Some(Arc::new(std::sync::Mutex::new(Some(applied))));
+            }
             update(&updates,UiUpdate::CurrentView {
                 reply:Some(Box::new(reply)),generation,details,context_usage,
                 history:Box::new(UiUpdate::History {
@@ -264,9 +266,9 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                     read_revision:info.read_revision,before_cursor,append:false,
                     first_ordinal:info.first,selection_revision:info.revision,total_nodes:info.total,
                 }),
-                received,tool_facts:tool_scope,committed:info.committed,
+                received,tool_facts:tool_scope,
             }).await;
-            applied_reply = received_apply.await.ok().zip(reply_ticket).map(|(stamp, ticket)| (ticket, stamp));
+            if serial.is_some() { let _ = received_apply.await; }
             Ok(activity)
         }.await;
         if let Err(error)=&result {
@@ -275,7 +277,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
             }
             load_failed::<H>(&updates,thread.clone(),generation,error.clone()).await;
         }
-        let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts,progress:Some(result),applied_reply,epoch,generation:Some(generation)}).await;
+        let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts,progress:Some(result),epoch,generation:Some(generation)}).await;
     }=>{}}
 }
 

@@ -199,10 +199,7 @@ fn following_tail_tracks_streamed_growth_without_unseen() {
     let (mut ui, mut t) = single(200);
     rows(&mut ui, &mut t);
     let grown = numbered("R", 210);
-    let generation = ui.view().generation;
-    ui.apply(UiUpdate::Stream {
-        thread_id: THREAD.into(),
-        generation,
+    ui.view_mut().on_stream(UiNode {
         node_id: "long".into(),
         role: "assistant".into(),
         total_chars: grown.chars().count(),
@@ -210,7 +207,6 @@ fn following_tail_tracks_streamed_growth_without_unseen() {
         base_char_offset: 0,
         reasoning_ranges: vec![],
         presentation: Default::default(),
-        ack: None,
     });
     let screen = rows(&mut ui, &mut t);
     assert!(last_text(&screen) == "R209", "{screen:?}");
@@ -303,10 +299,7 @@ fn growth_while_paused_near_the_tail_keeps_the_rows_and_marks_unseen() {
     up(&mut ui);
     let paused = rows(&mut ui, &mut t);
     let grown = numbered("R", 230);
-    let generation = ui.view().generation;
-    ui.apply(UiUpdate::Stream {
-        thread_id: THREAD.into(),
-        generation,
+    ui.view_mut().on_stream(UiNode {
         node_id: "long".into(),
         role: "assistant".into(),
         total_chars: grown.chars().count(),
@@ -314,7 +307,6 @@ fn growth_while_paused_near_the_tail_keeps_the_rows_and_marks_unseen() {
         base_char_offset: 0,
         reasoning_ranges: vec![],
         presentation: Default::default(),
-        ack: None,
     });
     assert_eq!(rows(&mut ui, &mut t), paused);
     assert!(ui.view().navigation.unseen() && !ui.view().navigation.follow());
@@ -628,9 +620,7 @@ fn tab_into_history_focus_pauses_on_the_visible_top_row_without_a_read() {
     let focus = v.items.focus.clone();
     let anchor = v.navigation.anchor.clone();
     let grown = numbered("N9-", 130);
-    ui.apply(UiUpdate::Stream {
-        thread_id: THREAD.into(),
-        generation: ui.view().generation,
+    ui.view_mut().on_stream(UiNode {
         node_id: "n-9".into(),
         role: "assistant".into(),
         total_chars: grown.chars().count(),
@@ -638,7 +628,6 @@ fn tab_into_history_focus_pauses_on_the_visible_top_row_without_a_read() {
         base_char_offset: 0,
         reasoning_ranges: vec![],
         presentation: Default::default(),
-        ack: None,
     });
     let after_growth = rows(&mut ui, &mut t);
     for (before, after) in screen.iter().zip(&after_growth) {
@@ -742,9 +731,7 @@ fn paused_anchor_beyond_a_true_end_is_clamped_to_a_full_last_page_on_render() {
         "clamp does not restore follow"
     );
     let grown = numbered("R", 230);
-    ui.apply(UiUpdate::Stream {
-        thread_id: THREAD.into(),
-        generation: ui.view().generation,
+    ui.view_mut().on_stream(UiNode {
         node_id: "long".into(),
         role: "assistant".into(),
         total_chars: grown.chars().count(),
@@ -752,7 +739,6 @@ fn paused_anchor_beyond_a_true_end_is_clamped_to_a_full_last_page_on_render() {
         base_char_offset: 0,
         reasoning_ranges: vec![],
         presentation: Default::default(),
-        ack: None,
     });
     let grown_screen = rows(&mut ui, &mut t);
     assert_eq!(first_text(&grown_screen), "R199");

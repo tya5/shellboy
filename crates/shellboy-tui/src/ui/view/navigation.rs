@@ -9,7 +9,6 @@ pub(in crate::ui) use read::ReadEvent;
 
 #[derive(Debug)]
 pub struct Navigation {
-    pub(in crate::ui) committed_preview: Option<(String, String)>,
     pub anchor: ViewAnchor,
     mode: FollowMode,
     intent: read::ReadIntent,
@@ -19,7 +18,6 @@ pub struct Navigation {
 impl Default for Navigation {
     fn default() -> Self {
         Self {
-            committed_preview: None,
             anchor: ViewAnchor::default(),
             mode: FollowMode::Following,
             intent: read::ReadIntent::default(),
@@ -75,10 +73,6 @@ impl Navigation {
             + self
                 .request()
                 .map_or(0, |(_, id)| super::opt_string_bytes(id))
-            + self
-                .committed_preview
-                .as_ref()
-                .map_or(0, |(attempt, saved)| attempt.capacity() + saved.capacity())
     }
 
     pub(in crate::ui) fn pending(&self) -> isize {
@@ -451,16 +445,6 @@ impl<H: crate::host::Host> ThreadView<H> {
             amount
         };
         let following = self.navigation.follow();
-        if self.navigation.committed_preview.is_some()
-            && !self.navigation.is_rebasing()
-            && let Some(action) = self.rebase_preview()
-        {
-            // Replay the initiating movement after the committed stream has a
-            // durable anchor, just like movement arriving while the read runs.
-            self.navigation
-                .on_event(NavEvent::Read(ReadEvent::Deferred(amount)));
-            return vec![action];
-        }
         // Projection changes must advance through cached nodes without nesting
         // UI calls. The bound and direction check also reject a stalled layout.
         for _ in 0..=self.nodes.len() {

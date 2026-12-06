@@ -127,7 +127,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::history_node::{StreamRebase, UiNode};
+use crate::history_node::UiNode;
 
 use crate::context_bar::ContextUsage;
 use crate::management_state::ManagementContext;
@@ -980,7 +980,6 @@ impl<H: Host> UiState<H> {
             history,
             received,
             tool_facts,
-            committed,
         } = update
         {
             self.apply_current_view(
@@ -989,7 +988,7 @@ impl<H: Host> UiState<H> {
                 *history,
                 received,
                 tool_facts,
-                (committed, reply),
+                reply,
             );
             return;
         }
@@ -1123,10 +1122,7 @@ impl<H: Host> UiState<H> {
         mut history: UiUpdate<H::Error, H::ContentFilterFacts>,
         received: Option<Box<UiUpdate<H::Error, H::ContentFilterFacts>>>,
         tool_facts: Option<ToolObservation>,
-        (committed, reply): (
-            Vec<(String, String)>,
-            Option<Box<crate::ui_update::ReplyCut>>,
-        ),
+        reply: Option<Box<crate::ui_update::ReplyCut>>,
     ) {
         let thread = details.thread_id.clone();
         let UiUpdate::History {
@@ -1176,8 +1172,6 @@ impl<H: Host> UiState<H> {
         {
             return;
         }
-        let settled = view.turn_id.is_some()
-            && (view.turn_id != details.turn_id || details.recovery_reason.is_some());
         let read_revision = *read_revision;
         if let Some(cut) = &reply {
             if !self.view().matches(&thread, generation)
@@ -1220,15 +1214,7 @@ impl<H: Host> UiState<H> {
             view.context_usage = context_usage;
             self.dirty = true;
         }
-        for (attempt_id, node_id) in committed {
-            self.apply_inner(UiUpdate::StreamCommitted {
-                thread_id: thread.clone(),
-                generation,
-                attempt_id,
-                node_id,
-            });
-        }
-        self.apply_inner_with_settlement(history, settled);
+        self.apply_inner(history);
         if let Some(received) = received {
             self.apply_inner(*received);
         }
@@ -1240,11 +1226,18 @@ impl<H: Host> UiState<H> {
         if let Some(mut cut) = reply {
             let applied = cut.applied.take();
             let view = self.active_view_mut();
+            let ticket = cut.ticket;
             view.finish_reply_cut(*cut);
+            if let Some(ticket) = ticket {
+                view.reply_demand
+                    .lock()
+                    .expect("reply demand mutex")
+                    .cover(ticket, view.painted_reply.clone());
+            }
             if let Some(applied) = applied
                 && let Some(sender) = applied.lock().expect("reply acknowledgement mutex").take()
             {
-                let _ = sender.send(view.painted_reply.clone());
+                let _ = sender.send(());
             }
         }
         self.record_history_trace(history_trace);
@@ -1255,14 +1248,6 @@ impl<H: Host> UiState<H> {
         self.dirty = true;
     }
     fn apply_inner(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
-        self.apply_inner_with_settlement(update, false);
-    }
-
-    fn apply_inner_with_settlement(
-        &mut self,
-        update: UiUpdate<H::Error, H::ContentFilterFacts>,
-        settled: bool,
-    ) {
         let language = H::language(&self.config);
         if let UiUpdate::ProgramStatus(snapshot) = update {
             if !H::program_status_enabled(&self.config) {
@@ -2013,80 +1998,6 @@ impl<H: Host> UiState<H> {
                 view.delivery_read_revision = read_revision;
                 view.pending_messages = pending;
                 view.reconcile_saved_inputs();
-                if !append {
-                    let retired = view.reconcile_saved_preview(settled, None);
-                    self.deferred_actions.extend(retired);
-                }
-            }
-            UiUpdate::StreamCommitted {
-                thread_id,
-                generation,
-                attempt_id,
-                node_id,
-            } => {
-                let Some(view) = self.view_for(&thread_id, generation) else {
-                    return;
-                };
-                if let Some(action) =
-                    view.commit_stream_node(attempt_id, node_id, thread_id, generation)
-                {
-                    self.deferred_actions.push(action);
-                }
-            }
-            UiUpdate::Stream {
-                thread_id,
-                generation,
-                node_id,
-                role,
-                text,
-                base_char_offset,
-                total_chars,
-                reasoning_ranges,
-                presentation,
-                ack,
-            } => {
-                // Ack means dequeued, including a stale generation rejected below.
-                let verified = ack.is_some();
-                if let Some(ack) = ack {
-                    ack.notify_one();
-                }
-                if verified && !self.view().matches(&thread_id, generation) {
-                    return;
-                }
-                let Some(view) = self.view_for(&thread_id, generation) else {
-                    return;
-                };
-                let frame = UiNode {
-                    node_id,
-                    role,
-                    text,
-                    base_char_offset,
-                    total_chars,
-                    reasoning_ranges,
-                    presentation,
-                };
-                if verified {
-                    let retired = view.observe_preview(frame);
-                    self.deferred_actions.extend(retired);
-                } else {
-                    view.on_stream(frame);
-                }
-            }
-            UiUpdate::HistoryRebaseNotice {
-                thread_id,
-                generation,
-                view_revision,
-                anchor,
-                message,
-            } => {
-                if let Some(view) = self.view_for(&thread_id, generation)
-                    && view.navigation.view_revision == view_revision
-                    && view.navigation.anchor == anchor
-                    && !view.navigation.follow()
-                    && !view.navigation.is_loading()
-                {
-                    view.status = message;
-                }
             }
             UiUpdate::ReceivedList { title, fields } => {
                 self.management
@@ -2109,49 +2020,6 @@ impl<H: Host> UiState<H> {
                 {
                     view.received_revision = root_revision;
                     view.on_incomplete_responses(nodes);
-                }
-            }
-            UiUpdate::PreviewGap {
-                thread_id,
-                generation,
-            } => {
-                let view = self.active_view_mut();
-                if view.matches(&thread_id, generation) {
-                    view.activity.clear_receive_observation();
-                    view.clear_unconfirmed_preview();
-                    let retired = view.settle_other_streams("");
-                    self.deferred_actions.extend(retired);
-                }
-            }
-            UiUpdate::PreviewEnded {
-                thread_id,
-                generation,
-                attempts,
-            } => {
-                if let Some(view) = self.view_for(&thread_id, generation) {
-                    let actions = attempts
-                        .iter()
-                        .filter_map(|attempt| view.settle_stream(attempt))
-                        .collect::<Vec<_>>();
-                    self.deferred_actions.extend(actions);
-                }
-            }
-            UiUpdate::StreamSettled {
-                thread_id,
-                generation,
-                attempt_id,
-                received_source,
-                ack,
-            } => {
-                if let Some(ack) = ack {
-                    ack.notify_one();
-                }
-                if let Some(view) = self.view_for(&thread_id, generation) {
-                    if let Some((source, kind)) = received_source {
-                        view.retain_incomplete_stream(&attempt_id, source, &kind);
-                    } else if let Some(action) = view.settle_stream(&attempt_id) {
-                        self.deferred_actions.push(action);
-                    }
                 }
             }
             UiUpdate::ViewState {
@@ -2379,10 +2247,6 @@ impl<H: Host> UiState<H> {
                         anchor.clone(),
                         window_reply.is_some(),
                     );
-                    if !refresh_tail {
-                        let retired = view.reconcile_saved_preview(false, Some(anchor));
-                        self.deferred_actions.extend(retired);
-                    }
                     if refresh_tail {
                         self.deferred_actions.push(UiAction::LoadHistory {
                             thread_id,
@@ -2940,11 +2804,6 @@ impl<H: Host> UiState<H> {
                 view_revision,
                 ..
             } => Some((thread_id, generation, view_revision)),
-            UiAction::RebaseStream(request) => Some((
-                &request.thread_id,
-                &request.generation,
-                &request.view_revision,
-            )),
             _ => None,
         };
         if let Some((thread_id, generation, view_revision)) = rebase {
@@ -3260,13 +3119,14 @@ impl<H: Host> UiState<H> {
             key
         };
         self.active_view_mut().items.cancel_pending();
-        self.active_view_mut().clear_unconfirmed_preview();
         self.adopt_view(key);
         self.active_view_mut().items.cancel_pending();
         self.thread_browser.close();
         let generation = self.generation;
         let view = self.active_view_mut();
         view.generation = generation;
+        view.reply_demand = Arc::default();
+        view.reply_demand.lock().expect("reply demand mutex").wake();
         view.activity = Default::default();
         view.live_work.accept(None, Instant::now());
         view.navigation
@@ -3276,6 +3136,7 @@ impl<H: Host> UiState<H> {
             generation,
             view_revision: view.navigation.view_revision,
             known_view: remembered,
+            reply_scope: Arc::downgrade(&view.reply_demand),
         });
         self.trim_bodies();
         self.dirty = true;
@@ -3632,6 +3493,7 @@ impl<H: Host> UiState<H> {
                 generation: view.generation,
                 selection_revision: view.selection_revision,
                 snapshot,
+                reply_scope: Arc::downgrade(&view.reply_demand),
                 draft_id: draft.draft_id,
                 revision: draft.revision,
                 source_thread_id: edit.thread_id,
@@ -3648,6 +3510,7 @@ impl<H: Host> UiState<H> {
             generation: view.generation,
             selection_revision: view.selection_revision,
             snapshot,
+            reply_scope: Arc::downgrade(&view.reply_demand),
             draft_id: draft.draft_id,
             revision: draft.revision,
             thread_id: view.thread_id.clone(),
@@ -5128,7 +4991,7 @@ cursor: None,
                     .cloned(),
             );
         }
-        // settle_other_streams leaves one current unsaved source. It cannot
+        // The selected cut owns the current unsaved source. It cannot
         // be hydrated from history by its attempt ID until a commit exists.
         working.extend(self.view().current_uncommitted_preview());
         working.sort();
@@ -5204,7 +5067,6 @@ cursor: None,
         }
         if retained > budget {
             let before = view.nodes().len();
-            retained = retained.saturating_sub(view.discard_committed_previews_except(&working));
             evicted_bodies += before.saturating_sub(view.nodes().len()) as u64;
         }
         let protected = viewport_node_index(view);
@@ -7388,9 +7250,7 @@ mod layout_cache_tests {
                 format!("stream {n}: [last](https://example.com/{n}) **日本語**"),
                 60,
             );
-            ui.apply(UiUpdate::Stream {
-                thread_id: "layout-fixture".into(),
-                generation,
+            ui.view_mut().on_stream(UiNode {
                 node_id: node.node_id,
                 role: node.role,
                 text: node.text,
@@ -7398,7 +7258,6 @@ mod layout_cache_tests {
                 total_chars: node.total_chars,
                 reasoning_ranges: vec![],
                 presentation: node.presentation,
-                ack: None,
             });
             assert_uncached_equivalent(&mut ui, 60, 10);
         }
@@ -7882,21 +7741,7 @@ mod recovery_context_tests {
 mod tool_refresh_tests {
     use super::test_host::{Facts, TestHost, TraceLog};
     use super::*;
-    use crate::pending_updates::UpdateTarget;
     type TestUpdate = UiUpdate<super::test_host::TestError, crate::ui::test_host::FilterFacts>;
-
-    fn test_outbox() -> (impl Fn(TestUpdate), impl Fn() -> TestUpdate) {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let outbox = crate::update_delivery::BufferedUpdates::new(tx);
-        let worker = outbox.worker();
-        (
-            move |update| worker.try_send(update).unwrap(),
-            move || {
-                outbox.flush();
-                rx.try_recv().unwrap()
-            },
-        )
-    }
 
     fn tool(state: &str) -> UiNode {
         let payload = serde_json::json!({"output":[{"type":"function_call","name":"shell","call_id":"call","arguments":"{\"command\":\"tail -f /dev/null\"}"}]});
@@ -8008,7 +7853,6 @@ mod tool_refresh_tests {
             }),
             received: None,
             tool_facts: facts,
-            committed: vec![],
         }
     }
     fn reply_frame(
@@ -8036,6 +7880,7 @@ mod tool_refresh_tests {
         });
         *reply = Some(Box::new(crate::ui_update::ReplyCut {
             requested,
+            ticket: None,
             applied: None,
             disposition,
             successor,
@@ -8235,14 +8080,25 @@ mod tool_refresh_tests {
         ));
         assert_eq!(render(&mut ui).matches("painted former tail").count(), 1);
         let painted = ui.view().painted_reply.clone();
-        ui.apply(reply_frame(
+        let demand = ui.view().reply_demand.clone();
+        let (ticket, _) = demand.lock().unwrap().ticket();
+        let mut failed_cut = reply_frame(
             &ui,
             2,
             painted.clone(),
             Some(ReplyDisposition::Unavailable),
             Some(("B", "unqualified successor")),
             vec![],
-        ));
+        );
+        let UiUpdate::CurrentView {
+            reply: Some(cut), ..
+        } = &mut failed_cut
+        else {
+            unreachable!()
+        };
+        cut.ticket = Some(ticket);
+        ui.apply(failed_cut);
+        assert!(demand.lock().unwrap().pending());
         let failed = render(&mut ui);
         assert_eq!(failed.matches("painted former tail").count(), 1);
         assert!(!failed.contains("unqualified successor"));
@@ -8258,7 +8114,12 @@ mod tool_refresh_tests {
             Some(("C", "new live tail")),
             vec![reply_node("last", "new saved tail")],
         );
-        let UiUpdate::CurrentView { history, .. } = &mut recovered else {
+        let UiUpdate::CurrentView {
+            history,
+            reply: Some(cut),
+            ..
+        } = &mut recovered
+        else {
             unreachable!()
         };
         let UiUpdate::History {
@@ -8269,9 +8130,13 @@ mod tool_refresh_tests {
         else {
             unreachable!()
         };
+        // Ordinary refresh supplies the same demand without another live wake.
+        cut.ticket = Some(demand.lock().unwrap().ticket().0);
+        assert_eq!(cut.ticket, Some(ticket));
         *first_ordinal = 50;
         *total_nodes = 51;
         ui.apply(recovered);
+        assert!(!demand.lock().unwrap().pending());
         let latest = render(&mut ui);
         assert_eq!(latest.matches("new saved tail").count(), 1);
         assert_eq!(latest.matches("new live tail").count(), 1);
@@ -8355,6 +8220,73 @@ mod tool_refresh_tests {
         assert_eq!(ui.view().navigation.anchor, anchor);
     }
 
+    #[test]
+    fn selected_reply_draw_settles_outside_a_paused_older_anchor() {
+        use shellboy_protocol::history_reply::ReplyDisposition;
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        ui.view_mut().navigation.request_tail();
+        let older = reply_node("older", "older reading anchor");
+        ui.apply(reply_frame(
+            &ui,
+            1,
+            None,
+            None,
+            Some(("A", "former live answer")),
+            vec![older.clone()],
+        ));
+        let painted = ui.view().painted_reply.clone();
+        let anchor = ViewAnchor {
+            node_id: Some("older".into()),
+            char_offset: 0,
+        };
+        ui.view_mut().navigation.select_reading();
+        ui.view_mut().navigation.anchor = anchor.clone();
+        let mut saved = reply_frame(
+            &ui,
+            2,
+            painted,
+            Some(ReplyDisposition::Saved {
+                ordinal: 60,
+                window_matches: false,
+            }),
+            None,
+            vec![older],
+        );
+        let UiUpdate::CurrentView {
+            history,
+            tool_facts,
+            ..
+        } = &mut saved
+        else {
+            unreachable!()
+        };
+        let UiUpdate::History { total_nodes, .. } = history.as_mut() else {
+            unreachable!()
+        };
+        *total_nodes = 61;
+        *tool_facts = Some(ToolObservation {
+            revision: 1,
+            view_revision: ui.view().navigation.view_revision,
+            anchor: Some(anchor.clone()),
+            nodes: vec![],
+        });
+        ui.apply(saved);
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
+        let latest = terminal
+            .draw(|frame| draw(frame, &mut ui))
+            .unwrap()
+            .buffer
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert_eq!(latest.matches("older reading anchor").count(), 1);
+        assert!(!latest.contains("former live answer"));
+        assert!(!latest.contains("Reply not kept"));
+        assert_eq!(ui.view().navigation.anchor, anchor);
+    }
+
     fn paused() -> UiState<TestHost> {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
@@ -8384,167 +8316,6 @@ mod tool_refresh_tests {
             view_revision: *view_revision,
             anchor: None,
             nodes: nodes.clone(),
-        }
-    }
-    #[test]
-    fn saved_window_retires_an_anchored_preview_only_after_eligible_install() {
-        let (send, receive) = test_outbox();
-        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
-        ui.select_thread("t".into());
-        let generation = ui.view().generation;
-        let thread_id = "t".to_owned();
-        let ack = Arc::new(tokio::sync::Notify::new());
-        let frame = || UiUpdate::Stream {
-            thread_id: thread_id.clone(),
-            generation,
-            node_id: "preview".into(),
-            role: "assistant".into(),
-            text: "one chunk".into(),
-            base_char_offset: 0,
-            total_chars: 9,
-            reasoning_ranges: vec![],
-            presentation: NodePresentation {
-                preview_source: Some(crate::presentation::PreviewSource {
-                    input_through_node_id: None,
-                }),
-                ..Default::default()
-            },
-            ack: Some(ack.clone()),
-        };
-        send(frame());
-        ui.apply(receive());
-        assert_eq!(ui.view().nodes()[0].text, "one chunk");
-        let anchor = ViewAnchor {
-            node_id: Some("preview".into()),
-            char_offset: 2,
-        };
-        ui.view_mut().on_view_state(anchor.clone(), false);
-        let superseded = ui.view().navigation.view_revision;
-        ui.view_mut().navigation.on_event(NavEvent::ScrollInitiated);
-        let current = ui.view().navigation.view_revision;
-        assert_ne!(current, superseded);
-        let saved_anchor = ViewAnchor {
-            node_id: Some("saved".into()),
-            char_offset: 1,
-        };
-        let window = |view_revision, read_revision, id: &str| UiUpdate::HistoryWindow {
-            thread_id: thread_id.clone(),
-            generation,
-            view_revision,
-            nodes: vec![UiNode {
-                node_id: id.into(),
-                role: "assistant".into(),
-                text: "saved answer".into(),
-                total_chars: 12,
-                ..Default::default()
-            }],
-            read_revision,
-            selection_revision: read_revision,
-            total_nodes: 1,
-            first_ordinal: 0,
-            pending: Default::default(),
-            anchor: saved_anchor.clone(),
-        };
-        send(window(superseded, 4, "superseded"));
-        ui.apply(receive());
-        assert_eq!(ui.view().navigation.anchor, anchor);
-        assert_eq!(ui.view().nodes()[0].node_id, "preview");
-        assert_eq!(ui.view().delivery_read_revision, 0);
-        assert!(ui.take_deferred_actions().is_empty());
-        send(window(current, 3, "saved"));
-        send(frame()); // An already rendered old frame arrives after the new window.
-        ui.apply(receive());
-        assert_eq!(ui.view().navigation.anchor, saved_anchor);
-        assert_eq!(ui.view().navigation.view_revision, current);
-        assert_eq!(
-            ui.view()
-                .nodes()
-                .iter()
-                .map(|node| node.node_id.as_str())
-                .collect::<Vec<_>>(),
-            ["saved"]
-        );
-        assert!(
-            ui.take_deferred_actions().is_empty(),
-            "viewport replacement needs no second read"
-        );
-        ui.apply(receive());
-        assert_eq!(
-            ui.view().nodes().len(),
-            1,
-            "late frame cannot restore the retired preview"
-        );
-    }
-
-    #[test]
-    fn new_preview_before_matching_saved_tail_adopts_without_a_second_frame() {
-        for ended in [false, true] {
-            let (send, receive) = test_outbox();
-            let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
-            ui.select_thread("t".into());
-            let generation = ui.view().generation;
-            let ui_revision = ui.view().navigation.view_revision;
-            let window = |revision, id: &str| UiUpdate::HistoryWindow {
-                thread_id: "t".into(),
-                generation,
-                view_revision: ui_revision,
-                nodes: vec![UiNode {
-                    node_id: id.into(),
-                    role: "user".into(),
-                    text: "saved input".into(),
-                    total_chars: 11,
-                    ..Default::default()
-                }],
-                read_revision: revision,
-                selection_revision: revision,
-                total_nodes: 1,
-                first_ordinal: 0,
-                pending: Default::default(),
-                anchor: ViewAnchor::default(),
-            };
-            send(window(1, "old"));
-            ui.apply(receive());
-            send(UiUpdate::Stream {
-                thread_id: "t".into(),
-                generation,
-                node_id: "attempt".into(),
-                role: "assistant".into(),
-                text: "only chunk".into(),
-                base_char_offset: 0,
-                total_chars: 10,
-                reasoning_ranges: vec![],
-                presentation: NodePresentation {
-                    preview_source: Some(crate::presentation::PreviewSource {
-                        input_through_node_id: Some("new".into()),
-                    }),
-                    ..Default::default()
-                },
-                ack: Some(Arc::new(tokio::sync::Notify::new())),
-            });
-            ui.apply(receive());
-            assert_eq!(ui.view().nodes().len(), 1);
-            if ended {
-                send(UiUpdate::PreviewEnded {
-                    thread_id: "t".into(),
-                    generation,
-                    attempts: vec!["attempt".into()],
-                });
-                ui.apply(receive());
-            }
-            send(window(2, "new"));
-            ui.apply(receive());
-            let texts = ui
-                .view()
-                .nodes()
-                .iter()
-                .map(|node| node.text.as_str())
-                .collect::<Vec<_>>();
-            if ended {
-                assert_eq!(texts, ["saved input"]);
-            } else {
-                assert_eq!(texts, ["saved input", "only chunk"]);
-            }
-            assert!(ui.take_deferred_actions().is_empty());
         }
     }
 
@@ -9083,76 +8854,6 @@ mod thread_view_boundary_tests {
         ui.view_mut().selection_revision += 1;
         assert!(!Arc::ptr_eq(&changed, &ui.history_layout(40, 8)));
         assert!(ui.layout_cache.storage.bytes() <= ui.config.layout_cache_bytes as usize);
-    }
-    #[test]
-    fn background_stream_commit_keeps_temporary_source_until_its_owner_is_rebased() {
-        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
-        ui.select_thread("old".into());
-        let owner = ui.active.clone();
-        let generation = ui.view().generation;
-        ui.apply(UiUpdate::Stream {
-            thread_id: "old".into(),
-            generation,
-            node_id: "attempt".into(),
-            role: "assistant".into(),
-            text: "partial source".into(),
-            base_char_offset: 0,
-            total_chars: 14,
-            reasoning_ranges: vec![],
-            presentation: Default::default(),
-            ack: None,
-        });
-        ui.view_mut().navigation.select_reading();
-        ui.view_mut().navigation.anchor = ViewAnchor {
-            node_id: Some("attempt".into()),
-            char_offset: 7,
-        };
-        ui.select_thread("current".into());
-        let current_anchor = ui.view().navigation.anchor.clone();
-        ui.take_deferred_actions();
-        let commit = |generation| UiUpdate::StreamCommitted {
-            thread_id: "old".into(),
-            generation,
-            attempt_id: "attempt".into(),
-            node_id: "saved".into(),
-        };
-        ui.apply(commit(generation + 1));
-        assert_eq!(ui.views[&owner].nodes()[0].node_id, "attempt");
-        ui.apply(commit(generation));
-        let old = &ui.views[&owner];
-        assert_eq!(old.nodes()[0].node_id, "attempt");
-        assert_eq!(old.navigation.anchor.node_id.as_deref(), Some("attempt"));
-        assert_eq!(old.navigation.anchor.char_offset, 7);
-        assert!(old.provisional_nodes.contains("attempt"));
-        assert_eq!(ui.view().thread_id.as_deref(), Some("current"));
-        assert_eq!(ui.view().navigation.anchor, current_anchor);
-        assert!(
-            matches!(ui.take_deferred_actions().as_slice(), [UiAction::RebaseStream(request)] if request.thread_id == "old" && request.generation == generation && request.node_id == "saved" && request.anchor.char_offset == 7 && request.source.text == "partial source")
-        );
-        ui.apply(commit(generation));
-        assert!(ui.take_deferred_actions().is_empty());
-        let revision = ui.views[&owner].navigation.view_revision;
-        ui.apply(UiUpdate::HistoryWindow {
-            pending: Default::default(),
-            read_revision: 0,
-            thread_id: "old".into(),
-            generation,
-            view_revision: revision,
-            nodes: vec![node("saved", "fully saved source")],
-            first_ordinal: 3,
-            selection_revision: 2,
-            total_nodes: 4,
-            anchor: ViewAnchor {
-                node_id: Some("saved".into()),
-                char_offset: 7,
-            },
-        });
-        assert!(!ui.views[&owner].navigation.is_loading());
-        assert!(!ui.views[&owner].navigation.is_rebasing());
-        assert!(ui.views[&owner].navigation.request().is_none());
-        assert_eq!(ui.views[&owner].first_ordinal, 3);
-        assert_eq!(ui.view().navigation.anchor, current_anchor);
-        assert_eq!(ui.view().thread_id.as_deref(), Some("current"));
     }
     #[test]
     fn background_invalidation_checks_its_generation_and_view_revision() {

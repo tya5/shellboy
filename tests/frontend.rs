@@ -53,6 +53,7 @@ async fn frontend_first_send_is_saved_and_later_draft_survives_shutdown() {
             selection_revision: 0,
 
             snapshot: None,
+            reply_scope: Default::default(),
             draft_id: "first-draft".into(),
             revision: 0,
             thread_id: None,
@@ -1204,6 +1205,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
         generation: 3,
         view_revision: 0,
         known_view: None,
+        reply_scope: Default::default(),
     })
     .await
     .unwrap();
@@ -1865,6 +1867,7 @@ async fn stale_history_navigation_recovers_after_path_change(remove_anchor: bool
         generation: 19,
         view_revision: 7,
         known_view: Some((anchor.clone(), false)),
+        reply_scope: Default::default(),
     })
     .await
     .unwrap();
@@ -2024,435 +2027,6 @@ async fn stale_history_window_falls_back_when_anchor_leaves_selected_path() {
     stale_history_navigation_recovers_after_path_change(true).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn persisted_output_identity_is_delivered_before_each_history_window() {
-    use serde_json::json;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let root = tempfile::tempdir().unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let config = root.path().join("config.toml");
-    std::fs::write(&config, format!("default_connection='fixture'\ndefault_model='fixture-model'\n[connections.fixture]\nbase_url='http://{}/v1'\n", listener.local_addr().unwrap())).unwrap();
-    let (complete, ready) = tokio::sync::oneshot::channel();
-    let (more, next_delta) = tokio::sync::oneshot::channel();
-    // The frontend only observes live deltas for the thread it has selected; the
-    // fixture must not race that selection, so the first delta waits for it.
-    let (selected, selected_ready) = tokio::sync::oneshot::channel();
-    let proxy = tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let mut request = Vec::new();
-        let split = loop {
-            let mut bytes = [0; 4096];
-            let count = socket.read(&mut bytes).await.unwrap();
-            assert!(count > 0);
-            request.extend_from_slice(&bytes[..count]);
-            if let Some(at) = request.windows(4).position(|v| v == b"\r\n\r\n") {
-                break at + 4;
-            }
-        };
-        let length: usize = String::from_utf8_lossy(&request[..split])
-            .lines()
-            .find_map(|line| {
-                line.to_ascii_lowercase()
-                    .strip_prefix("content-length:")
-                    .map(|v| v.trim().parse().unwrap())
-            })
-            .unwrap();
-        while request.len() < split + length {
-            let mut bytes = [0; 4096];
-            let count = socket.read(&mut bytes).await.unwrap();
-            assert!(count > 0);
-            request.extend_from_slice(&bytes[..count]);
-        }
-        let delta = format!(
-            "data: {}\n\n",
-            json!({"type":"response.output_text.delta","delta":"ordinary prose"})
-        );
-        let continuation = [
-            json!({"type":"unknown.delta","delta":"ignored"}),
-            json!({"type":"response.reasoning_text.delta","delta":"考え"}),
-            json!({"type":"response.output_text.delta","delta":" 後半"}),
-        ]
-        .iter()
-        .map(|event| format!("data: {event}\n\n"))
-        .collect::<String>();
-        // Final text intentionally differs from the delta: reconciliation must
-        // use output_item identity, never content equality.
-        let final_event = format!(
-            "data: {}\n\n",
-            json!({"type":"response.completed","response":{"id":"fixture-response","status":"completed","output":[{"id":"message-1","type":"message","role":"assistant","opaque":"z".repeat(128*1024),"content":[{"type":"output_text","text":"persisted final prose"}]}]}})
-        );
-        selected_ready
-            .await
-            .expect("consumer dropped before selecting the streamed thread");
-        socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",delta.len()+continuation.len()+final_event.len()).as_bytes()).await.unwrap();
-        socket.write_all(delta.as_bytes()).await.unwrap();
-        next_delta
-            .await
-            .expect("consumer dropped before requesting the next delta");
-        socket.write_all(continuation.as_bytes()).await.unwrap();
-        ready
-            .await
-            .expect("consumer dropped before allowing response completion");
-        socket.write_all(final_event.as_bytes()).await.unwrap();
-    });
-    let owner = DataOwner::start(
-        Some(config),
-        Some(root.path().join("data")),
-        root.path().into(),
-    )
-    .await
-    .unwrap();
-    let control = Control::new(&owner, root.path().into());
-    let observer = control.clone();
-    let (rpc_send, rpc_receive) = tokio::sync::mpsc::channel(8);
-    let server = LocalServer::bind(&owner, rpc_send).await.unwrap();
-    tokio::spawn(control.clone().serve(rpc_receive));
-    let (send, receive) = tokio::sync::mpsc::channel(16);
-    let (updates, mut incoming) = std::sync::mpsc::sync_channel(128);
-    let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
-        owner,
-        control,
-        server,
-        root.path().into(),
-        receive,
-        updates,
-    )
-    .await;
-    send.send(UiAction::Send {
-        generation: 0,
-        selection_revision: 0,
-
-        snapshot: None,
-        draft_id: "identity".into(),
-        revision: 0,
-        thread_id: None,
-        cwd: root.path().into(),
-        text: "identity test".into(),
-        attachments: vec![],
-        connection: None,
-        model: None,
-        effort: None,
-    })
-    .await
-    .unwrap();
-    // The frontend selected the sent Thread once it publishes its current view.
-    next_state_update(&mut incoming, |update| {
-        matches!(update, UiUpdate::CurrentView { .. }).then_some(())
-    })
-    .await;
-    selected.send(()).unwrap();
-    let (thread, generation, attempt) = next_state_update(&mut incoming, |update| match update {
-        UiUpdate::Stream {
-            thread_id,
-            generation,
-            node_id,
-            text,
-            ack,
-            ..
-        } if text.contains("ordinary prose") => {
-            if let Some(ack) = ack {
-                ack.notify_one();
-            }
-            Some((thread_id, generation, node_id))
-        }
-        _ => None,
-    })
-    .await;
-    use shellboy::protocol::{Command, Request, ThreadSetArgs};
-    let response = observer
-        .request(Request::new(
-            format!(
-                "{}:metadata-refresh",
-                observer.store.operation_epoch.current()
-            ),
-            Command::ThreadSet(Box::new(ThreadSetArgs {
-                auto_compact_target_percent: None,
-                summary_max_chars: None,
-                max_tokens: None,
-                spill: None,
-                auto_compact_at: None,
-                agents: None,
-                thread_id: Some(thread.clone()),
-                title: Some("metadata during stream".into()),
-                connection: None,
-                model: None,
-                effort: None,
-                cwd: None,
-                parent_thread_id: None,
-            })),
-        ))
-        .await;
-    assert!(response.ok);
-    // Wait until the metadata-triggered refresh actually reached the UI queue.
-    next_state_update(&mut incoming, |update| match update {
-        UiUpdate::CurrentView {
-            details, history, ..
-        } if details.thread_id == thread && details.title == "metadata during stream" => {
-            assert!(matches!(*history,UiUpdate::History {thread_id,..} if thread_id==thread));
-            Some(())
-        }
-        UiUpdate::Stream { ack: Some(ack), .. } => {
-            ack.notify_one();
-            None
-        }
-        _ => None,
-    })
-    .await;
-    more.send(()).unwrap();
-    next_state_update(&mut incoming, |update| match update {
-        UiUpdate::Stream {
-            text,
-            base_char_offset,
-            total_chars,
-            reasoning_ranges,
-            ack,
-            ..
-        } => {
-            if let Some(ack) = ack {
-                ack.notify_one();
-            }
-            if text.ends_with(" 後半") {
-                assert_eq!(text, "ordinary prose 後半");
-                assert_eq!((base_char_offset, total_chars), (0, 17));
-                assert!(reasoning_ranges.is_empty());
-                Some(())
-            } else {
-                None
-            }
-        }
-        _ => None,
-    })
-    .await;
-    complete.send(()).unwrap();
-    let mut observed = None;
-    let (node, revision, total) = next_state_update(&mut incoming, |update| match update {
-        UiUpdate::CurrentView {
-            generation: actual,
-            details,
-            history,
-            committed,
-            ..
-        } => {
-            assert_eq!((&details.thread_id, actual), (&thread, generation));
-            let UiUpdate::History {
-                nodes,
-                selection_revision,
-                total_nodes,
-                ..
-            } = *history
-            else {
-                panic!("paired canonical history")
-            };
-            let node = nodes
-                .iter()
-                .find(|node| node.text.contains("persisted final prose"))?;
-            assert_eq!(
-                committed
-                    .iter()
-                    .filter(|(owner, _)| owner == &attempt)
-                    .count(),
-                1,
-                "one canonical mapping per attempt"
-            );
-            assert!(
-                committed
-                    .iter()
-                    .any(|(owner, target)| owner == &attempt && target == &node.node_id),
-                "atomic frame must carry mapping before canonical history is adopted"
-            );
-            Some((node.node_id.clone(), selection_revision, total_nodes))
-        }
-        UiUpdate::StreamCommitted {
-            thread_id,
-            generation: actual,
-            attempt_id,
-            node_id,
-        } => {
-            assert_eq!(
-                (&thread_id, actual, &attempt_id),
-                (&thread, generation, &attempt)
-            );
-            observed = Some(node_id);
-            None
-        }
-        UiUpdate::History {
-            nodes,
-            selection_revision,
-            total_nodes,
-            ..
-        } if nodes
-            .iter()
-            .any(|node| node.text.contains("persisted final prose")) =>
-        {
-            let node = nodes
-                .iter()
-                .find(|node| node.text.contains("persisted final prose"))
-                .unwrap();
-            assert_eq!(
-                observed.as_deref(),
-                Some(node.node_id.as_str()),
-                "mapping must precede the completed History"
-            );
-            Some((node.node_id.clone(), selection_revision, total_nodes))
-        }
-        _ => None,
-    })
-    .await;
-    let saved_attempt = attempt.clone();
-    let saved_node = node.clone();
-    observer.store.database.call(move|db|{
-        let actual:String=db.query_row("SELECT node_id FROM output_item WHERE attempt_id=?1",[&saved_attempt],|r|r.get(0))?;
-        assert_eq!(actual,saved_node);
-        // Multiple output items from the same response still yield one mapping.
-        db.execute("INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id) VALUES(?1,1,'reasoning','completed','{}',?2)",rusqlite::params![saved_attempt,saved_node])?;
-        Ok(())
-    }).await.unwrap();
-    // Actual DB -> preparation worker -> frontend verifies both the exact
-    // canonical case and a different final body without copying preview bytes
-    // into canonical source identity.
-    for (text, expected_offset) in [("persisted final prose", 9), ("ordinary prose考え 後半", 0)]
-    {
-        send.send(UiAction::RebaseStream(Box::new(
-            shellboy_tui::history_node::StreamRebase {
-                thread_id: thread.clone(),
-                generation,
-                view_revision: 42,
-                node_id: node.clone(),
-                source: shellboy_tui::history_node::UiNode {
-                    node_id: attempt.clone(),
-                    role: "assistant".into(),
-                    text: text.into(),
-                    total_chars: text.chars().count(),
-                    ..Default::default()
-                },
-                anchor: ViewAnchor {
-                    node_id: Some(attempt.clone()),
-                    char_offset: 9,
-                },
-            },
-        )))
-        .await
-        .unwrap();
-        next_state_update(&mut incoming, |update| match update {
-            UiUpdate::HistoryWindow {
-                view_revision: 42,
-                anchor,
-                ..
-            } => {
-                assert_eq!(anchor.node_id.as_deref(), Some(node.as_str()));
-                assert_eq!(anchor.char_offset, expected_offset);
-                Some(())
-            }
-            _ => None,
-        })
-        .await;
-        next_state_update(&mut incoming, |update| match update {
-            UiUpdate::HistoryRebaseNotice {
-                message,
-                anchor,
-                view_revision: 42,
-                ..
-            } => {
-                assert_eq!(anchor.char_offset, expected_offset);
-                assert_eq!(message.contains("beginning"), expected_offset == 0);
-                Some(())
-            }
-            _ => None,
-        })
-        .await;
-    }
-    for rebase in [false, true] {
-        // Drain unrelated activity/refresh updates before this explicit read.
-        while incoming.try_recv().is_ok() {}
-        let action = if rebase {
-            UiAction::RebaseHistory {
-                thread_id: thread.clone(),
-                generation,
-                view_revision: 9,
-                anchor: ViewAnchor {
-                    node_id: Some(node.clone()),
-                    char_offset: 3,
-                },
-            }
-        } else {
-            UiAction::LoadHistoryWindow {
-                thread_id: thread.clone(),
-                generation,
-                view_revision: 8,
-                ordinal: total - 1,
-                char_offset: 3,
-                from_end: false,
-                selection_revision: revision,
-            }
-        };
-        send.send(action).await.unwrap();
-        let mut mappings = Vec::new();
-        next_state_update(&mut incoming, |update| match update {
-            UiUpdate::StreamCommitted {
-                attempt_id,
-                node_id,
-                ..
-            } => {
-                mappings.push((attempt_id, node_id));
-                None
-            }
-            UiUpdate::HistoryWindow {
-                view_revision,
-                anchor,
-                nodes,
-                ..
-            } if view_revision == if rebase { 9 } else { 8 } => {
-                // Completion may also schedule a tail refresh concurrently;
-                // repeated authoritative mappings across pages are harmless.
-                assert!(!mappings.is_empty(), "mapping must precede each window");
-                assert!(
-                    mappings
-                        .iter()
-                        .all(|mapping| mapping == &(attempt.clone(), node.clone()))
-                );
-                assert_eq!(anchor.node_id.as_deref(), Some(node.as_str()));
-                assert!(nodes.iter().any(|item| item.node_id == node));
-                Some(())
-            }
-            _ => None,
-        })
-        .await;
-    }
-    // An inconsistent ledger must not arbitrarily identify one response node.
-    let ambiguous_attempt = attempt.clone();
-    let selected_thread = thread.clone();
-    observer.store.database.call(move|db|{
-        let tx=db.transaction()?;
-        shellboy::history::append_node(&tx,&selected_thread,"ambiguous-node",None,"assistant_response",&json!({"output":[]}),"now")?;
-        tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id)VALUES(?1,2,'message','completed','{}','ambiguous-node')",[ambiguous_attempt])?;
-        tx.commit()?;Ok(())
-    }).await.unwrap();
-    while incoming.try_recv().is_ok() {}
-    send.send(UiAction::SelectThread {
-        thread_id: thread.clone(),
-        generation: 17,
-        view_revision: 0,
-        known_view: None,
-    })
-    .await
-    .unwrap();
-    next_state_update(&mut incoming, |update| match update {
-        UiUpdate::StreamCommitted { generation: 17, .. } => {
-            panic!("ambiguous output ledger must not choose an identity")
-        }
-        UiUpdate::History { generation: 17, .. } => Some(()),
-        _ => None,
-    })
-    .await;
-    send.send(UiAction::Quit).await.unwrap();
-    crate::test_watchdog::drain_to_completion(bridge, &incoming, crate::test_watchdog::WATCHDOG)
-        .await
-        .unwrap()
-        .unwrap();
-    attached.shutdown().await;
-    proxy.await.unwrap();
-}
-
 /// Both submission paths share chip decoding while retaining their established error order.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2507,6 +2081,7 @@ async fn send_and_edited_send_keep_cwd_and_attachment_validation_order() {
                 selection_revision: 0,
 
                 snapshot: None,
+                reply_scope: Default::default(),
                 draft_id: "edited".into(),
                 revision: 0,
                 source_thread_id: "absent".into(),
@@ -2524,6 +2099,7 @@ async fn send_and_edited_send_keep_cwd_and_attachment_validation_order() {
                 selection_revision: 0,
 
                 snapshot: None,
+                reply_scope: Default::default(),
                 draft_id: "send".into(),
                 revision: 0,
                 thread_id: None,
@@ -2628,6 +2204,7 @@ async fn quit_accepted_before_frontend_binding_still_drains_queued_send_and_late
         selection_revision: 0,
 
         snapshot: None,
+        reply_scope: Default::default(),
         draft_id: "queued-before-quit".into(),
         revision: 0,
         thread_id: Some(thread.clone()),
@@ -2760,6 +2337,7 @@ async fn mismatched_submission_snapshot_never_creates_receipt_attempt_or_submitt
         selection_revision: 0,
 
         snapshot: Some(Box::new(snapshot)),
+        reply_scope: Default::default(),
         draft_id: "source-draft".into(),
         revision: 7,
         thread_id: None,

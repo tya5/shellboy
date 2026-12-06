@@ -70,6 +70,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
                 generation: 7,
                 view_revision: 0,
                 known_view: None,
+                reply_scope: Default::default(),
             })
             .unwrap();
 
@@ -109,6 +110,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
                     generation: 7,
                     selection_revision,
                     snapshot: None,
+                    reply_scope: Default::default(),
                     draft_id: draft.into(),
                     revision,
                     thread_id: Some("thread".into()),
@@ -407,6 +409,7 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
             generation,
             view_revision: 0,
             known_view: None,
+            reply_scope: Default::default(),
         })
         .unwrap();
         crate::test_watchdog::watchdog("selected Thread details", async {
@@ -1087,6 +1090,7 @@ mod current_view {
             generation,
             view_revision: 0,
             known_view: None,
+            reply_scope: Default::default(),
         })
         .unwrap();
     }

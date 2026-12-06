@@ -259,6 +259,7 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
             generation: 17,
             view_revision: 0,
             known_view: None,
+            reply_scope: Default::default(),
         })
         .await
         .unwrap();

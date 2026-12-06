@@ -79,13 +79,6 @@ impl WindowReply {
         anchor: ViewAnchor,
     ) {
         let Page { nodes, info, .. } = page;
-        stream_commits(
-            updates,
-            &self.target.thread,
-            self.target.generation,
-            info.committed,
-        )
-        .await;
         update(
             updates,
             UiUpdate::HistoryWindow {
@@ -126,7 +119,6 @@ pub(super) struct HistoryInfo {
     pub(super) first: u64,
     pub(super) revision: u64,
     pub(super) total: u64,
-    pub(super) committed: Vec<(String, String)>,
     pub(super) pending: PendingMessages,
     /// The owner's observation admission order for this selected window.
     pub(super) read_revision: u64,
@@ -253,19 +245,12 @@ pub(super) async fn project_page<H: Host>(
     .await?;
     streams::seal_nodes::<H>(&mut projected).await?;
     stamp_sources(&mut projected, observation.read_sequence);
-    let committed = observation
-        .committed_attempts
-        .iter()
-        .filter(|binding| projected.iter().any(|node| node.node_id == binding.node_id))
-        .map(|binding| (binding.attempt_id.clone(), binding.node_id.clone()))
-        .collect();
     Ok(Page {
         nodes: projected,
         info: HistoryInfo {
             first,
             revision,
             total,
-            committed,
             pending,
             read_revision: observation.read_sequence,
         },
@@ -646,7 +631,6 @@ impl<'a, H: Host> HistoryReader<'a, H> {
         let received = received::read_native(&self.owner, &page, self.width, self.language).await?;
         let Page { nodes, info, .. } = page;
         let selection_revision = info.revision;
-        stream_commits(self.updates, thread, reply.generation, info.committed).await;
         update(
             self.updates,
             UiUpdate::History {

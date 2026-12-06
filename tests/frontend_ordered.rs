@@ -391,6 +391,7 @@ async fn human_chips_keep_source_positions_through_followups_edit_restore_and_ow
             selection_revision: u64::try_from(selected_revision).unwrap(),
 
             snapshot: None,
+            reply_scope: Default::default(),
             draft_id: "edit".into(),
             revision: 1,
             source_thread_id: thread.clone(),

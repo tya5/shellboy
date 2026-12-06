@@ -40,7 +40,6 @@ mod management;
 use crate::management_state;
 mod refresh;
 mod selection;
-mod streaming;
 mod streams;
 use crate::{
     thread_patch::{limited_thread_titles, thread_display_times},
@@ -261,7 +260,6 @@ enum BackgroundResult<E, F> {
         settled_submissions: Vec<String>,
         receipts: Result<Vec<(String, ReceiptStatus)>, E>,
         progress: Option<Result<ActivityProjection<F>, E>>,
-        applied_reply: Option<(u64, crate::ui_update::AppliedReply)>,
         epoch: u64,
         generation: Option<u64>,
     },
@@ -539,25 +537,6 @@ async fn load_failed_at<H: Host>(
     .await;
 }
 
-async fn stream_commits<E, F>(
-    updates: &(impl UpdateTarget<E, F> + ?Sized),
-    thread: &str,
-    generation: u64,
-    mappings: Vec<(String, String)>,
-) {
-    for (attempt_id, node_id) in mappings {
-        update(
-            updates,
-            UiUpdate::StreamCommitted {
-                thread_id: thread.into(),
-                generation,
-                attempt_id,
-                node_id,
-            },
-        )
-        .await;
-    }
-}
 async fn selected_message_source<H: Host>(
     owner: &crate::selected_history::Owner<'_, H>,
     thread: &str,
@@ -656,10 +635,6 @@ where
     let mut selection = crate::selection::Selection::default();
     let mut live_output = live_output::Observation::default();
     let mut control_tasks = JoinSet::new();
-    let mut painted_reply = None;
-    let mut reply_demand = 0u64;
-    let mut reply_dispatched = 0u64;
-    let mut reply_applied = 0u64;
     let mut delivery_next = tokio::time::Instant::now();
     let (mut pending, mut receipt_batch) = (
         HashMap::<String, crate::queue_model::PendingReceipt>::new(),
@@ -673,6 +648,8 @@ where
     let read_slots = Arc::new(Semaphore::new(8));
     let read_cancel = CancellationToken::new();
     let progress_slots = Arc::new(Semaphore::new(1));
+    let mut reply_scope = crate::ui_update::SelectedReplyScope::new();
+    let mut live_wake = false;
     let mut dirty_threads: HashSet<String> = HashSet::new();
     // Draft operations this client submitted and has not seen settled, per Thread.
     let mut known_submissions: HashMap<String, Vec<crate::queue_model::KnownSubmission>> =
@@ -770,9 +747,11 @@ where
                 .iter()
                 .find(|thread| {
                     !refreshing.contains(*thread)
-                        && (reply_demand != reply_applied
-                            && reply_demand != reply_dispatched
+                        && (live_wake
                             && selection.active_thread.as_deref() == Some(thread)
+                            && reply_scope.upgrade().is_some_and(|scope| {
+                                scope.lock().expect("reply demand mutex").pending()
+                            })
                             || selection.refresh_ready(thread, tokio::time::Instant::now()))
                 })
                 .cloned()
@@ -786,13 +765,17 @@ where
             let ids = crate::queue_model::next_ids(&mut pending, &thread);
             let generation = selection.generations.get(&thread).copied();
             let visible = selection.active_thread.as_deref() == Some(&thread);
-            if visible {
-                reply_dispatched = reply_demand;
-            }
-            let reply_ticket = visible.then_some(reply_demand);
             if ids.is_empty() && !visible {
                 continue;
             }
+            let ticket = if visible {
+                live_wake = false;
+                reply_scope
+                    .upgrade()
+                    .map(|scope| scope.lock().expect("reply demand mutex").ticket())
+            } else {
+                None
+            };
             refreshing.insert(thread.clone());
             selection.refresh_started(&thread, tokio::time::Instant::now());
             let tool_scope = visible.then(|| selection.tool_scope.clone()).flatten();
@@ -809,8 +792,7 @@ where
                     render_width,
                     known,
                     tool_scope,
-                    painted: painted_reply.clone(),
-                    reply_ticket,
+                    ticket,
                 },
                 config.clone(),
                 updates.worker(),
@@ -1033,7 +1015,10 @@ where
                     UiAction::RenderWidth { width } => {
                         render_width = width.max(1);
                         if let Some(thread) = &selection.active_thread {
-                            reply_demand = reply_demand.wrapping_add(1);
+                            if let Some(scope) = reply_scope.upgrade() {
+                                scope.lock().expect("reply demand mutex").wake();
+                            }
+                            live_wake = true;
                             dirty_threads.insert(thread.clone());
                         }
                     }
@@ -1109,7 +1094,7 @@ where
                         }) {status(&updates,rejected,i18n::local!(language, "下書き一覧の取得キューが満杯です", "The draft-list read queue is full")).await;}
                     }
                     UiAction::Send {
-                        generation, selection_revision, snapshot,
+                        generation, selection_revision, snapshot, reply_scope: scope,
                         draft_id,
                         revision,
                         thread_id,
@@ -1122,6 +1107,7 @@ where
                     } => {
                         let diagnostics = diagnostics.clone();
                         selection.active_draft = Some(draft_id.clone());
+                        reply_scope = scope;
                         selection.active_thread = thread_id.clone();
                         let mut known = thread_id.as_ref().and_then(|thread| known_submissions.get(thread)).cloned().unwrap_or_default();
                         let projection_stop = cancel.clone();
@@ -1681,7 +1667,7 @@ where
                         });
                     }
                     UiAction::SendEdited {
-                        generation, selection_revision, snapshot,
+                        generation, selection_revision, snapshot, reply_scope: scope,
                         draft_id,
                         revision,
                         source_thread_id,
@@ -1695,6 +1681,7 @@ where
                     } => {
                         let diagnostics = diagnostics.clone();
                         selection.active_draft = Some(draft_id.clone());
+                        reply_scope = scope;
                         selection.active_thread = None;
                         let mut known = Vec::new();
                         let projection_stop = cancel.clone();
@@ -1866,21 +1853,21 @@ where
                     }
                     UiAction::ActivateDraft { draft_id } => {
                         selection.activate_draft(draft_id);
+                        reply_scope = Default::default();
+                        live_wake = false;
                         draft_pause_dirty = true;
-                        painted_reply = None;
-                        reply_dispatched = reply_demand;
-                        reply_applied = reply_demand;
                     }
                     UiAction::SelectThread {
                         thread_id,
                         generation,
                         view_revision,
                         known_view,
+                        reply_scope: scope,
 
                     } => {
                         selection.select_thread(thread_id.clone(), generation);
-                        painted_reply = None;
-                        reply_demand = reply_demand.wrapping_add(1);
+                        reply_scope = scope;
+                        live_wake = true;
                         dirty_threads.insert(thread_id.clone());
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
@@ -1993,40 +1980,6 @@ where
                     }
                     UiAction::ClearToolObservation {thread_id,generation} => {
                         selection.clear_tools(&thread_id,generation);
-                    }
-                    UiAction::RebaseStream(request) => {
-                        let data_dir = event_directory.clone();
-                        let instance = event_instance.clone();
-                        let sender = updates.worker();
-                        let target = request.thread_id.clone();
-                        let rejected = target.clone();
-                        let generation = request.generation;
-                        let revision = request.view_revision;
-                        if !spawn_read(
-                            &mut read_workers,
-                            &read_slots,
-                            &selection.cancel,
-                            async move {
-                                if let Err(error) =
-                                    streaming::rebase(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, *request, render_width).await
-                                {
-                                    load_failed_at::<H>(&sender, target, generation, Some(revision), error)
-                                        .await;
-                                }
-                            },
-                        ) {
-                            load_failed_at::<H>(
-                                &updates,
-                                rejected,
-                                generation,
-                                Some(revision),
-                                H::error(
-                                    ErrorCode::InvalidState,
-                                    "History read queue is busy; scroll to retry",
-                                ),
-                            )
-                            .await;
-                        }
                     }
                     UiAction::RebaseHistory {
                         thread_id,
@@ -2730,9 +2683,8 @@ where
                                 preview_events = None;
                                 preview_scope = None;
                                 draft_pause_dirty = true;
-                                painted_reply = None;
-                                reply_dispatched = reply_demand;
-                        reply_applied = reply_demand;
+                                reply_scope = Default::default();
+                                live_wake = false;
                             }
                             Ok(ThreadDeletionReply::Deleted(deleted))
                         }
@@ -2764,18 +2716,10 @@ where
                     settled_submissions,
                     receipts,
                     progress,
-                    applied_reply,
                     epoch,
                     generation,
                 }) => {
                     refreshing.remove(&thread_id);
-                    if selection.active_thread.as_deref() == Some(&thread_id)
-                        && selection.generations.get(&thread_id).copied() == generation
-                        && let Some((ticket, applied)) = applied_reply
-                    {
-                        painted_reply = applied;
-                        reply_applied = ticket;
-                    }
                     crate::queue_model::retire_submissions(&mut known_submissions, &settled_submissions);
                     if let (Some(result), Some(generation)) = (progress, generation) {
                         selection::publish_activity(&mut selection, &updates, thread_id.clone(), generation, epoch, result)
@@ -3162,7 +3106,10 @@ where
                             }
                         }
                         if changed {
-                            reply_demand = reply_demand.wrapping_add(1);
+                            if let Some(scope) = reply_scope.upgrade() {
+                                scope.lock().expect("reply demand mutex").wake();
+                            }
+                            live_wake = true;
                             dirty_threads.insert(thread.clone());
                         }
                         preview_events = Some(Box::pin(crate::selected_events::wait_scoped::<H>(event_directory, event_instance, Some(page.change_cursor), page.more, Some(thread.clone()))));

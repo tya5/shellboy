@@ -370,17 +370,23 @@ fn selection_mode_keeps_follow_and_allows_keyboard_release_without_interrupting(
     let generation = ui.view().generation;
     assert!(ui.event(key(KeyCode::F(2))).is_empty());
     assert!(ui.selection_mode);
-    ui.apply(UiUpdate::Stream {
+    ui.apply(UiUpdate::History {
+        pending: Default::default(),
+        read_revision: 1,
         thread_id: "one".into(),
         generation,
-        node_id: "new".into(),
-        role: "assistant".into(),
-        text: "background continues".into(),
-        base_char_offset: 0,
-        total_chars: 20,
-        reasoning_ranges: vec![],
-        presentation: Default::default(),
-        ack: None,
+        nodes: vec![UiNode {
+            node_id: "new".into(),
+            role: "assistant".into(),
+            text: "background continues".into(),
+            total_chars: 20,
+            ..Default::default()
+        }],
+        before_cursor: None,
+        append: false,
+        first_ordinal: 0,
+        selection_revision: 1,
+        total_nodes: 1,
     });
     assert_eq!(ui.view().nodes().len(), 1);
     assert!(ui.view().navigation.follow());
@@ -1106,52 +1112,6 @@ fn reasoning_ranges_use_original_unicode_offsets_inside_a_loaded_window() {
         matches!(&actions[0],UiAction::LoadNodeWindow{node_id,char_offset:50,..}if node_id=="large-node")
     );
     assert_eq!(ui.view().navigation.anchor.char_offset, 50);
-}
-
-#[test]
-fn a_new_stream_tail_keeps_reasoning_folded_in_the_anchored_old_window() {
-    let mut ui = state();
-    ui.select_thread("t".into());
-    let generation = ui.view().generation;
-    ui.apply(UiUpdate::Stream {
-        thread_id: "t".into(),
-        generation,
-        node_id: "canonical".into(),
-        role: "assistant".into(),
-        text: "推論秘密文\n回答".into(),
-        base_char_offset: 0,
-        total_chars: 8,
-        reasoning_ranges: vec![(0, 5)],
-        presentation: Default::default(),
-        ack: None,
-    });
-    ui.apply(UiUpdate::ViewState {
-        thread_id: "t".into(),
-        generation,
-        view_revision: ui.view().navigation.view_revision,
-        anchor: ViewAnchor {
-            node_id: Some("canonical".into()),
-            char_offset: 2,
-        },
-        follow: false,
-    });
-    ui.apply(UiUpdate::Stream {
-        thread_id: "t".into(),
-        generation,
-        node_id: "canonical".into(),
-        role: "assistant".into(),
-        text: "new answer".into(),
-        base_char_offset: 100,
-        total_chars: 110,
-        reasoning_ranges: vec![],
-        presentation: Default::default(),
-        ack: None,
-    });
-    assert_eq!(ui.view().nodes()[0].reasoning_ranges, vec![(0, 5)]);
-    assert_eq!(ui.view().navigation.anchor.char_offset, 2);
-    let mut terminal = Terminal::new(TestBackend::new(100, 25)).unwrap();
-    terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-    assert!(!screen_text(&terminal).contains("推論秘密文"));
 }
 
 #[test]

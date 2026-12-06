@@ -175,18 +175,17 @@ fn burst_wheel_and_new_output_preserve_the_rows_being_read() {
     }
     let pinned = rows(&mut ui, &mut terminal);
     assert_ne!(pinned, tail);
-    let updated = format!("{original}NEW_OUTPUT\n");
-    ui.apply(UiUpdate::Stream {
+    ui.apply(UiUpdate::History {
+        pending: Default::default(),
+        read_revision: 1,
         thread_id: "scroll-test".into(),
         generation: ui.view().generation,
-        node_id: "long".into(),
-        role: "assistant".into(),
-        total_chars: updated.chars().count(),
-        text: updated,
-        base_char_offset: 0,
-        reasoning_ranges: vec![],
-        presentation: Default::default(),
-        ack: None,
+        nodes: vec![node("long", original), node("new", "NEW_OUTPUT".into())],
+        before_cursor: None,
+        append: false,
+        first_ordinal: 0,
+        selection_revision: 1,
+        total_nodes: 2,
     });
     assert_eq!(rows(&mut ui, &mut terminal), pinned);
     assert!(ui.view().navigation.unseen());
