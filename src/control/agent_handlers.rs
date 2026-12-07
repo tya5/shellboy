@@ -35,13 +35,12 @@ struct Handler {
     completion: watch::Receiver<Option<ShellCompletion>>,
     turns: Vec<TurnLane>,
     retired: RetiredTurns,
-    processes: HashMap<String, Option<AgentProcess>>,
+    processes: HashMap<String, AgentProcess>,
 }
 
 struct AgentProcess {
     attempt: String,
-    // Revoking authority is not evidence that the process has exited.
-    origin: Option<Origin>,
+    origin: Origin,
 }
 
 pub(super) struct OriginOwner {
@@ -525,14 +524,14 @@ impl Control {
     }
 
     async fn retire_handler_processes(&self, handler: Handler) {
-        for origin in handler
-            .processes
-            .into_values()
-            .flatten()
-            .filter_map(|process| process.origin)
-        {
-            self.retire_execution_origin(&origin.token).await;
+        for process in handler.processes.into_values() {
+            self.retire_execution_origin(&process.origin.token).await;
         }
+    }
+
+    // The exit report names the launch and exact handler, not the attempt.
+    fn launch_identity(handler: &HandlerKey) -> Value {
+        json!({"kind":"agent_launch","connection":handler.connection,"handler":crate::digest::sha256_hex(&handler.token)})
     }
 
     pub(super) async fn issue_agent_process(
@@ -542,13 +541,6 @@ impl Control {
         let mut entries = self.agent_handlers.entries.lock().await;
         let handler = exact_handler(&mut entries, &args.handler)?;
         self.require_agent_generation(&args.handler.connection, &handler.generation)?;
-        let epoch = self.store.operation_epoch.current();
-        handler.processes.retain(|id, process| {
-            process.is_some()
-                || id
-                    .split_once(':')
-                    .is_some_and(|(prefix, _)| prefix == epoch)
-        });
         let lane = handler.turns.iter().find(|lane| {
             lane.attempt == args.attempt_id
                 && lane.admitted.load(std::sync::atomic::Ordering::Acquire)
@@ -556,18 +548,25 @@ impl Control {
                 && lane.terminal.get().is_none()
                 && !lane.commands.is_closed()
         });
-        if let Some(process) = handler.processes.get(&args.launch_id) {
-            return match process
-                .as_ref()
-                .filter(|process| lane.is_some() && process.attempt == args.attempt_id)
-                .and_then(|process| process.origin.as_ref())
-            {
-                Some(origin) => runtime::encode_result(
-                    origin,
-                    ErrorCode::IoFailed,
-                    "Cannot encode process origin",
-                ),
-                None => Err(ApiError::new(
+        if let Some(process) = handler.processes.get(&args.launch_id)
+            && lane.is_some()
+            && process.attempt == args.attempt_id
+        {
+            return runtime::encode_result(
+                &process.origin,
+                ErrorCode::IoFailed,
+                "Cannot encode process origin",
+            );
+        }
+        let identity = Self::launch_identity(&args.handler);
+        if let Some(saved) = self
+            .store
+            .lookup_internal(&args.launch_id, identity.clone())
+            .await?
+        {
+            return match saved {
+                db::RuntimeReservation::Saved(Err(error)) => Err(error),
+                _ => Err(ApiError::new(
                     ErrorCode::OperationConflict,
                     "Agent process launch identity is no longer available",
                 )),
@@ -579,7 +578,7 @@ impl Control {
         let lane = lane
             .ok_or_else(|| failure("A live claimed Turn is required to launch an agent process"))?;
         let [thread, run, turn] = &lane.scope;
-        self.admit_agent_identity(&args.launch_id, json!({"kind":"agent_launch","connection":args.handler.connection,"handler":crate::digest::sha256_hex(&args.handler.token),"attempt":args.attempt_id})).await?;
+        self.admit_agent_identity(&args.launch_id, identity).await?;
         let origin = self
             .issue_owned_execution_origin(
                 thread,
@@ -599,10 +598,10 @@ impl Control {
             runtime::encode_result(&origin, ErrorCode::IoFailed, "Cannot encode process origin");
         handler.processes.insert(
             args.launch_id,
-            Some(AgentProcess {
+            AgentProcess {
                 attempt: args.attempt_id,
-                origin: Some(origin),
-            }),
+                origin,
+            },
         );
         result
     }
@@ -613,17 +612,28 @@ impl Control {
     ) -> Result<Value, ApiError> {
         let mut entries = self.agent_handlers.entries.lock().await;
         let handler = exact_handler(&mut entries, &args.handler)?;
-        if !handler.processes.contains_key(&args.launch_id) {
-            self.store
-                .operation_epoch
-                .validate_new(&args.launch_id, "Agent launch identity has expired")?;
-        }
-        let process = handler
-            .processes
-            .get_mut(&args.launch_id)
-            .ok_or_else(|| failure("Agent process execution was not issued to this handler"))?;
-        if let Some(origin) = process.take().and_then(|process| process.origin) {
-            self.retire_execution_origin(&origin.token).await;
+        if let Some(process) = handler.processes.remove(&args.launch_id) {
+            self.retire_execution_origin(&process.origin.token).await;
+        } else {
+            // The ordinary receipt budget owns late acknowledgment after the live origin is gone.
+            match self
+                .store
+                .lookup_internal(&args.launch_id, Self::launch_identity(&args.handler))
+                .await?
+            {
+                Some(db::RuntimeReservation::Saved(Ok(result)))
+                    if result == json!({"kind":"agent_identity_admitted"}) => {}
+                Some(db::RuntimeReservation::Saved(Err(error))) => return Err(error),
+                Some(_) => return Err(failure("Agent launch admission was not confirmed")),
+                None => {
+                    self.store
+                        .operation_epoch
+                        .validate_new(&args.launch_id, "Agent launch identity has expired")?;
+                    return Err(failure(
+                        "Agent process execution was not issued to this handler",
+                    ));
+                }
+            }
         }
         Ok(json!({"kind":"retired"}))
     }
@@ -638,13 +648,14 @@ impl Control {
         {
             let lane = handler.turns.remove(index);
             handler.retired.insert(lane);
-            for process in handler.processes.values_mut().flatten() {
-                if process.attempt == attempt
-                    && let Some(origin) = process.origin.take()
-                {
-                    self.retire_execution_origin(&origin.token).await;
+            let mut origins = self.origins.lock().await;
+            handler.processes.retain(|_, process| {
+                if process.attempt != attempt {
+                    return true;
                 }
-            }
+                origins.remove(&process.origin.token);
+                false
+            });
         }
     }
 
@@ -1787,10 +1798,11 @@ mod tests {
             wait_run(independent_run).await;
             assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
             wait_run(competing_run).await;
-            assert_eq!(invoke(pull(None), Some(quiet_pull)).await.0, cancelled);
+            assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);
             let entries = control.agent_handlers.entries.lock().await;
             assert_eq!(entries["fixture"].token, handler.token);
             assert!(entries["fixture"].turns.is_empty());
+            assert!(entries["fixture"].processes.is_empty());
             drop(entries);
             let ask = async |text: &str| {
                 let (asked, _) = invoke(Command::MessageAsk(crate::protocol::MessageAskArgs {
@@ -1826,10 +1838,24 @@ mod tests {
             assert_eq!(stopped_origin.run_id, stopped_run);
             let stale = crate::ipc::call(&data, Command::AgentProcessIssue(issue.clone()), None, None).await.unwrap();
             assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
-            let exit = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: issue.launch_id });
-            let exited = relay(exit, "settled-launch-exit".into()).await;
+            let exit = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: issue.launch_id.clone() });
+            let exited = relay(exit.clone(), "settled-launch-exit".into()).await;
             assert!(exited.ok, "{:?}", exited.error);
             assert_eq!(exited.result.unwrap()["kind"], "retired");
+            let not_a_launch = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: quiet_pull });
+            let refused = relay(not_a_launch, "pull-is-not-launch".into()).await;
+            assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
+            // Age only this old launch receipt, then run ordinary collection.
+            let epoch = owner.operation_epoch.current();
+            owner.db.call(move |db| {
+                let tx = db.transaction()?;
+                assert_eq!(tx.execute("UPDATE operation_receipt SET created_at=datetime('now','-8 days') WHERE operation_id=?1", [issue.launch_id])?, 1);
+                let collected = super::super::receipt::collect(&tx, &epoch, false);
+                tx.commit()?;
+                Ok(collected)
+            }).await.unwrap().unwrap();
+            let expired = relay(exit, "collected-launch-exit".into()).await;
+            assert_eq!(expired.error.unwrap().code, ErrorCode::OperationExpired);
             let live_issue = ProcessIssueArgs {
                 handler: handler.clone(), attempt_id: reminder["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint(),
             };
