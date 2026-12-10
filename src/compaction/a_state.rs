@@ -22,7 +22,8 @@ pub(crate) struct ScopeIdentity(String);
 
 impl ScopeIdentity {
     pub(crate) fn new(connection: &str, model: &str) -> Result<Self, ApiError> {
-        if connection.is_empty() || model.is_empty() {
+        // An empty model is a valid scope for an agent without a selected option.
+        if connection.is_empty() {
             return Err(bad());
         }
 
