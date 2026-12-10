@@ -665,8 +665,22 @@ async fn thread_list_count_only_counts_direct_children_and_current_state() {
     let idle = create(&store, Some(&parent)).await;
     let grandchild = create(&store, Some(&idle)).await;
     let archived = create(&store, Some(&parent)).await;
-    run(&store, send(&running, "work")).await.unwrap();
-    run(&store, send(&grandchild, "work")).await.unwrap();
+    for child in [&running, &grandchild] {
+        let accepted = run(&store, send(child, "work")).await.unwrap();
+        let run_id = accepted["run_id"].as_str().unwrap().to_owned();
+        // This Store fixture does not run the driver that starts waiting work.
+        store
+            .database
+            .call(move |db| {
+                assert_eq!(
+                    db.execute("UPDATE turn SET state='running' WHERE run_id=?1", [run_id])?,
+                    1
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
     run(
         &store,
         Command::ThreadArchive(ThreadArchiveArgs {
