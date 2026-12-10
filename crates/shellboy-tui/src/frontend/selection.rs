@@ -199,50 +199,26 @@ mod refresh_scope_tests {
     }
 
     #[test]
-    fn periodic_ticks_during_an_idle_changed_read_do_not_queue_a_second_observation() {
+    fn only_current_running_activity_enables_periodic_observation() {
         let mut selected = Selection::default();
         selected.select_thread("t".into(), 1);
-        selected.changed("t");
-        let epoch = selected.progress_epoch;
-        let mut refreshing = std::collections::HashSet::from(["t".to_owned()]);
-        let mut dirty = std::collections::HashSet::new();
-        for _ in 0..8 {
-            if let Some(thread) = selected.periodic_refresh_thread(&refreshing) {
-                dirty.insert(thread);
-            }
-        }
-        assert!(
-            dirty.is_empty(),
-            "a progress tick is not another saved Changed event"
-        );
-        assert!(selected.accepts("t", 1, epoch));
-        selected.progress_running = false; // The admitted snapshot has idle activity.
-        refreshing.remove("t");
+        let mut refreshing = std::collections::HashSet::new();
         assert!(selected.periodic_refresh_thread(&refreshing).is_none());
-        assert!(
-            dirty.is_empty(),
-            "idle completion must not leave a queued second read"
-        );
-    }
-    #[test]
-    fn real_changed_during_a_read_still_invalidates_old_activity_and_gets_another_read() {
-        let mut selected = Selection::default();
-        selected.select_thread("t".into(), 1);
-        let old_epoch = selected.progress_epoch;
-        let mut refreshing = std::collections::HashSet::from(["t".to_owned()]);
-        selected.changed("t");
-        let dirty = std::collections::HashSet::from(["t".to_owned()]);
-        assert!(!selected.accepts("t", 1, old_epoch));
-        assert!(selected.periodic_refresh_thread(&refreshing).is_none());
-        assert!(
-            dirty.contains("t"),
-            "real Changed remains dirty independently of ticks"
-        );
-        refreshing.clear();
+        selected.progress_running = true; // The accepted activity projection is running.
         assert_eq!(
             selected.periodic_refresh_thread(&refreshing).as_deref(),
             Some("t")
         );
+        refreshing.insert("t".to_owned());
+        assert!(selected.periodic_refresh_thread(&refreshing).is_none());
+        refreshing.clear();
+
+        // Saved Changed independently makes the Thread dirty. During the existing
+        // start delay, a tick must not queue another read based on the old epoch.
+        let old_epoch = selected.progress_epoch;
+        selected.changed("t");
+        assert!(!selected.accepts("t", 1, old_epoch));
+        assert!(selected.periodic_refresh_thread(&refreshing).is_none());
     }
     #[test]
     fn changed_bursts_share_one_start_deadline_and_switch_resets_it() {
