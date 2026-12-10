@@ -1829,7 +1829,13 @@ mod tests {
             assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
             assert_eq!(invoke(duty(message.clone()), None).await.0["reply"]["state"], "pending");
             owner.operation_epoch.roll();
-            // This same Thread can issue a fresh origin without settling the lost launch ID.
+            // The predecessor's Thread can issue again before its old launch is reported exited.
+            let live_issue = ProcessIssueArgs {
+                handler: handler.clone(), attempt_id: reminder["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint(),
+            };
+            let (live, _) = invoke(Command::AgentProcessIssue(live_issue.clone()), None).await;
+            let live: Origin = serde_json::from_value(live).unwrap();
+            assert_eq!(live.thread_id, competing_thread);
             let stopped_run = send(&quiet_thread, "stop with counters").await;
             let (stopped, _) = invoke(pull(None), None).await;
             assert_eq!(stopped["run_id"], stopped_run);
@@ -1858,11 +1864,6 @@ mod tests {
             }).await.unwrap().unwrap();
             let expired = relay(exit, "collected-launch-exit".into()).await;
             assert_eq!(expired.error.unwrap().code, ErrorCode::OperationExpired);
-            let live_issue = ProcessIssueArgs {
-                handler: handler.clone(), attempt_id: reminder["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint(),
-            };
-            let (live, _) = invoke(Command::AgentProcessIssue(live_issue.clone()), None).await;
-            let live: Origin = serde_json::from_value(live).unwrap();
             let response = crate::ipc::call(&data, reply(message.clone()), None, Some(live.clone())).await.unwrap();
             assert!(response.ok, "{:?}", response.error);
             let receipt = invoke(Command::OperationGet(crate::protocol::OperationTarget { operation_id: response.operation_id }), None).await.0;
