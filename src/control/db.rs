@@ -1071,11 +1071,21 @@ impl Store {
         operation_id: String,
         body: Value,
     ) -> Result<RuntimeReservation> {
+        self.reserve_internal_with_preflight(operation_id, body, None)
+            .await
+    }
+
+    pub(super) async fn reserve_internal_with_preflight(
+        &self,
+        operation_id: String,
+        body: Value,
+        preflight: Option<ApiError>,
+    ) -> Result<RuntimeReservation> {
         self.reserve_hashed(
             operation_id,
             None,
             internal_fingerprint(body),
-            None,
+            preflight,
             Admission::Normal,
         )
         .await

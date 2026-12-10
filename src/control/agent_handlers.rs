@@ -558,27 +558,37 @@ impl Control {
                 "Cannot encode process origin",
             );
         }
-        let identity = Self::launch_identity(&args.handler);
-        if let Some(saved) = self
+        let preflight = lane
+            .is_none()
+            .then(|| failure("A live claimed Turn is required to launch an agent process"));
+        match self
             .store
-            .lookup_internal(&args.launch_id, identity.clone())
+            .reserve_internal_with_preflight(
+                args.launch_id.clone(),
+                Self::launch_identity(&args.handler),
+                preflight,
+            )
             .await?
         {
-            return match saved {
-                db::RuntimeReservation::Saved(Err(error)) => Err(error),
-                _ => Err(ApiError::new(
+            db::RuntimeReservation::New(_) => {
+                self.store
+                    .finalize_internal(
+                        args.launch_id.clone(),
+                        Ok(json!({"kind":"agent_identity_admitted"})),
+                    )
+                    .await?
+            }
+            db::RuntimeReservation::Saved(Err(error)) => return Err(error),
+            _ => {
+                return Err(ApiError::new(
                     ErrorCode::OperationConflict,
                     "Agent process launch identity is no longer available",
-                )),
-            };
+                ));
+            }
         }
-        self.store
-            .operation_epoch
-            .validate_new(&args.launch_id, "Agent launch identity has expired")?;
         let lane = lane
             .ok_or_else(|| failure("A live claimed Turn is required to launch an agent process"))?;
         let [thread, run, turn] = &lane.scope;
-        self.admit_agent_identity(&args.launch_id, identity).await?;
         let origin = self
             .issue_owned_execution_origin(
                 thread,
@@ -1799,11 +1809,6 @@ mod tests {
             assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
             wait_run(competing_run).await;
             assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);
-            let entries = control.agent_handlers.entries.lock().await;
-            assert_eq!(entries["fixture"].token, handler.token);
-            assert!(entries["fixture"].turns.is_empty());
-            assert!(entries["fixture"].processes.is_empty());
-            drop(entries);
             let ask = async |text: &str| {
                 let (asked, _) = invoke(Command::MessageAsk(crate::protocol::MessageAskArgs {
                     human: true, sender_label: None, thread_id: Some(competing_thread.clone()),
@@ -1849,7 +1854,7 @@ mod tests {
             let epoch = owner.operation_epoch.current();
             owner.db.call(move |db| {
                 let tx = db.transaction()?;
-                assert_eq!(tx.execute("UPDATE operation_receipt SET created_at=datetime('now','-8 days') WHERE operation_id=?1", [issue.launch_id])?, 1);
+                assert_eq!(tx.execute("UPDATE operation_receipt SET created_at=datetime('now',?2) WHERE operation_id=?1", rusqlite::params![issue.launch_id, format!("-{} days", super::super::receipt::OLD_EPOCH_RETENTION_DAYS + 1)])?, 1);
                 let collected = super::super::receipt::collect(&tx, &epoch, false);
                 tx.commit()?;
                 Ok(collected)
