@@ -494,8 +494,8 @@ async fn receipt_capacity_rejection_does_not_stop_owner_or_block_internal_gc_and
                 include_availability: false,
                 thread_ids: None,
                 state: None,
-                order: Default::default(),
-                limit: 50,
+                order: Some(Default::default()),
+                limit: Some(50),
                 cursor: None,
                 query: None,
                 awaiting: None,
@@ -677,8 +677,8 @@ async fn full_receipt_budget_keeps_replay_status_gc_epoch_roll_and_owner_restart
                     include_availability: false,
                     thread_ids: None,
                     state: None,
-                    order: Default::default(),
-                    limit: 50,
+                    order: Some(Default::default()),
+                    limit: Some(50),
                     cursor: None,
                     query: None,
                     awaiting: None,
@@ -900,7 +900,7 @@ async fn thread_count(data: &std::path::Path) -> usize {
     let response = shellboy::ipc::call(
         data,
         Command::ThreadList(ThreadListArgs {
-            limit: 100,
+            limit: Some(100),
             ..Default::default()
         }),
         None,

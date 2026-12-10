@@ -65,7 +65,7 @@ pub(crate) fn thread_list(
             total: Some(total as u64),
             availability: None,
             items: Vec::new(),
-            limit: args.limit,
+            limit: args.page_limit(),
             filters: list_filters(args, false),
             next_cursor: None,
             read_sequence,
@@ -256,7 +256,7 @@ pub(crate) fn thread_list(
     observation(
         connection,
         args,
-        args.limit,
+        args.page_limit(),
         has_query,
         items,
         next_cursor,
@@ -345,7 +345,7 @@ fn effective_order(args: &ThreadListArgs) -> ThreadListOrder {
     if args.awaiting.is_some() {
         ThreadListOrder::Created
     } else {
-        args.order
+        args.page_order()
     }
 }
 
@@ -373,7 +373,7 @@ fn scan_page(
     // Created order has already applied the indexed filters in SQL. Only
     // display-title search can require examining more candidates than fit.
     let limit = if order == ThreadListOrder::Created && !filter.has_query {
-        args.limit
+        args.page_limit()
     } else {
         MAX_LIST_LIMIT
     };
@@ -462,7 +462,7 @@ fn scan_page(
         let Some(row) = rows.next().map_err(sql_error)? else {
             break;
         };
-        if scanned == limit || accepted.len() == args.limit as usize {
+        if scanned == limit || accepted.len() == args.page_limit() as usize {
             continuation = last_examined;
             break;
         }
@@ -666,7 +666,7 @@ mod tests {
             &db,
             &ThreadListArgs {
                 thread_ids: Some(ids),
-                limit: 1,
+                limit: Some(1),
                 ..Default::default()
             },
         )
@@ -705,7 +705,7 @@ mod tests {
         .unwrap();
         let args = ThreadListArgs {
             query: Some("EXACT needle".into()),
-            limit: 1,
+            limit: Some(1),
             ..Default::default()
         };
         let first = thread_list(&db, &args).unwrap();
@@ -753,7 +753,7 @@ mod tests {
             db.execute("UPDATE thread SET cwd=?1", [&work]).unwrap();
             let tag_args = ThreadListArgs {
                 tags: vec!["common".into(), "rare".into()],
-                order: ThreadListOrder::Updated,
+                order: Some(ThreadListOrder::Updated),
                 ..Default::default()
             };
             let tag_page = thread_list(&db, &tag_args).unwrap();
@@ -761,8 +761,8 @@ mod tests {
             // Continue at the same timestamp and ID, with thousands of rows above it.
             let args = ThreadListArgs {
                 cwd: Some(work.clone()),
-                limit: 1,
-                order: ThreadListOrder::Updated,
+                limit: Some(1),
+                order: Some(ThreadListOrder::Updated),
                 ..Default::default()
             };
             let cursor = PageCursor {
@@ -796,7 +796,7 @@ mod tests {
                 &db,
                 &ThreadListArgs {
                     cwd: Some(archive.clone()),
-                    order: ThreadListOrder::Updated,
+                    order: Some(ThreadListOrder::Updated),
                     ..Default::default()
                 },
             )
@@ -854,9 +854,9 @@ mod tests {
             ")).unwrap();
             let args = ThreadListArgs {
                 state: Some(crate::protocol::ThreadListState::Failed),
-                order: ThreadListOrder::Updated,
+                order: Some(ThreadListOrder::Updated),
                 archived: ArchivedFilter::Include,
-                limit: 1,
+                limit: Some(1),
                 ..Default::default()
             };
             let first = thread_list(&db, &args).unwrap();

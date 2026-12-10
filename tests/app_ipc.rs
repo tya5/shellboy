@@ -359,7 +359,7 @@ async fn rooted_thread_list_pages_and_intersects_exact_ids_over_ipc() {
     };
     let args = ThreadListArgs {
         root: Some("root".into()),
-        limit: 1,
+        limit: Some(1),
         include_activity: true,
         include_descendant_count: true,
         archived: shellboy::protocol::ArchivedFilter::Include,

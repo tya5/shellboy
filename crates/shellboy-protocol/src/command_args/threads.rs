@@ -100,7 +100,14 @@ args!(ThreadRewindArgs {
     recovery_run_id: Option<String>
 });
 args!(#[derive(Default)] ThreadSetArgs { #[serde(default, skip_serializing_if = "Option::is_none")] agents: Option<String>, #[serde(default)] connection: Option<String>, #[serde(default)] thread_id: Option<String>, #[serde(default)] cwd: Option<String>, #[serde(default)] model: Option<String>, #[serde(default)] effort: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] title: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] auto_compact_at: Option<String>, #[serde(default, skip_serializing_if="Option::is_none")] auto_compact_target_percent: Option<String>, #[serde(default, skip_serializing_if="Option::is_none")] summary_max_chars: Option<String>, #[serde(default, skip_serializing_if="Option::is_none")] max_tokens: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] spill: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] parent_thread_id: Option<String> });
-args!(ThreadListArgs { #[serde(default, skip_serializing_if = "std::ops::Not::not")] count_only: bool, #[serde(default, skip_serializing_if = "Option::is_none")] parent: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] root: Option<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_descendant_count: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_activity: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_availability: bool, #[serde(default, skip_serializing_if = "Option::is_none")] state: Option<ThreadListState>, #[serde(default, skip_serializing_if = "Option::is_none")] thread_ids: Option<Vec<String>>, #[serde(default, skip_serializing_if = "ThreadListOrder::is_created")] order: ThreadListOrder, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String>, #[serde(default)] query: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] awaiting: Option<String>, #[serde(default, skip_serializing_if = "ArchivedFilter::is_exclude")] archived: ArchivedFilter, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] cwd: Option<String> });
+// Count mode distinguishes an omitted paging option from a supplied one.
+fn present_page_option<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+args!(ThreadListArgs { #[serde(default, skip_serializing_if = "std::ops::Not::not")] count_only: bool, #[serde(default, skip_serializing_if = "Option::is_none")] parent: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] root: Option<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_descendant_count: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_activity: bool, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_availability: bool, #[serde(default, skip_serializing_if = "Option::is_none")] state: Option<ThreadListState>, #[serde(default, skip_serializing_if = "Option::is_none")] thread_ids: Option<Vec<String>>, #[serde(default, deserialize_with = "present_page_option", skip_serializing_if = "Option::is_none")] #[schemars(with = "ThreadListOrder")] order: Option<ThreadListOrder>, #[serde(default, deserialize_with = "present_page_option", skip_serializing_if = "Option::is_none")] #[schemars(with = "u32")] limit: Option<u32>, #[serde(default)] cursor: Option<String>, #[serde(default)] query: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] awaiting: Option<String>, #[serde(default, skip_serializing_if = "ArchivedFilter::is_exclude")] archived: ArchivedFilter, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, #[serde(default, skip_serializing_if = "Option::is_none")] cwd: Option<String> });
 args!(#[derive(Eq)] DraftExternalSend {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sender_label: Option<String>,
@@ -253,9 +260,13 @@ impl ArchivedFilter {
     }
 }
 
-impl ThreadListOrder {
-    fn is_created(&self) -> bool {
-        *self == Self::Created
+impl ThreadListArgs {
+    pub fn page_order(&self) -> ThreadListOrder {
+        self.order.unwrap_or_default()
+    }
+
+    pub fn page_limit(&self) -> u32 {
+        self.limit.unwrap_or_else(list_limit)
     }
 }
 
@@ -270,8 +281,8 @@ impl Default for ThreadListArgs {
             include_availability: false,
             thread_ids: None,
             state: None,
-            order: ThreadListOrder::default(),
-            limit: list_limit(),
+            order: None,
+            limit: None,
             cursor: None,
             query: None,
             awaiting: None,

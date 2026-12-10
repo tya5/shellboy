@@ -556,12 +556,12 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
                     include_availability: false,
                     thread_ids: None,
                     state: None,
-                    order: if form.optional("order")?.as_deref() == Some("updated") {
+                    order: Some(if form.optional("order")?.as_deref() == Some("updated") {
                         crate::protocol::ThreadListOrder::Updated
                     } else {
                         crate::protocol::ThreadListOrder::default()
-                    },
-                    limit: form.number("limit")?,
+                    }),
+                    limit: Some(form.number("limit")?),
                     cursor: form.optional("cursor")?,
                     query: form.optional("query")?,
                     awaiting: form.optional("awaiting")?,

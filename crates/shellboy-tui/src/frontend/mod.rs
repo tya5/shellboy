@@ -1807,9 +1807,9 @@ where
                             let result=tokio::select! { biased;_=page_stop.cancelled()=>return,
                                 value=async {
                                     if mode==BrowserMode::Watch {
-                                        watch_page::read(&crate::selected_history::Owner::<H>::new(&data_dir, &instance),ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,root:descendant_root,..Default::default()},page_stop.clone(),progress_slots).await.map(|page|ThreadPageResult::Watch(Box::new(page)))
+                                        watch_page::read(&crate::selected_history::Owner::<H>::new(&data_dir, &instance),ThreadListArgs {limit:Some(DEFAULT_LIST_LIMIT),cursor,query:(!filter.is_empty()).then_some(filter),archived,root:descendant_root,..Default::default()},page_stop.clone(),progress_slots).await.map(|page|ThreadPageResult::Watch(Box::new(page)))
                                     } else {
-                                        crate::selected_browser::Browser::from_owner(crate::selected_history::Owner::<H>::new(&data_dir, &instance)).page(ThreadListArgs {limit:DEFAULT_LIST_LIMIT,cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
+                                        crate::selected_browser::Browser::from_owner(crate::selected_history::Owner::<H>::new(&data_dir, &instance)).page(ThreadListArgs {limit:Some(DEFAULT_LIST_LIMIT),cursor,query:(!filter.is_empty()).then_some(filter),archived,..Default::default()},page_stop.clone(),progress_slots).await.map(|(page,times)|ThreadPageResult::List(Page { items: page.items, next_cursor: page.next_cursor },times,page.read_sequence))
                                     }
                                 }=>value,
                             };

@@ -107,8 +107,8 @@ async fn list_with(
             include_availability: false,
             thread_ids: None,
             state: None,
-            order: Default::default(),
-            limit,
+            order: Some(Default::default()),
+            limit: Some(limit),
             cursor,
             query: None,
             awaiting: None,
@@ -567,8 +567,8 @@ async fn the_cwd_filter_is_exact_and_combines_with_tags_and_the_text_query() {
             include_availability: false,
             thread_ids: None,
             state: None,
-            order: Default::default(),
-            limit: 10,
+            order: Some(Default::default()),
+            limit: Some(10),
             cursor: None,
             query: Some(a.clone()),
             awaiting: None,
@@ -708,7 +708,7 @@ async fn tag_names_are_distinct_ordered_by_bytes_and_paged() {
     let error = run(
         &store,
         Command::ThreadList(ThreadListArgs {
-            limit: 1,
+            limit: Some(1),
             cursor: first.next_cursor,
             ..Default::default()
         }),

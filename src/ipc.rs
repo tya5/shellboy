@@ -1772,8 +1772,8 @@ mod frame_delivery_tests {
                 include_availability: false,
                 thread_ids: None,
                 state: None,
-                order: Default::default(),
-                limit: 1,
+                order: Some(Default::default()),
+                limit: Some(1),
                 cursor: None,
                 query: None,
                 awaiting: None,
@@ -1854,7 +1854,7 @@ mod frame_delivery_tests {
             .unwrap()
             .unwrap();
         let command = Command::ThreadList(crate::protocol::ThreadListArgs {
-            limit: 0,
+            limit: Some(0),
             ..Default::default()
         });
         write_frame(&mut client, &Request::new("instance:invalid", command))
@@ -2042,7 +2042,7 @@ mod frame_delivery_tests {
                 let task = tokio::spawn(serve_connection(server_stream, crate::control::OperationEpoch::new("instance"), requests, stop, work));
                 let frame = match case {
                     "decode" => serde_json::json!({"protocol_version":PROTOCOL_VERSION,"operation_id":"instance:test","command":"no.such.command","args":{}}),
-                    "validation" => serde_json::to_value(Request::new("instance:test", Command::ThreadList(crate::protocol::ThreadListArgs { limit: 0, ..Default::default() }))).unwrap(),
+                    "validation" => serde_json::to_value(Request::new("instance:test", Command::ThreadList(crate::protocol::ThreadListArgs { limit: Some(0), ..Default::default() }))).unwrap(),
                     _ => status_frame(),
                 };
                 send_test_frame(&mut client, &frame).await;

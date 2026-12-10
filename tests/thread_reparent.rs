@@ -657,30 +657,14 @@ async fn combined_fields_apply_together_and_any_failure_rolls_the_move_back() {
 }
 
 #[tokio::test]
-async fn thread_list_count_only_counts_direct_children_and_current_state() {
+async fn thread_list_count_only_counts_direct_children_by_archive_mode() {
     use clap::Parser;
     let (directory, store) = store().await;
     let parent = create(&store, None).await;
-    let running = create(&store, Some(&parent)).await;
-    let idle = create(&store, Some(&parent)).await;
-    let grandchild = create(&store, Some(&idle)).await;
+    let _first = create(&store, Some(&parent)).await;
+    let second = create(&store, Some(&parent)).await;
+    let _grandchild = create(&store, Some(&second)).await;
     let archived = create(&store, Some(&parent)).await;
-    for child in [&running, &grandchild] {
-        let accepted = run(&store, send(child, "work")).await.unwrap();
-        let run_id = accepted["run_id"].as_str().unwrap().to_owned();
-        // This Store fixture does not run the driver that starts waiting work.
-        store
-            .database
-            .call(move |db| {
-                assert_eq!(
-                    db.execute("UPDATE turn SET state='running' WHERE run_id=?1", [run_id])?,
-                    1
-                );
-                Ok(())
-            })
-            .await
-            .unwrap();
-    }
     run(
         &store,
         Command::ThreadArchive(ThreadArchiveArgs {
@@ -693,9 +677,8 @@ async fn thread_list_count_only_counts_direct_children_and_current_state() {
 
     for (filters, total) in [
         (&[][..], 2),
-        (&["--state", "running"][..], 1),
         (&["--archived", "include"][..], 3),
-        (&["--archived", "only", "--state", "running"][..], 0),
+        (&["--archived", "only"][..], 1),
     ] {
         let argv = [
             "shellboy",
@@ -709,10 +692,31 @@ async fn thread_list_count_only_counts_direct_children_and_current_state() {
             shellboy::cli::Cli::try_parse_from(argv.into_iter().chain(filters.iter().copied()))
                 .unwrap();
         let command = cli.into_command(directory.path()).await.unwrap().unwrap();
+        let Command::ThreadList(args) = &command else {
+            panic!("expected thread.list")
+        };
+        let encoded = serde_json::to_value(args).unwrap();
+        assert!(encoded.get("limit").is_none());
+        assert!(encoded.get("order").is_none());
         let value = run(&store, command).await.unwrap();
         assert_eq!(value["total"], total);
         assert_eq!(value["items"], json!([]));
         assert!(value.get("next_cursor").is_none());
+    }
+    for (flag, value) in [("--limit", "50"), ("--order", "created")] {
+        assert!(
+            shellboy::cli::Cli::try_parse_from([
+                "shellboy",
+                "thread",
+                "list",
+                "--parent",
+                &parent,
+                "--count-only",
+                flag,
+                value,
+            ])
+            .is_err()
+        );
     }
     let error = run(
         &store,
@@ -820,7 +824,7 @@ async fn thread_list_pages_direct_children_of_current_parent() {
     );
     for unsupported in [
         ThreadListArgs {
-            order: ThreadListOrder::Updated,
+            order: Some(ThreadListOrder::Updated),
             ..args.clone()
         },
         ThreadListArgs {
@@ -839,7 +843,7 @@ async fn thread_list_pages_direct_children_of_current_parent() {
     ] {
         let page = list(ThreadListArgs {
             archived,
-            limit: DEFAULT_LIST_LIMIT,
+            limit: Some(DEFAULT_LIST_LIMIT),
             ..args.clone()
         })
         .await

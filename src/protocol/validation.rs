@@ -92,7 +92,7 @@ fn validate_recipient_name(name: &str) -> Result<(), ApiError> {
 
 impl ValidateArgument for ThreadListArgs {
     fn validate(&self) -> Result<(), ApiError> {
-        limit(self.limit, MAX_LIST_LIMIT)?;
+        limit(self.page_limit(), MAX_LIST_LIMIT)?;
         optional_nonempty(self.parent.as_deref(), "parent")?;
         if self.count_only
             && (self.parent.is_none()
@@ -105,7 +105,8 @@ impl ValidateArgument for ThreadListArgs {
                 || self.query.is_some()
                 || self.awaiting.is_some()
                 || !self.tags.is_empty()
-                || self.limit != DEFAULT_LIST_LIMIT)
+                || self.limit.is_some()
+                || self.order.is_some())
         {
             return Err(invalid(
                 "count_only requires parent and supports only archived and state filters",
@@ -118,7 +119,9 @@ impl ValidateArgument for ThreadListArgs {
         {
             return Err(invalid("parent exceeds the Thread identity bound"));
         }
-        if self.parent.is_some() && (self.order != ThreadListOrder::Created || self.cwd.is_some()) {
+        if self.parent.is_some()
+            && (self.page_order() != ThreadListOrder::Created || self.cwd.is_some())
+        {
             return Err(invalid(
                 "parent requires creation order and cannot be combined with cwd",
             ));
@@ -144,7 +147,7 @@ impl ValidateArgument for ThreadListArgs {
                 ));
             }
             if self.cursor.is_some()
-                || self.order != ThreadListOrder::Created
+                || self.page_order() != ThreadListOrder::Created
                 || self.query.is_some()
                 || self.awaiting.is_some()
                 || self.archived != ArchivedFilter::Exclude
@@ -1760,6 +1763,27 @@ mod thread_list_id_tests {
     use super::*;
 
     #[test]
+    fn thread_list_count_only_refuses_supplied_page_options() {
+        let base = serde_json::json!({"parent":"parent", "count_only":true});
+        let args: ThreadListArgs = serde_json::from_value(base.clone()).unwrap();
+        assert!(args.validate().is_ok());
+        for (key, value) in [
+            ("limit", serde_json::json!(50)),
+            ("order", serde_json::json!("created")),
+        ] {
+            let mut wire = base.clone();
+            wire[key] = value;
+            let args: ThreadListArgs = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(
+                args.validate().unwrap_err().code,
+                ErrorCode::InvalidArgument
+            );
+            wire[key] = serde_json::Value::Null;
+            assert!(serde_json::from_value::<ThreadListArgs>(wire).is_err());
+        }
+    }
+
+    #[test]
     fn exact_thread_list_validates_one_page_of_unique_ids() {
         let command = |ids| {
             Command::ThreadList(ThreadListArgs {
@@ -1791,7 +1815,7 @@ mod thread_list_id_tests {
                 ..Default::default()
             },
             ThreadListArgs {
-                order: ThreadListOrder::Updated,
+                order: Some(ThreadListOrder::Updated),
                 ..Default::default()
             },
         ] {

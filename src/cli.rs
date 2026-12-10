@@ -1432,7 +1432,7 @@ fn storage_clear_target_parser() -> impl clap::builder::TypedValueParser<Value =
 #[derive(Debug, Clone, Args)]
 pub struct ListOptions {
     /// Count matching direct children without listing rows.
-    #[arg(long, requires = "parent", conflicts_with_all = ["limit", "cursor", "query", "awaiting", "tags", "cwd"])]
+    #[arg(long, requires = "parent", conflicts_with_all = ["order", "limit", "cursor", "query", "awaiting", "tags", "cwd"])]
     pub count_only: bool,
     /// Only direct children of this Thread.
     #[arg(long, value_name = "THREAD_ID")]
@@ -2769,8 +2769,8 @@ impl Cli {
                     include_availability: false,
                     thread_ids: None,
                     state: a.state,
-                    order: a.order,
-                    limit: a.limit,
+                    order: (!a.count_only).then_some(a.order),
+                    limit: (!a.count_only).then_some(a.limit),
                     cursor: a.cursor,
                     query: a.query,
                     awaiting: a.awaiting,
