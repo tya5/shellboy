@@ -512,7 +512,7 @@ impl ChangeClock {
         attempt: &str,
         outcome: EventAttemptOutcome,
         output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
-        agent_failure_reason: Option<shellboy_protocol::agent::FailureReason>,
+        agent_failure_reason: Option<shellboy_protocol::agent::AgentFailureReason>,
     ) {
         let mut inner = self.lock();
         inner.seq += 1;

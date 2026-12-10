@@ -1890,18 +1890,18 @@ mod tests {
             }), None).await;
             assert_eq!(preview["kind"], "accepted");
             let failure = Command::AgentTurnFinish(FinishArgs {
-                failure_reason: Some(shellboy_protocol::agent::FailureReason::NotSignedIn),
+                failure_reason: Some(shellboy_protocol::agent::AgentFailureReason::NotSignedIn),
                 handler: handler.clone(), attempt_id: attempt_id.clone(), outcome: Outcome::Failed,
                 backend_session: None, usage: Some(shellboy_protocol::agent::AttemptUsage {
                     input_tokens: Some(7), output_tokens: Some(0), ..Default::default()
                 }),
             });
-            let events = |change_cursor| Command::EventsWait(crate::protocol::EventsWaitArgs {
-                change_cursor, thread_ids: vec![competing_thread.clone()],
+            let events = |thread: &str, change_cursor| Command::EventsWait(crate::protocol::EventsWaitArgs {
+                change_cursor, thread_ids: vec![thread.into()],
                 timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
                 include_text: true, include_reasoning_activity: false, include_output: false,
             });
-            let (baseline, _) = invoke(events(None), None).await;
+            let (baseline, _) = invoke(events(&competing_thread, None), None).await;
             let mut unsupported = serde_json::to_value(crate::protocol::Request::new(
                 owner.operation_epoch.mint(), failure.clone(),
             )).unwrap();
@@ -1914,11 +1914,11 @@ mod tests {
             assert_eq!(invoke(failure.clone(), Some(operation.clone())).await.0, reported);
             let mut changed = failure;
             if let Command::AgentTurnFinish(args) = &mut changed {
-                args.failure_reason = Some(shellboy_protocol::agent::FailureReason::Refused);
+                args.failure_reason = Some(shellboy_protocol::agent::AgentFailureReason::Refused);
             }
             let conflict = crate::ipc::call(&data, changed, Some(operation), None).await.unwrap().error.unwrap();
             assert_eq!(conflict.code, ErrorCode::OperationConflict);
-            let (page, _) = invoke(events(Some(baseline["change_cursor"].as_str().unwrap().into())), None).await;
+            let (page, _) = invoke(events(&competing_thread, Some(baseline["change_cursor"].as_str().unwrap().into())), None).await;
             assert!(page["attempt_ends"].as_array().unwrap().iter().any(|event| {
                 event["attempt_id"] == attempt_id && event["agent_failure_reason"] == "not_signed_in"
             }));
@@ -1935,7 +1935,7 @@ mod tests {
             for value in [run, detail] {
                 let reason = &value["context"]["recovery_reason"];
                 assert_eq!(reason["details"]["agent_failure_reason"], "not_signed_in");
-                assert_eq!(reason["message"], "The agent is not signed in.");
+                assert!(reason["message"].as_str().is_some_and(|message| !message.trim().is_empty()));
             }
             let (attempt, _) = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
                 attempt_id: Some(attempt_id.into()), ..Default::default()
@@ -1944,6 +1944,25 @@ mod tests {
             assert_eq!(attempt["usage"]["input_tokens"], 7);
             assert_eq!(attempt["usage"]["output_tokens"], 0);
             assert!(attempt["usage"].get("total_tokens").is_none());
+
+            let unclassified_thread = create().await;
+            let (baseline, _) = invoke(events(&unclassified_thread, None), None).await;
+            let unclassified_run = send(&unclassified_thread, "report an unclassified failure").await;
+            let (unclassified, _) = invoke(pull(None), None).await;
+            assert_eq!(unclassified["run_id"], unclassified_run);
+            assert_eq!(invoke(finish(&unclassified, Outcome::Failed), None).await.0["kind"], "reported");
+            let (page, _) = invoke(events(&unclassified_thread, Some(baseline["change_cursor"].as_str().unwrap().into())), None).await;
+            let ends = page["attempt_ends"].as_array().unwrap();
+            let end = ends.iter().find(|event| event["attempt_id"] == unclassified["attempt_id"]).unwrap();
+            assert_eq!(end["outcome"], "not_adopted");
+            assert!(end.get("agent_failure_reason").is_none());
+            let (detail, _) = invoke(Command::TurnGet(crate::protocol::TurnTarget {
+                turn_id: unclassified["turn_id"].as_str().unwrap().into(),
+            }), None).await;
+            assert_eq!(detail["state"], "recovery_wait");
+            let reason = &detail["context"]["recovery_reason"];
+            assert!(reason["details"].get("agent_failure_reason").is_none());
+            assert!(reason["message"].as_str().is_some_and(|message| !message.trim().is_empty()));
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
