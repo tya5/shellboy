@@ -5418,6 +5418,20 @@ async fn thread_auto_compact_override_replaces_the_connection_threshold_for_that
         record["metrics"]["model_requests"], 1,
         "clearing restores the connection threshold: {record}"
     );
+    assert_eq!(record["attempt_id"], attempt);
+    assert_eq!(record["state"], "adopted", "{record}");
+    let summary_id = record["metrics"]["summary_node_id"]
+        .as_str()
+        .expect("the adopted attempt reports its saved Summary");
+    let args = serde_json::from_value(json!({"node_id": summary_id})).unwrap();
+    let saved = request(&control, Command::HistoryRead(args)).await;
+    assert_eq!(saved["node_id"], summary_id);
+    assert_eq!(saved["kind"], "summary");
+    assert!(saved["text"].as_str().unwrap().contains("Summarized"));
+    assert_eq!(
+        selected_compaction_nodes(&control, &thread, "summary").await,
+        [summary_id]
+    );
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
     server.abort();
