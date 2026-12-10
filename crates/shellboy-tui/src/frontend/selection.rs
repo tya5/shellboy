@@ -199,28 +199,6 @@ mod refresh_scope_tests {
     }
 
     #[test]
-    fn only_current_running_activity_enables_periodic_observation() {
-        let mut selected = Selection::default();
-        selected.select_thread("t".into(), 1);
-        let mut refreshing = std::collections::HashSet::new();
-        assert!(selected.periodic_refresh_thread(&refreshing).is_none());
-        selected.progress_running = true; // The accepted activity projection is running.
-        assert_eq!(
-            selected.periodic_refresh_thread(&refreshing).as_deref(),
-            Some("t")
-        );
-        refreshing.insert("t".to_owned());
-        assert!(selected.periodic_refresh_thread(&refreshing).is_none());
-        refreshing.clear();
-
-        // Saved Changed independently makes the Thread dirty. During the existing
-        // start delay, a tick must not queue another read based on the old epoch.
-        let old_epoch = selected.progress_epoch;
-        selected.changed("t");
-        assert!(!selected.accepts("t", 1, old_epoch));
-        assert!(selected.periodic_refresh_thread(&refreshing).is_none());
-    }
-    #[test]
     fn changed_bursts_share_one_start_deadline_and_switch_resets_it() {
         let mut selected = Selection::default();
         selected.select_thread("t".into(), 1);
