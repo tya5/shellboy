@@ -930,7 +930,7 @@ async fn selected_compaction_nodes(
         .collect()
 }
 
-async fn read_summary(control: &Arc<Control>, event: &Value) {
+async fn read_summary(control: &Arc<Control>, event: &Value) -> Value {
     let id = event["metrics"]["summary_node_id"]
         .as_str()
         .expect("reported Summary ID");
@@ -939,6 +939,7 @@ async fn read_summary(control: &Arc<Control>, event: &Value) {
     assert_eq!(body["node_id"], id);
     assert_eq!(body["kind"], "summary");
     assert!(!body["source_node_ids"].as_array().unwrap().is_empty());
+    body
 }
 
 async fn selected_history(control: &Arc<Control>, thread: &str) -> HistoryWindow {
@@ -5420,13 +5421,8 @@ async fn thread_auto_compact_override_replaces_the_connection_threshold_for_that
     );
     assert_eq!(record["attempt_id"], attempt);
     assert_eq!(record["state"], "adopted", "{record}");
-    let summary_id = record["metrics"]["summary_node_id"]
-        .as_str()
-        .expect("the adopted attempt reports its saved Summary");
-    let args = serde_json::from_value(json!({"node_id": summary_id})).unwrap();
-    let saved = request(&control, Command::HistoryRead(args)).await;
-    assert_eq!(saved["node_id"], summary_id);
-    assert_eq!(saved["kind"], "summary");
+    let saved = read_summary(&control, &record).await;
+    let summary_id = saved["node_id"].as_str().unwrap();
     assert!(saved["text"].as_str().unwrap().contains("Summarized"));
     assert_eq!(
         selected_compaction_nodes(&control, &thread, "summary").await,
