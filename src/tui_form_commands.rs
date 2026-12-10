@@ -548,6 +548,7 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
             },
             |form, cwd| {
                 Ok(Command::ThreadList(ThreadListArgs {
+                    count_only: false,
                     parent: None,
                     root: None,
                     include_descendant_count: false,

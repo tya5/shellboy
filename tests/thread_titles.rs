@@ -64,6 +64,7 @@ async fn list(
         execute(
             store,
             Command::ThreadList(ThreadListArgs {
+                count_only: false,
                 parent: None,
                 root: None,
                 include_descendant_count: false,
@@ -368,6 +369,7 @@ async fn displayed_title_search_paginates_matches_and_retains_query_watermark() 
     let changed = store
         .execute(
             request(Command::ThreadList(ThreadListArgs {
+                count_only: false,
                 parent: None,
                 root: None,
                 include_descendant_count: false,

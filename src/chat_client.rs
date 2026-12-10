@@ -176,6 +176,7 @@ impl<W: Write> Chat<'_, W> {
         let response = ipc::call(
             &self.data,
             Command::ThreadList(ThreadListArgs {
+                count_only: false,
                 parent: None,
                 root: None,
                 include_descendant_count: false,

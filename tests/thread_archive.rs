@@ -98,6 +98,7 @@ async fn list(
     run(
         store,
         Command::ThreadList(ThreadListArgs {
+            count_only: false,
             parent: None,
             root: None,
             include_descendant_count: false,
@@ -428,6 +429,7 @@ async fn archived_threads_stay_readable_countable_and_can_receive_messages() {
     let found = run(
         &store,
         Command::ThreadList(ThreadListArgs {
+            count_only: false,
             parent: None,
             root: None,
             include_descendant_count: false,
