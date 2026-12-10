@@ -92,7 +92,9 @@ impl Selection {
     }
     fn refresh(&mut self) {
         self.progress_epoch = self.progress_epoch.wrapping_add(1);
-        self.progress_running = true;
+        // A new activity epoch needs a fresh projection before periodic polling.
+        // The selection or saved change already requests its own observation.
+        self.progress_running = false;
     }
     fn replace_token(&mut self) {
         self.tool_scope = None;
