@@ -44,8 +44,11 @@ credential examples later in this guide. Restart an existing owner after edits.
 
 `config check` reads the same strict TOML and reports the resolved paths, missing
 connection/model settings and credential-variable presence (never its value).
-It sends only a bounded **GET model catalog** request, like `model list`, and
-checks whether `default_model` is advertised. It sends no conversation or
+For a model default connection it sends only a bounded **GET model catalog**
+request and checks whether `default_model` is advertised. For an agent default
+connection it validates locally: no `default_model` is required, no catalog is
+fetched, and no handler is launched. Use `connection test --connection NAME`
+against the running owner for a prompt-free agent handshake. It sends no conversation or
 embedding request. Success is not proof that a provider supports the selected conversation API or
 will accept a billed request. A model absent from the catalog produces a warning but check still succeeds
 (decision D-009): it may be a supported proxy alias; confirm that separately rather than guessing. `config check` is an
@@ -120,7 +123,7 @@ shellboy credentials clear --connection proxy
   and `file.credential_source` (the file's connections): `env`, `stored` or `none`. It states presence, not that the
   key works. `credentials_file` says whether the file exists and parses. On Unix it warns if the opened file has broader permissions than `0600` or belongs to another user; inspection does not modify the file or block normal use. A hand edit of `credentials.toml` is used by
   requests and the TUI hints only after an owner restart; keys stored with `credentials set` apply at the next request.
-- **`connection test`** sends one GET by default for the model catalog (the request `config check` sends), for a saved connection
+- **`connection test`** sends one GET by default for the model catalog for a saved model connection
   or a candidate that is not saved yet (`--base-url`, with `--api-key-stdin` or `--api-key-env`; the key is used for
   the test and kept nowhere). It reports facts: `http_status`, the model IDs, whether the `api_key_env`
   variable is set in the **owner's** environment, and a `failure` class: `auth` (401/403), `url` (404 or an API root
@@ -155,7 +158,7 @@ shellboy config set --expected-hash HASH --set default_model=my-model
   key is refused and isn't shown. The heuristic can catch a real name, in which case edit the file by hand.
   Send only the fields you are changing: a value containing `[redacted` is refused, so posting back what
   `config get` showed cannot destroy a secret.
-- **The whole file is validated first** with the rules of `config check`, except its model catalog request. A
+- **The whole file is validated first** with the rules of `config check`, without the catalog request used for a model default connection. A
   refused change leaves the file as it was.
 - **Another edit is detected.** If the file changed after your read, the change is refused with
   `operation_conflict`. Read again and repeat. An edit by another program in the instant of the replace itself
@@ -537,7 +540,7 @@ api_key_env = "GEMINI_API_KEY"
 This is an **unverified real-provider example**, based on the documented beta
 OpenAI-compatible endpoint, not a tested Gemini connection. No real provider or
 paid request was used for this feature. Check current provider documentation and
-set a model ID you can access. `config check` only GETs a catalog; it cannot prove
+set a model ID you can access. For this model connection, `config check` only GETs a catalog; it cannot prove
 conversation compatibility or actual caching. `shellboy model list --connection
 gemini` (owner required) and `config check` expose `api` and
 `unavailable_features` in their JSON details. These are format-level limits, not
@@ -717,7 +720,7 @@ See [reqwest proxy behavior](https://docs.rs/reqwest/0.13.5/reqwest/#proxies) an
 
 To change the model for an existing Thread, use `thread set`, not a startup default.
 
-`default_connection` / `default_model` apply to new root Threads. Existing Threads store connection/model/effort/cwd. Explicit `shellboy thread create` arguments override inheritance/defaults; children inherit their parent's settings. `thread set` changes a target: an in-flight HTTP result uses the settings at request start, and new settings apply at the next safe boundary. Model changes advance the reasoning epoch, preventing resend of the old model's reasoning items. Changing effort alone does not revive old reasoning.
+`default_connection` / `default_model` apply to new root Threads. Existing Threads store connection/model/effort/cwd. Explicit `shellboy thread create` arguments override inheritance/defaults; children inherit their parent's settings. Agent Threads do not use `default_model` and inherit a model selection only from a parent on the same agent connection. An unset agent parent selection does not replace the model default when the new child uses a model connection. `thread set` changes a target: an in-flight HTTP result uses the settings at request start, and new settings apply at the next safe boundary. Model changes advance the reasoning epoch, preventing resend of the old model's reasoning items. Changing effort alone does not revive old reasoning.
 
 `--effort ''` explicitly clears effort; omission inherits it. TOML `default_effort = ""` is rejected. When passing an empty string from PowerShell, check that the native argument-passing mode preserves it.
 

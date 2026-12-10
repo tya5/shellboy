@@ -293,6 +293,19 @@ async fn agent_threads_start_without_an_http_model_and_can_clear_selection() {
             .unwrap();
         assert_eq!(created["connection"], "local_agent");
         assert_eq!(created["model"], "");
+        if agent.is_some() {
+            let child = control
+                .request(request(create(
+                    Some("fixture"),
+                    None,
+                    Some(created["thread_id"].as_str().unwrap().to_owned()),
+                )))
+                .await;
+            assert!(child.ok, "{child:?}");
+            let child = child.result.unwrap();
+            assert_eq!(child["connection"], "fixture");
+            assert_eq!(child["model"], "fixture-model");
+        }
         // Simulate a saved selection (no handler launch is needed to edit an opaque ID).
         let selected = control
             .request(request(create(agent, Some("saved-agent-id"), None)))

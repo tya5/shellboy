@@ -2149,14 +2149,23 @@ impl Store {
             .or_else(|| {
                 inherited
                     .as_ref()
-                    .filter(|parent| connection.agent.is_none() || parent.2 == profile)
+                    .filter(|parent| {
+                        if connection.agent.is_some() {
+                            parent.2 == profile
+                        } else {
+                            !parent.3.trim().is_empty()
+                        }
+                    })
                     .map(|parent| parent.3.clone())
             })
             .or_else(|| {
                 if connection.agent.is_some() {
                     Some(String::new())
                 } else {
-                    config.default_model.clone()
+                    config
+                        .default_model
+                        .clone()
+                        .filter(|model| !model.trim().is_empty())
                 }
             })
             .ok_or_else(|| {

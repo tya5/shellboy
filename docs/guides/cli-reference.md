@@ -418,7 +418,7 @@ New related Threads inherit settings, not organizational metadata: tags and arch
 
 | Operation | Settings | Conversation and artifacts |
 |---|---|---|
-| `thread create` | A root uses defaults and explicit options. With `--parent-thread`, inherit cwd, AGENTS, connection, model and effort unless overridden, plus saved max-tokens and spill overrides. | No copied history or artifacts. The parent link is ancestry, not Run ownership. |
+| `thread create` | A root uses defaults and explicit options. With `--parent-thread`, inherit cwd, AGENTS, connection, model and effort unless overridden, plus saved max-tokens and spill overrides. An agent Thread ignores `default_model` and inherits a model selection only from a parent on the same agent connection. A model Thread uses the model default when its parent has no selection. | No copied history or artifacts. The parent link is ancestry, not Run ownership. |
 | `thread fork` | Inherit the source settings, including max-tokens and spill; explicit cwd or AGENTS options can override those references. | Share only the selected path through the fork node, not alternate branches. Artifact metadata and versions copy under new artifact IDs; underlying files are not copied. |
 | `thread rewind` | The original Thread keeps its ID and settings. The new rewind child inherits settings through the same fork path. | The original path is truncated. The child keeps the old path, including attachment selections no longer on the original path, and gets copied artifact records. |
 | `thread set --parent-thread` | Reparenting does not copy settings. | Only ancestry changes; nothing is copied. |
