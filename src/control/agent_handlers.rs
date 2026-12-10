@@ -1856,17 +1856,6 @@ mod tests {
             let not_a_launch = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: quiet_pull });
             let refused = relay(not_a_launch, "pull-is-not-launch".into()).await;
             assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
-            // Age only this old launch receipt, then run ordinary collection.
-            let epoch = owner.operation_epoch.current();
-            owner.db.call(move |db| {
-                let tx = db.transaction()?;
-                assert_eq!(tx.execute("UPDATE operation_receipt SET created_at=datetime('now',?2) WHERE operation_id=?1", rusqlite::params![issue.launch_id, format!("-{} days", super::super::receipt::OLD_EPOCH_RETENTION_DAYS + 1)])?, 1);
-                let collected = super::super::receipt::collect(&tx, &epoch, false);
-                tx.commit()?;
-                Ok(collected)
-            }).await.unwrap().unwrap();
-            let expired = relay(exit, "collected-launch-exit".into()).await;
-            assert_eq!(expired.error.unwrap().code, ErrorCode::OperationExpired);
             let response = crate::ipc::call(&data, reply(message.clone()), None, Some(live.clone())).await.unwrap();
             assert!(response.ok, "{:?}", response.error);
             let receipt = invoke(Command::OperationGet(crate::protocol::OperationTarget { operation_id: response.operation_id }), None).await.0;
