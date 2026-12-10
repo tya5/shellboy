@@ -55,7 +55,18 @@ impl Store {
                     // The writer orders the stamp, live membership and saved window
                     // against admission, replacement and settlement.
                     let read_sequence = next_read_sequence();
-                    let live = clock.observe_reply(&args.thread_id);
+                    let live = clock
+                        .observe_reply(&args.thread_id)
+                        .map(|(mut row, notices)| {
+                            if let Some(notices) = notices {
+                                row.position = Some(
+                                    history::next_reply_position(&tx, &args.thread_id, notices)
+                                        .map_err(StorageError::into_api_error)?,
+                                );
+                            }
+                            Ok::<_, ApiError>(row)
+                        })
+                        .transpose()?;
                     let anchor_is_painted = args.painted.as_ref().is_some_and(|painted| {
                         args.node_id.as_ref() == Some(&painted.reply_id)
                             && painted.instance_id == instance_id
@@ -135,12 +146,27 @@ impl Store {
                         &foreground,
                         read_sequence,
                     )?);
+                    let input_placements = window
+                        .items
+                        .iter()
+                        .filter(|row| row.kind == "user")
+                        .filter_map(|row| {
+                            row.provenance.client_operation_id.as_ref().map(|id| {
+                                shellboy_protocol::history_reply::InputPlacement {
+                                    client_operation_id: id.clone(),
+                                    node_id: row.node_id.clone(),
+                                    ordinal: row.selection.ordinal,
+                                }
+                            })
+                        })
+                        .collect();
                     tx.commit().map_err(sql_error)?;
                     Ok::<_, ApiError>((
                         ConversationObservation {
                             instance_id,
                             read_sequence,
                             window,
+                            input_placements,
                             live,
                             painted,
                         },

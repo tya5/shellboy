@@ -1114,6 +1114,30 @@ receipt; retained text is limited to 64 KiB per attempt, counting 40 bytes per d
 fits one frame. Those limits are not a memory bound; the measured heap is in the validation record. Client rule
 and state record: [events-and-external-protocol](events-and-external-protocol.md) 2.5.
 
+## Owner-assigned conversation rows (#622)
+
+On reply admission, Core reserves an answer `reply_id` and `position` (selected
+`revision` and zero-based `ordinal`). `events.wait` with text enabled can
+publish this declaration before the first delta. Deltas carry the same ID;
+`attempt_id` still identifies the exact attempt and its text offsets. The ID
+becomes the saved `assistant_response` node ID, with no persisted draft body.
+A keyed `attempt_end` announces either `adopted` after History commit or
+`not_adopted`; stop Writing on adoption even if the saved body is not hydrated.
+A retry has a fresh ID. Forks copy only saved nodes, not live permits.
+
+An event position names the admission cut, not a permanent ordinal. For a
+changed or resynchronized selected cut, take the current `conversation.observe`
+window and its `live.position` together; Core supplies the replacement position
+rather than requiring arithmetic in the client. Success-only attachment notices
+reserve their preceding ordinals and appear only with successful adoption.
+
+`conversation.observe.input_placements` lists operation IDs, saved user node IDs
+and ordinals proved by that selected window (at most its 50 rows); the window's
+revision scopes them. An unconsumed accepted send has no selected placement and
+belongs in the Outbox, not the transcript. Absence in a narrow window is not
+proof that a send is queued. No new stream, retry, timer or per-client state is
+needed. See [the wire change](protocol-versions/next-622.md).
+
 ## Live reasoning activity on `events.wait` (#275)
 
 With `include_reasoning_activity` (`shellboy events wait --reasoning-activity`), `reasoning_activity` reports the active model request attempts for the selected Threads, including attempts that have not emitted text yet. Each entry is `{thread_id, attempt_id, elapsed_ms, received_bytes?}`. Presence means the request attempt has started; elapsed time is monotonic time since the local streaming attempt began, not a claim about provider-side scheduling. `received_bytes` is omitted until a reasoning delta is observed, then reports cumulative UTF-8 bytes received in reasoning deltas (not tokens); providers that supply no reasoning text or token count remain unknown. Reasoning content is never included in this field. An attempt retry gets a new ID; a finished attempt disappears. Activity uses the existing 16-attempt in-memory bound and is removed on stream completion/cancellation; it adds no persistence, queue, or worker. Timeout responses include the latest elapsed observation, so clients can use their own monotonic clock between polls. The additive field is covered by the `events.reasoning_activity` protocol capability; clients must check `Welcome.capabilities` before relying on it.

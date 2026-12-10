@@ -1302,6 +1302,7 @@ impl Control {
                     more,
                     cursor,
                     text,
+                    reply_declared,
                     reasoning_activity,
                     reasoning_changed,
                     recovery_transitions,
@@ -1323,6 +1324,7 @@ impl Control {
                     } else if reasoning_changed
                         || !attempt_ends.is_empty()
                         || text.iter().any(|attempt| !attempt.deltas.is_empty())
+                        || reply_declared
                     {
                         Some(EventsWaitStatus::Text)
                     } else if deadline.is_some_and(|at| tokio::time::Instant::now() >= at) {

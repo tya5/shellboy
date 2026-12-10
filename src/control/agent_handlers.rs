@@ -1751,6 +1751,15 @@ mod tests {
                 assert_eq!(result["status"], "satisfied");
             };
 
+            let events = |thread: &str, cursor: Option<&Value>| Command::EventsWait(crate::protocol::EventsWaitArgs {
+                change_cursor: cursor.map(|value| value.as_str().unwrap().into()), thread_ids: vec![thread.into()],
+                include_text: true, include_reasoning_activity: false, include_output: false,
+                timeout_ms: 0,
+            });
+            let observe = |thread: &str, ordinal| Command::ConversationObserve(crate::protocol::ConversationObserveArgs {
+                thread_id: thread.into(), ordinal, node_id: None, expect_node_id: None,
+                before: 8, after: 0, observe_node_ids: Vec::new(), painted: None,
+            });
             let publication = control.waits.keyed.subscribe([wake("fixture")]);
             let quiet_run = send(&quiet_thread, "quiet turn").await;
             publication.notify.notified().await;
@@ -1768,12 +1777,22 @@ mod tests {
                 let (lost, _) = control.evaluate(crate::protocol::Request::new(owner.operation_epoch.mint(), lost_issue), CancellationToken::new()).await;
                 assert!(lost.ok, "{:?}", lost.error);
             }
+            let (quiet_cut, _) = invoke(events(&quiet_thread, None), None).await;
+            let retired_key = quiet_cut["live_text"][0]["reply_id"].as_str().unwrap();
+            assert_eq!(quiet_cut["live_text"][0]["attempt_id"], quiet_attempt);
             let competing_run = send(&competing_thread, "already queued").await;
             publication.notify.notified().await;
             let interrupted = invoke(Command::TurnInterrupt(crate::protocol::TurnTarget {
                 turn_id: quiet["turn_id"].as_str().unwrap().into(),
             }), None).await.0;
             assert_eq!(interrupted["requested"], true);
+            let (ended, _) = invoke(events(&quiet_thread, Some(&quiet_cut["change_cursor"])), None).await;
+            assert!(ended["attempt_ends"].as_array().unwrap().iter().any(|row| {
+                row["reply_id"] == retired_key && row["outcome"] == "not_adopted"
+            }));
+            let (after_abort, _) = invoke(observe(&quiet_thread, None), None).await;
+            assert!(after_abort.get("live").is_none());
+            assert!(after_abort["window"]["items"].as_array().unwrap().iter().all(|row| row["node_id"] != retired_key));
             let cancelled = json!({"kind":"cancelled","attempt_id":quiet_attempt});
             assert_eq!(invoke(pull(Some(quiet_attempt)), None).await.0, cancelled);
             assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);
@@ -1835,13 +1854,46 @@ mod tests {
             assert_eq!(origin.turn_id, grant["turn_id"]);
             assert_ne!(origin.execution_id, issue.launch_id);
             assert_eq!(relay(Command::AgentProcessIssue(issue.clone()), response.operation_id).await.result.unwrap(), value);
+            let (reserved, _) = invoke(events(&quiet_thread, None), None).await;
+            let key = reserved["live_text"][0]["reply_id"].as_str().unwrap();
+            assert_ne!(key, retired_key);
+            let position = reserved["live_text"][0]["position"]["ordinal"].as_u64().unwrap();
+            let (queued, queued_operation) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(quiet_thread.clone()), text: "queued until completion".into(),
+                deliver: crate::protocol::Deliver::Complete, sender_label: None, max_model_requests: None, resume_recovery: false,
+            }), None).await;
+            let (held, _) = invoke(observe(&quiet_thread, None), None).await;
+            assert!(held["window"]["items"].as_array().unwrap().iter().all(|row| row["node_id"] != queued["message_id"]));
+            assert!(held["input_placements"].as_array().unwrap().iter().all(|row| row["client_operation_id"] != queued_operation));
             let append = Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
                 handler: handler.clone(), attempt_id: independent["attempt_id"].as_str().unwrap().into(),
                 update: shellboy_protocol::agent::Update::Text { delta: "still working".into() },
             });
             assert_eq!(relay(append, "independent-append".into()).await.result.unwrap()["kind"], "accepted");
+            let (stream, _) = invoke(events(&quiet_thread, Some(&reserved["change_cursor"])), None).await;
+            let live = &stream["live_text"][0];
+            assert_eq!(live["reply_id"], key);
+            assert_eq!(live["position"]["ordinal"], position);
+            assert_eq!(live["deltas"][0]["text"], "still working");
             assert_eq!(relay(finish(&independent, Outcome::Completed), "independent-finish".into()).await.result.unwrap()["kind"], "reported");
+            let (ended, _) = invoke(events(&quiet_thread, Some(&stream["change_cursor"])), None).await;
+            assert!(ended["attempt_ends"].as_array().unwrap().iter().any(|row| {
+                row["reply_id"] == key && row["outcome"] == "adopted"
+            }));
+            let (saved, _) = invoke(observe(&quiet_thread, Some(position)), None).await;
+            assert!(saved["window"]["items"].as_array().unwrap().iter().any(|row| {
+                row["node_id"] == key && row["selection"]["ordinal"] == position
+            }));
             wait_run(independent_run).await;
+            let (applied, _) = invoke(pull(None), None).await;
+            assert_eq!(applied["thread_id"], quiet_thread);
+            let (placed, _) = invoke(observe(&quiet_thread, None), None).await;
+            assert!(placed["input_placements"].as_array().unwrap().iter().any(|row| {
+                row["client_operation_id"] == queued_operation && row["node_id"] == queued["message_id"]
+                    && row["ordinal"].as_u64().is_some_and(|ordinal| ordinal > position)
+            }));
+            assert_eq!(invoke(finish(&applied, Outcome::Completed), None).await.0["kind"], "reported");
+            wait_run(applied["run_id"].as_str().unwrap().into()).await;
             assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
             wait_run(competing_run).await;
             assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);

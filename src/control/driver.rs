@@ -133,13 +133,16 @@ async fn admit_attempt_with_digest(
             }
             model::request_path::admit_attempt(&tx, &attempt_id, row)?;
             current.link_attempt_tx(&tx, &attempt_id, &attempt_attachments)?;
+            let notices = attempt_attachments.sent_suffix.len() as u64;
+            let position = history::next_reply_position(&tx, &current.thread, notices)?;
             tx.commit()?;
-            reply_clock.reserve_reply(
+            reply_clock.reserve_positioned_reply(
                 &current.thread,
                 &current.run,
                 &current.turn,
                 &attempt_id,
                 id(),
+                Some((position, notices)),
             );
             Ok(true)
         })
@@ -399,7 +402,6 @@ async fn drive_inner(
                 (Ok(_), _) | (Err(_), Some(_)) => {
                     let current = snapshot.clone();
                     let saved = attempt.clone();
-                    let reply_clock = control.change_clock.clone();
                     let rejected = control
                         .store
                         .database
@@ -407,7 +409,6 @@ async fn drive_inner(
                             let tx = db.transaction()?;
                             let rejected = reject_adoption(&tx, &current, &saved)?;
                             tx.commit()?;
-                            reply_clock.retire_reply(&current.thread, &saved);
                             Ok(rejected)
                         })
                         .await
@@ -623,18 +624,11 @@ impl RequestCaller for ConversationCaller<'_, '_> {
 
     fn unsuccessful_attempt_committed(
         &mut self,
-        attempt: &str,
+        _attempt: &str,
         output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     ) {
         if let Some(limit) = output_limit {
             self.output_limit = Some(limit);
-        } else {
-            self.control.record_attempt_end(
-                &self.snapshot.thread,
-                attempt,
-                shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted,
-                None,
-            );
         }
     }
 
@@ -1064,10 +1058,10 @@ async fn recover_with_observation(
                 save_received_failure(&tx, &snapshot.turn, &body)?;
             }
             tx.commit()?;
-            reply_clock.retire_turn_reply(&snapshot.thread, &snapshot.turn);
             if let Some(attempt) = settled_delegated {
                 reply_clock.push_attempt_end(&snapshot.thread, attempt, shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted, None, agent_report.and_then(|report| report.reason));
             }
+            reply_clock.retire_turn_reply(&snapshot.thread, &snapshot.turn);
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok(recovered)
         })

@@ -315,6 +315,7 @@ impl model::request_path::RequestCaller for SummaryCaller<'_, '_, '_> {
             },
         );
         Ok(Some(PreparedInput {
+            preceding_reply_notices: 0,
             payload,
             context: (),
             admission,
