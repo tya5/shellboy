@@ -51,8 +51,8 @@ fetched, and no handler is launched. Use `connection test --connection NAME`
 against the running owner for a prompt-free agent handshake. It sends no conversation or
 embedding request. Success is not proof that a provider supports the selected conversation API or
 will accept a billed request. A model absent from the catalog produces a warning but check still succeeds
-(decision D-009): it may be a supported proxy alias; confirm that separately rather than guessing. `config check` is an
-explicit network operation; the startup welcome performs no network probe.
+(decision D-009): it may be a supported proxy alias; confirm that separately rather than guessing. For a model default connection, `config check` explicitly contacts the catalog.
+Agent configuration checks and the startup welcome perform no network probe.
 
 `base_url` must be the **API root**, for example `https://proxy.example/v1`, not
 `https://proxy.example/v1/responses`. Shellboy appends `/models` for catalog checks
@@ -149,7 +149,7 @@ shellboy config set --expected-hash HASH --set default_model=my-model
 
 `config adopt` validates the whole file, rejects a stale hash, and publishes its live settings without rewriting it. There is no automatic reload. `config set` saves and applies only the named edits. Adopt a hand-added connection before setting its individual fields, or explicitly set the whole connection definition. You can unset a saved-only nested field without adopting the connection.
 
-- **At creation:** `default_connection` and `default_model` supply defaults for new root Threads; existing Threads keep their selections.
+- **At creation:** `default_connection` selects the default connection for new root Threads. `default_model` applies only to model connections; an agent Thread may start without a model. Existing Threads keep their selections.
 - **Next Run:** conversation connection definitions apply to the next Run, even when embedding uses the same name. Already-started Runs keep their connection generation.
 - **At start:** startup settings and the embedding consumer's own copy of its connection definition still require [reopening the relevant process](#decide-whether-to-reopen-the-tui-or-restart-the-owner). `config get` reports that copy separately in `embedding_connection`, with redacted values and its own `field_state`.
 - **Credentials stay out of `config.toml`.** Use the environment, or the stored key above. `config get` never returns the value of `headers`, `extra_headers`,
