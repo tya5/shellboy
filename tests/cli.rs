@@ -903,6 +903,16 @@ async fn shared_defaults_keep_parser_and_wire_deserialization_identical() {
     for (argv, name, args) in [
         (vec!["thread", "list"], "thread.list", serde_json::json!({})),
         (
+            vec!["thread", "list", "--order", "updated", "--limit", "7"],
+            "thread.list",
+            serde_json::json!({"order":"updated","limit":7}),
+        ),
+        (
+            vec!["thread", "list", "--parent", "p", "--count-only"],
+            "thread.list",
+            serde_json::json!({"parent":"p","count_only":true}),
+        ),
+        (
             vec!["history", "search", "--query", "q"],
             "history.search",
             serde_json::json!({"query":"q"}),
