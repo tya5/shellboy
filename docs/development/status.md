@@ -1,5 +1,9 @@
 # Development status
 
+## Status since the previous update
+
+No additional Core Issues have landed since #612. Main has since expanded the external-agent model reference and added user-facing setup and diagnostics guidance.
+
 ## External agent delegation (#612)
 
 A person can configure an external agent connection for a Thread and delegate one Turn at a time. Core retains ownership of the Thread, Run, Turn, History, and reply duty; the handler manages the native agent session and reports its work through Core.
