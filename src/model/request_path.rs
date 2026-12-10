@@ -467,6 +467,7 @@ pub(crate) type LinkAdmission =
 pub(crate) struct PreparedInput<T> {
     pub payload: serde_json::Value,
     pub context: T,
+    pub preceding_reply_notices: u64,
     pub admission: AttemptAdmission,
     pub qualify: Qualify,
     pub link: Option<LinkAdmission>,
@@ -601,6 +602,7 @@ pub(crate) async fn execute_request<C: RequestCaller>(
         let Some(PreparedInput {
             payload,
             context,
+            preceding_reply_notices,
             admission: mut row,
             qualify,
             link,
@@ -674,9 +676,14 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 if let Some(link) = link {
                     link(&tx, &saved)?;
                 }
+                let reply = reply_clock.zip(reply_id).zip(reply_run).zip(reply_turn)
+                    .map(|(((clock, id), run), turn)| {
+                        let position = crate::history::next_reply_position(&tx, &reply_thread, preceding_reply_notices)?;
+                        Ok::<_, StorageError>((clock, id, run, turn, position))
+                    }).transpose()?;
                 tx.commit()?;
-                if let Some((((clock, reply_id), run), turn)) = reply_clock.zip(reply_id).zip(reply_run).zip(reply_turn) {
-                    clock.reserve_reply(&reply_thread, &run, &turn, &saved, reply_id);
+                if let Some((clock, id, run, turn, position)) = reply {
+                    clock.reserve_positioned_reply(&reply_thread, &run, &turn, &saved, id, Some((position, preceding_reply_notices)));
                 }
                 Ok(Admission::Committed)
             })
@@ -1020,6 +1027,7 @@ mod ownership_tests {
         async fn prepare(&mut self, _: bool) -> Result<Option<PreparedInput<()>>, ApiError> {
             let kind = self.0;
             Ok(Some(PreparedInput {
+                preceding_reply_notices: 0,
                 payload: self.1.clone(),
                 context: (),
                 admission: AttemptAdmission {
