@@ -39,6 +39,7 @@ impl Admission {
 }
 const ROW_BYTES: u64 = 512;
 const CLEANUP_BATCH: usize = 128;
+pub(super) const OLD_EPOCH_RETENTION_DAYS: u32 = 7;
 const RESULT_RETENTION_SECONDS: u64 = 24 * 60 * 60;
 // A single-byte JSON marker always shrinks a valid SavedOutcome object. Keep
 // its identity/hash row so current-instance retransmission cannot run again.
@@ -266,7 +267,7 @@ pub(super) fn collect_window(
     };
     let due: Option<f64> = db
         .query_row(
-            &format!("SELECT MIN(julianday(created_at)+CASE WHEN substr(operation_id,1,length(?1)+1)=?1||':' THEN {RESULT_RETENTION_SECONDS}/86400.0 ELSE 7 END) FROM operation_receipt WHERE rowid>?2 AND rowid<=?3 AND state IN ('completed','failed') AND (substr(operation_id,1,length(?1)+1)<>?1||':' OR (result_ref_json IS NOT NULL AND result_ref_json<>?4 AND octet_length(result_ref_json)>1))"),
+            &format!("SELECT MIN(julianday(created_at)+CASE WHEN substr(operation_id,1,length(?1)+1)=?1||':' THEN {RESULT_RETENTION_SECONDS}/86400.0 ELSE {OLD_EPOCH_RETENTION_DAYS} END) FROM operation_receipt WHERE rowid>?2 AND rowid<=?3 AND state IN ('completed','failed') AND (substr(operation_id,1,length(?1)+1)<>?1||':' OR (result_ref_json IS NOT NULL AND result_ref_json<>?4 AND octet_length(result_ref_json)>1))"),
             params![instance, after, end, EXPIRED_OUTCOME],
             |r| r.get(0),
         )
@@ -308,7 +309,7 @@ fn collect_range(
             AND result_ref_json IS NOT NULL AND result_ref_json<>?4 AND octet_length(result_ref_json)>1
             AND (?2 OR julianday(created_at)<=julianday('now',?5)))
           OR (substr(operation_id,1,length(?1)+1)<>?1||':'
-            AND (?2 OR julianday(created_at)<=julianday('now','-7 days'))))
+            AND (?2 OR julianday(created_at)<=julianday('now','-{OLD_EPOCH_RETENTION_DAYS} days'))))
         ORDER BY {order} LIMIT ?3")).map_err(sql)?;
     let rows = statement
         .query_map(
