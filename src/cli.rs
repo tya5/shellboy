@@ -1439,10 +1439,10 @@ pub struct ListOptions {
     pub parent: Option<String>,
     /// Sort by created (default, newest first) or updated; --awaiting always uses created order.
     /// Created pages are live: refresh page 1 for Threads above the cursor. A new Thread below the cursor, for example after a clock rollback, can appear once on a later page.
-    #[arg(long, value_parser = thread_list_order_parser(), default_value = "created")]
-    pub order: wire::ThreadListOrder,
-    #[arg(long,default_value_t=wire::DEFAULT_LIST_LIMIT)]
-    pub limit: u32,
+    #[arg(long, value_parser = thread_list_order_parser())]
+    pub order: Option<wire::ThreadListOrder>,
+    #[arg(long)]
+    pub limit: Option<u32>,
     #[arg(long)]
     pub cursor: Option<String>,
     #[arg(long)]
@@ -2769,8 +2769,8 @@ impl Cli {
                     include_availability: false,
                     thread_ids: None,
                     state: a.state,
-                    order: (!a.count_only).then_some(a.order),
-                    limit: (!a.count_only).then_some(a.limit),
+                    order: a.order,
+                    limit: a.limit,
                     cursor: a.cursor,
                     query: a.query,
                     awaiting: a.awaiting,
