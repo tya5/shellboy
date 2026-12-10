@@ -2082,8 +2082,8 @@ mod tests {
             let other_cwd = root.path().join("other");
             std::fs::create_dir(&other_cwd).unwrap();
             let other_cwd = other_cwd.to_string_lossy().into_owned();
-            let set = |connection: &str, cwd: &str, title: &str| invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
-                thread_id: Some(thread.clone()), connection: Some(connection.into()), cwd: Some(cwd.into()), title: Some(title.into()), ..Default::default()
+            let set = |connection: &str, model: Option<&str>, cwd: &str, title: &str| invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                thread_id: Some(thread.clone()), connection: Some(connection.into()), model: model.map(str::to_owned), cwd: Some(cwd.into()), title: Some(title.into()), ..Default::default()
             })));
             let refuse = |response: crate::protocol::Response<Value>, code, reason: &str| {
                 let error = response.error.unwrap();
@@ -2093,7 +2093,7 @@ mod tests {
                 assert_eq!(details["capability"], "cwd_change");
                 assert_eq!(details["connection"], "fixture");
             };
-            refuse(set("fixture", &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
+            refuse(set("fixture", None, &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
             assert!(control.agent_handlers.entries.lock().await.is_empty());
             let catalog = || invoke(Command::ModelList(crate::protocol::ModelListArgs { thread_id: None, connection: Some("fixture".into()) }));
             assert_eq!(catalog().await.unwrap().result.unwrap()["models"], json!([]));
@@ -2151,7 +2151,7 @@ mod tests {
                     _ => {}
                 }
                 if index == 2 {
-                    refuse(set("fixture", created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
+                    refuse(set("fixture", None, created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
                     assert_eq!(control.agent_handlers.entries.lock().await["fixture"].token, previous.as_deref().unwrap());
                 }
                 if index == 2 {
@@ -2179,12 +2179,13 @@ mod tests {
                     assert_eq!(listed["models"], json!(["fixture/fast", "fixture/careful"]));
                 }
                 if index == 0 {
-                    refuse(set("fixture", &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidArgument, "agent_capability_unsupported");
-                    let switched = set("model", &other_cwd, "model settings").await.unwrap();
+                    refuse(set("fixture", None, &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidArgument, "agent_capability_unsupported");
+                    let switched = set("model", Some("synthetic"), &other_cwd, "model settings").await.unwrap();
                     let switched = switched.result.unwrap_or_else(|| panic!("{:?}", switched.error));
                     assert_eq!(switched["connection"], "model");
+                    assert_eq!(switched["model"], "synthetic");
                     assert_eq!(switched["cwd"], other_cwd);
-                    refuse(set("fixture", created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidArgument, "agent_capability_unsupported");
+                    refuse(set("fixture", None, created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidArgument, "agent_capability_unsupported");
                 }
                 let (token, completion) = {
                     let entries = control.agent_handlers.entries.lock().await;

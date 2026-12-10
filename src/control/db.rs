@@ -2359,10 +2359,12 @@ impl Store {
             && connection.agent.is_none()
             && (args.model.is_some() || profile != current.connection)
         {
-            return Err(error(
+            let mut refusal = error(
                 ErrorCode::InvalidArgument,
                 "model must not be empty for a model connection",
-            ));
+            );
+            refusal.hint = Some("Pass --model with the connection in the CLI, or pick both a connection and a model in Studio.".into());
+            return Err(refusal);
         }
         let cwd = normalize(
             args.cwd
@@ -5727,16 +5729,17 @@ mod agents_reference_tests {
             })
             .await
             .unwrap();
-        for (connection, expected_session) in [
-            ("agent", Some("opaque-ref")),
-            ("model", None),
-            ("agent", None),
+        for (connection, model, expected_session) in [
+            ("agent", None, Some("opaque-ref")),
+            ("model", Some("synthetic"), None),
+            ("agent", None, None),
         ] {
             let result = store
                 .execute(
                     req(Command::ThreadSet(Box::new(ThreadSetArgs {
                         thread_id: Some(thread.clone()),
                         connection: Some(connection.into()),
+                        model: model.map(str::to_owned),
                         ..Default::default()
                     }))),
                     None,
@@ -5744,6 +5747,7 @@ mod agents_reference_tests {
                 .await
                 .unwrap();
             assert_eq!(result.result["connection"], connection);
+            assert_eq!(result.result["model"], model.unwrap_or(""));
             assert!(result.result.get("backend_session").is_none());
             let id = thread.clone();
             let session: Option<String> = store

@@ -294,6 +294,27 @@ async fn agent_threads_start_without_an_http_model_and_can_clear_selection() {
         assert_eq!(created["connection"], "local_agent");
         assert_eq!(created["model"], "");
         if agent.is_some() {
+            let thread_id = created["thread_id"].as_str().unwrap().to_owned();
+            let switched = control
+                .request(request(Command::ThreadSet(Box::new(ThreadSetArgs {
+                    thread_id: Some(thread_id.clone()),
+                    connection: Some("fixture".into()),
+                    ..Default::default()
+                }))))
+                .await;
+            let error = switched.error.unwrap();
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+            assert!(error.hint.is_some());
+            let unchanged = control
+                .request(request(Command::ThreadGet(ThreadGetArgs {
+                    thread_id: Some(thread_id),
+                    display: false,
+                })))
+                .await
+                .result
+                .unwrap();
+            assert_eq!(unchanged["connection"], "local_agent");
+            assert_eq!(unchanged["model"], "");
             let child = control
                 .request(request(create(
                     Some("fixture"),
