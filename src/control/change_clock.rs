@@ -503,6 +503,17 @@ impl ChangeClock {
         outcome: EventAttemptOutcome,
         output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     ) {
+        self.push_attempt_end(thread, attempt, outcome, output_limit, None);
+    }
+
+    pub(super) fn push_attempt_end(
+        &self,
+        thread: &str,
+        attempt: &str,
+        outcome: EventAttemptOutcome,
+        output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
+        agent_failure_reason: Option<shellboy_protocol::agent::FailureReason>,
+    ) {
         let mut inner = self.lock();
         inner.seq += 1;
         let seq = inner.seq;
@@ -519,6 +530,7 @@ impl ChangeClock {
             thread_id: thread.into(),
             attempt_id: attempt.into(),
             outcome,
+            agent_failure_reason,
             output_limit,
             seq,
         });

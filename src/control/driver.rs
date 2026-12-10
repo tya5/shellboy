@@ -985,6 +985,11 @@ async fn recover(
 ) -> Result<(), ApiError> {
     recover_with_observation(control, snapshot, error, attempt, None, Vec::new(), None).await
 }
+struct AgentFailureReport {
+    usage: Option<crate::usage::StandardUsage>,
+    reason: Option<shellboy_protocol::agent::FailureReason>,
+}
+
 async fn recover_with_observation(
     control: &Arc<Control>,
     snapshot: &Snapshot,
@@ -992,7 +997,7 @@ async fn recover_with_observation(
     attempt: Option<String>,
     observation: Option<trim_observation::DriverTrimObservation>,
     partial_attempts: Vec<String>,
-    agent_usage: Option<crate::usage::StandardUsage>,
+    agent_report: Option<AgentFailureReport>,
 ) -> Result<(), ApiError> {
     let error = crate::config_setup::enrich(
         &control.store.config,
@@ -1034,13 +1039,13 @@ async fn recover_with_observation(
                 return Ok(false);
             }
             save_partial_attempts(&tx, &snapshot, &partial_attempts)?;
-            if let Some(attempt) = attempt {
+            if let Some(attempt) = &attempt {
                 if snapshot.clients.agent(&snapshot.profile).is_some() {
                     let body = json!({"kind":"agent_interrupted","error":error});
-                    model::request_path::settle_incomplete_delegated_attempt(&tx, &attempt, (&snapshot.turn, snapshot.generation), body, agent_usage, &now())?;
+                    model::request_path::settle_incomplete_delegated_attempt(&tx, attempt, (&snapshot.turn, snapshot.generation), body, agent_report.as_ref().and_then(|report| report.usage), &now())?;
                 }
                 if let Some(observation) = &observation {
-                    observation.persist_trim(&tx, &attempt)?;
+                    observation.persist_trim(&tx, attempt)?;
                 }
                 let saved: String = tx.query_row("SELECT error_json FROM model_attempt WHERE id=?1 AND turn_id=?2 AND generation=?3", params![attempt,snapshot.turn,snapshot.generation], |r|r.get(0))?;
                 let body = serde_json::from_str(&saved).map_err(|e| crate::storage::StorageError::Schema(e.to_string()))?;
@@ -1048,6 +1053,9 @@ async fn recover_with_observation(
             }
             tx.commit()?;
             reply_clock.retire_turn_reply(&snapshot.thread, &snapshot.turn);
+            if let Some((attempt, reason)) = attempt.zip(agent_report.and_then(|report| report.reason)) {
+                reply_clock.push_attempt_end(&snapshot.thread, &attempt, shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted, None, Some(reason));
+            }
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok(recovered)
         })

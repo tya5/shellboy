@@ -1185,6 +1185,7 @@ mod tests {
                             assert_eq!(late.result.unwrap(), cancelled);
                             let finish = |outcome, backend_session| {
                                 Command::AgentTurnFinish(FinishArgs {
+                                    failure_reason: None,
                                     handler: key.clone(),
                                     attempt_id: attempt_id.clone(),
                                     outcome,
@@ -1343,6 +1344,7 @@ mod tests {
                         );
                     }
                     let finish = Command::AgentTurnFinish(FinishArgs {
+                        failure_reason: None,
                         handler: key.clone(),
                         attempt_id,
                         outcome: Outcome::Completed,
@@ -1698,6 +1700,7 @@ mod tests {
             assert_eq!(invoke(pull(Some(quiet_attempt)), None).await.0, cancelled);
             assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);
             let finish = |grant: &Value, outcome| Command::AgentTurnFinish(FinishArgs {
+                failure_reason: None,
                 handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
                 outcome, backend_session: None,
                 usage: (outcome == Outcome::Cancelled).then_some(shellboy_protocol::agent::AttemptUsage {
@@ -1887,19 +1890,53 @@ mod tests {
             }), None).await;
             assert_eq!(preview["kind"], "accepted");
             let failure = Command::AgentTurnFinish(FinishArgs {
+                failure_reason: Some(shellboy_protocol::agent::FailureReason::NotSignedIn),
                 handler: handler.clone(), attempt_id: attempt_id.clone(), outcome: Outcome::Failed,
                 backend_session: None, usage: Some(shellboy_protocol::agent::AttemptUsage {
                     input_tokens: Some(7), output_tokens: Some(0), ..Default::default()
                 }),
             });
+            let events = |change_cursor| Command::EventsWait(crate::protocol::EventsWaitArgs {
+                change_cursor, thread_ids: vec![competing_thread.clone()],
+                timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
+                include_text: true, include_reasoning_activity: false, include_output: false,
+            });
+            let (baseline, _) = invoke(events(None), None).await;
+            let mut unsupported = serde_json::to_value(crate::protocol::Request::new(
+                owner.operation_epoch.mint(), failure.clone(),
+            )).unwrap();
+            unsupported["args"]["failure_reason"] = json!("unrecognized");
+            let unsupported = serde_json::to_vec(&unsupported).unwrap();
+            let response = crate::ipc::relay_line(Ok(&endpoint), &unsupported).await;
+            assert_eq!(response.error.unwrap().code, ErrorCode::InvalidArgument);
             let (reported, operation) = invoke(failure.clone(), None).await;
             assert_eq!(reported["kind"], "reported");
-            assert_eq!(invoke(failure, Some(operation)).await.0, reported);
+            assert_eq!(invoke(failure.clone(), Some(operation.clone())).await.0, reported);
+            let mut changed = failure;
+            if let Command::AgentTurnFinish(args) = &mut changed {
+                args.failure_reason = Some(shellboy_protocol::agent::FailureReason::Refused);
+            }
+            let conflict = crate::ipc::call(&data, changed, Some(operation), None).await.unwrap().error.unwrap();
+            assert_eq!(conflict.code, ErrorCode::OperationConflict);
+            let (page, _) = invoke(events(Some(baseline["change_cursor"].as_str().unwrap().into())), None).await;
+            assert!(page["attempt_ends"].as_array().unwrap().iter().any(|event| {
+                event["attempt_id"] == attempt_id && event["agent_failure_reason"] == "not_signed_in"
+            }));
+            let cli = <crate::cli::Cli as clap::Parser>::try_parse_from([
+                "shellboy", "run", "get", "--run", &failed_run,
+            ]).unwrap();
+            let run_get = cli.into_command(root.path()).await.unwrap().unwrap();
+            let (run, _) = invoke(run_get, None).await;
             let (detail, _) = invoke(Command::TurnGet(crate::protocol::TurnTarget {
                 turn_id: failed["turn_id"].as_str().unwrap().into()
             }), None).await;
             assert_eq!(detail["state"], "recovery_wait");
             assert!(detail["end_message_node_id"].is_null());
+            for value in [run, detail] {
+                let reason = &value["context"]["recovery_reason"];
+                assert_eq!(reason["details"]["agent_failure_reason"], "not_signed_in");
+                assert_eq!(reason["message"], "The agent is not signed in.");
+            }
             let (attempt, _) = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
                 attempt_id: Some(attempt_id.into()), ..Default::default()
             }), None).await;

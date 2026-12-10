@@ -874,6 +874,7 @@ impl Control {
                         args.outcome,
                         args.backend_session,
                         args.usage,
+                        args.failure_reason,
                     ),
                 )
                 .await
