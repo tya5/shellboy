@@ -307,10 +307,9 @@ async fn agent_threads_start_without_an_http_model_and_can_clear_selection() {
                 model: Some(String::new()),
                 ..Default::default()
             }))))
-            .await
-            .result
-            .unwrap();
-        assert_eq!(cleared["model"], "");
+            .await;
+        assert!(cleared.ok, "{cleared:?}");
+        assert_eq!(cleared.result.unwrap()["model"], "");
         let saved = control
             .request(request(Command::ThreadGet(ThreadGetArgs {
                 thread_id: Some(thread_id),
