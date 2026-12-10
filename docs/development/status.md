@@ -1,5 +1,11 @@
 # Development status
 
+## Recent main landings (#607, #620)
+
+- **Conversation answer continuity (#607):** The TUI applies replies against the owner's selected conversation cut, preserving the answer across the streaming-to-committed transition instead of briefly clearing it.
+- **Actionable agent failures (#620):** Failed delegated Turns expose a typed reason, such as authentication required, unsupported model/effort selection, or agent exit, without relaying raw agent text.
+
+
 ## Status since the previous update
 
 No additional Core Issues have landed since #612. Main has since expanded the external-agent model reference and added user-facing setup and diagnostics guidance.
