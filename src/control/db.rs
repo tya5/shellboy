@@ -2146,9 +2146,19 @@ impl Store {
         let model = args
             .model
             .clone()
-            .or_else(|| inherited.as_ref().map(|p| p.3.clone()))
-            .or_else(|| config.default_model.clone())
-            .or_else(|| connection.agent.as_ref().map(|_| String::new()))
+            .or_else(|| {
+                inherited
+                    .as_ref()
+                    .filter(|parent| connection.agent.is_none() || parent.2 == profile)
+                    .map(|parent| parent.3.clone())
+            })
+            .or_else(|| {
+                if connection.agent.is_some() {
+                    Some(String::new())
+                } else {
+                    config.default_model.clone()
+                }
+            })
             .ok_or_else(|| {
                 crate::config_setup::enrich(
                     config,
@@ -2323,13 +2333,28 @@ impl Store {
             return Ok(result);
         }
         let profile = args.connection.as_deref().unwrap_or(&current.connection);
-        if !config.connections.contains_key(profile) {
-            return Err(error(
+        let connection = config.connections.get(profile).ok_or_else(|| {
+            error(
                 ErrorCode::ConfigInvalid,
                 "selected connection is not configured",
+            )
+        })?;
+        let model = args.model.as_deref().unwrap_or_else(|| {
+            if connection.agent.is_some() && profile != current.connection {
+                ""
+            } else {
+                &current.model
+            }
+        });
+        if model.is_empty()
+            && connection.agent.is_none()
+            && (args.model.is_some() || profile != current.connection)
+        {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "model must not be empty for a model connection",
             ));
         }
-        let model = args.model.as_deref().unwrap_or(&current.model);
         let cwd = normalize(
             args.cwd
                 .as_deref()
@@ -2338,7 +2363,7 @@ impl Store {
             Path::new(&current.cwd),
         )?;
         if cwd != Path::new(&current.cwd)
-            && let Some(definition) = config.connections[profile].agent.as_ref()
+            && let Some(definition) = connection.agent.as_ref()
         {
             let snapshot = self.clients.snapshot();
             let facts = snapshot
