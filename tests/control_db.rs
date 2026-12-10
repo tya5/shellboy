@@ -1049,8 +1049,8 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
             include_availability: false,
             thread_ids: None,
             state: None,
-            order: ThreadListOrder::Updated,
-            limit: 1,
+            order: Some(ThreadListOrder::Updated),
+            limit: Some(1),
             cursor: None,
             query: None,
             awaiting: None,
@@ -1074,8 +1074,8 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
             include_availability: false,
             thread_ids: None,
             state: None,
-            order: ThreadListOrder::Updated,
-            limit: 200,
+            order: Some(ThreadListOrder::Updated),
+            limit: Some(200),
             cursor: first.next_cursor.clone(),
             query: None,
             awaiting: None,
@@ -1102,8 +1102,8 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
                 include_availability: false,
                 thread_ids: None,
                 state: None,
-                order: ThreadListOrder::Updated,
-                limit: 1,
+                order: Some(ThreadListOrder::Updated),
+                limit: Some(1),
                 cursor: first.next_cursor,
                 query: Some("changed".into()),
                 awaiting: None,
@@ -1194,8 +1194,8 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
             include_availability: false,
             thread_ids: None,
             state: None,
-            order: Default::default(),
-            limit: 1,
+            order: Some(Default::default()),
+            limit: Some(1),
             cursor: None,
             query: None,
             awaiting: Some("human".into()),
@@ -1230,7 +1230,7 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
             Command::ThreadList(ThreadListArgs {
                 awaiting: Some("human".into()),
                 cursor: Some(cursor),
-                limit: 1,
+                limit: Some(1),
                 ..Default::default()
             }),
         )
@@ -1249,8 +1249,8 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
             include_availability: false,
             thread_ids: None,
             state: None,
-            order: Default::default(),
-            limit: 20,
+            order: Some(Default::default()),
+            limit: Some(20),
             cursor: None,
             query: None,
             awaiting: Some("human".into()),
@@ -1336,7 +1336,7 @@ async fn thread_list_combines_awaiting_with_filters_and_pages_by_creation() {
         .unwrap()
     };
     let created = read(ThreadListArgs {
-        order: ThreadListOrder::Created,
+        order: Some(ThreadListOrder::Created),
         ..Default::default()
     })
     .await;
@@ -1356,7 +1356,7 @@ async fn thread_list_combines_awaiting_with_filters_and_pages_by_creation() {
         tags: vec!["x".into()],
         query: Some("needle".into()),
         cwd: Some(fixtures[0].2.clone()),
-        limit: 2,
+        limit: Some(2),
         ..Default::default()
     };
     for mismatch in [
@@ -1402,7 +1402,7 @@ async fn thread_list_combines_awaiting_with_filters_and_pages_by_creation() {
     )
     .await;
     let second = read(ThreadListArgs {
-        order: ThreadListOrder::Created,
+        order: Some(ThreadListOrder::Created),
         cursor: Some(cursor),
         ..args.clone()
     })
@@ -1463,7 +1463,7 @@ async fn thread_list_awaiting_continues_sparse_search_with_live_membership() {
                 Command::ThreadList(ThreadListArgs {
                     query: Some("needle".into()),
                     awaiting: Some("human".into()),
-                    limit: 1,
+                    limit: Some(1),
                     cursor,
                     ..Default::default()
                 }),

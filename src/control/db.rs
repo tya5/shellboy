@@ -4258,8 +4258,8 @@ mod thread_list_plan_tests {
                 include_availability: false,
                 thread_ids: None,
                 state: None,
-                order: Default::default(),
-                limit: 1,
+                order: Some(Default::default()),
+                limit: Some(1),
                 cursor: None,
                 query: None,
                 awaiting: Some("human".into()),
@@ -4303,8 +4303,8 @@ mod thread_list_plan_tests {
             include_availability: false,
             thread_ids: None,
             state: None,
-            order: Default::default(),
-            limit: 1,
+            order: Some(Default::default()),
+            limit: Some(1),
             cursor,
             query: None,
             awaiting: Some("human".into()),
@@ -4351,8 +4351,8 @@ mod thread_list_plan_tests {
                     include_availability: false,
                     thread_ids: None,
                     state: None,
-                    order: Default::default(),
-                    limit: 1,
+                    order: Some(Default::default()),
+                    limit: Some(1),
                     cursor: None,
                     query: None,
                     awaiting: Some("human".into()),
@@ -4386,9 +4386,9 @@ mod thread_list_plan_tests {
             ('c','/','','p','m','8','1','3'),('x','/','','p','m','7',NULL,NULL),
             ('y','/','','p','m','0',NULL,NULL)").unwrap();
         let mut args = ThreadListArgs {
-            order: ThreadListOrder::Created,
+            order: Some(ThreadListOrder::Created),
             archived: ArchivedFilter::Include,
-            limit: 1,
+            limit: Some(1),
             ..Default::default()
         };
         let mut items = Vec::new();
@@ -4400,7 +4400,7 @@ mod thread_list_plan_tests {
             items.push((item.thread_id.clone(), item.created_at.clone()));
             if items.len() == 1 {
                 let mut updated = args.clone();
-                updated.order = ThreadListOrder::Updated;
+                updated.order = Some(ThreadListOrder::Updated);
                 updated.cursor = page.next_cursor.clone();
                 assert_eq!(
                     thread_list(&db, &updated).unwrap_err().code,
@@ -4531,8 +4531,8 @@ mod activity_list_tests {
                     include_availability: false,
                     thread_ids: None,
                     state: None,
-                    order: Default::default(),
-                    limit: 50,
+                    order: Some(Default::default()),
+                    limit: Some(50),
                     cursor,
                     query: None,
                     awaiting: None,

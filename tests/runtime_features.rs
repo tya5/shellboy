@@ -482,6 +482,59 @@ pub(crate) async fn send(control: &Arc<Control>, thread: &str, text: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn thread_list_count_only_counts_a_provider_admitted_child() {
+    let root = tempfile::tempdir().unwrap();
+    let (url, mut receive, server) = proxy().await;
+    let owner = owner(root.path(), &url).await;
+    let control = Control::new(&owner, root.path().into());
+    let parent = thread(&control).await;
+    let child = || async {
+        request(
+            &control,
+            Command::ThreadCreate(ThreadCreateArgs {
+                parent_thread_id: Some(parent.clone()),
+                agents: None,
+                cwd: None,
+                connection: None,
+                model: None,
+                effort: None,
+            }),
+        )
+        .await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let running = child().await;
+    let _idle = child().await;
+    send(&control, &running, "Count this running child").await;
+    let provider = incoming_ordinary(&control, &mut receive).await;
+    assert!(
+        provider
+            .body
+            .to_string()
+            .contains("Count this running child")
+    );
+    for (state, expected) in [(None, 2), (Some(ThreadListState::Running), 1)] {
+        let result = request(
+            &control,
+            Command::ThreadList(ThreadListArgs {
+                count_only: true,
+                parent: Some(parent.clone()),
+                state,
+                ..Default::default()
+            }),
+        )
+        .await;
+        assert_eq!(result["total"], expected);
+    }
+    provider.reply.send((200, answer("done"))).unwrap();
+    settled(&control, &running).await;
+    control.shutdown().await.unwrap();
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn history_observation_reports_only_ended_turns_in_its_cut() {
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
