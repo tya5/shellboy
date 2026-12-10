@@ -987,7 +987,7 @@ async fn recover(
 }
 struct AgentFailureReport {
     usage: Option<crate::usage::StandardUsage>,
-    reason: Option<shellboy_protocol::agent::FailureReason>,
+    reason: Option<shellboy_protocol::agent::AgentFailureReason>,
 }
 
 async fn recover_with_observation(
@@ -1039,10 +1039,12 @@ async fn recover_with_observation(
                 return Ok(false);
             }
             save_partial_attempts(&tx, &snapshot, &partial_attempts)?;
+            let mut settled_delegated = None;
             if let Some(attempt) = &attempt {
                 if snapshot.clients.agent(&snapshot.profile).is_some() {
                     let body = json!({"kind":"agent_interrupted","error":error});
                     model::request_path::settle_incomplete_delegated_attempt(&tx, attempt, (&snapshot.turn, snapshot.generation), body, agent_report.as_ref().and_then(|report| report.usage), &now())?;
+                    settled_delegated = Some(attempt);
                 }
                 if let Some(observation) = &observation {
                     observation.persist_trim(&tx, attempt)?;
@@ -1053,8 +1055,8 @@ async fn recover_with_observation(
             }
             tx.commit()?;
             reply_clock.retire_turn_reply(&snapshot.thread, &snapshot.turn);
-            if let Some((attempt, reason)) = attempt.zip(agent_report.and_then(|report| report.reason)) {
-                reply_clock.push_attempt_end(&snapshot.thread, &attempt, shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted, None, Some(reason));
+            if let Some(attempt) = settled_delegated {
+                reply_clock.push_attempt_end(&snapshot.thread, attempt, shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted, None, agent_report.and_then(|report| report.reason));
             }
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok(recovered)

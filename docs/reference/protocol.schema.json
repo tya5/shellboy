@@ -86,6 +86,16 @@
         }
       ]
     },
+    "AgentFailureReason": {
+      "description": "A classified agent failure; handlers omit this when they cannot classify it.",
+      "enum": [
+        "not_signed_in",
+        "selection_refused",
+        "agent_exited",
+        "refused"
+      ],
+      "type": "string"
+    },
     "Amount": {
       "description": "Summary request tokens: a known sum, and whether some requests reported none.",
       "properties": {
@@ -4812,7 +4822,7 @@
         "agent_failure_reason": {
           "anyOf": [
             {
-              "$ref": "#/definitions/FailureReason"
+              "$ref": "#/definitions/AgentFailureReason"
             },
             {
               "type": "null"
@@ -5380,16 +5390,6 @@
       "type": "string"
     },
     "FailureReason": {
-      "description": "A classified agent failure; handlers omit this when they cannot classify it.",
-      "enum": [
-        "not_signed_in",
-        "selection_refused",
-        "agent_exited",
-        "refused"
-      ],
-      "type": "string"
-    },
-    "FailureReason2": {
       "enum": [
         "provider_error",
         "context_limit_terminal",
@@ -5479,7 +5479,7 @@
         "failure_reason": {
           "anyOf": [
             {
-              "$ref": "#/definitions/FailureReason"
+              "$ref": "#/definitions/AgentFailureReason"
             },
             {
               "type": "null"
@@ -11148,7 +11148,7 @@
               ]
             },
             "reason": {
-              "$ref": "#/definitions/FailureReason2"
+              "$ref": "#/definitions/FailureReason"
             }
           },
           "required": [

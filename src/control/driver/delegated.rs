@@ -1,7 +1,7 @@
 //! The ordinary Thread driver owns the granted attempt and its settlement.
 use super::*;
 use crate::model::http::AgentGeneration;
-use shellboy_protocol::agent::{AttemptUsage, FailureReason, Outcome, PolicyDecision, Update};
+use shellboy_protocol::agent::{AgentFailureReason, AttemptUsage, Outcome, PolicyDecision, Update};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::OnceLock,
@@ -20,7 +20,7 @@ pub(in crate::control) enum TurnCall {
         Outcome,
         Option<String>,
         Option<AttemptUsage>,
-        Option<FailureReason>,
+        Option<AgentFailureReason>,
     ),
 }
 
@@ -86,7 +86,7 @@ fn finish_digest(
     outcome: Outcome,
     session: &Option<String>,
     usage: Option<AttemptUsage>,
-    reason: Option<FailureReason>,
+    reason: Option<AgentFailureReason>,
 ) -> String {
     let bytes = match reason {
         Some(reason) => serde_json::to_vec(&(operation, outcome, session, usage, reason)),
@@ -95,14 +95,14 @@ fn finish_digest(
     crate::digest::sha256_hex(bytes.expect("serializable agent finish"))
 }
 
-fn reported_failure(reason: Option<FailureReason>) -> ApiError {
+fn reported_failure(reason: Option<AgentFailureReason>) -> ApiError {
     let message = match reason {
-        Some(FailureReason::NotSignedIn) => "The agent is not signed in.",
-        Some(FailureReason::SelectionRefused) => {
+        Some(AgentFailureReason::NotSignedIn) => "The agent is not signed in.",
+        Some(AgentFailureReason::SelectionRefused) => {
             "The agent did not accept the selected model or effort."
         }
-        Some(FailureReason::AgentExited) => "The agent exited before finishing the Turn.",
-        Some(FailureReason::Refused) => "The agent refused the request.",
+        Some(AgentFailureReason::AgentExited) => "The agent exited before finishing the Turn.",
+        Some(AgentFailureReason::Refused) => "The agent refused the request.",
         None => "Agent reported an unsuccessful Turn",
     };
     let error = invalid(message);
