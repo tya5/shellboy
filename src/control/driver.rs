@@ -113,6 +113,7 @@ async fn admit_attempt_with_digest(
 ) -> Result<bool, ApiError> {
     let current = snapshot.clone();
     let attempt_id = attempt.to_owned();
+    let reply_clock = control.change_clock.clone();
     let result = control
         .store
         .database
@@ -133,6 +134,13 @@ async fn admit_attempt_with_digest(
             model::request_path::admit_attempt(&tx, &attempt_id, row)?;
             current.link_attempt_tx(&tx, &attempt_id, &attempt_attachments)?;
             tx.commit()?;
+            reply_clock.reserve_reply(
+                &current.thread,
+                &current.run,
+                &current.turn,
+                &attempt_id,
+                id(),
+            );
             Ok(true)
         })
         .await
