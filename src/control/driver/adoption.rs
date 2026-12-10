@@ -143,6 +143,7 @@ pub(super) async fn adopt_answer(
     let output = response.output.clone();
     let output_limit = response.output_limit.clone();
     let is_output_limited = output_limit.is_some();
+    let end_limit = output_limit.clone();
     let group_id =
         if delegated.is_some() && output.iter().any(|item| item["type"] == "function_call") {
             Some(id())
@@ -183,7 +184,7 @@ pub(super) async fn adopt_answer(
             if !live {
                 let rejected = reject_adoption(&tx,&current,&attempt_id)?;
                 tx.commit()?;
-                reply_clock.retire_reply(&current.thread, &attempt_id);
+                if rejected { reply_clock.record_attempt_end(&current.thread, &attempt_id, EventAttemptOutcome::NotAdopted, end_limit); }
                 return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
             }
             let Some(node) = reply_clock.reserved_reply(&current.thread, &attempt_id) else {
@@ -246,7 +247,7 @@ pub(super) async fn adopt_answer(
             };
             crate::attachments::mark_success_tx(&tx,&successful_attachments,&attempt_id).map_err(crate::storage::StorageError::from)?;
             tx.commit()?;
-            reply_clock.retire_reply(&current.thread, &attempt_id);
+            reply_clock.record_attempt_end(&current.thread, &attempt_id, EventAttemptOutcome::Adopted, end_limit);
             use crate::control::wait::wakes::Key;
             if completed { wait_wakes.publish([Key::Turn(current.turn)]); }
             if !current.receipts.is_empty() { wait_wakes.publish([Key::CallerInput(current.thread)]); }
@@ -255,9 +256,6 @@ pub(super) async fn adopt_answer(
     let (adoption, replay) = adoption;
     if replay {
         return Ok(true);
-    }
-    if let Some(outcome) = adoption {
-        control.record_attempt_end(&snapshot.thread, attempt, outcome, output_limit);
     }
     control.index.wake();
     control.changed(&snapshot.thread);

@@ -150,6 +150,27 @@ impl History {
     }
 }
 
+pub(crate) fn next_reply_position(
+    db: &Connection,
+    thread: &str,
+    preceding_notices: u64,
+) -> Result<shellboy_protocol::history_reply::ReplyPosition, StorageError> {
+    let (revision, tail): (i64, i64) = db.query_row(
+        "SELECT selection_revision, COALESCE((SELECT ordinal + 1 FROM thread_path WHERE thread_id=?1 ORDER BY ordinal DESC LIMIT 1),0) FROM thread WHERE id=?1 AND deleted_at IS NULL",
+        [thread],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let nonnegative = |value| {
+        u64::try_from(value).map_err(|_| StorageError::Schema("Negative reply position".into()))
+    };
+    Ok(shellboy_protocol::history_reply::ReplyPosition {
+        revision: nonnegative(revision)?,
+        ordinal: nonnegative(tail)?
+            .checked_add(preceding_notices)
+            .ok_or_else(|| StorageError::Schema("Reply position overflow".into()))?,
+    })
+}
+
 /// Append once, inside the same transaction as the operation's durable receipt.
 /// The caller must propagate errors and commit only after all related writes.
 #[allow(clippy::too_many_arguments)]

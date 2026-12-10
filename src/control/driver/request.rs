@@ -136,6 +136,7 @@ pub(super) async fn prepare_attempt(
     );
     Ok(Some(model::request_path::PreparedInput {
         payload: request,
+        preceding_reply_notices: prepared.sent_suffix.len() as u64,
         context: prepared,
         admission: snapshot.attempt_admission(),
         qualify,
