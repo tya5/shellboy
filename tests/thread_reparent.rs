@@ -657,6 +657,64 @@ async fn combined_fields_apply_together_and_any_failure_rolls_the_move_back() {
 }
 
 #[tokio::test]
+async fn thread_list_count_only_counts_direct_children_and_current_state() {
+    use clap::Parser;
+    let (directory, store) = store().await;
+    let parent = create(&store, None).await;
+    let running = create(&store, Some(&parent)).await;
+    let idle = create(&store, Some(&parent)).await;
+    let grandchild = create(&store, Some(&idle)).await;
+    let archived = create(&store, Some(&parent)).await;
+    run(&store, send(&running, "work")).await.unwrap();
+    run(&store, send(&grandchild, "work")).await.unwrap();
+    run(
+        &store,
+        Command::ThreadArchive(ThreadArchiveArgs {
+            thread_ids: vec![archived],
+            descendants: false,
+        }),
+    )
+    .await
+    .unwrap();
+
+    for (filters, total) in [
+        (&[][..], 2),
+        (&["--state", "running"][..], 1),
+        (&["--archived", "include"][..], 3),
+        (&["--archived", "only", "--state", "running"][..], 0),
+    ] {
+        let argv = [
+            "shellboy",
+            "thread",
+            "list",
+            "--parent",
+            &parent,
+            "--count-only",
+        ];
+        let cli =
+            shellboy::cli::Cli::try_parse_from(argv.into_iter().chain(filters.iter().copied()))
+                .unwrap();
+        let command = cli.into_command(directory.path()).await.unwrap().unwrap();
+        let value = run(&store, command).await.unwrap();
+        assert_eq!(value["total"], total);
+        assert_eq!(value["items"], json!([]));
+        assert!(value.get("next_cursor").is_none());
+    }
+    let error = run(
+        &store,
+        Command::ThreadList(ThreadListArgs {
+            parent: Some(parent),
+            count_only: true,
+            query: Some("work".into()),
+            ..Default::default()
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+}
+
+#[tokio::test]
 async fn thread_list_pages_direct_children_of_current_parent() {
     let (directory, store) = store().await;
     let parent = create(&store, None).await;

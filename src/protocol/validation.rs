@@ -94,6 +94,23 @@ impl ValidateArgument for ThreadListArgs {
     fn validate(&self) -> Result<(), ApiError> {
         limit(self.limit, MAX_LIST_LIMIT)?;
         optional_nonempty(self.parent.as_deref(), "parent")?;
+        if self.count_only
+            && (self.parent.is_none()
+                || self.root.is_some()
+                || self.include_descendant_count
+                || self.include_activity
+                || self.include_availability
+                || self.thread_ids.is_some()
+                || self.cursor.is_some()
+                || self.query.is_some()
+                || self.awaiting.is_some()
+                || !self.tags.is_empty()
+                || self.limit != DEFAULT_LIST_LIMIT)
+        {
+            return Err(invalid(
+                "count_only requires parent and supports only archived and state filters",
+            ));
+        }
         if self
             .parent
             .as_ref()

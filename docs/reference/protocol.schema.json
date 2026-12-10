@@ -11238,6 +11238,14 @@
             "boolean",
             "null"
           ]
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -18677,6 +18685,9 @@
             "null"
           ]
         },
+        "count_only": {
+          "type": "boolean"
+        },
         "cursor": {
           "default": null,
           "type": [
@@ -24369,6 +24380,14 @@
         "root_count_exact": {
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         }

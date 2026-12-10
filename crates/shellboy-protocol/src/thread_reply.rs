@@ -49,6 +49,7 @@ record!(ThreadAvailabilityEntry {
     availability: ThreadAvailability
 });
 record!(ThreadListPage {
+    #[serde(default, skip_serializing_if = "Option::is_none")] total: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")] availability: Option<Vec<ThreadAvailabilityEntry>>,
     items: Vec<ThreadSummary>,
     limit: u32,

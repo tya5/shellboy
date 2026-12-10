@@ -40,6 +40,39 @@ pub(crate) fn thread_list(
             return Err(error(ErrorCode::ThreadNotFound, "parent Thread not found"));
         }
     }
+    if args.count_only {
+        let parent = args
+            .parent
+            .as_deref()
+            .expect("validated count has a parent");
+        let state = args.state.map(crate::protocol::thread_list_state_name);
+        let state_filter = state.map_or_else(
+            || "?2 IS NULL".into(),
+            |state| thread_summary::candidate_state_filter(state, "?2"),
+        );
+        let archive = child_archive_filter(args.archived);
+        let total = connection
+            .prepare_cached(&format!(
+                "SELECT count(*) FROM thread AS candidate INDEXED BY thread_child_page
+                 WHERE candidate.parent_thread_id=?1 AND candidate.deleted_at IS NULL{archive}
+                 AND {state_filter}"
+            ))
+            .and_then(|mut query| {
+                query.query_row(params![parent, state], |row| row.get::<_, i64>(0))
+            })
+            .map_err(sql_error)?;
+        return Ok(ThreadListPage {
+            total: Some(total as u64),
+            availability: None,
+            items: Vec::new(),
+            limit: args.limit,
+            filters: list_filters(args, false),
+            next_cursor: None,
+            read_sequence,
+            root_count: None,
+            root_count_exact: None,
+        });
+    }
     let root = args
         .root
         .as_ref()
@@ -231,6 +264,14 @@ pub(crate) fn thread_list(
     )
 }
 
+fn child_archive_filter(mode: ArchivedFilter) -> &'static str {
+    match mode {
+        ArchivedFilter::Exclude => " AND (archived_at IS NOT NULL)=0",
+        ArchivedFilter::Include => "",
+        ArchivedFilter::Only => " AND (archived_at IS NOT NULL)=1",
+    }
+}
+
 fn observation(
     connection: &Connection,
     args: &ThreadListArgs,
@@ -240,11 +281,7 @@ fn observation(
     next_cursor: Option<String>,
     (read_sequence, root_count): (u64, Option<(u64, bool)>),
 ) -> Result<ThreadListPage> {
-    let archive = match args.archived {
-        ArchivedFilter::Exclude => " AND (archived_at IS NOT NULL)=0",
-        ArchivedFilter::Include => "",
-        ArchivedFilter::Only => " AND (archived_at IS NOT NULL)=1",
-    };
+    let archive = child_archive_filter(args.archived);
     let mut has_children = connection
         .prepare_cached(&format!(
             "SELECT EXISTS(SELECT 1 FROM thread INDEXED BY thread_child_page
@@ -275,6 +312,7 @@ fn observation(
         }
     }
     Ok(ThreadListPage {
+        total: None,
         availability: None,
         items,
         limit,

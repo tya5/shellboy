@@ -1431,6 +1431,9 @@ fn storage_clear_target_parser() -> impl clap::builder::TypedValueParser<Value =
 
 #[derive(Debug, Clone, Args)]
 pub struct ListOptions {
+    /// Count matching direct children without listing rows.
+    #[arg(long, requires = "parent", conflicts_with_all = ["limit", "cursor", "query", "awaiting", "tags", "cwd"])]
+    pub count_only: bool,
     /// Only direct children of this Thread.
     #[arg(long, value_name = "THREAD_ID")]
     pub parent: Option<String>,
@@ -2758,6 +2761,7 @@ impl Cli {
                     document: crate::thread_import::read_file(&input)?,
                 }),
                 ThreadCommand::List(a) => C::ThreadList(wire::ThreadListArgs {
+                    count_only: a.count_only,
                     parent: a.parent,
                     root: None,
                     include_descendant_count: false,

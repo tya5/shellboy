@@ -187,12 +187,21 @@ pub(super) fn state_group_expression() -> String {
 }
 
 pub(super) fn state_sql(group: bool) -> String {
+    state_select(group, "?1")
+}
+
+fn state_select(group: bool, id: &str) -> String {
     let state = if group {
         state_group_expression()
     } else {
         CURRENT_STATE.into()
     };
-    format!("SELECT {state} FROM thread t {RUN_TURN_JOINS} WHERE t.id=?1")
+    format!("SELECT {state} FROM thread t {RUN_TURN_JOINS} WHERE t.id={id}")
+}
+
+pub(super) fn candidate_state_filter(state: &str, parameter: &str) -> String {
+    let group = matches!(state, "awaiting_you" | "active_work" | "other_work");
+    format!("({})={parameter}", state_select(group, "candidate.id"))
 }
 
 /// Each archive partition and nullable-key segment offers at most one page to
@@ -206,16 +215,7 @@ pub(super) fn created_page_sql(
 ) -> String {
     let state_filter = match state {
         None => "?7 IS NULL".to_owned(),
-        Some(state) => {
-            let expression = if matches!(state, "awaiting_you" | "active_work" | "other_work") {
-                state_group_expression()
-            } else {
-                CURRENT_STATE.to_owned()
-            };
-            format!(
-                "(SELECT {expression} FROM thread t {RUN_TURN_JOINS} WHERE t.id=candidate.id)=?7"
-            )
-        }
+        Some(state) => candidate_state_filter(state, "?7"),
     };
     let awaiting_filter = if awaiting {
         "AND EXISTS (
