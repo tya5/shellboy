@@ -484,7 +484,10 @@ impl ValidateArgument for ThreadSetArgs {
         optional_nonempty(self.thread_id.as_deref(), "thread_id")?;
         optional_nonempty(self.cwd.as_deref(), "cwd")?;
         optional_nonempty(self.agents.as_deref(), "agents")?;
-        optional_nonempty(self.model.as_deref(), "model")?;
+        optional_nonempty(
+            self.model.as_deref().filter(|model| !model.is_empty()),
+            "model",
+        )?;
         if let Some(title) = &self.title {
             if title
                 .chars()

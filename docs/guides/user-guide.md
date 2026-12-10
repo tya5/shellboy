@@ -130,7 +130,7 @@ asks the endpoint for its model list so you can see whether it answers. See
 [store a key and check a connection](configuration.md#store-a-key-and-check-a-connection).
 
 This works in PowerShell too. Existing config files are never overwritten. Use
-the same `--config PATH` for `config init`, `config check`, and starting Core when using a custom file. For commands that need Core to be running, such as `connection test` or `credentials set`, omit `--config` and pass Core's `--data-dir` if custom. Check uses only the model catalog, not a conversation request; Core does not need to be running.
+the same `--config PATH` for `config init`, `config check`, and starting Core when using a custom file. For commands that need Core to be running, such as `connection test` or `credentials set`, omit `--config` and pass Core's `--data-dir` if custom. For a model default connection, check uses only the model catalog, not a conversation request. For an agent default connection, it checks configuration locally without starting the handler. Core does not need to be running.
 For `base_url`, write the API root (`https://proxy.example/v1`), **not**
 `.../v1/responses`. See [first setup](configuration.md#first-setup-without-an-owner)
 for OS paths, credentials and a keyless local-endpoint example. If a Core process was already running, it does not adopt a hand edit on its own.
@@ -489,7 +489,11 @@ handler.command = ["/path/to/handler"]
 
 Replace the placeholder with the handler executable. Add arguments as separate strings; Core does
 not interpret shell syntax or split arguments at spaces. Do not put secrets in the command.
-Check `config get` to confirm the running owner loaded the definition before selecting it.
+Set `default_connection = "local_agent"` at the top of the file to make this the default;
+no `default_model` is needed. New agent Threads do not use the global model default.
+Leave the model unset or choose an ID the agent declares; clear an existing selection with
+`shellboy thread set --thread THREAD --model ''`. Run `shellboy config check` before starting
+Core if you want to validate the file, then use `config get` to confirm the owner loaded it.
 
 - `shellboy connection test --connection local_agent` starts or contacts the handler and checks
   its handshake without sending a prompt. A launch refusal can identify a missing or non-executable

@@ -185,6 +185,146 @@ fn check_separates_bad_toml_url_missing_file_defaults_and_empty_key_without_valu
     assert!(!text.contains("PRIVATE-TOML-SENTINEL"));
 }
 
+const AGENT_CONNECTION: &str =
+    "[connections.local_agent]\nkind='agent'\nhandler.command=['unavailable-fixture-handler']\n";
+
+#[test]
+fn agent_default_check_is_local_even_with_a_global_model() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("agent.toml");
+    let data = root.path().join("unused-data");
+    for extra in ["", "default_model='http-model'\n"] {
+        std::fs::write(
+            &path,
+            format!("default_connection='local_agent'\n{extra}{AGENT_CONNECTION}"),
+        )
+        .unwrap();
+        let (ok, value, _) = run(command(root.path())
+            .arg("--config")
+            .arg(&path)
+            .arg("--data-dir")
+            .arg(&data)
+            .args(["config", "check"]));
+        assert!(ok, "{value}");
+        let result = &value["result"];
+        assert_eq!(result["connection"], "local_agent");
+        assert_eq!(result["api"], "agent");
+        assert_eq!(result["setup"]["missing"], serde_json::json!([]));
+        assert_eq!(result.get("request"), Some(&Value::Null));
+        assert_eq!(result.get("model"), Some(&Value::Null));
+        assert!(!data.exists());
+    }
+}
+
+#[tokio::test]
+async fn agent_threads_start_without_an_http_model_and_can_clear_selection() {
+    use shellboy::{app::DataOwner, control::Control, protocol::*};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("config.toml");
+    for (case, config, agent) in [
+        (
+            "agent-only",
+            format!("default_connection='local_agent'\n{AGENT_CONNECTION}"),
+            None,
+        ),
+        (
+            "mixed",
+            format!(
+                "{}{AGENT_CONNECTION}",
+                configuration("http://127.0.0.1:9/v1", false)
+            ),
+            Some("local_agent"),
+        ),
+    ] {
+        std::fs::write(&path, config).unwrap();
+        let owner = DataOwner::start(
+            Some(path.clone()),
+            Some(root.path().join(case)),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        control.start().await.unwrap();
+        let request = |command| Request::new(owner.operation_epoch.mint(), command);
+        let create = |connection: Option<&str>, model: Option<&str>, parent_thread_id| {
+            Command::ThreadCreate(ThreadCreateArgs {
+                agents: None,
+                connection: connection.map(str::to_owned),
+                cwd: None,
+                model: model.map(str::to_owned),
+                effort: None,
+                parent_thread_id,
+            })
+        };
+        let parent = if agent.is_some() {
+            let http = control
+                .request(request(create(None, None, None)))
+                .await
+                .result
+                .unwrap();
+            assert_eq!(http["model"], "fixture-model");
+            let thread = http["thread_id"].as_str().unwrap().to_owned();
+            let refuse = control
+                .request(request(Command::ThreadSet(Box::new(ThreadSetArgs {
+                    thread_id: Some(thread.clone()),
+                    model: Some(String::new()),
+                    ..Default::default()
+                }))))
+                .await;
+            assert_eq!(refuse.error.unwrap().code, ErrorCode::InvalidArgument);
+            let unchanged = control
+                .request(request(Command::ThreadGet(ThreadGetArgs {
+                    thread_id: Some(thread.clone()),
+                    display: false,
+                })))
+                .await
+                .result
+                .unwrap();
+            assert_eq!(unchanged["model"], "fixture-model");
+            Some(thread)
+        } else {
+            None
+        };
+        let created = control
+            .request(request(create(agent, None, parent)))
+            .await
+            .result
+            .unwrap();
+        assert_eq!(created["connection"], "local_agent");
+        assert_eq!(created["model"], "");
+        // Simulate a saved selection (no handler launch is needed to edit an opaque ID).
+        let selected = control
+            .request(request(create(agent, Some("saved-agent-id"), None)))
+            .await
+            .result
+            .unwrap();
+        assert_eq!(selected["model"], "saved-agent-id");
+        let thread_id = selected["thread_id"].as_str().unwrap().to_owned();
+        let cleared = control
+            .request(request(Command::ThreadSet(Box::new(ThreadSetArgs {
+                thread_id: Some(thread_id.clone()),
+                model: Some(String::new()),
+                ..Default::default()
+            }))))
+            .await
+            .result
+            .unwrap();
+        assert_eq!(cleared["model"], "");
+        let saved = control
+            .request(request(Command::ThreadGet(ThreadGetArgs {
+                thread_id: Some(thread_id),
+                display: false,
+            })))
+            .await
+            .result
+            .unwrap();
+        assert_eq!(saved["model"], "");
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without_secrets() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

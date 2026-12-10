@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 pub enum ConfigCommand {
     /// Write config.example.toml at the selected path; never overwrite.
     Init,
-    /// Read configuration and GET the model catalog; no chat requests or owner.
+    /// Check configuration; GET the catalog for a model connection only.
     Check,
 }
 
@@ -45,7 +45,11 @@ pub fn report(
     if connection.is_none() {
         missing.push("connection (default_connection or Thread connection)".into());
     }
-    if model.is_none_or(|model| model.trim().is_empty() || model == "REPLACE_WITH_MODEL_ID") {
+    let is_agent = connection.is_some_and(|connection| connection.agent.is_some());
+    let connection = connection.filter(|connection| connection.agent.is_none());
+    if !is_agent
+        && model.is_none_or(|model| model.trim().is_empty() || model == "REPLACE_WITH_MODEL_ID")
+    {
         missing.push("model (default_model or Thread model)".into());
     }
     if connection.is_some_and(|connection| {
@@ -215,7 +219,7 @@ pub async fn execute(
             .details(json!({"config_path":error_path,"precedence":PRECEDENCE}))
     })?;
     let config = loaded.config;
-    let setup = report(
+    let mut setup = report(
         &config,
         config.default_connection.as_deref(),
         config.default_model.as_deref(),
@@ -236,8 +240,19 @@ pub async fn execute(
         .default_connection
         .as_deref()
         .expect("reported connection");
+    let connection = &config.connections[name];
+    if connection.agent.is_some() {
+        setup.next = format!(
+            "Start Core with this configuration, then run shellboy connection test --connection {name} for a prompt-free handshake check."
+        );
+        return Ok(json!({
+            "setup":setup,"auto_history":config.indexing.auto_history,"auto_kinds":config.indexing.auto_kinds,
+            "connection":name,"api":"agent","model":null,"request":null,
+            "message":"Agent configuration checked locally; no handler was started"
+        }));
+    }
     let client =
-        HttpModelClient::for_connection(name, config.connections[name].clone()).map_err(|_| {
+        HttpModelClient::for_connection(name, connection.clone()).map_err(|_| {
             ApiError::new(
                 ErrorCode::ConfigInvalid,
                 "Cannot prepare model catalog client",
