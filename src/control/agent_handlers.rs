@@ -1884,7 +1884,6 @@ mod tests {
             assert!(saved["window"]["items"].as_array().unwrap().iter().any(|row| {
                 row["node_id"] == key && row["selection"]["ordinal"] == position
             }));
-            wait_run(independent_run).await;
             let (applied, _) = invoke(pull(None), None).await;
             assert_eq!(applied["thread_id"], quiet_thread);
             let (placed, _) = invoke(observe(&quiet_thread, None), None).await;
