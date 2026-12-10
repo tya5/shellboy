@@ -340,7 +340,7 @@ async fn defaults_globals_and_effort_clear_preserve_owner_and_wire_semantics() {
     assert_eq!(cli.operation_id.as_deref(), Some("opaque"));
     let clone = cli.clone();
     assert!(
-        matches!(clone.into_command_with_stdin(cwd(),&mut &b""[..]).await.unwrap(),Some(Command::ThreadList(a)) if a.page_limit()==50 && a.cursor.is_none())
+        matches!(clone.into_command_with_stdin(cwd(),&mut &b""[..]).await.unwrap(),Some(Command::ThreadList(a)) if !a.count_only && a.cursor.is_none())
     );
     let cli = Cli::try_parse_from(["shellboy"]).unwrap();
     assert!(
