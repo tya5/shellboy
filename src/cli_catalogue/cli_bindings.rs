@@ -1,4 +1,4 @@
-//! Explicit domain links; all CLI syntax facts come from the actual clap tree.
+//! Explicit domain links; CLI syntax comes from the clap tree.
 use super::*;
 use clap::{ArgAction, CommandFactory};
 type Meaning = (
@@ -1077,10 +1077,24 @@ pub(super) fn build() -> Vec<CliBinding> {
                         field: *field,
                         takes_value: arg.get_action().takes_values(),
                         repeat: matches!(arg.get_action(), ArgAction::Append),
-                        default: arg
-                            .get_default_values()
-                            .first()
-                            .map(|s| s.to_str().expect("CLI defaults are UTF8").to_owned()),
+                        // Thread list preserves omission until the list owner applies defaults.
+                        default: match (operation, field) {
+                            (OperationId::ThreadList, FieldId::Limit) => Some(
+                                crate::protocol::ThreadListArgs::default()
+                                    .page_limit()
+                                    .to_string(),
+                            ),
+                            (OperationId::ThreadList, FieldId::ThreadListOrder) => Some(
+                                crate::cli::thread_list_order_name(
+                                    crate::protocol::ThreadListArgs::default().page_order(),
+                                )
+                                .to_owned(),
+                            ),
+                            _ => arg
+                                .get_default_values()
+                                .first()
+                                .map(|s| s.to_str().expect("CLI defaults are UTF8").to_owned()),
+                        },
                         choices: arg
                             .get_possible_values()
                             .iter()

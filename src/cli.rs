@@ -2068,10 +2068,13 @@ fn message_reply_state_parser()
 fn thread_list_order_parser() -> impl clap::builder::TypedValueParser<Value = wire::ThreadListOrder>
 {
     use wire::ThreadListOrder as T;
-    wire_values(&[T::Updated, T::Created], |value| match value {
-        T::Updated => "updated",
-        T::Created => "created",
-    })
+    wire_values(&[T::Updated, T::Created], thread_list_order_name)
+}
+pub(crate) fn thread_list_order_name(value: wire::ThreadListOrder) -> &'static str {
+    match value {
+        wire::ThreadListOrder::Updated => "updated",
+        wire::ThreadListOrder::Created => "created",
+    }
 }
 fn thread_list_state_parser() -> impl clap::builder::TypedValueParser<Value = wire::ThreadListState>
 {
