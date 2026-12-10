@@ -188,7 +188,12 @@ pub(super) async fn adopt_answer(
                 reply_clock.retire_reply(&current.thread, &attempt_id);
                 return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
             }
-            let node = if let Some((finish, digest, raw)) = &delegated {
+            let Some(node) = reply_clock.reserved_reply(&current.thread, &attempt_id) else {
+                let rejected = reject_adoption(&tx, &current, &attempt_id)?;
+                tx.commit()?;
+                return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
+            };
+            if let Some((finish, digest, raw)) = &delegated {
                 let changed = tx.execute(
                     "UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.agent_finish',json_object('operation',?5,'digest',?6)) WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND kind='conversation' AND state='inflight'",
                     params![attempt_id,current.thread,current.turn,current.generation,finish.operation,digest],
@@ -196,14 +201,7 @@ pub(super) async fn adopt_answer(
                 if changed != 1 { return Ok((None,false)); }
                 model::request_path::complete_delegated_attempt(&tx,&attempt_id,raw,&now())?;
                 model::request_path::save_reported_selection(&tx, &attempt_id, finish.reported_selection.as_ref())?;
-                id()
-            } else if let Some(node) = reply_clock.reserved_reply(&current.thread, &attempt_id) {
-                node
-            } else {
-                let rejected = reject_adoption(&tx, &current, &attempt_id)?;
-                tx.commit()?;
-                return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
-            };
+            }
             if crate::control::state::adopt_attempt(&tx, &attempt_id)?
                 != crate::control::state::AttemptTransition::Applied {
                 return Ok((None,false));
