@@ -64,6 +64,7 @@ record!(EventAttemptEnd {
     thread_id: String,
     attempt_id: String,
     outcome: EventAttemptOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")] agent_failure_reason: Option<crate::agent::FailureReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")] output_limit: Option<AttemptOutputLimit>,
     seq: u64
 });

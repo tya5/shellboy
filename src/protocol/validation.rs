@@ -1618,6 +1618,11 @@ impl Validate for Command {
             Self::AgentTurnAppend(a) => validate_agent_attempt(&a.handler, &a.attempt_id),
             Self::AgentTurnFinish(a) => {
                 validate_agent_attempt(&a.handler, &a.attempt_id)?;
+                if a.failure_reason.is_some()
+                    && a.outcome != shellboy_protocol::agent::Outcome::Failed
+                {
+                    return Err(invalid("Agent failure reason requires a failed outcome"));
+                }
                 if a.backend_session.as_ref().is_some_and(|s| s.len() > 8192) {
                     return Err(invalid("backend session exceeds byte limit"));
                 }

@@ -1,7 +1,7 @@
 //! The ordinary Thread driver owns the granted attempt and its settlement.
 use super::*;
 use crate::model::http::AgentGeneration;
-use shellboy_protocol::agent::{AttemptUsage, Outcome, PolicyDecision, Update};
+use shellboy_protocol::agent::{AttemptUsage, FailureReason, Outcome, PolicyDecision, Update};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::OnceLock,
@@ -15,7 +15,13 @@ const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 pub(in crate::control) enum TurnCall {
     Grant(String),
     Append(String, Update),
-    Finish(String, Outcome, Option<String>, Option<AttemptUsage>),
+    Finish(
+        String,
+        Outcome,
+        Option<String>,
+        Option<AttemptUsage>,
+        Option<FailureReason>,
+    ),
 }
 
 type Reply = Result<Value, ApiError>;
@@ -39,8 +45,8 @@ pub(in crate::control) struct Terminal {
 impl Terminal {
     pub(in crate::control) fn reply(&self, call: TurnCall) -> Reply {
         match call {
-            TurnCall::Finish(operation, outcome, session, usage)
-                if self.finish == finish_digest(&operation, outcome, &session, usage) =>
+            TurnCall::Finish(operation, outcome, session, usage, reason)
+                if self.finish == finish_digest(&operation, outcome, &session, usage, reason) =>
             {
                 Ok(self.result.clone())
             }
@@ -80,12 +86,32 @@ fn finish_digest(
     outcome: Outcome,
     session: &Option<String>,
     usage: Option<AttemptUsage>,
+    reason: Option<FailureReason>,
 ) -> String {
-    crate::digest::sha256_hex(
-        serde_json::to_vec(&(operation, outcome, session, usage))
-            .expect("serializable agent finish"),
-    )
+    let bytes = match reason {
+        Some(reason) => serde_json::to_vec(&(operation, outcome, session, usage, reason)),
+        None => serde_json::to_vec(&(operation, outcome, session, usage)),
+    };
+    crate::digest::sha256_hex(bytes.expect("serializable agent finish"))
 }
+
+fn reported_failure(reason: Option<FailureReason>) -> ApiError {
+    let message = match reason {
+        Some(FailureReason::NotSignedIn) => "The agent is not signed in.",
+        Some(FailureReason::SelectionRefused) => {
+            "The agent did not accept the selected model or effort."
+        }
+        Some(FailureReason::AgentExited) => "The agent exited before finishing the Turn.",
+        Some(FailureReason::Refused) => "The agent refused the request.",
+        None => "Agent reported an unsuccessful Turn",
+    };
+    let error = invalid(message);
+    match reason {
+        Some(reason) => error.details(json!({"agent_failure_reason":reason})),
+        None => error,
+    }
+}
+
 fn digest(value: &Update) -> String {
     crate::digest::sha256_hex(serde_json::to_vec(value).expect("serializable agent update"))
 }
@@ -354,7 +380,7 @@ pub(super) async fn drive(
                         Err(conflict("Agent Turn is not admitted"))
                     }
                 }
-                TurnCall::Finish(operation, outcome, session, usage) => {
+                TurnCall::Finish(operation, outcome, session, usage, reason) => {
                     if live.is_none() {
                         Err(conflict("Agent Turn is not admitted"))
                     } else if cancel.is_cancelled() {
@@ -375,7 +401,7 @@ pub(super) async fn drive(
                                 }
                             }
                             let _ = terminal.set(Arc::new(Terminal {
-                                finish: finish_digest(&operation, outcome, &session, usage),
+                                finish: finish_digest(&operation, outcome, &session, usage, reason),
                                 appends: output.appends,
                                 result: cancellation(),
                             }));
@@ -383,11 +409,11 @@ pub(super) async fn drive(
                             return Ok(());
                         }
                     } else if outcome != Outcome::Completed {
-                        let error = invalid("Agent reported an unsuccessful Turn");
-                        recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), usage.map(Into::into)).await?;
+                        let error = reported_failure(reason);
+                        recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason })).await?;
                         let result = json!({"kind":"reported"});
                         let _ = terminal.set(Arc::new(Terminal {
-                            finish: finish_digest(&operation, outcome, &session, usage),
+                            finish: finish_digest(&operation, outcome, &session, usage, reason),
                             appends: output.appends,
                             result: result.clone(),
                         }));
@@ -431,7 +457,7 @@ pub(super) async fn drive(
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
                                 let _ = terminal.set(Arc::new(Terminal {
-                                    finish: finish_digest(&operation, outcome, &session, usage),
+                                    finish: finish_digest(&operation, outcome, &session, usage, reason),
                                     appends: output.appends,
                                     result: result.clone(),
                                 }));

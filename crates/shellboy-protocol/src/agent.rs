@@ -83,9 +83,21 @@ pub struct FinishArgs {
     pub handler: HandlerKey,
     pub attempt_id: String,
     pub outcome: Outcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<FailureReason>,
     pub backend_session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<AttemptUsage>,
+}
+
+/// A classified agent failure; handlers omit this when they cannot classify it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureReason {
+    NotSignedIn,
+    SelectionRefused,
+    AgentExited,
+    Refused,
 }
 
 /// Reported counters for this attempt only, never cumulative session totals.

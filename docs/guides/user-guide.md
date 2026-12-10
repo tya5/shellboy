@@ -498,6 +498,11 @@ Check `config get` to confirm the running owner loaded the definition before sel
 - Add `--try-reply` only if you want to send one short diagnostic prompt, which may consume quota.
   Neither stage creates a conversation. An uncertain reply means the prompt may have run without
   a confirmed response; Shellboy does not retry it automatically.
+- If a Turn fails, `shellboy run get --run RUN_ID` can show whether the agent is
+  not signed in, refused the selected model or effort, exited before finishing,
+  or refused the request. Sign in to the agent or choose a supported model or
+  effort before deciding whether to retry. Unclassified failures still show the
+  generic message.
 - Use `/models local_agent` to see the model IDs currently published for the loaded agent
   definition, or `/model local_agent MODEL_ID` to set an ID directly. Listing does not start the
   handler. If no capabilities are published or the handler declares no IDs, the list is empty.

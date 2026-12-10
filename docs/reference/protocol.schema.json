@@ -4809,6 +4809,16 @@
     },
     "EventAttemptEnd": {
       "properties": {
+        "agent_failure_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FailureReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "attempt_id": {
           "type": "string"
         },
@@ -5370,6 +5380,16 @@
       "type": "string"
     },
     "FailureReason": {
+      "description": "A classified agent failure; handlers omit this when they cannot classify it.",
+      "enum": [
+        "not_signed_in",
+        "selection_refused",
+        "agent_exited",
+        "refused"
+      ],
+      "type": "string"
+    },
+    "FailureReason2": {
       "enum": [
         "provider_error",
         "context_limit_terminal",
@@ -5454,6 +5474,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "failure_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FailureReason"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "handler": {
@@ -11118,7 +11148,7 @@
               ]
             },
             "reason": {
-              "$ref": "#/definitions/FailureReason"
+              "$ref": "#/definitions/FailureReason2"
             }
           },
           "required": [
