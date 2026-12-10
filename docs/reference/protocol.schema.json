@@ -4857,6 +4857,12 @@
             }
           ]
         },
+        "reply_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "seq": {
           "format": "uint64",
           "minimum": 0,
@@ -4950,11 +4956,27 @@
             "null"
           ]
         },
+        "position": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReplyPosition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "receive_age_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "reply_id": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -8887,6 +8909,27 @@
       ],
       "type": "object"
     },
+    "InputPlacement": {
+      "properties": {
+        "client_operation_id": {
+          "type": "string"
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "ordinal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "client_operation_id",
+        "node_id",
+        "ordinal"
+      ],
+      "type": "object"
+    },
     "InputSource": {
       "enum": [
         "Human",
@@ -9249,6 +9292,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "position": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReplyPosition"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "reply_id": {
@@ -11782,6 +11835,25 @@
           "type": "object"
         }
       ]
+    },
+    "ReplyPosition": {
+      "properties": {
+        "ordinal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revision",
+        "ordinal"
+      ],
+      "type": "object"
     },
     "Request": {
       "oneOf": [
@@ -21625,6 +21697,12 @@
     "conversation.observe": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "input_placements": {
+          "items": {
+            "$ref": "#/definitions/InputPlacement"
+          },
+          "type": "array"
+        },
         "instance_id": {
           "type": "string"
         },
