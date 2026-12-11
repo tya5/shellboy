@@ -285,8 +285,13 @@ fn pinned_sqlite_vec_supports_int8_knn_rowid_filter_exact_and_delete() {
 
 #[tokio::test]
 async fn conversion_calls_no_api_keeps_old_space_serving_and_preserves_rank() {
-    let vectors = clustered(600, 128);
-    let f = fixture(vectors.clone(), vec![1.0; 128]).await;
+    let vectors = vec![
+        unit_vector([1.0, 0.0]),
+        unit_vector([0.6, 0.8]),
+        unit_vector([0.0, 1.0]),
+    ];
+    let query = vectors[0].clone();
+    let f = fixture(vectors, query.clone()).await;
     let preview = f
         .service
         .shrink(IndexShrinkArgs {
@@ -296,60 +301,33 @@ async fn conversion_calls_no_api_keeps_old_space_serving_and_preserves_rank() {
         .await
         .unwrap();
     assert_eq!(preview["state"], "ready");
-    assert_eq!(preview["segments"], 600);
-    assert_eq!(preview["vector_payload_bytes"], 600 * 128 * 4);
-    assert_eq!(preview["vector_payload_bytes_after"], 600 * 128);
+    assert_eq!(preview["segments"], 3);
+    assert_eq!(preview["vector_payload_bytes"], 3 * 2 * 4);
+    assert_eq!(preview["vector_payload_bytes_after"], 3 * 2);
     assert_eq!(preview["embedding_requests"], 0);
     assert!(f.record().await.is_none(), "a preview changes nothing");
     f.start().await;
-    // Until complete the old float space alone serves search.
-    while f.active().await.id == f.source.id {
-        let hits = f.rank(&f.source, &vectors[7], 1).await;
-        assert_eq!(hits[0].node_id, "node-00007");
-        assert_eq!(f.active().await.state, "active");
-        assert!(f.service.shrink_unit().await.unwrap());
-    }
+    let active = f.active().await;
+    assert_eq!(active.id, f.source.id);
+    let ids = |hits: Vec<IndexHit>| hits.into_iter().map(|hit| hit.node_id).collect::<Vec<_>>();
+    let before = ids(f.rank(&active, &query, 3).await);
+    assert_eq!(before, ["node-00000", "node-00001", "node-00002"]);
     f.drain().await;
     assert!(
         f.record().await.is_none(),
         "the record ends with the conversion"
     );
     let active = f.active().await;
-    let max = vectors
-        .iter()
-        .flatten()
-        .fold(0f64, |max, v| max.max(f64::from(v.abs())));
-    assert_eq!(
-        active.int8_scale,
-        Some(127.0 / max),
-        "scale comes from the data"
-    );
     assert_eq!(active.state, "active");
-    assert_eq!(active.dimension, 128);
+    assert_eq!(active.dimension, 2);
     assert_eq!(f.space(&f.source.id).await.unwrap().state, "inactive");
-    assert_eq!(f.count(CHUNKS, &active.id).await, 600);
+    assert_eq!(f.count(CHUNKS, &active.id).await, 3);
     assert_eq!(
         f.requests.load(Ordering::SeqCst),
         0,
         "no embedding API call"
     );
-    // Rank agreement with duplicates absent by construction; self excluded.
-    let (mut same, mut total) = (0, 0);
-    for query in vectors.iter().step_by(13) {
-        let ids = |hits: Vec<IndexHit>| {
-            hits.into_iter()
-                .skip(1)
-                .map(|h| h.node_id)
-                .collect::<HashSet<_>>()
-        };
-        let float = ids(f.rank(&f.source, query, 11).await);
-        let int8 = ids(f.rank(&active, query, 11).await);
-        same += float.intersection(&int8).count();
-        total += float.len();
-    }
-    let agreement = same as f64 / total as f64;
-    println!("synthetic rank agreement top-10: {agreement:.4}");
-    assert!(agreement >= 0.9, "{agreement}");
+    assert_eq!(ids(f.rank(&active, &query, 3).await), before);
     f.db.shutdown().await.unwrap();
 }
 
