@@ -1,5 +1,12 @@
 # Development status
 
+## Recent main landings (#618, #619, #621)
+
+- **Agent-only setup (#618):** An external-agent connection can be the default without a model API connection or `default_model`; agent-declared model options remain optional.
+- **Collapsed child counts (#619):** Filtered `thread.list` rows include each Thread's direct child count, so clients can show counts without expanding the parent or loading the whole list.
+- **Adopted answer publication (#621):** Core publishes the adopted-attempt event only after the History commit and includes bounded saved response-node IDs, so clients can replace live previews from durable readback rather than timing guesses.
+
+
 ## Recent main landings (#607, #620)
 
 - **Conversation answer continuity (#607):** The TUI applies replies against the owner's selected conversation cut, preserving the answer across the streaming-to-committed transition instead of briefly clearing it.
