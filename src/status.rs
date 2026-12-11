@@ -53,6 +53,8 @@ pub struct WorkItem {
     pub stdin_last_write_at: Option<String>,
     pub attempt_connection: Option<String>,
     pub attempt_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_selection: Option<shellboy_protocol::agent::ReportedSelection>,
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub authentication_required: bool,
@@ -548,6 +550,10 @@ fn work_item(row: &rusqlite::Row<'_>, kind: WorkKind, state: String) -> Result<W
             .get::<_, Option<String>>(14)
             .map_err(sql)?
             .map(|s| short(s, 256)),
+        reported_selection: row
+            .get::<_, Option<String>>(25)
+            .map_err(sql)?
+            .and_then(|value| serde_json::from_str(&value).ok()),
         instruction_warning_count: None,
         compaction_outcome: None,
         reason: row
@@ -773,7 +779,12 @@ pub fn snapshot(
           OR CASE WHEN a.generation=u.generation AND json_valid(a.error_json) THEN
             json_extract(a.error_json,'$.error.status') IN (401,403)
           END
-        )) ELSE 0 END
+        )) ELSE 0 END,
+      CASE WHEN w.kind='attempt' THEN (SELECT CASE WHEN json_valid(a.input_manifest_json) THEN
+        CASE WHEN json_type(a.input_manifest_json,'$.reported_selection')='object'
+         AND octet_length(json_extract(a.input_manifest_json,'$.reported_selection'))<=4096
+         THEN json_extract(a.input_manifest_json,'$.reported_selection') END END
+        FROM model_attempt a WHERE a.rowid=p.rid) END
     FROM page_keys p JOIN work w ON w.kind=p.kind AND w.id=p.id JOIN thread t ON t.id=w.thread_id ORDER BY p.activity DESC,p.kind,p.id"#
     );
     let mut statement = db.prepare(&query).map_err(sql)?;

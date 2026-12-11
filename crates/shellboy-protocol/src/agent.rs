@@ -88,6 +88,18 @@ pub struct FinishArgs {
     pub backend_session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<AttemptUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_selection: Option<ReportedSelection>,
+}
+
+/// Last values reported by the agent for this attempt, not the requested values.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReportedSelection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// A classified agent failure; handlers omit this when they cannot classify it.

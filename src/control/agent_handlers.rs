@@ -1220,6 +1220,7 @@ mod tests {
                             assert_eq!(late.result.unwrap(), cancelled);
                             let finish = |outcome, backend_session| {
                                 Command::AgentTurnFinish(FinishArgs {
+                                    reported_selection: None,
                                     failure_reason: None,
                                     handler: key.clone(),
                                     attempt_id: attempt_id.clone(),
@@ -1379,6 +1380,12 @@ mod tests {
                         );
                     }
                     let finish = Command::AgentTurnFinish(FinishArgs {
+                        reported_selection: (prompt == 0).then(|| {
+                            shellboy_protocol::agent::ReportedSelection {
+                                model: Some("fixture/substitute".into()),
+                                effort: Some("different".into()),
+                            }
+                        }),
                         failure_reason: None,
                         handler: key.clone(),
                         attempt_id,
@@ -1402,7 +1409,7 @@ mod tests {
                         let Command::AgentTurnFinish(mut changed) = finish.clone() else {
                             unreachable!()
                         };
-                        changed.usage.as_mut().unwrap().cached_tokens = None;
+                        changed.reported_selection.as_mut().unwrap().effort = None;
                         let replay = invoke(
                             Command::AgentTurnFinish(changed),
                             Some(response.operation_id.clone()),
@@ -1744,6 +1751,7 @@ mod tests {
             assert_eq!(invoke(pull(Some(quiet_attempt)), None).await.0, cancelled);
             assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);
             let finish = |grant: &Value, outcome| Command::AgentTurnFinish(FinishArgs {
+                reported_selection: None,
                 failure_reason: None,
                 handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
                 outcome, backend_session: None,
@@ -1953,6 +1961,7 @@ mod tests {
             }), None).await;
             assert_eq!(preview["kind"], "accepted");
             let failure = Command::AgentTurnFinish(FinishArgs {
+                reported_selection: None,
                 failure_reason: Some(shellboy_protocol::agent::AgentFailureReason::NotSignedIn),
                 handler: handler.clone(), attempt_id: attempt_id.clone(), outcome: Outcome::Failed,
                 backend_session: None, usage: Some(shellboy_protocol::agent::AttemptUsage {
