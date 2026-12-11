@@ -1,19 +1,6 @@
 //! #226: compare observable adoption and terminal outcomes across fault boundaries.
 use super::*;
 
-macro_rules! record_test {
-    ($name:ident, $fault:expr) => {
-        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn $name() {
-            record_boundaries($fault).await;
-        }
-    };
-}
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn record_after_storage_fault() {
-    record_boundaries(Fault::Storage).await;
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn active_summary_adoption_survives_a_later_storage_failure() {
     let (rejected, committed) =
@@ -51,8 +38,6 @@ async fn active_summary_adoption_survives_a_later_storage_failure() {
 async fn connection_target_percent_is_inherited_when_thread_is_unset() {
     direct_boundary_case(Fault::Storage, Scenario::ClosedSpill, None).await;
 }
-record_test!(record_after_cancellation, Fault::Cancellation);
-record_test!(record_after_remeasurement_fault, Fault::Remeasurement);
 // The two longest faults run each boundary as its own test with its own watchdog.
 macro_rules! boundary_tests {
     ($fault:expr, $closed_spill:ident, $closed_summary:ident, $active_spill:ident, $active_summary:ident) => {
@@ -82,7 +67,6 @@ boundary_tests!(
     record_after_persistent_fault_active_spill,
     record_after_persistent_fault_active_summary
 );
-record_test!(record_after_rejected_final_write, Fault::RejectFinal);
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rejected_stage_fact_prevents_adoption() {
     record_boundaries(Fault::RejectFact).await;

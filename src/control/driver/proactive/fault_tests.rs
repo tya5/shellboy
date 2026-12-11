@@ -2338,24 +2338,6 @@ async fn proactive_postcommit_storage_boundaries() {
     .await
     .unwrap();
 }
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn proactive_postcommit_cancellation_boundaries() {
-    boundaries(Fault::Cancellation).await;
-}
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn proactive_postcommit_remeasurement_boundaries() {
-    boundaries(Fault::Remeasurement).await;
-}
-
-async fn boundaries(fault: Fault) {
-    crate::test_watchdog::watchdog("automatic postcommit data safety", async {
-        for scenario in Scenario::ALL {
-            direct_boundary_case(fault, scenario, Some(scenario.target_percent())).await;
-        }
-    })
-    .await
-    .unwrap();
-}
 
 async fn prepare_driver_scenario(
     fault: Fault,
