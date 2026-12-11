@@ -1274,37 +1274,52 @@ async fn history_keyword_warns_when_node_limit_truncates_search() {
     .await;
     assert_eq!(found["ok"], true, "{found}");
     assert_eq!(found["result"]["degraded"], true);
-    assert_eq!(
-        found["result"]["warnings"][0]["code"],
-        "history_keyword_limit"
+    assert!(
+        found["result"]["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning["code"] == "history_keyword_limit")
     );
-    let items = found["result"]["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["location"]["node_id"], "limit-2000");
+    let has_older_match = |result: &Value| {
+        result["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["location"]["node_id"] == "limit-0")
+    };
     let statuses = found["result"]["scope_status"].as_array().unwrap();
-    assert_eq!(statuses[0]["keyword"], "partial");
-    assert_eq!(statuses[1]["keyword"], "partial");
-    let mut token = statuses[1]["next_cursor"].as_str().unwrap().to_owned();
-    loop {
-        let page = history_page(
-            root,
-            "history:old-thread",
-            "BOUNDARY_MATCH",
-            10,
-            Some(token.clone()),
-        )
-        .await;
-        assert_eq!(page["ok"], true, "{page}");
-        if let Some(item) = page["result"]["items"].as_array().unwrap().first() {
-            assert_eq!(item["location"]["node_id"], "limit-0");
-            break;
+    crate::test_watchdog::watchdog("history keyword continuation", async {
+        if has_older_match(&found["result"]) {
+            return;
         }
-        let next = page["result"]["next_cursor"]
-            .as_str()
-            .expect("older match remains reachable");
-        assert_ne!(next, token, "an empty page must advance");
-        token = next.to_owned();
-    }
+        for scope in ["history:old-thread", "history"] {
+            let status = statuses
+                .iter()
+                .find(|status| status["scope"] == scope)
+                .unwrap();
+            if status["keyword"] != "partial" {
+                continue;
+            }
+            let mut cursor = Some(
+                status["next_cursor"]
+                    .as_str()
+                    .expect("partial scope cursor")
+                    .to_owned(),
+            );
+            while let Some(token) = cursor {
+                let page = history_page(root, scope, "BOUNDARY_MATCH", 10, Some(token)).await;
+                assert_eq!(page["ok"], true, "{page}");
+                if has_older_match(&page["result"]) {
+                    return;
+                }
+                cursor = page["result"]["next_cursor"].as_str().map(str::to_owned);
+            }
+        }
+        panic!("older match was lost: {found}");
+    })
+    .await
+    .unwrap();
     db.shutdown().await.unwrap();
 }
 

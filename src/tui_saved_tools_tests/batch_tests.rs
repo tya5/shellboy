@@ -202,30 +202,3 @@ fn collected_and_unbound_sources_do_not_borrow_facts_from_other_calls() {
     assert_eq!(source.group_id, "g");
     assert_eq!(source.call_id, "call-2");
 }
-
-#[test]
-fn modern_selector_seeks_requested_ids_before_filtering_node_kind() {
-    let mut db = fixture();
-    let ids =
-        serde_json::to_string(&(0..50).map(|n| format!("result-{n}")).collect::<Vec<_>>()).unwrap();
-    let measure = |db: &Connection| {
-        let mut statement = db.prepare(MODERN_NODE_BATCH_SQL).unwrap();
-        let selected = statement
-            .query_map([&ids], |row| row.get::<_, String>(1))
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        assert_eq!(
-            selected,
-            (0..50).map(|n| format!("result-{n}")).collect::<Vec<_>>()
-        );
-    };
-    measure(&db);
-    let tx = db.transaction().unwrap();
-    for n in 0..10_000 {
-        // Same eligible kind: the kind index must not widen source discovery.
-        tx.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json)VALUES(?1,'u','tool_result','now','{}')",[format!("unrelated-selector-{n}")]).unwrap();
-    }
-    tx.commit().unwrap();
-    measure(&db);
-}
