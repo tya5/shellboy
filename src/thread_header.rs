@@ -877,8 +877,7 @@ mod header_scalar_bound_tests {
         assert!(actual.recovery_reason.is_none());
     }
     #[test]
-    fn header_overflow_fails_before_copying_or_title_discovery_and_never_changes_canonical_values()
-    {
+    fn header_overflow_refuses_without_changing_canonical_values() {
         let db = fixture();
         for target in [String::new(), "x".repeat(IDENTITY_BYTES + 1)] {
             assert!(
@@ -899,20 +898,20 @@ mod header_scalar_bound_tests {
                 "/context/updated_at",
             ),
         ] {
-            let db = fixture();
+            let tx = db.unchecked_transaction().unwrap();
             let saved = "x".repeat(limit + 1);
-            db.execute("UPDATE thread SET title='' WHERE id='t'", [])
+            tx.execute("UPDATE thread SET title='' WHERE id='t'", [])
                 .unwrap();
-            db.execute(
+            tx.execute(
                 &format!("UPDATE thread SET {column}=?1 WHERE id='t'"),
                 [&saved],
             )
             .unwrap();
-            let error = read_tx(&db, "t").err().unwrap().into_api_error();
+            let error = read_tx(&tx, "t").err().unwrap().into_api_error();
             assert_eq!(error.code, ErrorCode::InputLimit, "{column}");
             assert!(error.message.contains(field), "{}", error.message);
             let canonical =
-                serde_json::to_value(crate::control::db::thread_details(&db, "t").unwrap())
+                serde_json::to_value(crate::control::db::thread_details(&tx, "t").unwrap())
                     .unwrap();
             assert_eq!(
                 canonical
@@ -921,6 +920,7 @@ mod header_scalar_bound_tests {
                 Some(saved.as_str()),
                 "{column}"
             );
+            tx.rollback().unwrap();
         }
     }
     #[test]
