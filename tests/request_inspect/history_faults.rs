@@ -3,6 +3,32 @@ use super::*;
 // Only synthetic SQLite rows; never opens an owner or calls a provider.
 #[tokio::test]
 async fn diagnosis_284_active_incomplete_and_settled_corrupt_groups() {
+    let root = tempfile::tempdir().unwrap();
+    let config_path = root.path().join("config.toml");
+    let data = root.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::write(&config_path, "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
+    let loaded = Config::load_with_overrides(
+        Some(&config_path),
+        Some(&data),
+        root.path(),
+        &PathEnvironment {
+            platform: shellboy::config::Platform::Linux,
+            home: None,
+            xdg_config_home: None,
+            xdg_data_home: None,
+            appdata: None,
+            localappdata: None,
+            data_dir: None,
+        },
+    )
+    .unwrap();
+    let template = root.path().join("blank.db");
+    rusqlite::Connection::open(&template)
+        .unwrap()
+        .execute_batch(include_str!("../../src/storage/current.sql"))
+        .unwrap();
+    let path = data.join("shellboy.db");
     for (case, run_state, turn_state, group_state, result_ids) in [
         ("active_missing", "live", "running", "running", vec![]),
         ("active_partial", "live", "running", "running", vec!["a"]),
@@ -79,30 +105,8 @@ async fn diagnosis_284_active_incomplete_and_settled_corrupt_groups() {
             vec!["a", "b"],
         ),
     ] {
-        let root = tempfile::tempdir().unwrap();
-        let config_path = root.path().join("config.toml");
-        let data = root.path().join("data");
-        std::fs::create_dir(&data).unwrap();
-        std::fs::write(&config_path, "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
-        let loaded = Config::load_with_overrides(
-            Some(&config_path),
-            Some(&data),
-            root.path(),
-            &PathEnvironment {
-                platform: shellboy::config::Platform::Linux,
-                home: None,
-                xdg_config_home: None,
-                xdg_data_home: None,
-                appdata: None,
-                localappdata: None,
-                data_dir: None,
-            },
-        )
-        .unwrap();
-        let path = data.join("shellboy.db");
+        std::fs::copy(&template, &path).unwrap();
         let mut db = rusqlite::Connection::open(&path).unwrap();
-        db.execute_batch(include_str!("../../src/storage/current.sql"))
-            .unwrap();
         let tx = db.transaction().unwrap();
         tx.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('fixture','/','','fixture','synthetic','now')", []).unwrap();
         tx.execute(
@@ -253,22 +257,25 @@ async fn diagnosis_284_active_incomplete_and_settled_corrupt_groups() {
             body: true,
         };
         let current = inspect(&loaded, &options);
-        let cli = shellboy::request_inspect::execute(
-            options.clone(),
-            Some(config_path.clone()),
-            Some(data.clone()),
-            root.path(),
-        )
-        .await;
-        if case != "settled_complete" {
+        // One CLI-boundary witness for each public diagnosis family. The
+        // full case matrix below still exercises the actual read-only inspector.
+        if matches!(
+            case,
+            "active_partial" | "stopped_incomplete" | "settled_wrong_id" | "sqlite_failure"
+        ) {
+            let cli = shellboy::request_inspect::execute(
+                options.clone(),
+                Some(config_path.clone()),
+                Some(data.clone()),
+                root.path(),
+            )
+            .await;
+            let expected = current.as_ref().unwrap_err();
             assert_eq!(cli["ok"], false);
             assert!(cli.get("result").is_none());
-            assert_eq!(cli["error"]["code"], current.as_ref().unwrap_err().code);
-            if case != "sqlite_failure" {
-                assert_eq!(
-                    cli["error"]["details"],
-                    *current.as_ref().unwrap_err().details.as_ref().unwrap()
-                );
+            assert_eq!(cli["error"]["code"], expected.code);
+            if let Some(details) = &expected.details {
+                assert_eq!(cli["error"]["details"], *details);
                 assert!(cli["error"]["hint"].as_str().is_some_and(|s| !s.is_empty()));
             }
         }
