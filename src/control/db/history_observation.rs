@@ -211,6 +211,11 @@ impl Store {
         .await
         .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))??;
         let placement = if args.include_placement {
+            let foreground = if args.include_observation {
+                Some(holds.capture_foreground(args.thread_id.clone()).await)
+            } else {
+                None
+            };
             let clock = self.change_clock.clone();
             let thread = args.thread_id.clone();
             let terminal_key = args.terminal_reply_id.clone();
@@ -238,7 +243,7 @@ impl Store {
                 .await
                 .map_err(StorageError::into_api_error)?;
             db = pinned;
-            Some((placement, outcome))
+            Some((placement, outcome, foreground))
         } else {
             None
         };
@@ -251,9 +256,13 @@ impl Store {
                 queued_at,
                 requester,
                 |db| {
-                    if let Some((placement, outcome)) = &mut placement {
-                        let window =
-                            hydrate_observed_window(db, &args, &holds, placement.read_sequence)?;
+                    if let Some((placement, outcome, foreground)) = &mut placement {
+                        let window = hydrate_observed_window(
+                            db,
+                            &args,
+                            &|thread, run| foreground.as_ref().ok_or(())?(thread, run),
+                            placement.read_sequence,
+                        )?;
                         placement.outstanding_inputs = outstanding_inputs(db, &args)?;
                         if let Some(key) = &args.terminal_reply_id {
                             use shellboy_protocol::event_reply::EventAttemptOutcome;
@@ -294,7 +303,7 @@ impl Store {
                 },
             )?;
             match placement {
-                Some((placement, _)) => finish_window(
+                Some((placement, _, _)) => finish_window(
                     HistoryWindowResult {
                         window,
                         placement: Some(placement),
@@ -418,7 +427,12 @@ fn read_observed_window(
     holds: &MessageHolds,
 ) -> Result<HistoryWindow> {
     let tx = db.transaction().map_err(sql_error)?;
-    let window = hydrate_observed_window(&tx, args, holds, next_read_sequence())?;
+    let window = hydrate_observed_window(
+        &tx,
+        args,
+        &|thread, run| holds.inspect_foreground(thread, run),
+        next_read_sequence(),
+    )?;
     tx.commit().map_err(sql_error)?;
     Ok(window)
 }
@@ -426,7 +440,7 @@ fn read_observed_window(
 fn hydrate_observed_window(
     db: &Connection,
     args: &HistoryWindowArgs,
-    holds: &MessageHolds,
+    foreground: &impl Fn(&str, &str) -> std::result::Result<Option<String>, ()>,
     sequence: u64,
 ) -> Result<HistoryWindow> {
     let mut window = history::window(db, args)?;
@@ -435,7 +449,7 @@ fn hydrate_observed_window(
             db,
             &window,
             &args.observe_node_ids,
-            &|thread, run| holds.inspect_foreground(thread, run),
+            foreground,
             sequence,
         )?);
     }

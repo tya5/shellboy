@@ -114,7 +114,8 @@ struct ReplyPermit {
     turn: String,
     attempt: String,
     id: String,
-    seq: u64,
+    admitted_seq: u64,
+    placement_seq: u64,
     placement: Option<(shellboy_protocol::history_reply::ReplyPosition, u64)>,
 }
 
@@ -389,7 +390,8 @@ impl ChangeClock {
                 turn: turn.into(),
                 attempt: attempt.into(),
                 id,
-                seq,
+                admitted_seq: seq,
+                placement_seq: seq,
                 placement,
             },
         );
@@ -436,7 +438,7 @@ impl ChangeClock {
                 if let Some((old, _)) = &mut permit.placement {
                     *old = position;
                 }
-                permit.seq = seq;
+                permit.placement_seq = seq;
             }
             drop(inner);
             clock
@@ -1133,9 +1135,12 @@ impl Inner {
             let permit = self
                 .replies
                 .get(thread)
-                .filter(|permit| permit.attempt == entry.attempt && permit.seq <= upto);
-            let declared =
-                permit.is_some_and(|permit| permit.placement.is_some() && permit.seq > after);
+                .filter(|permit| permit.attempt == entry.attempt && permit.admitted_seq <= upto);
+            let declared = permit.is_some_and(|permit| {
+                permit.placement.is_some()
+                    && permit.placement_seq > after
+                    && permit.placement_seq <= upto
+            });
             let receive_age_ms = self
                 .reasoning_activity
                 .get(thread)
@@ -1180,7 +1185,9 @@ impl Inner {
                 thread_id: thread.clone(),
                 attempt_id: entry.attempt.clone(),
                 reply_id: permit.map(|permit| permit.id.clone()),
+                position_superseded: permit.is_some_and(|permit| permit.placement_seq > upto),
                 position: permit
+                    .filter(|permit| permit.placement_seq <= upto)
                     .and_then(|permit| permit.placement.as_ref())
                     .map(|(position, _)| position.clone()),
                 input_through_node_id: entry.input_through_node_id.clone(),

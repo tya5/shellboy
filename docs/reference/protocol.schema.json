@@ -4967,6 +4967,9 @@
             }
           ]
         },
+        "position_superseded": {
+          "type": "boolean"
+        },
         "receive_age_ms": {
           "format": "uint64",
           "minimum": 0,

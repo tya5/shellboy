@@ -41,6 +41,7 @@ record!(EventLiveText {
     attempt_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")] reply_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] position: Option<crate::history_reply::ReplyPosition>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")] position_superseded: bool,
     input_through_node_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     input_operation_id: Option<String>,

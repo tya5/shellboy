@@ -397,6 +397,14 @@ async fn drive_inner(
                 return Err(error);
             }
         };
+        #[cfg(test)]
+        if outcome.is_ok() {
+            let barrier = control.received_reply_barrier.lock().unwrap().take();
+            if let Some((received, release)) = barrier {
+                let _ = received.send(());
+                let _ = release.await;
+            }
+        }
         if turn_binding.cancel.is_cancelled() || slot.stop.is_cancelled() {
             match (outcome, &output_limit) {
                 (Ok(_), _) | (Err(_), Some(_)) => {

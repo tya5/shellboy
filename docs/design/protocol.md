@@ -1125,7 +1125,9 @@ A keyed `attempt_end` announces either `adopted` after History commit or
 `not_adopted`; stop Writing on adoption even if the saved body is not hydrated.
 A retry has a fresh ID. Forks copy only saved nodes, not live permits.
 
-An event position names the admission cut, not a permanent ordinal. Use the
+An event position names its selected cut, not a permanent ordinal. On a
+page older than a placement rewrite, `position_superseded: true` retains
+the reply ID and omits the stale position. Use the
 current owner-qualified `history.window` placement for a selected cut.
 Success-only attachment notices reserve their preceding ordinals and appear only
 with successful adoption. An unconsumed send belongs in the Outbox, not the
