@@ -7,5 +7,7 @@
 same reply ID on settlement. `conversation.observe` exposes the current live
 placement and bounded selected input placements without a second stream.
 `history.window` can opt in with `include_placement: true` to receive the
-placement fact in the same selected cut as its typed body items.
+placement fact in the same selected cut as its typed body items. Up to eight
+`outstanding_operation_ids` can request exact selected input positions without
+widening the body slice.
 See [the row contract](../protocol.md#owner-assigned-conversation-rows-622).

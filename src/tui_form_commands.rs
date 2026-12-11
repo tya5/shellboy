@@ -1486,6 +1486,7 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
             |form, _cwd| {
                 Ok(Command::HistoryWindow(HistoryWindowArgs {
                     include_placement: false,
+                    outstanding_operation_ids: Vec::new(),
                     include_observation: false,
                     observe_node_ids: Vec::new(),
                     items: false,

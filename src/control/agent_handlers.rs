@@ -1541,6 +1541,7 @@ mod tests {
             use shellboy_protocol::{agent::PolicyDecision, history_reply::HistoryItem};
             let history = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
                 include_placement: false,
+                outstanding_operation_ids: Vec::new(),
                 include_observation: false, observe_node_ids: Vec::new(), thread_id: thread,
                 items: true, ordinal: Some(0), node_id: None, expect_node_id: None,
                 before: 0, after: 40, excerpt_chars: 32,
@@ -1761,9 +1762,9 @@ mod tests {
                 thread_id: thread.into(), ordinal, node_id: None, expect_node_id: None,
                 before: 8, after: 0, observe_node_ids: Vec::new(), painted: None,
             });
-            let window = |ordinal, include_placement| Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+            let window = |ordinal, include_placement, outstanding_operation_ids| Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
                 thread_id: quiet_thread.clone(), ordinal, node_id: None, expect_node_id: None,
-                before: 99, after: 0, include_placement, include_observation: true,
+                before: if ordinal == Some(0) { 0 } else { 99 }, after: 0, include_placement, outstanding_operation_ids, include_observation: true,
                 observe_node_ids: Vec::new(), items: true, excerpt_chars: 0,
             });
             let publication = control.waits.keyed.subscribe([wake("fixture")]);
@@ -1871,9 +1872,15 @@ mod tests {
             let (held, _) = invoke(observe(&quiet_thread, None), None).await;
             assert!(held["window"]["items"].as_array().unwrap().iter().all(|row| row["node_id"] != queued["message_id"]));
             assert!(held["input_placements"].as_array().unwrap().iter().all(|row| row["client_operation_id"] != queued_operation));
-            let (opted_out, _) = invoke(window(None, false), None).await;
+            let (opted_out, _) = invoke(window(None, false, vec![]), None).await;
             assert!(opted_out.get("placement").is_none());
-            let (cut, _) = invoke(window(None, true), None).await;
+            let queued_id = queued_operation.clone();
+            let (outstanding, _) = invoke(window(Some(0), true, vec![queued_id.clone()]), None).await;
+            assert_eq!(outstanding["placement"]["outstanding_inputs"], serde_json::json!([{"client_operation_id": queued_id, "position": null}]));
+            let over_limit = vec![queued_id.clone(); shellboy_protocol::history_reply::OWN_SEND_CAPACITY + 1];
+            let refusal = crate::ipc::call(&data, window(Some(0), true, over_limit), None, None).await.unwrap().error.unwrap();
+            assert_eq!(refusal.code, crate::protocol::ErrorCode::InputLimit);
+            let (cut, _) = invoke(window(None, true, vec![]), None).await;
             assert_eq!(cut["placement"]["live"]["reply_id"], key);
             assert_eq!(cut["placement"]["live"]["position"]["revision"], cut["revision"]);
             assert_eq!(cut["placement"]["live"]["position"]["ordinal"], position);
@@ -1900,7 +1907,7 @@ mod tests {
             assert!(saved["window"]["items"].as_array().unwrap().iter().any(|row| {
                 row["node_id"] == key && row["selection"]["ordinal"] == position
             }));
-            let (saved_cut, _) = invoke(window(Some(position), true), None).await;
+            let (saved_cut, _) = invoke(window(Some(position), true, vec![]), None).await;
             assert!(saved_cut["placement"].get("live").is_none());
             assert!(saved_cut["items"].as_array().unwrap().iter().any(|row| {
                 row["node_id"] == key && row["selection"]["ordinal"] == position
@@ -1913,8 +1920,15 @@ mod tests {
                 row["client_operation_id"] == queued_operation && row["node_id"] == queued["message_id"]
                     && row["ordinal"].as_u64().is_some_and(|ordinal| ordinal > position)
             }));
-            let (placed_cut, _) = invoke(window(None, true), None).await;
+            let (placed_cut, _) = invoke(window(None, true, vec![]), None).await;
+            let (detached, _) = invoke(window(Some(0), true, vec![queued_id.clone()]), None).await;
+            assert_eq!(detached["items"].as_array().unwrap().len(), 1);
+            assert_ne!(detached["items"][0]["node_id"], queued["message_id"]);
+            let exact = &detached["placement"]["outstanding_inputs"][0];
+            assert_eq!(exact["client_operation_id"], queued_id);
+            assert_eq!(exact["position"]["node_id"], queued["message_id"]);
             let row = placed_cut["items"].as_array().unwrap().iter().find(|row| row["node_id"] == queued["message_id"]).unwrap();
+            assert_eq!(exact["position"]["ordinal"], row["selection"]["ordinal"]);
             assert!(placed_cut["placement"]["input_placements"].as_array().unwrap().iter().any(|placement| {
                 placement["client_operation_id"] == queued_operation && placement["node_id"] == row["node_id"]
                     && placement["ordinal"] == row["selection"]["ordinal"]

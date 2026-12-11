@@ -557,6 +557,7 @@ async fn saved_file_and_tool_history_survives_switching_between_responses_and_me
         &control,
         Command::HistoryWindow(HistoryWindowArgs {
             include_placement: false,
+            outstanding_operation_ids: Vec::new(),
             thread_id: thread.clone(),
             include_observation: false,
             observe_node_ids: vec![],
