@@ -3792,6 +3792,7 @@ fn retry_run(
         ],
         committed_error: None,
         owner_shutdown: false,
+        revised_reply_thread: None,
         result: serde_json::to_value(run_details(tx, id)?).unwrap(),
         changed_threads: vec![],
         quiet_wake_threads: vec![details.thread_id],
