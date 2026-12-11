@@ -4038,7 +4038,7 @@ fn agent_auth_label_check_child() {
 
 #[tokio::test]
 async fn connection_test_prints_optional_agent_auth_label() {
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+    crate::test_watchdog::watchdog("agent auth label in connection test", async {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
         let data = root.path().join("data");
