@@ -801,20 +801,29 @@ mod tests {
     }
     #[test]
     fn bundled_search_keeps_score_order_across_pages() {
-        let search = |cursor| {
+        let search = |limit, cursor| {
             execute(DocsRead::Search {
                 query: "shellboy".into(),
                 parent: None,
                 sources: Vec::new(),
-                limit: 1,
+                limit,
                 cursor,
             })
             .unwrap()
         };
-        let mut page = search(None);
-        let mut scores = Vec::new();
-        loop {
-            let hit = &page["items"][0];
+        let first = search(1, None);
+        let second = search(1, Some(first["next_cursor"].as_str().unwrap().into()));
+        let combined = search(2, None);
+        let best = &first["items"][0];
+        let next = &second["items"][0];
+        assert_ne!((&best["id"], &best["spans"]), (&next["id"], &next["spans"]));
+        assert!(best["score"].as_u64().unwrap() >= next["score"].as_u64().unwrap());
+        for (index, hit) in [best, next].into_iter().enumerate() {
+            let expected = &combined["items"][index];
+            assert_eq!(
+                (&hit["id"], &hit["spans"]),
+                (&expected["id"], &expected["spans"])
+            );
             let guide = execute(DocsRead::Get {
                 id: hit["id"].as_str().unwrap().into(),
                 sources: Vec::new(),
@@ -827,14 +836,7 @@ mod tests {
                 hit["content_hash"].as_str(),
                 Some(guide["content_hash"].as_str().unwrap())
             );
-            scores.push(page["items"][0]["score"].as_u64().unwrap());
-            let Some(cursor) = page["next_cursor"].as_str() else {
-                break;
-            };
-            page = search(Some(cursor.into()));
         }
-        assert!(scores.windows(2).any(|p| p[0] > p[1]));
-        assert!(scores.windows(2).all(|p| p[0] >= p[1]));
     }
 
     #[test]

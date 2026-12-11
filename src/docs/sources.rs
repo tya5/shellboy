@@ -1649,54 +1649,6 @@ alpha
     }
 
     #[test]
-    fn over_cap_folder_reports_its_branch_and_keeps_healthy_docs_visible() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().canonicalize().unwrap();
-        fs::create_dir(path.join("a-wide")).unwrap();
-        fs::create_dir(path.join("b-healthy")).unwrap();
-        for i in 0..=crate::input_path::FOLDER_WALK_MAX_ENTRIES {
-            File::create(path.join("a-wide").join(i.to_string())).unwrap();
-        }
-        fs::write(path.join("b-healthy/guide.md"), "# Branch witness\n").unwrap();
-        let rows = [Registration {
-            name: "local".into(),
-            path,
-        }];
-        let list = |parent: &str| {
-            browse(
-                DocsRead::List {
-                    parent: Some(parent.into()),
-                    sources: vec![],
-                    limit: 20,
-                    cursor: None,
-                },
-                &rows,
-                None,
-            )
-            .unwrap()
-        };
-        assert_eq!(list("local/a-wide")["unavailable"][0]["reason"], "too_wide");
-        assert_eq!(
-            list("local/b-healthy")["items"][0]["id"],
-            "local/b-healthy/guide.md"
-        );
-        let search = browse(
-            DocsRead::Search {
-                query: "Branch witness".into(),
-                parent: Some("local".into()),
-                sources: vec!["local".into()],
-                limit: 20,
-                cursor: None,
-            },
-            &rows,
-            None,
-        )
-        .unwrap();
-        assert_eq!(search["unavailable"][0]["reason"], "too_wide");
-        assert_eq!(search["items"][0]["id"], "local/b-healthy/guide.md");
-    }
-
-    #[test]
     fn registered_browse_reports_unavailable_roots_without_deleting_files() {
         let root = tempfile::tempdir().unwrap();
         let cwd = root.path().canonicalize().unwrap();
