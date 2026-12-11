@@ -1835,7 +1835,6 @@ mod tests {
             }), None).await;
             let (held, _) = invoke(observe(&quiet_thread, None), None).await;
             assert!(held["window"]["items"].as_array().unwrap().iter().all(|row| row["node_id"] != queued["message_id"]));
-            assert!(held["input_placements"].as_array().unwrap().iter().all(|row| row["client_operation_id"] != queued_operation));
             let (opted_out, _) = invoke(window(None, false, vec![]), None).await;
             assert!(opted_out.get("placement").is_none());
             let queued_id = queued_operation.clone();
@@ -1848,7 +1847,6 @@ mod tests {
             assert_eq!(cut["placement"]["live"]["reply_id"], key);
             assert_eq!(cut["placement"]["live"]["position"]["revision"], cut["revision"]);
             assert_eq!(cut["placement"]["live"]["position"]["ordinal"], position);
-            assert!(cut["placement"]["input_placements"].as_array().unwrap().iter().all(|row| row["client_operation_id"] != queued_operation));
             assert!(cut["items"].as_array().unwrap().iter().any(|row| {
                 row["items"].as_array().is_some_and(|items| items.iter().any(|item| item["kind"] == "text" && item["text"] == "independent across epoch roll"))
             }));
@@ -1879,11 +1877,6 @@ mod tests {
             }));
             let (applied, _) = invoke(pull(None), None).await;
             assert_eq!(applied["thread_id"], quiet_thread);
-            let (placed, _) = invoke(observe(&quiet_thread, None), None).await;
-            assert!(placed["input_placements"].as_array().unwrap().iter().any(|row| {
-                row["client_operation_id"] == queued_operation && row["node_id"] == queued["message_id"]
-                    && row["ordinal"].as_u64().is_some_and(|ordinal| ordinal > position)
-            }));
             let (placed_cut, _) = invoke(window(None, true, vec![]), None).await;
             let (detached, _) = invoke(window(Some(0), true, vec![queued_id.clone()]), None).await;
             assert_eq!(detached["items"].as_array().unwrap().len(), 1);
@@ -1893,10 +1886,8 @@ mod tests {
             assert_eq!(exact["position"]["node_id"], queued["message_id"]);
             let row = placed_cut["items"].as_array().unwrap().iter().find(|row| row["node_id"] == queued["message_id"]).unwrap();
             assert_eq!(exact["position"]["ordinal"], row["selection"]["ordinal"]);
-            assert!(placed_cut["placement"]["input_placements"].as_array().unwrap().iter().any(|placement| {
-                placement["client_operation_id"] == queued_operation && placement["node_id"] == row["node_id"]
-                    && placement["ordinal"] == row["selection"]["ordinal"]
-            }));
+            assert_eq!(row["provenance"]["client_operation_id"], queued_operation);
+            assert!(exact["position"]["ordinal"].as_u64().is_some_and(|ordinal| ordinal > position));
             assert_eq!(invoke(finish(&applied, Outcome::Completed), None).await.0["kind"], "reported");
             wait_run(applied["run_id"].as_str().unwrap().into()).await;
             assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");

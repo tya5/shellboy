@@ -7919,12 +7919,6 @@
     },
     "HistoryWindowPlacement": {
       "properties": {
-        "input_placements": {
-          "items": {
-            "$ref": "#/definitions/InputPlacement"
-          },
-          "type": "array"
-        },
         "instance_id": {
           "type": "string"
         },
@@ -8958,27 +8952,6 @@
       ],
       "type": "object"
     },
-    "InputPlacement": {
-      "properties": {
-        "client_operation_id": {
-          "type": "string"
-        },
-        "node_id": {
-          "type": "string"
-        },
-        "ordinal": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "client_operation_id",
-        "node_id",
-        "ordinal"
-      ],
-      "type": "object"
-    },
     "InputSource": {
       "enum": [
         "Human",
@@ -9341,16 +9314,6 @@
           "type": [
             "string",
             "null"
-          ]
-        },
-        "position": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ReplyPosition"
-            },
-            {
-              "type": "null"
-            }
           ]
         },
         "reply_id": {
@@ -21799,12 +21762,6 @@
     "conversation.observe": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
-        "input_placements": {
-          "items": {
-            "$ref": "#/definitions/InputPlacement"
-          },
-          "type": "array"
-        },
         "instance_id": {
           "type": "string"
         },

@@ -402,25 +402,27 @@ async fn drive_inner(
                 (Ok(_), _) | (Err(_), Some(_)) => {
                     let current = snapshot.clone();
                     let saved = attempt.clone();
-                    let rejected = control
+                    let clock = control.change_clock.clone();
+                    let end_limit = output_limit.clone();
+                    control
                         .store
                         .database
                         .call(move |db| {
                             let tx = db.transaction()?;
                             let rejected = reject_adoption(&tx, &current, &saved)?;
                             tx.commit()?;
-                            Ok(rejected)
+                            if rejected {
+                                clock.settle_reply(
+                                    &current.thread,
+                                    &saved,
+                                    shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted,
+                                    end_limit,
+                                );
+                            }
+                            Ok(())
                         })
                         .await
                         .map_err(storage_error)?;
-                    if rejected {
-                        control.record_attempt_end(
-                            &snapshot.thread,
-                            &attempt,
-                            shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted,
-                            output_limit.clone(),
-                        );
-                    }
                 }
                 (Err(failure), None) if !slot.stop.is_cancelled() => {
                     let body = model::request_path::interrupted_failure_body(&attempt, &failure);
