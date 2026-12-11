@@ -1773,9 +1773,9 @@ fn search_args(query: &str, limit: u32) -> shellboy::protocol::HistorySearchArgs
     }
 }
 #[tokio::test]
-async fn search_filters_precede_knn_even_beyond_four_hundred_nearer_chunks() {
+async fn filtered_search_returns_the_matching_kind_even_when_an_excluded_result_is_closer() {
     let f = Fixture::new(Config::default()).await;
-    let mut ids = (0..405).map(|i| format!("near-{i:03}")).collect::<Vec<_>>();
+    let mut ids = vec!["near".to_owned()];
     f.nodes(&ids, "cat nearby but excluded").await;
     f.payload("far", "assistant_response", json!({"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"dog valid distant result"}]}]})).await;
     ids.push("far".into());

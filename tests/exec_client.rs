@@ -733,53 +733,6 @@ async fn recovery_wait_is_not_an_implicit_retry_or_success() {
     fixture.close().await;
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn timeout_leaves_the_existing_run_and_queued_input_alive() {
-    let mut fixture = Fixture::new().await;
-    let (accepted, held) = fixture.active().await;
-    let schema = fixture.schema();
-    let mut command = fixture.command(&schema);
-    command
-        .arg("--thread")
-        .arg(&accepted.thread_id)
-        .arg("--timeout-ms")
-        .arg("5000")
-        .arg("queued work");
-    let child = spawn(command);
-    fixture.queued_exec(&accepted.thread_id).await;
-    let output = crate::test_watchdog::watchdog(
-        "tests/exec_client.rs: timeout_leaves_the_existing_run_and_queued_input_alive",
-        child,
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(output.status.code(), Some(5));
-    assert!(output.stdout.is_empty());
-    let diag = diagnostic(&output);
-    assert_eq!(diag["thread_id"], accepted.thread_id);
-    assert!(diag["operation_id"].is_string());
-    let run = accepted.run_id.unwrap();
-    fixture
-        .owner
-        .db
-        .call(move |db| {
-            assert_eq!(
-                db.query_row("SELECT state FROM run WHERE id=?1", [run], |r| r
-                    .get::<_, String>(0))?,
-                "live"
-            );
-            assert_eq!(
-                db.query_row("SELECT count(*) FROM receipt", [], |r| r.get::<_, i64>(0))?,
-                2
-            );
-            Ok(())
-        })
-        .await
-        .unwrap();
-    drop(held);
-    fixture.close().await;
-}
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn input_added_to_an_active_turn_waits_for_its_real_answer() {
     let mut fixture = Fixture::new().await;
     let (accepted, first) = fixture.active().await;

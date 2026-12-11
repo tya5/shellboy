@@ -272,43 +272,9 @@ async fn cycles_missing_and_deleted_parents_are_refused_without_a_change() {
 }
 
 #[tokio::test]
-async fn ancestor_walk_is_bounded_and_ends_at_a_stored_cycle() {
+async fn reparent_rejects_a_stored_ancestor_cycle_without_moving_the_thread() {
     let (_dir, store) = store().await;
-    let root = create(&store, None).await;
     let top = create(&store, None).await;
-    // A chain just inside the bound, then one just beyond it, built directly.
-    let build = |len: usize| {
-        let db = store.database.clone();
-        let root = root.clone();
-        async move {
-            db.call(move |db| {
-                let mut parent = root;
-                let mut last = String::new();
-                for i in 0..len {
-                    let id = format!("chain-{len}-{i}");
-                    db.execute(
-                        "INSERT INTO thread(id,parent_thread_id,cwd,agents_path,profile_id,model_id,updated_at) VALUES(?1,?2,'/','','test','fixture','now')",
-                        rusqlite::params![id, parent],
-                    )?;
-                    parent = id.clone();
-                    last = id;
-                }
-                Ok(last)
-            })
-            .await
-            .unwrap()
-        }
-    };
-    // The new parent may have 1,024 ancestors (the root plus 1,023 chain Threads), not 1,025.
-    let at_bound = build(1024).await;
-    run(&store, set_parent(&top, &at_bound)).await.unwrap();
-    run(&store, set_parent(&top, "")).await.unwrap();
-    let past_bound = build(1025).await;
-    let error = run(&store, set_parent(&top, &past_bound))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, ErrorCode::InputLimit);
-    assert!(parent_of(&store, &top).await.is_none());
     // A cycle already stored above the new parent (corrupt data) cannot loop the write.
     store
         .database

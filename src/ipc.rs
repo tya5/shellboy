@@ -1214,7 +1214,7 @@ mod frame_delivery_tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn handshake_timeout_is_unsent_io_failure_instead_of_protocol_mismatch() {
         let (client, mut peer) = tokio::io::duplex(4096);
         let server = tokio::spawn(async move {
@@ -2431,7 +2431,7 @@ mod frame_delivery_tests {
         server_task.await.unwrap();
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn partial_request_prefix_and_payload_time_out_without_dispatch() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let partials = [
