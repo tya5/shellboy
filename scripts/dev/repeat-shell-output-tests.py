@@ -10,7 +10,7 @@ import shutil
 import sys
 
 TESTS = (
-    'runtime::slow_database_batches_binary_shell_output_without_losing_natural_exit_tail',
+    'runtime::binary_shell_output_survives_natural_exit',
     'shell::leading_dash_command_is_a_script_not_a_bash_option',
 )
 
