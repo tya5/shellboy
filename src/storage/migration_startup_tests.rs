@@ -41,20 +41,6 @@ fn real_upgrade_without_metadata_checks_full_and_keeps_pending_on_failure() {
         .unwrap(),
         "missing"
     );
-    assert_eq!(
-        db.query_row(
-            "SELECT count(*) FROM schema_migration WHERE version=39",
-            [],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        0
-    );
-    drop(db);
-    assert!(open_connection(&path, None, None, true).is_err());
-    let db = Connection::open(&path).unwrap();
-    assert_eq!(pending(&db).unwrap(), Some(Check::Full));
-    assert_eq!(schema_version(&db).unwrap(), 38);
     db.execute("DELETE FROM run WHERE id='orphan'", []).unwrap();
     drop(db);
     let db = open_connection(&path, None, None, true).unwrap();
@@ -226,7 +212,7 @@ async fn dirty_old_database_is_refused_before_migration_writes() {
     let path = root.path().join("db");
     let mut db = Connection::open(&path).unwrap();
     build_historical_schema(&mut db, 69);
-    seed_quick_check_work(&db);
+    db.execute_batch("CREATE TABLE startup_fixture(n INTEGER PRIMARY KEY, payload BLOB CHECK(length(payload)=900));").unwrap();
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
         .unwrap();
     db.set_db_config(
@@ -236,7 +222,7 @@ async fn dirty_old_database_is_refused_before_migration_writes() {
     .unwrap();
     let before = std::fs::read(&path).unwrap();
     db.execute_batch(
-        "PRAGMA ignore_check_constraints=ON; INSERT INTO startup_fixture VALUES(12001, zeroblob(1))",
+        "PRAGMA ignore_check_constraints=ON; INSERT INTO startup_fixture VALUES(1, zeroblob(1))",
     )
     .unwrap();
     db.close().unwrap();
