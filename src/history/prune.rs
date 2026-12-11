@@ -389,7 +389,7 @@ fn plan_prune(
     let spills = chosen.iter().filter(|c| c.spill).count();
     let nested_count = chosen.iter().filter(|c| c.nested).count();
     let ids: std::collections::BTreeSet<_> = chosen.iter().map(|c| c.id.as_str()).collect();
-    let mut result = json!({
+    let result = json!({
         "thread_id":thread, "before_node_id":before,
         "replacements":{"summaries":summaries,"spills":spills,"nested":nested_count},
         "shared_replacements_kept":{"summaries":shared_summaries,"spills":shared_spills},
