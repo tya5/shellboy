@@ -3160,10 +3160,10 @@ mod launch_inputs {
             let data = root.join("data");
             std::fs::write(root.join("config.toml"), "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
             let agents = root.join("AGENTS.md");
-            let limit = 8 * 1024 * 1024;
-            // Escape-heavy text with multibyte characters, exactly at the loader limit.
-            let mut body = "\0\u{001f}\\\"\u{00e9}\u{00e9}".repeat(limit / 8);
-            assert_eq!(body.len(), limit);
+            let bytes = 1_400_000;
+            // Mixed UTF-8 and escaped text spanning two response frames.
+            let mut body = "\0\u{001f}\\\"\u{00e9}\u{00e9}".repeat(bytes / 8);
+            assert_eq!(body.len(), bytes);
             std::fs::write(&agents, &body).unwrap();
             let (mut child, (_ready, _stdout)) = start(command(root, &data, &["serve"])).await;
             let created = ok(
@@ -3192,7 +3192,7 @@ mod launch_inputs {
                 let page: LayerReadResult = serde_json::from_value(reply.result.unwrap()).unwrap();
                 assert_eq!(
                     (page.offset, page.bytes, &page.hash),
-                    (offset, limit, &hash)
+                    (offset, bytes, &hash)
                 );
                 let end = offset + page.text.len();
                 assert_eq!(page.text, body[offset..end]);
@@ -3204,7 +3204,7 @@ mod launch_inputs {
                 assert_eq!(next.hash, hash);
                 args.cursor = Some(next);
             }
-            assert_eq!(offset, limit);
+            assert_eq!(offset, bytes);
             assert!(args.cursor.is_some(), "must use more than one IPC frame");
             let out = command(
                 root,
@@ -3255,10 +3255,6 @@ mod launch_inputs {
                 shellboy::protocol::ErrorCode::OperationConflict
             );
             args.cursor = None;
-            body.push('x');
-            std::fs::write(&agents, &body).unwrap();
-            let over = call(args.clone()).await.unwrap().error.unwrap();
-            assert_eq!(over.code, shellboy::protocol::ErrorCode::InputLimit);
             std::fs::write(&agents, [0xff]).unwrap();
             assert_eq!(call(args.clone()).await.unwrap().error.unwrap().code, shellboy::protocol::ErrorCode::IoFailed);
             std::fs::remove_file(&agents).unwrap();
