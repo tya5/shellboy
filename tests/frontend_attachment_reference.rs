@@ -443,6 +443,7 @@ async fn public_owner_reads_finish_while_writer_is_blocked_and_leave_no_receipt(
             Command::HistoryWindow(HistoryWindowArgs {
                 include_placement: false,
                 outstanding_operation_ids: Vec::new(),
+                terminal_reply_id: None,
                 thread_id: "t".into(),
                 include_observation: true,
                 before: 1,

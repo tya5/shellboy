@@ -30,8 +30,20 @@ record!(HistoryWindowPlacement {
     instance_id: String,
     read_sequence: u64,
     #[serde(skip_serializing_if = "Option::is_none")] live: Option<LiveReplyPlacement>,
+    #[serde(skip_serializing_if = "Option::is_none")] terminal: Option<HistoryReplyTerminal>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] outstanding_inputs: Vec<OutstandingInputPlacement>
 });
+record!(HistoryReplyTerminal {
+    reply_id: String,
+    #[serde(flatten)]
+    state: HistoryReplyTerminalState
+});
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum HistoryReplyTerminalState {
+    Saved { position: Option<ReplyPosition> },
+    NotKept,
+}
 record!(OutstandingInputPlacement {
     client_operation_id: String,
     // Null records that the operation has no position on this selected path.

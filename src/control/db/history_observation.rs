@@ -118,6 +118,7 @@ impl Store {
                         &HistoryWindowArgs {
                             include_placement: false,
                             outstanding_operation_ids: Vec::new(),
+                            terminal_reply_id: None,
                             thread_id: args.thread_id,
                             ordinal,
                             node_id,
@@ -193,73 +194,118 @@ impl Store {
                 "Selected observation exceeds its 128-node window bound",
             ));
         }
-        if args.include_placement {
-            use shellboy_protocol::history_reply::{
-                HistoryWindowPlacement, HistoryWindowResult, LiveReplyPlacement,
-            };
-            let operation = operation.to_owned();
-            let instance_id = self.instance_id.clone();
-            let clock = self.change_clock.clone();
-            let foreground = holds.capture_foreground(args.thread_id.clone()).await;
-            // The writer orders the reply permit against selected path changes.
-            let result = self
-                .database
-                .admit_with_requester(Some(if shell { "shell" } else { "external" }), move |db| {
-                    Ok((|| {
-                        let tx = db.transaction().map_err(sql_error)?;
-                        let read_sequence = next_read_sequence();
-                        let mut window = history::window(&tx, &args)?;
-                        let live = clock
-                            .positioned_reply(&args.thread_id)
-                            .map(|(reply_id, notices)| {
-                                let position =
-                                    history::next_reply_position(&tx, &args.thread_id, notices)
-                                        .map_err(StorageError::into_api_error)?;
-                                Ok::<_, ApiError>(LiveReplyPlacement { reply_id, position })
-                            })
-                            .transpose()?;
-                        if args.include_observation {
-                            window.observation = Some(observe(
-                                &tx,
-                                &window,
-                                &args.observe_node_ids,
-                                &foreground,
-                                read_sequence,
-                            )?);
-                        }
-                        let placement = Some(HistoryWindowPlacement {
-                            instance_id,
-                            read_sequence,
-                            live,
-                            outstanding_inputs: outstanding_inputs(&tx, &args)?,
-                        });
-                        tx.commit().map_err(sql_error)?;
-                        Ok::<_, ApiError>(HistoryWindowResult { window, placement })
-                    })())
-                })
-                .await
-                .map_err(StorageError::into_api_error)?;
-            let window = result
-                .receive()
-                .await
-                .map_err(StorageError::into_api_error)??;
-            return finish_window(window, &operation);
-        }
+        use shellboy_protocol::history_reply::{HistoryWindowPlacement, HistoryWindowResult};
         let operation = operation.to_owned();
         let observer = self.database.clone();
         let queued_at = std::time::Instant::now();
-        inspection_work(move || {
-            let mut db = open_inspection(observer.path())?;
+        let requester = Some(if shell { "shell" } else { "external" });
+        let permit = inspection_slots()
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
+        let path = observer.path().to_path_buf();
+        let (mut db, permit) = tokio::task::spawn_blocking(move || {
+            Ok::<_, ApiError>((open_inspection(&path)?, permit))
+        })
+        .await
+        .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))??;
+        let placement = if args.include_placement {
+            let clock = self.change_clock.clone();
+            let thread = args.thread_id.clone();
+            let terminal_key = args.terminal_reply_id.clone();
+            let instance_id = self.instance_id.clone();
+            let (pinned, placement, outcome) = observer
+                .call_with_requester(requester, move |_| {
+                    // The first SQL read pins the inspection WAL snapshot while the
+                    // writer still owns the corresponding reply permit.
+                    db.execute_batch("BEGIN")?;
+                    db.query_row("SELECT 1 FROM app_meta LIMIT 1", [], |_| Ok(()))?;
+                    let (live, outcome) =
+                        clock.selected_reply_facts(&thread, terminal_key.as_deref());
+                    Ok((
+                        db,
+                        HistoryWindowPlacement {
+                            instance_id,
+                            read_sequence: next_read_sequence(),
+                            live,
+                            terminal: None,
+                            outstanding_inputs: Vec::new(),
+                        },
+                        outcome,
+                    ))
+                })
+                .await
+                .map_err(StorageError::into_api_error)?;
+            db = pinned;
+            Some((placement, outcome))
+        } else {
+            None
+        };
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let mut placement = placement;
             let window = observer.observe_inspection(
                 &mut db,
                 "HistoryWindow",
                 queued_at,
-                Some(if shell { "shell" } else { "external" }),
-                |db| read_observed_window(db, &args, &holds),
+                requester,
+                |db| {
+                    if let Some((placement, outcome)) = &mut placement {
+                        let window =
+                            hydrate_observed_window(db, &args, &holds, placement.read_sequence)?;
+                        placement.outstanding_inputs = outstanding_inputs(db, &args)?;
+                        if let Some(key) = &args.terminal_reply_id {
+                            use shellboy_protocol::event_reply::EventAttemptOutcome;
+                            use shellboy_protocol::history_reply::{
+                                HistoryReplyTerminal, HistoryReplyTerminalState, ReplyPosition,
+                            };
+                            let saved = saved_reply(db, &args.thread_id, key)?;
+                            let state = match (saved, *outcome) {
+                                (Some((ordinal, _)), _) => Some(HistoryReplyTerminalState::Saved {
+                                    position: Some(ReplyPosition {
+                                        revision: window.revision,
+                                        ordinal: u64::try_from(ordinal).map_err(|_| {
+                                            error(
+                                                ErrorCode::InvalidState,
+                                                "Negative selected reply ordinal",
+                                            )
+                                        })?,
+                                    }),
+                                }),
+                                (None, Some(EventAttemptOutcome::Adopted)) => {
+                                    Some(HistoryReplyTerminalState::Saved { position: None })
+                                }
+                                (None, Some(EventAttemptOutcome::NotAdopted)) => {
+                                    Some(HistoryReplyTerminalState::NotKept)
+                                }
+                                (None, None) => None,
+                            };
+                            placement.terminal = state.map(|state| HistoryReplyTerminal {
+                                reply_id: key.clone(),
+                                state,
+                            });
+                        }
+                        db.execute_batch("COMMIT").map_err(sql_error)?;
+                        Ok(window)
+                    } else {
+                        read_observed_window(db, &args, &holds)
+                    }
+                },
             )?;
-            finish_window(window, &operation)
+            match placement {
+                Some((placement, _)) => finish_window(
+                    HistoryWindowResult {
+                        window,
+                        placement: Some(placement),
+                    },
+                    &operation,
+                ),
+                None => finish_window(window, &operation),
+            }
         })
-        .await?
+        .await
+        .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?
     }
 }
 
@@ -306,13 +352,13 @@ fn finish_window(window: impl serde::Serialize, operation: &str) -> Result<Mutat
 }
 
 fn outstanding_inputs(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     args: &crate::protocol::HistoryWindowArgs,
 ) -> Result<Vec<shellboy_protocol::history_reply::OutstandingInputPlacement>> {
     use shellboy_protocol::history_reply::{OutstandingInputPlacement, SelectedInputPosition};
     args.outstanding_operation_ids.iter().map(|id| {
         let position = tx.query_row(
-            "SELECT p.node_id,p.ordinal FROM receipt r JOIN thread_path p ON p.thread_id=r.target_thread_id AND p.node_id=r.message_node_id WHERE r.client_operation_id=?1 AND r.target_thread_id=?2",
+            "SELECT p.node_id,p.ordinal FROM receipt r JOIN thread_path p ON p.thread_id=r.target_thread_id AND p.node_id=r.message_node_id WHERE r.client_operation_id=?1 AND r.target_thread_id=?2 AND r.path_admission='admitted'",
             params![id, args.thread_id],
             |row| Ok(SelectedInputPosition { node_id: row.get(0)?, ordinal: row.get::<_, i64>(1)? as u64 }),
         ).optional().map_err(sql_error)?;
@@ -372,16 +418,27 @@ fn read_observed_window(
     holds: &MessageHolds,
 ) -> Result<HistoryWindow> {
     let tx = db.transaction().map_err(sql_error)?;
-    let sequence = next_read_sequence();
-    let mut window = history::window(&tx, args)?;
-    window.observation = Some(observe(
-        &tx,
-        &window,
-        &args.observe_node_ids,
-        &|thread, run| holds.inspect_foreground(thread, run),
-        sequence,
-    )?);
+    let window = hydrate_observed_window(&tx, args, holds, next_read_sequence())?;
     tx.commit().map_err(sql_error)?;
+    Ok(window)
+}
+
+fn hydrate_observed_window(
+    db: &Connection,
+    args: &HistoryWindowArgs,
+    holds: &MessageHolds,
+    sequence: u64,
+) -> Result<HistoryWindow> {
+    let mut window = history::window(db, args)?;
+    if args.include_observation {
+        window.observation = Some(observe(
+            db,
+            &window,
+            &args.observe_node_ids,
+            &|thread, run| holds.inspect_foreground(thread, run),
+            sequence,
+        )?);
+    }
     Ok(window)
 }
 
@@ -920,6 +977,7 @@ mod metadata_tests {
         let args = HistoryWindowArgs {
             include_placement: false,
             outstanding_operation_ids: Vec::new(),
+            terminal_reply_id: None,
             thread_id: "thread".into(),
             include_observation: true,
             observe_node_ids: Vec::new(),

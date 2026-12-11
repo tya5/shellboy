@@ -1507,6 +1507,7 @@ mod tests {
             let history = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
                 include_placement: false,
                 outstanding_operation_ids: Vec::new(),
+                terminal_reply_id: None,
                 include_observation: false, observe_node_ids: Vec::new(), thread_id: thread,
                 items: true, ordinal: Some(0), node_id: None, expect_node_id: None,
                 before: 0, after: 40, excerpt_chars: 32,
@@ -1729,7 +1730,7 @@ mod tests {
             });
             let window = |ordinal, include_placement, outstanding_operation_ids| Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
                 thread_id: quiet_thread.clone(), ordinal, node_id: None, expect_node_id: None,
-                before: if ordinal == Some(0) { 0 } else { 99 }, after: 0, include_placement, outstanding_operation_ids, include_observation: true,
+                before: if ordinal == Some(0) { 0 } else { 99 }, after: 0, include_placement, outstanding_operation_ids, terminal_reply_id: None, include_observation: true,
                 observe_node_ids: Vec::new(), items: true, excerpt_chars: 0,
             });
             let publication = control.waits.keyed.subscribe([wake("fixture")]);
@@ -1869,6 +1870,13 @@ mod tests {
             assert!(saved["window"]["items"].as_array().unwrap().iter().any(|row| {
                 row["node_id"] == key && row["selection"]["ordinal"] == position
             }));
+            let Command::HistoryWindow(mut saved_args) = window(Some(0), true, vec![]) else { unreachable!() };
+            saved_args.terminal_reply_id = Some(key.into());
+            let (detached_saved, _) = invoke(Command::HistoryWindow(saved_args), None).await;
+            assert_eq!(detached_saved["placement"]["terminal"], serde_json::json!({
+                "reply_id": key, "state": "saved", "position": {"revision": detached_saved["revision"], "ordinal": position},
+            }));
+            assert!(detached_saved["items"].as_array().unwrap().iter().all(|row| row["node_id"] != key));
             let (saved_cut, _) = invoke(window(Some(position), true, vec![]), None).await;
             assert!(saved_cut["placement"].get("live").is_none());
             assert!(saved_cut["items"].as_array().unwrap().iter().any(|row| {
