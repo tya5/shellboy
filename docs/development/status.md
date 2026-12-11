@@ -1,5 +1,10 @@
 # Development status
 
+## Main update since the previous status checkpoint
+
+No Core Issues landed in this interval. The held v0.26.0 draft release notes were refreshed for protocol 109; this is not a published release.
+
+
 ## Recent main landings (#629, #630)
 
 - **Faster native test checks (#629):** Expensive synthetic-size, timing, and step-budget witnesses have been replaced with small outcome-focused tests. Native CI shards are derived from Cargo metadata and balanced using measured harness timings; retry and restart witnesses wait for the exact Run they exercise. No tests are skipped and job limits are unchanged.
