@@ -29,7 +29,6 @@ pub const OWN_SEND_CAPACITY: usize = 8;
 record!(HistoryWindowPlacement {
     instance_id: String,
     read_sequence: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")] input_placements: Vec<InputPlacement>,
     #[serde(skip_serializing_if = "Option::is_none")] live: Option<LiveReplyPlacement>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] outstanding_inputs: Vec<OutstandingInputPlacement>
 });
@@ -50,14 +49,8 @@ record!(ConversationObservation {
     instance_id: String,
     read_sequence: u64,
     window: HistoryWindow,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")] input_placements: Vec<InputPlacement>,
     #[serde(skip_serializing_if = "Option::is_none")] live: Option<LiveReply>,
     #[serde(skip_serializing_if = "Option::is_none")] painted: Option<ReplyDisposition>
-});
-record!(InputPlacement {
-    client_operation_id: String,
-    node_id: String,
-    ordinal: u64
 });
 record!(ReplyPosition {
     revision: u64,
@@ -65,7 +58,6 @@ record!(ReplyPosition {
 });
 record!(LiveReply {
     reply_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")] position: Option<ReplyPosition>,
     #[serde(skip_serializing_if = "Option::is_none")] input_through_node_id: Option<String>,
     start: u64, end: u64, text: String
 });

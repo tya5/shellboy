@@ -48,16 +48,6 @@ impl Control {
             .await;
         guard
     }
-    pub(super) fn record_attempt_end(
-        &self,
-        thread: &str,
-        attempt: &str,
-        outcome: shellboy_protocol::event_reply::EventAttemptOutcome,
-        output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
-    ) {
-        self.change_clock
-            .record_attempt_end(thread, attempt, outcome, output_limit);
-    }
     pub(super) async fn fence_terminal_status(&self, result: &Value) -> Result<(), ApiError> {
         let attempts = result
             .get("items")

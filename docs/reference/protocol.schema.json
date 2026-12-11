@@ -7914,12 +7914,6 @@
     },
     "HistoryWindowPlacement": {
       "properties": {
-        "input_placements": {
-          "items": {
-            "$ref": "#/definitions/InputPlacement"
-          },
-          "type": "array"
-        },
         "instance_id": {
           "type": "string"
         },
