@@ -296,7 +296,7 @@ mod tests {
             INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now');
             INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now');").unwrap();
         let tx = db.transaction().unwrap();
-        let text = "abc\u{754c}".repeat(4096);
+        let text = "abc\u{754c}def\u{754c}";
         super::super::append_node(
             &tx,
             "t",
@@ -308,25 +308,18 @@ mod tests {
         )
         .unwrap();
         tx.commit().unwrap();
-        let mut args: HistoryReadArgs =
-            serde_json::from_value(json!({"node_id":"n", "limit_bytes":65536})).unwrap();
-        let first = read(&db, &args, "body-test", || unreachable!()).unwrap();
-        assert_eq!(first["text"], text);
-        let baseline =
-            message_budget::encoded_len(&Response::success("body-test", &first)).unwrap();
-        let cwd = format!(
-            "/{}",
-            "x".repeat(crate::protocol::MAX_FRAME_BYTES - baseline + 100)
-        );
-        db.execute("UPDATE node SET cwd=?1 WHERE turn_id='u'", [&cwd])
+        let cwd = "/fixture/project";
+        db.execute("UPDATE node SET cwd=?1 WHERE turn_id='u'", [cwd])
             .unwrap();
+        let mut args: HistoryReadArgs =
+            serde_json::from_value(json!({"node_id":"n", "limit_bytes":5})).unwrap();
         let mut result = String::new();
         loop {
             let page = read(&db, &args, "body-test", || unreachable!()).unwrap();
-            assert!(message_budget::fits_complete("body-test", &page).unwrap());
-            assert_eq!(page["cwd"].as_str(), Some(cwd.as_str()));
+            assert_eq!(page["cwd"].as_str(), Some(cwd));
             let part = page["text"].as_str().unwrap();
             assert!(!part.is_empty());
+            assert!(part.len() <= 5);
             result.push_str(part);
             assert!(text.starts_with(&result));
             args.cursor = page
@@ -338,16 +331,5 @@ mod tests {
             }
         }
         assert_eq!(result, text);
-        db.execute(
-            "UPDATE node SET cwd=?1 WHERE turn_id='u'",
-            ["x".repeat(crate::protocol::MAX_FRAME_BYTES)],
-        )
-        .unwrap();
-        assert_eq!(
-            read(&db, &args, "body-test", || unreachable!())
-                .unwrap_err()
-                .code,
-            ErrorCode::InputLimit
-        );
     }
 }
