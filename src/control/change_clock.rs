@@ -1138,8 +1138,8 @@ impl Inner {
                 .filter(|permit| permit.attempt == entry.attempt && permit.admitted_seq <= upto);
             let declared = permit.is_some_and(|permit| {
                 permit.placement.is_some()
-                    && permit.placement_seq > after
-                    && permit.placement_seq <= upto
+                    && (permit.admitted_seq > after
+                        || (after < permit.placement_seq && permit.placement_seq <= upto))
             });
             let receive_age_ms = self
                 .reasoning_activity
@@ -1217,6 +1217,67 @@ mod tests {
             }) => (changes, more, cursor),
             _ => panic!("expected ready"),
         }
+    }
+
+    #[test]
+    fn older_page_declares_a_textless_reply_without_the_rewritten_position() {
+        use shellboy_protocol::history_reply::ReplyPosition;
+        let clock = ChangeClock::new(Wakes::default());
+        clock.reserve_positioned_reply(
+            "thread",
+            "run",
+            "turn",
+            "attempt",
+            "reply".into(),
+            Some((
+                ReplyPosition {
+                    revision: 1,
+                    ordinal: 0,
+                },
+                0,
+            )),
+        );
+        for i in 0..MAX_EVENT_CHANGES {
+            clock.record(&format!("change-{i}"));
+        }
+        // Model the current permit after a rewrite beyond the first page.
+        {
+            let mut inner = clock.lock();
+            inner.seq += 1;
+            let seq = inner.seq;
+            let permit = inner.replies.get_mut("thread").unwrap();
+            permit.placement_seq = seq;
+            permit.placement = Some((
+                ReplyPosition {
+                    revision: 2,
+                    ordinal: 1,
+                },
+                0,
+            ));
+        }
+        let Some(Poll::Ready {
+            text,
+            more: true,
+            cursor,
+            ..
+        }) = clock.poll(0, &[], true, false, false)
+        else {
+            panic!("expected a bounded page");
+        };
+        let [frame] = text.as_slice() else {
+            panic!("expected one declaration");
+        };
+        assert_eq!(frame.reply_id.as_deref(), Some("reply"));
+        assert!(frame.position_superseded && frame.position.is_none() && frame.deltas.is_empty());
+        let Some(Poll::Ready { text, .. }) = clock.poll(cursor, &[], true, false, false) else {
+            panic!("expected placement update");
+        };
+        let [frame] = text.as_slice() else {
+            panic!("expected one updated declaration");
+        };
+        assert_eq!(frame.reply_id.as_deref(), Some("reply"));
+        assert!(!frame.position_superseded);
+        assert_eq!(frame.position.as_ref().unwrap().revision, 2);
     }
 
     #[test]
