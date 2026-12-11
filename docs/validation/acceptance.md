@@ -1,5 +1,23 @@
 # Validation record
 
+## Core v0.26.0 release readiness
+
+The release preparation branch `task/core-release-0260` is based on Core `main`
+`8f17797edd96d0ca3b8859cfcc87bab76c718aaf`. Earlier source-cut evidence does not
+qualify the candidate. Before tagging, the
+[release candidate gate](../../scripts/release_candidate.py) requires both
+native shards on each of Ubuntu, Windows, and macOS and the independent macOS
+DB observation job in the ordinary landing CI run on the exact main SHA.
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| Source candidate | Untagged | Native IPC 110, owner DB schema 92, CLI contract 1. |
+| Hosted CI on the source cut | Docs only | [Run 48889876036](https://github.com/tya5/shellboy/actions/runs/48889876036) ran docs checks and skipped native jobs on `8f17797e`. |
+| Hosted CI on the earlier #632 landing source | Passed | [Run 48885253706](https://github.com/tya5/shellboy/actions/runs/48885253706) ran both native shards on Ubuntu, Windows, and macOS and the independent macOS DB observation job on `84382e5`. The subsequent push run [48889811743](https://github.com/tya5/shellboy/actions/runs/48889811743) reused the result and skipped those jobs. |
+| Hosted CI on the release candidate | Pending | No exact-main qualification recorded. |
+| Published packages, installation, upgrade and rollback | Not run | No archive, installed binary, v0.25.0 data upgrade or rollback verified. |
+| Physical-host and real-provider checks | Not run | No physical-host or live-provider qualification on this candidate. |
+
 ## Core v0.25.0 release readiness
 
 The release preparation branch `task/core-release-0250` uses Core `main` source
