@@ -186,7 +186,7 @@ pub(super) async fn adopt_answer(
             if !live {
                 let rejected = reject_adoption(&tx,&current,&attempt_id)?;
                 tx.commit()?;
-                if rejected { reply_clock.record_attempt_end(&current.thread, &attempt_id, EventAttemptOutcome::NotAdopted, end_limit); }
+                if rejected { reply_clock.settle_reply(&current.thread, &attempt_id, EventAttemptOutcome::NotAdopted, end_limit); }
                 return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
             }
             let Some(node) = reply_clock.reserved_reply(&current.thread, &attempt_id) else {
@@ -250,7 +250,7 @@ pub(super) async fn adopt_answer(
             };
             crate::attachments::mark_success_tx(&tx,&successful_attachments,&attempt_id).map_err(crate::storage::StorageError::from)?;
             tx.commit()?;
-            reply_clock.record_attempt_end(&current.thread, &attempt_id, EventAttemptOutcome::Adopted, end_limit);
+            reply_clock.settle_reply(&current.thread, &attempt_id, EventAttemptOutcome::Adopted, end_limit);
             use crate::control::wait::wakes::Key;
             if completed { wait_wakes.publish([Key::Turn(current.turn)]); }
             if !current.receipts.is_empty() { wait_wakes.publish([Key::CallerInput(current.thread)]); }

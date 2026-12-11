@@ -402,7 +402,7 @@ impl ChangeClock {
     pub(super) fn observe_reply(
         &self,
         thread: &str,
-    ) -> Option<(shellboy_protocol::history_reply::LiveReply, Option<u64>)> {
+    ) -> Option<shellboy_protocol::history_reply::LiveReply> {
         let inner = self.lock();
         let permit = inner.replies.get(thread)?;
         let entry = inner
@@ -411,10 +411,6 @@ impl ChangeClock {
             .filter(|entry| entry.attempt == permit.attempt);
         let mut reply = shellboy_protocol::history_reply::LiveReply {
             reply_id: permit.id.clone(),
-            position: permit
-                .placement
-                .as_ref()
-                .map(|(position, _)| position.clone()),
             input_through_node_id: None,
             start: 0,
             end: 0,
@@ -433,10 +429,7 @@ impl ChangeClock {
                 reply.text.push_str(&delta.text);
             }
         }
-        Some((
-            reply,
-            permit.placement.as_ref().map(|(_, notices)| *notices),
-        ))
+        Some(reply)
     }
 
     pub(crate) fn retire_reply(&self, thread: &str, attempt: &str) {
@@ -543,6 +536,17 @@ impl ChangeClock {
         self.wakes
             .publish([Key::Reasoning(Some(thread.into())), Key::Reasoning(None)]);
     }
+    pub(super) fn settle_reply(
+        &self,
+        thread: &str,
+        attempt: &str,
+        outcome: EventAttemptOutcome,
+        output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
+    ) {
+        self.finish_reply(thread, attempt, outcome, output_limit, None, true);
+    }
+
+    #[cfg(test)]
     pub(crate) fn record_attempt_end(
         &self,
         thread: &str,

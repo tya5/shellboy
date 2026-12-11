@@ -4,8 +4,7 @@
 
 `events.wait.live_text` includes the reserved `reply_id` and selected
 `position` for conversation attempts. `events.wait.attempt_ends` includes the
-same reply ID on settlement. `conversation.observe` exposes the current live
-placement and bounded selected input placements without a second stream.
+same reply ID on settlement. `conversation.observe` remains unchanged.
 `history.window` can opt in with `include_placement: true` to receive the
 placement fact in the same selected cut as its typed body items. Up to eight
 `outstanding_operation_ids` can request exact selected input positions without

@@ -1125,27 +1125,20 @@ A keyed `attempt_end` announces either `adopted` after History commit or
 `not_adopted`; stop Writing on adoption even if the saved body is not hydrated.
 A retry has a fresh ID. Forks copy only saved nodes, not live permits.
 
-An event position names the admission cut, not a permanent ordinal. For a
-changed or resynchronized selected cut, take the current `conversation.observe`
-window and its `live.position` together; Core supplies the replacement position
-rather than requiring arithmetic in the client. Success-only attachment notices
-reserve their preceding ordinals and appear only with successful adoption.
-
-`conversation.observe.input_placements` lists operation IDs, saved user node IDs
-and ordinals proved by that selected window (at most its 50 rows); the window's
-revision scopes them. An unconsumed accepted send has no selected placement and
-belongs in the Outbox, not the transcript. Absence in a narrow window is not
-proof that a send is queued. No new stream, retry, timer or per-client state is
-needed. See [the wire change](protocol-versions/next-622.md).
+An event position names the admission cut, not a permanent ordinal. Use the
+current owner-qualified `history.window` placement for a selected cut.
+Success-only attachment notices reserve their preceding ordinals and appear only
+with successful adoption. An unconsumed send belongs in the Outbox, not the
+transcript. See [the wire change](protocol-versions/next-622.md).
 
 Owners advertise `history.window.placement` for this extension. An owner
 without that capability continues to serve ordinary `history.window` reads.
 `history.window` with `include_placement: true` adds `placement` to the same
 selected cut as `items: true`. It carries the owner `instance_id`, a read
-sequence, selected `input_placements`, and the optional live reply ID and
+sequence, and the optional live reply ID and
 position at this window's revision. The live fact does not carry text and may
-refer to a position outside the returned slice. Input placements name only
-returned user rows. To settle an Outbox independently of paging, include up to
+refer to a position outside the returned slice. Ordinary rows retain their
+provenance. To settle an Outbox independently of paging, include up to
 8 `outstanding_operation_ids` with placement opt-in. `outstanding_inputs`
 returns the exact operation ID and selected `{node_id, ordinal}` or a null
 position (not consumed on this selected path). It includes no bodies outside
