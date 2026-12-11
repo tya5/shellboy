@@ -952,6 +952,7 @@ async fn attachment_edits_requalify_a_live_reply_without_moving_it() {
         let admitted = poll(&control, Some(&at), &[&thread], 0).await;
         let first = entry(&admitted, &thread).expect("textless admission");
         assert!(first["deltas"].as_array().unwrap().is_empty());
+        let attempt_id = first["attempt_id"].as_str().unwrap();
         let reply_id = first["reply_id"].as_str().unwrap();
         let ordinal = first["position"]["ordinal"].as_u64().unwrap();
         let mut revision = first["position"]["revision"].as_u64().unwrap();
@@ -989,7 +990,18 @@ async fn attachment_edits_requalify_a_live_reply_without_moving_it() {
         assert!(updated["position"]["revision"].as_u64().unwrap() > revision);
 
         provider.complete("done");
+        // Removing the file from selection does not cancel its accepted source.
+        // The driver delivers that source at the next safe Turn boundary.
+        fixture.next_request().await.complete("attachment observed");
         settled(&control, &thread).await;
+        let finished = poll(&control, Some(&cursor(&after_remove)), &[&thread], 0).await;
+        assert!(
+            finished["attempt_ends"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|end| end["attempt_id"] == attempt_id && end["outcome"] == "adopted")
+        );
         fixture.close().await;
     })
     .await;
