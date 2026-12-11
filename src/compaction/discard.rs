@@ -516,7 +516,6 @@ mod outcome_contract_tests {
         ));
     }
     pub(super) fn check_quarantine(validator: &jsonschema::Validator) {
-        let validator = jsonschema::validator_for(&schema).unwrap();
         let valid = json!({"phase":"closed_summary","elapsed_ms":17,"outcome":{"kind":"failed","reason":"provider_error","origin":"provider_response","http_status":401}});
         assert!(decode(&valid.to_string()).is_some());
         let paired = json!({"phase":"closed_summary","elapsed_ms":1,"outcome":{"kind":"failed","reason":"provider_error","origin":"provider_response","http_status":200,"provider_status":400,"provider_status_source":"stream_error_code"}});
