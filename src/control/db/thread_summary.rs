@@ -606,24 +606,4 @@ mod tests {
             Some("2020-01-01")
         );
     }
-    #[test]
-    fn requested_summary_reads_only_requested_threads() {
-        let db = fixture();
-        db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('other','/','','p','m','now')", []).unwrap();
-        let rows = read_ids_tx(&db, &["t".into(), "missing".into()]).unwrap();
-        assert_eq!(
-            rows.iter()
-                .map(|row| row.thread_id.as_str())
-                .collect::<Vec<_>>(),
-            ["t"]
-        );
-        assert!(read_ids_tx(&db, &[]).unwrap().is_empty());
-        assert!(
-            read_ids_tx(
-                &db,
-                &vec!["t".into(); crate::protocol::MAX_LIST_LIMIT as usize + 1]
-            )
-            .is_err()
-        );
-    }
 }

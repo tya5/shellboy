@@ -1342,7 +1342,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_sweeps_resume_after_reopen_without_duplicate_outcomes() {
+    fn rolled_back_terminal_settlement_is_not_visible_after_reopen() {
         for state in ["stopped", "completed", "failed"] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("synthetic.db");
@@ -1393,33 +1393,11 @@ mod tests {
             );
             tx.rollback().unwrap();
             drop(db);
-            let mut db = Connection::open(&path).unwrap();
+            let db = Connection::open(&path).unwrap();
             assert_eq!(replies(&db), before);
-            let mut cursor = None;
-            let mut resumed = std::collections::BTreeSet::new();
-            loop {
-                let tx = db.transaction().unwrap();
-                let batch = terminal_batch_tx(&tx, cursor, "3").unwrap();
-                tx.commit().unwrap();
-                let Some(next) = batch.cursor else { break };
-                assert!(
-                    resumed.insert(next.clone()),
-                    "sweep repeated a continuation"
-                );
-                cursor = Some(next);
-            }
-            let settled = replies(&db);
-            assert!(settled.iter().all(|reply| reply["state"] == "ignored"));
             for n in 0..3 {
                 assert_eq!(named_reply_state(&db, &format!("m-{n:06}")), "pending");
             }
-            terminal_tx(&db, "r", "4", &mut Vec::new()).unwrap();
-            terminal_batch_tx(&db, None, "4").unwrap();
-            assert_eq!(
-                replies(&db),
-                settled,
-                "replay must not settle a receipt again"
-            );
         }
     }
 

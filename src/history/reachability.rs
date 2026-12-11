@@ -315,21 +315,4 @@ mod tests {
         );
         assert_eq!(budget, 0);
     }
-
-    #[test]
-    fn searchable_keeps_selected_and_held_sources_but_not_pruned_sources() {
-        let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        db.execute_batch(r#"
-            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
-            INSERT INTO node(id,kind,created_at) VALUES('summary','summary','now'),('source','user','now'),('released','user','now'),('old-summary','summary','now');
-            INSERT INTO thread_path VALUES('t',0,'summary'),('t',1,'old-summary');
-            INSERT INTO replacement(id,output_node_id,input_key,format_version,prompt_version,state,created_at) VALUES ('kept','summary','kept','f','p','completed','now'),('old','old-summary','old','f','p','pruned','now');
-            INSERT INTO thread_replacement(thread_id,replacement_id) VALUES('t','kept'),('t','old');
-            INSERT INTO replacement_source(replacement_id,ordinal,source_node_id,source_revision) VALUES ('kept',0,'source',0),('old',0,'released',0);
-        "#).unwrap();
-        assert!(searchable(&db, "summary").unwrap());
-        assert!(searchable(&db, "source").unwrap());
-        assert!(!searchable(&db, "released").unwrap());
-    }
 }

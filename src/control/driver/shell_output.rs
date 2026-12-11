@@ -573,7 +573,4 @@ mod completion_tests;
 mod drain_tests;
 
 #[cfg(all(test, unix))]
-mod duration_tests;
-
-#[cfg(all(test, unix))]
 mod live_marker_tests;

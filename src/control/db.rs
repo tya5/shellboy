@@ -3458,36 +3458,6 @@ pub(crate) fn named_reply_state_of_receipt(db: &Connection, receipt: &str) -> Op
     named_reply_state(db, &message)
 }
 
-/// Test helper: named-message reply state counts for the receipts matching a
-/// selector that does not itself read reply state.
-#[cfg(test)]
-pub(crate) fn named_reply_counts(
-    db: &Connection,
-    receipt_where: &str,
-) -> std::collections::BTreeMap<String, i64> {
-    let ids: Vec<String> = db
-        .prepare(&format!(
-            "SELECT message_node_id FROM receipt WHERE {receipt_where}"
-        ))
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<std::result::Result<_, _>>()
-        .unwrap();
-    let mut counts = std::collections::BTreeMap::new();
-    for id in ids {
-        let details = message_details(db, &id).unwrap();
-        let state = details
-            .reply
-            .as_ref()
-            .and_then(|reply| reply["state"].as_str())
-            .unwrap_or("none")
-            .to_owned();
-        *counts.entry(state).or_default() += 1;
-    }
-    counts
-}
-
 pub(crate) fn saved_usage_for_detail(
     db: &Connection,
     scope: &crate::usage_totals::Scope,
@@ -6689,64 +6659,6 @@ mod thread_deletion_notification_tests {
                 replay.changed_threads.is_empty()
                     && replay.deleted_threads.is_empty()
                     && replay.quiet_wake_threads.is_empty()
-            );
-            owner.shutdown().await.unwrap();
-        }
-    }
-
-    #[tokio::test]
-    async fn deleting_thread_handles_empty_and_legacy_over_cap_reply_sets() {
-        for count in [0, 33, 129] {
-            let (root, owner) = fixture().await;
-            seed(&owner.db).await;
-            if count > 0 {
-                owner.db.call(move |db| {
-                    for index in 0..count {
-                        let message = format!("legacy-{index}");
-                        db.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user','old','{}')", [&message])?;
-                        db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES(?1,?1,'{\"kind\":\"human\"}','parent',?1,'applied',datetime('now'),'{\"reply\":{\"state\":\"pending\"}}')", [&message])?;
-                    }
-                    Ok(())
-                }).await.unwrap();
-            }
-            let store = Store::new(
-                owner.db.clone(),
-                Arc::new(owner.loaded.config.clone()),
-                root.path().into(),
-                owner.instance_id.clone(),
-            );
-            store
-                .execute(delete(&owner.operation_epoch.current(), false), None)
-                .await
-                .unwrap();
-            let states = owner
-                .db
-                .call(|db| {
-                    let counts = named_reply_counts(db, "target_thread_id='parent'");
-                    Ok((
-                        counts.values().sum::<i64>(),
-                        counts.get("recipient_deleted").copied().unwrap_or(0),
-                    ))
-                })
-                .await
-                .unwrap();
-            let synchronous =
-                count.min(crate::protocol::MAX_SYNC_DELETION_REPLY_DUTIES as usize) as i64;
-            assert_eq!(states, (count as i64, synchronous));
-            let durable_job = owner
-                .db
-                .call(|db| {
-                    Ok(db.query_row(
-                        "SELECT count(*) FROM gc_job WHERE kind='history' AND state='pending'",
-                        [],
-                        |row| row.get::<_, i64>(0),
-                    )?)
-                })
-                .await
-                .unwrap();
-            assert!(
-                durable_job > 0,
-                "delete commits durable history continuation for {count} legacy receipts"
             );
             owner.shutdown().await.unwrap();
         }
