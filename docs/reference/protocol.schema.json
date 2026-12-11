@@ -92,6 +92,7 @@
       "enum": [
         "not_signed_in",
         "selection_refused",
+        "saved_session_load_failed",
         "agent_exited",
         "refused"
       ],
@@ -5546,6 +5547,9 @@
               "type": "null"
             }
           ]
+        },
+        "session_started_fresh": {
+          "type": "boolean"
         },
         "usage": {
           "anyOf": [
