@@ -1146,6 +1146,13 @@ the slice. A longer list receives `input_limit`. The ordinary limits for History
 `include_observation` still apply. Without opt-in the field is omitted;
 `conversation.observe` keeps its existing contract and limit.
 
+With the placement opt-in, `terminal_reply_id` requests the disposition of one
+exact reply key. `placement.terminal` reports `saved` with the current selected
+position (or null if no longer selected), or `not_kept` from the same committed
+terminal publication as `events.wait`. If neither durable selected membership
+nor a retained terminal fact is available, the field is omitted; absence is
+not retirement.
+
 ## Live reasoning activity on `events.wait` (#275)
 
 With `include_reasoning_activity` (`shellboy events wait --reasoning-activity`), `reasoning_activity` reports the active model request attempts for the selected Threads, including attempts that have not emitted text yet. Each entry is `{thread_id, attempt_id, elapsed_ms, received_bytes?}`. Presence means the request attempt has started; elapsed time is monotonic time since the local streaming attempt began, not a claim about provider-side scheduling. `received_bytes` is omitted until a reasoning delta is observed, then reports cumulative UTF-8 bytes received in reasoning deltas (not tokens); providers that supply no reasoning text or token count remain unknown. Reasoning content is never included in this field. An attempt retry gets a new ID; a finished attempt disappears. Activity uses the existing 16-attempt in-memory bound and is removed on stream completion/cancellation; it adds no persistence, queue, or worker. Timeout responses include the latest elapsed observation, so clients can use their own monotonic clock between polls. The additive field is covered by the `events.reasoning_activity` protocol capability; clients must check `Welcome.capabilities` before relying on it.

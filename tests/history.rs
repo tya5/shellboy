@@ -568,6 +568,7 @@ async fn history_metadata_links_real_executions_and_preserves_fork_origin() {
                 &shellboy::protocol::HistoryWindowArgs {
                     include_placement: false,
                     outstanding_operation_ids: Vec::new(),
+                    terminal_reply_id: None,
                     include_observation: false,
                     observe_node_ids: Vec::new(),
                     items: false,

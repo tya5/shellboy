@@ -313,6 +313,7 @@ impl Compactor {
             .map(|(index, payload)| (*index, payload.clone()))
             .collect();
         let admission = self.replacement_admission.clone();
+        let reply_clock = self.reply_clock.clone();
         self.database.call(move |db| {
             let tx = db.transaction()?;
             if cancel.is_cancelled() { return Err(StorageError::from(invalid("Context edit cancelled before adoption"))); }
@@ -350,7 +351,7 @@ impl Compactor {
             }
             let result = ContextEditResult { compact: CompactResult { spilled_groups: spilled, source_nodes: original_ids.len(), original_node_ids: original_ids, ..Default::default() }, before_characters: before, after_characters: plan.after,  omitted_nodes: sources.len(), marker_node_id: marker, changed_suffix_characters: cache_invalidated, warnings };
             history::select_path(&tx, &snapshot.thread, snapshot.revision, &path, &timestamp())?;
-            tx.commit()?;
+            crate::control::ChangeClock::commit_selected_path(reply_clock.as_deref(), tx, &snapshot.thread)?;
             Ok(result)
         }).await.map_err(storage_error)
     }

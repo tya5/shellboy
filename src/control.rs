@@ -461,7 +461,8 @@ impl Control {
             store.clients.clone(),
             index.replacement_admission(),
         )
-        .with_owner_instance(owner.instance_id.clone(), owner_lifetime.clone());
+        .with_owner_instance(owner.instance_id.clone(), owner_lifetime.clone())
+        .with_reply_clock(store.change_clock.clone());
         let attachments = Arc::new(crate::attachments::AttachmentService::new(
             owner.db.clone(),
             &config,

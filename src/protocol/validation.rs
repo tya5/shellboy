@@ -900,6 +900,14 @@ impl ValidateArgument for HistoryWindowArgs {
                 ),
             ));
         }
+        if let Some(key) = &self.terminal_reply_id {
+            if !self.include_placement {
+                return Err(invalid("terminal_reply_id needs include_placement"));
+            }
+            if key.len() != 36 || uuid::Uuid::parse_str(key).is_err() {
+                return Err(invalid("Invalid terminal reply ID"));
+            }
+        }
         if !self.outstanding_operation_ids.is_empty() && !self.include_placement {
             return Err(invalid("outstanding_operation_ids needs include_placement"));
         }

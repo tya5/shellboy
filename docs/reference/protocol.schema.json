@@ -7234,6 +7234,53 @@
       ],
       "type": "object"
     },
+    "HistoryReplyTerminal": {
+      "oneOf": [
+        {
+          "properties": {
+            "position": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ReplyPosition"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "const": "saved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "not_kept",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "reply_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reply_id"
+      ],
+      "type": "object"
+    },
     "HistorySearchArgs": {
       "additionalProperties": false,
       "properties": {
@@ -7578,6 +7625,12 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "terminal_reply_id": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "thread_id": {
           "type": "string"
@@ -7937,6 +7990,16 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "terminal": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HistoryReplyTerminal"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

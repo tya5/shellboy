@@ -444,6 +444,7 @@ mod items_source_guard_tests {
         crate::protocol::HistoryWindowArgs {
             include_placement: false,
             outstanding_operation_ids: Vec::new(),
+            terminal_reply_id: None,
             include_observation: false,
             observe_node_ids: Vec::new(),
             thread_id: "t".into(),

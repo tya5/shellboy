@@ -70,6 +70,20 @@ struct AttemptText {
     floor: u64,
 }
 
+impl AttemptText {
+    fn empty(attempt: &str) -> Self {
+        Self {
+            attempt: attempt.into(),
+            input_through_node_id: None,
+            input_operation_id: None,
+            deltas: VecDeque::new(),
+            charged: 0,
+            public_end: 0,
+            floor: 0,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     seq: u64,
@@ -358,13 +372,16 @@ impl ChangeClock {
         placement: Option<(shellboy_protocol::history_reply::ReplyPosition, u64)>,
     ) {
         let mut inner = self.lock();
-        let published = placement.is_some();
-        if published {
-            inner.seq += 1;
-        }
-        let seq = inner.seq;
         inner.reasoning_activity.remove(thread);
         inner.text.remove(thread);
+        let published = placement.is_some() && inner.text.len() < MAX_LIVE_TEXT_ATTEMPTS;
+        if published {
+            inner.seq += 1;
+            inner
+                .text
+                .insert(thread.into(), AttemptText::empty(attempt));
+        }
+        let seq = inner.seq;
         inner.replies.insert(
             thread.into(),
             ReplyPermit {
@@ -392,11 +409,68 @@ impl ChangeClock {
             .map(|permit| permit.id.clone())
     }
 
-    pub(super) fn positioned_reply(&self, thread: &str) -> Option<(String, u64)> {
+    pub(crate) fn commit_selected_path(
+        clock: Option<&Self>,
+        tx: rusqlite::Transaction<'_>,
+        thread: &str,
+    ) -> Result<(), crate::storage::StorageError> {
+        let Some(clock) = clock else {
+            return Ok(tx.commit()?);
+        };
+        let mut inner = clock.lock();
+        let Some((old, notices)) = inner
+            .replies
+            .get(thread)
+            .and_then(|permit| permit.placement.as_ref())
+        else {
+            drop(inner);
+            return Ok(tx.commit()?);
+        };
+        let position = crate::history::next_reply_position(&tx, thread, *notices)?;
+        let changed = old.revision != position.revision || old.ordinal != position.ordinal;
+        tx.commit()?;
+        if changed {
+            inner.seq += 1;
+            let seq = inner.seq;
+            if let Some(permit) = inner.replies.get_mut(thread) {
+                if let Some((old, _)) = &mut permit.placement {
+                    *old = position;
+                }
+                permit.seq = seq;
+            }
+            drop(inner);
+            clock
+                .wakes
+                .publish([Key::Live(Some(thread.into())), Key::Live(None)]);
+        }
+        Ok(())
+    }
+
+    pub(super) fn selected_reply_facts(
+        &self,
+        thread: &str,
+        key: Option<&str>,
+    ) -> (
+        Option<shellboy_protocol::history_reply::LiveReplyPlacement>,
+        Option<EventAttemptOutcome>,
+    ) {
         let inner = self.lock();
-        let permit = inner.replies.get(thread)?;
-        let (_, notices) = permit.placement.as_ref()?;
-        Some((permit.id.clone(), *notices))
+        let live = inner.replies.get(thread).and_then(|permit| {
+            let (position, _) = permit.placement.as_ref()?;
+            Some(shellboy_protocol::history_reply::LiveReplyPlacement {
+                reply_id: permit.id.clone(),
+                position: position.clone(),
+            })
+        });
+        let terminal = key.and_then(|key| {
+            inner
+                .attempt_ends
+                .iter()
+                .rev()
+                .find(|end| end.thread_id == thread && end.reply_id.as_deref() == Some(key))
+                .map(|end| end.outcome)
+        });
+        (live, terminal)
     }
 
     pub(super) fn observe_reply(
@@ -523,13 +597,9 @@ impl ChangeClock {
         inner.text.insert(
             thread.into(),
             AttemptText {
-                attempt: attempt.into(),
                 input_through_node_id,
                 input_operation_id,
-                deltas: VecDeque::new(),
-                charged: 0,
-                public_end: 0,
-                floor: 0,
+                ..AttemptText::empty(attempt)
             },
         );
         drop(inner);
@@ -612,6 +682,12 @@ impl ChangeClock {
             .is_some_and(|live| live.attempt == attempt)
         {
             inner.reasoning_activity.remove(thread);
+        }
+        if inner
+            .text
+            .get(thread)
+            .is_some_and(|live| live.attempt == attempt)
+        {
             inner.text.remove(thread);
         }
         inner.attempt_ends.push_back(EventAttemptEnd {
@@ -808,7 +884,7 @@ impl ChangeClock {
     ) -> (u64, Vec<EventLiveText>, Vec<EventReasoningActivity>) {
         let inner = self.lock();
         let text = if include_text {
-            inner.live_text(0, inner.seq, filter)
+            inner.live_text(0, inner.seq, filter).0
         } else {
             Vec::new()
         };
@@ -834,7 +910,7 @@ impl ChangeClock {
         }
         if after < inner.floor || (include_text && after < inner.attempt_end_floor) {
             let text = if include_text {
-                inner.live_text(0, inner.seq, filter)
+                inner.live_text(0, inner.seq, filter).0
             } else {
                 Vec::new()
             };
@@ -936,10 +1012,10 @@ impl ChangeClock {
             more = true;
         }
         let mark = |seq: Option<u64>| seq.is_some_and(|seq| seq > after && seq <= cursor);
-        let text = if include_text {
+        let (text, reply_declared) = if include_text {
             inner.live_text(after, cursor, filter)
         } else {
-            Vec::new()
+            (Vec::new(), false)
         };
         let (reasoning_activity, reasoning_changed) = if include_reasoning_activity {
             inner.reasoning_activity_since(filter, after, cursor)
@@ -960,13 +1036,6 @@ impl ChangeClock {
         } else {
             Vec::new()
         };
-        let reply_declared = include_text
-            && inner.replies.iter().any(|(thread, permit)| {
-                permit.placement.is_some()
-                    && permit.seq > after
-                    && permit.seq <= cursor
-                    && (filter.is_empty() || filter.contains(thread))
-            });
         Some(Poll::Ready {
             changes,
             more,
@@ -1056,10 +1125,17 @@ impl Inner {
 
     /// Every live attempt in the filter with its text in `(after, upto]`. Adjacent
     /// deltas of one kind merge; a listed attempt with no text is still live.
-    fn live_text(&self, after: u64, upto: u64, filter: &[String]) -> Vec<EventLiveText> {
+    fn live_text(&self, after: u64, upto: u64, filter: &[String]) -> (Vec<EventLiveText>, bool) {
         let mut attempts = Vec::new();
+        let mut declaration_changed = false;
         let now = std::time::Instant::now();
         for (thread, entry) in &self.text {
+            let permit = self
+                .replies
+                .get(thread)
+                .filter(|permit| permit.attempt == entry.attempt && permit.seq <= upto);
+            let declared =
+                permit.is_some_and(|permit| permit.placement.is_some() && permit.seq > after);
             let receive_age_ms = self
                 .reasoning_activity
                 .get(thread)
@@ -1071,13 +1147,15 @@ impl Inner {
                 });
             // Admission reserves capacity, but is not itself a received text delta.
             // Retired deltas retain a floor, so their empty/gap entries stay visible.
-            if entry.deltas.is_empty() && entry.floor == 0 && receive_age_ms.is_none() {
+            if !declared && entry.deltas.is_empty() && entry.floor == 0 && receive_age_ms.is_none()
+            {
                 continue;
             }
 
             if !filter.is_empty() && !filter.iter().any(|wanted| wanted == thread) {
                 continue;
             }
+            declaration_changed |= declared;
             let mut deltas: Vec<EventTextDelta> = Vec::new();
             let start = entry.deltas.partition_point(|delta| delta.seq <= after);
             for delta in entry.deltas.range(start..) {
@@ -1098,10 +1176,6 @@ impl Inner {
                     }),
                 }
             }
-            let permit = self
-                .replies
-                .get(thread)
-                .filter(|permit| permit.attempt == entry.attempt);
             attempts.push(EventLiveText {
                 thread_id: thread.clone(),
                 attempt_id: entry.attempt.clone(),
@@ -1116,39 +1190,8 @@ impl Inner {
                 deltas,
             });
         }
-        for (thread, permit) in &self.replies {
-            let Some((position, _)) = &permit.placement else {
-                continue;
-            };
-            if permit.seq <= after
-                || permit.seq > upto
-                || (!filter.is_empty() && !filter.contains(thread))
-                || self.text.get(thread).is_some_and(|entry| {
-                    entry.attempt == permit.attempt
-                        && (!entry.deltas.is_empty()
-                            || entry.floor != 0
-                            || self
-                                .reasoning_activity
-                                .get(thread)
-                                .is_some_and(|active| active.last_receive.is_some()))
-                })
-            {
-                continue;
-            }
-            attempts.push(EventLiveText {
-                thread_id: thread.clone(),
-                attempt_id: permit.attempt.clone(),
-                reply_id: Some(permit.id.clone()),
-                position: Some(position.clone()),
-                input_through_node_id: None,
-                input_operation_id: None,
-                receive_age_ms: None,
-                gap: false,
-                deltas: Vec::new(),
-            });
-        }
         attempts.sort_by(|a, b| a.thread_id.cmp(&b.thread_id));
-        attempts
+        (attempts, declaration_changed)
     }
 }
 
@@ -1167,6 +1210,47 @@ mod tests {
             }) => (changes, more, cursor),
             _ => panic!("expected ready"),
         }
+    }
+
+    #[test]
+    fn declaration_budget_does_not_affect_saved_identity_or_exact_retirement() {
+        use shellboy_protocol::history_reply::ReplyPosition;
+        let clock = ChangeClock::new(Wakes::default());
+        for n in 0..=MAX_LIVE_TEXT_ATTEMPTS {
+            clock.reserve_positioned_reply(
+                &n.to_string(),
+                "run",
+                "turn",
+                "attempt",
+                format!("reply-{n}"),
+                Some((
+                    ReplyPosition {
+                        revision: 1,
+                        ordinal: 0,
+                    },
+                    0,
+                )),
+            );
+        }
+        let extra = MAX_LIVE_TEXT_ATTEMPTS.to_string();
+        assert_eq!(
+            clock.reserved_reply(&extra, "attempt"),
+            Some(format!("reply-{extra}"))
+        );
+        let Some(Poll::Ready { text, cursor, .. }) = clock.poll(0, &[], true, false, false) else {
+            panic!("live page");
+        };
+        assert_eq!(text.len(), MAX_LIVE_TEXT_ATTEMPTS);
+        assert!(!text.iter().any(|frame| frame.thread_id == extra));
+        clock.retire_turn_reply("0", "turn");
+        clock.settle_reply("0", "attempt", EventAttemptOutcome::NotAdopted, None);
+        let Some(Poll::Ready { attempt_ends, .. }) =
+            clock.poll(cursor, &["0".into()], true, false, false)
+        else {
+            panic!("terminal page");
+        };
+        assert_eq!(attempt_ends.len(), 1);
+        assert_eq!(attempt_ends[0].reply_id.as_deref(), Some("reply-0"));
     }
 
     #[test]
