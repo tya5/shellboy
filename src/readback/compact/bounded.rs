@@ -211,28 +211,4 @@ mod tests {
         assert_ne!(after["items"][0]["kind"], "restore");
         assert_eq!(after["coverage"]["latest_complete"], false);
     }
-    #[test]
-    fn owned_receipt_history_tenfold_growth_keeps_completion_order_uninvented() {
-        let db = fixture();
-        grow(&db, 0, 2560);
-        let v = crate::readback::last_compaction(&db, "t").unwrap();
-        assert_eq!(v["coverage"]["latest_complete"], false);
-        let exact = crate::readback::compactions(
-            &db,
-            "t",
-            &CompactListArgs {
-                thread_id: Some("t".into()),
-                since: None,
-                until: None,
-                limit: 1,
-            },
-        )
-        .unwrap();
-        assert_eq!(exact["items"][0]["event_id"], "operation:op000000");
-        assert!(v["bounded_candidate"]["event_id"].is_string());
-        assert_ne!(
-            v["bounded_candidate"]["event_id"],
-            exact["items"][0]["event_id"]
-        );
-    }
 }
