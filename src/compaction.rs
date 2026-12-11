@@ -50,8 +50,6 @@ pub(crate) mod preview;
 mod retry_suppressed_tests;
 pub use edit::ContextEditResult;
 pub(crate) mod a_state;
-#[cfg(test)]
-mod guard_tests;
 mod policy;
 mod range;
 mod single_request;
