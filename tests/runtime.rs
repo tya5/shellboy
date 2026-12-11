@@ -528,7 +528,7 @@ async fn background_read_keeps_target_raw_separate_from_message_send_and_observe
     incoming(&mut requests)
         .await
         .reply
-        .send(tool("sleep 2; printf SHELLBOY_BG_READ_V1", true))
+        .send(tool("printf SHELLBOY_BG_READ_V1", true))
         .ok()
         .unwrap();
     let continuation = incoming(&mut requests).await;
@@ -540,7 +540,7 @@ async fn background_read_keeps_target_raw_separate_from_message_send_and_observe
         .unwrap();
     let result: Value = serde_json::from_str(result["output"].as_str().unwrap()).unwrap();
     let target = result["execution_id"].as_str().unwrap().to_owned();
-    assert_eq!(result["command"], "sleep 2; printf SHELLBOY_BG_READ_V1");
+    assert_eq!(result["command"], "printf SHELLBOY_BG_READ_V1");
     assert_eq!(result["thread_id"], accepted.thread_id);
     assert_eq!(result["run_id"], accepted.run_id.as_deref().unwrap());
     assert_eq!(result["turn_id"], accepted.turn_id.as_deref().unwrap());

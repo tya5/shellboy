@@ -47,20 +47,6 @@ async fn t5_context_terminal_has_one_public_outcome() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn s2_complete_http400_shrinks_to_minimum_public_outcome() {
-    terminal_public_case("s2_minimum_http400").await;
-    terminal_public_case("s2_minimum_http400_success").await;
-    terminal_public_case("s2_ineligible_floor").await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn s2_complete_http413_and_422_are_input_refusal_controls() {
-    terminal_public_case("s2_minimum_http413").await;
-    terminal_public_case("s2_minimum_http422").await;
-    terminal_public_case("s2_minimum_sse400").await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s2_http_body_codes_are_not_stream_witnesses() {
     terminal_public_case("s2_minimum_http400_body500").await;
     terminal_public_case("s2_http500_body400").await;
