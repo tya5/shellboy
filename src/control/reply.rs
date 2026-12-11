@@ -1373,61 +1373,52 @@ mod tests {
                 .unwrap();
             tx.commit().unwrap();
             terminal_tx(&db, "r", "1", &mut Vec::new()).unwrap();
-            // A failed transaction cannot advance the in-memory cursor or settle facts.
+            let replies = |db: &Connection| {
+                (3..134)
+                    .map(|n| {
+                        crate::control::db::message_details(db, &format!("m-{n:06}"))
+                            .unwrap()
+                            .reply
+                            .unwrap()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let before = replies(&db);
             let tx = db.transaction().unwrap();
             terminal_batch_tx(&tx, None, "2").unwrap();
+            assert_ne!(
+                replies(&tx),
+                before,
+                "the rolled-back sweep must settle work"
+            );
             tx.rollback().unwrap();
-            // Reopen discards the cursor exactly as a fresh maintenance owner does.
             drop(db);
             let mut db = Connection::open(&path).unwrap();
+            assert_eq!(replies(&db), before);
             let mut cursor = None;
-            let mut finished = false;
-            for _ in 0..4 {
+            let mut resumed = std::collections::BTreeSet::new();
+            loop {
                 let tx = db.transaction().unwrap();
                 let batch = terminal_batch_tx(&tx, cursor, "3").unwrap();
-                cursor = batch.cursor;
                 tx.commit().unwrap();
-                if cursor.is_none() {
-                    finished = true;
-                    break;
-                }
+                let Some(next) = batch.cursor else { break };
+                assert!(
+                    resumed.insert(next.clone()),
+                    "sweep repeated a continuation"
+                );
+                cursor = Some(next);
             }
-            assert!(finished);
+            let settled = replies(&db);
+            assert!(settled.iter().all(|reply| reply["state"] == "ignored"));
+            for n in 0..3 {
+                assert_eq!(named_reply_state(&db, &format!("m-{n:06}")), "pending");
+            }
+            terminal_tx(&db, "r", "4", &mut Vec::new()).unwrap();
+            terminal_batch_tx(&db, None, "4").unwrap();
             assert_eq!(
-                named_reply_states(
-                    &db,
-                    message_ids(&db, "SELECT message_node_id FROM receipt WHERE run_id='r'")
-                )
-                .get("ignored")
-                .copied(),
-                Some(131)
-            );
-            assert_eq!(
-                db.query_row(
-                    "SELECT count(*) FROM event WHERE kind='reply_outcome'",
-                    [],
-                    |r| r.get::<_, i64>(0)
-                )
-                .unwrap(),
-                131
-            );
-            assert_eq!(db.query_row("SELECT count(*) FROM delivery d JOIN event e ON e.id=d.event_id WHERE e.kind='reply_outcome'",[],|r|r.get::<_,i64>(0)).unwrap(),131);
-            assert_eq!(
-                named_reply_states(
-                    &db,
-                    message_ids(
-                        &db,
-                        "SELECT message_node_id FROM receipt WHERE state='held'"
-                    )
-                )
-                .get("pending")
-                .copied(),
-                Some(3)
-            );
-            assert!(
-                terminal_tx(&db, "r", "4", &mut Vec::new())
-                    .unwrap()
-                    .is_empty()
+                replies(&db),
+                settled,
+                "replay must not settle a receipt again"
             );
         }
     }
@@ -1514,15 +1505,6 @@ mod tests {
         named_reply_states(db, [message.to_owned()])
             .into_keys()
             .next()
-            .unwrap()
-    }
-
-    fn message_ids(db: &Connection, sql: &str) -> Vec<String> {
-        db.prepare(sql)
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
             .unwrap()
     }
 

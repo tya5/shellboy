@@ -3697,60 +3697,57 @@ async fn startup_maintenance_settles_terminal_reply_backlog_beyond_one_batch() {
     }).await.unwrap();
     // No stop command or run-ended signal: a fresh maintenance start finds durable work.
     control.start().await.unwrap();
-    let mut seen_http = false;
-    watchdog("bounded terminal startup sweep", async {
-        loop {
-            let settled = control
-                .store
-                .database
-                .call(|db| {
-                    let ids: Vec<String> = db
-                        .prepare(
-                            "SELECT message_node_id FROM receipt WHERE run_id='terminal-backlog'",
-                        )?
-                        .query_map([], |r| r.get(0))?
-                        .collect::<Result<_, _>>()?;
-                    let mut ignored = 0_i64;
-                    for id in ids {
-                        ignored += i64::from(
-                            shellboy::control::db::message_details(db, &id)?
-                                .reply
-                                .is_some_and(|reply| reply["state"] == "ignored"),
-                        );
-                    }
-                    Ok(ignored)
-                })
-                .await
-                .unwrap();
-            if settled == 129 && seen_http {
-                break;
-            }
-            tokio::select! {
-                request=incoming_requests.recv()=>{
-                    let request=request.unwrap();
-                    assert!(request.body["input"].to_string().contains("reply_outcome"));
-                    seen_http=true;
-                    request.reply.send(final_answer("terminal backlog observed")).ok().unwrap();
+    let expected = (0..129)
+        .map(|n| format!("backlog-{n}"))
+        .collect::<std::collections::HashSet<_>>();
+    let mut observed = std::collections::HashSet::new();
+    watchdog(
+        "terminal startup sweep delivers every saved outcome",
+        async {
+            while observed != expected {
+                let request = incoming_requests.recv().await.unwrap();
+                let mut delivered = std::collections::HashSet::new();
+                let notices = request.body["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|item| item["content"].as_array())
+                    .flatten()
+                    .filter_map(|part| part["text"].as_str()?.strip_prefix("Shellboy event v1: "))
+                    .map(|notice| serde_json::from_str::<Value>(notice).unwrap())
+                    .filter(|notice| notice["kind"] == "reply_outcome");
+                for notice in notices {
+                    let id = notice["payload"]["message_id"].as_str().unwrap().to_owned();
+                    assert_eq!(notice["payload"]["state"], "ignored");
+                    assert!(expected.contains(&id), "unexpected outcome: {notice}");
+                    assert!(
+                        delivered.insert(id.clone()),
+                        "duplicate outcome in sender input: {notice}"
+                    );
+                    observed.insert(id);
                 }
-                _=tokio::task::yield_now()=>{}
+                request
+                    .reply
+                    .send(final_answer("terminal backlog observed"))
+                    .ok()
+                    .unwrap();
             }
-        }
-    })
+        },
+    )
     .await
     .unwrap();
-    assert_eq!(
-        control
-            .store
-            .database
-            .call(|db| Ok(db.query_row(
-                "SELECT count(*) FROM event WHERE kind='reply_outcome'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )?))
-            .await
-            .unwrap(),
-        129
-    );
+    control
+        .store
+        .database
+        .call(move |db| {
+            for id in expected {
+                let receipt = shellboy::control::db::message_details(db, &id)?;
+                assert_eq!(receipt.reply.unwrap()["state"], "ignored", "{id}");
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
     close(control, owner, server).await;
 }
 
