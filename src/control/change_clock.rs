@@ -1237,7 +1237,7 @@ mod tests {
                 0,
             )),
         );
-        for i in 0..MAX_EVENT_CHANGES {
+        for i in 0..=MAX_EVENT_CHANGES {
             clock.record(&format!("change-{i}"));
         }
         // Model the current permit after a rewrite beyond the first page.
