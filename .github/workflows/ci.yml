@@ -473,6 +473,9 @@ jobs:
     if: inputs.shell_output_repeats == true
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      BASELINE_BINARY_OUTPUT_TEST: runtime::slow_database_batches_binary_shell_output_without_losing_natural_exit_tail
+      CANDIDATE_BINARY_OUTPUT_TEST: runtime::binary_shell_output_survives_natural_exit
     steps:
       - uses: actions/checkout@v4
         with:
@@ -508,22 +511,22 @@ jobs:
         continue-on-error: true
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/shared-target/main
-        run: python3 current/scripts/dev/repeat-shell-output-tests.py --source main --output evidence/main --count ${{ inputs.shell_output_repeat_count }}
+        run: python3 current/scripts/dev/repeat-shell-output-tests.py --source main --binary-output-test "$BASELINE_BINARY_OUTPUT_TEST" --output evidence/main --count ${{ inputs.shell_output_repeat_count }}
       - name: Repeat both regressions on v0.8.0
         continue-on-error: true
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/shared-target/v0.8.0
-        run: python3 current/scripts/dev/repeat-shell-output-tests.py --source v0.8.0 --output evidence/v0.8.0 --count ${{ inputs.shell_output_repeat_count }}
+        run: python3 current/scripts/dev/repeat-shell-output-tests.py --source v0.8.0 --binary-output-test "$BASELINE_BINARY_OUTPUT_TEST" --output evidence/v0.8.0 --count ${{ inputs.shell_output_repeat_count }}
       - name: Repeat both regressions before #201 instrumentation
         continue-on-error: true
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/shared-target/pre-instrumentation
-        run: python3 current/scripts/dev/repeat-shell-output-tests.py --source pre-instrumentation --output evidence/pre-instrumentation --count ${{ inputs.shell_output_repeat_count }}
+        run: python3 current/scripts/dev/repeat-shell-output-tests.py --source pre-instrumentation --binary-output-test "$BASELINE_BINARY_OUTPUT_TEST" --output evidence/pre-instrumentation --count ${{ inputs.shell_output_repeat_count }}
       - name: Repeat both regressions on candidate
         continue-on-error: true
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/shared-target/candidate
-        run: python3 current/scripts/dev/repeat-shell-output-tests.py --source current --output evidence/candidate --count ${{ inputs.shell_output_repeat_count }}
+        run: python3 current/scripts/dev/repeat-shell-output-tests.py --source current --binary-output-test "$CANDIDATE_BINARY_OUTPUT_TEST" --output evidence/candidate --count ${{ inputs.shell_output_repeat_count }}
       - name: Require complete exact-source evidence
         env:
           REPEAT_COUNT: ${{ inputs.shell_output_repeat_count }}
@@ -539,6 +542,9 @@ jobs:
               assert result['sha'] == sha, result
               assert result['count'] == int(os.environ['REPEAT_COUNT']), result
               assert not result.get('build_exit'), result
+              selector = 'CANDIDATE_BINARY_OUTPUT_TEST' if name == 'candidate' else 'BASELINE_BINARY_OUTPUT_TEST'
+              expected = {os.environ[selector], 'shell::leading_dash_command_is_a_script_not_a_bash_option'}
+              assert set(result['tests']) == result['results'].keys() == result['failures'].keys() == expected, result
               assert all(len(items) == result['count'] for items in result['results'].values()), result
               if name == 'candidate':
                   assert not any(result['failures'].values()), result
