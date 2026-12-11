@@ -1,5 +1,11 @@
 # Development status
 
+## Recent main updates (#631, #633)
+
+- **Shorter CI tests (#631):** The #629 cleanup continues by removing or simplifying remaining slow internal witnesses while retaining small public-outcome checks and controlled-clock behavior; the goal is to keep tests to a few seconds without skipping coverage.
+- **Publication practice (#633):** The release guide now reflects the recorded hosted three-OS qualification and batched landing flow, including the macOS database-observation job, rather than requiring a redundant full local check.
+
+
 ## Delegated agent session continuity (#632)
 
 When a delegated Turn starts a fresh backend session despite an existing binding, Core records a notice after the answer. A failed session load is reported as a typed failure instead of silently falling back to a new session.
