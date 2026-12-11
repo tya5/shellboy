@@ -4865,6 +4865,12 @@
             }
           ]
         },
+        "reply_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "seq": {
           "format": "uint64",
           "minimum": 0,
@@ -4958,11 +4964,30 @@
             "null"
           ]
         },
+        "position": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReplyPosition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "position_superseded": {
+          "type": "boolean"
+        },
         "receive_age_ms": {
           "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "reply_id": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -11941,6 +11966,25 @@
           "type": "object"
         }
       ]
+    },
+    "ReplyPosition": {
+      "properties": {
+        "ordinal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revision",
+        "ordinal"
+      ],
+      "type": "object"
     },
     "ReportedSelection": {
       "additionalProperties": false,
