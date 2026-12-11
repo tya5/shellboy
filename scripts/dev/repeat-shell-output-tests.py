@@ -9,15 +9,11 @@ import subprocess
 import shutil
 import sys
 
-TESTS = (
-    'runtime::binary_shell_output_survives_natural_exit',
-    'shell::leading_dash_command_is_a_script_not_a_bash_option',
-)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--binary-output-test', required=True,
+                        help='exact integration test name registered by this source')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--count', type=int, default=30)
     parser.add_argument('--binary', type=Path, help='reuse an already-built integration test executable')
@@ -28,16 +24,17 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.count <= 100:
         parser.error('--count must be 1..100')
+    tests = (args.binary_output_test, 'shell::leading_dash_command_is_a_script_not_a_bash_option')
     source = args.source.resolve(strict=True)
     args.output.mkdir(parents=True, exist_ok=False)
     record = {
-        'tests': list(TESTS),
+        'tests': list(tests),
         'count': args.count,
         'platform': platform.platform(),
         'machine': platform.machine(),
         'sha': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=source, text=True).strip(),
         'runner': {key: os.environ.get(key) for key in ('ImageOS', 'ImageVersion', 'RUNNER_ARCH')},
-        'results': {test: [] for test in TESTS},
+        'results': {test: [] for test in tests},
         'suite_load': args.suite_load,
     }
 
@@ -85,7 +82,7 @@ def main():
         record['suite_load_pid'] = suite.pid
         save()
 
-    for test in TESTS:
+    for test in tests:
         listed = subprocess.check_output([binary, test, '--exact', '--list'], cwd=source, text=True)
         if f'{test}: test' not in listed:
             raise ValueError(f'Exact test {test} was not registered; refusing a zero-test repeat')
