@@ -1426,7 +1426,9 @@ impl Control {
                             )
                             .await
                     }
-                    Command::HistoryWindow(args) if args.include_observation => {
+                    Command::HistoryWindow(args)
+                        if args.include_observation || args.include_placement =>
+                    {
                         self.store
                             .observe_history_window(
                                 args.clone(),

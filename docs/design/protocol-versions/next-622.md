@@ -6,4 +6,6 @@
 `position` for conversation attempts. `events.wait.attempt_ends` includes the
 same reply ID on settlement. `conversation.observe` exposes the current live
 placement and bounded selected input placements without a second stream.
+`history.window` can opt in with `include_placement: true` to receive the
+placement fact in the same selected cut as its typed body items.
 See [the row contract](../protocol.md#owner-assigned-conversation-rows-622).

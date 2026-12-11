@@ -441,6 +441,7 @@ async fn public_owner_reads_finish_while_writer_is_blocked_and_leave_no_receipt(
         .unwrap();
         let history = read(
             Command::HistoryWindow(HistoryWindowArgs {
+                include_placement: false,
                 thread_id: "t".into(),
                 include_observation: true,
                 before: 1,
