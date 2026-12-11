@@ -6,6 +6,8 @@ import subprocess
 
 
 INTEGRATION = 'test:integration'
+# Move the two measured standalone workloads without rebuilding either heavy harness.
+MACOS_SHARD_2 = {INTEGRATION, 'test:termination_signals', 'test:tool_group_crash_recovery'}
 
 
 def inventory(os_name):
@@ -39,9 +41,8 @@ def workspace_targets(metadata, os_name):
 def partition(os_name, targets):
     if INTEGRATION not in targets:
         raise ValueError(f'missing measured target {INTEGRATION}')
-    # Run 48778262762: Core lib and integration split most Linux/Windows
-    # test work. On macOS keep standalone targets off the integration job.
-    second = ({INTEGRATION} if os_name == 'macOS'
+    # Other macOS targets keep their default placement; this is not an inventory.
+    second = (targets & MACOS_SHARD_2 if os_name == 'macOS'
               else {target for target in targets if target.startswith('test:')})
     first = targets - second
     if not first:
