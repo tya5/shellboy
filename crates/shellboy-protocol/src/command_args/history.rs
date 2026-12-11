@@ -17,6 +17,7 @@ args!(HistoryListArgs { #[serde(default = "history_excerpt_chars")] excerpt_char
 // mutable tool facts of other saved nodes, read in the same observation.
 args!(HistoryWindowArgs { thread_id: String,
     #[serde(default, skip_serializing_if = "is_false")] include_placement: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] outstanding_operation_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")] include_observation: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] observe_node_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")] items: bool,

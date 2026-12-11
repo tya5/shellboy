@@ -175,6 +175,7 @@ impl<'a, H: Host> Owner<'a, H> {
         let mut window = self
             .window(HistoryWindowArgs {
                 include_placement: false,
+                outstanding_operation_ids: Vec::new(),
                 thread_id: thread_id.to_owned(),
                 include_observation: true,
                 observe_node_ids: Vec::new(),

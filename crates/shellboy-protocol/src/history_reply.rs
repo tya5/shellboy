@@ -24,11 +24,23 @@ record!(HistoryWindowResult {
     #[serde(flatten)] window: HistoryWindow,
     #[serde(default, skip_serializing_if = "Option::is_none")] placement: Option<HistoryWindowPlacement>
 });
+// Mirrors Studio's own-send capacity; one position result per outstanding send.
+pub const OWN_SEND_CAPACITY: usize = 8;
 record!(HistoryWindowPlacement {
     instance_id: String,
     read_sequence: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] input_placements: Vec<InputPlacement>,
-    #[serde(skip_serializing_if = "Option::is_none")] live: Option<LiveReplyPlacement>
+    #[serde(skip_serializing_if = "Option::is_none")] live: Option<LiveReplyPlacement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] outstanding_inputs: Vec<OutstandingInputPlacement>
+});
+record!(OutstandingInputPlacement {
+    client_operation_id: String,
+    // Null records that the operation has no position on this selected path.
+    position: Option<SelectedInputPosition>
+});
+record!(SelectedInputPosition {
+    node_id: String,
+    ordinal: u64
 });
 record!(LiveReplyPlacement {
     reply_id: String,

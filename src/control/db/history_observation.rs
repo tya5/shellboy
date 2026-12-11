@@ -128,6 +128,7 @@ impl Store {
                         &tx,
                         &HistoryWindowArgs {
                             include_placement: false,
+                            outstanding_operation_ids: Vec::new(),
                             thread_id: args.thread_id,
                             ordinal,
                             node_id,
@@ -244,6 +245,7 @@ impl Store {
                             read_sequence,
                             live,
                             input_placements: selected_inputs(&window),
+                            outstanding_inputs: outstanding_inputs(&tx, &args)?,
                         });
                         tx.commit().map_err(sql_error)?;
                         Ok::<_, ApiError>(HistoryWindowResult { window, placement })
@@ -315,6 +317,21 @@ fn finish_window(window: impl serde::Serialize, operation: &str) -> Result<Mutat
         )
     })?;
     MutationResult::value(history::rpc::finish("history.window", operation, value)?)
+}
+
+fn outstanding_inputs(
+    tx: &Transaction<'_>,
+    args: &crate::protocol::HistoryWindowArgs,
+) -> Result<Vec<shellboy_protocol::history_reply::OutstandingInputPlacement>> {
+    use shellboy_protocol::history_reply::{OutstandingInputPlacement, SelectedInputPosition};
+    args.outstanding_operation_ids.iter().map(|id| {
+        let position = tx.query_row(
+            "SELECT p.node_id,p.ordinal FROM receipt r JOIN thread_path p ON p.thread_id=r.target_thread_id AND p.node_id=r.message_node_id WHERE r.client_operation_id=?1 AND r.target_thread_id=?2",
+            params![id, args.thread_id],
+            |row| Ok(SelectedInputPosition { node_id: row.get(0)?, ordinal: row.get::<_, i64>(1)? as u64 }),
+        ).optional().map_err(sql_error)?;
+        Ok(OutstandingInputPlacement { client_operation_id: id.clone(), position })
+    }).collect()
 }
 
 fn selected_inputs(
@@ -935,6 +952,7 @@ mod metadata_tests {
         let holds = MessageHolds::fixture();
         let args = HistoryWindowArgs {
             include_placement: false,
+            outstanding_operation_ids: Vec::new(),
             thread_id: "thread".into(),
             include_observation: true,
             observe_node_ids: Vec::new(),

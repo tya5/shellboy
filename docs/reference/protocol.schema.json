@@ -7572,6 +7572,12 @@
             "null"
           ]
         },
+        "outstanding_operation_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "thread_id": {
           "type": "string"
         }
@@ -7925,6 +7931,12 @@
               "type": "null"
             }
           ]
+        },
+        "outstanding_inputs": {
+          "items": {
+            "$ref": "#/definitions/OutstandingInputPlacement"
+          },
+          "type": "array"
         },
         "read_sequence": {
           "format": "uint64",
@@ -11255,6 +11267,27 @@
         "stderr"
       ],
       "type": "string"
+    },
+    "OutstandingInputPlacement": {
+      "properties": {
+        "client_operation_id": {
+          "type": "string"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SelectedInputPosition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "client_operation_id"
+      ],
+      "type": "object"
     },
     "OwnerShutdownArgs": {
       "additionalProperties": false,
@@ -16234,6 +16267,23 @@
         "distance"
       ],
       "title": "SearchMatch",
+      "type": "object"
+    },
+    "SelectedInputPosition": {
+      "properties": {
+        "node_id": {
+          "type": "string"
+        },
+        "ordinal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "node_id",
+        "ordinal"
+      ],
       "type": "object"
     },
     "SenderKind": {
