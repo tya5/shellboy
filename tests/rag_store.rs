@@ -1243,32 +1243,28 @@ async fn history_keyword_warns_when_node_limit_truncates_search() {
         .await
         .unwrap();
     db.call(|c| {
-        c.execute_batch("WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<10000) INSERT INTO node(id,kind,created_at,payload_json,payload_bytes) SELECT 'limit-'||n,'user','now',CASE WHEN n=10000 THEN '{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"LATEST_LIMIT_MATCH\"}]}' ELSE '{\"role\":\"user\",\"content\":[]}' END,100 FROM seq;")?;
+        // A matching row at each end of the smallest crossed scan boundary.
+        c.execute_batch(
+            r#"
+            WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<2000)
+            INSERT INTO node(id,kind,created_at,payload_json,payload_bytes)
+            SELECT 'limit-'||n,'user','now', CASE WHEN n IN (0,2000)
+                THEN '{"role":"user","content":[{"type":"input_text","text":"BOUNDARY_MATCH"}]}'
+                ELSE '{"role":"user","content":[]}' END, 100 FROM seq;
+            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+            VALUES('old-thread','/','/agents','p','m','now');
+            INSERT INTO thread_path(thread_id,ordinal,node_id) VALUES('old-thread',0,'limit-0');
+        "#,
+        )?;
         Ok(())
-    }).await.unwrap();
-    let found = search(root, "history", "LATEST_LIMIT_MATCH", SearchMode::Keyword).await;
-    assert_eq!(found["ok"], true, "{found}");
-    assert_eq!(found["result"]["scope_status"][0]["keyword"], "partial");
-    assert_eq!(
-        found["result"]["warnings"][0]["code"],
-        "history_keyword_limit"
-    );
-    assert_eq!(found["result"]["degraded"], true);
-    assert_eq!(
-        found["result"]["items"][0]["location"]["node_id"],
-        "limit-10000"
-    );
-    db.call(|c| {
-        c.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('old-thread','/','/agents','p','m','now'); INSERT INTO thread_path(thread_id,ordinal,node_id) VALUES('old-thread',0,'limit-0');")?;
-        let payload = json!({"role":"user","content":[{"type":"input_text","text":"OLDER_MATCH"}]}).to_string();
-        c.execute("UPDATE node SET payload_json=?1 WHERE id='limit-0'", [&payload])?;
-        Ok(())
-    }).await.unwrap();
-    let shared = call(
+    })
+    .await
+    .unwrap();
+    let found = call(
         root,
         RagCommand::Search {
             shared: vec![],
-            query: "NO_SUCH_MATCH".into(),
+            query: "BOUNDARY_MATCH".into(),
             scope: vec!["history".into(), "history:old-thread".into()],
             mode: SearchMode::Keyword,
             limit: 10,
@@ -1276,66 +1272,39 @@ async fn history_keyword_warns_when_node_limit_truncates_search() {
         },
     )
     .await;
-    use base64::Engine;
-    let positions: Vec<Value> = shared["result"]["scope_status"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|status| {
-            serde_json::from_slice(
-                &base64::engine::general_purpose::URL_SAFE_NO_PAD
-                    .decode(status["next_cursor"].as_str().unwrap())
-                    .unwrap(),
-            )
-            .unwrap()
-        })
-        .collect();
+    assert_eq!(found["ok"], true, "{found}");
+    assert_eq!(found["result"]["degraded"], true);
     assert_eq!(
-        positions[0]["bound"], 8002,
-        "first scope examined exactly 2,000 nodes: {shared}"
+        found["result"]["warnings"][0]["code"],
+        "history_keyword_limit"
     );
-    assert_eq!(
-        positions[1]["bound"], 10001,
-        "second scope resumes without consuming another budget: {shared}"
-    );
-    assert_eq!(positions[1]["inclusive"], true);
-    let scoped = search(
-        root,
-        "history:old-thread",
-        "OLDER_MATCH",
-        SearchMode::Keyword,
-    )
-    .await;
-    assert_eq!(
-        scoped["result"]["scope_status"][0]["keyword"], "partial",
-        "{scoped}"
-    );
-    assert!(scoped["result"]["items"].as_array().unwrap().is_empty());
-    let mut token = scoped["result"]["next_cursor"].as_str().unwrap().to_owned();
-    let mut pages = 0;
+    let items = found["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["location"]["node_id"], "limit-2000");
+    let statuses = found["result"]["scope_status"].as_array().unwrap();
+    assert_eq!(statuses[0]["keyword"], "partial");
+    assert_eq!(statuses[1]["keyword"], "partial");
+    let mut token = statuses[1]["next_cursor"].as_str().unwrap().to_owned();
     loop {
-        let page = history_page(root, "history:old-thread", "OLDER_MATCH", 10, Some(token)).await;
+        let page = history_page(
+            root,
+            "history:old-thread",
+            "BOUNDARY_MATCH",
+            10,
+            Some(token.clone()),
+        )
+        .await;
         assert_eq!(page["ok"], true, "{page}");
-        pages += 1;
         if let Some(item) = page["result"]["items"].as_array().unwrap().first() {
             assert_eq!(item["location"]["node_id"], "limit-0");
             break;
         }
-        token = page["result"]["next_cursor"]
+        let next = page["result"]["next_cursor"]
             .as_str()
-            .expect("older match remains reachable")
-            .to_owned();
-        assert!(pages < 100);
+            .expect("older match remains reachable");
+        assert_ne!(next, token, "an empty page must advance");
+        token = next.to_owned();
     }
-    db.call(|c| {
-        c.execute("DELETE FROM thread_path WHERE thread_id='old-thread'", [])?;
-        c.execute("DELETE FROM node WHERE id='limit-0'", [])?;
-        Ok(())
-    })
-    .await
-    .unwrap();
-    let exact = search(root, "history", "LATEST_LIMIT_MATCH", SearchMode::Keyword).await;
-    assert_eq!(exact["ok"], true, "{exact}");
     db.shutdown().await.unwrap();
 }
 

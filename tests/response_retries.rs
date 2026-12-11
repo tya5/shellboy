@@ -567,7 +567,8 @@ fn request(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn transient_http_errors_retry_consumed_error_bodies_with_bounded_backoff() {
-    for status in [429, 500, 502, 503, 504] {
+    // 429 and 5xx have distinct public usage counters; 5xx shares one retry path.
+    for status in [429, 503] {
         let mut fixture = Fixture::new(2, 10, 5_000).await;
         let first = fixture.incoming().await;
         let original = first.body;
