@@ -34,8 +34,8 @@ def identities(target, names):
     return result
 
 
-# 1164.841s on run 48665025327, macOS shard 1 (artifact 16469495754).
-MACOS_MOVED_TEST = 'compaction::context_usage::bounded_cost_tests::tenfold_owned_growth_keeps_the_display_query_on_its_index'
+# 433.288s on run 48665025327, macOS shard 1 (artifact 16469495754).
+MACOS_MOVED_TEST = 'usage_totals::breakdown::tests::recent_period_skips_old_attempts_and_summaries_without_losing_wider_period_totals'
 
 
 def listing(binary, ignored=False, filters=()):

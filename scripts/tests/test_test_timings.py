@@ -58,7 +58,7 @@ class TimingGateTests(unittest.TestCase):
         names = sorted([moved, moved + '_neighbor', 'other::ignored'])
         ignored = ['other::ignored']
         for shard, filters, selected, skipped in [
-            ('1', ['--exact', '--skip', moved], [moved + '_neighbor', *ignored], ignored),
+            ('1', ['--exact', '--skip', moved], sorted([moved + '_neighbor', *ignored]), ignored),
             ('2', ['--exact', moved], [moved], []),
         ]:
             with self.subTest(shard=shard), patch.object(runner, 'listing', side_effect=[selected, skipped]) as listing:

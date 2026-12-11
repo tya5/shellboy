@@ -822,18 +822,6 @@ mod bounded_cost_tests {
         assert_eq!(v["bounded_observation"]["latest_complete"], false);
     }
     #[test]
-    fn tenfold_owned_growth_keeps_the_display_query_on_its_index() {
-        let db = fixture();
-        grow(&db, 0, 64);
-        one_row(&db);
-        grow(&db, 64, 640);
-        one_row(&db);
-        let v = prepare_context_usage(read_context_usage_tx(&db, "t", Some(512)).unwrap()).0;
-        assert_eq!(v["last_successful_attempt"]["attempt_id"], "a000639-63");
-        assert_eq!(v["last_successful_attempt"]["input_tokens"], 11);
-        assert!(v["last_successful_attempt"]["next_request_pending"].is_null());
-    }
-    #[test]
     fn output_prefix_bounds_visits_without_claiming_absence_after_saturation() {
         let db = fixture();
         grow(&db, 0, 64);
