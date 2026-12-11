@@ -146,8 +146,9 @@ automatically retried into success.
 
 Ubuntu, macOS, and Windows each have two native test shards. Shard 1 runs the
 library and binary harnesses. Ubuntu and Windows put standalone integration
-harnesses in shard 2; macOS keeps them in shard 1 and puts only the aggregate
-`integration` harness in shard 2. The separate `check (macOS DB observation)`
+harnesses in shard 2. On macOS, shard 2 runs `integration`, `termination_signals`,
+and `tool_group_crash_recovery`; other harnesses stay in shard 1. The separate
+`check (macOS DB observation)`
 job still qualifies the feature-gated DB observation witness. A passing shard
 does not qualify any of the other jobs.
 
