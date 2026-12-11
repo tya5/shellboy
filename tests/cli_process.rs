@@ -3979,7 +3979,10 @@ async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() 
 
 #[test]
 fn agent_auth_label_check_child() {
-    use shellboy::protocol::{Command, agent::*};
+    use shellboy::protocol::Command;
+    use shellboy_protocol::agent::{
+        AuthState, Capabilities, CheckFinishArgs, CheckReport, HandlerKey, WaitArgs,
+    };
     let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
         return;
     };

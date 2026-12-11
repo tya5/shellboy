@@ -1040,6 +1040,13 @@
             "auth": {
               "$ref": "#/definitions/AuthState"
             },
+            "auth_label": {
+              "description": "Opaque, display-only label from the handler at check time.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "capabilities": {
               "$ref": "#/definitions/Capabilities"
             },
