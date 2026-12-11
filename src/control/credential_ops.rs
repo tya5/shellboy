@@ -140,15 +140,17 @@ impl Control {
                     .expected_hash
                     .as_deref()
                     .map(|expected| {
-                        let state = check_saved_hash(config_path, expected)?;
+                        let state =
+                            crate::config_edit::read_observed_state(config_path, Some(expected))?;
+                        let saved = crate::config_edit::connection_from_state(
+                            config_path,
+                            &args.connection,
+                            &state,
+                        )?;
                         Ok::<_, ApiError>(
-                            connection_as_observed(
-                                &config,
-                                config_path,
-                                &args.connection,
-                                Some(&state),
-                            )
-                            .map_or(KeySource::None, |known| known.key_source(env_value, false)),
+                            saved.map_or(KeySource::None, |known| {
+                                known.key_source(env_value, false)
+                            }),
                         )
                     })
                     .transpose()?;
@@ -194,7 +196,7 @@ impl Control {
         let clients = self.store.clients.clone();
         self.credential_write(move |path| {
             let expected = args.expected_hash.as_deref().expect("guarded check");
-            let state = check_saved_hash(path, expected)?;
+            let state = crate::config_edit::read_observed_state(path, Some(expected))?;
             let name = args.connection.as_deref().expect("validated named check");
             if let Some(generation) = clients.snapshot().agent(name).cloned() {
                 return Ok(GuardedCheck::Agent(generation));
@@ -303,41 +305,13 @@ pub(super) enum GuardedCheck {
     Http(Box<Test>),
 }
 
-fn check_saved_hash(
-    path: &Path,
-    expected: &str,
-) -> Result<crate::config_edit::FileState, ApiError> {
-    let state = crate::config_edit::read_state(path)?;
-    if state.hash != expected {
-        return Err(ApiError::precondition_changed(
-            "hash",
-            Some(json!(state.hash)),
-            "The configuration file changed since it was read; the action was not started",
-        ));
-    }
-    Ok(state)
-}
-
 /// The connection as the next owner start would see it, else as this owner loaded it.
 fn known_connection(
     loaded: &crate::config::Config,
     config_path: &Path,
     name: &str,
 ) -> Result<Connection, ApiError> {
-    connection_as_observed(loaded, config_path, name, None)
-}
-
-fn connection_as_observed(
-    loaded: &crate::config::Config,
-    config_path: &Path,
-    name: &str,
-    state: Option<&crate::config_edit::FileState>,
-) -> Result<Connection, ApiError> {
-    let saved = match state {
-        Some(state) => crate::config_edit::connection_from_state(config_path, name, state)?,
-        None => crate::config_edit::saved_connection(config_path, name)?,
-    };
-    if let Some(saved) = saved {
+    if let Some(saved) = crate::config_edit::saved_connection(config_path, name)? {
         return Ok(saved);
     }
     loaded
@@ -345,14 +319,16 @@ fn connection_as_observed(
         .connections
         .get(name)
         .cloned()
-        .ok_or_else(|| {
-            ApiError::new(
-                ErrorCode::InvalidArgument,
-                "The connection is not in the configuration file",
-            )
-            .hint("Add it with shellboy config set first")
-            .details(json!({"field":"connection","written":false}))
-        })
+        .ok_or_else(missing_saved_connection)
+}
+
+fn missing_saved_connection() -> ApiError {
+    ApiError::new(
+        ErrorCode::InvalidArgument,
+        "The connection is not in the configuration file",
+    )
+    .hint("Add it with shellboy config set first")
+    .details(json!({"field":"connection","written":false}))
 }
 
 /// Why a request did not give a catalog. A fact about the exchange, never "the key is
@@ -455,9 +431,13 @@ fn prepare_test(
 ) -> Result<Test, ApiError> {
     let config_path = loaded.source.as_ref().map(|source| source.path.as_path());
     if let Some(name) = &args.connection {
-        let mut connection = match config_path {
-            Some(path) => connection_as_observed(loaded, path, name, state)?,
-            None => loaded.connections.get(name).cloned().ok_or_else(|| {
+        let mut connection = match (config_path, state) {
+            (Some(path), Some(state)) => {
+                crate::config_edit::connection_from_state(path, name, state)?
+                    .ok_or_else(missing_saved_connection)?
+            }
+            (Some(path), None) => known_connection(loaded, path, name)?,
+            (None, _) => loaded.connections.get(name).cloned().ok_or_else(|| {
                 ApiError::new(ErrorCode::ConfigInvalid, "Connection is not configured")
             })?,
         };
