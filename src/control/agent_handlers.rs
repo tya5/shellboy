@@ -1842,7 +1842,7 @@ mod tests {
             let (outstanding, _) = invoke(window(Some(0), true, vec![queued_id.clone()]), None).await;
             assert_eq!(outstanding["placement"]["outstanding_inputs"], serde_json::json!([{"client_operation_id": queued_id, "position": null}]));
             let over_limit = vec![queued_id.clone(); shellboy_protocol::history_reply::OWN_SEND_CAPACITY + 1];
-            let refusal = crate::ipc::call(&data, window(Some(0), true, over_limit), None, None).await.unwrap().error.unwrap();
+            let refusal = crate::ipc::call(&data, window(Some(0), true, over_limit), None, None).await.unwrap_err();
             assert_eq!(refusal.code, crate::protocol::ErrorCode::InputLimit);
             let (cut, _) = invoke(window(None, true, vec![]), None).await;
             assert_eq!(cut["placement"]["live"]["reply_id"], key);
