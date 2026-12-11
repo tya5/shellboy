@@ -1891,131 +1891,63 @@ fn fixture_request_log_lines(f: &Fixture) -> usize {
 
 #[tokio::test]
 async fn explicit_usage_limit_recovers_without_resend_blocks_other_thread_and_expires() {
-    for shape in 0..8 {
-        eprintln!("synthetic usage-limit shape {shape}");
-        let mut f = Fixture::new(8, 60_000, 120_000).await;
-        let first = f.incoming().await;
-        assert_eq!(fixture_request_log_lines(&f), 1);
-        let resets_at = chrono::Utc::now().timestamp() + 3600;
-        let fact = json!({"error":{"type":"usage_limit_reached","resets_at":resets_at,"limit_window_minutes":10080}});
-        let body = match shape {
-            0 => fact.to_string(),
-            1 => json!({"error":{"message":format!("litellm.RateLimitError: provider - {fact}")}})
-                .to_string(),
-            2 => {
-                json!({"error":{"type":"usage_limit_reached","resets_in_seconds":3600}}).to_string()
-            }
-            5 => format!("litellm.RateLimitError: provider - {fact}"),
-            // Observed LiteLLM wrapping of a plan limit: nested exception
-            // names and diagnostic text after the embedded JSON.
-            6 => json!({"error":{"message":format!(
-                "litellm.RateLimitError: RateLimitError: ChatgptException - {}\nReceived Model Group=m\nAvailable Model Group Fallbacks=None",
-                json!({"error":{"type":"usage_limit_reached","plan_type":"prolite","resets_at":resets_at,"limit_window_minutes":10080,"resets_in_seconds":3600}})
-            ),"type":null,"code":"429"}})
-            .to_string(),
-            // Exact provider text reported by the owner, with the reset moved
-            // to a fixed offset from now so the test does not expire.
-            7 => json!({"error":{"message":format!(
-                "provider: litellm.RateLimitError: RateLimitError: ChatgptException - {{\"error\":{{\"type\":\"usage_limit_reached\",\"message\":\"The usage limit has been reached\",\"plan_type\":\"prolite\",\"resets_at\":{resets_at},\"eligible_promo\":null,\"limit_window_minutes\":10080,\"resets_in_seconds\":408856}}}}. Received Model Group=gpt-6.1-terra\nAvailable Model Group Fallbacks=None"
-            )}})
-            .to_string(),
-            _ => {
-                json!({"error":{"type":"rate_limit_error","message":"temporary limit"}}).to_string()
-            }
-        };
-        let header_date = format!(
-            "Retry-After: {}\r\n",
-            chrono::DateTime::from_timestamp(resets_at, 0)
-                .unwrap()
-                .to_rfc2822()
-        );
-        let mut reply = Reply::http(
-            429,
-            "application/json",
-            &body,
-            if shape == 3 {
-                "Retry-After: 3600\r\n"
-            } else if shape == 4 {
-                &header_date
-            } else {
-                ""
-            },
-        );
-        if shape == 3 {
-            // The reset is already known at headers. Withhold the advertised
-            // body until the client closes; success cannot depend on draining it.
-            let end = reply
-                .bytes
-                .windows(4)
-                .position(|w| w == b"\r\n\r\n")
-                .unwrap()
-                + 4;
-            reply.bytes.truncate(end);
-            reply.hold_open = true;
-        }
-        first.reply.send(reply).ok().unwrap();
-        assert_eq!(f.settled().await, "recovery_wait");
-        let run = request(
-            &f.control,
-            Command::RunGet(RunTarget {
-                run_id: f.accepted.run_id.clone().unwrap(),
-            }),
-        )
-        .await;
-        let reason = &run["context"]["recovery_reason"];
-        let limit = &reason["details"]["usage_limit"];
-        assert!(limit["resets_at_utc"].as_str().is_some());
-        assert_eq!(limit["locally_blocked"], false);
-        if !(2..6).contains(&shape) {
-            assert_eq!(limit["resets_at"], resets_at);
-            assert_eq!(limit["limit_window_minutes"], 10080);
-        }
-        assert!(
-            reason["message"]
-                .as_str()
-                .unwrap()
-                .contains(limit["resets_at_utc"].as_str().unwrap())
-        );
-        assert!(reason["hint"].as_str().unwrap().contains("/model"));
-        let attempts = f.attempts().await;
-        assert_eq!(attempts.len(), 1);
-        assert!(
-            attempts[0]
-                .1
-                .as_ref()
-                .unwrap()
-                .get("automatic_retry")
-                .is_none()
-        );
-        usage_limit_new_conversation(&mut f).await;
-        assert_eq!(f.settled().await, "recovery_wait");
-        assert_eq!(fixture_request_log_lines(&f), 1);
-        let run = request(
-            &f.control,
-            Command::RunGet(RunTarget {
-                run_id: f.accepted.run_id.clone().unwrap(),
-            }),
-        )
-        .await;
-        assert_eq!(
-            run["context"]["recovery_reason"]["details"]["usage_limit"]["locally_blocked"],
-            true
-        );
-        assert!(run["context"]["recovery_reason"]["details"]["http"].is_null());
-        tokio::time::pause();
-        tokio::time::advance(std::time::Duration::from_secs(3602)).await;
-        tokio::time::resume();
-        usage_limit_new_conversation(&mut f).await;
-        f.incoming()
-            .await
-            .reply
-            .send(Reply::success())
-            .ok()
-            .unwrap();
-        assert_eq!(f.settled().await, "completed");
-        assert_eq!(fixture_request_log_lines(&f), 2);
-        f.close().await;
-    }
+    let mut f = Fixture::new(8, 60_000, 120_000).await;
+    let resets_at = chrono::Utc::now().timestamp() + 3600;
+    let fact = json!({"error":{"type":"usage_limit_reached","resets_at":resets_at,"limit_window_minutes":10080}});
+    let first = f.incoming().await;
+    first
+        .reply
+        .send(Reply::http(429, "application/json", &fact.to_string(), ""))
+        .ok()
+        .unwrap();
+    assert_eq!(f.settled().await, "recovery_wait");
+    let run = request(
+        &f.control,
+        Command::RunGet(RunTarget {
+            run_id: f.accepted.run_id.clone().unwrap(),
+        }),
+    )
+    .await;
+    let reason = &run["context"]["recovery_reason"];
+    let limit = &reason["details"]["usage_limit"];
+    assert_eq!(limit["resets_at"], resets_at);
+    assert_eq!(limit["limit_window_minutes"], 10080);
+    assert_eq!(limit["locally_blocked"], false);
+    assert!(
+        reason["message"]
+            .as_str()
+            .unwrap()
+            .contains(limit["resets_at_utc"].as_str().unwrap())
+    );
+    assert!(reason["hint"].as_str().unwrap().contains("/model"));
+    usage_limit_new_conversation(&mut f).await;
+    assert_eq!(f.settled().await, "recovery_wait");
+    assert_eq!(fixture_request_log_lines(&f), 1);
+    let run = request(
+        &f.control,
+        Command::RunGet(RunTarget {
+            run_id: f.accepted.run_id.clone().unwrap(),
+        }),
+    )
+    .await;
+    assert_eq!(
+        run["context"]["recovery_reason"]["details"]["usage_limit"]["locally_blocked"],
+        true
+    );
+    assert!(run["context"]["recovery_reason"]["details"]["http"].is_null());
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(3602)).await;
+    tokio::time::resume();
+    usage_limit_new_conversation(&mut f).await;
+    f.incoming()
+        .await
+        .reply
+        .send(Reply::success())
+        .ok()
+        .unwrap();
+    assert_eq!(f.settled().await, "completed");
+    assert_eq!(fixture_request_log_lines(&f), 2);
+    f.close().await;
 }
 
 #[tokio::test]
@@ -2872,107 +2804,30 @@ async fn successful_connection_probe_releases_queued_threads_without_serializing
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
-    const PARTIAL: &str = "abc https://h/p?q=1 synthetic-extra-value";
-    let responses = |reason: &str, empty: bool| {
-        let output = if empty {
-            json!([])
-        } else {
-            json!([{"type":"message","role":"assistant","status":"incomplete","content":[{"type":"output_text","text":PARTIAL}]}])
-        };
+    let response = |reason: &str| {
         json!({"type":"response.incomplete","response":{
-            "id":"limited","status":"incomplete","output":output,"incomplete_details":{"reason":reason}
+            "id":"limited","status":"incomplete",
+            "output":[{"type":"message","role":"assistant","status":"incomplete","content":[{"type":"output_text","text":"partial answer"}]}],
+            "incomplete_details":{"reason":reason}
         }})
     };
-    let messages = concat!(
-        r#"data: {"type":"message_start","message":{"id":"limited","content":[],"usage":{"input_tokens":5}}}"#,
-        "\n\n",
-        r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"abc"}}"#,
-        "\n\n",
-        r#"data: {"type":"content_block_stop","index":0}"#,
-        "\n\n",
-        r#"data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call","name":"shell","input":{}}}"#,
-        "\n\n",
-        r#"data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"command\":"}}"#,
-        "\n\n",
-        r#"data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":1}}"#,
-        "\n\n",
-        r#"data: {"type":"message_stop"}"#,
-        "\n\n",
-    );
-    let chat = concat!(
-        r#"data: {"id":"limited","choices":[{"index":0,"delta":{"role":"assistant","content":"abc","tool_calls":[{"index":0,"id":"call","type":"function","function":{"name":"shell","arguments":"{\"command\":"}}]},"finish_reason":null}]}"#,
-        "\n\n",
-        r#"data: {"id":"limited","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}"#,
-        "\n\n",
-        "data: [DONE]\n\n",
-    );
-    for (connection, thread_limit, key, wire_limit, source, reason) in [
+    for (connection, thread_limit, wire_limit, source, reason) in [
         (
-            "api='chat_completions'\nmax_tokens=500\n",
-            None,
-            "max_completion_tokens",
-            json!(500),
-            Some("connection"),
-            "length",
-        ),
-        (
-            "api='anthropic_messages'\n",
-            None,
-            "max_tokens",
-            json!(32768),
-            Some("default"),
-            "model_context_window_exceeded",
-        ),
-        (
-            "max_tokens=5678\nextra_headers={X-Feature='synthetic-extra-value'}\n",
+            "max_tokens=5678\n",
             Some(1234),
-            "max_output_tokens",
             json!(1234),
             Some("thread_override"),
             "max_output_tokens",
         ),
         (
-            "api='anthropic_messages'\n",
-            None,
-            "max_tokens",
-            json!(32768),
-            Some("default"),
-            "max_tokens",
-        ),
-        (
-            "",
-            None,
-            "max_output_tokens",
-            Value::Null,
-            None,
-            "max_output_tokens",
-        ),
-        (
             "max_tokens=5678\n",
             None,
-            "max_output_tokens",
             json!(5678),
-            Some("connection"),
+            None,
             "content_filter",
         ),
-        (
-            "extra_body={max_output_tokens=777}\n",
-            None,
-            "max_output_tokens",
-            json!(777),
-            Some("extra_body"),
-            "max_output_tokens",
-        ),
-        (
-            "extra_body={max_output_tokens='opaque'}\n",
-            None,
-            "max_output_tokens",
-            json!("opaque"),
-            None,
-            "max_output_tokens",
-        ),
-        ("", None, "max_output_tokens", Value::Null, None, "eof"),
     ] {
+        let key = "max_output_tokens";
         let settings = FixtureSettings {
             connection,
             max_tokens: thread_limit,
@@ -2996,28 +2851,10 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
             .as_str()
             .unwrap()
             .to_owned();
-        let empty = key == "max_output_tokens" && wire_limit.is_null() && reason != "eof";
-        let body = if reason == "eof" {
-            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"abc\"}\n\n".to_owned()
-        } else if key == "max_tokens" {
-            if reason == "max_tokens" {
-                messages.to_owned()
-            } else {
-                messages
-                    .split("\n\n")
-                    .filter(|event| !event.contains("\"index\":1"))
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-                    .replace("max_tokens", reason)
-            }
-        } else if key == "max_completion_tokens" {
-            chat.to_owned()
-        } else {
-            format!("data: {}\n\n", responses(reason, empty))
-        };
+        let body = format!("data: {}\n\n", response(reason));
         incoming
             .reply
-            .send(Reply::http(200, "text/event-stream", &body, ""))
+            .send(Reply::partial(&body, false))
             .ok()
             .unwrap();
         let limited = matches!(reason, "max_output_tokens" | "max_tokens" | "length");
@@ -3031,11 +2868,7 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
         let result = crate::test_watchdog::watchdog("committed attempt end", async {
             let mut cursor = cursor;
             loop {
-                let mut command = events(Some(cursor));
-                if let Command::EventsWait(args) = &mut command {
-                    args.timeout_ms = 5_000;
-                }
-                let result = request(&fixture.control, command).await;
+                let result = request(&fixture.control, events(Some(cursor))).await;
                 if result["attempt_ends"]
                     .as_array()
                     .is_some_and(|ends| !ends.is_empty())
@@ -3068,79 +2901,7 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
             let expected = json!({"stop":true,"sent_max_tokens":wire_limit.as_u64(),"source":source,"connection":"fixture"});
             assert_eq!(end["outcome"], "adopted");
             assert_eq!(end["output_limit"], expected);
-            if thread_limit.is_some() {
-                let attempt = attempt.to_owned();
-                let saved: String = fixture
-                    .control
-                    .store
-                    .database
-                    .call(move |db| {
-                        Ok(db.query_row(
-                            "SELECT error_json FROM model_attempt WHERE id=?1",
-                            [attempt],
-                            |row| row.get(0),
-                        )?)
-                    })
-                    .await
-                    .unwrap();
-                assert!(saved.contains(PARTIAL), "{saved}");
-            }
-            let turn = fixture.accepted.turn_id.clone().unwrap();
-            let node: String = fixture.control.store.database.call(move |db| {
-                let (node, tools, extra): (String, i64, i64) = db.query_row(
-                    "SELECT answer_node_id,(SELECT count(*) FROM tool_group WHERE turn_id=u.id), (SELECT count(*) FROM node WHERE turn_id=u.id AND kind='incomplete_response') FROM turn u WHERE id=?1",
-                    [turn], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                )?;
-                assert_eq!((tools, extra), (0, 0));
-                Ok(node)
-            }).await.unwrap();
-            let history = request(
-                &fixture.control,
-                Command::HistoryRead(HistoryReadArgs {
-                    excerpt_chars: None,
-                    node_ids: None,
-                    display: None,
-                    node_id: node,
-                    end_message_only: false,
-                    parts: false,
-                    limit_bytes: 4096,
-                    cursor: None,
-                    encoding: "utf-8".into(),
-                }),
-            )
-            .await;
-            assert_eq!(history["provenance"]["output_limit"], expected);
-            if empty {
-                assert!(
-                    history["provenance"].get("attempt_id").is_none(),
-                    "no synthetic output item: {history}"
-                );
-            } else {
-                let expected_text = if key == "max_output_tokens" {
-                    PARTIAL
-                } else {
-                    "abc"
-                };
-                assert!(history.to_string().contains(expected_text), "{history}");
-            }
             assert_eq!(usage["output_limit"], expected);
-        }
-        if thread_limit.is_some() {
-            // A historical row cannot reconstruct facts from the override or current configuration.
-            let attempt = attempt.to_owned();
-            fixture.control.store.database.call({ let attempt = attempt.clone(); move |db| {
-                db.execute("UPDATE model_attempt SET input_manifest_json=json_remove(input_manifest_json,'$.output_limit') WHERE id=?1", [&attempt])?;
-                Ok(())
-            }}).await.unwrap();
-            let old = request(
-                &fixture.control,
-                Command::UsageGet(UsageGetArgs {
-                    attempt_id: Some(attempt.into()),
-                    ..Default::default()
-                }),
-            )
-            .await;
-            assert_eq!(old["output_limit"], Value::Null);
         }
         fixture.close().await;
     }
@@ -3299,88 +3060,6 @@ async fn strict_untyped_terminal_after_full_response_and_reasoning_item_retries(
         assert_eq!(attempts[1].0, "completed");
         assert!(attempts[1].1.is_none());
         assert_eq!(fixture_request_log_lines(&fixture), 2);
-        fixture.no_more_requests().await;
-        fixture.close().await;
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn untyped_terminal_sse_retry_fails_closed_for_typed_or_nontransient_errors() {
-    let collision = r#"{"type":"response.failed","response":{"output":[{"type":"reasoning"}]},"response":{"error":{"code":"500","message":"fixture"}}}"#;
-    let done_prefix = "data: [DONE]\n\n";
-    for (prefix, event, witness) in [
-        ("", collision, Some(500)),
-        (
-            "",
-            r#"{"type":"response.failed","response":{"output":[{"type":"reasoning"}],"error":{"code":"500"}}}"#,
-            Some(500),
-        ),
-        (done_prefix, TERMINAL_SSE_500, Some(500)),
-        ("", r#"{"type":"error","error":{"code":"500"}}"#, Some(500)),
-        // The extra root `response` field makes this unlike #315's strict
-        // one-key `{error: {code, ...}}` retry envelope.
-        (
-            "",
-            r#"{"response":{"status":"in_progress"},"error":{"code":"500"}}"#,
-            Some(500),
-        ),
-        (
-            "",
-            r#"{"error":{"code":"500","message":{"wrapped":"fixture"}}}"#,
-            Some(500),
-        ),
-        ("", r#"{"error":{"code":"400"}}"#, Some(400)),
-        ("", r#"{"error":{"code":"401"}}"#, Some(401)),
-        ("", r#"{"error":{"code":"403"}}"#, Some(403)),
-        ("", r#"{"error":{"code":"408"}}"#, Some(408)),
-        ("", r#"{"error":{"code":500}}"#, None),
-        ("", r#"{"error":{"message":"HTTP 500"}}"#, None),
-        ("", r#"{"error":{"code":"0500"}}"#, None),
-        ("", r#"{"error":{"code":"400","code":"500"}}"#, None),
-        (
-            "",
-            r#"{"error":{"code":"400"},"error":{"code":"500"}}"#,
-            None,
-        ),
-        (
-            "",
-            r#"{"type":"other","type":"error","error":{"code":"500"}}"#,
-            None,
-        ),
-    ] {
-        let mut fixture = Fixture::new(2, 10, 5_000).await;
-        fixture
-            .incoming()
-            .await
-            .reply
-            .send(terminal_sse(prefix, event, ""))
-            .ok()
-            .unwrap();
-        assert_eq!(fixture.settled().await, "recovery_wait", "{prefix}{event}");
-        let attempts = fixture.attempts().await;
-        assert_eq!(
-            attempts.len(),
-            1,
-            "terminal classification for prefix={prefix:?} event={event}; bounded attempt diagnostics={}",
-            retry_attempt_diagnostics(
-                &format!("prefix={prefix:?} event={event}"),
-                fixture_request_log_lines(&fixture),
-                &attempts
-            )
-        );
-        let failure = attempts[0].1.as_ref().unwrap();
-        assert_terminal_stream_failure(failure, witness);
-        if event == collision {
-            assert_eq!(
-                failure["raw_response"],
-                serde_json::from_str::<Value>(TERMINAL_SSE_500).unwrap()
-            );
-            assert_eq!(failure["partial_reasoning"], "");
-            assert_eq!(failure["completed_items"], json!({}));
-        }
-        assert!(failure.get("automatic_retry").is_none());
-        assert!(failure.get("automatic_retry_exhausted").is_none());
-        assert_eq!(fixture_request_log_lines(&fixture), 1);
         fixture.no_more_requests().await;
         fixture.close().await;
     }

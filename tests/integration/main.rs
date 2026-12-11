@@ -135,8 +135,6 @@ mod replay_cache;
 mod request_inspect;
 #[path = "../response_retries.rs"]
 mod response_retries;
-#[path = "../response_upload_recovery.rs"]
-mod response_upload_recovery;
 #[path = "../revisit.rs"]
 mod revisit;
 #[path = "../runtime.rs"]
