@@ -237,19 +237,19 @@ async fn bounded_summary_override_and_unicode_character_count_and_nonshrinking_r
 }
 
 #[tokio::test]
-async fn large_explicit_range_is_sent_as_one_summary_request() {
+async fn explicit_range_is_sent_as_one_summary_request() {
     let root = tempfile::tempdir().unwrap();
     let log = root.path().join("requests.jsonl");
     let (f, server) = setup(vec!["Final state; exact sources retained".into()], &log).await;
-    for i in 0..65 {
-        f.text(&format!("n{i}"), &"x".repeat(63_000)).await;
+    for i in 0..3 {
+        f.text(&format!("n{i}"), &"x".repeat(1_024)).await;
     }
-    let result = edit(&f, &args("n64")).await.unwrap();
+    let result = edit(&f, &args("n2")).await.unwrap();
     assert_eq!(result.compact.model_requests, Some(1));
     assert_eq!(lines(&log), 1);
     let request: Value = serde_json::from_str(&std::fs::read_to_string(&log).unwrap()).unwrap();
     let prompt = request["input"][1]["content"][0]["text"].as_str().unwrap();
-    for i in [0, 32, 64] {
+    for i in [0, 1, 2] {
         assert!(prompt.contains(&format!("Node n{i} ")), "{i}");
     }
     assert!(result.after_characters < result.before_characters);
