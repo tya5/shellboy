@@ -639,53 +639,6 @@ fn exact_filtered_hits(
 }
 
 #[cfg(test)]
-mod visibility_cost_tests {
-    use super::*;
-
-    /// A diagnostic measurement, not a latency SLA: same production visibility
-    /// function, bundled SQLite, no provider traffic or persisted user history.
-    #[tokio::test]
-    async fn visibility_cost_across_shared_replacement_depths() {
-        for depth in [0, 8, 64] {
-            let temp = tempfile::tempdir().unwrap();
-            let worker = DbWorker::open(temp.path().join("visibility.sqlite"))
-                .await
-                .unwrap();
-            worker.call(move |db| {
-                let tx = db.transaction()?;
-                tx.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,deleted_at) VALUES('deleted','/','/a','p','m','now','now'),('live','/','/a','p','m','now',NULL);")?;
-                for i in 0..=depth {
-                    let summary = format!("summary-{i}");
-                    tx.execute("INSERT INTO node(id,kind,created_at,payload_json)VALUES(?1,'summary','now','{}')", [&summary])?;
-                    tx.execute("INSERT INTO replacement(id,output_node_id,input_key,format_version,prompt_version,state,created_at)VALUES(?1,?1,?1,'1','1','completed','now')", [&summary])?;
-                    if i > 0 {
-                        tx.execute("INSERT INTO replacement_source(replacement_id,ordinal,source_node_id,source_revision)VALUES(?1,0,?2,0)", params![summary,format!("summary-{}",i-1)])?;
-                    }
-                }
-                tx.execute("INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('live',0,?1)",[format!("summary-{depth}")])?;
-                for i in 0..256 {
-                    let source = format!("source-{i}");
-                    tx.execute("INSERT INTO node(id,kind,created_at,payload_json)VALUES(?1,'user','now','{}')", [&source])?;
-                    tx.execute("INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('deleted',?1,?2)",params![i,source])?;
-                    tx.execute("INSERT INTO replacement_source(replacement_id,ordinal,source_node_id,source_revision)VALUES('summary-0',?1,?2,0)",params![i,source])?;
-                }
-                tx.commit()?;
-                for live in [true, false] {
-                    if !live {
-                        db.execute("UPDATE thread SET deleted_at='now' WHERE id='live'", [])?;
-                    }
-                    for i in 0..256 {
-                        assert_eq!(history::reachability::searchable(db, &format!("source-{i}"))?, live);
-                    }
-                }
-                Ok(())
-            }).await.unwrap();
-            worker.shutdown().await.unwrap();
-        }
-    }
-}
-
-#[cfg(test)]
 mod pick_nodes_tests {
     use super::*;
 

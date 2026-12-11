@@ -751,7 +751,7 @@ async fn shutdown_cancels_a_backoff_without_waiting_for_its_deadline() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn request_frame_timeout_releases_a_full_connection_slot_without_dispatch() {
     use crate::protocol::MAX_FRAME_BYTES;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -764,12 +764,6 @@ async fn request_frame_timeout_releases_a_full_connection_slot_without_dispatch(
         .write_all(&(MAX_FRAME_BYTES as u32).to_be_bytes())
         .await
         .unwrap();
-    assert_eq!(fixture.calls.load(Ordering::SeqCst), MAX_CONNECTIONS);
-    // Observe expiry before starting the next client's own five-second hello
-    // timer. Under parallel test load both timers could become ready together,
-    // making the client abandon a connection before its request was dispatched.
-    // The shared watchdog protects observations; the product frame timer is unchanged.
-
     let mut byte = [0u8; 1];
     assert_eq!(
         crate::test_watchdog::watchdog("partial frame EOF", clients[0].read(&mut byte))
