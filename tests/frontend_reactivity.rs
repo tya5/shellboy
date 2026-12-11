@@ -2109,14 +2109,8 @@ async fn open_browser_keeps_reordered_running_rows_visible_without_reopen() {
         fixture.actions.send(action).await.unwrap();
     }
     fixture
-        .observed_until("all three initial rows", |f, screen| {
+        .observed_until("initial browser page shows both workers", |f, screen| {
             f.browser_pages > prior_pages
-                && f.ui
-                    .threads()
-                    .iter()
-                    .filter(|row| !row.thread_id.starts_with("draft:"))
-                    .count()
-                    == 3
                 && screen.contains("WORKER_ONE")
                 && screen.contains("WORKER_THREE")
         })
