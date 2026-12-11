@@ -144,12 +144,20 @@ automatically retried into success.
 
 ### Locate a native macOS failure (#396)
 
-A three-OS run has two macOS check jobs. `check (macos-latest)` runs the
-library and binary test targets. `check (macos-latest shard 2)` runs
-`integration`, `termination_signals`, and `tool_group_crash_recovery`, as well
-as the real CLI fallback-namespace check and optional macOS diagnostics. Each
-runner builds and runs the tests assigned to it; both macOS jobs must pass on
-the same SHA. Do not use a passing library shard to clear an integration failure.
+Three macOS jobs must pass on the same SHA to qualify a three-OS run:
+
+- `check (macos-latest)` runs the protocol and TUI leaf suites, the Core binary
+  suite, and the Core library tests assigned to shard 1.
+- `check (macos-latest shard 2)` runs the other Core library tests, the
+  `integration`, `detached_lock`, `termination_signals`, and
+  `tool_group_crash_recovery` suites, and the real CLI fallback-namespace check.
+  Optional macOS diagnostics also run here.
+- `check (macOS DB observation)` builds with `test-db-observation` and runs
+  the DB observation witness independently of the two shards.
+
+Both shards build the Core library harness, but their library test selections
+are disjoint and together cover the entire harness. A passing shard does not
+qualify either of the other macOS jobs.
 
 For example, when investigating a native CLI integration failure, open shard
 2's build/test timing artifacts first. To check or reproduce the shard's
