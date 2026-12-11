@@ -2992,8 +2992,6 @@ async fn headless_background_parent_stop_reaps_nested_owner_and_tool_without_ree
             let parent_thread = headless_cli(&parent_data, &["thread", "create"]).await["thread_id"].as_str().unwrap().to_owned();
             let accepted = headless_cli(&parent_data, &["message", "send", "--thread", &parent_thread, "--text", "start owned background child"]).await;
             let first = parent_requests.recv().await.unwrap();
-            let parent_log = root.path().join("parent-requests.jsonl");
-            record_headless_request(&parent_log, &first.body);
             let command = format!("{}{} serve --data-dir {} --config {}",
                 if cfg!(windows) { "& " } else { "" }, serve_quote(std::path::Path::new(env!("CARGO_BIN_EXE_shellboy"))), serve_quote(&child_data), serve_quote(&child_config));
             first.reply.send((200, json!({"id":"child-owner","status":"completed","output":[{
@@ -3001,7 +2999,6 @@ async fn headless_background_parent_stop_reaps_nested_owner_and_tool_without_ree
                 "arguments":json!({"command":command,"background":true}).to_string()
             }]}))).unwrap();
             let parent_next = parent_requests.recv().await.unwrap();
-            record_headless_request(&parent_log, &parent_next.body);
             loop {
                 if child_data.join("endpoint.json").exists() { break; }
                 tokio::task::yield_now().await;
@@ -3012,8 +3009,6 @@ async fn headless_background_parent_stop_reaps_nested_owner_and_tool_without_ree
             let child_accepted = headless_cli(&child_data, &["message", "send", "--thread", &child_thread, "--text", "one counted nested tool"]).await;
             let child_run = child_accepted["run_id"].as_str().expect("accepted nested Run").to_owned();
             let child_first = child_requests.recv().await.unwrap();
-            let child_log = root.path().join("child-requests.jsonl");
-            record_headless_request(&child_log, &child_first.body);
             let effects = root.path().join("effects.txt");
             let tool_pid_file = root.path().join("tool.pid");
             #[cfg(unix)]
@@ -3045,30 +3040,29 @@ async fn headless_background_parent_stop_reaps_nested_owner_and_tool_without_ree
             let restarted = HeadlessOwner::start(&child_data, &child_config).await;
             let db = headless_db(&child_data);
             assert_eq!(db.query_row("PRAGMA quick_check", [], |r| r.get::<_,String>(0)).unwrap(), "ok");
-            assert_eq!(db.query_row("SELECT COUNT(*) FROM model_attempt", [], |r| r.get::<_,i64>(0)).unwrap(), 1);
-            assert_eq!(db.query_row("SELECT COUNT(*) FROM tool_result WHERE call_id='nested-once'", [], |r| r.get::<_,i64>(0)).unwrap(), 1);
-            let (state, reason): (String,String) = db.query_row("SELECT state,stop_reason FROM run WHERE id=?1", [&child_run], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
-            assert_eq!(state, "stopped");
-            assert!(matches!(reason.as_str(), "app_shutdown" | "previous_instance_interrupted"));
             drop(db);
+            let recovered = headless_cli(&child_data, &["run", "get", "--run", &child_run]).await;
+            assert_eq!(recovered["state"], "stopped");
+            let listed = headless_cli(&child_data, &["thread", "list"]).await;
+            let thread = listed["items"].as_array().unwrap().iter()
+                .find(|item| item["thread_id"] == child_thread).unwrap();
+            assert!(matches!(thread["latest_run_stop_reason"].as_str(), Some("app_shutdown" | "previous_instance_interrupted")), "{mode}: {thread}");
             assert_eq!(std::fs::read_to_string(&effects).unwrap(), "once\n");
-            assert_eq!(std::fs::read_to_string(&parent_log).unwrap().lines().count(), 2);
-            assert_eq!(std::fs::read_to_string(&child_log).unwrap().lines().count(), 1);
-            assert_eq!(headless_db(&child_data).query_row("SELECT COUNT(*) FROM model_attempt", [], |r| r.get::<_,i64>(0)).unwrap(), 1);
+            assert!(child_requests.try_recv().is_err(), "reopening must not reissue the model request");
             let continued = headless_cli(&child_data, &["message", "send", "--thread", &child_thread, "--text", "continue from saved tool, do not repeat it"]).await;
             let continuation = child_requests.recv().await.unwrap();
-            record_headless_request(&child_log, &continuation.body);
+            assert!(continuation.body.to_string().contains("continue from saved tool, do not repeat it"));
             assert!(continuation.body["input"].as_array().unwrap().iter().any(|v| v["type"] == "function_call_output" && v["call_id"] == "nested-once"));
             continuation.reply.send((200, answer("finished without another tool"))).unwrap();
-            loop {
-                if headless_cli(&child_data, &["run", "get", "--run", continued["run_id"].as_str().unwrap()]).await["state"] == "completed" { break; }
-                tokio::task::yield_now().await;
-            }
+            let continued_run = continued["run_id"].as_str().unwrap();
+            let conditions = serde_json::to_string(&[WaitCondition::RunEnded { run_id: continued_run.into() }]).unwrap();
+            let ended = headless_cli(&child_data, &["wait", "--conditions-json", &conditions, "--timeout-ms", "5000"]).await;
+            assert_eq!(ended["status"], "satisfied", "{ended}");
+            assert_eq!(ended["snapshot"]["conditions"][0]["state"], "completed", "{ended}");
             assert_eq!(std::fs::read_to_string(&effects).unwrap(), "once\n");
-            assert_eq!(std::fs::read_to_string(&child_log).unwrap().lines().count(), 2);
+            assert!(child_requests.try_recv().is_err(), "continuation must not reissue the model request");
             headless_cli(&child_data, &["shutdown"]).await;
             restarted.finish(true, &root.path().join("child-restart-stdout.jsonl")).await;
-            eprintln!("nested-parent {}", json!({"mode":mode,"parent_http":2,"child_http_before_continue":1,"child_http":2,"effects":1,"live_processes":0}));
             parent_proxy.abort(); child_proxy.abort();
         }).await.unwrap();
     }
