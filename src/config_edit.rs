@@ -416,6 +416,18 @@ pub(crate) struct FileState {
     /// `0600` from creation and is never readable by others, not even before the replace.
     pub(crate) inherit_mode: bool,
 }
+/// Read and qualify the exact saved snapshot the caller will use.
+pub(crate) fn read_observed_state(
+    path: &Path,
+    expected_hash: Option<&str>,
+) -> Result<FileState, ApiError> {
+    let state = read_state(path)?;
+    if expected_hash.is_some_and(|expected| state.hash != expected) {
+        return Err(conflict(&state.hash));
+    }
+    Ok(state)
+}
+
 fn file_error(message: &str, path: &Path) -> ApiError {
     ApiError::new(ErrorCode::IoFailed, message).details(json!({"config_path":path,"written":false}))
 }
@@ -913,10 +925,7 @@ fn apply_runtime(
     replace: impl FnOnce(&Path, &Path, bool) -> std::io::Result<()>,
     runtime: Option<(&Config, &crate::model::http::HttpClients)>,
 ) -> Result<Applied, ApiError> {
-    let state = read_state(path)?;
-    if expected_hash.is_some_and(|expected| state.hash != expected) {
-        return Err(conflict(&state.hash));
-    }
+    let state = read_observed_state(path, expected_hash)?;
     let text = std::str::from_utf8(&state.bytes).map_err(|_| {
         ApiError::new(
             ErrorCode::ConfigInvalid,

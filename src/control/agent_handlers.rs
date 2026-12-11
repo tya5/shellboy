@@ -2179,7 +2179,7 @@ mod tests {
             std::fs::write(
                 &config,
                 format!(
-                    "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.model]\nbase_url='http://127.0.0.1:1/v1'\n",
+                    "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.model]\nbase_url='http://127.0.0.1:1/v1'\napi_key_env='PATH'\n",
                     serde_json::to_string(&argv).unwrap()
                 ),
             )
@@ -2205,7 +2205,8 @@ mod tests {
             assert!(stored.ok);
             let config_path = root.path().join("config.toml");
             let original = std::fs::read_to_string(&config_path).unwrap();
-            std::fs::write(&config_path, format!("{original}\n# changed observation\n")).unwrap();
+            let (without_model, _) = original.split_once("[connections.model]").unwrap();
+            std::fs::write(&config_path, without_model).unwrap();
             let current = read_hash().await;
             assert_ne!(observed, current);
             let guarded_clear = |expected_hash| Command::CredentialsClear(crate::protocol::CredentialsClearArgs {
@@ -2222,9 +2223,14 @@ mod tests {
                 assert_eq!(details["current"], current);
                 assert_eq!(details["request_may_have_been_applied"], false);
             }
-            assert!(control.agent_handlers.entries.lock().await.is_empty());
+            let absent = invoke(Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
+                connection: Some("model".into()), expected_hash: Some(current.clone()), ..Default::default()
+            })).await.unwrap().error.unwrap();
+            assert_eq!(absent.code, ErrorCode::InvalidArgument);
             let cleared = invoke(guarded_clear(current)).await.unwrap().result.unwrap();
             assert_eq!(cleared["cleared"], true);
+            assert_eq!(cleared["key_source"], "none");
+            std::fs::write(&config_path, original).unwrap();
             let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None })).await.unwrap();
             let created = created.result.unwrap_or_else(|| panic!("{:?}", created.error));
             let thread = created["thread_id"].as_str().unwrap().to_owned();
