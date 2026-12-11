@@ -1405,17 +1405,33 @@ mod tests {
                         "reported"
                     );
                     if prompt == 0 {
-                        let Command::AgentTurnFinish(mut changed) = finish.clone() else {
+                        let Command::AgentTurnFinish(original) = &finish else {
                             unreachable!()
                         };
-                        changed.reported_selection.as_mut().unwrap().effort = None;
-                        let replay = invoke(
-                            Command::AgentTurnFinish(changed),
-                            Some(response.operation_id.clone()),
-                        )
-                        .await
-                        .unwrap();
-                        assert_eq!(replay.error.unwrap().code, ErrorCode::OperationConflict);
+                        let mut changed_usage = original.clone();
+                        assert_eq!(changed_usage.usage.as_ref().unwrap().cached_tokens, Some(0));
+                        changed_usage.usage.as_mut().unwrap().cached_tokens = None;
+                        let mut changed_selection = original.clone();
+                        changed_selection
+                            .reported_selection
+                            .as_mut()
+                            .unwrap()
+                            .effort = None;
+                        for (field, changed) in
+                            [("usage", changed_usage), ("selection", changed_selection)]
+                        {
+                            let replay = invoke(
+                                Command::AgentTurnFinish(changed),
+                                Some(response.operation_id.clone()),
+                            )
+                            .await
+                            .unwrap();
+                            assert_eq!(
+                                replay.error.unwrap().code,
+                                ErrorCode::OperationConflict,
+                                "changed {field}"
+                            );
+                        }
                     }
                     assert_eq!(
                         invoke(finish, Some(response.operation_id))
