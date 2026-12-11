@@ -599,17 +599,17 @@ fn is_config_content_hash(hash: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
+fn validate_config_expected_hash(expected: Option<&str>) -> Result<(), ApiError> {
+    if expected.is_some_and(|hash| !is_config_content_hash(hash)) {
+        return Err(invalid(
+            "expected_hash must be file.content_hash from config.get",
+        ));
+    }
+    Ok(())
+}
 impl ValidateArgument for ConfigSetArgs {
     fn validate(&self) -> Result<(), ApiError> {
-        if self
-            .expected_hash
-            .as_deref()
-            .is_some_and(|hash| !is_config_content_hash(hash))
-        {
-            return Err(invalid(
-                "expected_hash must be file.content_hash from config.get",
-            ));
-        }
+        validate_config_expected_hash(self.expected_hash.as_deref())?;
         if self.changes.is_empty() || self.changes.len() > MAX_CONFIG_CHANGES {
             return Err(invalid(format!(
                 "config.set takes 1 to {MAX_CONFIG_CHANGES} changes"
@@ -648,6 +648,10 @@ impl ValidateArgument for CredentialsSetArgs {
 const MAX_TEST_URL_BYTES: usize = 2048;
 impl ValidateArgument for ConnectionTestArgs {
     fn validate(&self) -> Result<(), ApiError> {
+        validate_config_expected_hash(self.expected_hash.as_deref())?;
+        if self.expected_hash.is_some() && self.connection.is_none() {
+            return Err(invalid("expected_hash requires a named connection"));
+        }
         if self.try_reply && (self.connection.is_none() || self.post_model.is_some()) {
             return Err(invalid(
                 "try_reply requires a saved agent connection and no post_model",
@@ -1631,6 +1635,7 @@ impl Validate for Command {
             }
             Self::CredentialsSet(a) => a.validate(),
             Self::CredentialsClear(a) => {
+                validate_config_expected_hash(a.expected_hash.as_deref())?;
                 crate::credential_store::check_connection_name(&a.connection)
             }
             Self::ConnectionTest(a) => a.validate(),

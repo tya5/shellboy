@@ -3756,6 +3756,12 @@
             "null"
           ]
         },
+        "expected_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "post_model": {
           "description": "Opt in to one paid synthetic conversation POST after the catalog GET.",
           "type": [
@@ -3997,6 +4003,12 @@
       "properties": {
         "connection": {
           "type": "string"
+        },
+        "expected_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

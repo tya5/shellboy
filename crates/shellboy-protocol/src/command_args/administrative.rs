@@ -41,7 +41,11 @@ args!(ConfigSetArgs {
     expected_hash: Option<String>,
     changes: Vec<ConfigChange>
 });
-args!(CredentialsClearArgs { connection: String });
+args!(CredentialsClearArgs {
+    connection: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_hash: Option<String>
+});
 args!(OwnerShutdownArgs {
     instance_id: String
 });
@@ -87,6 +91,8 @@ pub struct CredentialsSetArgs {
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionTestArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

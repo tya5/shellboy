@@ -1092,6 +1092,7 @@ the action automatically.
 | Operation | Precondition | Read it from |
 | --- | --- | --- |
 | `config.set` | `expected_hash` (`--expected-hash`) | `config.get` → `file.content_hash` |
+| Named `connection.test`, `credentials.clear` | `expected_hash` | `config.get` → `file.content_hash` |
 | `run.stop` by Thread, `run.retry` | `expected_turn` | The selected Run's current Turn ID and generation |
 | `draft.save`, `draft.submit` | `expected_thread_revision` | Selected history or `message.get` source `selection_revision` |
 | `draft.save`, edited `draft.submit` | `expected_source_message` | The original user message ID returned by `message.get` on the selected path |

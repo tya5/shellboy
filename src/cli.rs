@@ -2687,6 +2687,7 @@ impl Cli {
             CliCommand::Credentials {
                 command: CredentialsCommand::Clear(a),
             } => C::CredentialsClear(wire::CredentialsClearArgs {
+                expected_hash: None,
                 connection: a.connection,
             }),
             CliCommand::Connection {
@@ -2707,6 +2708,7 @@ impl Cli {
                     return Err(invalid("give --connection NAME or --base-url URL to test"));
                 }
                 C::ConnectionTest(wire::ConnectionTestArgs {
+                    expected_hash: None,
                     connection: a.connection,
                     base_url: a.base_url,
                     api,

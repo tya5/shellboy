@@ -758,7 +758,14 @@ fn read_with_key(startup: &Config, key: Option<DefinitionIdKey>) -> Result<Value
 /// The connection as the configuration file holds it now, and whether the file parses.
 /// Blocking.
 pub(crate) fn saved_connection(path: &Path, name: &str) -> Result<Option<Connection>, ApiError> {
-    let state = read_state(path)?;
+    connection_from_state(path, name, &read_state(path)?)
+}
+
+pub(crate) fn connection_from_state(
+    path: &Path,
+    name: &str,
+    state: &FileState,
+) -> Result<Option<Connection>, ApiError> {
     let config = parse_file(&state.bytes, path).map_err(|message| {
         ApiError::new(ErrorCode::ConfigInvalid, message).details(json!({"config_path":path}))
     })?;
