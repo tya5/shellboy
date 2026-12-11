@@ -107,7 +107,7 @@ def main():
                 continue
             target = message['target']
             key = f"{target['kind'][0]}:{target['name']}"
-            if key in binaries and binaries[key] != message['executable']:
+            if key in binaries and (args.shard or binaries[key] != message['executable']):
                 raise ValueError(f'duplicate test executable for {key}')
             binaries[key] = message['executable']
         if not binaries:

@@ -1,28 +1,11 @@
 #!/usr/bin/env python3
-"""Select complete Cargo harnesses and verify their native shard inventory."""
+"""Resolve complete native test shards from Cargo's workspace inventory."""
 import argparse
 import json
 import subprocess
 
 
-LEAVES = {'lib:shellboy_protocol', 'lib:shellboy_tui'}
-ROOT_LIB = {'lib:shellboy', 'bin:shellboy'}
-EXAMPLES = {f'example:{name}' for name in (
-    'db_observation_bench', 'preview_gate', 'terminal_fixture', 'visual_fixture',
-)}
-SMALL_TESTS = {f'test:{name}' for name in (
-    'detached_lock', 'termination_signals', 'tool_group_crash_recovery',
-)}
-INTEGRATION = {'test:integration'}
-
-
-def shard_targets(os_name, shard):
-    # Run 48778262762: Linux/Windows Core lib and integration each consumed
-    # roughly half the test time. On macOS move the small integration harnesses
-    # off shard 2 and stop building the Core lib there for a now-subsecond test.
-    if os_name == 'macOS':
-        return ROOT_LIB | LEAVES | SMALL_TESTS if shard == '1' else INTEGRATION
-    return ROOT_LIB | LEAVES | EXAMPLES if shard == '1' else INTEGRATION | SMALL_TESTS
+INTEGRATION = 'test:integration'
 
 
 def inventory(os_name):
@@ -30,39 +13,58 @@ def inventory(os_name):
         ['cargo', 'metadata', '--locked', '--no-deps', '--format-version', '1'],
         check=True, capture_output=True, text=True,
     )
-    packages = json.loads(result.stdout)
-    targets = []
-    for package in packages['packages']:
-        if package['id'] not in packages['workspace_members']:
+    metadata = json.loads(result.stdout)
+    return workspace_targets(metadata, os_name)
+
+
+def workspace_targets(metadata, os_name):
+    targets = set()
+    for package in metadata['packages']:
+        if package['id'] not in metadata['workspace_members']:
             continue
         for target in package['targets']:
             kind = target['kind'][0]
-            if target.get('required-features'):
+            # Preserve the existing OS coverage: the former --all-targets
+            # jobs include examples even when their default test flag is off.
+            if target.get('required-features') or not (
+                    target['test'] or (kind in ('example', 'bench') and os_name != 'macOS')):
                 continue
-            if target['test'] or (kind == 'example' and os_name != 'macOS'):
-                targets.append(f"{kind}:{target['name']}")
-    if len(targets) != len(set(targets)):
-        raise ValueError('ambiguous workspace test target names')
-    return set(targets)
+            key = f"{kind}:{target['name']}"
+            if key in targets:
+                raise ValueError(f'duplicate workspace test target {key}')
+            targets.add(key)
+    return targets
 
 
-def cargo_args(os_name, shard):
-    first, second = (shard_targets(os_name, n) for n in ('1', '2'))
-    if first & second:
-        raise ValueError('test shard target is duplicated')
-    actual = inventory(os_name)
-    selected = first | second
-    if actual != selected:
-        raise ValueError(f'test shard inventory mismatch: missing={sorted(actual - selected)}, '
-                         f'extra={sorted(selected - actual)}')
-    plan = ['--workspace', '--lib', '--bins'] if shard == '1' else ['-p', 'shellboy']
-    targets = shard_targets(os_name, shard)
-    if targets & EXAMPLES:
-        plan.append('--examples')
+def partition(os_name, targets):
+    if INTEGRATION not in targets:
+        raise ValueError(f'missing measured target {INTEGRATION}')
+    # Run 48778262762: Core lib and integration split most Linux/Windows
+    # test work. On macOS keep standalone targets off the integration job.
+    second = ({INTEGRATION} if os_name == 'macOS'
+              else {target for target in targets if target.startswith('test:')})
+    first = targets - second
+    if not first:
+        raise ValueError('native test shard 1 is empty')
+    return {'1': first, '2': second}
+
+
+def shard_targets(os_name, shard):
+    return partition(os_name, inventory(os_name))[shard]
+
+
+def target_args(targets):
+    args = ['--workspace']
     for target in sorted(targets):
-        if target.startswith('test:'):
-            plan.extend(['--test', target.split(':', 1)[1]])
-    return plan
+        kind, name = target.split(':', 1)
+        if kind in ('lib', 'proc-macro'):
+            if '--lib' not in args:
+                args.append('--lib')
+        elif kind in ('bin', 'example', 'test', 'bench'):
+            args.extend([f'--{kind}', name])
+        else:
+            raise ValueError(f'unsupported Cargo test target {target}')
+    return args
 
 
 def main():
@@ -71,8 +73,8 @@ def main():
     parser.add_argument('--shard', required=True, choices=['1', '2'])
     args = parser.parse_args()
     try:
-        print(' '.join(cargo_args(args.os, args.shard)))
-    except ValueError as error:
+        print(' '.join(target_args(shard_targets(args.os, args.shard))))
+    except (ValueError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error)) from error
 
 

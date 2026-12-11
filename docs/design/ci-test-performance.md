@@ -230,8 +230,8 @@ Keep both main push and manual Rust checks triggers. A small prerequisite job
 runs only on main pushes and uses the existing read-only Actions API permission.
 It queries completed `ci.yml` runs by `head_sha=github.sha`, then accepts only
 a successful first-attempt run of this repository on exactly the same SHA.
-Require actual successful
-`check (ubuntu-latest)`, `check (macos-latest)` and `check (windows-latest)` jobs;
+Require actual success on both Ubuntu, both macOS, and both Windows shards,
+plus `check (macOS DB observation)` (#623, #629);
 a skipped job, Windows-only experiment, rerun or reuse-only push is not qualifying
 evidence. Log the source run URL in the job log and summary. API errors, absent
 evidence and unexpected responses run the full checks instead of reusing.

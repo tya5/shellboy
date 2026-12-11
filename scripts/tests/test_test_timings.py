@@ -54,18 +54,41 @@ class TimingGateTests(unittest.TestCase):
                 code = runner.main()
             return code, json.loads((root / 'results/results.json').read_text()), calls
 
-    def test_native_shards_partition_complete_harnesses(self):
+    def test_native_shards_discover_future_targets_and_fail_closed_on_artifacts(self):
+        shards = sys.modules['test_shards']
+        metadata = {'workspace_members': ['root'], 'packages': [{'id': 'root', 'targets': [
+            {'kind': ['lib'], 'name': 'root', 'test': True},
+            {'kind': ['test'], 'name': 'integration', 'test': True},
+            {'kind': ['test'], 'name': 'new_suite', 'test': True},
+            {'kind': ['example'], 'name': 'new_example', 'test': False},
+            {'kind': ['example'], 'name': 'mac_test_example', 'test': True},
+            {'kind': ['test'], 'name': 'feature_only', 'test': True, 'required-features': ['extra']},
+        ]}]}
         for os_name in ('Linux', 'macOS', 'Windows'):
-            first, second = (runner.shard_targets(os_name, n) for n in ('1', '2'))
-            self.assertFalse(first & second)
-            self.assertIn('lib:shellboy', first)
-            self.assertIn('test:integration', second)
-            for shard, targets in [('1', first), ('2', second)]:
-                runner.verify_shard_targets(targets, os_name, shard)
-                with self.assertRaisesRegex(ValueError, 'missing='):
-                    runner.verify_shard_targets(set(), os_name, shard)
-                with self.assertRaisesRegex(ValueError, 'extra='):
-                    runner.verify_shard_targets(targets | {'test:extra'}, os_name, shard)
+            targets = shards.workspace_targets(metadata, os_name)
+            with patch.object(shards, 'inventory', return_value=targets):
+                first, second = (runner.shard_targets(os_name, n) for n in ('1', '2'))
+                self.assertFalse(first & second)
+                self.assertEqual(first | second, targets)
+                self.assertIn('test:integration', second)
+                self.assertNotIn('test:feature_only', targets)
+                if os_name == 'macOS':
+                    self.assertNotIn('example:new_example', targets)
+                    self.assertIn('test:new_suite', first)
+                else:
+                    self.assertIn('example:new_example', first)
+                    self.assertIn('test:new_suite', second)
+                self.assertIn('new_suite', shards.target_args(first if os_name == 'macOS' else second))
+                for shard, expected in [('1', first), ('2', second)]:
+                    runner.verify_shard_targets(expected, os_name, shard)
+                    with self.assertRaisesRegex(ValueError, 'build mismatch'):
+                        runner.verify_shard_targets(set(), os_name, shard)
+                    with self.assertRaisesRegex(ValueError, 'build mismatch'):
+                        runner.verify_shard_targets(expected | {'test:extra'}, os_name, shard)
+        pkg = metadata['packages'][0]
+        pkg['targets'].append(pkg['targets'][0])
+        with self.assertRaisesRegex(ValueError, 'duplicate workspace test target'):
+            shards.workspace_targets(metadata, 'Linux')
 
     def test_added_module_prefix_preserves_identity(self):
         self.assertEqual(runner.identities('test:storage', ['case']),
