@@ -152,13 +152,14 @@ pub(super) async fn adopt_answer(
         };
     let attempt_id = attempt.to_owned();
     let delegated = delegated.map(|finish| {
-        let digest = crate::digest::sha256_hex(
-            json!({
-                "response":response.raw,"backend_session":finish.backend_session,
-                "tool_results":finish.tool_results,"tool_approvals":finish.tool_approvals,
-            })
-            .to_string(),
-        );
+        let mut receipt = json!({
+            "response":response.raw,"backend_session":finish.backend_session,
+            "tool_results":finish.tool_results,"tool_approvals":finish.tool_approvals,
+        });
+        if let Some(selection) = &finish.reported_selection {
+            receipt["reported_selection"] = json!(selection);
+        }
+        let digest = crate::digest::sha256_hex(receipt.to_string());
         (finish, digest, response.raw.clone())
     });
     let index = control.index.clone();
