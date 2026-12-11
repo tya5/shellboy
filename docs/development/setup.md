@@ -142,34 +142,25 @@ diagnostic. Otherwise, task-branch dispatch runs Linux only by default; set
 without an exact-SHA three-OS pass. Experimental failures are retained and never
 automatically retried into success.
 
-### Locate a native macOS failure (#396)
+### Locate a native test failure (#623, #629)
 
-Three macOS jobs must pass on the same SHA to qualify a three-OS run:
+Ubuntu, macOS, and Windows each have two native test shards. Shard 1 runs the
+library and binary harnesses. Ubuntu and Windows put standalone integration
+harnesses in shard 2; macOS keeps them in shard 1 and puts only the aggregate
+`integration` harness in shard 2. The separate `check (macOS DB observation)`
+job still qualifies the feature-gated DB observation witness. A passing shard
+does not qualify any of the other jobs.
 
-- `check (macos-latest)` runs the protocol and TUI leaf suites, the Core binary
-  suite, and the Core library tests assigned to shard 1.
-- `check (macos-latest shard 2)` runs the other Core library tests, the
-  `integration`, `detached_lock`, `termination_signals`, and
-  `tool_group_crash_recovery` suites, and the real CLI fallback-namespace check.
-  Optional macOS diagnostics also run here.
-- `check (macOS DB observation)` builds with `test-db-observation` and runs
-  the DB observation witness independently of the two shards.
-
-Both shards build the Core library harness, but their library test selections
-are disjoint and together cover the entire harness. A passing shard does not
-qualify either of the other macOS jobs.
-
-For example, when investigating a native CLI integration failure, open shard
-2's build/test timing artifacts first. To check or reproduce the shard's
-current target list from a checkout:
+Open the relevant shard's `native-test-timings-<OS>-shard-<n>` artifact for the
+build log, executable inventory, and test timings. To print its Cargo arguments
+from a checkout without running tests:
 
 ```sh
-python3 scripts/check-macos-test-shards.py
-python3 scripts/check-macos-test-shards.py --shard 2
+python3 scripts/test_shards.py --os macOS --shard 2
 ```
 
-This validates Cargo target coverage and prints Cargo test arguments; it does
-not run tests. The workflow uploads build logs and per-shard harness logs.
+The build selector and timing runner resolve the same partition from Cargo
+metadata. The runner rejects missing, extra, and duplicate harnesses.
 
 ## CI execution policy (#57)
 
