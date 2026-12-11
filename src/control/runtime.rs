@@ -890,6 +890,7 @@ impl Control {
                         args.backend_session,
                         args.usage,
                         args.failure_reason,
+                        args.reported_selection,
                     ),
                 )
                 .await

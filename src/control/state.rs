@@ -185,6 +185,7 @@ pub(super) fn adopt_attempt(
     .into())
 }
 pub(super) struct CancelledAgentAttempt {
+    pub reported_selection: Option<shellboy_protocol::agent::ReportedSelection>,
     pub attempt: String,
     pub turn: String,
     pub generation: i64,
@@ -206,6 +207,11 @@ impl CancelledAgentAttempt {
             )
             .into());
         }
+        crate::model::request_path::save_reported_selection(
+            tx,
+            &self.attempt,
+            self.reported_selection.as_ref(),
+        )?;
         Ok(())
     }
 }

@@ -32,6 +32,7 @@ pub(super) struct AdoptionEffects {
 
 pub(super) struct DelegatedFinish {
     pub(super) operation: String,
+    pub(super) reported_selection: Option<shellboy_protocol::agent::ReportedSelection>,
     pub(super) backend_session: Option<crate::config::AgentSession>,
     pub(super) tool_results: Vec<DelegatedToolResult>,
     pub(super) tool_approvals:
@@ -193,6 +194,7 @@ pub(super) async fn adopt_answer(
                 )?;
                 if changed != 1 { return Ok((None,false)); }
                 model::request_path::complete_delegated_attempt(&tx,&attempt_id,raw,&now())?;
+                model::request_path::save_reported_selection(&tx, &attempt_id, finish.reported_selection.as_ref())?;
                 id()
             } else if let Some(node) = reply_clock.reserved_reply(&current.thread, &attempt_id) {
                 node

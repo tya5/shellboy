@@ -881,6 +881,22 @@ pub(crate) fn fail_attempt(
     Ok(AttemptTransition::Applied)
 }
 
+/// Use the existing bounded attempt manifest's terminal observations so the
+/// fact shares settlement, accounting, and retention with the exact attempt.
+pub(crate) fn save_reported_selection(
+    tx: &rusqlite::Transaction<'_>,
+    attempt: &str,
+    selection: Option<&shellboy_protocol::agent::ReportedSelection>,
+) -> Result<(), StorageError> {
+    if let Some(selection) = selection {
+        tx.execute(
+            "UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.reported_selection',json(?2)) WHERE id=?1",
+            params![attempt, serde_json::to_string(selection).expect("serializable selection")],
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn complete_delegated_attempt(
     tx: &rusqlite::Transaction<'_>,
     attempt: &str,

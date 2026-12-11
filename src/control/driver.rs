@@ -986,6 +986,7 @@ async fn recover(
     recover_with_observation(control, snapshot, error, attempt, None, Vec::new(), None).await
 }
 struct AgentFailureReport {
+    reported_selection: Option<shellboy_protocol::agent::ReportedSelection>,
     usage: Option<crate::usage::StandardUsage>,
     reason: Option<shellboy_protocol::agent::AgentFailureReason>,
 }
@@ -1044,6 +1045,7 @@ async fn recover_with_observation(
                 if snapshot.clients.agent(&snapshot.profile).is_some() {
                     let body = json!({"kind":"agent_interrupted","error":error});
                     model::request_path::settle_incomplete_delegated_attempt(&tx, attempt, (&snapshot.turn, snapshot.generation), body, agent_report.as_ref().and_then(|report| report.usage), &now())?;
+                    model::request_path::save_reported_selection(&tx, attempt, agent_report.as_ref().and_then(|report| report.reported_selection.as_ref()))?;
                     settled_delegated = Some(attempt);
                 }
                 if let Some(observation) = &observation {

@@ -1,7 +1,9 @@
 //! The ordinary Thread driver owns the granted attempt and its settlement.
 use super::*;
 use crate::model::http::AgentGeneration;
-use shellboy_protocol::agent::{AgentFailureReason, AttemptUsage, Outcome, PolicyDecision, Update};
+use shellboy_protocol::agent::{
+    AgentFailureReason, AttemptUsage, Outcome, PolicyDecision, ReportedSelection, Update,
+};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::OnceLock,
@@ -21,6 +23,7 @@ pub(in crate::control) enum TurnCall {
         Option<String>,
         Option<AttemptUsage>,
         Option<AgentFailureReason>,
+        Option<ReportedSelection>,
     ),
 }
 
@@ -45,8 +48,9 @@ pub(in crate::control) struct Terminal {
 impl Terminal {
     pub(in crate::control) fn reply(&self, call: TurnCall) -> Reply {
         match call {
-            TurnCall::Finish(operation, outcome, session, usage, reason)
-                if self.finish == finish_digest(&operation, outcome, &session, usage, reason) =>
+            TurnCall::Finish(operation, outcome, session, usage, reason, selection)
+                if self.finish
+                    == finish_digest(&operation, outcome, &session, usage, reason, &selection) =>
             {
                 Ok(self.result.clone())
             }
@@ -87,10 +91,14 @@ fn finish_digest(
     session: &Option<String>,
     usage: Option<AttemptUsage>,
     reason: Option<AgentFailureReason>,
+    selection: &Option<ReportedSelection>,
 ) -> String {
-    let bytes = match reason {
-        Some(reason) => serde_json::to_vec(&(operation, outcome, session, usage, reason)),
-        None => serde_json::to_vec(&(operation, outcome, session, usage)),
+    let bytes = match (reason, selection) {
+        (_, Some(selection)) => {
+            serde_json::to_vec(&(operation, outcome, session, usage, reason, selection))
+        }
+        (Some(reason), None) => serde_json::to_vec(&(operation, outcome, session, usage, reason)),
+        (None, None) => serde_json::to_vec(&(operation, outcome, session, usage)),
     };
     crate::digest::sha256_hex(bytes.expect("serializable agent finish"))
 }
@@ -380,7 +388,7 @@ pub(super) async fn drive(
                         Err(conflict("Agent Turn is not admitted"))
                     }
                 }
-                TurnCall::Finish(operation, outcome, session, usage, reason) => {
+                TurnCall::Finish(operation, outcome, session, usage, reason, selection) => {
                     if live.is_none() {
                         Err(conflict("Agent Turn is not admitted"))
                     } else if cancel.is_cancelled() {
@@ -389,7 +397,7 @@ pub(super) async fn drive(
                         } else {
                             let report = || state::CancelledAgentAttempt {
                                 attempt: attempt.clone(), turn: snapshot.turn.clone(),
-                                generation: snapshot.generation, usage: usage.map(Into::into),
+                                generation: snapshot.generation, usage: usage.map(Into::into), reported_selection: selection.clone(),
                             };
                             match super::super::turn_interrupt::acknowledge_with_report(control, &snapshot.thread, &snapshot.run, Some(report())).await? {
                                 super::super::turn_interrupt::CancellationSettlement::Interrupted => (),
@@ -401,7 +409,7 @@ pub(super) async fn drive(
                                 }
                             }
                             let _ = terminal.set(Arc::new(Terminal {
-                                finish: finish_digest(&operation, outcome, &session, usage, reason),
+                                finish: finish_digest(&operation, outcome, &session, usage, reason, &selection),
                                 appends: output.appends,
                                 result: cancellation(),
                             }));
@@ -410,10 +418,10 @@ pub(super) async fn drive(
                         }
                     } else if outcome != Outcome::Completed {
                         let error = reported_failure(reason);
-                        recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason })).await?;
+                        recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason, reported_selection: selection.clone() })).await?;
                         let result = json!({"kind":"reported"});
                         let _ = terminal.set(Arc::new(Terminal {
-                            finish: finish_digest(&operation, outcome, &session, usage, reason),
+                            finish: finish_digest(&operation, outcome, &session, usage, reason, &selection),
                             appends: output.appends,
                             result: result.clone(),
                         }));
@@ -433,6 +441,7 @@ pub(super) async fn drive(
                             partial_attempts: Vec::new(),
                             delegated: Some(adoption::DelegatedFinish {
                                 operation: operation.clone(),
+                                reported_selection: selection.clone(),
                                 backend_session: session.clone().map(|reference| {
                                     crate::config::AgentSession::bind(
                                         connection,
@@ -457,7 +466,7 @@ pub(super) async fn drive(
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
                                 let _ = terminal.set(Arc::new(Terminal {
-                                    finish: finish_digest(&operation, outcome, &session, usage, reason),
+                                    finish: finish_digest(&operation, outcome, &session, usage, reason, &selection),
                                     appends: output.appends,
                                     result: result.clone(),
                                 }));
