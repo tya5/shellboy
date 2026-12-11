@@ -1,5 +1,10 @@
 # Development status
 
+## Faster native test checks (#629)
+
+Large-database scale and time/step-budget witnesses have been removed or replaced with small outcome-focused fixtures. The tests continue to check user-visible results without paying for synthetic database growth or fragile timing assertions; product behavior is unchanged.
+
+
 ## Recent main landings (#622, #624, #625, #627, #628)
 
 - **Stable conversation rows (#622):** Live answers and saved replies share a Core-assigned row identity and position, so clients replace the live row in place; queued inputs receive their position when consumed.
