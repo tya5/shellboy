@@ -1138,6 +1138,8 @@ belongs in the Outbox, not the transcript. Absence in a narrow window is not
 proof that a send is queued. No new stream, retry, timer or per-client state is
 needed. See [the wire change](protocol-versions/next-622.md).
 
+Owners advertise `history.window.placement` for this extension. An owner
+without that capability continues to serve ordinary `history.window` reads.
 `history.window` with `include_placement: true` adds `placement` to the same
 selected cut as `items: true`. It carries the owner `instance_id`, a read
 sequence, selected `input_placements`, and the optional live reply ID and

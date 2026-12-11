@@ -57,6 +57,7 @@ states!(RunStopSettlementFailure { Storage => "storage", Invariant => "invariant
 pub const PROTOCOL_VERSION: u32 = 106;
 pub const PROTOCOL_CAPABILITIES: &[&str] = &[
     "events.reasoning_activity",
+    "history.window.placement",
     "id.resolve",
     "operation.cancel",
     "docs.source.registry",
