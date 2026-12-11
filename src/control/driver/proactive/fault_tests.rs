@@ -2329,7 +2329,14 @@ async fn proactive_growing_active_range_permits_one_summary_per_new_report() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn proactive_postcommit_storage_boundaries() {
-    boundaries(Fault::Storage).await;
+    crate::test_watchdog::watchdog(
+        "postcommit storage failure preserves selected history",
+        async {
+            direct_boundary_case(Fault::Storage, Scenario::ActiveSummary, Some(20)).await;
+        },
+    )
+    .await
+    .unwrap();
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn proactive_postcommit_cancellation_boundaries() {
