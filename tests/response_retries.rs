@@ -2303,30 +2303,26 @@ async fn successful_connection_probe_releases_queued_threads_without_serializing
     let later = fixture.incoming().await;
     earlier.reply.send(Reply::success()).ok().unwrap();
     later.reply.send(Reply::success()).ok().unwrap();
-    let ended = crate::test_watchdog::watchdog(
-        "released Runs settle",
-        request(
-            &fixture.control,
-            Command::Wait(WaitArgs {
-                settlement_cursor: None,
-                conditions: runs
-                    .iter()
-                    .cloned()
-                    .map(|run_id| WaitCondition::RunEnded { run_id })
-                    .collect(),
-                timeout_ms: 5_000,
-            }),
-        ),
-    )
-    .await
-    .unwrap();
-    assert_eq!(ended["status"], "satisfied", "{ended}");
-    let states = ended["snapshot"]["conditions"].as_array().unwrap();
+    // A wait with multiple conditions returns when any one is satisfied.
     for run_id in runs {
-        let state = states
-            .iter()
-            .find(|state| state["run_id"] == run_id)
-            .expect("settled Run snapshot");
+        let ended = crate::test_watchdog::watchdog(
+            "released Run settles",
+            request(
+                &fixture.control,
+                Command::Wait(WaitArgs {
+                    settlement_cursor: None,
+                    conditions: vec![WaitCondition::RunEnded {
+                        run_id: run_id.clone(),
+                    }],
+                    timeout_ms: 5_000,
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ended["status"], "satisfied", "{ended}");
+        let state = &ended["snapshot"]["conditions"][0];
+        assert_eq!(state["run_id"], run_id);
         assert_eq!(state["state"], "completed", "{state}");
     }
     tokio::time::resume();
