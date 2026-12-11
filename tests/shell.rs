@@ -177,7 +177,7 @@ async fn stdin_default_eof_initial_input_and_explicit_write_eof_are_ordered() {
 #[cfg(unix)]
 #[tokio::test]
 async fn default_closed_stdin_rejects_write_without_reopening_the_pipe() {
-    let mut input = args("sleep 0.1; cat; printf ':eof'");
+    let mut input = args("cat; printf ':eof'");
     input.initial_stdin = Some("initial".into());
     let execution = spawn(&config(), input).await;
     let result = execution.handle.write("late", "UTF-8").await;

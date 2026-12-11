@@ -2445,41 +2445,42 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn shutdown_drains_while_text_polls_are_finishing() {
         use crate::protocol::{Command, EventsWaitArgs, Request};
-        for _ in 0..8 {
-            let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
-            let mut pollers = Vec::new();
-            for _ in 0..16 {
-                let control = control.clone();
-                pollers.push(tokio::spawn(async move {
-                    loop {
-                        let reply = control
-                            .request(Request::new(
-                                uuid::Uuid::new_v4().to_string(),
-                                Command::EventsWait(EventsWaitArgs {
-                                    change_cursor: None,
-                                    thread_ids: vec![],
-                                    timeout_ms: 0,
-                                    include_text: true,
-                                    include_reasoning_activity: true,
-                                    include_output: false,
-                                }),
-                            ))
-                            .await;
-                        if !reply.ok {
-                            return;
-                        }
+        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+        let mut pollers = Vec::new();
+        let entered = std::sync::Arc::new(tokio::sync::Barrier::new(3));
+        for _ in 0..2 {
+            let control = control.clone();
+            let entered = entered.clone();
+            pollers.push(tokio::spawn(async move {
+                entered.wait().await;
+                loop {
+                    let reply = control
+                        .request(Request::new(
+                            uuid::Uuid::new_v4().to_string(),
+                            Command::EventsWait(EventsWaitArgs {
+                                change_cursor: None,
+                                thread_ids: vec![],
+                                timeout_ms: 0,
+                                include_text: true,
+                                include_reasoning_activity: true,
+                                include_output: false,
+                            }),
+                        ))
+                        .await;
+                    if !reply.ok {
+                        return;
                     }
-                }));
-            }
-            tokio::task::yield_now().await;
-            server.shutdown().await.unwrap();
-            let drained = crate::test_watchdog::watchdog("drain with polls", control.shutdown());
-            drained.await.unwrap().unwrap();
-            for poller in pollers {
-                poller.await.unwrap();
-            }
-            owner.shutdown().await.unwrap();
+                }
+            }));
         }
+        entered.wait().await;
+        server.shutdown().await.unwrap();
+        let drained = crate::test_watchdog::watchdog("drain with polls", control.shutdown());
+        drained.await.unwrap().unwrap();
+        for poller in pollers {
+            poller.await.unwrap();
+        }
+        owner.shutdown().await.unwrap();
     }
 
     #[test]

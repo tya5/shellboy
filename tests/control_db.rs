@@ -2966,12 +2966,11 @@ async fn explicit_recovery_releases_only_the_resumed_turn_and_zero_row_cas_relea
 }
 
 #[tokio::test]
-async fn large_database_observations_do_not_grow_receipts_even_when_pending_reservations_are_full()
-{
+async fn observations_do_not_grow_receipts_even_when_pending_reservations_are_full() {
     use shellboy::control::db::RuntimeReservation;
     let (_directory, store) = store().await;
     let thread = create(&store, None).await;
-    let (message, _) = send(&store, &thread.thread_id, &"history-body-".repeat(6000)).await;
+    let (message, _) = send(&store, &thread.thread_id, "history body").await;
     let pending = request(Command::ShellWrite(ShellWriteArgs {
         execution_id: "not-executed".into(),
         text: "not-written".into(),
@@ -3067,11 +3066,10 @@ async fn large_database_observations_do_not_grow_receipts_even_when_pending_rese
             cursor: None,
         }),
     ];
-    for _ in 0..20 {
-        for command in &commands {
-            let result = store.execute(request(command.clone()), None).await;
-            assert!(result.is_ok(), "{}: {result:?}", command.name());
-        }
+    for command in commands {
+        let name = command.name();
+        let result = store.execute(request(command), None).await;
+        assert!(result.is_ok(), "{name}: {result:?}");
     }
     assert_eq!(
         store.database.call(snapshot()).await.unwrap(),

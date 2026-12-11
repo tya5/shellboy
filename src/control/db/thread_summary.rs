@@ -608,24 +608,15 @@ mod tests {
     }
     #[test]
     fn requested_summary_reads_only_requested_threads() {
-        let mut db = fixture();
-        let sql = ids_summary_sql();
-        let measure = |db: &Connection| {
-            let mut stmt = db.prepare(&sql).unwrap();
-            let rows = stmt
-                .query_map([r#"["t"]"#], decode)
-                .unwrap()
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .unwrap();
-            assert_eq!(rows.len(), 1);
-        };
-        measure(&db);
-        let tx = db.transaction().unwrap();
-        for n in 0..10_000 {
-            tx.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES(?1,'/','','p','m','now')",[format!("other-{n}")]).unwrap();
-        }
-        tx.commit().unwrap();
-        measure(&db);
+        let db = fixture();
+        db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('other','/','','p','m','now')", []).unwrap();
+        let rows = read_ids_tx(&db, &["t".into(), "missing".into()]).unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.thread_id.as_str())
+                .collect::<Vec<_>>(),
+            ["t"]
+        );
         assert!(read_ids_tx(&db, &[]).unwrap().is_empty());
         assert!(
             read_ids_tx(

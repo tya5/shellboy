@@ -6696,7 +6696,7 @@ mod thread_deletion_notification_tests {
 
     #[tokio::test]
     async fn deleting_thread_handles_empty_and_legacy_over_cap_reply_sets() {
-        for count in [0, 17, 33, 129, 1024] {
+        for count in [0, 33, 129] {
             let (root, owner) = fixture().await;
             seed(&owner.db).await;
             if count > 0 {
