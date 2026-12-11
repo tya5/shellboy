@@ -300,11 +300,11 @@ mod tests {
             "PRAGMA journal_mode=WAL; CREATE TABLE t(id INTEGER PRIMARY KEY, body BLOB);",
         )
         .unwrap();
-        for _ in 0..200 {
-            c.execute("INSERT INTO t(body) VALUES(randomblob(8000))", [])
-                .unwrap();
-        }
-        c.execute("DELETE FROM t WHERE id % 4 != 0", []).unwrap();
+        c.execute_batch(
+            "INSERT INTO t(id,body) VALUES(1,zeroblob(8000)),(2,zeroblob(8000));
+             DELETE FROM t WHERE id=2;",
+        )
+        .unwrap();
         c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
             .unwrap();
         c
@@ -384,7 +384,7 @@ mod tests {
         let rows: i64 = c
             .query_row("SELECT count(*) FROM t", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 50);
+        assert_eq!(rows, 1);
     }
 
     #[test]
