@@ -170,7 +170,11 @@ async fn read_text(
         };
         assert_eq!(item["gap"], false);
         attempt = item["attempt_id"].as_str().unwrap().to_owned();
-        for delta in item["deltas"].as_array().unwrap() {
+        let deltas = item["deltas"].as_array().unwrap();
+        if !deltas.is_empty() {
+            assert!(item["receive_age_ms"].is_number());
+        }
+        for delta in deltas {
             assert_eq!(delta["offset"].as_u64().unwrap(), offset);
             let piece = delta["text"].as_str().unwrap();
             offset += piece.chars().count() as u64;
@@ -345,13 +349,12 @@ async fn deltas_arrive_in_order_with_offsets_then_the_attempt_ends_and_saved_out
             let t = thread(&control).await;
             send(&control, &t, "go").await;
             let provider = fixture.next_request().await;
-            // The baseline is immediate; an attempt may already have a receive timestamp.
+            // A declaration may precede receipt of the loopback response headers.
             let base = poll(&control, None, &[&t], 0).await;
             assert_eq!(base["status"], "baseline");
             for item in base["live_text"].as_array().unwrap() {
                 assert_eq!(item["thread_id"], t);
                 assert_eq!(item["deltas"], json!([]));
-                assert!(item["receive_age_ms"].is_number());
             }
             let mut at = cursor(&base);
 

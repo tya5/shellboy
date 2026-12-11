@@ -60,7 +60,6 @@ const DELTA_RECORD_BYTES: usize = std::mem::size_of::<Delta>();
 
 struct AttemptText {
     attempt: String,
-    admitted_at: std::time::Instant,
     last_receive: Option<std::time::Instant>,
     input_through_node_id: Option<String>,
     input_operation_id: Option<String>,
@@ -76,7 +75,6 @@ impl AttemptText {
     fn empty(attempt: &str) -> Self {
         Self {
             attempt: attempt.into(),
-            admitted_at: std::time::Instant::now(),
             last_receive: None,
             input_through_node_id: None,
             input_operation_id: None,
@@ -604,7 +602,6 @@ impl ChangeClock {
             ..AttemptText::empty(attempt)
         };
         if let Some(previous) = previous {
-            entry.admitted_at = previous.admitted_at;
             entry.last_receive = previous.last_receive;
         }
         inner.reasoning_activity.insert(
@@ -1198,11 +1195,11 @@ impl Inner {
                     .map(|(position, _)| position.clone()),
                 input_through_node_id: entry.input_through_node_id.clone(),
                 input_operation_id: entry.input_operation_id.clone(),
-                receive_age_ms: Some(
-                    now.saturating_duration_since(entry.last_receive.unwrap_or(entry.admitted_at))
+                receive_age_ms: entry.last_receive.map(|at| {
+                    now.saturating_duration_since(at)
                         .as_millis()
-                        .min(u64::MAX as u128) as u64,
-                ),
+                        .min(u64::MAX as u128) as u64
+                }),
                 gap: after < entry.floor,
                 deltas,
             });
@@ -1278,7 +1275,7 @@ mod tests {
             panic!("expected one declaration");
         };
         assert_eq!(frame.reply_id.as_deref(), Some("reply"));
-        assert!(frame.receive_age_ms.is_some());
+        assert!(frame.receive_age_ms.is_none());
         assert!(frame.position_superseded && frame.position.is_none() && frame.deltas.is_empty());
         let Some(Poll::Ready { text, .. }) = clock.poll(cursor, &[], true, false, false) else {
             panic!("expected placement update");
