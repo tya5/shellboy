@@ -936,3 +936,61 @@ async fn selected_reply_id_survives_provider_output_limit_and_adoption() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attachment_edits_requalify_a_live_reply_without_moving_it() {
+    use crate::runtime_features::request;
+    use shellboy::protocol::{AttachmentAddArgs, AttachmentKind, AttachmentRemoveArgs};
+
+    bounded("attachment edits requalify a live reply", async {
+        let mut fixture = Fixture::new().await;
+        let control = fixture.control.clone();
+        let thread = thread(&control).await;
+        let at = cursor(&poll(&control, None, &[&thread], 0).await);
+        send(&control, &thread, "Show a reply").await;
+        let provider = fixture.next_request().await;
+        let admitted = poll(&control, Some(&at), &[&thread], 0).await;
+        let first = entry(&admitted, &thread).expect("textless admission");
+        assert!(first["deltas"].as_array().unwrap().is_empty());
+        let reply_id = first["reply_id"].as_str().unwrap();
+        let ordinal = first["position"]["ordinal"].as_u64().unwrap();
+        let mut revision = first["position"]["revision"].as_u64().unwrap();
+
+        let file = fixture._root.path().join("note.txt");
+        std::fs::write(&file, "fixture attachment").unwrap();
+        let added = request(
+            &control,
+            Command::AttachmentAdd(AttachmentAddArgs {
+                thread_id: Some(thread.clone()),
+                paths: vec![file.to_string_lossy().into_owned()],
+                kind: AttachmentKind::File,
+            }),
+        )
+        .await;
+        let after_add = poll(&control, Some(&cursor(&admitted)), &[&thread], 0).await;
+        let updated = entry(&after_add, &thread).expect("placement after attachment add");
+        assert_eq!(updated["reply_id"], reply_id);
+        assert_eq!(updated["position"]["ordinal"], ordinal);
+        assert!(updated["position"]["revision"].as_u64().unwrap() > revision);
+        revision = updated["position"]["revision"].as_u64().unwrap();
+
+        request(
+            &control,
+            Command::AttachmentRemove(AttachmentRemoveArgs {
+                thread_id: Some(thread.clone()),
+                attachment_id: added[0]["attachment_id"].as_str().unwrap().to_owned(),
+            }),
+        )
+        .await;
+        let after_remove = poll(&control, Some(&cursor(&after_add)), &[&thread], 0).await;
+        let updated = entry(&after_remove, &thread).expect("placement after attachment removal");
+        assert_eq!(updated["reply_id"], reply_id);
+        assert_eq!(updated["position"]["ordinal"], ordinal);
+        assert!(updated["position"]["revision"].as_u64().unwrap() > revision);
+
+        provider.complete("done");
+        settled(&control, &thread).await;
+        fixture.close().await;
+    })
+    .await;
+}

@@ -1228,40 +1228,44 @@ mod tests {
 
     #[test]
     fn older_page_declares_a_textless_reply_without_the_rewritten_position() {
-        use shellboy_protocol::history_reply::ReplyPosition;
+        use crate::history;
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute(
+            "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/fixture','/fixture/AGENTS.md','fixture','model','now')",
+            [],
+        ).unwrap();
+        let setup = db.transaction().unwrap();
+        history::append_node(
+            &setup,
+            "thread",
+            "input",
+            None,
+            "message",
+            &serde_json::json!({"role":"user","content":"hello"}),
+            "now",
+        )
+        .unwrap();
+        setup.commit().unwrap();
         let clock = ChangeClock::new(Wakes::default());
+        let position = history::next_reply_position(&db, "thread", 0).unwrap();
         clock.reserve_positioned_reply(
             "thread",
             "run",
             "turn",
             "attempt",
             "reply".into(),
-            Some((
-                ReplyPosition {
-                    revision: 1,
-                    ordinal: 0,
-                },
-                0,
-            )),
+            Some((position.clone(), 0)),
         );
         for i in 0..=MAX_EVENT_CHANGES {
             clock.record(&format!("change-{i}"));
         }
-        // Model the current permit after a rewrite beyond the first page.
-        {
-            let mut inner = clock.lock();
-            inner.seq += 1;
-            let seq = inner.seq;
-            let permit = inner.replies.get_mut("thread").unwrap();
-            permit.placement_seq = seq;
-            permit.placement = Some((
-                ReplyPosition {
-                    revision: 2,
-                    ordinal: 1,
-                },
-                0,
-            ));
-        }
+        let rewrite = db.transaction().unwrap();
+        history::select_path(&rewrite, "thread", position.revision, &[], "later").unwrap();
+        ChangeClock::commit_selected_path(Some(&clock), rewrite, "thread").unwrap();
+        let replacement = history::next_reply_position(&db, "thread", 0).unwrap();
+        assert!(replacement.revision > position.revision);
+        assert!(replacement.ordinal < position.ordinal);
         let Some(Poll::Ready {
             text,
             more: true,
@@ -1285,7 +1289,7 @@ mod tests {
         };
         assert_eq!(frame.reply_id.as_deref(), Some("reply"));
         assert!(!frame.position_superseded);
-        assert_eq!(frame.position.as_ref().unwrap().revision, 2);
+        assert_eq!(frame.position.as_ref(), Some(&replacement));
     }
 
     #[test]

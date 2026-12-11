@@ -1130,7 +1130,9 @@ provider receipt, including response headers or keepalives. A declaration alone
 is not receipt evidence. Sampling this age does not advance the cursor or
 complete a wait.
 
-An event position names its selected cut, not a permanent ordinal. On a
+An event position names its selected cut, not a permanent ordinal. A revision
+change can supersede the position even if the ordinal stays the same (for
+example, when an attachment selection changes). On a
 page older than a placement rewrite, `position_superseded: true` retains
 the reply ID and omits the stale position. Use the
 current owner-qualified `history.window` placement for a selected cut.

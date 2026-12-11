@@ -119,6 +119,8 @@ pub struct MutationResult {
     /// A committed lifecycle transition that rejects the requested action.
     pub(super) committed_error: Option<ApiError>,
     pub owner_shutdown: bool,
+    /// The mutation may advance the selected revision under a live reply.
+    pub(super) revised_reply_thread: Option<String>,
     pub result: Value,
     /// Publish committed metadata without starting or resuming a driver.
     pub changed_threads: Vec<String>,
@@ -765,6 +767,7 @@ impl Store {
                             .map_err(sql_error)?;
                         }
                         let mut result=MutationResult::value(attached)?;
+                        result.revised_reply_thread = Some(target_id.clone());
                         if live && !held { result.quiet_wake_threads.push(target_id); } else { result.changed_threads.push(target_id); }
                         Ok(result)
                     },
@@ -927,7 +930,7 @@ impl Store {
                     let external = options.external_send.as_ref();
                     let human = external.is_none();
                     let sender_label = external.and_then(|send| send.sender_label.clone());
-                    let result = store.send_content(
+                    let mut result = store.send_content(
                         tx,
                         &MessageSendArgs {
                             max_model_requests: external.and_then(|send| send.max_model_requests),
@@ -972,6 +975,10 @@ impl Store {
                         },
                         Some(node),
                     )?;
+                    if !files.is_empty() {
+                        result.revised_reply_thread =
+                            Some(result.result["thread_id"].as_str().unwrap().into());
+                    }
                     if let Some(submission) = &options.submission {
                         super::pending_messages::submit_draft_tx(
                             tx,
@@ -1476,7 +1483,16 @@ impl Store {
             },
         };
         tx.execute("UPDATE operation_receipt SET state=?2,result_ref_json=?3,reserved_bytes=0 WHERE operation_id=?1",params![operation_id,if saved.error.is_none(){"completed"}else{"failed"},serde_json::to_string(&saved).unwrap()]).map_err(sql_error)?;
-        tx.commit().map_err(sql_error)?;
+        if let Some(thread) = outcome
+            .as_ref()
+            .ok()
+            .and_then(|result| result.revised_reply_thread.as_deref())
+        {
+            super::ChangeClock::commit_selected_path(Some(&self.change_clock), tx, thread)
+                .map_err(StorageError::into_api_error)?;
+        } else {
+            tx.commit().map_err(sql_error)?;
+        }
         if let Ok(result) = &mut outcome {
             for run in &result.stop_runs {
                 self.change_clock.retire_run_reply(run);
@@ -1960,6 +1976,7 @@ impl Store {
                     removed: true,
                 })?;
                 if changed {
+                    result.revised_reply_thread = Some(thread.clone());
                     result.changed_threads.push(thread);
                 }
                 Ok(result)
