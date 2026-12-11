@@ -1060,7 +1060,7 @@ async fn schema_thirteen_records_positive_admission_evidence_and_keeps_uncertain
         db.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json)VALUES(?1,'u','user','0','{}')",[id]).unwrap();
         db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at)VALUES(?1,?1,'null','t',?1,'r','u',?2,'0')",params![id,state]).unwrap();
     }
-    db.execute_batch("INSERT INTO thread_path VALUES('t',0,'path'); UPDATE thread SET cursor_node_id='path' WHERE id='t'; INSERT INTO model_attempt(id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('attempt','u',0,0,'p','m',0,'incomplete','{\"receipts\":[\"manifest\"]}','0'); COMMIT;").unwrap();
+    db.execute_batch("INSERT INTO thread_path VALUES('t',0,'path'); UPDATE thread SET cursor_node_id='path' WHERE id='t'; INSERT INTO model_attempt(id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('attempt','u',0,0,'p','m',0,'incomplete','{\"receipts\":[\"manifest\"]}','0');").unwrap();
     db.close().unwrap();
     for _ in 0..2 {
         let writer = DbWorker::open(&path).await.unwrap();
