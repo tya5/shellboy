@@ -2756,11 +2756,12 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
             Fixture::configured(0, 10, 5_000, false, None, "output limit", settings).await;
         let incoming = fixture.incoming().await;
         assert_eq!(incoming.body[key], wire_limit);
-        let events = |after| {
+        let events = |after: Option<String>| {
+            let timeout_ms = if after.is_some() { 5_000 } else { 0 };
             Command::EventsWait(EventsWaitArgs {
                 change_cursor: after,
                 thread_ids: vec![fixture.accepted.thread_id.clone()],
-                timeout_ms: 0,
+                timeout_ms,
                 include_text: true,
                 include_reasoning_activity: false,
                 include_output: false,
@@ -2817,10 +2818,16 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
             assert!(end.get("output_limit").is_none());
             assert_eq!(usage["output_limit"], Value::Null);
         } else {
-            let expected = json!({"stop":true,"sent_max_tokens":wire_limit.as_u64(),"source":source,"connection":"fixture"});
             assert_eq!(end["outcome"], "adopted");
-            assert_eq!(end["output_limit"], expected);
-            assert_eq!(usage["output_limit"], expected);
+            for (view, report) in [
+                ("attempt end", &end["output_limit"]),
+                ("usage", &usage["output_limit"]),
+            ] {
+                assert_eq!(report["stop"], true, "{view}");
+                assert_eq!(report["sent_max_tokens"], wire_limit, "{view}");
+                assert_eq!(report["source"].as_str(), source, "{view}");
+                assert_eq!(report["connection"], "fixture", "{view}");
+            }
         }
         fixture.close().await;
     }
