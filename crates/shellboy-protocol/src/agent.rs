@@ -154,6 +154,9 @@ pub enum CheckReport {
         launchable: bool,
         protocol_supported: bool,
         auth: AuthState,
+        /// Opaque, display-only label from the handler at check time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auth_label: Option<String>,
         capabilities: Capabilities,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         launch_failure: Option<LaunchFailure>,

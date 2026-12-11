@@ -1061,6 +1061,7 @@ mod tests {
                             launchable: true,
                             protocol_supported: true,
                             auth: AuthState::Unknown,
+                            auth_label: None,
                             launch_failure: None,
                             capabilities: Capabilities {
                                 model_options: true,

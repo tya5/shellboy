@@ -341,6 +341,8 @@ text in `credentials.toml`: see [configuration](configuration.md#store-a-key-and
 For a configured agent connection, the default `connection test --connection NAME`
 checks launch, protocol handshake, and reported authorization status against the
 running owner's loaded definition. It does not send a prompt or create a Thread.
+When present, `auth_label` is the handler's display label at check time, not
+proof of which credentials or billing route a later Turn will use.
 `launch_failure` is an object with `kind`: `not_found`, `not_executable`, or
 `exited`. For `exited`, `code` and `signal` give any available exit details.
 Check the executable and its permissions for the first two; for `exited`, check

@@ -1681,9 +1681,21 @@ impl Validate for Command {
             }
             Self::AgentCheckFinish(a) => {
                 validate_handler(&a.handler)?;
-                if let shellboy_protocol::agent::CheckReport::Handshake { capabilities, .. } =
-                    &a.report
+                if let shellboy_protocol::agent::CheckReport::Handshake {
+                    auth_label,
+                    capabilities,
+                    ..
+                } = &a.report
                 {
+                    if auth_label.as_ref().is_some_and(|label| {
+                        label.len() > 256
+                            || label.trim().is_empty()
+                            || label.chars().any(char::is_control)
+                    }) {
+                        return Err(invalid(
+                            "Invalid agent auth label: expected nonblank text of up to 256 bytes without control characters",
+                        ));
+                    }
                     let mut seen = std::collections::HashSet::new();
                     if capabilities.models.len() > 128
                         || capabilities.models.iter().any(|model| {
