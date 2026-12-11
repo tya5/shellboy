@@ -1,5 +1,4 @@
 //! Automatic Responses retries through a real owner, using only synthetic loopback traffic.
-use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use shellboy::{
     app::DataOwner,
