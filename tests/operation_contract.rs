@@ -927,6 +927,10 @@ async fn call_with_welcome_keeps_the_request_handshake_even_when_admission_rolls
     let error = refused.error.unwrap();
     assert_eq!(error.code, ErrorCode::StorageLimit);
     assert_eq!(error.details.unwrap()["reason"], "operation_epoch_rolled");
+    let reused = shellboy::ipc::call(data, create_thread(), Some(refused.operation_id), None)
+        .await
+        .unwrap();
+    assert_eq!(reused.error.unwrap().code, ErrorCode::OperationExpired);
     let (after, created) = shellboy::ipc::call_with_welcome(data, create_thread(), None, None)
         .await
         .unwrap();
@@ -939,44 +943,6 @@ async fn call_with_welcome_keeps_the_request_handshake_even_when_admission_rolls
             .starts_with(&format!("{}:", after.operation_epoch))
     );
     assert_eq!(thread_count(data).await, 1);
-    server.shutdown().await.unwrap();
-    serving.abort();
-    owner.shutdown().await.unwrap();
-}
-
-#[tokio::test]
-async fn client_mutation_after_an_epoch_roll_mints_in_the_new_epoch_and_applies_once() {
-    let (_root, owner, server, serving) = full_owner().await;
-    let data = owner.loaded.data_dir.clone();
-    let mut announced = Vec::new();
-    let refused = shellboy::ipc::call_announcing(&data, create_thread(), None, &mut |id| {
-        announced.push(id.to_owned())
-    })
-    .await
-    .unwrap();
-    assert_eq!(announced, std::slice::from_ref(&refused.operation_id));
-    let error = refused.error.unwrap();
-    assert_eq!(error.code, ErrorCode::StorageLimit);
-    let details = error.details.unwrap();
-    assert_eq!(details["reason"], "operation_epoch_rolled");
-    assert_eq!(details["request_may_have_been_applied"], false);
-    assert_eq!(thread_count(&data).await, 0);
-    // The rolled request's ID is outside the new epoch and never runs.
-    let reused = shellboy::ipc::call(&data, create_thread(), Some(refused.operation_id), None)
-        .await
-        .unwrap();
-    assert_eq!(reused.error.unwrap().code, ErrorCode::OperationExpired);
-    assert_eq!(thread_count(&data).await, 0);
-    // A fresh request without a supplied ID is minted in the new epoch.
-    let mut fresh = Vec::new();
-    let created = shellboy::ipc::call_announcing(&data, create_thread(), None, &mut |id| {
-        fresh.push(id.to_owned())
-    })
-    .await
-    .unwrap();
-    assert!(created.ok, "{:?}", created.error);
-    assert_ne!(fresh, announced);
-    assert_eq!(thread_count(&data).await, 1);
     server.shutdown().await.unwrap();
     serving.abort();
     owner.shutdown().await.unwrap();
