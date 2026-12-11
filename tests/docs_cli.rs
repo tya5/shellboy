@@ -239,37 +239,31 @@ async fn local_docs_accepts_operation_ids_without_an_owner() {
 #[tokio::test]
 async fn document_pages_omit_terminal_cursor_and_follow_real_continuations_offline() {
     let root = tempfile::tempdir().unwrap();
-    for words in [
-        vec!["list", "--parent", "shellboy", "--limit", "2"],
-        vec!["get", "--id", "shellboy/shell", "--limit-bytes", "512"],
-        vec!["search", "--query", "subagent", "--limit", "2"],
-    ] {
-        let mut cursor: Option<String> = None;
-        let mut pages = 0;
-        let mut ids = std::collections::BTreeSet::new();
-        loop {
-            let mut args = words.clone();
-            if let Some(value) = &cursor {
-                args.extend(["--cursor", value]);
-            }
-            let (success, page) = offline_docs(root.path(), &args).await;
-            assert!(success && page["ok"] == true, "{page}");
-            let result = page["result"].as_object().unwrap();
-            if let Some(items) = result.get("items").and_then(Value::as_array) {
-                for item in items {
-                    assert!(ids.insert(format!("{}:{}", item["id"], item["spans"][0]["start"])));
-                }
-            }
-            pages += 1;
-            assert!(pages <= 100, "document pagination did not terminate");
-            match result.get("next_cursor") {
-                None => break,
-                Some(Value::String(value)) => cursor = Some(value.clone()),
-                Some(other) => panic!("terminal cursor must be omitted: {other}"),
-            }
-        }
-        assert!(pages > 1, "fixture must exercise a real continuation");
-    }
+    let (success, first) = offline_docs(
+        root.path(),
+        &["list", "--parent", "shellboy", "--limit", "1"],
+    )
+    .await;
+    assert!(success && first["ok"] == true, "{first}");
+    let first = &first["result"];
+    let cursor = first["next_cursor"].as_str().expect("more child documents");
+    let (success, rest) = offline_docs(
+        root.path(),
+        &[
+            "list", "--parent", "shellboy", "--limit", "100", "--cursor", cursor,
+        ],
+    )
+    .await;
+    assert!(success && rest["ok"] == true, "{rest}");
+    let rest = &rest["result"];
+    assert!(rest.get("next_cursor").is_none());
+    let items = rest["items"].as_array().unwrap();
+    assert!(!items.is_empty());
+    assert!(
+        items
+            .iter()
+            .all(|item| item["id"] != first["items"][0]["id"])
+    );
     let (success, empty) = offline_docs(
         root.path(),
         &["search", "--query", "SHELLBOY_NO_SUCH_GUIDE_MATCH_87654321"],

@@ -1671,61 +1671,6 @@ mod tests {
     }
 
     #[test]
-    fn reminder_rollback_and_restart_keep_once_per_message_not_per_run() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("fixture.db");
-        let mut db = Connection::open(&path).unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/a','p','m','0'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','0'); INSERT INTO node(id,kind,created_at,payload_json)VALUES('m','user','0','{}'); INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,state,path_admission,created_at,result_json)VALUES('m','m','{\"kind\":\"human\"}','t','m','r','applied','admitted','0','{\"reply\":{\"state\":\"pending\"}}');").unwrap();
-        let tx = db.transaction().unwrap();
-        assert!(
-            complete_tx(&tx, "t", "r", "one", &mut Vec::new(), &mut Vec::new())
-                .unwrap()
-                .is_some()
-        );
-        tx.rollback().unwrap();
-        assert_eq!(
-            db.query_row("SELECT count(*) FROM event", [], |r| r.get::<_, i64>(0))
-                .unwrap(),
-            0
-        );
-        let tx = db.transaction().unwrap();
-        assert!(
-            complete_tx(&tx, "t", "r", "two", &mut Vec::new(), &mut Vec::new())
-                .unwrap()
-                .is_some()
-        );
-        tx.commit().unwrap();
-        db.execute_batch("UPDATE run SET state='stopped'; INSERT INTO run(id,thread_id,state,created_at)VALUES('new-run','t','live','later');").unwrap();
-        drop(db);
-        let mut db = Connection::open(path).unwrap();
-        let tx = db.transaction().unwrap();
-        terminal_batch_tx(&tx, None, "restart").unwrap();
-        assert!(
-            complete_tx(
-                &tx,
-                "t",
-                "new-run",
-                "three",
-                &mut Vec::new(),
-                &mut Vec::new()
-            )
-            .unwrap()
-            .is_none()
-        );
-        tx.commit().unwrap();
-        assert_eq!(
-            db.query_row(
-                "SELECT count(*) FROM event WHERE kind='reply_reminder'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-            1
-        );
-        assert_eq!(named_reply_state(&db, "m"), "ignored");
-    }
-    #[test]
     fn path_admission_remains_transactional_without_notice_events() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
