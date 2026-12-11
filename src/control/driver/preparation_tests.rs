@@ -3431,6 +3431,24 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
             .iter()
             .all(|row| row["node_id"] != key && row["kind"] != "assistant_response")
     );
+    let window = control
+        .request(Request::new(
+            format!("{}:{}", owner.operation_epoch.current(), id()),
+            Command::HistoryWindow(
+                serde_json::from_value(json!({
+                    "thread_id": accepted.thread_id, "include_placement": true, "items": true,
+                    "terminal_reply_id": key,
+                }))
+                .unwrap(),
+            ),
+        ))
+        .await
+        .result
+        .unwrap();
+    assert_eq!(
+        window["placement"]["terminal"],
+        json!({"reply_id": key, "state": "not_kept"})
+    );
     close(control, owner).await;
 }
 
@@ -4167,6 +4185,7 @@ async fn selected_reply_replacement_fences_late_adoption() {
                 Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
                     include_placement: false,
                     outstanding_operation_ids: Vec::new(),
+                    terminal_reply_id: None,
                     thread_id: snapshot.thread.clone(),
                     node_id: Some(old_reply),
                     ordinal: None,

@@ -648,11 +648,17 @@ impl Compactor {
             },
         };
         let admission = self.replacement_admission.clone();
+        let reply_clock = self.reply_clock.clone();
+        let reply_thread = adoption.snapshot.thread.clone();
         self.database
             .call(move |db| {
                 let tx = db.transaction()?;
                 let result = adoption.adopt_tx(&tx, &admission, &cancel)?;
-                tx.commit()?;
+                crate::control::ChangeClock::commit_selected_path(
+                    reply_clock.as_deref(),
+                    tx,
+                    &reply_thread,
+                )?;
                 Ok(result)
             })
             .await

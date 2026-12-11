@@ -149,6 +149,7 @@ pub(crate) fn window_args(
     HistoryWindowArgs {
         include_placement: false,
         outstanding_operation_ids: Vec::new(),
+        terminal_reply_id: None,
         thread_id: thread.to_owned(),
         include_observation: true,
         observe_node_ids,

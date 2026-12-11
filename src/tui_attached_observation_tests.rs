@@ -1614,6 +1614,7 @@ mod current_view {
                 crate::protocol::Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
                     include_placement: false,
                     outstanding_operation_ids: Vec::new(),
+                    terminal_reply_id: None,
                     thread_id: "t".into(),
                     before: 1,
                     after: 0,

@@ -144,6 +144,7 @@ async fn shared_node_has_no_client_operation_id_in_nonorigin_thread() {
             request(Command::HistoryWindow(HistoryWindowArgs {
                 include_placement: false,
                 outstanding_operation_ids: Vec::new(),
+                terminal_reply_id: None,
                 include_observation: false,
                 observe_node_ids: Vec::new(),
                 thread_id: "sender".into(),

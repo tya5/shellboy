@@ -511,6 +511,7 @@ impl Compactor {
             warnings,
             ..Default::default()
         };
+        let reply_clock = self.reply_clock.clone();
         self.database
             .call(move |db| {
                 let tx = db.transaction()?;
@@ -529,7 +530,11 @@ impl Compactor {
                     &replacement_ids,
                     &retained,
                 )?;
-                tx.commit()?;
+                crate::control::ChangeClock::commit_selected_path(
+                    reply_clock.as_deref(),
+                    tx,
+                    &snapshot.thread,
+                )?;
                 Ok(result)
             })
             .await

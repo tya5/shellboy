@@ -24,6 +24,7 @@ pub async fn load<H: Host>(
         .window(HistoryWindowArgs {
             include_placement: false,
             outstanding_operation_ids: Vec::new(),
+            terminal_reply_id: None,
             thread_id: source.thread.to_owned(),
             include_observation: true,
             observe_node_ids: vec![source.node.to_owned()],

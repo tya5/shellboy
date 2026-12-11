@@ -166,6 +166,7 @@ pub struct Compactor {
     config: Arc<Config>,
     owner_instance_id: Option<Arc<str>>,
     owner_lifetime: Option<CancellationToken>,
+    reply_clock: Option<Arc<crate::control::ChangeClock>>,
 }
 #[derive(Clone, Debug)]
 struct Source {
@@ -452,6 +453,7 @@ impl Compactor {
             replacement_admission,
             owner_instance_id: None,
             owner_lifetime: None,
+            reply_clock: None,
             #[cfg(test)]
             fail_remeasurement: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
@@ -464,6 +466,11 @@ impl Compactor {
     ) -> Self {
         self.owner_instance_id = Some(Arc::from(owner_instance_id));
         self.owner_lifetime = Some(owner_lifetime);
+        self
+    }
+
+    pub(crate) fn with_reply_clock(mut self, clock: Arc<crate::control::ChangeClock>) -> Self {
+        self.reply_clock = Some(clock);
         self
     }
 
@@ -640,6 +647,7 @@ impl Compactor {
             ..Default::default()
         };
         let admission = self.replacement_admission.clone();
+        let reply_clock = self.reply_clock.clone();
         self.database
             .call(move |db| {
                 let tx = db.transaction()?;
@@ -725,7 +733,11 @@ impl Compactor {
                         },
                     )?;
                 }
-                tx.commit()?;
+                crate::control::ChangeClock::commit_selected_path(
+                    reply_clock.as_deref(),
+                    tx,
+                    &snapshot.thread,
+                )?;
                 Ok(result)
             })
             .await
