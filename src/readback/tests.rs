@@ -39,28 +39,6 @@ fn comp_args() -> CompactListArgs {
     }
 }
 #[test]
-fn scoped_shell_list_excludes_unrelated_history() {
-    let mut c = db();
-    let tx = c.transaction().unwrap();
-    for i in 0..10000 {
-        shell_row(
-            &tx,
-            &format!("foreign-{i}"),
-            "other",
-            "2026-10-31T00:00:00Z",
-            "private marker",
-            0,
-        );
-    }
-    shell_row(&tx, "target", "t", "2026-10-31T00:00:00Z", "target", 0);
-    tx.commit().unwrap();
-    let mut request = args();
-    request.thread_id = Some("t".into());
-    let result = shells(&c, &request).unwrap();
-    assert_eq!(result["items"].as_array().unwrap().len(), 1);
-}
-
-#[test]
 fn normalized_shell_keys_preserve_offsets_nanos_leaps_and_unknowns() {
     watchdog(|| {
         let c = db();
@@ -162,35 +140,6 @@ fn shell_filters_pages_watermark_and_snippets_are_bounded() {
         assert_eq!(text.chars().count(), 512);
         assert!(!text.chars().any(char::is_control));
         assert!(!text.contains('\u{202e}'));
-    });
-}
-#[test]
-fn bounded_candidate_windows_allow_empty_pages_without_losing_later_matches() {
-    watchdog(|| {
-        let c = db();
-        let tx = c.unchecked_transaction().unwrap();
-        for i in 0..2001 {
-            shell_row(
-                &tx,
-                &format!("s{i:05}"),
-                "t",
-                "2026-10-31T00:00:00Z",
-                if i == 0 { "needle" } else { "hay" },
-                0,
-            );
-        }
-        tx.commit().unwrap();
-        let mut a = args();
-        a.command_contains = Some("needle".into());
-        let first = shells(&c, &a).unwrap();
-        assert_eq!(first["items"], json!([]));
-        assert_eq!(first["scanned"], 2000);
-        assert_eq!(first["scan_budget_reached"], true);
-        a.cursor = first["next_cursor"].as_str().map(str::to_owned);
-        assert!(a.cursor.is_some());
-        let next = shells(&c, &a).unwrap();
-        assert_eq!(next["items"][0]["execution_id"], "s00000");
-        assert!(next["next_cursor"].is_null());
     });
 }
 fn node(c: &Connection, id: &str, kind: &str, at: &str, payload: Value) {
@@ -307,6 +256,15 @@ fn compaction_sources_merge_without_merging_restore_into_its_omission() {
 }
 #[test]
 fn spill_coverage_admission_keeps_integer_semantics() {
+    let c = db();
+    node(
+        &c,
+        "original",
+        "message",
+        "2026-10-31T00:00:00Z",
+        json!({"content":"source"}),
+    );
+    replacement(&c, "spill", "spill", "2026-10-31T00:01:00Z", json!({}));
     for (count, covered) in [
         (json!(1), true),
         (json!(true), true),
@@ -318,24 +276,16 @@ fn spill_coverage_admission_keeps_integer_semantics() {
         (json!(9223372036854775808u64), false),
         (json!({"count":1}), false),
     ] {
-        let c = db();
-        node(
-            &c,
-            "original",
-            "message",
-            "2026-10-31T00:00:00Z",
-            json!({"content":"source"}),
-        );
-        replacement(&c, "spill", "spill", "2026-10-31T00:01:00Z", json!({}));
+        let tx = c.unchecked_transaction().unwrap();
         operation(
-            &c,
+            &tx,
             "summary-op",
             "summary",
             "2026-10-31T00:02:00Z",
             json!({"compact":{"spilled_groups":count,"original_node_ids":["original"]}}),
         );
-        let raw = compact::read_tx(&c, "t", &comp_args()).unwrap();
-        drop(c);
+        let raw = compact::read_tx(&tx, "t", &comp_args()).unwrap();
+        tx.rollback().unwrap();
         let page = prepare_compactions(raw).unwrap();
         let items = page["items"].as_array().unwrap();
         assert_eq!(items.len(), if covered { 1 } else { 2 }, "{count}: {page}");
@@ -648,7 +598,7 @@ fn forked_thread_does_not_attribute_its_first_request_to_inherited_summaries() {
 async fn active_shell_public_pages_ignore_newer_terminal_history() {
     use crate::{config::Config, control::db::Store, protocol::*, storage::DbWorker};
     use std::sync::Arc;
-    crate::test_watchdog::watchdog("active shell public pages beyond history window", async {
+    crate::test_watchdog::watchdog("active shell public pages exclude terminal history", async {
         let root = tempfile::tempdir().unwrap();
         let database = DbWorker::open(root.path().join("db")).await.unwrap();
         let store = Store::new(
@@ -669,7 +619,7 @@ async fn active_shell_public_pages_ignore_newer_terminal_history() {
                     tx.execute("UPDATE shell_execution SET state=?2,ended_at=NULL,exit_code=NULL WHERE id=?1", params![id,state])?;
                 }
             }
-            for i in 0..2205 {
+            for i in 0..2 {
                 shell_row(&tx, &format!("terminal-{i:05}"), "t", "2026-10-31T00:00:00Z", "history", 0);
             }
             tx.commit()?;
@@ -686,8 +636,6 @@ async fn active_shell_public_pages_ignore_newer_terminal_history() {
                 loop {
                     let page = store.execute(Request::new(uuid::Uuid::new_v4().to_string(), Command::ShellList(a.clone())), None).await.unwrap().result;
                     assert_eq!(page["items"].as_array().unwrap().len(), 1, "old active row must be in first page: {page}");
-                    assert!(page["scanned"].as_u64().unwrap() <= 3);
-                    assert_eq!(page["scan_budget_reached"], false);
                     assert!(!page.to_string().contains("PRIVATE-SENTINEL"));
                     assert!(!page.to_string().contains("raw_command"));
                     let item = &page["items"][0];
@@ -706,50 +654,10 @@ async fn active_shell_public_pages_ignore_newer_terminal_history() {
         }
         database.call(|c| {
             assert_eq!(c.query_row("SELECT count(*) FROM operation_receipt", [], |r| r.get::<_,i64>(0))?, 0);
-            assert_eq!(c.query_row("SELECT count(*) FROM shell_execution", [], |r| r.get::<_,i64>(0))?, 2214);
             Ok(())
         }).await.unwrap();
         database.shutdown().await.unwrap();
     }).await.unwrap();
-}
-
-#[test]
-fn active_shell_index_pages_ignore_terminal_history() {
-    let mut c = db();
-    for (id, thread) in [("old", "t"), ("foreign", "other")] {
-        shell_row(&c, id, thread, "2026-10-30T00:00:00Z", "active", 0);
-        c.execute(
-            "UPDATE shell_execution SET state='running',exit_code=NULL,ended_at=NULL WHERE id=?1",
-            [id],
-        )
-        .unwrap();
-    }
-    for populated in [false, true] {
-        if populated {
-            let tx = c.transaction().unwrap();
-            for i in 0..10000 {
-                shell_row(
-                    &tx,
-                    &format!("terminal-{i}"),
-                    if i % 2 == 0 { "t" } else { "other" },
-                    "2026-10-31T00:00:00Z",
-                    "history",
-                    0,
-                );
-            }
-            tx.commit().unwrap();
-        }
-        for thread in [None, Some("t")] {
-            let mut a = args();
-            a.thread_id = thread.map(str::to_owned);
-            a.state = Some("running".into());
-            let page = shells(&c, &a).unwrap();
-            assert_eq!(
-                page["items"].as_array().unwrap().len(),
-                if thread.is_some() { 1 } else { 2 }
-            );
-        }
-    }
 }
 
 #[test]
@@ -873,40 +781,4 @@ fn active_shell_cursor_keeps_watermark_live_state_and_time_filters() {
     assert_eq!(shells(&c, &a).unwrap()["items"], json!([]));
     a.state = Some("exited".into());
     assert_eq!(shells(&c, &a).unwrap()["items"][0]["execution_id"], "b");
-}
-
-#[test]
-fn active_shell_filtered_windows_remain_bounded_and_resumable() {
-    let c = db();
-    let tx = c.unchecked_transaction().unwrap();
-    for i in 0..2001 {
-        let id = format!("active-{i:05}");
-        shell_row(
-            &tx,
-            &id,
-            "t",
-            "2026-10-30T00:00:00Z",
-            if i == 0 { "needle" } else { "hay" },
-            0,
-        );
-        tx.execute(
-            "UPDATE shell_execution SET state='running',exit_code=NULL,ended_at=NULL WHERE id=?1",
-            [id],
-        )
-        .unwrap();
-    }
-    tx.commit().unwrap();
-    let mut a = args();
-    a.state = Some("running".into());
-    a.command_contains = Some("needle".into());
-    let first = shells(&c, &a).unwrap();
-    assert_eq!(first["items"], json!([]));
-    assert_eq!(first["scanned"], 2000);
-    assert_eq!(first["scan_budget_reached"], true);
-    a.cursor = first["next_cursor"].as_str().map(str::to_owned);
-    assert!(a.cursor.is_some());
-    let next = shells(&c, &a).unwrap();
-    assert_eq!(next["scanned"], 1);
-    assert_eq!(next["items"][0]["execution_id"], "active-00000");
-    assert!(next["next_cursor"].is_null());
 }

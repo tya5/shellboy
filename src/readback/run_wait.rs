@@ -84,6 +84,7 @@ mod tests {
     }
     #[test]
     fn damaged_wait_witness_does_not_block_run_get_or_projection() {
+        let db = fixture();
         for damage in [
             "DELETE FROM app_meta",
             "UPDATE app_meta SET value='bad'",
@@ -95,9 +96,9 @@ mod tests {
             "UPDATE operation_receipt SET result_ref_json='{\"result\":{\"context_edit\":{}}}'",
             "UPDATE operation_receipt SET result_ref_json='{\"result\":{\"context_edit\":{\"action\":\"unknown\"}}}'",
         ] {
-            let db = fixture();
-            db.execute_batch(damage).unwrap();
-            let run = crate::control::db::run_details(&db, "r").unwrap();
+            let tx = db.unchecked_transaction().unwrap();
+            tx.execute_batch(damage).unwrap();
+            let run = crate::control::db::run_details(&tx, "r").unwrap();
             assert!(run.waiting_reason.is_none(), "{damage}");
             assert!(
                 serde_json::to_value(run)
@@ -107,10 +108,11 @@ mod tests {
                 "{damage}"
             );
             let projection = crate::frontend::activity::from_thread_activity(
-                crate::control::db::thread_activity::read(&db, "t").unwrap(),
+                crate::control::db::thread_activity::read(&tx, "t").unwrap(),
                 crate::shared::startup::UiLanguage::Ja,
             );
             assert!(projection.snapshot.waiting_reason.is_none(), "{damage}");
+            tx.rollback().unwrap();
         }
     }
 }
