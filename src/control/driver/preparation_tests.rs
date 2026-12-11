@@ -1853,7 +1853,39 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
             assert_eq!(replayed.result, response.result);
             response.result.ok_or_else(|| response.error.unwrap())
         } else {
-            control.background(&snapshot.thread, None).await
+            let args = serde_json::from_value(json!({"thread_id":snapshot.thread,
+                "include_observation":true,"include_placement":true,"before":8,"after":0})).unwrap();
+            let window = Request::new("read-foreground-cut", Command::HistoryWindow(args));
+            let pending_id = pending["message_id"].as_str().unwrap();
+            let pending_row = |value: Value| {
+                value["observation"]["pending"]["items"].as_array().unwrap().iter()
+                    .find(|row| row["message_id"] == pending_id).unwrap().clone()
+            };
+            let before = control.request(window.clone()).await.result.unwrap();
+            assert_eq!(pending_row(before)["held_by"], json!({"kind":"foreground_shell","execution_id":execution}));
+            let (entered, running) = tokio::sync::oneshot::channel();
+            let (unblock, blocked) = std::sync::mpsc::channel();
+            let writer = control.store.database.admit_with_requester(None, move |_| {
+                entered.send(()).unwrap();
+                let _ = blocked.recv();
+                Ok(())
+            }).await.unwrap();
+            running.await.unwrap();
+            let admitted = control.live.test_window_admitted.notified();
+            tokio::pin!(admitted);
+            admitted.as_mut().enable();
+            let cut = control.request(window);
+            tokio::pin!(cut);
+            tokio::select! {
+                _ = &mut admitted => {},
+                response = &mut cut => panic!("window returned before snapshot pin: {response:?}"),
+            }
+            let ack = control.background(&snapshot.thread, None).await;
+            unblock.send(()).unwrap();
+            writer.receive().await.unwrap();
+            let row = pending_row(cut.await.result.unwrap());
+            assert!(row.get("held_by").is_none(), "released shell is not a hold: {row}");
+            ack
         };
         if let Ok(ack) = &accepted { assert_eq!(ack, &json!({"execution_id":execution,"requested":true})); }
         let first_admitted = accepted.is_ok();

@@ -42,15 +42,23 @@ impl ForegroundSlot {
             .map(|_| apply())
     }
     pub(super) fn waiting_execution(&self) -> Option<String> {
-        self.current
-            .lock()
-            .expect("foreground slot poisoned")
+        self.at_cut(|| ()).1
+    }
+
+    /// Pin under the slot's synchronous guard, then sample before release can
+    /// change the binding. The callback must not wait on queued writer work.
+    pub(super) fn at_cut<T>(&self, pin: impl FnOnce() -> T) -> (T, Option<String>) {
+        let current = self.current.lock().expect("foreground slot poisoned");
+        let pinned = pin();
+        let execution = current
             .as_ref()
             .filter(|(_, sender)| {
                 !sender.is_closed() && *sender.borrow() != Some(ForegroundRelease::Background)
             })
-            .map(|(id, _)| id.clone())
+            .map(|(id, _)| id.clone());
+        (pinned, execution)
     }
+
     pub(super) fn clear(&self) {
         self.current
             .lock()

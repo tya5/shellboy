@@ -47,7 +47,58 @@ pub(super) struct LiveRegistry {
     pub(super) test_registration: Mutex<()>,
     #[cfg(all(test, unix))]
     pub(super) test_hold_acquisition_pending: Notify,
+    #[cfg(all(test, unix))]
+    pub(super) test_window_admitted: Notify,
 }
+/// An admitted driver identity, not a sampled shell binding. A departed or
+/// replaced driver cannot qualify the snapshot's Run.
+pub(crate) struct ForegroundCut {
+    thread: String,
+    driver: Option<DriverSlot>,
+}
+
+pub(crate) struct ForegroundBinding {
+    thread: String,
+    binding: Option<(String, Option<String>)>,
+}
+
+impl ForegroundBinding {
+    pub(crate) fn for_run(&self, thread: &str, run: &str) -> Result<Option<String>, ()> {
+        match &self.binding {
+            Some((captured, execution)) if thread == self.thread && captured == run => {
+                Ok(execution.clone())
+            }
+            // No matching driver is not proof that a Run has no foreground shell.
+            _ => Err(()),
+        }
+    }
+}
+
+impl ForegroundCut {
+    pub(crate) fn pin<T, E>(
+        self,
+        pin: impl FnOnce() -> Result<T, E>,
+    ) -> Result<(T, ForegroundBinding), E> {
+        let (pinned, binding) = match self.driver {
+            Some(slot) => {
+                let (pinned, execution) = slot.foreground.at_cut(pin);
+                let binding = (slot.driver_active.load(Ordering::Acquire)
+                    && !slot.stop.is_cancelled())
+                .then_some((slot.run_id, execution));
+                (pinned?, binding)
+            }
+            None => (pin()?, None),
+        };
+        Ok((
+            pinned,
+            ForegroundBinding {
+                thread: self.thread,
+                binding,
+            },
+        ))
+    }
+}
+
 impl LiveRegistry {
     /// Hold driver and shell publication closed across a recovery rewind commit.
     /// Any retained slot is refused; callers must not cancel or join here.
@@ -350,26 +401,11 @@ impl LiveRegistry {
         }
     }
 
-    // Snapshot the optional presentation binding before queuing a writer cut.
-    // The registry may itself be waiting for writer work.
-    pub(super) async fn capture_foreground(
-        &self,
-        thread: String,
-    ) -> impl Fn(&str, &str) -> Result<Option<String>, ()> + use<> {
-        let drivers = self.drivers.lock().await;
-        let binding = drivers.get(&thread).map(|slot| {
-            (
-                slot.run_id.clone(),
-                Self::foreground_in(&drivers, &thread, &slot.run_id),
-            )
-        });
-        move |requested, run| match &binding {
-            Some((captured, execution)) if requested == thread && captured == run => {
-                execution.clone()
-            }
-            // Without a matching Run, absence of a foreground shell wasn't observed.
-            _ => Err(()),
-        }
+    // Resolve driver identity before writer admission; the registry itself can
+    // await writer work. Do not sample the foreground slot here.
+    pub(super) async fn foreground_cut(&self, thread: String) -> ForegroundCut {
+        let driver = self.drivers.lock().await.get(&thread).cloned();
+        ForegroundCut { thread, driver }
     }
 
     /// Only for read-only WAL inspections on the blocking inspection lane.
@@ -865,16 +901,26 @@ mod tests {
     #[tokio::test]
     async fn selected_foreground_capture_qualifies_absence_by_run() {
         let registry = LiveRegistry::default();
-        let before = registry.capture_foreground("thread".into()).await;
+        let before = registry
+            .foreground_cut("thread".into())
+            .await
+            .pin(|| Ok::<_, ()>(()))
+            .unwrap()
+            .1;
         let stop = CancellationToken::new();
         let _slot = registry
             .register_or_nudge_driver("thread", "new-run".into(), &stop)
             .await
             .unwrap();
-        assert_eq!(before("thread", "new-run"), Err(()));
-        let after = registry.capture_foreground("thread".into()).await;
-        assert_eq!(after("thread", "old-run"), Err(()));
-        assert_eq!(after("thread", "new-run"), Ok(None));
+        assert_eq!(before.for_run("thread", "new-run"), Err(()));
+        let after = registry
+            .foreground_cut("thread".into())
+            .await
+            .pin(|| Ok::<_, ()>(()))
+            .unwrap()
+            .1;
+        assert_eq!(after.for_run("thread", "old-run"), Err(()));
+        assert_eq!(after.for_run("thread", "new-run"), Ok(None));
     }
 
     #[tokio::test]

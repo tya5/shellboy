@@ -29,11 +29,13 @@ impl MessageHolds {
         Self(Arc::new(LiveRegistry::default()))
     }
 
-    pub(crate) async fn capture_foreground(
-        &self,
-        thread: String,
-    ) -> impl Fn(&str, &str) -> Result<Option<String>, ()> + use<> {
-        self.0.capture_foreground(thread).await
+    pub(crate) async fn foreground_cut(&self, thread: String) -> super::super::live::ForegroundCut {
+        self.0.foreground_cut(thread).await
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn notify_window_admitted(&self) {
+        self.0.test_window_admitted.notify_waiters();
     }
 
     /// Run on the blocking inspection lane, never on the writer.

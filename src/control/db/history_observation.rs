@@ -45,17 +45,24 @@ impl Store {
         }
         let instance_id = self.instance_id.clone();
         let clock = self.change_clock.clone();
-        let foreground = holds.capture_foreground(args.thread_id.clone()).await;
+        let foreground = holds.foreground_cut(args.thread_id.clone()).await;
         let requester = Some(if shell { "shell" } else { "external" });
         let cut = self
             .database
             .admit_with_requester(requester, move |db| {
                 Ok((|| {
-                    let tx = db.transaction().map_err(sql_error)?;
-                    // The writer orders the stamp, live membership and saved window
-                    // against admission, replacement and settlement.
-                    let read_sequence = next_read_sequence();
-                    let live = clock.observe_reply(&args.thread_id);
+                    let ((tx, read_sequence, live), foreground) = foreground
+                        .pin(|| {
+                            let tx = db.transaction()?;
+                            tx.query_row("SELECT 1 FROM app_meta LIMIT 1", [], |_| Ok(()))?;
+                            // The writer orders these facts against admission and settlement.
+                            Ok::<_, rusqlite::Error>((
+                                tx,
+                                next_read_sequence(),
+                                clock.observe_reply(&args.thread_id),
+                            ))
+                        })
+                        .map_err(sql_error)?;
                     let anchor_is_painted = args.painted.as_ref().is_some_and(|painted| {
                         args.node_id.as_ref() == Some(&painted.reply_id)
                             && painted.instance_id == instance_id
@@ -135,7 +142,7 @@ impl Store {
                         &tx,
                         &window,
                         &args.observe_node_ids,
-                        &foreground,
+                        &|thread, run| foreground.for_run(thread, run),
                         read_sequence,
                     )?);
                     tx.commit().map_err(sql_error)?;
@@ -212,7 +219,7 @@ impl Store {
         .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))??;
         let placement = if args.include_placement {
             let foreground = if args.include_observation {
-                Some(holds.capture_foreground(args.thread_id.clone()).await)
+                Some(holds.foreground_cut(args.thread_id.clone()).await)
             } else {
                 None
             };
@@ -220,28 +227,43 @@ impl Store {
             let thread = args.thread_id.clone();
             let terminal_key = args.terminal_reply_id.clone();
             let instance_id = self.instance_id.clone();
-            let (pinned, placement, outcome) = observer
-                .call_with_requester(requester, move |_| {
+            let cut = observer
+                .admit_with_requester(requester, move |_| {
                     // The first SQL read pins the inspection WAL snapshot while the
                     // writer still owns the corresponding reply permit.
-                    db.execute_batch("BEGIN")?;
-                    db.query_row("SELECT 1 FROM app_meta LIMIT 1", [], |_| Ok(()))?;
-                    let (live, outcome) =
-                        clock.selected_reply_facts(&thread, terminal_key.as_deref());
+                    let pin = || {
+                        db.execute_batch("BEGIN")?;
+                        db.query_row("SELECT 1 FROM app_meta LIMIT 1", [], |_| Ok(()))?;
+                        let (live, outcome) =
+                            clock.selected_reply_facts(&thread, terminal_key.as_deref());
+                        Ok::<_, rusqlite::Error>((live, outcome, next_read_sequence()))
+                    };
+                    let ((live, outcome, read_sequence), foreground) = match foreground {
+                        Some(foreground) => {
+                            let (pinned, binding) = foreground.pin(pin)?;
+                            (pinned, Some(binding))
+                        }
+                        None => (pin()?, None),
+                    };
                     Ok((
                         db,
                         HistoryWindowPlacement {
                             instance_id,
-                            read_sequence: next_read_sequence(),
+                            read_sequence,
                             live,
                             terminal: None,
                             outstanding_inputs: Vec::new(),
                         },
                         outcome,
+                        foreground,
                     ))
                 })
                 .await
                 .map_err(StorageError::into_api_error)?;
+            #[cfg(all(test, unix))]
+            holds.notify_window_admitted();
+            let (pinned, placement, outcome, foreground) =
+                cut.receive().await.map_err(StorageError::into_api_error)?;
             db = pinned;
             Some((placement, outcome, foreground))
         } else {
@@ -260,7 +282,7 @@ impl Store {
                         let window = hydrate_observed_window(
                             db,
                             &args,
-                            &|thread, run| foreground.as_ref().ok_or(())?(thread, run),
+                            &|thread, run| foreground.as_ref().ok_or(())?.for_run(thread, run),
                             placement.read_sequence,
                         )?;
                         placement.outstanding_inputs = outstanding_inputs(db, &args)?;
