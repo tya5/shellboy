@@ -1143,7 +1143,11 @@ selected cut as `items: true`. It carries the owner `instance_id`, a read
 sequence, selected `input_placements`, and the optional live reply ID and
 position at this window's revision. The live fact does not carry text and may
 refer to a position outside the returned slice. Input placements name only
-returned user rows. The ordinary limits for History paging, typed bodies and
+returned user rows. To settle an Outbox independently of paging, include up to
+8 `outstanding_operation_ids` with placement opt-in. `outstanding_inputs`
+returns the exact operation ID and selected `{node_id, ordinal}` or a null
+position (not consumed on this selected path). It includes no bodies outside
+the slice. A longer list receives `input_limit`. The ordinary limits for History paging, typed bodies and
 `include_observation` still apply. Without opt-in the field is omitted;
 `conversation.observe` keeps its existing contract and limit.
 

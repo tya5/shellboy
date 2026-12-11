@@ -1613,6 +1613,7 @@ mod current_view {
             selected_owner(&control).call::<shellboy_protocol::history_reply::HistoryWindow>(
                 crate::protocol::Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
                     include_placement: false,
+                    outstanding_operation_ids: Vec::new(),
                     thread_id: "t".into(),
                     before: 1,
                     after: 0,

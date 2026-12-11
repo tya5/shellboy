@@ -23,6 +23,7 @@ pub async fn load<H: Host>(
     let window = owner
         .window(HistoryWindowArgs {
             include_placement: false,
+            outstanding_operation_ids: Vec::new(),
             thread_id: source.thread.to_owned(),
             include_observation: true,
             observe_node_ids: vec![source.node.to_owned()],

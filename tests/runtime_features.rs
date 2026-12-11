@@ -557,6 +557,7 @@ async fn history_observation_reports_only_ended_turns_in_its_cut() {
                 &control,
                 Command::HistoryWindow(HistoryWindowArgs {
                     include_placement: false,
+                    outstanding_operation_ids: Vec::new(),
                     thread_id: thread.clone(),
                     include_observation: true,
                     observe_node_ids: Vec::new(),

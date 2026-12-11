@@ -3076,6 +3076,7 @@ impl Cli {
                 }),
                 HistoryCommand::Window(a) => C::HistoryWindow(wire::HistoryWindowArgs {
                     include_placement: false,
+                    outstanding_operation_ids: Vec::new(),
                     include_observation: false,
                     observe_node_ids: Vec::new(),
                     items: false,

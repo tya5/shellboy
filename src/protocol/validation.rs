@@ -891,6 +891,25 @@ impl ValidateArgument for HistorySearchArgs {
 
 impl ValidateArgument for HistoryWindowArgs {
     fn validate(&self) -> Result<(), ApiError> {
+        use shellboy_protocol::history_reply::OWN_SEND_CAPACITY;
+        if self.outstanding_operation_ids.len() > OWN_SEND_CAPACITY {
+            return Err(ApiError::new(
+                ErrorCode::InputLimit,
+                format!(
+                    "outstanding_operation_ids must contain at most {OWN_SEND_CAPACITY} entries"
+                ),
+            ));
+        }
+        if !self.outstanding_operation_ids.is_empty() && !self.include_placement {
+            return Err(invalid("outstanding_operation_ids needs include_placement"));
+        }
+        if self
+            .outstanding_operation_ids
+            .iter()
+            .any(|id| id.is_empty() || id.len() > MAX_OPAQUE_TOKEN_BYTES)
+        {
+            return Err(invalid("Invalid outstanding operation ID"));
+        }
         nonempty(&self.thread_id, "thread_id")?;
         optional_nonempty(self.node_id.as_deref(), "node_id")?;
         optional_nonempty(self.expect_node_id.as_deref(), "expect_node_id")?;
