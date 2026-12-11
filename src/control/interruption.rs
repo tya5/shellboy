@@ -52,44 +52,22 @@ fn interrupted_threads(db: &Connection) -> rusqlite::Result<Vec<String>> {
         .collect()
 }
 
-const RUN_SNAPSHOT: &str = r"SELECT json_object('run_id', id,
-    'request_count', (
-        SELECT count(*)
-        FROM receipt
-        WHERE run_id = run.id),
-    'first_message_id', (
-        SELECT id
-        FROM receipt
-        WHERE run_id = run.id
-        ORDER BY rowid LIMIT 1),
-    'first_request_node_id', (
-        SELECT message_node_id
-        FROM receipt
-        WHERE run_id = run.id
-        ORDER BY rowid LIMIT 1),
-    'previous_state', state,
-    'startup_state', 'stopped',
-    'stop_reason', stop_reason)
-FROM run
-WHERE thread_id = ?1
-AND state IN ('live', 'stopping')
-ORDER BY created_at, id";
-
-const TURN_SNAPSHOT: &str = r"SELECT json_object('turn_id', u.id,
+// Seek the open Turn and the last Turn of the live Run independently. The
+// turns_by_run index can walk backwards in (created_at, rowid) order.
+const TURN_SNAPSHOT: &str = r"WITH candidates(id) AS (
+    SELECT id FROM turn INDEXED BY one_open_turn
+    WHERE thread_id=?1 AND state IN ('preparing','running','waiting','recovery_wait')
+    UNION
+    SELECT (SELECT z.id FROM turn z INDEXED BY turns_by_run WHERE z.run_id=r.id
+            ORDER BY z.created_at DESC,z.rowid DESC LIMIT 1)
+    FROM run r INDEXED BY one_live_run WHERE r.thread_id=?1 AND r.state IN ('live','stopping')
+)
+SELECT json_object('turn_id', u.id,
     'run_id', u.run_id,
     'previous_state', u.state,
     'end_message_node_id', u.answer_node_id,
     'recovery_reason', json(u.recovery_reason_json))
-FROM turn u
-JOIN run r ON r.id = u.run_id
-WHERE u.thread_id = ?1
-AND (u.state IN ('preparing', 'running', 'waiting', 'recovery_wait')
-    OR (r.state IN ('live', 'stopping')
-        AND u.id = (
-            SELECT z.id
-            FROM turn z
-            WHERE z.run_id = r.id
-            ORDER BY z.created_at DESC, z.rowid DESC LIMIT 1)))
+FROM candidates c CROSS JOIN turn u ON u.id=c.id
 ORDER BY u.created_at, u.id";
 
 const SHELL_SNAPSHOT: &str = r"SELECT json_patch(json_object('execution_id', s.id,
@@ -101,8 +79,8 @@ const SHELL_SNAPSHOT: &str = r"SELECT json_patch(json_object('execution_id', s.i
     'saved_sequence', s.saved_sequence,
     'retention_generation', s.retention_generation,
     'result_uncertain', json('true')), json(?3))
-FROM shell_execution s
-JOIN run r ON r.id = s.owner_run_id
+FROM shell_execution s INDEXED BY shell_active_owner
+CROSS JOIN run r ON r.id = s.owner_run_id
 WHERE r.thread_id = ?1
 AND s.state IN ('starting', 'running', 'stopping')
 ORDER BY s.id";
@@ -135,7 +113,7 @@ const MESSAGE_SNAPSHOT: &str = r"SELECT json_object('receipt_id', id,
     'turn_id', turn_id,
     'previous_state', state,
     'assignment_preserved', json('true'))
-FROM receipt
+FROM receipt INDEXED BY receipt_target
 WHERE target_thread_id = ?1
 AND state IN ('accepted', 'held')
 ORDER BY rowid";
@@ -157,26 +135,18 @@ AND (json_extract(m.value, '$.caller.thread_id') = ?1
         AND EXISTS (
             SELECT 1
             FROM json_each(m.value, '$.conditions') c
-            WHERE EXISTS(SELECT 1 FROM json_each(c.value,'$.thread_ids') ids WHERE ids.value=?1) OR json_extract(c.value, '$.run_id') IN (
-                SELECT id
-                FROM run
-                WHERE thread_id = ?1)
-            OR json_extract(c.value, '$.turn_id') IN (
-                SELECT id
-                FROM turn
-                WHERE thread_id = ?1)
-            OR json_extract(c.value, '$.execution_id') IN (
-                SELECT s.id
-                FROM shell_execution s
-                JOIN run r ON r.id = s.owner_run_id
-                WHERE r.thread_id = ?1))))
+            WHERE EXISTS(SELECT 1 FROM json_each(c.value,'$.thread_ids') ids WHERE ids.value=?1)
+               OR EXISTS(SELECT 1 FROM run r WHERE r.id=json_extract(c.value,'$.run_id') AND r.thread_id=?1)
+               OR EXISTS(SELECT 1 FROM turn u WHERE u.id=json_extract(c.value,'$.turn_id') AND u.thread_id=?1)
+               OR EXISTS(SELECT 1 FROM shell_execution s CROSS JOIN run r ON r.id=s.owner_run_id
+                         WHERE s.id=json_extract(c.value,'$.execution_id') AND r.thread_id=?1))))
 ORDER BY m.key";
 
 const PENDING_UNKNOWN_SNAPSHOT: &str = r"SELECT json_object('operation_id', o.operation_id,
     'request_kind', 'unknown',
     'wait_targets', 'unknown',
     'state', o.state)
-FROM operation_receipt o
+FROM operation_receipt o INDEXED BY operation_receipt_pending_budget
 WHERE o.state = 'pending'
 AND json_extract(o.origin_json, '$.thread_id') = ?1
 AND NOT EXISTS (
@@ -470,7 +440,7 @@ fn capture_context(
             }
         }
         let already_staged: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM event WHERE target_thread_id=?1 AND kind='context_changed' AND json_extract(payload_ref_json,'$.kind')='interruption_capture_header')",
+            "SELECT EXISTS(SELECT 1 FROM event INDEXED BY interruption_capture_headers WHERE target_thread_id=?1 AND kind='context_changed' AND json_extract(payload_ref_json,'$.kind')='interruption_capture_header')",
             [&thread],
             |row| row.get(0),
         )?;
@@ -479,7 +449,14 @@ fn capture_context(
         }
         let captured = (|| -> Result<(), StorageError> {
             let mut stager = CaptureStager::new(tx, &thread, at, source);
-            let runs = snapshot_section(tx, RUN_SNAPSHOT, &thread, "runs", reason, &mut stager)?;
+            let runs = snapshot_section(
+                tx,
+                super::message_delivery::INTERRUPTED_RUN_SNAPSHOT,
+                &thread,
+                "runs",
+                reason,
+                &mut stager,
+            )?;
             let turns = snapshot_section(tx, TURN_SNAPSHOT, &thread, "turns", reason, &mut stager)?;
             let unverified = cfg!(unix) && reason == "previous_instance_interrupted";
             let shells = snapshot_section_with_params(
@@ -614,12 +591,53 @@ pub(crate) fn staged_capture_threads(db: &Connection) -> rusqlite::Result<Vec<St
     statement.query_map([], |row| row.get(0))?.collect()
 }
 
-pub(super) fn discard_staged_captures(tx: &Transaction<'_>, thread: &str) -> rusqlite::Result<()> {
+const STAGED_HEADERS: &str = "SELECT id,source_json,payload_ref_json,created_at
+    FROM event INDEXED BY interruption_capture_headers
+    WHERE target_thread_id=?1 AND kind='context_changed'
+      AND json_extract(payload_ref_json,'$.kind')='interruption_capture_header'
+    ORDER BY created_at,id";
+
+fn capture_row_bounds(capture_id: &str) -> (String, String) {
+    (format!("ic:{capture_id}:"), format!("ic:{capture_id};"))
+}
+
+fn delete_capture_rows(
+    tx: &Transaction<'_>,
+    thread: &str,
+    created_at: &str,
+    capture_id: &str,
+) -> rusqlite::Result<usize> {
+    let (prefix, upper) = capture_row_bounds(capture_id);
     tx.execute(
-        "DELETE FROM event WHERE target_thread_id=?1 AND kind='context_changed'
-         AND json_extract(payload_ref_json,'$.kind') IN ('interruption_capture_header','interruption_capture_row')",
-        [thread],
+        "DELETE FROM event INDEXED BY sqlite_autoindex_event_1
+         WHERE id>=?3 AND id<?4 AND target_thread_id=?1 AND kind='context_changed' AND created_at=?2
+           AND json_extract(payload_ref_json,'$.kind')='interruption_capture_row'
+           AND json_extract(payload_ref_json,'$.capture_id')=?5",
+        params![thread, created_at, prefix, upper, capture_id],
+    )
+}
+
+pub(super) fn discard_staged_captures(tx: &Transaction<'_>, thread: &str) -> rusqlite::Result<()> {
+    let mut stmt = tx.prepare(
+        "SELECT id,created_at FROM event INDEXED BY interruption_capture_headers
+        WHERE target_thread_id=?1 AND kind='context_changed'
+          AND json_extract(payload_ref_json,'$.kind')='interruption_capture_header'",
     )?;
+    let headers = stmt
+        .query_map([thread], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, at) in headers {
+        // The staging writer makes the header and all row keys atomically.
+        if let Some(capture_id) = id
+            .strip_prefix("ic:")
+            .and_then(|id| id.strip_suffix(":header"))
+        {
+            delete_capture_rows(tx, thread, &at, capture_id)?;
+        }
+        tx.execute("DELETE FROM event WHERE id=?1", [id])?;
+    }
     Ok(())
 }
 
@@ -645,8 +663,10 @@ pub(crate) fn consume_staged_captures(
     }
 
     let headers: Vec<(String, String, String, String)> = tx
-        .prepare("SELECT id,source_json,payload_ref_json,created_at FROM event WHERE target_thread_id=?1 AND kind='context_changed' AND json_extract(payload_ref_json,'$.kind')='interruption_capture_header' ORDER BY created_at,id")?
-        .query_map([thread], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?
+        .prepare(STAGED_HEADERS)?
+        .query_map([thread], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
         .collect::<rusqlite::Result<_>>()?;
 
     for (header_id, source_json, header_json, created_at) in headers {
@@ -686,15 +706,14 @@ pub(crate) fn consume_staged_captures(
                 "capture header provenance mismatch".into(),
             ));
         }
-        let prefix = format!("ic:{capture_id}:");
-        let upper = format!("ic:{capture_id};");
+        let (prefix, upper) = capture_row_bounds(capture_id);
         let expected_final_text = final_payload.to_string();
         let mut after = prefix.clone();
         let mut ordinal = 0_u64;
         let mut saw_final_node = false;
         loop {
             let page: Vec<(String, String, String)> = tx
-                .prepare("SELECT id,payload_ref_json,created_at FROM event WHERE target_thread_id=?1 AND kind='context_changed' AND created_at=?2 AND id>?3 AND id<?4 AND json_extract(payload_ref_json,'$.kind')='interruption_capture_row' AND json_extract(payload_ref_json,'$.capture_id')=?5 ORDER BY id LIMIT ?6")?
+                .prepare("SELECT id,payload_ref_json,created_at FROM event INDEXED BY sqlite_autoindex_event_1 WHERE target_thread_id=?1 AND kind='context_changed' AND created_at=?2 AND id>?3 AND id<?4 AND json_extract(payload_ref_json,'$.kind')='interruption_capture_row' AND json_extract(payload_ref_json,'$.capture_id')=?5 ORDER BY id LIMIT ?6")?
                 .query_map(params![thread,created_at,after,upper,capture_id,CAPTURE_PAGE as i64], |row| {
                     Ok((row.get(0)?,row.get(1)?,row.get(2)?))
                 })?
@@ -856,10 +875,7 @@ pub(crate) fn consume_staged_captures(
                 )?;
             }
         }
-        let deleted_rows = tx.execute(
-            "DELETE FROM event WHERE target_thread_id=?1 AND kind='context_changed' AND created_at=?2 AND id>=?3 AND id<?4 AND json_extract(payload_ref_json,'$.kind')='interruption_capture_row' AND json_extract(payload_ref_json,'$.capture_id')=?5",
-            params![thread,created_at,prefix,upper,capture_id],
-        )?;
+        let deleted_rows = delete_capture_rows(tx, thread, &created_at, capture_id)?;
         if u64::try_from(deleted_rows).ok() != Some(row_count) {
             return Err(StorageError::Schema(
                 "capture row deletion count mismatch".into(),
@@ -878,6 +894,51 @@ pub(crate) fn consume_staged_captures(
 #[cfg(test)]
 mod tool_snapshot_tests {
     use super::*;
+
+    #[test]
+    fn capture_preserves_exact_run_turn_receipt_and_callerless_wait_facts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch(r#"
+            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/','p','m','now'),('other','/','/','p','m','now');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('live','t','live','now'),('past','t','completed','before'),('foreign','other','completed','before');
+            INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES
+                ('old','t','live','completed','before'),('same-time-first','t','live','completed','now'),
+                ('same-time-last','t','live','completed','now'),('open','t','past','recovery_wait','now'),
+                ('foreign-turn','other','foreign','completed','now');
+            INSERT INTO node(id,kind,created_at,payload_json) VALUES('m1','user','now','{}'),('m2','user','now','{}'),('unrelated','user','now','{}');
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,state,created_at) VALUES
+                ('z-first','op1','{}','t','m1','live','applied','now'),
+                ('a-second','op2','{}','t','m2','live','applied','now'),
+                ('unrelated','op3','{}','t','unrelated','past','applied','now');
+            INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+                VALUES('shell','live','old','shell','exited','/','{}','utf-8','utf-8','closed','before');
+            INSERT INTO app_meta(key,value) VALUES
+                ('wait.pending.match','{"operation_id":"match","conditions":[{"run_id":"past"},{"turn_id":"old"},{"execution_id":"shell"}]}'),
+                ('wait.pending.foreign','{"operation_id":"foreign","conditions":[{"run_id":"foreign"},{"turn_id":"foreign-turn"}]}'),
+                ('wait.pending.caller','{"operation_id":"caller","caller":{"thread_id":"other"},"conditions":[{"run_id":"past"}]}');
+        "#).unwrap();
+        let tx = db.transaction().unwrap();
+        capture_interrupted_context(&tx, "after", "previous_instance_interrupted", "startup")
+            .unwrap();
+        consume_staged_captures(&tx, "t", "after").unwrap();
+        let text: String = tx.query_row("SELECT json_extract(payload_json,'$.text') FROM node WHERE kind='interruption_context'", [], |r| r.get(0)).unwrap();
+        let context = serde_json::from_str::<Value>(&text).unwrap();
+        let change = &context["change"];
+        assert_eq!(change["runs"]["count"], 1);
+        let run = &change["runs"]["items"][0];
+        assert_eq!(run["request_count"], 2);
+        assert_eq!(run["first_message_id"], "z-first");
+        assert_eq!(run["first_request_node_id"], "m1");
+        assert_eq!(change["turns"]["count"], 2);
+        assert_eq!(change["turns"]["items"][0]["turn_id"], "open");
+        assert_eq!(change["turns"]["items"][1]["turn_id"], "same-time-last");
+        assert_eq!(change["cancelled_waits"]["count"], 1);
+        assert_eq!(
+            change["cancelled_waits"]["items"][0]["operation_id"],
+            "match"
+        );
+    }
 
     #[test]
     fn staged_captures_follow_thread_deletion_and_cursor_recovery() {

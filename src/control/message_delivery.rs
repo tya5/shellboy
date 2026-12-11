@@ -54,6 +54,21 @@ pub(crate) fn held_hint(reason: Option<&str>) -> &'static str {
     }
 }
 
+// The receipt owner maintains the count at mutation time. Fetch the first
+// currently assigned receipt in the same rowid order as the original capture.
+pub(super) const INTERRUPTED_RUN_SNAPSHOT: &str = r"SELECT json_object('run_id', r.id,
+    'request_count', r.receipt_count,
+    'first_message_id', first.id,
+    'first_request_node_id', first.message_node_id,
+    'previous_state', r.state,
+    'startup_state', 'stopped',
+    'stop_reason', r.stop_reason)
+FROM run r INDEXED BY one_live_run
+LEFT JOIN receipt first ON first.rowid=(SELECT rowid FROM receipt INDEXED BY receipt_run_assignment
+    WHERE run_id=r.id ORDER BY rowid LIMIT 1)
+WHERE r.thread_id=?1 AND r.state IN ('live','stopping')
+ORDER BY r.created_at,r.id";
+
 const TERMINAL: &str = "(EXISTS(SELECT 1 FROM run r WHERE r.id=receipt.run_id AND r.state IN ('completed','stopped','failed')) OR EXISTS(SELECT 1 FROM turn u WHERE u.id=receipt.turn_id AND u.state IN ('completed','stopped','failed')))";
 
 /// The one notification settlement: the Run's delivery is processed and an

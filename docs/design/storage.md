@@ -911,11 +911,14 @@ Every start, including one after a clean shutdown, settles outstanding work befo
 ready. Discovery starts from live Runs and open Turns, tool recovery candidates,
 staged capture headers, and the pending Wait key range. Global settlement uses
 partial indexes for active executions and attempts, actionable attachment
-deliveries, enabled services, and accepted or held message receipts. Settled
-history is not enumerated; held input and durable usage-limit waits remain
-eligible for the existing recovery policies. The clean marker controls the
-integrity check, not whether settlement runs. Upgrading to the recovery indexes
-is a one-time migration and can read historical rows to build the indexes.
+deliveries, enabled services, and accepted or held message receipts. Capture
+seeks open Turns and the latest Turn of each live Run, resolves Wait targets by
+exact ID, and uses the receipt count maintained at assignment and removal.
+Staged capture cleanup seeks each header and sweeps only its row-key range.
+Held input and durable usage-limit waits remain eligible for the existing
+recovery policies. The clean marker controls the integrity check, not whether
+settlement runs. The one-time migration `next_interrupted_work_indexes` can read
+historical receipts to build indexes and initialize the count.
 
 ## Ready-publication temporary files (#565 part 3)
 

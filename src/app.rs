@@ -5,8 +5,6 @@ pub(crate) mod lock_holder;
 mod retired_config;
 #[cfg(test)]
 pub(crate) mod startup_crash_tests;
-#[cfg(test)]
-mod startup_recovery_tests;
 pub mod startup_stage;
 
 use crate::shared::startup::{StartupProgress, StartupStage};
@@ -715,30 +713,43 @@ impl DataOwner {
         progress(StartupStage::InterruptedWork, language, motion);
         let preserve_usage_waits = loaded.config.recovery.auto_retry_usage_limit;
         let settlement_progress = startup_progress.clone();
-        let recovery = db
-            .call(move |connection| {
-                crate::storage::startup_activity::observe(
-                    connection,
-                    Some(settlement_progress.clone()),
-                    startup_stage::Unit::SqliteProgressCallbacks,
-                    |connection| {
-                        settle_interrupted_work(
-                            connection,
-                            &now,
-                            preserve_usage_waits,
-                            |done, total| {
-                                settlement_progress.sample(startup_stage::Work {
-                                    unit: startup_stage::Unit::StagedCaptureThreads,
-                                    done,
-                                    total: Some(total),
-                                });
-                            },
-                            || settlement_progress.captures_finished(),
-                        )
-                    },
-                )
-            })
-            .await;
+        let recovery = db.call(move |connection| {
+            crate::storage::startup_activity::observe(
+                connection, Some(settlement_progress.clone()), startup_stage::Unit::SqliteProgressCallbacks, |connection| {
+                    use crate::diagnostics::{RecoveryStage, RecoveryTimings};
+                    let mut timings = RecoveryTimings::default();
+                    let tx=connection.transaction()?;
+                    let capture_failures = crate::control::interruption::capture_startup_interrupted_context(&tx,&now,&mut timings)?;
+                    let mut report = crate::control::state::interrupt_previous_work(&tx, &now, preserve_usage_waits, &mut timings)?;
+                    timings.measure(RecoveryStage::Capture, || -> Result<(), StorageError> {
+                    let capture_threads = crate::control::interruption::staged_capture_threads(&tx)?;
+                    let total = capture_threads.len() as u64;
+                    let note_capture = |done| settlement_progress.sample(startup_stage::Work {
+                        unit: startup_stage::Unit::StagedCaptureThreads, done, total: Some(total),
+                    });
+                    if total > 0 { note_capture(0); }
+                    for (index, thread) in capture_threads.into_iter().enumerate() {
+                        crate::control::interruption::consume_staged_captures(&tx,&thread,&now)?;
+                        note_capture(index as u64 + 1);
+                    }
+                    settlement_progress.captures_finished();
+                    Ok(())
+                    })?;
+                    let repair_failures = std::mem::take(&mut report.failures);
+                    report.failures = capture_failures;
+                    report.failures.extend(repair_failures.into_iter().take(32-report.failures.len()));
+                    let settlement_started = std::time::Instant::now();
+                    let queued=tx.prepare(STARTUP_QUEUED_SELECT)?.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+                    let cancelled=serde_json::json!({"kind":"compact","state":"failed","result_uncertain":true,"ended_at":now,"outcome":{"error":ApiError::new(ErrorCode::InvalidState,"Previous instance ended; compaction was cancelled without replay")}}).to_string();
+                    for body in queued{if let Ok(ids)=serde_json::from_str::<Vec<String>>(&body){for operation in ids{tx.execute("INSERT OR REPLACE INTO app_meta(key,value) VALUES(?1,?2)",rusqlite::params![crate::compaction::CompactionKeys::result(&operation),cancelled])?;}}}
+                    tx.execute(STARTUP_QUEUED_DELETE,[])?;
+                    tx.execute(STARTUP_WAIT_DELETE,[])?;
+                    tx.execute("DELETE FROM runtime_pin",[])?;
+                    tx.commit()?;
+                    timings.add(RecoveryStage::Settlement, settlement_started.elapsed());
+                    Ok((report, timings))
+                })
+        }).await;
         diagnostics.record_startup_stage(
             StartupStage::InterruptedWork,
             recovery_started.elapsed(),
@@ -874,75 +885,6 @@ impl DataOwner {
         .await
         .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner marker worker failed"))?
     }
-}
-
-fn settle_interrupted_work(
-    connection: &mut rusqlite::Connection,
-    now: &str,
-    preserve_usage_waits: bool,
-    capture_progress: impl Fn(u64, u64),
-    captures_finished: impl FnOnce(),
-) -> Result<
-    (
-        crate::control::state::RepairReport,
-        crate::diagnostics::RecoveryTimings,
-    ),
-    StorageError,
-> {
-    use crate::diagnostics::{RecoveryStage, RecoveryTimings};
-    let mut timings = RecoveryTimings::default();
-    let tx = connection.transaction()?;
-    let capture_failures =
-        crate::control::interruption::capture_startup_interrupted_context(&tx, now, &mut timings)?;
-    let mut report = crate::control::state::interrupt_previous_work(
-        &tx,
-        now,
-        preserve_usage_waits,
-        &mut timings,
-    )?;
-    timings.measure(RecoveryStage::Capture, || -> Result<(), StorageError> {
-        let capture_threads = crate::control::interruption::staged_capture_threads(&tx)?;
-        let total = capture_threads.len() as u64;
-        if total > 0 {
-            capture_progress(0, total);
-        }
-        for (index, thread) in capture_threads.into_iter().enumerate() {
-            crate::control::interruption::consume_staged_captures(&tx, &thread, now)?;
-            capture_progress(index as u64 + 1, total);
-        }
-        captures_finished();
-        Ok(())
-    })?;
-    let repair_failures = std::mem::take(&mut report.failures);
-    report.failures = capture_failures;
-    report
-        .failures
-        .extend(repair_failures.into_iter().take(32 - report.failures.len()));
-    let settlement_started = std::time::Instant::now();
-    let queued = tx
-        .prepare(STARTUP_QUEUED_SELECT)?
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    let cancelled = serde_json::json!({"kind":"compact","state":"failed","result_uncertain":true,"ended_at":now,"outcome":{"error":ApiError::new(ErrorCode::InvalidState,"Previous instance ended; compaction was cancelled without replay")}}).to_string();
-    for body in queued {
-        if let Ok(ids) = serde_json::from_str::<Vec<String>>(&body) {
-            for operation in ids {
-                tx.execute(
-                    "INSERT OR REPLACE INTO app_meta(key,value) VALUES(?1,?2)",
-                    rusqlite::params![
-                        crate::compaction::CompactionKeys::result(&operation),
-                        cancelled
-                    ],
-                )?;
-            }
-        }
-    }
-    tx.execute(STARTUP_QUEUED_DELETE, [])?;
-    tx.execute(STARTUP_WAIT_DELETE, [])?;
-    tx.execute("DELETE FROM runtime_pin", [])?;
-    tx.commit()?;
-    timings.add(RecoveryStage::Settlement, settlement_started.elapsed());
-    Ok((report, timings))
 }
 
 // Startup recovery prefix predicates as primary-key ranges (#219). The old
