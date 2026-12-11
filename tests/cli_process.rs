@@ -3976,3 +3976,95 @@ async fn file_read_pages_are_bounded_and_identity_checked_by_the_native_owner() 
     .await
     .unwrap();
 }
+
+#[test]
+fn agent_auth_label_check_child() {
+    use shellboy::protocol::{Command, agent::*};
+    let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+        return;
+    };
+    let connection = std::env::var("SHELLBOY_AGENT_CONNECTION").unwrap();
+    let auth_label = match connection.as_str() {
+        "labeled" => Some("Fixture API Route".into()),
+        "unlabeled" => None,
+        other => panic!("unexpected connection {other}"),
+    };
+    let handler = HandlerKey { connection, token };
+    let data = std::path::PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let check = shellboy::ipc::call(
+                &data,
+                Command::AgentTurnWait(WaitArgs {
+                    handler: handler.clone(),
+                    attempt_id: None,
+                }),
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+            .result
+            .unwrap();
+            assert_eq!(check["stage"], "handshake");
+            let receipt = shellboy::ipc::call(
+                &data,
+                Command::AgentCheckFinish(CheckFinishArgs {
+                    handler,
+                    check_id: check["check_id"].as_str().unwrap().into(),
+                    report: CheckReport::Handshake {
+                        launchable: true,
+                        protocol_supported: true,
+                        auth: AuthState::SignedIn,
+                        auth_label,
+                        capabilities: Capabilities::default(),
+                        launch_failure: None,
+                    },
+                }),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(receipt.result.unwrap()["kind"], "reported");
+        });
+}
+
+#[tokio::test]
+async fn connection_test_prints_optional_agent_auth_label() {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        let data = root.path().join("data");
+        let argv = serde_json::to_string(&[
+            std::env::current_exe().unwrap().to_str().unwrap(), "--exact", "agent_auth_label_check_child",
+        ]).unwrap();
+        std::fs::write(&config, format!("default_connection='labeled'\ndefault_model='synthetic'\n[connections.labeled]\nkind='agent'\nhandler.command={argv}\n[connections.unlabeled]\nkind='agent'\nhandler.command={argv}\n")).unwrap();
+        let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let (rpc, receive) = tokio::sync::mpsc::channel(8);
+        let server = LocalServer::bind(&owner, rpc).await.unwrap();
+        let dispatch = tokio::spawn(control.clone().serve(receive));
+        control.start().await.unwrap();
+        for (connection, label) in [("labeled", Some("Fixture API Route")), ("unlabeled", None)] {
+            let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+                .kill_on_drop(true)
+                .arg("--data-dir").arg(&data)
+                .args(["connection", "test", "--connection", connection])
+                .output().await.unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+            let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let result = &printed["result"];
+            assert_eq!(result["disposition"], "reported");
+            assert_eq!(result["auth"], "signed_in");
+            assert_eq!(result.get("auth_label"), label.map(Value::from).as_ref());
+        }
+        server.shutdown().await.unwrap();
+        dispatch.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }).await.unwrap();
+}
