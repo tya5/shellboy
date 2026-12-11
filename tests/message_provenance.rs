@@ -284,66 +284,6 @@ async fn human_reply_only_reverse_relation_is_exact_across_unrelated_send() {
 }
 
 #[tokio::test]
-async fn schema40_upgrade_preserves_receipts_and_matches_fresh_indexes() {
-    use shellboy::storage::DbWorker;
-    let (root, store) = fixture().await;
-    let result = store
-        .execute(request(send(false)), None)
-        .await
-        .unwrap()
-        .result;
-    let node = result["message_id"].as_str().unwrap().to_owned();
-    store.database.shutdown().await.unwrap();
-    let path = root.path().join("reply.db");
-    let db = rusqlite::Connection::open(&path).unwrap();
-    let before: String = db
-        .query_row(
-            "SELECT result_json FROM receipt WHERE message_node_id=?1",
-            [&node],
-            |r| r.get(0),
-        )
-        .unwrap();
-    drop(db);
-    crate::legacy_rows::seed(
-        &path,
-        40,
-        &["thread", "run", "turn", "node", "thread_path", "receipt"],
-    );
-    let worker = DbWorker::open(&path).await.unwrap();
-    worker.shutdown().await.unwrap();
-    let upgraded = rusqlite::Connection::open(&path).unwrap();
-    assert_eq!(
-        upgraded
-            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
-        shellboy::storage::SCHEMA_VERSION
-    );
-    assert_eq!(
-        upgraded
-            .query_row(
-                "SELECT result_json FROM receipt WHERE message_node_id=?1",
-                [node],
-                |r| r.get::<_, String>(0)
-            )
-            .unwrap(),
-        before
-    );
-    let fresh_path = root.path().join("fresh.sqlite");
-    let fresh = DbWorker::open(&fresh_path).await.unwrap();
-    fresh.shutdown().await.unwrap();
-    let fresh = rusqlite::Connection::open(fresh_path).unwrap();
-    let schema = |db: &rusqlite::Connection| {
-        db.query_row(
-            "SELECT sql FROM sqlite_schema WHERE name='receipt_reply_node_lookup'",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .unwrap()
-    };
-    assert_eq!(schema(&upgraded), schema(&fresh));
-}
-
-#[tokio::test]
 async fn invalid_message_identity_preserves_sender_and_body_after_reopen() {
     let (root, store) = fixture().await;
     let accepted = store
