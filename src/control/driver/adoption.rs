@@ -34,6 +34,7 @@ pub(super) struct DelegatedFinish {
     pub(super) operation: String,
     pub(super) reported_selection: Option<shellboy_protocol::agent::ReportedSelection>,
     pub(super) session_started_fresh: bool,
+    pub(super) had_continuity: bool,
     pub(super) backend_session: Option<crate::config::AgentSession>,
     pub(super) tool_results: Vec<DelegatedToolResult>,
     pub(super) tool_approvals:
@@ -245,7 +246,7 @@ pub(super) async fn adopt_answer(
                     return Err(ApiError::new(ErrorCode::InvalidArgument, "Delegated tool results have no calls").into());
                 }
                 // Keep the saved answer at its reserved live row position.
-                if finish.session_started_fresh {
+                if finish.session_started_fresh && finish.had_continuity {
                     let notice = json!({"kind":"agent_session_started_fresh"});
                     history::append_node(&tx,&current.thread,&id(),Some(&current.turn),"event",&notice,&now())?;
                 }

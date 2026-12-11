@@ -263,6 +263,11 @@ pub(super) async fn drive(
         let turn = snapshot.turn.clone();
         control.store.database.call(move |db| {
             let session = db.query_row("SELECT backend_session FROM thread WHERE id=?1", [&thread], |r| r.get::<_, Option<String>>(0))?;
+            // The delegated adoption receipt also predates persisted session bindings.
+            let had_continuity = session.is_some() || db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM model_attempt WHERE thread_id=?1 AND kind='conversation' AND state='completed' AND json_type(input_manifest_json,'$.agent_finish')='object')",
+                [&thread], |r| r.get::<_, bool>(0),
+            )?;
             let mut query = db.prepare("SELECT n.payload_json FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND n.kind IN ('user','event','attachment') ORDER BY p.ordinal")?;
             let mut rows = query.query(params![thread, turn])?;
             let mut input = Vec::new();
@@ -276,10 +281,10 @@ pub(super) async fn drive(
                 }
                 input.push(serde_json::from_str::<Value>(raw).map_err(|_| invalid("Agent input is not JSON"))?);
             }
-            Ok((session, input))
+            Ok((session, had_continuity, input))
         }).await.map_err(storage_error)
     };
-    let (session, input) = match loaded {
+    let (session, had_continuity, input) = match loaded {
         Ok(input) => input,
         Err(error) => return fail_turn(control, snapshot, error).await,
     };
@@ -455,6 +460,7 @@ pub(super) async fn drive(
                                 operation: operation.clone(),
                                 reported_selection: selection.clone(),
                                 session_started_fresh: fresh,
+                                had_continuity,
                                 backend_session: session.clone().map(|reference| {
                                     crate::config::AgentSession::bind(
                                         connection,

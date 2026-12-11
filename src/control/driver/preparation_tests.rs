@@ -3512,6 +3512,7 @@ async fn backend_session_is_atomic_with_answer_adoption() {
                 delegated: Some(adoption::DelegatedFinish {
                     reported_selection: None,
                     session_started_fresh: false,
+                    had_continuity: false,
                     operation: operation.into(),
                     backend_session: Some(crate::config::AgentSession::bind(
                         &snapshot.profile,
