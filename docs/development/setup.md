@@ -159,8 +159,7 @@ metadata. The runner rejects missing, extra, and duplicate harnesses.
 
 ## CI execution policy (#57)
 
-Push task branches for review after the relevant focused checks. A full local
-standard check is not a pre-push gate. Use the
+Push task branches for review. Use the
 [batched dispatch policy](#batched-integration-and-exact-sha-ci-reuse-92) for
 integration and the [publication gates](publication.md#release-validation-gates-57)
 for release qualification. If main CI is red, investigate and restore it before
@@ -173,6 +172,10 @@ changes on current `main` and dispatches ordinary all-OS Rust checks once per
 batch. Contributors do not dispatch qualification for individual task branches.
 Platform-only code that cannot be built locally gets a pre-review run from the
 pipeline, not from the contributor.
+
+For Rust changes, formatting (`cargo fmt`) and `cargo check --tests` are the
+dispatch checks. Focused tests can run alongside CI and do not gate dispatch
+or the review handoff.
 
 The pipeline fast-forwards `main` to the exact passing batch SHA. If main moves,
 rebuild and qualify the new batch rather than carrying results across SHAs. The
