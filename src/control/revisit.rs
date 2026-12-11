@@ -100,14 +100,20 @@ pub(super) fn hand_off_tx(
     turn: Option<(&str, &str)>,
     at: &str,
 ) -> rusqlite::Result<()> {
-    let waiting =
-        "state='held' AND hold_reason='run_completion' AND (?1 IS NULL OR target_thread_id=?1)";
+    let waiting = "state IN ('accepted','held') AND state='held' AND hold_reason='run_completion' AND (?1 IS NULL OR target_thread_id=?1)";
     if let Some((run, turn)) = turn {
         tx.execute(&format!("UPDATE node SET turn_id=?3 WHERE turn_id IS NULL AND id IN (SELECT message_node_id FROM receipt WHERE {waiting} AND ?2 IS NOT NULL)"),params![thread,run,turn])?;
         tx.execute(&format!("UPDATE receipt SET hold_reason=?4,run_id=?2,turn_id=?3,updated_at=?5,result_json=json_set(COALESCE(result_json,'{{}}'),'$.assignment','existing_turn','$.run_id',?2,'$.turn_id',?3) WHERE {waiting}"),params![thread,run,turn,hold_reason,at])?;
     } else {
         tx.execute(
-            &format!("UPDATE receipt SET hold_reason=?2,updated_at=?3 WHERE {waiting}"),
+            &format!(
+                "UPDATE receipt {index} SET hold_reason=?2,updated_at=?3 WHERE {waiting}",
+                index = if thread.is_none() {
+                    "INDEXED BY receipt_recovery_pending"
+                } else {
+                    ""
+                }
+            ),
             params![thread, hold_reason, at],
         )?;
     }

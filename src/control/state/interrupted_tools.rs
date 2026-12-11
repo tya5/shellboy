@@ -53,7 +53,7 @@ pub(crate) fn repair_interrupted_tool_groups(
     loop {
         let comparison = if after.is_some() { ">" } else { ">=" };
         let sql = format!(
-            "SELECT g.id,g.attempt_id,g.turn_id,g.state,u.thread_id FROM tool_group_recovery_candidate candidate JOIN tool_group g ON g.id=candidate.group_id JOIN turn u ON u.id=g.turn_id WHERE candidate.group_id {comparison} ?1 ORDER BY candidate.group_id LIMIT {PAGE}"
+            "SELECT g.id,g.attempt_id,g.turn_id,g.state,u.thread_id FROM tool_group_recovery_candidate candidate CROSS JOIN tool_group g ON g.id=candidate.group_id CROSS JOIN turn u ON u.id=g.turn_id WHERE candidate.group_id {comparison} ?1 ORDER BY candidate.group_id LIMIT {PAGE}"
         );
         let groups = tx
             .prepare_cached(&sql)?
