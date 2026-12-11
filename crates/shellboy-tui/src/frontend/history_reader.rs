@@ -147,6 +147,7 @@ pub(crate) fn window_args(
         Anchor::Node(node) => (None, Some(node)),
     };
     HistoryWindowArgs {
+        include_placement: false,
         thread_id: thread.to_owned(),
         include_observation: true,
         observe_node_ids,

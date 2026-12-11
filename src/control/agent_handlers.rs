@@ -1505,6 +1505,7 @@ mod tests {
             assert_eq!(settled.result.unwrap_or_else(|| panic!("{:?}", settled.error))["reply"]["state"], "ignored");
             use shellboy_protocol::{agent::PolicyDecision, history_reply::HistoryItem};
             let history = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                include_placement: false,
                 include_observation: false, observe_node_ids: Vec::new(), thread_id: thread,
                 items: true, ordinal: Some(0), node_id: None, expect_node_id: None,
                 before: 0, after: 40, excerpt_chars: 32,
@@ -1725,6 +1726,11 @@ mod tests {
                 thread_id: thread.into(), ordinal, node_id: None, expect_node_id: None,
                 before: 8, after: 0, observe_node_ids: Vec::new(), painted: None,
             });
+            let window = |ordinal, include_placement| Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                thread_id: quiet_thread.clone(), ordinal, node_id: None, expect_node_id: None,
+                before: 99, after: 0, include_placement, include_observation: true,
+                observe_node_ids: Vec::new(), items: true, excerpt_chars: 0,
+            });
             let publication = control.waits.keyed.subscribe([wake("fixture")]);
             let quiet_run = send(&quiet_thread, "quiet turn").await;
             publication.notify.notified().await;
@@ -1829,6 +1835,16 @@ mod tests {
             let (held, _) = invoke(observe(&quiet_thread, None), None).await;
             assert!(held["window"]["items"].as_array().unwrap().iter().all(|row| row["node_id"] != queued["message_id"]));
             assert!(held["input_placements"].as_array().unwrap().iter().all(|row| row["client_operation_id"] != queued_operation));
+            let (opted_out, _) = invoke(window(None, false), None).await;
+            assert!(opted_out.get("placement").is_none());
+            let (cut, _) = invoke(window(None, true), None).await;
+            assert_eq!(cut["placement"]["live"]["reply_id"], key);
+            assert_eq!(cut["placement"]["live"]["position"]["revision"], cut["revision"]);
+            assert_eq!(cut["placement"]["live"]["position"]["ordinal"], position);
+            assert!(cut["placement"]["input_placements"].as_array().unwrap().iter().all(|row| row["client_operation_id"] != queued_operation));
+            assert!(cut["items"].as_array().unwrap().iter().any(|row| {
+                row["items"].as_array().is_some_and(|items| items.iter().any(|item| item["kind"] == "text" && item["text"] == "independent across epoch roll"))
+            }));
             let append = Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
                 handler: handler.clone(), attempt_id: independent["attempt_id"].as_str().unwrap().into(),
                 update: shellboy_protocol::agent::Update::Text { delta: "still working".into() },
@@ -1848,12 +1864,24 @@ mod tests {
             assert!(saved["window"]["items"].as_array().unwrap().iter().any(|row| {
                 row["node_id"] == key && row["selection"]["ordinal"] == position
             }));
+            let (saved_cut, _) = invoke(window(Some(position), true), None).await;
+            assert!(saved_cut["placement"].get("live").is_none());
+            assert!(saved_cut["items"].as_array().unwrap().iter().any(|row| {
+                row["node_id"] == key && row["selection"]["ordinal"] == position
+                    && row["items"].as_array().is_some_and(|items| items.iter().any(|item| item["kind"] == "text" && item["text"] == "still working"))
+            }));
             let (applied, _) = invoke(pull(None), None).await;
             assert_eq!(applied["thread_id"], quiet_thread);
             let (placed, _) = invoke(observe(&quiet_thread, None), None).await;
             assert!(placed["input_placements"].as_array().unwrap().iter().any(|row| {
                 row["client_operation_id"] == queued_operation && row["node_id"] == queued["message_id"]
                     && row["ordinal"].as_u64().is_some_and(|ordinal| ordinal > position)
+            }));
+            let (placed_cut, _) = invoke(window(None, true), None).await;
+            let row = placed_cut["items"].as_array().unwrap().iter().find(|row| row["node_id"] == queued["message_id"]).unwrap();
+            assert!(placed_cut["placement"]["input_placements"].as_array().unwrap().iter().any(|placement| {
+                placement["client_operation_id"] == queued_operation && placement["node_id"] == row["node_id"]
+                    && placement["ordinal"] == row["selection"]["ordinal"]
             }));
             assert_eq!(invoke(finish(&applied, Outcome::Completed), None).await.0["kind"], "reported");
             wait_run(applied["run_id"].as_str().unwrap().into()).await;

@@ -1138,6 +1138,15 @@ belongs in the Outbox, not the transcript. Absence in a narrow window is not
 proof that a send is queued. No new stream, retry, timer or per-client state is
 needed. See [the wire change](protocol-versions/next-622.md).
 
+`history.window` with `include_placement: true` adds `placement` to the same
+selected cut as `items: true`. It carries the owner `instance_id`, a read
+sequence, selected `input_placements`, and the optional live reply ID and
+position at this window's revision. The live fact does not carry text and may
+refer to a position outside the returned slice. Input placements name only
+returned user rows. The ordinary limits for History paging, typed bodies and
+`include_observation` still apply. Without opt-in the field is omitted;
+`conversation.observe` keeps its existing contract and limit.
+
 ## Live reasoning activity on `events.wait` (#275)
 
 With `include_reasoning_activity` (`shellboy events wait --reasoning-activity`), `reasoning_activity` reports the active model request attempts for the selected Threads, including attempts that have not emitted text yet. Each entry is `{thread_id, attempt_id, elapsed_ms, received_bytes?}`. Presence means the request attempt has started; elapsed time is monotonic time since the local streaming attempt began, not a claim about provider-side scheduling. `received_bytes` is omitted until a reasoning delta is observed, then reports cumulative UTF-8 bytes received in reasoning deltas (not tokens); providers that supply no reasoning text or token count remain unknown. Reasoning content is never included in this field. An attempt retry gets a new ID; a finished attempt disappears. Activity uses the existing 16-attempt in-memory bound and is removed on stream completion/cancellation; it adds no persistence, queue, or worker. Timeout responses include the latest elapsed observation, so clients can use their own monotonic clock between polls. The additive field is covered by the `events.reasoning_activity` protocol capability; clients must check `Welcome.capabilities` before relying on it.

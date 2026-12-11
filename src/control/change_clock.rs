@@ -392,6 +392,13 @@ impl ChangeClock {
             .map(|permit| permit.id.clone())
     }
 
+    pub(super) fn positioned_reply(&self, thread: &str) -> Option<(String, u64)> {
+        let inner = self.lock();
+        let permit = inner.replies.get(thread)?;
+        let (_, notices) = permit.placement.as_ref()?;
+        Some((permit.id.clone(), *notices))
+    }
+
     pub(super) fn observe_reply(
         &self,
         thread: &str,

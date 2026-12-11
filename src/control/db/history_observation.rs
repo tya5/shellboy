@@ -127,6 +127,7 @@ impl Store {
                     let mut window = history::window(
                         &tx,
                         &HistoryWindowArgs {
+                            include_placement: false,
                             thread_id: args.thread_id,
                             ordinal,
                             node_id,
@@ -146,20 +147,7 @@ impl Store {
                         &foreground,
                         read_sequence,
                     )?);
-                    let input_placements = window
-                        .items
-                        .iter()
-                        .filter(|row| row.kind == "user")
-                        .filter_map(|row| {
-                            row.provenance.client_operation_id.as_ref().map(|id| {
-                                shellboy_protocol::history_reply::InputPlacement {
-                                    client_operation_id: id.clone(),
-                                    node_id: row.node_id.clone(),
-                                    ordinal: row.selection.ordinal,
-                                }
-                            })
-                        })
-                        .collect();
+                    let input_placements = selected_inputs(&window);
                     tx.commit().map_err(sql_error)?;
                     Ok::<_, ApiError>((
                         ConversationObservation {
@@ -208,13 +196,66 @@ impl Store {
         operation: &str,
         shell: bool,
     ) -> Result<MutationResult> {
-        if args.before.saturating_add(args.after).saturating_add(1) as usize
-            > crate::history::window_facts::WINDOW_FACTS_LIMIT
+        if args.include_observation
+            && args.before.saturating_add(args.after).saturating_add(1) as usize
+                > crate::history::window_facts::WINDOW_FACTS_LIMIT
         {
             return Err(error(
                 ErrorCode::InputLimit,
                 "Selected observation exceeds its 128-node window bound",
             ));
+        }
+        if args.include_placement {
+            use shellboy_protocol::history_reply::{
+                HistoryWindowPlacement, HistoryWindowResult, LiveReplyPlacement,
+            };
+            let operation = operation.to_owned();
+            let instance_id = self.instance_id.clone();
+            let clock = self.change_clock.clone();
+            let foreground = holds.capture_foreground(args.thread_id.clone()).await;
+            // The writer orders the reply permit against selected path changes.
+            let result = self
+                .database
+                .admit_with_requester(Some(if shell { "shell" } else { "external" }), move |db| {
+                    Ok((|| {
+                        let tx = db.transaction().map_err(sql_error)?;
+                        let read_sequence = next_read_sequence();
+                        let mut window = history::window(&tx, &args)?;
+                        let live = clock
+                            .positioned_reply(&args.thread_id)
+                            .map(|(reply_id, notices)| {
+                                let position =
+                                    history::next_reply_position(&tx, &args.thread_id, notices)
+                                        .map_err(StorageError::into_api_error)?;
+                                Ok::<_, ApiError>(LiveReplyPlacement { reply_id, position })
+                            })
+                            .transpose()?;
+                        if args.include_observation {
+                            window.observation = Some(observe(
+                                &tx,
+                                &window,
+                                &args.observe_node_ids,
+                                &foreground,
+                                read_sequence,
+                            )?);
+                        }
+                        let placement = Some(HistoryWindowPlacement {
+                            instance_id,
+                            read_sequence,
+                            live,
+                            input_placements: selected_inputs(&window),
+                        });
+                        tx.commit().map_err(sql_error)?;
+                        Ok::<_, ApiError>(HistoryWindowResult { window, placement })
+                    })())
+                })
+                .await
+                .map_err(StorageError::into_api_error)?;
+            let window = result
+                .receive()
+                .await
+                .map_err(StorageError::into_api_error)??;
+            return finish_window(window, &operation);
         }
         let operation = operation.to_owned();
         let observer = self.database.clone();
@@ -228,14 +269,7 @@ impl Store {
                 Some(if shell { "shell" } else { "external" }),
                 |db| read_observed_window(db, &args, &holds),
             )?;
-            let value = serde_json::to_value(window).map_err(|_| {
-                error(
-                    ErrorCode::InvalidState,
-                    "History observation serialization failed",
-                )
-            })?;
-            let value = history::rpc::finish("history.window", &operation, value)?;
-            MutationResult::value(value)
+            finish_window(window, &operation)
         })
         .await?
     }
@@ -271,6 +305,35 @@ impl Store {
         .await??;
         MutationResult::value(detail)
     }
+}
+
+fn finish_window(window: impl serde::Serialize, operation: &str) -> Result<MutationResult> {
+    let value = serde_json::to_value(window).map_err(|_| {
+        error(
+            ErrorCode::InvalidState,
+            "History observation serialization failed",
+        )
+    })?;
+    MutationResult::value(history::rpc::finish("history.window", operation, value)?)
+}
+
+fn selected_inputs(
+    window: &HistoryWindow,
+) -> Vec<shellboy_protocol::history_reply::InputPlacement> {
+    window
+        .items
+        .iter()
+        .filter(|row| row.kind == "user")
+        .filter_map(|row| {
+            row.provenance.client_operation_id.as_ref().map(|id| {
+                shellboy_protocol::history_reply::InputPlacement {
+                    client_operation_id: id.clone(),
+                    node_id: row.node_id.clone(),
+                    ordinal: row.selection.ordinal,
+                }
+            })
+        })
+        .collect()
 }
 
 fn saved_reply(db: &Connection, thread: &str, reply: &str) -> Result<Option<(i64, i64)>> {
@@ -871,6 +934,7 @@ mod metadata_tests {
         crate::control::test_support::seed_failed_history_tool(&db).unwrap();
         let holds = MessageHolds::fixture();
         let args = HistoryWindowArgs {
+            include_placement: false,
             thread_id: "thread".into(),
             include_observation: true,
             observe_node_ids: Vec::new(),

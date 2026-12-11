@@ -114,7 +114,10 @@ fn operation_result_schemas(
     result!("agent.process.issue", shellboy_protocol::origin::Origin);
     opaque!("agent.process.retire");
     result!("history.list", HistoryListPage);
-    result!("history.window", HistoryWindow);
+    result!(
+        "history.window",
+        shellboy_protocol::history_reply::HistoryWindowResult
+    );
     result!(
         "conversation.observe",
         shellboy_protocol::history_reply::ConversationObservation

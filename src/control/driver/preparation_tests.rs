@@ -4014,6 +4014,7 @@ async fn selected_reply_replacement_fences_late_adoption() {
             Request::new(
                 format!("{}:rejected-reply-history", owner.operation_epoch.current()),
                 Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                    include_placement: false,
                     thread_id: snapshot.thread.clone(),
                     node_id: Some(old_reply),
                     ordinal: None,
