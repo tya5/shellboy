@@ -481,7 +481,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 92,
-        sql: include_str!("../../migrations/0092_interrupted_work_indexes.sql"),
+        sql: include_str!("../../migrations/next_interrupted_work_indexes.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
 ];
@@ -1718,6 +1718,46 @@ mod activity_migration_tests {
             .unwrap(),
             1
         );
+    }
+
+    #[test]
+    fn interrupted_run_receipt_count_follows_assignment_and_retention() {
+        const LEGACY_VERSION: i64 = 69;
+        for upgrade in [false, true] {
+            let mut db = if upgrade {
+                crate::storage::historical_memory(LEGACY_VERSION as usize)
+            } else {
+                let db = Connection::open_in_memory().unwrap();
+                db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+                db
+            };
+            db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/','p','m','now');
+                INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','now');
+                INSERT INTO node(id,kind,created_at,payload_json) VALUES('first','user','now','{}'),('second','user','now','{}');
+                INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,state,created_at) VALUES
+                ('first','first','{}','t','first','r','applied','now'),('second','second','{}','t','second',NULL,'held','now');").unwrap();
+            if upgrade {
+                run(&mut db, LEGACY_VERSION, &|_, _| {}, &|| {}).unwrap();
+            }
+            let count = |db: &Connection| {
+                db.query_row("SELECT receipt_count FROM run WHERE id='r'", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+            };
+            assert_eq!(count(&db), 1);
+            db.execute("UPDATE receipt SET run_id='r' WHERE id='second'", [])
+                .unwrap();
+            assert_eq!(count(&db), 2);
+            let tx = db.transaction().unwrap();
+            tx.execute("DELETE FROM receipt WHERE id='first'", [])
+                .unwrap();
+            assert_eq!(count(&tx), 1);
+            tx.rollback().unwrap();
+            assert_eq!(count(&db), 2);
+            db.execute("DELETE FROM receipt", []).unwrap();
+            assert_eq!(count(&db), 0);
+        }
     }
 
     #[test]
