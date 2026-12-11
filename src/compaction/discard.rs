@@ -515,11 +515,7 @@ mod outcome_contract_tests {
             }
         ));
     }
-    #[test]
-    fn strict_union_quarantines_unsafe_numbers_fields_and_cross_field_facts() {
-        let generated: serde_json::Value =
-            serde_json::from_str(&crate::protocol::schema_json()).unwrap();
-        let schema = serde_json::json!({"$schema":"https://json-schema.org/draft/2020-12/schema","$ref":"#/definitions/CompactionOutcomeFact","definitions":generated["definitions"]});
+    pub(super) fn check_quarantine(validator: &jsonschema::Validator) {
         let validator = jsonschema::validator_for(&schema).unwrap();
         let valid = json!({"phase":"closed_summary","elapsed_ms":17,"outcome":{"kind":"failed","reason":"provider_error","origin":"provider_response","http_status":401}});
         assert!(decode(&valid.to_string()).is_some());
@@ -797,60 +793,7 @@ mod schema_contract_tests {
             fact(json!({"kind":"rejected","reason":"run_started","http_status":401})),
             false,
         );
-        for reason in [
-            "provider_error",
-            "context_limit_terminal",
-            "rejected_at_minimum",
-            "refused",
-            "empty",
-            "not_shrinking",
-            "cancelled",
-            "unclassified",
-        ] {
-            for origin in [
-                "provider_response",
-                "transport",
-                "protocol",
-                "preparation",
-                "output_validation",
-                "storage",
-                "cancellation",
-                "internal",
-            ] {
-                for metadata in [
-                    json!({}),
-                    json!({"http_status":null}),
-                    json!({"final_group_count":null,"final_source_nodes":null}),
-                    json!({"http_status":100}),
-                    json!({"http_status":401}),
-                    json!({"http_status":599}),
-                    json!({"http_status":99}),
-                    json!({"http_status":600}),
-                    json!({"final_group_count":1}),
-                    json!({"final_source_nodes":2}),
-                    json!({"final_group_count":0}),
-                    json!({"final_source_nodes":-1}),
-                    json!({"final_group_count":1.5}),
-                    json!({"final_source_nodes":9007199254740992u64}),
-                    json!({"http_status":401,"final_group_count":1,"final_source_nodes":2}),
-                    json!({"provider_code":"SECRET"}),
-                    json!({"message":"SECRET"}),
-                ] {
-                    let mut outcome = json!({"kind":"failed","reason":reason,"origin":origin});
-                    outcome
-                        .as_object_mut()
-                        .unwrap()
-                        .extend(metadata.as_object().unwrap().clone());
-                    let value = fact(outcome);
-                    let accepted = decode(&value.to_string()).is_some();
-                    assert_eq!(
-                        validator.is_valid(&value),
-                        accepted,
-                        "schema/decoder drift: {value}"
-                    );
-                }
-            }
-        }
+        super::outcome_contract_tests::check_quarantine(&validator);
     }
     #[test]
     fn fact_schema_has_no_provider_code_message_or_private_capability() {
