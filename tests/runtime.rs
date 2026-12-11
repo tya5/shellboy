@@ -1533,28 +1533,22 @@ async fn slow_database_batches_binary_shell_output_without_losing_natural_exit_t
         }]})))
         .ok()
         .unwrap();
-    crate::test_watchdog::watchdog("tests/runtime.rs: slow_database_batches_binary_shell_output_without_losing_natural_exit_tail", async {
+    let execution = crate::test_watchdog::watchdog("binary stdout is committed", async {
         loop {
-            let saved = control
-                .store
-                .database
-                .call(|db| {
-                    Ok(
-                        db.query_row("SELECT COALESCE(SUM(bytes),0) FROM fixture_output_batch", [], |row| {
-                            row.get::<_, i64>(0)
-                        })?,
-                    )
-                })
-                .await
-                .unwrap();
-            if saved > 0 {
-                break;
+            let ready = control.store.database.call(|db| {
+                use rusqlite::OptionalExtension;
+                Ok(db.query_row(
+                    "SELECT execution_id FROM output_chunk WHERE stream='stdout' AND length(bytes)>0 LIMIT 1",
+                    [],
+                    |row| row.get::<_, String>(0),
+                ).optional()?)
+            }).await.unwrap();
+            if let Some(execution) = ready {
+                break execution;
             }
             tokio::task::yield_now().await;
         }
-    })
-    .await
-    .unwrap();
+    }).await.unwrap();
     // The first batch is committed, but stderr cannot be emitted until release.
     // Assert control responds with the remaining output still pending.
     let probe=crate::test_watchdog::watchdog("tests/runtime.rs: slow_database_batches_binary_shell_output_without_losing_natural_exit_tail",
@@ -1577,16 +1571,6 @@ async fn slow_database_batches_binary_shell_output_without_losing_natural_exit_t
         "probe must return a created Thread: {probe}"
     );
     // Releasing stdin is the completion event; DB work above cannot race natural exit.
-    let execution = control
-        .store
-        .database
-        .call(|db| {
-            Ok(db.query_row("SELECT id FROM shell_execution", [], |r| {
-                r.get::<_, String>(0)
-            })?)
-        })
-        .await
-        .unwrap();
     command(
         &control,
         Command::ShellWrite(ShellWriteArgs {
