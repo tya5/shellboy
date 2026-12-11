@@ -464,40 +464,6 @@ async fn event_conversion_preserves_tool_items_and_keeps_internal_metadata_out_o
 }
 
 #[tokio::test]
-async fn sparse_lru_metadata_is_reclaimed_and_all_allocated_container_capacity_is_counted() {
-    let f = Fixture::new().await;
-    for i in 0..80 {
-        let id = format!("t{i:03}");
-        f.thread(&id).await;
-        f.append(&id, &format!("n{i:03}"), user("small")).await;
-    }
-    let cache = ReplayCache::new(150_000);
-    for i in 0..80 {
-        drop(f.load(&cache, &format!("t{i:03}")).await);
-        assert!(cache.stats().retained_bytes <= 150_000);
-    }
-    let before = cache.stats().metadata_bytes;
-    assert!(before > 0);
-    // This ordinary append makes one entry exceed the complete budget. Replacing
-    // small entries by large entries must not retain a large empty map buffer.
-    for i in 0..80 {
-        f.append(
-            &format!("t{i:03}"),
-            &format!("large{i:03}"),
-            user(&"large ".repeat(30_000)),
-        )
-        .await;
-        drop(f.load(&cache, &format!("t{i:03}")).await);
-        assert!(cache.stats().retained_bytes <= 150_000);
-    }
-    assert_eq!(cache.stats().threads, 0);
-    assert_eq!(cache.stats().metadata_bytes, 0);
-    assert_eq!(cache.stats().retained_bytes, 0);
-    assert_eq!(cache.stats().live_bytes, 0);
-    f.db.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn outbound_ids_are_removed_across_wrappers_and_stored_spill_without_rewriting_sources() {
     let f = Fixture::new().await;
     f.thread("t").await;

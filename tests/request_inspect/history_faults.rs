@@ -331,15 +331,19 @@ async fn diagnosis_284_active_incomplete_and_settled_corrupt_groups() {
                 assert!(cli.get("result").is_none());
             }
         }
-        options.compare_attempt_id = Some("stale-attempt".into());
-        let stale = inspect(&loaded, &options).unwrap_err();
-        assert_eq!(stale.code, "cannot_reconstruct_exactly");
-        assert_eq!(stale.details.unwrap()["reason"], "replay_path_mismatch");
-        options.compare_attempt_id = Some("attempt".into());
-        assert!(
-            inspect(&loaded, &options).is_ok(),
-            "{case}: two empty selected prefixes"
-        );
+        // Saved-prefix mismatch and identical empty prefixes are independent
+        // of the current group's fault. Exercise each once on settled history.
+        if case == "settled_complete" {
+            options.compare_attempt_id = Some("stale-attempt".into());
+            let stale = inspect(&loaded, &options).unwrap_err();
+            assert_eq!(stale.code, "cannot_reconstruct_exactly");
+            assert_eq!(stale.details.unwrap()["reason"], "replay_path_mismatch");
+            options.compare_attempt_id = Some("attempt".into());
+            assert!(
+                inspect(&loaded, &options).is_ok(),
+                "two empty selected prefixes"
+            );
+        }
         options.compare_attempt_id = Some("full-attempt".into());
         let compared = inspect(&loaded, &options);
         if case == "settled_complete" {

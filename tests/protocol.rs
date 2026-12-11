@@ -1224,10 +1224,15 @@ fn usage_since_node_conflicts_with_since_and_shell_exit_grouping() {
     );
 }
 
+fn exported_schema() -> &'static str {
+    static SCHEMA: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(shellboy::protocol::schema_json)
+}
+
 #[test]
 fn exported_schema_matches_committed_protocol_schema() {
-    let generated = shellboy::protocol::schema_json();
-    let document: Value = serde_json::from_str(&generated).unwrap();
+    let generated = exported_schema();
+    let document: Value = serde_json::from_str(generated).unwrap();
     let version = document["protocol_version"].as_u64().unwrap();
     assert_eq!(
         document["title"],
@@ -1331,7 +1336,7 @@ fn exported_schema_local_references_resolve() {
             _ => {}
         }
     }
-    let schema: Value = serde_json::from_str(&shellboy::protocol::schema_json()).unwrap();
+    let schema: Value = serde_json::from_str(exported_schema()).unwrap();
     visit(&schema, &schema, "#");
 }
 
@@ -1391,7 +1396,7 @@ fn protocol_v6_handshake_and_typed_results_cover_existing_wire_modes() {
         decoded.capabilities,
         ["events.reasoning_activity", "id.resolve"]
     );
-    let schema: Value = serde_json::from_str(&shellboy::protocol::schema_json()).unwrap();
+    let schema: Value = serde_json::from_str(exported_schema()).unwrap();
     assert_eq!(schema["protocol_version"], PROTOCOL_VERSION);
     let results = schema["operation_results"].as_object().unwrap();
     assert_eq!(results["message.ask"]["title"], "MessageAccepted");
@@ -1657,7 +1662,7 @@ fn shell_write_result_matches_encoded_runtime_result_for_all_statuses() {
     let old_only_shape = json!({"execution_id":"e","bytes_written":3,"state":"running"});
     assert!(serde_json::from_value::<ShellWriteResult>(old_only_shape).is_err());
 
-    let schema: Value = serde_json::from_str(&shellboy::protocol::schema_json()).unwrap();
+    let schema: Value = serde_json::from_str(exported_schema()).unwrap();
     let write_schema = &schema["operation_results"]["shell.write"];
     assert_eq!(write_schema["type"], "object");
     assert_eq!(
@@ -1760,7 +1765,7 @@ fn shell_write_failed_status_is_result_not_operation_error_and_legacy_value_surv
 
 #[test]
 fn shell_write_status_exported_enum_is_exact() {
-    let schema: Value = serde_json::from_str(&schema_json()).unwrap();
+    let schema: Value = serde_json::from_str(exported_schema()).unwrap();
     assert_eq!(
         schema["definitions"]["ShellWriteStatus"]["enum"],
         json!(["complete", "timeout", "closed", "stopped", "failed"])

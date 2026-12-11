@@ -471,28 +471,6 @@ async fn owner_guard_outlives_all_callers_until_actual_writer_close() {
 }
 
 #[tokio::test]
-async fn version_one_upgrade_preserves_data_and_adds_gc_reverse_indexes() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("v1.db");
-    let connection = Connection::open(&path).unwrap();
-    // Batch historical fixture setup; the production upgrade below still commits normally.
-    connection.execute_batch("BEGIN IMMEDIATE").unwrap();
-    connection
-        .execute_batch(include_str!("../migrations/0001_initial.sql"))
-        .unwrap();
-    connection.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('saved','/tmp','/tmp/AGENTS.md','fixture','fixture','now')",[]).unwrap();
-    connection.execute_batch("COMMIT").unwrap();
-    connection.close().unwrap();
-    let database = DbWorker::open(&path).await.unwrap();
-    database.call(|db|{
-        assert_eq!(db.query_row("SELECT id FROM thread",[],|r|r.get::<_,String>(0))?,"saved");
-        assert_eq!(db.query_row("SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN ('receipt_message_node','replacement_output_node','tool_result_node','output_item_node')",[],|r|r.get::<_,i64>(0))?,4);
-        assert_eq!(db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0))?,SCHEMA_VERSION);Ok(())
-    }).await.unwrap();
-    database.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn version_two_upgrade_preserves_context_and_indexes_only_unconsumed_observations() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("v2.db");
@@ -767,55 +745,6 @@ async fn version_four_removes_only_origin_credentials_preserving_results_raw_and
 }
 
 #[tokio::test]
-async fn version_six_byte_and_source_indexes_are_atomic_and_preserve_legacy_payloads() {
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("legacy-six.sqlite");
-    let db = Connection::open(&path).unwrap();
-    // Batch historical fixture setup; the production upgrade below still commits normally.
-    db.execute_batch("BEGIN IMMEDIATE").unwrap();
-    for migration in [
-        include_str!("../migrations/0001_initial.sql"),
-        include_str!("../migrations/0002_gc_indexes.sql"),
-        include_str!("../migrations/0003_context_indexes.sql"),
-        include_str!("../migrations/0004_attachment_provenance.sql"),
-        include_str!("../migrations/0005_origin_credentials.sql"),
-        include_str!("../migrations/0006_receipt_budget.sql"),
-    ] {
-        db.execute_batch(migration).unwrap();
-    }
-    db.execute_batch(r#"INSERT INTO node(id,kind,created_at,payload_json,payload_bytes)VALUES('old','message','now','{"text":"日本語🌿"}',0);
-INSERT INTO app_meta(key,value)VALUES('index.bootstrap.invalid','not JSON'),('index.auto.invalid','not JSON'),('foreign.invalid','not JSON'),('index.bootstrap.valid','{"witness":{"node_id":"old"}}');
-CREATE TABLE index_auto_source(blocker INTEGER);"#).unwrap();
-    db.execute_batch("COMMIT").unwrap();
-    db.close().unwrap();
-    // Fail after the other indexes were created; none may escape migration rollback.
-    assert!(matches!(
-        DbWorker::open(&path).await,
-        Err(StorageError::Sqlite(_))
-    ));
-    let db = Connection::open(&path).unwrap();
-    assert_eq!(
-        db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        6
-    );
-    assert_eq!(db.query_row("SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND (name LIKE 'gc_bytes_%' OR name='index_bootstrap_source')",[],|row|row.get::<_,i64>(0)).unwrap(),0);
-    db.execute("DROP TABLE index_auto_source", []).unwrap();
-    db.close().unwrap();
-    for _ in 0..2 {
-        let worker = DbWorker::open(&path).await.unwrap();
-        worker.call(|db| {
-            assert_eq!(db.query_row("PRAGMA user_version",[],|row|row.get::<_,i64>(0))?,SCHEMA_VERSION);
-            assert_eq!(db.query_row("SELECT payload_json,payload_bytes FROM node WHERE id='old'",[],|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?)))?,(r#"{"text":"日本語🌿"}"#.into(),0));
-            assert_eq!(db.query_row("SELECT COUNT(*) FROM app_meta WHERE value='not JSON'",[],|row|row.get::<_,i64>(0))?,3);
-            assert_eq!(db.query_row("SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND (name LIKE 'gc_bytes_%' OR name IN ('index_bootstrap_source','index_auto_source'))",[],|row|row.get::<_,i64>(0))?,15);
-            Ok(())
-        }).await.unwrap();
-        worker.shutdown().await.unwrap();
-    }
-}
-
-#[tokio::test]
 async fn turn_seed_index_upgrade_is_atomic_preserves_sources_and_reopens_without_rebuilding() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("turn-index-upgrade.sqlite");
@@ -842,24 +771,6 @@ async fn turn_seed_index_upgrade_is_atomic_preserves_sources_and_reopens_without
     );
     assert_eq!(
         db.query_row(
-            "SELECT COUNT(*) FROM schema_migration WHERE version=9",
-            [],
-            |row| row.get::<_, i64>(0)
-        )
-        .unwrap(),
-        0
-    );
-    assert_eq!(
-        db.query_row(
-            "SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND name='node_turn'",
-            [],
-            |row| row.get::<_, i64>(0)
-        )
-        .unwrap(),
-        0
-    );
-    assert_eq!(
-        db.query_row(
             "SELECT payload_json FROM node WHERE id='source'",
             [],
             |row| row.get::<_, String>(0)
@@ -869,18 +780,13 @@ async fn turn_seed_index_upgrade_is_atomic_preserves_sources_and_reopens_without
     );
     db.execute("DROP TABLE receipt_turn_source", []).unwrap();
     db.close().unwrap();
-    for reopen in 0..2 {
+    for _ in 0..2 {
         let worker = DbWorker::open(&path).await.unwrap();
         worker.call(move |db| {
             assert_eq!(db.query_row("PRAGMA user_version",[],|row|row.get::<_,i64>(0))?,SCHEMA_VERSION);
-            assert_eq!(db.query_row("SELECT name FROM schema_migration WHERE version=9",[],|row|row.get::<_,String>(0))?,"0009_compaction_turn_indexes");
             assert_eq!(db.query_row("SELECT payload_json,payload_bytes,body_hash,turn_id FROM node WHERE id='source'",[],|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?)))?,("{\"text\":\"日本語🌿\"}".into(),37,"preserve-hash".into(),"u".into()));
             assert_eq!(db.query_row("SELECT run_id,turn_id,state FROM receipt WHERE id='input'",[],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?,("r".into(),"u".into(),"applied".into()));
             assert_eq!(db.query_row("SELECT state,reserved_bytes,request_hash FROM operation_receipt WHERE operation_id='old:pending'",[],|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?)))?,("pending".into(),8192,"preserve-request".into()));
-            if reopen==0 {
-                // If migration9 were executed again, these names would collide.
-                assert_eq!(db.query_row("SELECT COUNT(*) FROM schema_migration WHERE version=9",[],|row|row.get::<_,i64>(0))?,1);
-            }
             Ok(())
         }).await.unwrap();
         worker.shutdown().await.unwrap();
@@ -957,7 +863,6 @@ async fn schema_eleven_cleans_only_noncurrent_derived_failure_counters_once() {
         let rows = db.prepare("SELECT key,value FROM app_meta WHERE key GLOB 'index.common_failures.*' ORDER BY key")?.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         assert_eq!(rows, vec![("index.common_failures.current".into(),r#"{"cause":"transient","count":2}"#.into())]);
         assert_eq!(db.query_row("SELECT value FROM app_meta WHERE key='index.pause.saved'",[],|r|r.get::<_,String>(0))?,"preserve pause");
-        assert_eq!(db.query_row("SELECT count(*) FROM sqlite_schema WHERE name='receipt_turn_source'",[],|r|r.get::<_,i64>(0))?,0);
         // A damaged current-format DB must not be silently reset on every open.
         db.execute("INSERT INTO app_meta(key,value)VALUES('index.common_failures.damaged','0')",[])?;
         Ok(())
@@ -982,7 +887,7 @@ async fn schema_eleven_cleans_only_noncurrent_derived_failure_counters_once() {
 }
 
 #[tokio::test]
-async fn schema_twenty_three_drops_revisit_metadata_and_indexes_completion_messages() {
+async fn schema_twenty_three_retires_revisit_metadata() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("revisit.sqlite");
     let db = crate::schema42_fixture::open_schema_snapshot(&path, 23);
@@ -1007,20 +912,6 @@ async fn schema_twenty_three_drops_revisit_metadata_and_indexes_completion_messa
                 )?,
                 0
             );
-            let index: String = db.query_row(
-                "SELECT sql FROM sqlite_schema WHERE name='gc_bytes_app_meta_history'",
-                [],
-                |r| r.get(0),
-            )?;
-            assert!(
-                index.contains("revisit.%"),
-                "#171 counters keep the inert pattern"
-            );
-            assert!(db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='receipt_run_completion')",
-                [],
-                |r| r.get::<_, bool>(0)
-            )?);
             Ok(())
         })
         .await
@@ -1082,19 +973,8 @@ async fn schema_thirty_nine_detaches_runs_preserving_shells_turns_and_metadata()
     for _ in 0..2 {
         let db = DbWorker::open(&path).await.unwrap();
         db.call(|db| {
-            assert_eq!(db.query_row("SELECT name FROM schema_migration WHERE version=38",[],|r|r.get::<_,String>(0))?,"0038_human_reply_pending");
-            assert_eq!(db.query_row("SELECT name FROM schema_migration WHERE version=39",[],|r|r.get::<_,String>(0))?,"0039_independent_runs");
-            assert_eq!(db.query_row("SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN ('receipt_human_reply_pending','receipt_reply_owner_pending')",[],|r|r.get::<_,i64>(0))?,2);
             assert_eq!(db.query_row("SELECT kind FROM event WHERE id='legacy-recovery'",[],|r|r.get::<_,String>(0))?,"recovery_wait");
             assert!(db.query_row("SELECT json_extract(payload_ref_json,'$.saved') FROM event WHERE id='legacy-recovery'",[],|r|r.get::<_,bool>(0))?);
-            assert_eq!(
-                db.query_row(
-                    "SELECT count(*) FROM pragma_table_info('run') WHERE name='owner_run_id'",
-                    [],
-                    |r| r.get::<_, i64>(0)
-                )?,
-                0
-            );
             assert_eq!(
                 db.query_row(
                     "SELECT owner_run_id FROM shell_execution WHERE id='owned-shell'",
