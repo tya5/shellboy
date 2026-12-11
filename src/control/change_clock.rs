@@ -61,6 +61,7 @@ const DELTA_RECORD_BYTES: usize = std::mem::size_of::<Delta>();
 struct AttemptText {
     attempt: String,
     admitted_at: std::time::Instant,
+    last_receive: Option<std::time::Instant>,
     input_through_node_id: Option<String>,
     input_operation_id: Option<String>,
     /// Ascending by sequence; never empty after the first write.
@@ -76,6 +77,7 @@ impl AttemptText {
         Self {
             attempt: attempt.into(),
             admitted_at: std::time::Instant::now(),
+            last_receive: None,
             input_through_node_id: None,
             input_operation_id: None,
             deltas: VecDeque::new(),
@@ -126,7 +128,6 @@ struct AttemptActivity {
     attempt: String,
     started: std::time::Instant,
     received_bytes: Option<u64>,
-    last_receive: Option<std::time::Instant>,
     sequence: u64,
 }
 
@@ -188,13 +189,20 @@ impl LiveTextGuard<'_> {
     }
     pub(crate) fn received(&self, at: std::time::Instant) {
         let mut inner = self.clock.lock();
-        if let Some(active) = inner
+        if !inner
             .reasoning_activity
-            .get_mut(self.thread)
-            .filter(|active| active.token == self.token)
+            .get(self.thread)
+            .is_some_and(|active| active.token == self.token && active.attempt == self.attempt)
         {
-            // Time since the last bytes is sampled on readback, not cursor progress.
-            active.last_receive = Some(active.last_receive.map_or(at, |last| last.max(at)));
+            return;
+        }
+        if let Some(entry) = inner
+            .text
+            .get_mut(self.thread)
+            .filter(|entry| entry.attempt == self.attempt)
+        {
+            // Keep the age origin with the text even after intake closes.
+            entry.last_receive = Some(entry.last_receive.map_or(at, |last| last.max(at)));
         }
     }
     pub(crate) fn record(&self, offset: u64, text: &str, reasoning: bool) -> bool {
@@ -586,11 +594,19 @@ impl ChangeClock {
         }
         inner.seq += 1;
         let sequence = inner.seq;
-        let admitted_at = inner
+        let previous = inner
             .text
             .remove(thread)
-            .filter(|entry| entry.attempt == attempt)
-            .map_or_else(std::time::Instant::now, |entry| entry.admitted_at);
+            .filter(|entry| entry.attempt == attempt);
+        let mut entry = AttemptText {
+            input_through_node_id,
+            input_operation_id,
+            ..AttemptText::empty(attempt)
+        };
+        if let Some(previous) = previous {
+            entry.admitted_at = previous.admitted_at;
+            entry.last_receive = previous.last_receive;
+        }
         inner.reasoning_activity.insert(
             thread.into(),
             AttemptActivity {
@@ -598,19 +614,10 @@ impl ChangeClock {
                 attempt: attempt.into(),
                 started: std::time::Instant::now(),
                 received_bytes: None,
-                last_receive: None,
                 sequence,
             },
         );
-        inner.text.insert(
-            thread.into(),
-            AttemptText {
-                input_through_node_id,
-                input_operation_id,
-                admitted_at,
-                ..AttemptText::empty(attempt)
-            },
-        );
+        inner.text.insert(thread.into(), entry);
         drop(inner);
         self.wakes
             .publish([Key::Reasoning(Some(thread.into())), Key::Reasoning(None)]);
@@ -1143,14 +1150,13 @@ impl Inner {
                     && (permit.admitted_seq > after
                         || (after < permit.placement_seq && permit.placement_seq <= upto))
             });
-            let last_receive = self
-                .reasoning_activity
-                .get(thread)
-                .filter(|active| active.attempt == entry.attempt)
-                .and_then(|active| active.last_receive);
             // Admission reserves capacity, but is not itself a received text delta.
             // Retired deltas retain a floor, so their empty/gap entries stay visible.
-            if !declared && entry.deltas.is_empty() && entry.floor == 0 && last_receive.is_none() {
+            if !declared
+                && entry.deltas.is_empty()
+                && entry.floor == 0
+                && entry.last_receive.is_none()
+            {
                 continue;
             }
 
@@ -1190,7 +1196,7 @@ impl Inner {
                 input_through_node_id: entry.input_through_node_id.clone(),
                 input_operation_id: entry.input_operation_id.clone(),
                 receive_age_ms: Some(
-                    now.saturating_duration_since(last_receive.unwrap_or(entry.admitted_at))
+                    now.saturating_duration_since(entry.last_receive.unwrap_or(entry.admitted_at))
                         .as_millis()
                         .min(u64::MAX as u128) as u64,
                 ),
@@ -1668,9 +1674,7 @@ mod tests {
         assert!(text[0].deltas.is_empty());
         assert!(text[0].receive_age_ms.unwrap() >= 5_000);
         assert_eq!(
-            clock.lock().reasoning_activity["selected"]
-                .last_receive
-                .unwrap(),
+            clock.lock().text["selected"].last_receive.unwrap(),
             now - std::time::Duration::from_secs(5)
         );
         let (hidden, _) = text_poll(&clock, baseline, &["other".into()]);
@@ -1682,6 +1686,29 @@ mod tests {
         second.received(now);
         let (current, _) = text_poll(&clock, cursor, &["selected".into()]);
         assert_eq!(current[0].attempt_id, "second");
+    }
+
+    #[test]
+    fn retained_text_keeps_its_receive_age_after_intake_closes() {
+        let clock = ChangeClock::new(Wakes::default());
+        clock.reserve_reply("thread", "run", "turn", "attempt", "reply".into());
+        let producer = clock.live_text_guard("thread", "attempt");
+        let received = std::time::Instant::now() - std::time::Duration::from_secs(30);
+        producer.received(received);
+        assert!(producer.record(0, "reply", false));
+        drop(producer);
+
+        let (_, text, activity) = clock.snapshot(&[], true, true);
+        assert!(activity.is_empty());
+        let [frame] = text.as_slice() else {
+            panic!("expected retained text after intake closed");
+        };
+        assert_eq!(frame.attempt_id, "attempt");
+        assert_eq!(frame.deltas[0].text, "reply");
+        assert!(frame.receive_age_ms.unwrap() >= 30_000);
+
+        clock.settle_reply("thread", "attempt", EventAttemptOutcome::NotAdopted, None);
+        assert!(clock.snapshot(&[], true, true).1.is_empty());
     }
 
     #[test]
