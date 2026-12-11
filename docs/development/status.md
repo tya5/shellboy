@@ -1,8 +1,9 @@
 # Development status
 
-## Faster native test checks (#629)
+## Recent main landings (#629, #630)
 
-Large-database scale and time/step-budget witnesses have been removed or replaced with small outcome-focused fixtures. The tests continue to check user-visible results without paying for synthetic database growth or fragile timing assertions; product behavior is unchanged.
+- **Faster native test checks (#629):** Expensive synthetic-size, timing, and step-budget witnesses have been replaced with small outcome-focused tests. CI shards are derived from Cargo metadata and balanced using measured harness timings, without raising job limits or skipping tests.
+- **Live reply after attachment edits (#630):** The regression witness follows an already-accepted attachment through the next Turn boundary and verifies the original live reply reaches adoption at its existing position.
 
 
 ## Recent main landings (#622, #624, #625, #627, #628)
