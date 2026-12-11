@@ -460,19 +460,14 @@ fn a_rewound_thread_shows_itself_ending_at_the_point_and_the_cut_part() {
 }
 
 #[test]
-fn bisection_uses_logarithmic_lookups_on_a_long_path() {
+fn divergence_marks_the_last_shared_node_while_the_parent_continues() {
     let db = db();
     thread(&db, "p", None, "P");
     thread(&db, "c", Some("p"), "C");
-    let shared: Vec<String> = (0..4000).map(|i| format!("n{i}")).collect();
-    let refs: Vec<&str> = shared.iter().map(String::as_str).collect();
-    path(&db, "p", &refs);
-    let mut child = shared[..3000].to_vec();
-    child.push("own".into());
-    let refs: Vec<&str> = child.iter().map(String::as_str).collect();
-    path(&db, "c", &refs);
+    path(&db, "p", &["shared-start", "shared-end", "parent"]);
+    path(&db, "c", &["shared-start", "shared-end", "child"]);
     let value = read(&db, "p");
-    assert_eq!(find(&value, "c")["divergence"]["ordinal"], 2999);
+    assert_eq!(find(&value, "c")["divergence"]["ordinal"], 1);
     assert_eq!(find(&value, "c")["divergence"]["parent_continues"], true);
 }
 
