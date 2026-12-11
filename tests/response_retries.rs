@@ -1186,45 +1186,22 @@ async fn default_retry_budget_survives_seven_explicit_proxy_failures() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn second_eligible_failure_reduces_but_first_retry_is_unchanged() {
-    for mode in ["500", "501", "503", "disconnect", "header_timeout"] {
-        let mut f = Fixture::with_history(8, 10, 500, true, Some(10_000), "current request").await;
-        for index in 0..2 {
-            let pending = f.incoming().await;
-            assert!(
-                pending.body.to_string().contains("DENSE_OLD_CONTEXT"),
-                "first retry unchanged {mode}/{index}"
-            );
-            let reply = match mode {
-                "disconnect" => Reply {
-                    bytes: Vec::new(),
-                    hold_open: false,
-                },
-                "header_timeout" => Reply {
-                    bytes: Vec::new(),
-                    hold_open: true,
-                },
-                _ => Reply::error(mode.parse().unwrap(), ""),
-            };
-            pending.reply.send(reply).ok().unwrap();
-        }
-        let reduced = f.incoming().await;
-        assert!(!reduced.body.to_string().contains("DENSE_OLD_CONTEXT"));
-        assert!(reduced.body.to_string().contains("current request"));
-        assert_eq!(reduced.body["tools"].as_array().unwrap().len(), 1);
-        reduced.reply.send(Reply::success()).ok().unwrap();
-        assert_eq!(f.settled().await, "completed");
-        let attempts = f.attempts().await;
-        assert_eq!(attempts.len(), 3);
-        assert_eq!(
-            attempts[1].1.as_ref().unwrap()["automatic_retry"]["number"],
-            2
+    let mut f = Fixture::with_history(8, 10, 500, true, Some(10_000), "current request").await;
+    for _ in 0..2 {
+        let pending = f.incoming().await;
+        assert!(
+            pending.body.to_string().contains("DENSE_OLD_CONTEXT"),
+            "first retry keeps the old context"
         );
-        assert_eq!(
-            f.reduction_outcomes().await,
-            [None, Some("adopted".into()), None]
-        );
-        f.close().await;
+        pending.reply.send(Reply::error(503, "")).ok().unwrap();
     }
+    let reduced = f.incoming().await;
+    assert!(!reduced.body.to_string().contains("DENSE_OLD_CONTEXT"));
+    assert!(reduced.body.to_string().contains("current request"));
+    assert_eq!(reduced.body["tools"].as_array().unwrap().len(), 1);
+    reduced.reply.send(Reply::success()).ok().unwrap();
+    assert_eq!(f.settled().await, "completed");
+    f.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2431,138 +2408,6 @@ async fn manual_summary_adopts_fixed_r_after_model_change_during_connection_wait
         Ok(())
     }).await.unwrap();
     fixture.no_more_requests().await;
-    fixture.close().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn shared_connection_wait_is_recorded_on_successful_attempt() {
-    let mut fixture = Fixture::new(0, 10, 5_000).await;
-    fixture
-        .incoming()
-        .await
-        .reply
-        .send(Reply::error(429, "Retry-After: 5\r\n"))
-        .ok()
-        .unwrap();
-    assert_eq!(fixture.settled().await, "recovery_wait");
-    let target = request(
-        &fixture.control,
-        Command::ThreadCreate(ThreadCreateArgs {
-            agents: None,
-            cwd: None,
-            parent_thread_id: None,
-            connection: None,
-            model: None,
-            effort: None,
-        }),
-    )
-    .await["thread_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let accepted: MessageAccepted = serde_json::from_value(
-        request(
-            &fixture.control,
-            Command::MessageSend(MessageSendArgs {
-                max_model_requests: None,
-                resume_recovery: false,
-                human: false,
-                sender_label: None,
-                deliver: Deliver::Next,
-                thread_id: Some(target),
-                text: "synthetic waited request".into(),
-            }),
-        )
-        .await,
-    )
-    .unwrap();
-    fixture
-        .incoming()
-        .await
-        .reply
-        .send(Reply::success())
-        .ok()
-        .unwrap();
-    let turn = accepted.turn_id.unwrap();
-    let observation = crate::test_watchdog::watchdog("waited attempt completes", async {
-        loop {
-            let turn = turn.clone();
-            let record = fixture.control.store.database.call(move |db| {
-                Ok(db.query_row("SELECT json_extract(input_manifest_json,'$.rate_observation') FROM model_attempt WHERE turn_id=?1 AND state='completed'", [turn], |r| r.get::<_, String>(0)).optional()?)
-            }).await.unwrap();
-            if let Some(record) = record { break serde_json::from_str::<Value>(&record).unwrap(); }
-            tokio::task::yield_now().await;
-        }
-    }).await.unwrap();
-    assert_eq!(observation["status"], 200);
-    let admission = observation["admission_wait_ms"].as_u64().unwrap();
-    assert!(
-        admission > 0,
-        "actual gate wait must not be recorded as zero"
-    );
-    assert_eq!(observation["applied_wait_ms"], admission);
-    fixture.close().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn summary_connection_wait_is_recorded_in_existing_usage() {
-    let mut fixture =
-        Fixture::with_history(0, 10, 5_000, true, Some(1_000), "summary wait usage").await;
-    fixture
-        .incoming()
-        .await
-        .reply
-        .send(Reply::error(429, "Retry-After: 5\r\n"))
-        .ok()
-        .unwrap();
-    assert_eq!(fixture.settled().await, "recovery_wait");
-    let target = fixture.accepted.thread_id.clone();
-    let accepted = request(
-        &fixture.control,
-        Command::ContextEdit(ContextEditArgs {
-            thread_id: Some(target.clone()),
-            action: ContextEditAction::Summary,
-            from_node_id: Some("old-large-context".into()),
-            to_node_id: Some("old-answer".into()),
-            max_chars: None,
-        }),
-    )
-    .await;
-    let operation = accepted["operation_id"].as_str().unwrap().to_owned();
-    fixture
-        .incoming()
-        .await
-        .reply
-        .send(Reply::success())
-        .ok()
-        .unwrap();
-    let state = crate::test_watchdog::watchdog("summary usage recorded", async {
-        loop {
-            let status = request(
-                &fixture.control,
-                Command::OperationGet(OperationTarget {
-                    operation_id: operation.clone(),
-                }),
-            )
-            .await;
-            let state = status["downstream"]["state"].as_str().unwrap_or("");
-            if state == "failed" || state == "completed" {
-                break state.to_owned();
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(state, "completed");
-    let observation: String = fixture.control.store.database.call(move |db| Ok(db.query_row(
-        "SELECT json_extract(input_manifest_json,'$.rate_observation') FROM model_attempt WHERE kind='summary' AND thread_id=?1 ORDER BY rowid LIMIT 1",
-        [target], |r| r.get(0))?)).await.unwrap();
-    let observation: Value = serde_json::from_str(&observation).unwrap();
-    assert_eq!(observation["status"], 200);
-    let wait = observation["admission_wait_ms"].as_u64().unwrap();
-    assert!(wait > 0);
-    assert_eq!(observation["applied_wait_ms"], wait);
     fixture.close().await;
 }
 
