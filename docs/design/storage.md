@@ -426,10 +426,9 @@ the `db_job_slow` names.
 
 ### Measurement and the budget constant
 
-Environment: macOS (Apple silicon development Mac), debug test build, bundled
-SQLite, file-backed WAL database in a temporary directory, 2026-11-03. Command:
-`cargo test --lib maintenance::step_tests -- --nocapture`. Fixture
-(`src/maintenance/step_tests.rs`): 20,000 live and 60,000 tombstoned nodes,
+Historical observation (2026-11-03; benchmark since removed): macOS (Apple
+silicon development Mac), debug build, bundled SQLite, file-backed WAL database
+in a temporary directory. Fixture: 20,000 live and 60,000 tombstoned nodes,
 40,000 completed operation receipts (half from an old instance), 20,000
 applied attachment deliveries, 20,000 terminal executions with distinct end
 instants and one chunk each, 10,000 summary parts, 10,000 deleted and 1,000

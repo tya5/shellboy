@@ -251,8 +251,8 @@ pub(crate) fn save_error(message: impl Into<String>) -> crate::protocol::ApiErro
 }
 
 /// Step budget of one background unit while a foreground job waits: the
-/// smallest power of two at or above the largest healthy unit measured by
-/// `maintenance::step_tests` (87,040 steps, managed-image retention, on the
+/// smallest power of two at or above the largest healthy unit measured in
+/// the historical maintenance benchmark (87,040 steps, managed-image retention, on the
 /// synthetic large fixture; storage design #171). Not a time bound.
 pub(crate) const BACKGROUND_STEP_BUDGET: u64 = 1 << 17;
 /// Progress-handler interval in VM steps; overshoot is at most one interval.

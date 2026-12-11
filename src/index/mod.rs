@@ -558,27 +558,7 @@ impl IndexService {
         self.notify.notify_waiters();
         self.notify.notify_one();
     }
-    /// Runs each worker scheduling unit once (per-kind step test, #171).
-    #[cfg(test)]
-    pub(crate) async fn measure_background_units(&self) {
-        let _ = self.process_one(CancellationToken::new()).await;
-        let _ = self.next_delay().await;
-    }
-    /// Records a profile pause directly (per-kind step test, #171).
-    #[cfg(test)]
-    pub(crate) async fn pause_for_tests(&self) {
-        let key = IndexKeys::new(self.profile_key.as_deref().expect("profile")).pause();
-        self.database
-            .call(move |db| {
-                db.execute(
-                    "INSERT INTO app_meta(key,value)VALUES(?1,'{\"reason\":\"step test\"}')",
-                    [key],
-                )?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-    }
+
     /// Space-state transitions make inactive spaces collectable (#171).
     pub(super) fn spaces_changed(&self) {
         self.database

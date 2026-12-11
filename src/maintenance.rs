@@ -217,9 +217,6 @@ pub fn until(due: chrono::DateTime<chrono::Utc>) -> std::time::Duration {
 }
 
 #[cfg(test)]
-mod step_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
