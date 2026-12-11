@@ -5504,6 +5504,16 @@
         "outcome": {
           "$ref": "#/definitions/Outcome"
         },
+        "reported_selection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReportedSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "usage": {
           "anyOf": [
             {
@@ -11782,6 +11792,25 @@
           "type": "object"
         }
       ]
+    },
+    "ReportedSelection": {
+      "additionalProperties": false,
+      "description": "Last values reported by the agent for this attempt, not the requested values.",
+      "properties": {
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "Request": {
       "oneOf": [
@@ -21076,6 +21105,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "reported_selection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReportedSelection"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "response_nodes": {
