@@ -1,20 +1,33 @@
-//! Empty forward-built historical databases and the pinned schema-42 baseline.
+//! Frozen migration snapshots and the empty historical builder for other suites.
 
 use rusqlite::{Connection, TransactionBehavior};
 use std::path::Path;
 
-/// Open the exact pinned schema-42 database used by historical upgrade tests.
-pub(crate) fn open_schema42_fixture(path: &Path) -> Connection {
-    let db = Connection::open(path).expect("open schema-42 fixture database");
-    db.execute_batch(include_str!("../fixtures/storage-current-schema42.sql"))
-        .expect("load pinned schema-42 fixture");
-    assert_eq!(
-        db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .unwrap(),
-        42,
-        "pinned historical fixture must end at schema 42"
-    );
-    db
+/// Copy a frozen, empty DB into a disposable path before opening it for a test.
+pub(crate) fn copy_schema_snapshot(path: &Path, version: u16) {
+    let bytes: &[u8] = match version {
+        8 => include_bytes!("../fixtures/storage/v8.sqlite"),
+        9 => include_bytes!("../fixtures/storage/v9.sqlite"),
+        10 => include_bytes!("../fixtures/storage/v10.sqlite"),
+        11 => include_bytes!("../fixtures/storage/v11.sqlite"),
+        12 => include_bytes!("../fixtures/storage/v12.sqlite"),
+        15 => include_bytes!("../fixtures/storage/v15.sqlite"),
+        16 => include_bytes!("../fixtures/storage/v16.sqlite"),
+        17 => include_bytes!("../fixtures/storage/v17.sqlite"),
+        23 => include_bytes!("../fixtures/storage/v23.sqlite"),
+        24 => include_bytes!("../fixtures/storage/v24.sqlite"),
+        38 => include_bytes!("../fixtures/storage/v38.sqlite"),
+        42 => include_bytes!("../fixtures/storage/v42.sqlite"),
+        43 => include_bytes!("../fixtures/storage/v43.sqlite"),
+        69 => include_bytes!("../fixtures/storage/v69.sqlite"),
+        _ => panic!("no snapshot for schema {version}"),
+    };
+    std::fs::write(path, bytes).expect("copy historical schema snapshot");
+}
+
+pub(crate) fn open_schema_snapshot(path: &Path, version: u16) -> Connection {
+    copy_schema_snapshot(path, version);
+    Connection::open(path).expect("open historical schema snapshot")
 }
 
 const THROUGH_69: &[&str] = &[

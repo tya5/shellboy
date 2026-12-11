@@ -64,22 +64,23 @@ async fn startup_crash_child() {
     panic!("startup missed the crash point");
 }
 
-fn fixture(sql: &str) -> tempfile::TempDir {
+fn fixture() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("config.toml"), "").unwrap();
     let data = root.path().join("data");
     let _lock = OwnerLock::acquire(&data).unwrap();
-    let db = Connection::open(data.join("shellboy.db")).unwrap();
+    let mut db = Connection::open(data.join("shellboy.db")).unwrap();
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
         .unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-    db.execute_batch(sql).unwrap();
+    let tx = db.transaction().unwrap();
+    tx.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    tx.commit().unwrap();
     root
 }
 
 #[tokio::test]
 async fn interrupted_vacuum_invalidates_clean_marker_and_forces_check() {
-    let root = fixture("");
+    let root = fixture();
     let config = root.path().join("config.toml");
     let data = root.path().join("data");
     let lock = OwnerLock::acquire(&data).unwrap();
@@ -104,7 +105,7 @@ async fn interrupted_vacuum_invalidates_clean_marker_and_forces_check() {
 
 #[tokio::test]
 async fn crash_after_dirty_vacuum_check_does_not_clear_startup_check() {
-    let root = fixture("");
+    let root = fixture();
     abort_owner(root.path(), "vacuum_after_dirty_check").await;
     let data = root.path().join("data");
     let owner = DataOwner::start(
@@ -134,9 +135,7 @@ async fn crash_before_or_inside_migration_checks_old_database_again() {
         let path = data.join("shellboy.db");
         std::fs::write(&config, "").unwrap();
         let lock = OwnerLock::acquire(&data).unwrap();
-        let mut db = Connection::open(&path).unwrap();
-        crate::storage::build_historical_schema(&mut db, 69);
-        drop(db);
+        crate::storage::copy_schema_snapshot(&path, 69);
         drop(lock);
         abort_owner(root.path(), point).await;
         let db =

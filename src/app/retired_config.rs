@@ -57,8 +57,9 @@ mod tests {
         };
         let open = || Connection::open(&file).unwrap();
         let mut db = open();
-        db.execute_batch(include_str!("../storage/current.sql"))
-            .unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        tx.commit().unwrap();
         assert!(matches!(
             start(&mut db, &selected, true),
             Err(StorageError::Closed)

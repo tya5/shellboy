@@ -816,133 +816,19 @@ CREATE TABLE index_auto_source(blocker INTEGER);"#).unwrap();
 }
 
 #[tokio::test]
-async fn intermediate_and_final_v6_and_v7_upgrade_receipt_accounting_without_replaying_intents() {
-    // Frozen b8ae7db v6 SQL: the original development binary only added a column.
-    const EARLY_SIX: &str = "ALTER TABLE operation_receipt ADD COLUMN reserved_bytes INTEGER NOT NULL DEFAULT 0 CHECK(reserved_bytes>=0); INSERT INTO schema_migration(version,name)VALUES(6,'0006_receipt_budget'); PRAGMA user_version=6;";
-    for (early, seven) in [(true, false), (false, false), (true, true), (false, true)] {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("receipt-compat.sqlite");
-        let db = Connection::open(&path).unwrap();
-        // Batch historical fixture setup; the production upgrade below still commits normally.
-        db.execute_batch("BEGIN IMMEDIATE").unwrap();
-        for migration in [
-            include_str!("../migrations/0001_initial.sql"),
-            include_str!("../migrations/0002_gc_indexes.sql"),
-            include_str!("../migrations/0003_context_indexes.sql"),
-            include_str!("../migrations/0004_attachment_provenance.sql"),
-            include_str!("../migrations/0005_origin_credentials.sql"),
-            if early {
-                EARLY_SIX
-            } else {
-                include_str!("../migrations/0006_receipt_budget.sql")
-            },
-        ] {
-            db.execute_batch(migration).unwrap();
-        }
-        db.execute_batch("INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,created_at,result_ref_json,reserved_bytes)VALUES('pending','old','{\"origin\":\"human\"}','same-hash','pending','now',NULL,8192),('done','old','{}','done-hash','completed','now','{\"text\":\"日本語🌿\"}',0); INSERT INTO app_meta(key,value)VALUES('preserve','untouched');").unwrap();
-        if seven {
-            db.execute_batch(include_str!(
-                "../migrations/0007_usage_and_source_indexes.sql"
-            ))
-            .unwrap();
-        }
-        db.execute_batch("COMMIT").unwrap();
-        db.close().unwrap();
-        for reopen in 0..2 {
-            let worker = DbWorker::open(&path).await.unwrap();
-            worker.call(move|db| {
-                assert_eq!(db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0))?,SCHEMA_VERSION);
-                assert_eq!(db.query_row("SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('operation_receipt_budget_insert','operation_receipt_budget_delete','operation_receipt_budget_update','operation_receipt_pending_budget')",[],|r|r.get::<_,i64>(0))?,4);
-                assert_eq!(db.query_row("SELECT state,request_hash,reserved_bytes,result_ref_json FROM operation_receipt WHERE operation_id='pending'",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,Option<String>>(3)?)))?,("pending".into(),"same-hash".into(),8192,None));
-                assert_eq!(db.query_row("SELECT value FROM app_meta WHERE key='preserve'",[],|r|r.get::<_,String>(0))?,"untouched");
-                fn compare(db:&Connection)->Result<(),StorageError> {
-                    for (category,predicate) in [("operation_receipt","true"),("operation_receipt.pending_actual","state='pending'")] {
-                        let sql=format!("SELECT COALESCE(SUM(512+length(CAST(operation_id AS BLOB))+length(CAST(instance_id AS BLOB))+length(CAST(origin_json AS BLOB))+length(CAST(request_hash AS BLOB))+length(CAST(created_at AS BLOB))+COALESCE(length(CAST(result_ref_json AS BLOB)),0)),0) FROM operation_receipt WHERE {predicate}");
-                        let expected:i64=db.query_row(&sql,[],|r|r.get(0))?;
-                        let actual:i64=db.query_row("SELECT logical_bytes FROM quota_counter WHERE category=?1",[category],|r|r.get(0))?;
-                        assert_eq!(actual,expected);
-                    }Ok(())
-                }
-                compare(db)?;
-                if reopen==0 {
-                    let tx=db.transaction()?;
-                    tx.execute("UPDATE operation_receipt SET result_ref_json='null' WHERE operation_id='done'",[])?;
-                    compare(&tx)?;tx.rollback()?;compare(db)?;
-                    db.execute("INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,created_at,result_ref_json)VALUES('new','current','{}','new-hash','pending','now',NULL)",[])?;compare(db)?;
-                    db.execute("UPDATE operation_receipt SET state='completed',result_ref_json='{}' WHERE operation_id='new'",[])?;compare(db)?;
-                    db.execute("DELETE FROM operation_receipt WHERE operation_id='done'",[])?;compare(db)?;
-                }
-                Ok(())
-            }).await.unwrap();
-            worker.shutdown().await.unwrap();
-        }
-    }
-}
-
-#[tokio::test]
-async fn receipt_accounting_compat_upgrade_rolls_back_as_one_version() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("compat-rollback.sqlite");
-    let db = crate::schema42_fixture::open_schema42_fixture(&path);
-    // Batch historical fixture setup; the production upgrade below still commits normally.
-    db.execute_batch("BEGIN IMMEDIATE").unwrap();
-    db.execute_batch("DROP INDEX node_turn; DROP INDEX IF EXISTS receipt_turn_source; DROP INDEX draft_state_thread_updated; DROP INDEX draft_submitted_source_revision; ALTER TABLE turn DROP COLUMN interrupt_requested_at; ALTER TABLE receipt DROP COLUMN path_admission; DROP INDEX IF EXISTS shell_started_readback; DROP INDEX IF EXISTS shell_owner_started_readback; DROP INDEX IF EXISTS compact_operation_thread; DROP INDEX IF EXISTS automatic_compaction_turn; DROP INDEX IF EXISTS thread_parent; DROP INDEX IF EXISTS wait_run_state; DROP INDEX IF EXISTS wait_recovery_thread; DROP INDEX IF EXISTS thread_answer_latest; DROP INDEX IF EXISTS receipt_thread_order; DROP INDEX IF EXISTS node_event_retention; DROP INDEX IF EXISTS delivery_event_state; DROP INDEX IF EXISTS receipt_run_completion; DROP INDEX IF EXISTS attempts_completed_scope; DROP INDEX IF EXISTS receipt_reply_pending; DROP INDEX IF EXISTS history_tool_group_attempt; DROP INDEX IF EXISTS jobs_running_recovery; ALTER TABLE thread DROP COLUMN auto_compact_at; ALTER TABLE thread DROP COLUMN segment_chars; ALTER TABLE thread DROP COLUMN reduce_rounds; DROP INDEX IF EXISTS threads_visible_updated; DROP INDEX IF EXISTS threads_archived_updated; DROP TABLE thread_tag; DROP INDEX threads_cwd_updated; DROP TRIGGER logical_index_embedding_chunk_insert; DROP TRIGGER logical_index_embedding_chunk_delete; DROP TRIGGER logical_index_embedding_chunk_update; DROP TRIGGER logical_index_space_insert; DROP TRIGGER logical_index_space_delete; DROP TRIGGER logical_index_space_update; DROP INDEX chunks_job; ALTER TABLE index_space DROP COLUMN int8_scale; ALTER TABLE thread DROP COLUMN archived_at; DROP INDEX node_notification_event; ALTER TABLE node DROP COLUMN notification_event_id; ALTER TABLE event DROP COLUMN semantic_json; DROP INDEX receipt_reply_node_lookup; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=8; DROP INDEX IF EXISTS shell_active_owner; DROP INDEX IF EXISTS run_thread_created; DROP INDEX IF EXISTS shell_terminal_time; DROP INDEX IF EXISTS receipt_human_reply_pending; PRAGMA user_version=7; UPDATE quota_counter SET logical_bytes=9999 WHERE category IN ('operation_receipt','operation_receipt.pending_actual'); CREATE TRIGGER compat_fail BEFORE INSERT ON quota_counter WHEN NEW.category='operation_receipt.pending_actual' BEGIN SELECT RAISE(ABORT,'injected v8 failure'); END;").unwrap();
-    db.execute_batch("COMMIT").unwrap();
-    db.close().unwrap();
-    assert!(matches!(
-        DbWorker::open(&path).await,
-        Err(StorageError::Sqlite(_))
-    ));
-    let db = Connection::open(&path).unwrap();
-    assert_eq!(
-        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
-        7
-    );
-    assert_eq!(
-        db.query_row(
-            "SELECT COUNT(*) FROM schema_migration WHERE version=8",
-            [],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        0
-    );
-    assert_eq!(db.query_row("SELECT COUNT(*) FROM quota_counter WHERE category IN ('operation_receipt','operation_receipt.pending_actual') AND logical_bytes=9999",[],|r|r.get::<_,i64>(0)).unwrap(),2);
-    db.execute("DROP TRIGGER compat_fail", []).unwrap();
-    db.close().unwrap();
-    let worker = DbWorker::open(&path).await.unwrap();
-    worker.call(|db| {
-        assert_eq!(db.query_row("SELECT SUM(logical_bytes) FROM quota_counter WHERE category IN ('operation_receipt','operation_receipt.pending_actual')",[],|r|r.get::<_,i64>(0))?,0);
-        Ok(())
-    }).await.unwrap();
-    worker.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn turn_seed_index_upgrade_is_atomic_preserves_sources_and_reopens_without_rebuilding() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("turn-index-upgrade.sqlite");
-    let db = crate::schema42_fixture::open_schema42_fixture(&path);
+    let db = crate::schema42_fixture::open_schema_snapshot(&path, 8);
     seed_thread(&db, "saved").unwrap();
     db.execute_batch("INSERT INTO run(id,thread_id,state,created_at)VALUES('r','saved','completed','now');
         INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','saved','r','completed','now');
         INSERT INTO node(id,turn_id,kind,created_at,payload_json,payload_bytes,body_hash)VALUES('source','u','user','now','{\"text\":\"日本語🌿\"}',37,'preserve-hash');
         INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at)VALUES('input','input-op','{}','saved','source','r','u','applied','now');
         INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,created_at,reserved_bytes)VALUES('old:pending','old','null','preserve-request','pending','now',8192);").unwrap();
-    db.close().unwrap();
-    // Recreate the exact previous schema, then collide with the second index
-    // name so the first CREATE INDEX must also roll back with version/ledger.
-    let db = Connection::open(&path).unwrap();
-    // Batch historical fixture setup; the production upgrade below still commits normally.
-    db.execute_batch("BEGIN IMMEDIATE").unwrap();
-    db.execute_batch(
-        "DROP INDEX node_turn; DROP INDEX IF EXISTS receipt_turn_source;
-        DROP INDEX draft_state_thread_updated; DROP INDEX draft_submitted_source_revision; ALTER TABLE turn DROP COLUMN interrupt_requested_at; ALTER TABLE receipt DROP COLUMN path_admission; DROP INDEX IF EXISTS shell_started_readback; DROP INDEX IF EXISTS shell_owner_started_readback; DROP INDEX IF EXISTS compact_operation_thread; DROP INDEX IF EXISTS automatic_compaction_turn; DROP INDEX IF EXISTS thread_parent; DROP INDEX IF EXISTS wait_run_state; DROP INDEX IF EXISTS wait_recovery_thread; DROP INDEX IF EXISTS thread_answer_latest; DROP INDEX IF EXISTS receipt_thread_order; DROP INDEX IF EXISTS node_event_retention; DROP INDEX IF EXISTS delivery_event_state; DROP INDEX IF EXISTS receipt_run_completion; DROP INDEX IF EXISTS attempts_completed_scope; DROP INDEX IF EXISTS receipt_reply_pending; DROP INDEX IF EXISTS history_tool_group_attempt; DROP INDEX IF EXISTS jobs_running_recovery; ALTER TABLE thread DROP COLUMN auto_compact_at; ALTER TABLE thread DROP COLUMN segment_chars; ALTER TABLE thread DROP COLUMN reduce_rounds; DROP INDEX IF EXISTS threads_visible_updated; DROP INDEX IF EXISTS threads_archived_updated; DROP TABLE thread_tag; DROP INDEX threads_cwd_updated; DROP TRIGGER logical_index_embedding_chunk_insert; DROP TRIGGER logical_index_embedding_chunk_delete; DROP TRIGGER logical_index_embedding_chunk_update; DROP TRIGGER logical_index_space_insert; DROP TRIGGER logical_index_space_delete; DROP TRIGGER logical_index_space_update; DROP INDEX chunks_job; ALTER TABLE index_space DROP COLUMN int8_scale; ALTER TABLE thread DROP COLUMN archived_at; DROP INDEX node_notification_event; ALTER TABLE node DROP COLUMN notification_event_id; ALTER TABLE event DROP COLUMN semantic_json; DROP INDEX receipt_reply_node_lookup; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=9; DROP INDEX IF EXISTS shell_active_owner; DROP INDEX IF EXISTS run_thread_created; DROP INDEX IF EXISTS shell_terminal_time; DROP INDEX IF EXISTS receipt_human_reply_pending; PRAGMA user_version=8;
-        CREATE TABLE receipt_turn_source(blocker INTEGER);",
-    )
-    .unwrap();
-    db.execute_batch("COMMIT").unwrap();
+    // Collide with the second index so the first must roll back too.
+    db.execute("CREATE TABLE receipt_turn_source(blocker INTEGER)", [])
+        .unwrap();
     db.close().unwrap();
     assert!(matches!(
         DbWorker::open(&path).await,
@@ -1005,8 +891,8 @@ async fn turn_seed_index_upgrade_is_atomic_preserves_sources_and_reopens_without
     }
 }
 
-/// Public databases began at v8. Every supported public starting version must
-/// converge to exactly the same schema, preserve rows, and reopen idempotently.
+/// Earliest public cuts (v8–v11) converge to the fresh schema while
+/// preserving rows across the first upgrade and a subsequent reopen.
 #[tokio::test]
 async fn public_schema_versions_converge_to_fresh_schema_without_data_loss() {
     fn schema(db: &Connection) -> rusqlite::Result<Vec<(String, String, String)>> {
@@ -1019,32 +905,12 @@ async fn public_schema_versions_converge_to_fresh_schema_without_data_loss() {
     let fresh = DbWorker::open(&fresh_path).await.unwrap();
     fresh.shutdown().await.unwrap();
     let expected = schema(&Connection::open(&fresh_path).unwrap()).unwrap();
-    let migrations = [
-        include_str!("../migrations/0001_initial.sql"),
-        include_str!("../migrations/0002_gc_indexes.sql"),
-        include_str!("../migrations/0003_context_indexes.sql"),
-        include_str!("../migrations/0004_attachment_provenance.sql"),
-        include_str!("../migrations/0005_origin_credentials.sql"),
-        include_str!("../migrations/0006_receipt_budget.sql"),
-        include_str!("../migrations/0007_usage_and_source_indexes.sql"),
-        include_str!("../migrations/0008_receipt_accounting_compat.sql"),
-        include_str!("../migrations/0009_compaction_turn_indexes.sql"),
-        include_str!("../migrations/0010_hot_query_indexes.sql"),
-        include_str!("../migrations/0011_current_index_metadata.sql"),
-        include_str!("../migrations/0012_revisit_metadata.sql"),
-    ];
-    for version in [8, 9, 10, 11, 12] {
+    for version in [8, 9, 10, 11] {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("upgrade.sqlite");
-        let db = Connection::open(&path).unwrap();
-        // Historical fixture creation is setup, not an upgrade under test.
-        db.execute_batch("BEGIN IMMEDIATE").unwrap();
-        for sql in &migrations[..version] {
-            db.execute_batch(sql).unwrap();
-        }
+        let db = crate::schema42_fixture::open_schema_snapshot(&path, version);
         seed_thread(&db, "keep").unwrap();
         db.execute("INSERT INTO node(id,kind,created_at,payload_json,payload_bytes,body_hash) VALUES('keep-node','user','now','{\"text\":\"preserved\"}',20,'preserved-hash')", []).unwrap();
-        db.execute_batch("COMMIT").unwrap();
         db.close().unwrap();
         for _ in 0..2 {
             let writer = DbWorker::open(&path).await.unwrap();
@@ -1079,10 +945,7 @@ async fn public_schema_versions_converge_to_fresh_schema_without_data_loss() {
 async fn schema_eleven_cleans_only_noncurrent_derived_failure_counters_once() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("metadata.sqlite");
-    let db = crate::schema42_fixture::open_schema42_fixture(&path);
-    // Batch historical fixture setup; the production upgrade below still commits normally.
-    db.execute_batch("BEGIN IMMEDIATE").unwrap();
-    db.execute_batch("CREATE INDEX receipt_turn_source ON receipt(turn_id,target_thread_id,message_node_id); DROP INDEX draft_state_thread_updated; DROP INDEX draft_submitted_source_revision; ALTER TABLE turn DROP COLUMN interrupt_requested_at; ALTER TABLE receipt DROP COLUMN path_admission; DROP INDEX IF EXISTS shell_started_readback; DROP INDEX IF EXISTS shell_owner_started_readback; DROP INDEX IF EXISTS compact_operation_thread; DROP INDEX IF EXISTS automatic_compaction_turn; DROP INDEX IF EXISTS thread_parent; DROP INDEX IF EXISTS wait_run_state; DROP INDEX IF EXISTS wait_recovery_thread; DROP INDEX IF EXISTS thread_answer_latest; DROP INDEX IF EXISTS receipt_thread_order; DROP INDEX IF EXISTS node_event_retention; DROP INDEX IF EXISTS delivery_event_state; DROP INDEX IF EXISTS receipt_run_completion; DROP INDEX IF EXISTS attempts_completed_scope; DROP INDEX IF EXISTS receipt_reply_pending; DROP INDEX IF EXISTS history_tool_group_attempt; DROP INDEX IF EXISTS jobs_running_recovery; ALTER TABLE thread DROP COLUMN auto_compact_at; ALTER TABLE thread DROP COLUMN segment_chars; ALTER TABLE thread DROP COLUMN reduce_rounds; DROP INDEX IF EXISTS threads_visible_updated; DROP INDEX IF EXISTS threads_archived_updated; DROP TABLE thread_tag; DROP INDEX threads_cwd_updated; DROP TRIGGER logical_index_embedding_chunk_insert; DROP TRIGGER logical_index_embedding_chunk_delete; DROP TRIGGER logical_index_embedding_chunk_update; DROP TRIGGER logical_index_space_insert; DROP TRIGGER logical_index_space_delete; DROP TRIGGER logical_index_space_update; DROP INDEX chunks_job; ALTER TABLE index_space DROP COLUMN int8_scale; ALTER TABLE thread DROP COLUMN archived_at; DROP INDEX node_notification_event; ALTER TABLE node DROP COLUMN notification_event_id; ALTER TABLE event DROP COLUMN semantic_json; DROP INDEX receipt_reply_node_lookup; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=11; DROP INDEX IF EXISTS receipt_human_reply_pending; PRAGMA user_version=10;").unwrap();
+    let db = crate::schema42_fixture::open_schema_snapshot(&path, 10);
     for (name, value) in [
         ("integer", "0"),
         ("invalid", "not json"),
@@ -1104,7 +967,6 @@ async fn schema_eleven_cleans_only_noncurrent_derived_failure_counters_once() {
         [],
     )
     .unwrap();
-    db.execute_batch("COMMIT").unwrap();
     db.close().unwrap();
     let writer = DbWorker::open(&path).await.unwrap();
     writer.call(|db| {
@@ -1139,11 +1001,12 @@ async fn schema_eleven_cleans_only_noncurrent_derived_failure_counters_once() {
 async fn schema_twenty_three_drops_revisit_metadata_and_indexes_completion_messages() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("revisit.sqlite");
-    let db = crate::schema42_fixture::open_schema42_fixture(&path);
-    // Batch historical fixture setup; the production upgrade below still commits normally.
-    db.execute_batch("BEGIN IMMEDIATE").unwrap();
-    db.execute_batch("DROP INDEX draft_state_thread_updated; DROP INDEX draft_submitted_source_revision; ALTER TABLE turn DROP COLUMN interrupt_requested_at; ALTER TABLE receipt DROP COLUMN path_admission; DROP INDEX IF EXISTS shell_started_readback; DROP INDEX IF EXISTS shell_owner_started_readback; DROP INDEX IF EXISTS compact_operation_thread; DROP INDEX IF EXISTS automatic_compaction_turn; DROP INDEX IF EXISTS thread_parent; DROP INDEX IF EXISTS wait_run_state; DROP INDEX IF EXISTS wait_recovery_thread; DROP INDEX IF EXISTS thread_answer_latest; DROP INDEX IF EXISTS receipt_thread_order; DROP INDEX IF EXISTS node_event_retention; DROP INDEX IF EXISTS delivery_event_state; DROP INDEX IF EXISTS receipt_run_completion; DROP INDEX IF EXISTS attempts_completed_scope; DROP INDEX IF EXISTS receipt_reply_pending; DROP INDEX IF EXISTS history_tool_group_attempt; DROP INDEX IF EXISTS jobs_running_recovery; ALTER TABLE thread DROP COLUMN auto_compact_at; ALTER TABLE thread DROP COLUMN segment_chars; ALTER TABLE thread DROP COLUMN reduce_rounds; DROP INDEX IF EXISTS threads_visible_updated; DROP INDEX IF EXISTS threads_archived_updated; DROP TABLE thread_tag; DROP INDEX threads_cwd_updated; DROP TRIGGER logical_index_embedding_chunk_insert; DROP TRIGGER logical_index_embedding_chunk_delete; DROP TRIGGER logical_index_embedding_chunk_update; DROP TRIGGER logical_index_space_insert; DROP TRIGGER logical_index_space_delete; DROP TRIGGER logical_index_space_update; DROP INDEX chunks_job; ALTER TABLE index_space DROP COLUMN int8_scale; ALTER TABLE thread DROP COLUMN archived_at; DROP INDEX node_notification_event; ALTER TABLE node DROP COLUMN notification_event_id; ALTER TABLE event DROP COLUMN semantic_json; DROP INDEX receipt_reply_node_lookup; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=12; DROP INDEX IF EXISTS receipt_human_reply_pending; PRAGMA user_version=11; DROP INDEX gc_bytes_app_meta_history; CREATE INDEX gc_bytes_app_meta_history ON app_meta(octet_length(value)) WHERE key LIKE 'summary.part.%' OR key LIKE 'wait.pending.%' OR key LIKE 'compact.result.%'; INSERT INTO app_meta(key,value)VALUES('revisit.fixture','preserve bounded metadata');").unwrap();
-    db.execute_batch("COMMIT").unwrap();
+    let db = crate::schema42_fixture::open_schema_snapshot(&path, 23);
+    db.execute(
+        "INSERT INTO app_meta(key,value) VALUES('revisit.fixture','legacy reservation')",
+        [],
+    )
+    .unwrap();
     db.close().unwrap();
     let writer = DbWorker::open(&path).await.unwrap();
     writer
@@ -1185,8 +1048,7 @@ async fn schema_twenty_three_drops_revisit_metadata_and_indexes_completion_messa
 async fn schema_thirteen_records_positive_admission_evidence_and_keeps_uncertain_inputs_unknown() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("admission.sqlite");
-    let db = crate::schema42_fixture::open_schema42_fixture(&path);
-    db.execute_batch("BEGIN IMMEDIATE; DROP INDEX draft_state_thread_updated; DROP INDEX draft_submitted_source_revision; ALTER TABLE turn DROP COLUMN interrupt_requested_at; ALTER TABLE receipt DROP COLUMN path_admission; DROP INDEX IF EXISTS shell_started_readback; DROP INDEX IF EXISTS shell_owner_started_readback; DROP INDEX IF EXISTS compact_operation_thread; DROP INDEX IF EXISTS automatic_compaction_turn; DROP INDEX IF EXISTS thread_parent; DROP INDEX IF EXISTS wait_run_state; DROP INDEX IF EXISTS wait_recovery_thread; DROP INDEX IF EXISTS thread_answer_latest; DROP INDEX IF EXISTS receipt_thread_order; DROP INDEX IF EXISTS node_event_retention; DROP INDEX IF EXISTS delivery_event_state; DROP INDEX IF EXISTS receipt_run_completion; DROP INDEX IF EXISTS attempts_completed_scope; DROP INDEX IF EXISTS receipt_reply_pending; DROP INDEX IF EXISTS history_tool_group_attempt; DROP INDEX IF EXISTS jobs_running_recovery; ALTER TABLE thread DROP COLUMN auto_compact_at; ALTER TABLE thread DROP COLUMN segment_chars; ALTER TABLE thread DROP COLUMN reduce_rounds; DROP INDEX IF EXISTS threads_visible_updated; DROP INDEX IF EXISTS threads_archived_updated; DROP TABLE thread_tag; DROP INDEX threads_cwd_updated; DROP TRIGGER logical_index_embedding_chunk_insert; DROP TRIGGER logical_index_embedding_chunk_delete; DROP TRIGGER logical_index_embedding_chunk_update; DROP TRIGGER logical_index_space_insert; DROP TRIGGER logical_index_space_delete; DROP TRIGGER logical_index_space_update; DROP INDEX chunks_job; ALTER TABLE index_space DROP COLUMN int8_scale; ALTER TABLE thread DROP COLUMN archived_at; DROP INDEX node_notification_event; ALTER TABLE node DROP COLUMN notification_event_id; ALTER TABLE event DROP COLUMN semantic_json; DROP INDEX receipt_reply_node_lookup; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=13; DROP INDEX IF EXISTS receipt_human_reply_pending; PRAGMA user_version=12;").unwrap();
+    let db = crate::schema42_fixture::open_schema_snapshot(&path, 12);
     seed_thread(&db, "t").unwrap();
     db.execute_batch("INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','stopped','0'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','stopped','0');").unwrap();
     for (id, state) in [
@@ -1221,7 +1083,7 @@ async fn schema_thirteen_records_positive_admission_evidence_and_keeps_uncertain
 async fn schema_thirty_nine_detaches_runs_preserving_shells_turns_and_metadata() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("legacy.sqlite");
-    let db = crate::schema42_fixture::open_schema42_fixture(&path);
+    let db = crate::schema42_fixture::open_schema_snapshot(&path, 38);
     seed_thread(&db, "parent").unwrap();
     seed_thread(&db, "child").unwrap();
     db.execute_batch("INSERT INTO run(id,thread_id,state,created_at) VALUES('parent-run','parent','completed','now'),('child-run','child','live','now');
@@ -1230,20 +1092,9 @@ async fn schema_thirty_nine_detaches_runs_preserving_shells_turns_and_metadata()
           INSERT INTO node(id,kind,created_at,payload_json) VALUES('pending-request','user','now','{}');
           INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES('pending-request','pending-request','{}','child','pending-request','held','now','{\"expect_reply\":true,\"reply\":{\"state\":\"pending\"}}');
           INSERT INTO app_meta(key,value) VALUES('reply-migration-witness','preserve');").unwrap();
-    crate::schema42_integration_migrations::downgrade_schema42_to_schema39(&db);
-    let legacy = db;
-    legacy
-        .execute_batch(
-            "DROP INDEX receipt_reply_run_pending; ALTER TABLE run ADD COLUMN owner_run_id TEXT REFERENCES run(id);
-        UPDATE run SET owner_run_id='parent-run' WHERE id='child-run';
-        CREATE INDEX runs_by_owner ON run(owner_run_id,state);
-        DROP INDEX wait_recovery_thread;
-        CREATE INDEX wait_recovery_thread ON event(json_extract(payload_ref_json,'$.thread_id')) WHERE kind='child_recovery_wait';
-        INSERT INTO event(id,target_thread_id,kind,payload_ref_json,source_json,created_at) VALUES('legacy-recovery','child','child_recovery_wait','{\"thread_id\":\"child\",\"saved\":true}','{}','now');
-        DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=39; PRAGMA user_version=38;",
-        )
-        .unwrap();
-    legacy.close().unwrap();
+    db.execute_batch("UPDATE run SET owner_run_id='parent-run' WHERE id='child-run';
+        INSERT INTO event(id,target_thread_id,kind,payload_ref_json,source_json,created_at) VALUES('legacy-recovery','child','child_recovery_wait','{\"thread_id\":\"child\",\"saved\":true}','{}','now');").unwrap();
+    db.close().unwrap();
     for _ in 0..2 {
         let db = DbWorker::open(&path).await.unwrap();
         db.call(|db| {

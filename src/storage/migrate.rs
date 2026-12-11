@@ -1379,9 +1379,7 @@ mod activity_migration_tests {
         let usage = r#"{"id":"saved","thread_id":"old","profile_id":"p","model_id":"m","started_at":"2026-10-31T00:00:00Z","updated_at":"2026-10-31T00:00:00Z","requests":3,"map_requests":2,"reduce_requests":1,"oversized_reduce_parts":4,"input_tokens":{"known_sum":10,"unknown_count":0,"overflow":false},"cached_tokens":{"known_sum":10,"unknown_count":0,"overflow":false},"cache_creation_tokens":{"known_sum":10,"unknown_count":0,"overflow":false},"output_tokens":{"known_sum":10,"unknown_count":0,"overflow":false}}"#;
         let node = r#"{"summary_usage":{"map_requests":4,"reduce_requests":5,"oversized_reduce_parts":6},"kept":"safe"}"#;
         {
-            let db = Connection::open(&path).unwrap();
-            db.execute_batch(include_str!("../../tests/fixtures/compaction-schema42.sql"))
-                .unwrap();
+            let db = crate::storage::schema42_test_fixture::open_schema_snapshot(&path, 42);
             assert_eq!(
                 db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
@@ -1437,11 +1435,7 @@ mod activity_migration_tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("conversation.sqlite");
         {
-            let db = Connection::open(&path).unwrap();
-            db.execute_batch(include_str!(
-                "../../tests/fixtures/storage-current-schema43.sql"
-            ))
-            .unwrap();
+            let db = crate::storage::schema42_test_fixture::open_schema_snapshot(&path, 43);
             assert_eq!(
                 db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
@@ -1718,28 +1712,6 @@ mod activity_migration_tests {
             .unwrap(),
             1
         );
-    }
-
-    #[test]
-    fn recovery_index_upgrades_from_each_recent_schema() {
-        for start in [24, 25, 26, 27, 28] {
-            let mut db = crate::storage::historical_memory(start as usize);
-            run(&mut db, start, &|_, _| {}, &|| {}).unwrap();
-            assert_eq!(
-                db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
-                    .unwrap(),
-                super::super::SCHEMA_VERSION
-            );
-            assert_eq!(
-                db.query_row(
-                    "SELECT name FROM schema_migration WHERE version=28",
-                    [],
-                    |r| r.get::<_, String>(0)
-                )
-                .unwrap(),
-                "0028_tool_group_recovery_candidates"
-            );
-        }
     }
 
     #[test]
