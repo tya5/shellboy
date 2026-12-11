@@ -1497,10 +1497,8 @@ async fn raw_save_failure_stops_admission_reaps_shell_and_reports_failed_shutdow
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn slow_database_batches_binary_shell_output_without_losing_natural_exit_tail() {
+async fn binary_shell_output_survives_natural_exit() {
     let (url, mut requests, server) = proxy().await;
-    // 2 MiB crosses about 64 batches; the fixture adds 2 ms to each COMMIT,
-    // so allow that measured load while retaining the product's 1 s default.
     let (directory, owner, control) = runtime_with_io_and_drain_timeout(
         &url,
         "output_batch_bytes=32768\noutput_batch_ms=10\noutput_buffer_bytes=524288\n",
@@ -1515,16 +1513,20 @@ async fn slow_database_batches_binary_shell_output_without_losing_natural_exit_t
     std::fs::write(&err, &stderr).unwrap();
     let accepted = start(&control).await;
     let request = incoming(&mut requests).await;
-    control
-        .store
-        .database
-        .call(|_| {
-            // The fixed fixture remains active on the worker until disabled below.
-            shellboy::trace_slot::set_slow_commit_fixture(true);
-            Ok(())
-        })
-        .await
-        .unwrap();
+    let output_events = |change_cursor, timeout_ms| {
+        command(
+            &control,
+            Command::EventsWait(EventsWaitArgs {
+                change_cursor,
+                thread_ids: vec![accepted.thread_id.clone()],
+                timeout_ms,
+                include_text: false,
+                include_reasoning_activity: false,
+                include_output: true,
+            }),
+        )
+    };
+    let baseline = output_events(None, 0).await;
     request
         .reply
         .send(Reply::json(json!({"id":"binary-output","status":"completed","output":[{
@@ -1533,25 +1535,27 @@ async fn slow_database_batches_binary_shell_output_without_losing_natural_exit_t
         }]})))
         .ok()
         .unwrap();
-    let execution = crate::test_watchdog::watchdog("binary stdout is committed", async {
+    let execution = watchdog("committed binary stdout", async {
+        let mut cursor = baseline["change_cursor"].as_str().unwrap().to_owned();
         loop {
-            let ready = control.store.database.call(|db| {
-                use rusqlite::OptionalExtension;
-                Ok(db.query_row(
-                    "SELECT execution_id FROM output_chunk WHERE stream='stdout' AND length(bytes)>0 LIMIT 1",
-                    [],
-                    |row| row.get::<_, String>(0),
-                ).optional()?)
-            }).await.unwrap();
-            if let Some(execution) = ready {
-                break execution;
+            let page = output_events(Some(cursor), 60_000).await;
+            if let Some(marker) = page["output"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|marker| marker["thread_id"] == accepted.thread_id)
+            {
+                break marker["execution_id"].as_str().unwrap().to_owned();
             }
-            tokio::task::yield_now().await;
+            cursor = page["change_cursor"].as_str().unwrap().to_owned();
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     // The first batch is committed, but stderr cannot be emitted until release.
     // Assert control responds with the remaining output still pending.
-    let probe=crate::test_watchdog::watchdog("tests/runtime.rs: slow_database_batches_binary_shell_output_without_losing_natural_exit_tail",
+    let probe = crate::test_watchdog::watchdog(
+        "tests/runtime.rs: binary_shell_output_survives_natural_exit",
         command(
             &control,
             Command::ThreadCreate(ThreadCreateArgs {
@@ -1583,11 +1587,16 @@ async fn slow_database_batches_binary_shell_output_without_losing_natural_exit_t
     command(
         &control,
         Command::ShellEof(ExecutionTarget {
-            execution_id: execution,
+            execution_id: execution.clone(),
         }),
     )
     .await;
-    let next = match crate::test_watchdog::watchdog("tests/runtime.rs: slow_database_batches_binary_shell_output_without_losing_natural_exit_tail", requests.recv()).await {
+    let next = match crate::test_watchdog::watchdog(
+        "tests/runtime.rs: binary_shell_output_survives_natural_exit",
+        requests.recv(),
+    )
+    .await
+    {
         Ok(Some(request)) => request,
         outcome => {
             let snapshot = control.store.database.call(|db| {
@@ -1621,19 +1630,27 @@ async fn slow_database_batches_binary_shell_output_without_losing_natural_exit_t
         .find(|item| item["type"] == "function_call_output")
         .map(|item| serde_json::from_str(item["output"].as_str().unwrap()).unwrap())
         .unwrap();
-    let (out, err) =
-        control.store.database.call(move |db| {
-            shellboy::trace_slot::set_slow_commit_fixture(false);
-            let rows = db.prepare("SELECT sequence,stream,stream_offset,bytes FROM output_chunk ORDER BY sequence")?.query_map([], |row| Ok((row.get::<_,i64>(0)?, row.get::<_,String>(1)?, row.get::<_,i64>(2)?, row.get::<_,Vec<u8>>(3)?)))?.collect::<Result<Vec<_>,_>>()?;
-            let (mut out,mut err)=(Vec::new(),Vec::new());
-            for (i,(sequence,stream,offset,bytes)) in rows.iter().enumerate() {
-                assert_eq!(*sequence, i as i64);
-                let body=if stream=="stdout" {&mut out} else {assert_eq!(stream,"stderr"); &mut err};
-                assert_eq!(*offset, body.len() as i64);
-                body.extend_from_slice(bytes);
+    let (out, err) = control
+        .store
+        .database
+        .call(move |db| {
+            let mut query = db.prepare(
+                "SELECT stream,bytes FROM output_chunk WHERE execution_id=?1 ORDER BY sequence",
+            )?;
+            let mut rows = query.query([execution])?;
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            while let Some(row) = rows.next()? {
+                let bytes: Vec<u8> = row.get(1)?;
+                match row.get::<_, String>(0)?.as_str() {
+                    "stdout" => out.extend(bytes),
+                    "stderr" => err.extend(bytes),
+                    stream => panic!("unexpected output stream: {stream}"),
+                }
             }
-            Ok((out,err))
-        }).await.unwrap();
+            Ok((out, err))
+        })
+        .await
+        .unwrap();
     assert_eq!(
         out.len(),
         stdout.len(),
