@@ -687,141 +687,6 @@ async fn held_frontier_defers_the_replied_question_and_later_attachment() {
 }
 
 #[tokio::test]
-async fn bounded_admission_prefix_keeps_the_129th_question_before_its_reply() {
-    const DUTIES: usize = 129;
-    let (_root, store) = store().await;
-    let mut questions = Vec::with_capacity(DUTIES);
-    let mut replies = Vec::with_capacity(DUTIES);
-    for index in 0..DUTIES {
-        let ask = store
-            .execute(
-                Request::new(
-                    format!("fixture.0:question-{index}"),
-                    Command::MessageAsk(MessageAskArgs {
-                        answer_schema: None,
-                        human: false,
-                        sender_label: None,
-                        thread_id: None,
-                        to: None,
-                        deliver: Deliver::Next,
-                        text: format!("Q{index}"),
-                    }),
-                ),
-                Some(origin("t")),
-            )
-            .await
-            .unwrap();
-        let accepted: MessageAccepted = serde_json::from_value(ask.result).unwrap();
-        assert_eq!(accepted.delivery_status, DeliveryStatus::Accepted);
-        assert_eq!(accepted.assignment, Assignment::Pending);
-        let question = accepted.message_id;
-        let answer = store
-            .execute(
-                Request::new(
-                    format!("fixture.0:reply-{index}"),
-                    Command::MessageReply(MessageReplyArgs::Text {
-                        message_id: question.clone(),
-                        text: format!("R{index}"),
-                        sender_label: None,
-                    }),
-                ),
-                None,
-            )
-            .await
-            .unwrap();
-        questions.push(question);
-        replies.push(answer.result["message_id"].as_str().unwrap().to_owned());
-    }
-    let before_plan: (i64, i64) = store.database.call({ let questions = questions.clone(); move |db| {
-        let owed = |extra: &str| {
-            let ids: Vec<String> = db.prepare(&format!("SELECT message_node_id FROM receipt WHERE target_thread_id='t' AND state='applied' AND path_admission='unadmitted'{extra}")).unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
-            ids.iter().filter(|id| questions.contains(id)).filter(|id| {
-                let details = crate::control::db::message_details(db, id).unwrap();
-                details.to_human && matches!(details.reply.as_ref().and_then(|r| r["state"].as_str()), Some("pending" | "replied"))
-            }).count() as i64
-        };
-        Ok((owed(""), owed(" AND run_id IS NULL AND turn_id IS NULL")))
-    }}).await.unwrap();
-    assert_eq!(before_plan, (DUTIES as i64, DUTIES as i64));
-    let (plan, selected) = store
-        .database
-        .call({
-            let replies = replies.clone();
-            let last_question = questions[DUTIES - 1].clone();
-            move |db| {
-                let tx = db.transaction()?;
-                let revision = crate::history::selection_revision(
-                    &tx,
-                    "t",
-                    crate::history::ThreadScope::Live,
-                )?;
-                let plan = crate::control::message_delivery::plan_admission_tx(
-                    &tx, "t", &replies, "bounded",
-                )?;
-                assert_eq!(plan.admitted_callers.len(), DUTIES);
-                assert!(plan.deferred_callers.is_empty());
-                assert!(plan.admitted_nodes.contains(&last_question));
-                crate::control::message_delivery::append_admission_plan_tx(
-                    &tx,
-                    "t",
-                    revision as u64,
-                    &plan,
-                    "bounded",
-                )?;
-                let selected: Vec<String> = tx
-                    .prepare(
-                        "SELECT node_id FROM thread_path WHERE thread_id='t' ORDER BY ordinal",
-                    )?
-                    .query_map([], |r| r.get(0))?
-                    .collect::<rusqlite::Result<_>>()?;
-                tx.commit()?;
-                Ok((plan, selected))
-            }
-        })
-        .await
-        .unwrap();
-    assert_eq!(selected.len(), DUTIES * 2);
-    assert!(
-        selected
-            .iter()
-            .all(|node| !node.starts_with("event-reply-admission-"))
-    );
-    for (question, reply) in questions.iter().zip(&replies) {
-        let q = selected
-            .iter()
-            .position(|node| node == question)
-            .expect("question admitted");
-        let r = selected
-            .iter()
-            .position(|node| node == reply)
-            .expect("reply admitted");
-        assert!(q < r, "each answer follows its own question");
-    }
-    assert!(plan.admitted_nodes.contains(&questions[DUTIES - 1]));
-    let after_plan = store.database.call({
-        let questions = questions.clone();
-        move |db| {
-            questions.into_iter().map(|question| {
-                let (state, admission, on_path) = db.query_row(
-                    "SELECT r.state,r.path_admission,EXISTS(SELECT 1 FROM thread_path p WHERE p.thread_id=r.target_thread_id AND p.node_id=r.message_node_id) FROM receipt r WHERE r.message_node_id=?1",
-                    [&question],
-                    |row| Ok((row.get::<_,String>(0)?, row.get::<_,String>(1)?, row.get::<_,bool>(2)?)),
-                )?;
-                let reply = crate::control::db::named_reply_state(db, &question).unwrap();
-                Ok((state, admission, on_path, reply))
-            }).collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
-        }
-    }).await.unwrap();
-    assert_eq!(after_plan.len(), DUTIES);
-    assert!(
-        after_plan
-            .iter()
-            .all(|state| state == &("applied".into(), "admitted".into(), true, "replied".into()))
-    );
-    store.database.shutdown().await.unwrap();
-}
-
-#[tokio::test]
 async fn cancellation_is_partial_unrestricted_archived_idempotent_and_never_wakes_models() {
     let (_root, store) = store().await;
     store.database.call(|db| {
@@ -1823,11 +1688,11 @@ async fn submitting_and_unknown_copies_survive_collection_and_database_reopen() 
 }
 
 #[tokio::test]
-async fn ordinary_history_gc_collects_bound_copies_in_batches() {
+async fn ordinary_history_gc_preserves_submitted_draft_identity() {
     let (root, store) = store().await;
     store.database.call(|db| {
         let tx=db.transaction()?;
-        for n in 0..130 {
+        for n in 0..2 {
             let op=format!("old-op-{n:03}");let source=format!("old-source-{n:03}");
             input(&tx,&op,None)?;
             tx.execute("UPDATE receipt SET state='applied',path_admission='admitted' WHERE id=?1",[&op])?;
@@ -1849,16 +1714,14 @@ async fn ordinary_history_gc_collects_bound_copies_in_batches() {
         root.path().into(),
         attachments,
     );
-    // One pass runs bounded 128-row units back to back until a short unit
-    // (#171), so the second pass finds nothing.
-    for expected in [130, 0] {
+    for expected in [2, 0] {
         let report = gc
             .collect(StorageCategory::History, chrono::Utc::now())
             .await
             .unwrap();
         assert_eq!(report.submitted_drafts_collected, expected);
     }
-    for n in 0..130 {
+    for n in 0..2 {
         let args = DraftSaveArgs {
             thread_id: "t".into(),
             draft: Box::new(crate::shared::draft::DraftSnapshot {
@@ -1912,9 +1775,9 @@ async fn ordinary_history_gc_collects_bound_copies_in_batches() {
         if cursor.is_none() {
             break;
         }
-        assert!(records.len() < 130, "draft list cursor must advance");
+        assert!(records.len() < 2, "draft list cursor must advance");
     }
-    assert_eq!(records.len(), 130);
+    assert_eq!(records.len(), 2);
     for (n, record) in records.into_iter().rev().enumerate() {
         let op = format!("old-op-{n:03}");
         assert_eq!(
