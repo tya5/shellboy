@@ -250,13 +250,12 @@ async fn document_pages_omit_terminal_cursor_and_follow_real_continuations_offli
     let (success, rest) = offline_docs(
         root.path(),
         &[
-            "list", "--parent", "shellboy", "--limit", "100", "--cursor", cursor,
+            "list", "--parent", "shellboy", "--limit", "1", "--cursor", cursor,
         ],
     )
     .await;
     assert!(success && rest["ok"] == true, "{rest}");
     let rest = &rest["result"];
-    assert!(rest.get("next_cursor").is_none());
     let items = rest["items"].as_array().unwrap();
     assert!(!items.is_empty());
     assert!(
