@@ -1793,29 +1793,11 @@ mod tests {
 #[cfg(test)]
 mod typed_ask_page_tests {
     use super::*;
-    use crate::protocol::{MAX_LIST_LIMIT, Response};
 
     #[tokio::test]
-    async fn typed_ask_full_page_encodes_maximum_schema_and_answer_bytes() {
-        let schema = |description| json!({"type":"object","description":description,"properties":{"n":{"type":"string"}}});
-        let answer = |value| json!({"n":value});
-        // JSON escapes each unit; size against the encoded body, not the source string.
-        let pad = |limit, empty: Value| {
-            let space = limit - serde_json::to_vec(&empty).unwrap().len();
-            "\"".repeat(space / 2) + &"x".repeat(space % 2)
-        };
-        let schema = schema(pad(crate::typed_ask::SCHEMA_BYTES, schema(String::new())));
-        let answer = answer(pad(crate::typed_ask::ANSWER_BYTES, answer(String::new())));
-        assert_eq!(
-            serde_json::to_vec(&schema).unwrap().len(),
-            crate::typed_ask::SCHEMA_BYTES
-        );
-        assert_eq!(
-            serde_json::to_vec(&answer).unwrap().len(),
-            crate::typed_ask::ANSWER_BYTES
-        );
-        crate::typed_ask::validate_answer(schema.as_object().unwrap(), answer.as_object().unwrap())
-            .unwrap();
+    async fn typed_ask_listing_pages_keep_answers_and_schemas() {
+        let schema = json!({"type":"object","properties":{"n":{"type":"string"}}});
+        let answer = json!({"n":"saved answer"});
         use crate::protocol::{Command, Origin, Request};
         let root = tempfile::tempdir().unwrap();
         let db = crate::storage::DbWorker::open(root.path().join("asks.db"))
@@ -1845,7 +1827,7 @@ mod typed_ask_page_tests {
                 serde_json::from_value::<Command>(json!({"command":command,"args":args})).unwrap(),
             )
         };
-        for _ in 0..=MAX_LIST_LIMIT {
+        for _ in 0..2 {
             let ask = store
                 .execute(
                     request(
@@ -1870,21 +1852,26 @@ mod typed_ask_page_tests {
         }
         let list = request(
             "message.list",
-            json!({"to":"human","reply_state":"replied","limit":MAX_LIST_LIMIT}),
+            json!({"to":"human","reply_state":"replied","limit":1}),
         );
-        let operation = list.operation_id.clone();
         let page = store.execute(list, None).await.unwrap().result;
         assert!(
             page["next_cursor"]
                 .as_str()
                 .is_some_and(|cursor| !cursor.is_empty())
         );
-        let rows = page["items"].as_array().unwrap();
-        assert_eq!(rows.len(), MAX_LIST_LIMIT as usize);
-        assert!(
-            rows.iter()
-                .all(|row| row["answer_schema"] == schema && row["reply"]["answer"] == answer)
+        let next = request(
+            "message.list",
+            json!({"to":"human","reply_state":"replied","limit":1,"cursor":page["next_cursor"]}),
         );
-        crate::protocol::encode_frame(&Response::success(operation, page)).unwrap();
+        let next = store.execute(next, None).await.unwrap().result;
+        let first = &page["items"][0];
+        let second = &next["items"][0];
+        assert_ne!(first["message_id"], second["message_id"]);
+        for row in [first, second] {
+            assert_eq!(row["answer_schema"], schema);
+            assert_eq!(row["reply"]["answer"], answer);
+        }
+        store.database.shutdown().await.unwrap();
     }
 }

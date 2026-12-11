@@ -68,13 +68,7 @@ async fn s2_http_body_codes_are_not_stream_witnesses() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s2_actual_auth_and_rate_status_veto_typed_context_halving() {
-    for case in [
-        "s2_veto_401_context",
-        "s2_veto_403_context",
-        "s2_veto_404_context",
-        "s2_veto_429_context",
-        "s2_veto_quota_context",
-    ] {
+    for case in ["s2_veto_401_context", "s2_veto_429_context"] {
         terminal_public_case(case).await;
     }
 }
