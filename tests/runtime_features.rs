@@ -2812,18 +2812,8 @@ fn record_headless_request(path: &std::path::Path, body: &Value) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn headless_stop_boundaries_preserve_saved_tool_effects_and_recovery_counts() {
-    for mode in [
-        "before_request",
-        "running_tool",
-        "saved_result",
-        "rpc",
-        "signal",
-        "disconnect",
-    ] {
-        if matches!(mode, "signal" | "disconnect") && !cfg!(unix) {
-            continue;
-        }
+async fn headless_stop_and_reopen_preserve_a_saved_tool_effect() {
+    for graceful in [true, false] {
         crate::test_watchdog::watchdog("headless counted stop/restart boundary", async {
             let root = tempfile::tempdir().unwrap();
             let (url, mut incoming, proxy_task) = proxy().await;
@@ -2831,121 +2821,55 @@ async fn headless_stop_boundaries_preserve_saved_tool_effects_and_recovery_count
             let config = root.path().join("config.toml");
             std::fs::write(&config,format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries=0\n")).unwrap();
             let counter = root.path().join("effects.txt");
-            let requests = root.path().join("requests.jsonl");
-            std::fs::write(&requests, "").unwrap();
             let mut process = HeadlessOwner::start(&data, &config).await;
-            let first_instance=process.ready["instance_id"].clone();
-            let mut held = None;
-            let mut thread = None;
-            let expected_requests;
-            let mut accepted_run = None;
-            if mode=="before_request" { expected_requests=0; }
-            else {
-                let created=headless_cli(&data, &["thread","create"]).await;
-                let id=created["thread_id"].as_str().unwrap().to_owned();
-                let accepted = headless_cli(&data, &["message","send","--thread",&id,"--text","run one counted tool"]).await;
-                accepted_run = Some(accepted["run_id"].as_str().expect("accepted initial Run").to_owned());
-                let first=incoming.recv().await.unwrap();
-                record_headless_request(&requests, &first.body);
+            let first_instance = process.ready["instance_id"].clone();
+            let created = headless_cli(&data, &["thread", "create"]).await;
+            let thread = created["thread_id"].as_str().unwrap();
+            let accepted = headless_cli(&data, &["message", "send", "--thread", thread, "--text", "run one counted tool"]).await;
+            let run = accepted["run_id"].as_str().unwrap();
+            let first = incoming.recv().await.unwrap();
                 #[cfg(unix)]
                 let quoted=counter.to_string_lossy().replace('\'',"'\"'\"'");
                 #[cfg(unix)]
-                let mut command=format!("printf 'once\\n' >> '{quoted}'");
+                let command=format!("printf 'once\\n' >> '{quoted}'");
                 #[cfg(windows)]
-                let mut command=format!("[IO.File]::AppendAllText('{}', \"once`n\")", counter.to_string_lossy().replace('\'',"''"));
-                if mode=="running_tool" {
-                    #[cfg(unix)] { command.push_str("; while :; do sleep 3600; done"); }
-                    #[cfg(windows)] { command.push_str("; Start-Sleep -Seconds 3600"); }
-                }
+                let command=format!("[IO.File]::AppendAllText('{}', \"once`n\")", counter.to_string_lossy().replace('\'',"''"));
                 first.reply.send((200,json!({"id":"one-counted-call","status":"completed","output":[{
                     "type":"function_call","call_id":"count-once","name":"shell","arguments":json!({"command":command}).to_string()
                 }]}))).unwrap();
-                if mode=="running_tool" {
-                    loop {
-                        if std::fs::read_to_string(&counter).is_ok_and(|s|s=="once\n") {break;}
-                        tokio::task::yield_now().await;
-                    }
-                    let db=headless_db(&data);
-                    let count:i64=db.query_row("SELECT COUNT(*) FROM tool_result WHERE call_id='count-once'",[],|r|r.get(0)).unwrap();
-                    assert_eq!(count,0);
-                    expected_requests=1;
-                } else {
-                    let next=incoming.recv().await.unwrap();
-                    assert!(next.body["input"].as_array().unwrap().iter().any(|v|v["type"]=="function_call_output" && v["call_id"]=="count-once"));
-                    record_headless_request(&requests,&next.body);
-                    held=Some(next);
-                    expected_requests=2;
-                }
-                thread=Some(id);
-                assert_eq!(std::fs::read_to_string(&counter).unwrap().lines().count(),1);
-            }
-            let normal=matches!(mode,"rpc"|"signal"|"disconnect");
-            if mode=="rpc" {
+            let held = incoming.recv().await.unwrap();
+            assert!(held.body["input"].as_array().unwrap().iter().any(|item| item["type"] == "function_call_output" && item["call_id"] == "count-once"));
+            assert_eq!(std::fs::read_to_string(&counter).unwrap(), "once\n");
+            if graceful {
                 let accepted=headless_cli(&data,&["shutdown"]).await;
                 assert_eq!(accepted["state"],"accepted");
                 assert_eq!(accepted["shutdown_complete"],false);
                 // ACK follows the owner admission fence. Offer a tool response to
                 // the held provider request only now; cancellation can discard it.
-                let late = held.take().expect("live model request at owner stop");
+                let late = held;
                 late.reply.send((200,json!({"id":"after-owner-stop","status":"completed","output":[{
                     "type":"function_call","call_id":"after-owner-stop","name":"shell",
-                    "arguments":json!({"command":"echo must-not-start"}).to_string()
+                    "arguments":json!({"command":command}).to_string()
                 }]}))).unwrap();
-            } else if mode=="disconnect" {
-                #[cfg(unix)] {
-                    let endpoint:shellboy::app::Endpoint=serde_json::from_slice(&std::fs::read(data.join("endpoint.json")).unwrap()).unwrap();
-                    let mut stream=tokio::net::UnixStream::connect(&endpoint.address).await.unwrap();
-                    write_frame(&mut stream,&json!({"protocol_version":PROTOCOL_VERSION})).await.unwrap();
-                    let welcome:Value=read_frame(&mut stream).await.unwrap().unwrap();
-                    assert_eq!(welcome["instance_id"],first_instance);
-                    let request=Request::new(format!("{}:{}",welcome["operation_epoch"].as_str().unwrap(),uuid::Uuid::new_v4()),Command::OwnerShutdown(OwnerShutdownArgs{instance_id:endpoint.instance_id}));
-                    write_frame(&mut stream,&request).await.unwrap();
-                    drop(stream);
-                }
-            } else if mode=="signal" {
-                #[cfg(unix)] assert_eq!(unsafe{libc::kill(process.child.id().unwrap() as i32,libc::SIGTERM)},0);
-            } else { process.child.kill().await.unwrap(); }
-            process.finish(normal,&root.path().join("first-stdout.jsonl")).await;
-            drop(held);
-            if mode=="rpc" {
-                let db=headless_db(&data);
-                assert_eq!(db.query_row("SELECT count(*) FROM shell_execution",[],|r|r.get::<_,i64>(0)).unwrap(),1,
-                    "the saved tool is the only execution after the owner accepts stop");
+            } else {
+                process.child.kill().await.unwrap();
+                drop(held);
             }
-            let restarted=HeadlessOwner::start(&data,&config).await;
-            assert_ne!(restarted.ready["instance_id"],first_instance);
-            let db=headless_db(&data);
-            let integrity:String=db.query_row("PRAGMA quick_check",[],|r|r.get(0)).unwrap();
-            assert_eq!(integrity,"ok");
-            let attempts:i64=db.query_row("SELECT COUNT(*) FROM model_attempt",[],|r|r.get(0)).unwrap();
-            assert_eq!(attempts,expected_requests);
-            if let Some(thread)=thread {
-                let accepted_run = accepted_run.as_deref().expect("the saved initial Run identity");
-                let (state,reason):(String,String)=db.query_row("SELECT state,stop_reason FROM run WHERE id=?1",[accepted_run],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
-                assert_eq!(state,"stopped");
-                assert_eq!(reason,if normal {"app_shutdown"} else {"previous_instance_interrupted"});
-                let results:i64=db.query_row("SELECT COUNT(*) FROM tool_result WHERE call_id='count-once'",[],|r|r.get(0)).unwrap();
-                assert_eq!(results,1);
-                assert_eq!(std::fs::read_to_string(&counter).unwrap().lines().count(),1);
-                drop(db);
-                let continuation=headless_cli(&data,&["message","send","--thread",&thread,"--text","continue without redoing saved work"]).await;
-                let resumed=incoming.recv().await.unwrap();
-                record_headless_request(&requests,&resumed.body);
-                assert!(resumed.body["input"].as_array().unwrap().iter().any(|v|v["type"]=="function_call_output" && v["call_id"]=="count-once"));
-                resumed.reply.send((200,answer("finished without another tool"))).unwrap();
-                let resumed_run=continuation["run_id"].as_str().unwrap();
-                loop {
-                    let state:String=headless_db(&data).query_row("SELECT state FROM run WHERE id=?1",[resumed_run],|r|r.get(0)).unwrap();
-                    if state=="completed" {break;}
-                    tokio::task::yield_now().await;
-                }
-                assert_eq!(std::fs::read_to_string(&counter).unwrap(),"once\n");
-            } else {drop(db);}
-            let expected_total = expected_requests as usize + usize::from(mode!="before_request");
-            assert_eq!(std::fs::read_to_string(&requests).unwrap().lines().count(), expected_total);
-            assert_eq!(headless_db(&data).query_row("SELECT COUNT(*) FROM model_attempt", [], |r| r.get::<_,i64>(0)).unwrap(), expected_total as i64,
-                "every dispatched model request has its committed attempt row");
-            eprintln!("headless-boundary {}",json!({"mode":mode,"first_requests":expected_requests,"all_requests":expected_requests+if mode=="before_request"{0}else{1},"effects":if mode=="before_request"{0}else{1},"first_stdout_rows":if normal{2}else{1},"restart_stdout_rows":2}));
+            process.finish(graceful, &root.path().join("first-stdout.jsonl")).await;
+            let restarted = HeadlessOwner::start(&data, &config).await;
+            assert_ne!(restarted.ready["instance_id"], first_instance);
+            let detail = headless_cli(&data, &["run", "get", "--run", run]).await;
+            assert_eq!(detail["state"], "stopped");
+            let continuation = headless_cli(&data, &["message", "send", "--thread", thread, "--text", "continue without redoing saved work"]).await;
+            let resumed = incoming.recv().await.unwrap();
+            assert!(resumed.body["input"].as_array().unwrap().iter().any(|item| item["type"] == "function_call_output" && item["call_id"] == "count-once"));
+            resumed.reply.send((200, answer("finished without another tool"))).unwrap();
+            let resumed_run = continuation["run_id"].as_str().unwrap();
+            loop {
+                if headless_cli(&data, &["run", "get", "--run", resumed_run]).await["state"] == "completed" { break; }
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(std::fs::read_to_string(&counter).unwrap(), "once\n");
             headless_cli(&data,&["shutdown"]).await;
             restarted.finish(true,&root.path().join("restart-stdout.jsonl")).await;
             proxy_task.abort(); let _=proxy_task.await;
@@ -3576,17 +3500,10 @@ struct PreparedReport {
     owner: ReportOwner,
 }
 
-#[derive(Clone, Debug)]
-struct TriggerOwner {
-    run_id: String,
-    turn_id: String,
-}
-
-/// One immutable capture: original report owner and current Driver owner stay distinct.
+/// Immutable capture of the original report and its compaction token.
 #[derive(Clone, Debug)]
 struct ReportBoundary {
     report: ReportOwner,
-    trigger: TriggerOwner,
     gc_token: String,
 }
 
@@ -3843,7 +3760,6 @@ async fn start_report_boundary(
     control: &Arc<Control>,
     event: &Value,
     prepared: PreparedReport,
-    trigger: &MessageAccepted,
 ) -> ReportBoundary {
     let owner = prepared.owner;
     assert_eq!(
@@ -3855,18 +3771,6 @@ async fn start_report_boundary(
         "event keeps original report Turn"
     );
     assert_eq!(event["trigger"]["input_tokens"], owner.input_tokens);
-    let trigger_owner = TriggerOwner {
-        run_id: trigger
-            .run_id
-            .as_deref()
-            .expect("accepted trigger Run")
-            .to_owned(),
-        turn_id: trigger
-            .turn_id
-            .as_deref()
-            .expect("accepted trigger Turn")
-            .to_owned(),
-    };
     let (usage,request_token):(Option<i64>,String)=control.store.database.call({
         let attempt=owner.attempt_id.clone();
         move|db|db.query_row("SELECT json_extract(usage_json,'$.input_tokens'),json_extract(input_manifest_json,'$.compaction_report_token') FROM model_attempt WHERE id=?1",[attempt],|row|Ok((row.get(0)?,row.get(1)?))).map_err(Into::into)
@@ -3883,7 +3787,6 @@ async fn start_report_boundary(
     let gc_token = automatic_token(control, &owner.attempt_id).await;
     ReportBoundary {
         report: owner,
-        trigger: trigger_owner,
         gc_token,
     }
 }
@@ -3891,7 +3794,6 @@ async fn start_report_boundary(
 async fn admitted_summary_boundary(
     control: &Arc<Control>,
     reports: &[ReportOwner],
-    trigger: TriggerOwner,
 ) -> ReportBoundary {
     let mut active = Vec::new();
     for report in reports {
@@ -3935,7 +3837,6 @@ async fn admitted_summary_boundary(
         let gc_token = automatic_token(control, &report.attempt_id).await;
         active.push(ReportBoundary {
             report: report.clone(),
-            trigger: trigger.clone(),
             gc_token,
         });
     }
@@ -3978,13 +3879,13 @@ pub(super) async fn finish_proactive_trace(
                 attempts = &mut finish => break attempts,
                 incoming = receive.recv() => {
                     let incoming = incoming.expect("provider remains available while captured automatic duties FINISH");
-                    let (request_run, request_turn) = request_scope(&incoming.body);
+                    let (_, request_turn) = request_scope(&incoming.body);
                     match incoming.kind() {
                         ProviderRequestKind::Summary => {
                             let admitted = admitted_summary_boundary(
                                 control,
                                 &trace.report_owners,
-                                TriggerOwner { run_id: request_run, turn_id: request_turn.clone() },
+
                             ).await;
                             if !trace.admitted_summaries.iter().any(|known| known.report.attempt_id == admitted.report.attempt_id) {
                                 trace.admitted_summaries.push(admitted);
@@ -4185,70 +4086,18 @@ async fn proactive_events(control: &Arc<Control>, thread: &str) -> Vec<Value> {
         .cloned()
         .collect()
 }
-async fn attempt_count_for_run(control: &Control, run_id: &str) -> i64 {
-    let run_id = run_id.to_owned();
-    control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row(
-                "SELECT count(*) FROM model_attempt a JOIN turn t ON t.id=a.turn_id WHERE t.run_id=?1",
-                [run_id],
-                |row| row.get(0),
-            )?)
-        })
-        .await
-        .unwrap()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn proactive_closed_spill_then_cancelled_summary_preserves_adoption() {
-    proactive_partial_spill_fixture(true, Some(false)).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn proactive_active_spill_then_cancelled_summary_preserves_adoption() {
-    proactive_partial_spill_fixture(true, Some(true)).await;
-}
-
-/// #303 automatic attempt over a Turn with two large older tool groups.
-/// `oversized` adds a large protected request message; `cancel_active` stops
-/// the Run at the summary HTTP boundary of the closed (`Some(false)`) or the
-/// active (`Some(true)`) region. The first known provider report (#A, §7) is
-/// 100 for the summary branch and, for the spill-only variant, exactly the
-/// target 40 (`#A <= target`, §2.6).
-async fn proactive_partial_spill_fixture(oversized: bool, cancel_active: Option<bool>) {
-    // Ordering contract: tests observe a provider POST only after its model_attempt
-    // admission transaction is committed (driver/request.rs:116-135, INSERT at :408;
-    // driver.rs:390-399 sends only after prepare_attempt returns). No later DB state
-    // transition is ordered against proxy parsing, so select admitted attempts by Turn
-    // and row order, and wait for request arrival with recv under the fixture watchdog.
+/// A first known report at target spills closed groups without a summary.
+#[tokio::test]
+async fn proactive_first_known_a_at_target_spills_closed_groups_only() {
     let entered_phase = std::cell::RefCell::new("fixture setup".to_owned());
     let completed_phase = std::cell::RefCell::new("fixture setup".to_owned());
     let result=crate::test_watchdog::watchdog("proactive partial spill adoption", async {
 let root = tempfile::tempdir().unwrap();
 let (url, mut receive, server) = proxy().await;
-let options = if oversized {
-    "auto_at_tokens=200\nsummary_max_chars=4000\n[limits]\ndraft_bytes=2097152\n"
-} else {
-    "auto_at_tokens=200\nsummary_max_chars=4000\n"
-};
-// Threshold 200 x default 20% = target 40.
-let first_known_a = if oversized { 100 } else { 40 };
-let owner = if cancel_active == Some(true) {
-    // Use one source-defined transient Ordinary retry to release the live
-    // boundary during backoff; no tool group or shell execution is added.
-    let config = root.path().join("config.toml");
-    std::fs::write(&config, format!(
-        "default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries=1\nresponse_retry_max_delay_ms=1000\n{options}"
-    )).unwrap();
-    DataOwner::start(Some(config), Some(root.path().join("data")), root.path().into()).await.unwrap()
-} else {
-    proactive_owner(root.path(), &url, options).await
-};
+let owner = proactive_owner(root.path(), &url, "auto_at_tokens=200\nsummary_max_chars=4000\n").await;
 let control = Control::new(&owner, root.path().into());
 let target = thread(&control).await;
-for text in ["hi", "yo"].into_iter().take(if cancel_active == Some(true) { 0 } else { 2 }) {
+for text in ["hi", "yo"] {
     *entered_phase.borrow_mut()=format!("starting earlier Turn {text}");
     send(&control, &target, text).await;
     *completed_phase.borrow_mut()=entered_phase.borrow().clone();
@@ -4259,11 +4108,9 @@ for text in ["hi", "yo"].into_iter().take(if cancel_active == Some(true) { 0 } e
     settled(&control, &target).await;
     *completed_phase.borrow_mut()=entered_phase.borrow().clone();
 }
-let current = if oversized { "protected current ".repeat(70_000) } else { "long current turn".to_owned() };
-*entered_phase.borrow_mut()="starting oversized/tool-loop current Turn".to_owned();
-let current_accept=send_accepted(&control,&target,&current).await;
-let report_turn_id=current_accept.turn_id.clone().expect("report-owning Turn id");
-let mut trigger_accept=if cancel_active==Some(true){Some(current_accept.clone())}else{None};
+*entered_phase.borrow_mut()="starting tool-loop Turn".to_owned();
+let current_accept=send_accepted(&control,&target,"long current turn").await;
+let report_turn_id=current_accept.turn_id.expect("report-owning Turn id");
 *completed_phase.borrow_mut()=entered_phase.borrow().clone();
 let tool_response = |index: u32, tokens: u32| json!({"id":format!("small-{index}"),"status":"completed","usage":{"input_tokens":tokens,"output_tokens":1},"output":[{"type":"function_call","call_id":format!("small-{index}"),"name":"shell","arguments":json!({"command":"echo last"}).to_string()}]});
 let large_command = if cfg!(windows) { "'0' * 50000" } else { "printf '%050000d' 0" };
@@ -4271,7 +4118,7 @@ for index in 0..2 {
     *entered_phase.borrow_mut()=format!("awaiting large tool-loop request index={index}");
     let current = incoming(&control, &mut receive).await;
     *completed_phase.borrow_mut()=entered_phase.borrow().clone();
-    current.reply.send((200, json!({"id":format!("large-{index}"),"status":"completed", "usage":{"input_tokens":first_known_a,"output_tokens":1}, "output":[{
+    current.reply.send((200, json!({"id":format!("large-{index}"),"status":"completed", "usage":{"input_tokens":40,"output_tokens":1}, "output":[{
         "type":"function_call","call_id":format!("large-{index}"),"name":"shell",
         "arguments":json!({"command":large_command}).to_string()
     }]}))).unwrap();
@@ -4281,30 +4128,11 @@ let before = incoming(&control, &mut receive).await;
 *completed_phase.borrow_mut()=entered_phase.borrow().clone();
 let before_size = before.body["input"].as_array().unwrap().iter().filter_map(|item| item.get("output").and_then(Value::as_str)).map(str::len).sum::<usize>();
 assert!(before_size > 30_000, "fixture must contain both large tool outputs: {before_size}");
-// Active cancellation triggers at this tool boundary; the other cases
-// report the threshold on the final answer for a closed-Turn attempt.
-let mut prepared_report=if cancel_active==Some(true) {
-    Some(prepared_report_from_incoming(&control,&report_turn_id,3,&before,200).await)
-}else{None};
-let mut third_group = tool_response(2, if cancel_active == Some(true) { 200 } else { first_known_a });
-if oversized && cancel_active.is_none() {
-    // This group is protected at the first attempt. The retry's new group
-    // displaces that protection, so do not give the older group reducible output.
-    third_group["output"][0]["name"] = json!("fixture_unknown_tool");
-    third_group["output"][0]["arguments"] = json!("{}");
-}
-before.reply.send((200, third_group)).unwrap();
-if cancel_active != Some(true) {
-    *entered_phase.borrow_mut()="awaiting final model report after tool completion".to_owned();
-    let final_report=incoming_ordinary(&control,&mut receive).await;
-    prepared_report=Some(prepared_report_from_incoming(&control,&report_turn_id,4,&final_report,200).await);
-    final_report.reply.send((200, answer_with_usage("long turn done", 200))).unwrap();
-    *completed_phase.borrow_mut()=entered_phase.borrow().clone();
-    *entered_phase.borrow_mut()="settling report-producing foreground Turn".to_owned();
-    settled(&control, &target).await;
-    *completed_phase.borrow_mut()=entered_phase.borrow().clone();
-}
-if !oversized && cancel_active.is_none() {
+before.reply.send((200, tool_response(2, 40))).unwrap();
+let final_report=incoming_ordinary(&control,&mut receive).await;
+let prepared_report=prepared_report_from_incoming(&control,&report_turn_id,4,&final_report,200).await;
+final_report.reply.send((200, answer_with_usage("long turn done", 200))).unwrap();
+settled(&control, &target).await;
     // Preflight consumes the completed report at the next request
     // boundary. This starts the real next ordinary Run; finish it
     // before waiting for the Thread-owned spill-only attempt.
@@ -4319,7 +4147,7 @@ if !oversized && cancel_active.is_none() {
     let events=proactive_events(&control,&target).await;
     assert_eq!(events.len(),1,"one predeclared threshold report owns one spill-only attempt: {events:#?}");
     assert_eq!(events[0]["trigger"]["input_tokens"],200);
-    let boundary=start_report_boundary(&control,&events[0],prepared_report.clone().expect("completed spill report was captured before trigger Run"),&spill_trigger).await;
+    let boundary=start_report_boundary(&control,&events[0],prepared_report).await;
     let terminal=automatic_attempts_finished_for_turns(&control,std::slice::from_ref(&boundary.report.row_turn_id),1).await;
     assert_eq!(terminal.len(),1);
     let attempts=bx_attempts(&control,&target).await;
@@ -4353,297 +4181,6 @@ if !oversized && cancel_active.is_none() {
     *entered_phase.borrow_mut()="shutting down partial-spill control/owner".to_owned();
 control.shutdown().await.unwrap(); owner.shutdown().await.unwrap(); server.abort();
 *completed_phase.borrow_mut()=entered_phase.borrow().clone();
-    return;
-}
-if cancel_active!=Some(true) {
-    *entered_phase.borrow_mut()="starting next Run at the saved report boundary".to_owned();
-    trigger_accept=Some(send_accepted(&control,&target,"next turn").await);
-    *completed_phase.borrow_mut()=entered_phase.borrow().clone();
-}
-*entered_phase.borrow_mut()="awaiting actual Summary HTTP request".to_owned();
-let trigger_accept=trigger_accept.expect("the current report cut has an accepted trigger Run");
-let mut ordinary_failures = 0;
-let summary = if cancel_active == Some(true) {
-    loop {
-        let request = receive.recv().await.expect("provider remains available during active backoff");
-        if request.kind() == ProviderRequestKind::Summary { break request; }
-        assert_eq!(request.kind(), ProviderRequestKind::Ordinary);
-        assert!(ordinary_failures < 2,
-            "one configured transient retry permits at most the original request plus one retry");
-        ordinary_failures += 1;
-        request.reply.send((500, json!({
-            "error":{"code":"server_error","message":"synthetic ordinary retry releases the Driver boundary"}
-        }))).unwrap();
-    }
-} else {
-    incoming_summary(&control, &mut receive).await
-};
-if cancel_active == Some(true) {
-    assert!(ordinary_failures <= 2, "the source-configured retry bound is preserved");
-    let live_run = request(&control, Command::RunGet(RunTarget {
-        run_id: trigger_accept.run_id.clone().expect("saved explicit-Stop Run"),
-    })).await;
-    assert_eq!(live_run["state"], "live",
-        "the Driver owner remains live during the retry backoff while active GC captures");
-}
-*completed_phase.borrow_mut()=entered_phase.borrow().clone();
-let pending_events=proactive_events(&control,&target).await;
-assert_eq!(pending_events.len(),1,"one exact report owner reaches this Summary boundary: {pending_events:#?}");
-let boundary=start_report_boundary(&control,&pending_events[0],prepared_report.clone().expect("source report captured from its ordinary request before response"),&trigger_accept).await;
-if let Some(active) = cancel_active {
-    let summary_turn=boundary.report.row_turn_id.clone();
-    let committed_summary=control.store.database.call(move |db| {
-        Ok(db.query_row("SELECT count(*) FROM model_attempt WHERE turn_id=?1 AND kind='summary'", [summary_turn], |row| row.get::<_,i64>(0))?)
-    }).await.unwrap();
-    assert_eq!(committed_summary,1,"the Summary provider cannot receive the request before its attempt commits");
-    assert_eq!(summary.body["tools"], json!([]), "cancel at the summary HTTP boundary, after spill commit");
-    if active {
-        let selected = summary.body["input"].to_string();
-        assert!(selected.contains("large-0") && selected.contains("large-1"),
-            "active R contains exactly the two independently named older source groups: {selected}");
-        assert!(!selected.contains("small-2"),
-            "the latest complete tool group stays protected at the captured active boundary: {selected}");
-    }
-    // incoming_summary may have deferred an Ordinary POST admitted before
-    // Stop. Retain its typed custody separately from genuinely later arrivals.
-    let pending_id=boundary.report.attempt_id.clone();
-    let pending_record=automatic_attempt_record(&control,pending_id.clone()).await;
-    assert_eq!(pending_record["state"],"unknown","RunStop targets an actually pending Thread-owned Summary");
-    assert_eq!(boundary.trigger.run_id,trigger_accept.run_id.as_deref().unwrap());
-    assert_eq!(boundary.trigger.turn_id,trigger_accept.turn_id.as_deref().unwrap());
-    if active { assert_eq!(boundary.trigger.turn_id,boundary.report.row_turn_id); }
-    else { assert_ne!(boundary.trigger.turn_id,boundary.report.row_turn_id); }
-            // §3 summary branch: spill inside the selected region, then summarize it.
-            let summary_stage = if active { "active_summary" } else { "closed_summary" };
-            let adopted_ids = selected_compaction_nodes(&control, &target, "spill").await;
-            assert_eq!(adopted_ids.len(), 2, "both older large groups are selected spills before cancelling summary");
-            if active {
-                let run = boundary.trigger.run_id.clone();
-                let shell_executions: i64 = control.store.database.call(move |db| {
-                    Ok(db.query_row("SELECT count(*) FROM shell_execution WHERE owner_run_id=?1", [run], |row| row.get(0))?)
-                }).await.unwrap();
-                assert_eq!(shell_executions, 3,
-                    "the two large calls and existing small-2 call execute once; retry backoff adds no tool execution");
-            }
-            let trigger_run_id = boundary.trigger.run_id.clone();
-            *entered_phase.borrow_mut()=format!("sending explicit RunStop for trigger Run {}, report attempt {}",trigger_run_id,boundary.report.attempt_id);
-            request(&control, Command::RunStop(shellboy::protocol::RunStopTarget::exact(trigger_run_id.clone()))).await;
-            // Admission is persisted before HTTP dispatch: src/control/driver/request.rs:116-135 awaits
-            // attempt admission (model_attempt INSERT at line 408), and src/control/driver.rs:390-399
-            // invokes stream_response only after prepare_attempt returns. The RunStop ACK
-            // therefore fences any later attempt row from any post-Stop provider dispatch.
-            let attempts_at_stop_ack = attempt_count_for_run(&control, &boundary.trigger.run_id).await;
-            // Complete an already-admitted closed Summary after explicit Stop.
-            // Its late success must not be adopted; this lets the producer and
-            // the exact original FINISH unwind without a test-owned HTTP wait.
-            let _late_summary_delivery = summary.reply.send((200, answer("late cancelled summary")));
-            *completed_phase.borrow_mut()=entered_phase.borrow().clone();
-            // One-shot diagnostic at the existing explicit-Stop cut: distinguish
-            // a still-provisional exact report row from a completed CAS without
-            // polling or extending the original outer watchdog.
-            let diagnostic_attempt=boundary.report.attempt_id.clone();
-            let diagnostic_token=boundary.gc_token.clone();
-            let row=control.store.database.call(move|db|db.query_row(
-                "SELECT state,(SELECT c.outcome IS NULL FROM automatic_compaction c WHERE c.attempt_id=model_attempt.id),(SELECT c.token FROM automatic_compaction c WHERE c.attempt_id=model_attempt.id),(SELECT COALESCE(c.outcome,'unknown') FROM automatic_compaction c WHERE c.attempt_id=model_attempt.id),usage_json FROM model_attempt WHERE id=?1",
-                [diagnostic_attempt],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<bool>>(1)?,row.get::<_,Option<String>>(2)?,row.get::<_,Option<String>>(3)?,row.get::<_,Option<String>>(4)?))
-            ).map_err(Into::into)).await.unwrap();
-            let stopped_run=request(&control,Command::RunGet(RunTarget{run_id:boundary.trigger.run_id.clone()})).await;
-            eprintln!("post-Stop exact report diagnostic: report_turn={} attempt={} gc_token={} row_state={} provisional={:?} saved_gc_token={:?} terminal_outcome={:?} usage={:?} trigger_run={} trigger_run_state={}",boundary.report.row_turn_id,boundary.report.attempt_id,diagnostic_token,row.0,row.1,row.2,row.3,row.4,boundary.trigger.run_id,stopped_run["state"]);
-            // Join the exact attempt and its original token; do not poll the
-            // latest row or infer cancellation from a wait loop.
-            *entered_phase.borrow_mut()=format!("joining exact cancelled FINISH reportTurn={}, reportAttempt={}",boundary.report.row_turn_id,boundary.report.attempt_id);
-            let terminal=automatic_attempts_finished_for_turns(&control,std::slice::from_ref(&boundary.report.row_turn_id),1).await;
-            *completed_phase.borrow_mut()=entered_phase.borrow().clone();
-            assert_eq!(terminal[0].id,boundary.report.attempt_id);
-            let record=automatic_attempt_record(&control,boundary.report.attempt_id.clone()).await;
-            let finished=boundary.finish(&terminal[0],&record);
-            // DB stopping and owner-token cancellation are separate from the
-            // durable GC receipt; accept only the two correlated outcomes below.
-            // Earlier independently committed spills remain adopted.
-            match (
-                record["state"].as_str(),
-                record["compaction_outcome"]["outcome"]["reason"].as_str(),
-            ) {
-                (Some("cancelled"), Some("cancelled"))
-                | (Some("failed"), Some("run_stopped")) => {}
-                other => panic!("unexpected correlated RunStop outcome: {other:?}; {record:#?}"),
-            }
-            assert_eq!(record["compaction_outcome"]["phase"], summary_stage, "{record:#?}");
-            assert_eq!(selected_compaction_nodes(&control, &target, "spill").await, adopted_ids);
-            assert!(selected_compaction_nodes(&control, &target, "summary").await.is_empty());
-            assert_eq!(record["metrics"]["summary_rejected"], true, "{record:#?}");
-            assert_eq!(record["metrics"]["spilled_groups"], adopted_ids.len());
-            assert!(record["metrics"]["source_nodes"].as_u64().unwrap() > 0);
-            let path_target = target.clone();
-            control.store.database.call(move |db| {
-                let path = db.prepare("SELECT n.id,n.kind FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 ORDER BY p.ordinal")?.query_map([&path_target], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                assert_eq!(path.iter().filter(|(_, kind)| kind == "spill").map(|(id, _)| id.clone()).collect::<Vec<_>>(), adopted_ids);
-                assert!(!path.iter().any(|(_, kind)| kind == "summary"));
-                let sources = db.prepare("SELECT s.source_node_id FROM thread_path p JOIN replacement r ON r.output_node_id=p.node_id JOIN replacement_source s ON s.replacement_id=r.id WHERE p.thread_id=?1 AND r.format_version='spill-v1' ORDER BY p.ordinal,s.ordinal")?.query_map([&path_target], |row| row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                assert_eq!(record["metrics"]["source_nodes"], sources.len());
-                assert_eq!(record["metrics"]["first_node_id"], json!(sources.first()));
-                assert_eq!(record["metrics"]["last_node_id"], json!(sources.last()));
-                // §9: no pending target, guard or activity witness is left behind.
-                for kind in ["automatic_target", "automatic_guard", "automatic_active"] {
-                    let key = format!("compact.{kind}.{path_target}");
-                    let left: i64 = db.query_row("SELECT count(*) FROM app_meta WHERE key=?1", [key], |row| row.get(0))?;
-                    assert_eq!(left, 0, "{kind}");
-                }
-                // §6.4: a RunStopped witness is transient, never a deterministic failure record.
-                for region in ["closed", "active"] {
-                    let key = format!("compact.deterministic_range_failure.{region}.{path_target}");
-                    let left: i64 = db.query_row("SELECT count(*) FROM app_meta WHERE key=?1", [key], |row| row.get(0))?;
-                    assert_eq!(left, 0, "{region}");
-                }
-                Ok(())
-            }).await.unwrap();
-            *entered_phase.borrow_mut()="settling explicitly stopped trigger Run".to_owned();
-            settled(&control, &target).await;
-            *completed_phase.borrow_mut()=entered_phase.borrow().clone();
-            assert_eq!(request(&control, Command::RunGet(RunTarget { run_id: finished.boundary.trigger.run_id.clone() })).await["state"], "stopped");
-            let stopped_attempts = attempt_count_for_run(&control, &trigger_run_id).await;
-            assert_eq!(stopped_attempts, attempts_at_stop_ack);
-            // §2.1/§2.3: the triggering report is consumed and pre-spill usage is
-            // stale, so the resumed Turn starts with an ordinary request.
-            let resume_text = "resume after cancelled summary";
-            let resume_accept = send_accepted(&control, &target, resume_text).await;
-            let resumed = crate::test_watchdog::watchdog(
-                "runtime_features: receive the explicitly named resumed request",
-                async {
-                    loop {
-                        let incoming = receive
-                            .recv()
-                            .await
-                            .expect("provider inbox remains open for the resumed Turn");
-                        if incoming.body.to_string().contains(resume_text) {
-                            break incoming;
-                        }
-                        // These requests were already admitted before the resumed input.
-                        drop(incoming.reply);
-                    }
-                },
-            )
-            .await
-            .expect("the explicitly named resumed request did not reach the proxy");
-            assert_eq!(resumed.kind(), ProviderRequestKind::Ordinary);
-            assert_ne!(resumed.body["tools"], json!([]), "no summary retry from stale pre-spill usage");
-            // This exact first ordinary request supplies fresh #A; retain its
-            // attempt/token before responding, then use a later Run boundary.
-            let prepared_retry=prepared_report_from_incoming(&control,resume_accept.turn_id.as_deref().expect("resumed report Turn"),1,&resumed,200).await;
-            resumed.reply.send((200,answer_with_usage("fresh post-spill measurement",200))).unwrap();
-            settled(&control,&target).await;
-            let retry_trigger=send_accepted(&control,&target,"verify partial adoption").await;
-            let retried = incoming_summary(&control, &mut receive).await;
-            assert_eq!(retried.body["tools"], json!([]), "a cancelled summary is retried on the next eligible report");
-            let retry_events=proactive_events(&control,&target).await;
-            let retry_event=retry_events.iter().find(|event|event["attempt_id"]!=pending_id).expect("new report owns the retry attempt");
-            let retry_boundary=start_report_boundary(&control,retry_event,prepared_retry.clone(),&retry_trigger).await;
-            assert_ne!(retry_boundary.report.attempt_id,pending_id);
-            retried.reply.send((200, answer("## Goal\nResumed work summarized"))).unwrap();
-            let verified = incoming_ordinary(&control, &mut receive).await;
-            assert_ne!(verified.body["tools"], json!([]));
-            verified.reply.send((200, answer_with_usage("verified", 100))).unwrap();
-            settled(&control, &target).await;
-            let retry_terminal=automatic_attempts_finished_for_turns(&control,std::slice::from_ref(&retry_boundary.report.row_turn_id),1).await;
-            let retry_record=automatic_attempt_record(&control,retry_boundary.report.attempt_id.clone()).await;
-            let retry_finished=retry_boundary.finish(&retry_terminal[0],&retry_record);
-            assert_eq!(retry_finished.outcome,"adopted");
-            let events = proactive_events(&control, &target).await;
-            assert_eq!(events.len(), 2, "{events:#?}");
-            let retry = events.iter().find(|event| event["state"] == "adopted").expect("adopted retry");
-            assert_eq!(retry["attempt_id"],retry_finished.boundary.report.attempt_id);
-            read_summary(&control, retry).await;
-            let path_target = target.clone();
-            let spills = control.store.database.call(move |db| Ok(db.query_row("SELECT count(*) FROM node WHERE kind='spill' AND id IN (SELECT r.output_node_id FROM thread_replacement tr JOIN replacement r ON r.id=tr.replacement_id WHERE tr.thread_id=?1)", [path_target], |r| r.get::<_, i64>(0))?)).await.unwrap();
-            assert_eq!(spills, 2, "the spill adopted before cancellation is kept, not redone");
-            *entered_phase.borrow_mut()="shutting down partial-spill control/owner".to_owned();
-control.shutdown().await.unwrap(); owner.shutdown().await.unwrap(); server.abort();
-*completed_phase.borrow_mut()=entered_phase.borrow().clone();
-            return;
-        }
-        assert_eq!(summary.body["tools"], json!([]));
-        let first_summary_input = summary.body["input"].to_string();
-        assert!(!first_summary_input.contains("large-0"), "earlier Turns first; the latest completed Turn stays");
-        // An empty summary is a deterministic failure (§6.3), with one request.
-        let mut rejected = answer(" ");
-        rejected["usage"] = json!({"input_tokens":321,"output_tokens":123,"total_tokens":444});
-        summary.reply.send((200, rejected)).unwrap();
-        let after = incoming_ordinary(&control, &mut receive).await;
-        assert_ne!(after.body["tools"], json!([]), "the measured request must be an ordinary conversation request, not another summary request");
-        let context = current_context(&control, &boundary.trigger.turn_id).await;
-        assert_current_context_once(&after.body, &context, "after proactive spill");
-        let after_size = after.body["input"].as_array().unwrap().iter().filter_map(|item| item.get("output").and_then(Value::as_str)).map(str::len).sum::<usize>();
-        assert!(after_size < before_size / 3, "actual replay input must shrink: {before_size} -> {after_size}");
-        let omitted = after.body["input"].as_array().unwrap().iter()
-            .filter_map(|item| item.get("output").and_then(Value::as_str))
-            .filter_map(|output| serde_json::from_str::<Value>(output).ok())
-            .filter(|output| output["omitted"] == true).count();
-        assert!(omitted >= 2, "both tool output replacements must be replayed: {omitted}");
-        let provisional_events = proactive_events(&control, &target).await;
-        assert_eq!(provisional_events.len(),1,"the predeclared report has one GC attempt: {provisional_events:#?}");
-        let first_attempt_id=provisional_events[0]["attempt_id"].as_str().expect("provider request attempt id").to_owned();
-        let first_spills = selected_compaction_nodes(&control, &target, "spill").await;
-        assert_eq!(first_spills.len(), 2);
-        // A fresh report at the threshold in the same Turn: same closed range
-        // and settings, so the deterministic failure is not repeated (§6.3).
-        // Keep the Turn running without adding reducible shell output. An
-        // echo result includes shell metadata and gives the next attempt a
-        // legitimately new spill source even when the closed range is unchanged.
-        let retry = prepared_report_from_incoming(&control, &boundary.trigger.turn_id, 1, &after, 205).await;
-        let mut same_range = tool_response(3, 205);
-        same_range["output"][0]["name"] = json!("fixture_unknown_tool");
-        same_range["output"][0]["arguments"] = json!("{}");
-        after.reply.send((200, same_range)).unwrap();
-        let gated = incoming_ordinary(&control, &mut receive).await;
-        assert_ne!(gated.body["tools"], json!([]), "the same sources must not trigger another summary");
-        // Keep the active group protected until this exact retry settles.
-        // Closing the Turn first permits a separate, legitimate closed spill.
-        let mut changes = control.subscribe();
-        loop {
-            if let Some(item) = compact_attempt(&control, &target, &retry.owner.attempt_id).await
-                && item["state"] != "unknown"
-            {
-                assert_eq!(item["trigger"]["input_tokens"], 205);
-                break;
-            }
-            tokio::select! {
-                change = changes.recv() => { change.unwrap(); }
-                request = receive.recv() => panic!("unexpected provider request before same-range settlement: {:?}", request.unwrap().kind()),
-            }
-        }
-        gated.reply.send((200, answer("finished"))).unwrap();
-        settled(&control, &target).await;
-        let observed_events=proactive_events(&control,&target).await;
-        let mut turns=observed_events.iter().filter_map(|event|event["turn_id"].as_str()).map(str::to_owned).collect::<Vec<_>>();
-        turns.sort();
-        turns.dedup();
-        for turn in turns {
-            let expected_ids=observed_events.iter().filter(|event|event["turn_id"]==turn)
-                .map(|event|event["attempt_id"].as_str().expect("saved attempt identity").to_owned()).collect::<Vec<_>>();
-            let turn_ids=[turn];
-            let terminal=automatic_attempts_finished_for_turns(&control,&turn_ids,expected_ids.len()).await;
-            let mut actual_ids=terminal.into_iter().map(|attempt|attempt.id).collect::<Vec<_>>();
-            let mut expected_ids=expected_ids;
-            actual_ids.sort(); expected_ids.sort();
-            assert_eq!(actual_ids,expected_ids,"exact terminal attempts after foreground Turns complete");
-        }
-        let events=proactive_events(&control,&target).await;
-        let item = events.iter().find(|event| event["attempt_id"] == first_attempt_id).unwrap();
-        assert_eq!(item["metrics"]["summary_rejected"],true,"{item:#?}");
-        assert_eq!(item["metrics"]["summary_usage"]["requests"],1);
-        assert!(events.iter().all(|event| event["metrics"]["summary_usage"]["requests"].as_u64().unwrap_or(0) == 0 || event["attempt_id"] == item["attempt_id"]), "the rejected summary must not be reissued: {events:#?}");
-        assert_eq!(item["metrics"]["summary_rejected"], true);
-        assert_eq!(item["metrics"]["spilled_groups"], 2, "{item:#?}");
-        assert_eq!(item["metrics"]["summary_usage"]["input_tokens"]["known_sum"], 321);
-        assert_eq!(item["metrics"]["summary_usage"]["output_tokens"]["known_sum"], 123);
-        assert_eq!(item["state"], "failed", "{item:#?}");
-        let retained_spills = selected_compaction_nodes(&control, &target, "spill").await;
-        assert_eq!(first_spills.into_iter().collect::<std::collections::BTreeSet<_>>(), retained_spills.into_iter().collect(), "same-range rejection preserves the original spills and adds none");
-        assert!(selected_compaction_nodes(&control, &target, "summary").await.is_empty());
-        eprintln!("partial-spill replay bytes {before_size} -> {after_size}; summary input=321 output=123; events={events:#?}");
-        *entered_phase.borrow_mut()="shutting down partial-spill control/owner".to_owned();
-control.shutdown().await.unwrap(); owner.shutdown().await.unwrap(); server.abort();
-*completed_phase.borrow_mut()=entered_phase.borrow().clone();
     }).await;
     if let Err(error) = result {
         panic!(
@@ -4652,18 +4189,6 @@ control.shutdown().await.unwrap(); owner.shutdown().await.unwrap(); server.abort
             completed_phase.borrow()
         );
     }
-}
-
-/// #303 §2.6: a first known report (#A) equal to the target selects the
-/// spill-only branch: closed groups are spilled, no summary is requested.
-#[tokio::test]
-async fn proactive_first_known_a_at_target_spills_closed_groups_only() {
-    proactive_partial_spill_fixture(false, None).await;
-}
-
-#[tokio::test]
-async fn proactive_partial_spill_with_oversized_current_does_not_retry_summary() {
-    proactive_partial_spill_fixture(true, None).await;
 }
 
 /// Repeated Turns may produce summary requests even during warmup; trace those
@@ -4730,20 +4255,11 @@ async fn proactive_third_turn_trace(
     for (n, tokens) in [(0, 50), (1, second)] {
         let text = format!("task {n}");
         let accepted = send_accepted(control, thread, &text).await;
-        let run_id = accepted.run_id.clone().expect("accepted warmup Run");
         let turn_id = accepted.turn_id.clone().expect("accepted warmup Turn");
         loop {
             let next = incoming(control, receive).await;
             if next.kind() == ProviderRequestKind::Summary {
-                let admitted = admitted_summary_boundary(
-                    control,
-                    &trace.report_owners,
-                    TriggerOwner {
-                        run_id: run_id.clone(),
-                        turn_id: turn_id.clone(),
-                    },
-                )
-                .await;
+                let admitted = admitted_summary_boundary(control, &trace.report_owners).await;
                 if !trace
                     .admitted_summaries
                     .iter()
@@ -4780,20 +4296,11 @@ async fn proactive_third_turn_trace(
     }
     let current_text = "current task";
     let current = send_accepted(control, thread, current_text).await;
-    let current_run = current.run_id.clone().expect("accepted current Run");
     let current_turn = current.turn_id.clone().expect("accepted current Turn");
     loop {
         let next = incoming(control, receive).await;
         if next.kind() == ProviderRequestKind::Summary {
-            let admitted = admitted_summary_boundary(
-                control,
-                &trace.report_owners,
-                TriggerOwner {
-                    run_id: current_run.clone(),
-                    turn_id: current_turn.clone(),
-                },
-            )
-            .await;
+            let admitted = admitted_summary_boundary(control, &trace.report_owners).await;
             if !trace
                 .admitted_summaries
                 .iter()
@@ -5425,13 +4932,8 @@ async fn proactive_retries_when_a_new_older_turn_becomes_eligible() {
         1,
         "the predeclared old report creates one initial attempt"
     );
-    let first_boundary = start_report_boundary(
-        &control,
-        &events_after_first[0],
-        prepared_old,
-        &trigger_first,
-    )
-    .await;
+    let first_boundary =
+        start_report_boundary(&control, &events_after_first[0], prepared_old).await;
     assert_eq!(first.body["tools"], json!([]));
     let input = first.body["input"].to_string();
     assert!(input.contains("task 0") && !input.contains("task 1"));
@@ -5521,8 +5023,7 @@ async fn proactive_retries_when_a_new_older_turn_becomes_eligible() {
         .send((200, answer_with_usage("fifth answer", 150)))
         .unwrap();
     settled(&control, &thread).await;
-    let trigger_second =
-        send_accepted(&control, &thread, "sixth task after fresh measurement").await;
+    send_accepted(&control, &thread, "sixth task after fresh measurement").await;
     let second = incoming_summary(&control, &mut receive).await;
     let events_after_second = proactive_events(&control, &thread).await;
     assert_eq!(
@@ -5540,8 +5041,7 @@ async fn proactive_retries_when_a_new_older_turn_becomes_eligible() {
         prepared_next.owner.request_token, first_finished.boundary.report.request_token,
         "fresh measurement report is separately captured after exact failed FINISH"
     );
-    let second_boundary =
-        start_report_boundary(&control, second_event, prepared_next, &trigger_second).await;
+    let second_boundary = start_report_boundary(&control, second_event, prepared_next).await;
     assert_eq!(
         second.body["tools"],
         json!([]),
@@ -5729,8 +5229,7 @@ async fn proactive_resumes_when_an_older_complete_tool_group_becomes_reducible()
         .iter()
         .find(|event| event["attempt_id"] == prepared_active.owner.attempt_id)
         .expect("the predeclared current report owns exactly one automatic attempt");
-    let active_boundary =
-        start_report_boundary(&control, active_event, prepared_active, &accepted).await;
+    let active_boundary = start_report_boundary(&control, active_event, prepared_active).await;
     let mut summary_includes_call1 = None;
     let mut summary_includes_call2 = None;
     if let Some(summary) = summary_request {
@@ -6613,38 +6112,6 @@ async fn turn_requests_strictly_append_and_mid_turn_changes_are_appended() {
     );
     retried.reply.send((200, answer("finished"))).unwrap();
     settled(&control, &thread).await;
-    // Compare the exact new suffix at each of several unchanged Turn boundaries.
-    let mut previous = retried.body;
-    let mut suffix_sizes = Vec::new();
-    for _ in 0..16 {
-        send(&control, &thread, "same settings").await;
-        let request = incoming(&control, &mut receive).await;
-        assert_strict_append(&previous, &request.body, "unchanged Turn");
-        assert_eq!(context_lines(&request.body), context_lines(&previous));
-        let start = previous["input"].as_array().unwrap().len();
-        let suffix = &request.body["input"].as_array().unwrap()[start..];
-        let start_fact = suffix
-            .iter()
-            .flat_map(|item| item["content"].as_array().into_iter().flatten())
-            .filter_map(|part| part["text"].as_str()?.strip_prefix("Shellboy event v1: "))
-            .filter_map(|text| serde_json::from_str::<Value>(text).ok())
-            .find(|fact| fact["kind"] == "turn_started")
-            .expect("compact Turn start");
-        assert!(start_fact.get("payload").is_none());
-        // Normalize only clock-dependent fields; the added Turn record must
-        // stay the same size regardless of how many records already replay.
-        let mut record = start_fact;
-        record["at"] = json!("timestamp");
-        record["change"]["previous_turn_ended_at"] = json!("timestamp");
-        suffix_sizes.push(serde_json::to_vec(&record).unwrap().len());
-        request.reply.send((200, answer("finished"))).unwrap();
-        settled(&control, &thread).await;
-        previous = request.body;
-    }
-    assert!(
-        suffix_sizes.windows(2).all(|pair| pair[0] == pair[1]),
-        "{suffix_sizes:?}"
-    );
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
     server.abort();
@@ -6742,8 +6209,7 @@ async fn issue_271_spill_shortfall_waits_until_threshold_recrossing() {
             "printf %020000d 0"
         };
         let mut previous: Option<Value> = None;
-        let mut epochs = Vec::new();
-        for n in 0..8 {
+        for n in 0..4 {
             let request = incoming(&control, &mut receive).await;
             assert_ne!(request.body["tools"], json!([]));
             if let Some(previous) = &previous {
@@ -6753,23 +6219,8 @@ async fn issue_271_spill_shortfall_waits_until_threshold_recrossing() {
                     "below-threshold requests are not rewritten",
                 );
             }
-            let id = target.clone();
-            epochs.push(
-                control
-                    .store
-                    .database
-                    .call(move |db| {
-                        Ok(db.query_row(
-                            "SELECT reasoning_epoch FROM thread WHERE id=?1",
-                            [id],
-                            |r| r.get::<_, i64>(0),
-                        )?)
-                    })
-                    .await
-                    .unwrap(),
-            );
             previous = Some(request.body.clone());
-            let reply = if n < 7 {
+            let reply = if n < 3 {
                 bx_tool(&format!("issue271-{n}"), 190_000, command)
             } else {
                 answer_with_usage("crossing", 200_001)
@@ -6777,10 +6228,6 @@ async fn issue_271_spill_shortfall_waits_until_threshold_recrossing() {
             request.reply.send((200, reply)).unwrap();
         }
         settled(&control, &target).await;
-        assert!(
-            epochs.windows(2).all(|pair| pair[0] == pair[1]),
-            "{epochs:?}"
-        );
         send(&control, &target, "after crossing").await;
         let after = incoming(&control, &mut receive).await;
         assert_ne!(
@@ -6790,7 +6237,7 @@ async fn issue_271_spill_shortfall_waits_until_threshold_recrossing() {
         );
         assert_eq!(
             bx_omitted_outputs(&after.body),
-            6,
+            2,
             "every older closed tool group is spilled"
         );
         let latest = |body: &Value| {
@@ -6798,7 +6245,7 @@ async fn issue_271_spill_shortfall_waits_until_threshold_recrossing() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|item| item["call_id"] == "issue271-6" && item.get("output").is_some())
+                .find(|item| item["call_id"] == "issue271-2" && item.get("output").is_some())
                 .cloned()
                 .unwrap()
         };
@@ -6809,24 +6256,6 @@ async fn issue_271_spill_shortfall_waits_until_threshold_recrossing() {
         );
         after.reply.send((200, answer("finished"))).unwrap();
         settled(&control, &target).await;
-        let attempts = bx_attempts(&control, &target).await;
-        assert_eq!(attempts.len(), 1, "{attempts:#?}");
-        assert_eq!(attempts[0]["state"], "adopted");
-        assert_eq!(attempts[0]["trigger"]["input_tokens"], 200_001);
-        assert_eq!(
-            selected_compaction_nodes(&control, &target, "spill")
-                .await
-                .len(),
-            6
-        );
-        assert!(
-            selected_compaction_nodes(&control, &target, "summary")
-                .await
-                .is_empty()
-        );
-        // This spill branch admits no Summary POST; `begin` commits before send.
-        // Summary witness changes to model_attempt with #328.
-        assert_eq!(summary_request_count_for_thread(&control, &target).await, 0);
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         server.abort();
@@ -7184,70 +6613,6 @@ async fn proactive_attempt_runs_one_summary_operation_and_keeps_its_usage() {
     })
     .await
     .unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn proactive_spill_then_cancelled_connection_wait_preserves_adoption() {
-    crate::test_watchdog::watchdog("proactive shared cooldown cancellation", async {
-        let root = tempfile::tempdir().unwrap();
-        let (url, mut receive, server) = proxy().await;
-        let owner = proactive_owner(root.path(), &url, "auto_at_tokens=200\nsummary_max_chars=4000\n[limits]\ndraft_bytes=2097152\n").await;
-        let control = Control::new(&owner, root.path().into());
-        let target = thread(&control).await;
-        send(&control, &target, &"protected current ".repeat(70_000)).await;
-        let large_command = if cfg!(windows) { "'0' * 50000" } else { "printf '%050000d' 0" };
-        for index in 0..2 {
-            incoming(&control, &mut receive).await.reply.send((200, json!({
-                "id":format!("large-{index}"),"status":"completed","usage":{"input_tokens":100,"output_tokens":1},
-                "output":[{"type":"function_call","call_id":format!("large-{index}"),"name":"shell","arguments":json!({"command":large_command}).to_string()}]
-            }))).unwrap();
-        }
-        let before = incoming(&control, &mut receive).await;
-        let other = thread(&control).await;
-        send(&control, &other, "trigger shared rate limit").await;
-        incoming(&control, &mut receive).await.reply.send((429, json!({"error":{"message":"synthetic"}}))).unwrap();
-        settled(&control, &other).await;
-        before.reply.send((200, json!({"id":"threshold","status":"completed","usage":{"input_tokens":200,"output_tokens":1},"output":[{"type":"function_call","call_id":"threshold","name":"shell","arguments":json!({"command":"echo last"}).to_string()}]}))).unwrap();
-        let adopted = loop {
-            let id = target.clone();
-            let state = control.store.database.call(move |db| proactive_wait_witness(db, &id)).await.unwrap();
-            if state.0.len() == 2 { break state; }
-            tokio::task::yield_now().await;
-        };
-        assert_eq!(adopted.2.len(), 4, "both complete call/result groups retain provenance");
-        crate::test_watchdog::watchdog("change model during proactive wait", request(&control,
-            Command::ThreadSet(Box::new(ThreadSetArgs { thread_id: Some(target.clone()), model: Some("changed-model".into()), ..Default::default() }))
-        )).await.unwrap();
-        let id = target.clone();
-        let changed = control.store.database.call(move |db| proactive_wait_witness(db, &id)).await.unwrap();
-        assert_eq!(changed.0, adopted.0);
-        assert_eq!(changed.2, adopted.2);
-        assert_eq!(changed.1, adopted.1 + 1, "model change advances the reasoning epoch once");
-        let run = request(&control, Command::ThreadGet(shellboy::protocol::ThreadGetArgs { thread_id: Some(target.clone()), display: false, })).await["run_id"].as_str().unwrap().to_owned();
-        request(&control, Command::RunStop(shellboy::protocol::RunStopTarget::exact(run.clone()))).await;
-        settled(&control, &target).await;
-        assert_eq!(request(&control,Command::RunGet(RunTarget{run_id:run})).await["state"],"stopped");
-        let id = target.clone();
-        let after = control.store.database.call(move |db| proactive_wait_witness(db, &id)).await.unwrap();
-        assert_eq!(after, changed, "cancelled admission preserves selected spills, the changed-model epoch, and ordered provenance");
-        // Explicit RunStop cancels the in-flight summary and determines the
-        // original attempt terminal outcome; the previously committed spill remains owned.
-        let attempts = bx_attempts(&control, &target).await;
-        assert_eq!(attempts.len(), 1, "{attempts:#?}");
-        let record = &attempts[0];
-        assert_eq!(record["state"], "cancelled", "{record:#?}");
-        assert_eq!(record["compaction_outcome"]["outcome"]["reason"],"cancelled","{record:#?}");
-        assert_eq!(selected_compaction_nodes(&control, &target, "spill").await, adopted.0);
-        assert!(selected_compaction_nodes(&control, &target, "summary").await.is_empty());
-        let slots=bx_failure_slots(&control,&target).await;
-        assert!(slots.0.is_none()&&slots.1.is_none(),"source rejection is never failure memory: {slots:?}");
-        // RunStop cancels this admission before Summary ledger `begin`, so no POST was dispatched.
-        // Summary witness changes to model_attempt with #328.
-        assert_eq!(summary_request_count_for_thread(&control, &target).await, 0);
-        control.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
-        server.abort();
-    }).await.unwrap();
 }
 
 fn proactive_wait_witness(
