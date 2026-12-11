@@ -3,7 +3,7 @@
 ## Core v0.26.0 release readiness
 
 The release preparation branch `task/core-release-0260` is based on Core `main`
-`be44cf0950a8d4630a212019c281bf3ee15f2efc`. Earlier source-cut evidence does not
+`cb1343a746bf095158bfeb2e73bdb022525b0fb6`. Earlier source-cut evidence does not
 qualify the candidate. Before tagging, the
 [release candidate gate](../../scripts/release_candidate.py) requires both
 native shards on each of Ubuntu, Windows, and macOS and the independent macOS
@@ -12,7 +12,8 @@ DB observation job in the ordinary landing CI run on the exact main SHA.
 | Check | Status | Evidence |
 | --- | --- | --- |
 | Source candidate | Untagged | Native IPC 110, owner DB schema 92, CLI contract 1. |
-| Hosted CI on the freeze source | Passed | [Run 48897929829](https://github.com/tya5/shellboy/actions/runs/48897929829) ran both native shards on each of Ubuntu, Windows, and macOS and the independent macOS DB observation job on `be44cf0`. The subsequent push run [48901278355](https://github.com/tya5/shellboy/actions/runs/48901278355) reused the result. Neither run qualifies the release commit. |
+| Hosted CI on the source cut | Docs only | [Run 48901375285](https://github.com/tya5/shellboy/actions/runs/48901375285) passed docs checks and skipped native jobs at `cb1343a`. |
+| Hosted CI on the earlier freeze point | Passed | [Run 48897929829](https://github.com/tya5/shellboy/actions/runs/48897929829) ran both native shards on each of Ubuntu, Windows, and macOS and the independent macOS DB observation job on `be44cf0`. The subsequent push run [48901278355](https://github.com/tya5/shellboy/actions/runs/48901278355) reused the result. Neither run qualifies the release commit. |
 | Hosted CI on the earlier docs-only source | Docs only | [Run 48889876036](https://github.com/tya5/shellboy/actions/runs/48889876036) ran docs checks and skipped native jobs on `8f17797e`. |
 | Hosted CI on the earlier #632 landing source | Passed | [Run 48885253706](https://github.com/tya5/shellboy/actions/runs/48885253706) ran both native shards on Ubuntu, Windows, and macOS and the independent macOS DB observation job on `84382e5`. The subsequent push run [48889811743](https://github.com/tya5/shellboy/actions/runs/48889811743) reused the result and skipped those jobs. |
 | Hosted CI on the release candidate | Pending | No exact-main qualification recorded. |
