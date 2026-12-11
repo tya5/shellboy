@@ -171,6 +171,7 @@ fn invalid() -> ApiError {
 #[cfg(test)]
 fn observed_tail(thread: &str) -> shellboy_protocol::command_args::HistoryWindowArgs {
     shellboy_protocol::command_args::HistoryWindowArgs {
+        include_placement: false,
         thread_id: thread.to_owned(),
         include_observation: true,
         observe_node_ids: Vec::new(),

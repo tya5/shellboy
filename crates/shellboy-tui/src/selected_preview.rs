@@ -22,6 +22,7 @@ pub async fn load<H: Host>(
 ) -> Result<PreviewPage, H::Error> {
     let window = owner
         .window(HistoryWindowArgs {
+            include_placement: false,
             thread_id: source.thread.to_owned(),
             include_observation: true,
             observe_node_ids: vec![source.node.to_owned()],

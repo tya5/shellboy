@@ -20,6 +20,20 @@ use serde_json::Value;
 record!(HistoryWindow { thread_id: String, revision: u64, total: u64, items: Vec<HistorySnippet>,
     #[serde(default, skip_serializing_if = "Option::is_none")] observation: Option<HistoryWindowObservation>
 });
+record!(HistoryWindowResult {
+    #[serde(flatten)] window: HistoryWindow,
+    #[serde(default, skip_serializing_if = "Option::is_none")] placement: Option<HistoryWindowPlacement>
+});
+record!(HistoryWindowPlacement {
+    instance_id: String,
+    read_sequence: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")] input_placements: Vec<InputPlacement>,
+    #[serde(skip_serializing_if = "Option::is_none")] live: Option<LiveReplyPlacement>
+});
+record!(LiveReplyPlacement {
+    reply_id: String,
+    position: ReplyPosition
+});
 record!(ConversationObservation {
     instance_id: String,
     read_sequence: u64,

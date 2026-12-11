@@ -1612,6 +1612,7 @@ mod current_view {
             "ordinary HistoryWindow while writer held",
             selected_owner(&control).call::<shellboy_protocol::history_reply::HistoryWindow>(
                 crate::protocol::Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                    include_placement: false,
                     thread_id: "t".into(),
                     before: 1,
                     after: 0,
