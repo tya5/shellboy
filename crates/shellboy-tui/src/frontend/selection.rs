@@ -7,14 +7,13 @@ use crate::ui_update::UiUpdate;
 pub(super) async fn handle_initial_activity<E: std::fmt::Display, F>(
     selection: &mut Selection,
     updates: &impl UpdateTarget<E, F>,
-    dirty_threads: &mut std::collections::HashSet<String>,
     (thread, generation, epoch, pause_epoch): (String, u64, u64, u64),
     result: Result<ActivityProjection<F>, E>,
 ) {
+    // The saved-event handler already scheduled a refresh for this mark.
+    // Its read can have started before this obsolete initial result arrives.
     if selection.pause_notification_epoch == pause_epoch {
         publish_activity(selection, updates, thread, generation, epoch, result).await;
-    } else if selection.accepts(&thread, generation, epoch) {
-        dirty_threads.insert(thread);
     }
 }
 pub(super) async fn publish_activity<E: std::fmt::Display, F>(
@@ -125,34 +124,28 @@ mod refresh_scope_tests {
         selected.select_thread("b".into(), 2);
         let epoch = selected.progress_epoch;
         let (updates, incoming) = std::sync::mpsc::sync_channel::<UiUpdate<&'static str, ()>>(4);
-        let mut dirty = std::collections::HashSet::new();
         let error = || Err("synthetic read failure");
         handle_initial_activity(
             &mut selected,
             &updates,
-            &mut dirty,
             ("a".into(), 1, old_epoch, pause_epoch),
             error(),
         )
         .await;
         assert!(incoming.try_recv().is_err());
-        assert!(dirty.is_empty());
         selected.note_pause_notification();
         handle_initial_activity(
             &mut selected,
             &updates,
-            &mut dirty,
             ("b".into(), 2, epoch, pause_epoch),
             error(),
         )
         .await;
         assert!(incoming.try_recv().is_err());
-        assert_eq!(dirty, std::collections::HashSet::from(["b".to_owned()]));
         let current_pause = selected.pause_notification_epoch;
         handle_initial_activity(
             &mut selected,
             &updates,
-            &mut dirty,
             ("b".into(), 2, epoch, current_pause),
             error(),
         )

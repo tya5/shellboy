@@ -148,7 +148,9 @@ it never requests text or reasoning, and it requests `output` entries. Changes
 feed existing view scopes and receipt observers. A gap resets the current
 browser generation and schedules normal bounded first-page and selected reads,
 not a walk through old pages. The first baseline also refreshes any view
-already shown before it arrived.
+already shown before it arrived. The saved-event handler owns that refresh; an
+initial activity result overtaken by the baseline or an index notification is
+discarded without scheduling a second selected read.
 
 This one wait is the client's only owner wake (4d slice 3):
 
