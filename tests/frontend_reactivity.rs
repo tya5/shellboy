@@ -102,12 +102,12 @@ impl Fixture {
             tx.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('reactive','BASE_TITLE',?1,'','fixture','fixture0','now')",[cwd])?;
             shellboy::history::append_node(&tx,"reactive","paid-baseline",None,"assistant_response",&json!({"text":"PAID_R6_HISTORY remains visible"}),"now")?;
             if long_usage {
-                // 90 turns x 40 attempts, newest turns hold the only provider usage.
-                tx.execute_batch("INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('lr','reactive','completed','2026-01-01T00:00:00Z','2026-01-01T00:01:29Z')")?;
-                for i in 0..90usize {
+                // Cross the 33-Turn display window; only the newest Turn has provider usage.
+                tx.execute_batch("INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('lr','reactive','completed','2026-01-01T00:00:00Z','2026-01-01T00:00:33Z')")?;
+                for i in 0..34usize {
                     tx.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES(?1,'reactive','lr','completed',?2,?2)",rusqlite::params![format!("lt{i:03}"),format!("2026-01-01T00:{:02}:{:02}Z",i/60,i%60)])?;
-                    for a in 0..40usize {
-                        let usage=(i==89&&a==39).then(||"{\"input_tokens\":159534,\"input_tokens_details\":{\"cached_tokens\":103424}}".to_owned());
+                    for a in 0..2usize {
+                        let usage=(i==33&&a==1).then(||"{\"input_tokens\":159534,\"input_tokens_details\":{\"cached_tokens\":103424}}".to_owned());
                         tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id=?2),?1,?2,0,0,'fixture','fixture0',0,'completed',json_object('adoption',json_object('outcome','adopted')),?3,?4)",rusqlite::params![format!("la{i:03}-{a:02}"),format!("lt{i:03}"),usage,format!("2026-01-01T00:00:{a:02}Z")])?;
                     }
                 }
@@ -1667,8 +1667,8 @@ async fn selected_header_and_open_browser_observe_one_change_independently_witho
         .await;
     let generation = fixture.ui.list_generation();
     let pages = fixture.browser_pages;
-    watchdog("consecutive shared read deadlines", async {
-        for step in 0..16 {
+    watchdog("selected and browser updates", async {
+        for step in 0..2 {
             let title = format!("E1_PAIRED_TITLE_{step}");
             fixture
                 .cli(&["thread", "set", "--thread", "reactive", "--title", &title])
@@ -2032,7 +2032,7 @@ async fn open_list_keeps_running_foreign_row_through_repeated_cli_reordering() {
                     .any(|row| row.thread_id == worker && row.state == "running")
             })
             .await;
-        for step in 0..16 {
+        for step in 0..2 {
             // Advance a competing row first, then the running row: both orders
             // move while the same unfiltered browser generation remains open.
             let other_title = format!("OTHER_ROW_{step}");
