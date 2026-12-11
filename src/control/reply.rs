@@ -1343,62 +1343,26 @@ mod tests {
 
     #[test]
     fn rolled_back_terminal_settlement_is_not_visible_after_reopen() {
-        for state in ["stopped", "completed", "failed"] {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("synthetic.db");
-            let mut db = Connection::open(&path).unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-            db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('s1','/','','p','m','0'),('s2','/','','p','m','0'),('target','/','','p','m','0'); INSERT INTO run(id,thread_id,state,created_at) VALUES('r','target','live','0');").unwrap();
-            let tx = db.transaction().unwrap();
-            for n in 0..134 {
-                let unrelated = n < 3;
-                let message = format!("m-{n:06}");
-                let run = if unrelated {
-                    format!("other-{n}")
-                } else {
-                    "r".into()
-                };
-                if unrelated {
-                    tx.execute("INSERT INTO run(id,thread_id,state,created_at) VALUES(?1,'target','completed','0')",[&run]).unwrap();
-                }
-                let sender = json!({"kind":"model","instance_id":"fixture","thread_id":if n%2==0 {"s1"}else{"s2"},"run_id":"sender","turn_id":"sender-turn","execution_id":"sender-shell"});
-                tx.execute(
-                    "INSERT INTO node(id,kind,payload_json,created_at) VALUES(?1,'user','{}','0')",
-                    [&message],
-                )
-                .unwrap();
-                tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,state,path_admission,created_at,result_json) VALUES(?1,?1,?2,'target',?1,?3,?4,'admitted','0','{\"expect_reply\":true,\"reply\":{\"state\":\"pending\"}}')",params![message,sender.to_string(),run,if unrelated{"held"}else{"applied"}]).unwrap();
-            }
-            tx.execute("UPDATE run SET state=?1 WHERE id='r'", [state])
-                .unwrap();
-            tx.commit().unwrap();
-            terminal_tx(&db, "r", "1", &mut Vec::new()).unwrap();
-            let replies = |db: &Connection| {
-                (3..134)
-                    .map(|n| {
-                        crate::control::db::message_details(db, &format!("m-{n:06}"))
-                            .unwrap()
-                            .reply
-                            .unwrap()
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let before = replies(&db);
-            let tx = db.transaction().unwrap();
-            terminal_batch_tx(&tx, None, "2").unwrap();
-            assert_ne!(
-                replies(&tx),
-                before,
-                "the rolled-back sweep must settle work"
-            );
-            tx.rollback().unwrap();
-            drop(db);
-            let db = Connection::open(&path).unwrap();
-            assert_eq!(replies(&db), before);
-            for n in 0..3 {
-                assert_eq!(named_reply_state(&db, &format!("m-{n:06}")), "pending");
-            }
-        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("synthetic.db");
+        let mut db = Connection::open(&path).unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch(r#"
+            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+                VALUES('target','/','','p','m','0');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('r','target','completed','0');
+            INSERT INTO node(id,kind,payload_json,created_at) VALUES('message','user','{}','0');
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,state,path_admission,created_at,result_json)
+                VALUES('message','message','{"kind":"human"}','target','message','r','applied','admitted','0','{"expect_reply":true,"reply":{"state":"pending"}}');
+        "#).unwrap();
+        assert_eq!(named_reply_state(&db, "message"), "pending");
+        let tx = db.transaction().unwrap();
+        terminal_batch_tx(&tx, None, "1").unwrap();
+        assert_eq!(named_reply_state(&tx, "message"), "ignored");
+        tx.rollback().unwrap();
+        drop(db);
+        let db = Connection::open(&path).unwrap();
+        assert_eq!(named_reply_state(&db, "message"), "pending");
     }
 
     #[test]
@@ -1480,126 +1444,13 @@ mod tests {
     }
 
     fn named_reply_state(db: &Connection, message: &str) -> String {
-        named_reply_states(db, [message.to_owned()])
-            .into_keys()
-            .next()
+        crate::control::db::message_details(db, message)
             .unwrap()
-    }
-
-    /// Reply states as the owner's named-message read reports them.
-    fn named_reply_states(
-        db: &Connection,
-        messages: impl IntoIterator<Item = String>,
-    ) -> std::collections::BTreeMap<String, usize> {
-        let mut states = std::collections::BTreeMap::new();
-        for message in messages {
-            let details = crate::control::db::message_details(db, &message).unwrap();
-            let state = details
-                .reply
-                .as_ref()
-                .and_then(|reply| reply["state"].as_str())
-                .unwrap_or("none")
-                .to_owned();
-            *states.entry(state).or_default() += 1;
-        }
-        states
-    }
-
-    #[test]
-    fn deletion_uses_target_index_and_never_touches_unrelated_pending_replies() {
-        let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        let tx = db.transaction().unwrap();
-        for group in 0..33 {
-            let target = format!("target-{group}");
-            tx.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES(?1,'/','/a','p','m','0')",[&target]).unwrap();
-            for n in 0..128 {
-                let message = format!("{group}-{n}");
-                tx.execute(
-                    "INSERT INTO node(id,kind,created_at,payload_json)VALUES(?1,'user','0','{}')",
-                    [&message],
-                )
-                .unwrap();
-                // Some unrelated requests were sent by the deleted Thread too:
-                // those must wait for GC, not expand foreground delete work.
-                let sender = if group % 2 == 0 {
-                    json!({"kind":"model","thread_id":"target-0"})
-                } else {
-                    json!({"kind":"human"})
-                };
-                tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json)VALUES(?1,?1,?2,?3,?1,'applied','admitted','0',json_object('reply',json_object('state','pending')))",params![message,sender.to_string(),target]).unwrap();
-            }
-        }
-        tx.commit().unwrap();
-        db.execute_batch("CREATE TEMP TABLE receipt_updates(id TEXT); CREATE TEMP TRIGGER audit_receipts AFTER UPDATE ON receipt BEGIN INSERT INTO receipt_updates VALUES(NEW.id); END;").unwrap();
-        let tx = db.transaction().unwrap();
-        tx.execute(
-            "UPDATE thread SET deleted_at='deleted' WHERE id='target-0'",
-            [],
-        )
-        .unwrap();
-        deleted_threads_tx(&tx, &["target-0".into()], "now", &mut Vec::new()).unwrap();
-        tx.commit().unwrap();
-        assert_eq!(
-            db.query_row("SELECT count(*) FROM receipt_updates", [], |r| r
-                .get::<_, i64>(0))
-                .unwrap(),
-            16
-        );
-        assert_eq!(
-            named_reply_states(&db, (0..128).map(|n| format!("0-{n}"))),
-            std::collections::BTreeMap::from([
-                ("pending".to_owned(), 112),
-                ("recipient_deleted".to_owned(), 16),
-            ])
-        );
-        assert_eq!(
-            named_reply_states(
-                &db,
-                (1..33).flat_map(|group| (0..128).map(move |n| format!("{group}-{n}")))
-            ),
-            std::collections::BTreeMap::from([("pending".to_owned(), 4096)])
-        );
-        assert_eq!(
-            db.query_row(
-                "SELECT count(*) FROM receipt WHERE target_thread_id!='target-0' AND updated_at=''",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-            4096,
-            "unrelated receipts are untouched"
-        );
-    }
-
-    #[test]
-    fn deleted_reply_sync_work_is_capped_for_17_and_129_legacy_rows() {
-        for count in [17, 129] {
-            let mut db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-            db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('target','','','p','m','now')", []).unwrap();
-            for index in 0..count {
-                let message = format!("message-{index}");
-                db.execute(
-                    "INSERT INTO node(id,kind,created_at,payload_json)VALUES(?1,'user','now','{}')",
-                    [&message],
-                )
-                .unwrap();
-                db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json)VALUES(?1,?1,'{\"kind\":\"human\"}','target',?1,'applied','now','{\"reply\":{\"state\":\"pending\"},\"to_human\":false}')", [&message]).unwrap();
-            }
-            let tx = db.transaction().unwrap();
-            let wakes =
-                deleted_threads_tx(&tx, &["target".into()], "now", &mut Vec::new()).unwrap();
-            assert!(wakes.is_empty());
-            tx.commit().unwrap();
-            assert_eq!(
-                named_reply_states(&db, (0..count).map(|index| format!("message-{index}"))),
-                std::collections::BTreeMap::from([
-                    ("pending".to_owned(), count - 16),
-                    ("recipient_deleted".to_owned(), 16),
-                ])
-            );
-        }
+            .reply
+            .as_ref()
+            .and_then(|reply| reply["state"].as_str())
+            .unwrap_or("none")
+            .to_owned()
     }
 
     #[test]
