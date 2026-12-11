@@ -133,14 +133,8 @@ and candidate on Windows with two test threads, plus a separate four-thread
 contention comparison. Cache/runner conditions
 and build versus execution times must accompany any claimed improvement.
 
-For a four-thread Windows-only check without rerunning the baseline profiling
-matrix, use the manual `windows_test_threads=4` input with `performance=false`.
-The `=2` setting selects all three OSes, preserving the existing two-thread
-diagnostic. Otherwise, task-branch dispatch runs Linux only by default; set
-`all_oses=true` for Windows/PTY/path-specific changes. `main`, `land/*` and
-`integration/*` always select Ubuntu, macOS and Windows. Nothing lands on `main`
-without an exact-SHA three-OS pass. Experimental failures are retained and never
-automatically retried into success.
+Those inputs are for authorized diagnostics, not routine task-branch
+qualification. See the [batched dispatch policy](#batched-integration-and-exact-sha-ci-reuse-92).
 
 ### Locate a native test failure (#623, #629)
 
@@ -165,49 +159,30 @@ metadata. The runner rejects missing, extra, and duplicate harnesses.
 
 ## CI execution policy (#57)
 
-Before pushing any proposed tree, finish the full local standard check with
-`sh scripts/check.sh` or `./scripts/check.ps1`. Record its exact source and
-result; focused checks do not replace this gate. Rust checks automatically run
-only on pushes to `main`, not branch pushes or pull requests. For branch-level
-native-OS concerns, explicitly dispatch Rust checks on that branch; the manual
-inputs and matrices described above remain available.
-
-If main CI is red, investigate and restore it before landing other main work.
-Release tags/releases require successful ordinary three-OS checks on their exact
-main SHA. An unrelated intermittent Windows failure can receive an explicit
-same-SHA failed-job rerun for diagnosis, retaining both failure and rerun evidence;
-there is no automatic retry or assumption that the initial failure was harmless.
-See the [adopted CI policy](../design/ci-test-performance.md#ci-execution-and-publication-policy-57)
-and [publication gates](publication.md#release-validation-gates-57).
-
+Push task branches for review after the relevant focused checks. A full local
+standard check is not a pre-push gate. Use the
+[batched dispatch policy](#batched-integration-and-exact-sha-ci-reuse-92) for
+integration and the [publication gates](publication.md#release-validation-gates-57)
+for release qualification. If main CI is red, investigate and restore it before
+landing other work.
 
 ## Batched integration and exact-SHA CI reuse (#92)
 
-The integration owner does not build Rust locally on the memory-constrained
-integration host. Authors retain the local standard-check gate. The integration
-owner verifies approval, rebases each candidate on current main in an owned
-worktree, returns conflicts to the author, and accumulates a batch on an
-`integration/*` branch. Push that branch and explicitly dispatch ordinary Rust
-checks (`windows_test_threads=default`); both `land/*` and `integration/*`
-always select all three OSes. After the three native jobs pass on the first
-attempt, fetch again and
-fast-forward main to **that same SHA**. If main moved, rebuild the batch and
-repeat CI. The existing main-push exact-SHA reuse remains unchanged. Manual
-dispatch always executes checks; reuse-only or rerun successes never qualify as
-fresh evidence. See the [design](../design/ci-test-performance.md#exact-sha-reuse-and-integration-batches-92).
+Review comes before hosted qualification. The landing pipeline combines accepted
+changes on current `main` and dispatches ordinary all-OS Rust checks once per
+batch. Contributors do not dispatch qualification for individual task branches.
+Platform-only code that cannot be built locally gets a pre-review run from the
+pipeline, not from the contributor.
 
-Bisect failing batches by constituent branch, preserving the failed run URLs
-and test names. Return the failing branch to its author and qualify the passing
-subset separately. A rerun is diagnosis, not evidence that a failed batch passed.
-Comment each issue with its integrated SHA and passing CI run; the reviewer
-closes issues and authors clean up their branches/worktrees.
+The pipeline fast-forwards `main` to the exact passing batch SHA. If main moves,
+rebuild and qualify the new batch rather than carrying results across SHAs. The
+main-push workflow can reuse qualifying evidence for the same SHA; a reuse-only
+run cannot itself qualify a later reuse. See the
+[reuse design](../design/ci-test-performance.md#exact-sha-reuse-and-integration-batches-92).
 
-Windows retains its original single all-target job with four test threads.
-The experimental split is not adopted because its extra build/link work gave
-little wall-time benefit. Exposed test instability is tracked in #95. The reuse
-logic has lightweight Node built-in tests, executed by Linux CI with
-`node --test scripts/tests/ci-reuse.test.cjs`; Node is not a product dependency.
-Measurement and release jobs are unchanged.
+Failed batches are split by constituent branch. Preserve the original failure
+and any same-SHA diagnostic rerun separately; return conflicts and reproduced
+failures to the owning contributor. A diagnostic run is not batch qualification.
 
 ### Documentation-only main pushes (#245)
 
