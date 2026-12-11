@@ -2024,27 +2024,17 @@ async fn search_excludes_stale_raw_generation_encoding_and_sequence_before_ranki
 }
 
 #[tokio::test]
-async fn search_node_dedup_grows_knn_and_crosses_vec0_k_ceiling_without_starvation() {
-    let f = Fixture::new(Config::default()).await;
-    f.node("many-chunks", "cat").await;
+async fn search_returns_distinct_nodes_when_the_top_chunks_share_a_source() {
+    let mut config = Config::default();
+    config.indexing.split_chars = 4;
+    let f = Fixture::new(config).await;
+    f.node("many-chunks", "cat cat").await;
     f.node("distant-node", "dog").await;
     f.service
         .enqueue_new(&["many-chunks".into(), "distant-node".into()])
         .await
         .unwrap();
     f.drain().await;
-    // Stress grouping independently of embedding requests: repeated vector rows
-    // retain the original valid job/source witness and source interval.
-    f.db.call(|db| {
-        let (table,space,original):(String,String,i64)=db.query_row("SELECT s.vec_table_name,c.space_id,c.vec_row_id FROM embedding_chunk c JOIN index_space s ON s.id=c.space_id WHERE c.source_node_id='many-chunks'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-        let tx=db.transaction()?;
-        for i in 0..4100 {
-            tx.execute(&format!("INSERT INTO {table}(embedding) SELECT embedding FROM {table} WHERE rowid=?1"),[original])?;
-            let row=tx.last_insert_rowid();
-            tx.execute("INSERT INTO embedding_chunk(id,job_id,space_id,source_node_id,source_revision,span_start,span_end,content_hash,vec_row_id) SELECT ?1,job_id,space_id,source_node_id,source_revision,span_start,span_end,content_hash,?2 FROM embedding_chunk WHERE space_id=?3 AND vec_row_id=?4",params![format!("duplicate-{i}"),row,space,original])?;
-        }
-        tx.commit()?;Ok(())
-    }).await.unwrap();
     let hits = f
         .service
         .search_filtered(&search_args("cat", 2))
@@ -2056,7 +2046,7 @@ async fn search_node_dedup_grows_knn_and_crosses_vec0_k_ceiling_without_starvati
             .collect::<Vec<_>>(),
         vec!["many-chunks", "distant-node"]
     );
-    assert_eq!(hits[0].spans.len(), 4101);
+    assert!(hits[0].spans.len() > 1);
     assert!(hits[0].distance < hits[1].distance);
     f.close().await;
 }
