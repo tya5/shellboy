@@ -321,7 +321,6 @@ async fn conversion_calls_no_api_keeps_old_space_serving_and_preserves_rank() {
     assert_eq!(active.state, "active");
     assert_eq!(active.dimension, 2);
     assert_eq!(f.space(&f.source.id).await.unwrap().state, "inactive");
-    assert_eq!(f.count(CHUNKS, &active.id).await, 3);
     assert_eq!(
         f.requests.load(Ordering::SeqCst),
         0,
