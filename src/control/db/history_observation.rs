@@ -45,14 +45,14 @@ impl Store {
         }
         let instance_id = self.instance_id.clone();
         let clock = self.change_clock.clone();
-        let foreground = holds.foreground_cut(args.thread_id.clone()).await;
+        let foreground = holds.foreground_publications();
         let requester = Some(if shell { "shell" } else { "external" });
         let cut = self
             .database
             .admit_with_requester(requester, move |db| {
                 Ok((|| {
                     let ((tx, read_sequence, live), foreground) = foreground
-                        .pin(|| {
+                        .pin(&args.thread_id, || {
                             let tx = db.transaction()?;
                             tx.query_row("SELECT 1 FROM app_meta LIMIT 1", [], |_| Ok(()))?;
                             // The writer orders these facts against admission and settlement.
@@ -219,7 +219,7 @@ impl Store {
         .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))??;
         let placement = if args.include_placement {
             let foreground = if args.include_observation {
-                Some(holds.foreground_cut(args.thread_id.clone()).await)
+                Some(holds.foreground_publications())
             } else {
                 None
             };
@@ -240,7 +240,7 @@ impl Store {
                     };
                     let ((live, outcome, read_sequence), foreground) = match foreground {
                         Some(foreground) => {
-                            let (pinned, binding) = foreground.pin(pin)?;
+                            let (pinned, binding) = foreground.pin(&thread, pin)?;
                             (pinned, Some(binding))
                         }
                         None => (pin()?, None),

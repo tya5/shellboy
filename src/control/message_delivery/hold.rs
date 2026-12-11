@@ -29,8 +29,10 @@ impl MessageHolds {
         Self(Arc::new(LiveRegistry::default()))
     }
 
-    pub(crate) async fn foreground_cut(&self, thread: String) -> super::super::live::ForegroundCut {
-        self.0.foreground_cut(thread).await
+    pub(in crate::control) fn foreground_publications(
+        &self,
+    ) -> super::super::foreground::ForegroundPublications {
+        self.0.foreground.clone()
     }
 
     #[cfg(all(test, unix))]

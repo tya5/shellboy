@@ -2,7 +2,7 @@
 //! DB Run/Turn state remains authoritative; these maps contain owned handles.
 #[cfg(test)]
 use super::ForegroundRelease;
-use super::{DriverSlot, ForegroundSlot, LiveShell};
+use super::{DriverSlot, LiveShell, foreground::ForegroundPublications};
 use crate::control::driver::proactive::ThreadJob;
 use crate::{protocol::ApiError, shell::ShellHandle};
 use std::{
@@ -42,6 +42,7 @@ enum SlotTransition<'a> {
 #[derive(Default)]
 pub(super) struct LiveRegistry {
     drivers: Mutex<HashMap<String, DriverSlot>>,
+    pub(super) foreground: ForegroundPublications,
     shells: Mutex<HashMap<String, LiveShell>>,
     #[cfg(all(test, unix))]
     pub(super) test_registration: Mutex<()>,
@@ -50,55 +51,6 @@ pub(super) struct LiveRegistry {
     #[cfg(all(test, unix))]
     pub(super) test_window_admitted: Notify,
 }
-/// An admitted driver identity, not a sampled shell binding. A departed or
-/// replaced driver cannot qualify the snapshot's Run.
-pub(crate) struct ForegroundCut {
-    thread: String,
-    driver: Option<DriverSlot>,
-}
-
-pub(crate) struct ForegroundBinding {
-    thread: String,
-    binding: Option<(String, Option<String>)>,
-}
-
-impl ForegroundBinding {
-    pub(crate) fn for_run(&self, thread: &str, run: &str) -> Result<Option<String>, ()> {
-        match &self.binding {
-            Some((captured, execution)) if thread == self.thread && captured == run => {
-                Ok(execution.clone())
-            }
-            // No matching driver is not proof that a Run has no foreground shell.
-            _ => Err(()),
-        }
-    }
-}
-
-impl ForegroundCut {
-    pub(crate) fn pin<T, E>(
-        self,
-        pin: impl FnOnce() -> Result<T, E>,
-    ) -> Result<(T, ForegroundBinding), E> {
-        let (pinned, binding) = match self.driver {
-            Some(slot) => {
-                let (pinned, execution) = slot.foreground.at_cut(pin);
-                let binding = (slot.driver_active.load(Ordering::Acquire)
-                    && !slot.stop.is_cancelled())
-                .then_some((slot.run_id, execution));
-                (pinned?, binding)
-            }
-            None => (pin()?, None),
-        };
-        Ok((
-            pinned,
-            ForegroundBinding {
-                thread: self.thread,
-                binding,
-            },
-        ))
-    }
-}
-
 impl LiveRegistry {
     /// Hold driver and shell publication closed across a recovery rewind commit.
     /// Any retained slot is refused; callers must not cancel or join here.
@@ -185,12 +137,14 @@ impl LiveRegistry {
             }
             // A natural Run exit may leave one writer-owned proactive job for
             // this Thread. A later Run reuses that same slot/job reference.
+            let id = uuid::Uuid::new_v4().to_string();
+            let foreground = Arc::new(self.foreground.install(thread, &id, &run));
             let slot = DriverSlot {
-                id: uuid::Uuid::new_v4().to_string(),
+                id,
                 run_id: run,
                 stop: owner_stop.child_token(),
                 nudge: existing.nudge.clone(),
-                foreground: Arc::new(ForegroundSlot::default()),
+                foreground,
                 turn: Arc::new(Mutex::new(None)),
                 driver_active: Arc::new(AtomicBool::new(true)),
                 proactive_job: existing.proactive_job.clone(),
@@ -199,12 +153,14 @@ impl LiveRegistry {
             drivers.insert(thread.to_owned(), slot.clone());
             return Some(slot);
         }
+        let id = uuid::Uuid::new_v4().to_string();
+        let foreground = Arc::new(self.foreground.install(thread, &id, &run));
         let slot = DriverSlot {
-            id: uuid::Uuid::new_v4().to_string(),
+            id,
             run_id: run,
             stop: owner_stop.child_token(),
             nudge: Arc::new(Notify::new()),
-            foreground: Arc::new(ForegroundSlot::default()),
+            foreground,
             turn: Arc::new(Mutex::new(None)),
             driver_active: Arc::new(AtomicBool::new(true)),
             proactive_job: Arc::default(),
@@ -365,6 +321,7 @@ impl LiveRegistry {
         let mut job = slot.proactive_job.lock().await;
         match transition {
             SlotTransition::Departed(id) if slot.id == id => {
+                slot.foreground.retire();
                 slot.driver_active.store(false, Ordering::Release);
             }
             SlotTransition::Completed(exact) if Arc::ptr_eq(&slot.proactive_job, exact) => {
@@ -399,13 +356,6 @@ impl LiveRegistry {
             Some(_) => Err(()),
             None => Ok(None),
         }
-    }
-
-    // Resolve driver identity before writer admission; the registry itself can
-    // await writer work. Do not sample the foreground slot here.
-    pub(super) async fn foreground_cut(&self, thread: String) -> ForegroundCut {
-        let driver = self.drivers.lock().await.get(&thread).cloned();
-        ForegroundCut { thread, driver }
     }
 
     /// Only for read-only WAL inspections on the blocking inspection lane.
@@ -529,6 +479,7 @@ impl LiveRegistry {
         let active = {
             let drivers = self.drivers.lock().await;
             if let Some(slot) = drivers.get(thread).filter(|slot| slot.run_id == run) {
+                slot.foreground.retire();
                 slot.stop.cancel();
                 true
             } else {
@@ -551,6 +502,7 @@ impl LiveRegistry {
             let drivers = self.drivers.lock().await;
             for (thread, slot) in drivers.iter() {
                 if runs.contains(&slot.run_id) && current_thread != Some(thread.as_str()) {
+                    slot.foreground.retire();
                     slot.stop.cancel();
                 }
             }
@@ -902,9 +854,8 @@ mod tests {
     async fn selected_foreground_capture_qualifies_absence_by_run() {
         let registry = LiveRegistry::default();
         let before = registry
-            .foreground_cut("thread".into())
-            .await
-            .pin(|| Ok::<_, ()>(()))
+            .foreground
+            .pin("thread", || Ok::<_, ()>(()))
             .unwrap()
             .1;
         let stop = CancellationToken::new();
@@ -914,9 +865,8 @@ mod tests {
             .unwrap();
         assert_eq!(before.for_run("thread", "new-run"), Err(()));
         let after = registry
-            .foreground_cut("thread".into())
-            .await
-            .pin(|| Ok::<_, ()>(()))
+            .foreground
+            .pin("thread", || Ok::<_, ()>(()))
             .unwrap()
             .1;
         assert_eq!(after.for_run("thread", "old-run"), Err(()));
