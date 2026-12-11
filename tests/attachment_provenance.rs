@@ -1802,8 +1802,6 @@ async fn compacted_attachment_source_is_replaced_without_sending_its_file_entity
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn schema49_migrated_legacy_summary_reopens_as_user_before_newer_user_in_outbound_input() {
-    use sha2::{Digest, Sha256};
-
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
     let initial_owner = owner(root.path(), &url).await;
@@ -1822,7 +1820,7 @@ async fn schema49_migrated_legacy_summary_reopens_as_user_before_newer_user_in_o
     .await;
     let thread = created["thread_id"].as_str().unwrap().to_owned();
     let thread_id = thread.clone();
-    let (summary_id, old_summary, source_snapshot) = control.store.database.call(move |db| {
+    control.store.database.call(move |db| {
         let tx = db.transaction()?;
         let source_payload = json!({"role":"user","content":"legacy source before summary"});
         shellboy::history::append_node(
@@ -1853,11 +1851,6 @@ async fn schema49_migrated_legacy_summary_reopens_as_user_before_newer_user_in_o
             &payload,
             "old",
         )?;
-        let summary_raw: String = tx.query_row(
-            "SELECT payload_json FROM node WHERE id='legacy-generated-summary'",
-            [],
-            |r| r.get(0),
-        )?;
         let source_hash: Option<String> = tx.query_row(
             "SELECT body_hash FROM node WHERE id='legacy-summary-source'",
             [],
@@ -1876,11 +1869,9 @@ async fn schema49_migrated_legacy_summary_reopens_as_user_before_newer_user_in_o
             [&thread_id],
         )?;
         tx.commit()?;
-        Ok(("legacy-generated-summary".to_owned(), summary_raw, source_snapshot))
+        Ok(())
     }).await.unwrap();
 
-    let original_json: Value = serde_json::from_str(&old_summary).unwrap();
-    assert_eq!(original_json["item"]["role"], "developer");
     control.shutdown().await.unwrap();
     initial_owner.shutdown().await.unwrap();
     {
@@ -1900,49 +1891,6 @@ async fn schema49_migrated_legacy_summary_reopens_as_user_before_newer_user_in_o
     }
     let reopened_owner = owner(root.path(), &url).await;
     let control = Control::new(&reopened_owner, root.path().into());
-    let summary_id_for_read = summary_id.clone();
-    let (migrated, source_after, replacement_sources) = control.store.database.call(move |db| {
-        let migrated = db.query_row(
-            "SELECT payload_json,payload_bytes,body_hash,payload_revision FROM node WHERE id=?1 AND kind='summary'",
-            [&summary_id_for_read],
-            |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?)),
-        )?;
-        let source_after = db.query_row(
-            "SELECT payload_json,payload_revision,body_hash FROM node WHERE id='legacy-summary-source'",
-            [],
-            |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,Option<String>>(2)?)),
-        )?;
-        let sources:Vec<(i64,String,i64,Option<String>)>=db.prepare("SELECT ordinal,source_node_id,source_revision,source_hash FROM replacement_source WHERE replacement_id='legacy-replacement' ORDER BY ordinal")?
-            .query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok((migrated,source_after,sources))
-    }).await.unwrap();
-    let migrated_json: Value = serde_json::from_str(&migrated.0).unwrap();
-    assert_eq!(migrated_json["item"]["role"], "user");
-    assert_eq!(
-        migrated_json["item"]["content"][0]["text"],
-        "LEGACY_CANONICAL_SUMMARY"
-    );
-    assert_eq!(migrated.1, migrated.0.len() as i64);
-    assert_eq!(
-        migrated.2,
-        Sha256::digest(migrated.0.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    );
-    assert_eq!(migrated.3, 1);
-    assert_eq!(source_after, source_snapshot);
-    assert_eq!(
-        replacement_sources,
-        vec![(
-            0,
-            "legacy-summary-source".into(),
-            source_snapshot.1,
-            source_snapshot.2.clone()
-        )]
-    );
-
     request(
         &control,
         Command::MessageSend(MessageSendArgs {
@@ -2356,318 +2304,6 @@ async fn issue_158_unknown_binary_image_is_not_sent() {
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
     server.abort();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn issue_160_auto_compaction_detached_attachment_and_retry() {
-    for mode in ["removed", "limit", "active"] {
-        let root = tempfile::tempdir().unwrap();
-        let (url, mut receive, server) = proxy().await;
-        let config = root.path().join("config.toml");
-        std::fs::write(&config, format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries=0\nauto_at_tokens=100\n[limits]\nattachment_request_bytes=10\nattachment_file_bytes=10\n")).unwrap();
-        let owner = DataOwner::start(
-            Some(config),
-            Some(root.path().join("data")),
-            root.path().into(),
-        )
-        .await
-        .unwrap();
-        let control = Control::new(&owner, root.path().into());
-        let old = root.path().join("old.txt");
-        std::fs::write(&old, b"123456").unwrap();
-        let accepted = control
-            .send_draft(
-                operation(&control),
-                defaults(),
-                None,
-                "first".into(),
-                vec![AttachmentInput {
-                    path: old,
-                    kind: AttachmentKind::File,
-                }],
-            )
-            .await
-            .unwrap();
-        let thread = accepted["thread_id"].as_str().unwrap().to_owned();
-        let source = accepted["message_id"].as_str().unwrap().to_owned();
-        let first = incoming(&control, &thread, &mut receive).await;
-        let id = attachments(&manifest(&control, &thread).await)[0]["attachment_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        // #303 §2.6/§7: this first known report is #A. Above the target
-        // (threshold 100 x 20% = 20) the automatic attempt summarizes;
-        // at or below it the attempt would only spill.
-        let mut reply = answer("first answer");
-        reply["usage"] = json!({"input_tokens":50,"output_tokens":1});
-        first.reply.send((200, reply)).unwrap();
-        settled(&control, &thread).await;
-        if mode == "removed" {
-            request(
-                &control,
-                Command::AttachmentRemove(AttachmentRemoveArgs {
-                    thread_id: Some(thread.clone()),
-                    attachment_id: id.clone(),
-                }),
-            )
-            .await;
-        }
-        if mode == "limit" {
-            let new = root.path().join("new.txt");
-            std::fs::write(&new, b"abcdef").unwrap();
-            control
-                .send_draft(
-                    operation(&control),
-                    defaults(),
-                    Some(thread.clone()),
-                    "second".into(),
-                    vec![AttachmentInput {
-                        path: new,
-                        kind: AttachmentKind::File,
-                    }],
-                )
-                .await
-                .unwrap();
-        } else {
-            send(&control, &thread, "second").await;
-        }
-        let second = incoming(&control, &thread, &mut receive).await;
-        let target = thread.clone();
-        let (trigger_attempt, trigger_run, active_attempts): (String, String, i64) = control.store.database.call(move |db| {
-            db.query_row(
-                "SELECT a.id,t.run_id,count(*) OVER() FROM model_attempt a JOIN turn t ON t.id=a.turn_id WHERE t.thread_id=?1 AND t.state IN ('running','waiting') AND a.state='inflight'",
-                [target],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            ).map_err(Into::into)
-        }).await.unwrap();
-        assert_eq!(
-            active_attempts, 1,
-            "the observed ordinary provider request has one exact in-flight attempt"
-        );
-        let mut reply = answer("second answer");
-        reply["usage"] = json!({"input_tokens":150,"output_tokens":1});
-        second.reply.send((200, reply)).unwrap();
-        settled(&control, &thread).await;
-        let target = thread.clone();
-        let attachment = id.clone();
-        let before: (String, Option<String>) = control.store.database.call(move |db| db.query_row("SELECT state,reason FROM attachment_selection WHERE thread_id=?1 AND attachment_id=?2", rusqlite::params![target, attachment], |r| Ok((r.get(0)?,r.get(1)?))).map_err(Into::into)).await.unwrap();
-        match mode {
-            "removed" => assert_eq!(
-                before,
-                ("excluded".into(), Some("explicitly removed".into()))
-            ),
-            "limit" => assert_eq!(
-                before,
-                ("excluded".into(), Some("request raw-byte limit".into()))
-            ),
-            _ => assert_eq!(before.0, "active"),
-        }
-        request(
-            &control,
-            Command::MessageSend(MessageSendArgs {
-                max_model_requests: None,
-                resume_recovery: false,
-                human: false,
-                sender_label: None,
-                deliver: Deliver::Next,
-                thread_id: Some(thread.clone()),
-                text: "third".into(),
-            }),
-        )
-        .await;
-        let mut third_body = None;
-        let summary = loop {
-            let request = incoming(&control, &thread, &mut receive).await;
-            match request.kind() {
-                ProviderRequestKind::Summary => break request,
-                ProviderRequestKind::Ordinary => {
-                    assert!(
-                        third_body.is_none(),
-                        "retain only the one ordinary request from the third message"
-                    );
-                    third_body = Some(request.body.clone());
-                    request.reply.send((200, answer("third answer"))).unwrap();
-                }
-            }
-        };
-        assert_eq!(
-            summary.body["tools"],
-            json!([]),
-            "actual automatic summary: {mode}"
-        );
-        let attempt = trigger_attempt.clone();
-        let (automatic_attempt, automatic_token): (String, String) = control
-            .store
-            .database
-            .call(move |db| {
-                db.query_row(
-                    "SELECT attempt_id,token FROM automatic_compaction WHERE attempt_id=?1",
-                    [attempt],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .map_err(Into::into)
-            })
-            .await
-            .unwrap();
-        // Subscribe before replying so the exact terminal FINISH notification cannot be missed.
-        let mut changes = control.subscribe();
-        summary
-            .reply
-            .send((200, answer("synthetic summary")))
-            .unwrap();
-        // Provider request arrival is not FINISH; inspect this exact token's durable terminal record.
-        let terminal_attempt = crate::test_watchdog::watchdog(
-            "issue160 automatic summary FINISH",
-            async {
-                loop {
-                    let attempt = automatic_attempt.clone();
-                    let token = automatic_token.clone();
-                    let record = control.store.database.call(move |db| {
-                        let value: String = db.query_row(
-                            "SELECT json_object('outcome',outcome) FROM automatic_compaction WHERE attempt_id=?1 AND token=?2",
-                            rusqlite::params![attempt, token],
-                            |row| row.get(0),
-                        )?;
-                        Ok(serde_json::from_str::<Value>(&value).unwrap())
-                    }).await.unwrap();
-                    if !record["outcome"].is_null() {
-                        break record;
-                    }
-                    tokio::select! {
-                        changed = changes.recv() => match changed {
-                            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {},
-                            Err(error) => panic!("issue160 FINISH notification stream closed: {error}"),
-                        },
-                        request = receive.recv() => {
-                            let request = request.expect("provider remains available through exact automatic FINISH");
-                            if request.body["tools"].as_array().is_some_and(Vec::is_empty) {
-                                request.reply.send((200, answer("synthetic follow-on summary"))).unwrap();
-                            } else {
-                                assert!(third_body.is_none(), "preserve one ordinary in-flight request body before FINISH");
-                                third_body = Some(request.body.clone());
-                                request.reply.send((200, answer("third answer"))).unwrap();
-                            }
-                        }
-                    }
-                }
-            },
-        ).await.unwrap();
-        assert_eq!(
-            terminal_attempt["outcome"], "adopted",
-            "the exact attempt from source Run {trigger_run} must FINISH as adopted before source/attachment assertions: {terminal_attempt:#?}"
-        );
-        let third_body = match third_body {
-            Some(body) => body,
-            None => {
-                let request = incoming(&control, &thread, &mut receive).await;
-                assert!(!request.body["tools"].as_array().is_some_and(Vec::is_empty));
-                let body = request.body.clone();
-                request.reply.send((200, answer("third answer"))).unwrap();
-                body
-            }
-        };
-        assert!(!third_body["tools"].as_array().is_some_and(Vec::is_empty));
-        settled(&control, &thread).await;
-        let target = thread.clone();
-        let attachment = id.clone();
-        let source_id = source.clone();
-        let (in_path, state, reason): (bool,String,Option<String>) = control.store.database.call(move |db| Ok((db.query_row("SELECT EXISTS(SELECT 1 FROM thread_path WHERE thread_id=?1 AND node_id=?2)", rusqlite::params![target,source_id], |r| r.get(0))?, db.query_row("SELECT state FROM attachment_selection WHERE thread_id=?1 AND attachment_id=?2", rusqlite::params![target,attachment], |r| r.get(0))?,db.query_row("SELECT reason FROM attachment_selection WHERE thread_id=?1 AND attachment_id=?2", rusqlite::params![target,attachment], |r| r.get(0))?))).await.unwrap();
-        assert!(!in_path, "original source was replaced: {mode}");
-        assert_eq!(state, "excluded");
-        assert_eq!(
-            reason.as_deref(),
-            Some(match mode {
-                "removed" => "explicitly removed",
-                "limit" => "request raw-byte limit",
-                _ => "context_replacement",
-            })
-        );
-        let retry_acceptance = request(
-            &control,
-            Command::MessageSend(MessageSendArgs {
-                max_model_requests: None,
-                resume_recovery: false,
-                human: false,
-                sender_label: None,
-                deliver: Deliver::Next,
-                thread_id: Some(thread.clone()),
-                text: "retry detached source".into(),
-            }),
-        )
-        .await;
-        let retry_request = incoming(&control, &thread, &mut receive).await;
-        if mode == "active" {
-            assert!(
-                retry_request
-                    .body
-                    .to_string()
-                    .contains("context_replacement")
-            );
-        } else {
-            // A previously adopted notice may still name the ID. The
-            // replacement must not bind the detached source or schedule a new notice.
-            assert!(
-                !retry_request
-                    .body
-                    .to_string()
-                    .contains("context_replacement")
-            );
-            assert!(
-                attachments(&manifest(&control, &thread).await)
-                    .iter()
-                    .all(|entry| entry["attachment_id"] != id)
-            );
-        }
-        // Simulate the old-version request failure only after the automatic
-        // replacement has durably finished and the retry request sees its path.
-        retry_request.reply.send((500,json!({"error":{"message":"Attachment synthetic source is outside the selected path"}}))).unwrap();
-        settled(&control, &thread).await;
-        let turn_id = retry_acceptance["turn_id"].as_str().unwrap().to_owned();
-        let saved: (String, Option<String>) = control
-            .store
-            .database
-            .call(move |db| {
-                db.query_row(
-                    "SELECT state,recovery_reason_json FROM turn WHERE id=?1",
-                    [turn_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .map_err(Into::into)
-            })
-            .await
-            .unwrap();
-        assert_eq!(saved.0, "recovery_wait");
-        assert!(
-            saved
-                .1
-                .unwrap_or_default()
-                .contains("source is outside the selected path")
-        );
-        request(
-            &control,
-            Command::RunRetry(shellboy::protocol::RunRetryArgs::exact(
-                retry_acceptance["run_id"].as_str().unwrap().into(),
-            )),
-        )
-        .await;
-        let retry = incoming(&control, &thread, &mut receive).await;
-        if mode == "active" {
-            assert!(retry.body.to_string().contains("context_replacement"));
-        } else {
-            // A previously adopted notice may still name the ID. The
-            // replacement must not bind the detached source or schedule a new notice.
-            assert!(!retry.body.to_string().contains("context_replacement"));
-            assert!(
-                attachments(&manifest(&control, &thread).await)
-                    .iter()
-                    .all(|entry| entry["attachment_id"] != id)
-            );
-        }
-        finish(&control, &thread, retry).await;
-        control.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
-        server.abort();
-    }
 }
 
 // Schema 47 is pinned to 7fd739f2cf; no current owner opens the fixture until

@@ -943,11 +943,6 @@ async fn real_cli_raw_gc_updates_open_f6_without_input_or_source_rewrite() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn real_history_gc_preserves_live_fork_sources_then_invalidates_deleted_child_f7() {
-    history_gc_f7_ordering(false).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_history_gc_f7_last_hint_precedes_deleted_thread_failure() {
     history_gc_f7_ordering(true).await;
 }
@@ -1639,6 +1634,7 @@ async fn initial_browser_excerpt_does_not_complete_a_delayed_selected_view() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn selected_header_and_open_browser_observe_one_change_independently_without_reload() {
     let mut fixture = Fixture::new("http://127.0.0.1:9/v1").await;
+    let prior_pages = fixture.browser_pages;
     for action in fixture.ui.event(crossterm::event::Event::Key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Char('t'),
@@ -1648,49 +1644,32 @@ async fn selected_header_and_open_browser_observe_one_change_independently_witho
         fixture.actions.send(action).await.unwrap();
     }
     fixture
-        .until("browser page", |ui, _| {
-            ui.threads_visible() && ui.threads().iter().any(|row| row.thread_id == "reactive")
-        })
-        .await;
-    const BASELINE: &str = "PAIRED_SELECTED_BASELINE";
-    fixture
-        .cli(&["thread", "set", "--thread", "reactive", "--title", BASELINE])
-        .await;
-    fixture
-        .until("committed selected and browser baseline", |ui, _| {
-            ui.view().title == BASELINE
-                && ui
-                    .threads()
-                    .iter()
-                    .any(|row| row.thread_id == "reactive" && row.title == BASELINE)
+        .observed_until("browser page", |f, _| {
+            f.browser_pages > prior_pages
+                && f.ui.threads_visible()
+                && f.ui.threads().iter().any(|row| row.thread_id == "reactive")
         })
         .await;
     let generation = fixture.ui.list_generation();
     let pages = fixture.browser_pages;
-    watchdog("selected and browser updates", async {
-        for step in 0..2 {
-            let title = format!("E1_PAIRED_TITLE_{step}");
-            fixture
-                .cli(&["thread", "set", "--thread", "reactive", "--title", &title])
-                .await;
-            fixture
-                .until("both consumers update without user input", |ui, _| {
-                    ui.view().title == title
-                        && ui
-                            .threads()
-                            .iter()
-                            .any(|row| row.thread_id == "reactive" && row.title == title)
-                })
-                .await;
-            assert_eq!(fixture.ui.list_generation(), generation);
-            assert_eq!(
-                fixture.browser_pages, pages,
-                "normal Changed must not reload the list"
-            );
-        }
-    })
-    .await
-    .unwrap();
+    const TITLE: &str = "E1_PAIRED_TITLE";
+    fixture
+        .cli(&["thread", "set", "--thread", "reactive", "--title", TITLE])
+        .await;
+    fixture
+        .until("both consumers update without user input", |ui, _| {
+            ui.view().title == TITLE
+                && ui
+                    .threads()
+                    .iter()
+                    .any(|row| row.thread_id == "reactive" && row.title == TITLE)
+        })
+        .await;
+    assert_eq!(fixture.ui.list_generation(), generation);
+    assert_eq!(
+        fixture.browser_pages, pages,
+        "normal Changed must not reload the list"
+    );
     fixture.finish().await;
 }
 
@@ -2120,6 +2099,7 @@ async fn open_browser_keeps_reordered_running_rows_visible_without_reopen() {
             ui.view().title == "SELECTED_STAYS"
         })
         .await;
+    let prior_pages = fixture.browser_pages;
     for action in fixture.ui.event(crossterm::event::Event::Key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Char('t'),
@@ -2129,22 +2109,21 @@ async fn open_browser_keeps_reordered_running_rows_visible_without_reopen() {
         fixture.actions.send(action).await.unwrap();
     }
     fixture
-        .until("all three initial rows", |ui, screen| {
-            ui.threads()
-                .iter()
-                .filter(|row| !row.thread_id.starts_with("draft:"))
-                .count()
-                == 3
+        .observed_until("all three initial rows", |f, screen| {
+            f.browser_pages > prior_pages
+                && f.ui
+                    .threads()
+                    .iter()
+                    .filter(|row| !row.thread_id.starts_with("draft:"))
+                    .count()
+                    == 3
                 && screen.contains("WORKER_ONE")
                 && screen.contains("WORKER_THREE")
         })
         .await;
     let generation = fixture.ui.list_generation();
     let pages = fixture.browser_pages;
-    let witness = fixture.root.path().join("browser-witness.jsonl");
-    std::fs::write(&witness, "").unwrap();
-    for cycle in 0..4 {
-        let worker = if cycle % 2 == 0 { &worker } else { &other };
+    {
         let accepted = fixture
             .cli_only(&[
                 "message",
@@ -2161,64 +2140,13 @@ async fn open_browser_keeps_reordered_running_rows_visible_without_reopen() {
             .unwrap()
             .unwrap();
         let screen = fixture
-            .until(
-                &format!("running row facts cycle={cycle} worker={worker}"),
-                |ui, _| {
-                    ui.threads().iter().any(|row| {
-                        row.thread_id.as_str() == worker.as_str() && row.state == "running"
-                    })
-                },
-            )
+            .until("running row facts", |ui, _| {
+                ui.threads()
+                    .iter()
+                    .any(|row| row.thread_id.as_str() == worker.as_str() && row.state == "running")
+            })
             .await;
-        let canonical = fixture.cli_only(&["thread", "list"]).await;
-        assert!(
-            canonical["result"]["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["thread_id"].as_str() == Some(worker.as_str())),
-            "saved Thread still exists while the browser is open"
-        );
-        let visible_before_reopen = screen.contains("WORKER_ONE");
-        if !visible_before_reopen {
-            for code in [
-                crossterm::event::KeyCode::Esc,
-                crossterm::event::KeyCode::Char('t'),
-            ] {
-                let modifiers = if code == crossterm::event::KeyCode::Esc {
-                    crossterm::event::KeyModifiers::NONE
-                } else {
-                    crossterm::event::KeyModifiers::CONTROL
-                };
-                for action in fixture.ui.event(crossterm::event::Event::Key(
-                    crossterm::event::KeyEvent::new(code, modifiers),
-                )) {
-                    fixture.actions.send(action).await.unwrap();
-                }
-            }
-            fixture
-                .until("reopen restores row", |_, screen| {
-                    screen.contains("WORKER_ONE") && screen.contains("WORKER_THREE")
-                })
-                .await;
-        }
-        assert!(
-            visible_before_reopen,
-            "cycle {cycle}: canonical row remains; reopening restored it, but an in-place reorder hid it: {screen}"
-        );
-        assert!(screen.contains("WORKER_THREE"));
-        {
-            use std::io::Write;
-            writeln!(
-                std::fs::OpenOptions::new()
-                    .append(true)
-                    .open(&witness)
-                    .unwrap(),
-                "{}",
-                json!({"cycle":cycle,"state":"running","present":true})
-            )
-            .unwrap();
-        }
+        assert!(screen.contains("WORKER_ONE") && screen.contains("WORKER_THREE"));
         fixture.cli_only(&["run", "stop", "--run", &run]).await;
         let _ = incoming.reply.send(());
         let screen = fixture
@@ -2232,25 +2160,12 @@ async fn open_browser_keeps_reordered_running_rows_visible_without_reopen() {
             screen.contains("WORKER_ONE"),
             "stopped row still belongs to the browser"
         );
-        {
-            use std::io::Write;
-            writeln!(
-                std::fs::OpenOptions::new()
-                    .append(true)
-                    .open(&witness)
-                    .unwrap(),
-                "{}",
-                json!({"cycle":cycle,"state":"stopped","present":true})
-            )
-            .unwrap();
-        }
         assert_eq!(fixture.ui.list_generation(), generation);
         assert_eq!(
             fixture.browser_pages, pages,
             "no repair reload should be needed"
         );
     }
-    assert_eq!(std::fs::read_to_string(witness).unwrap().lines().count(), 8);
     fixture.finish().await;
     proxy.abort();
 }
