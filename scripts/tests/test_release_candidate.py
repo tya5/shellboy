@@ -64,7 +64,9 @@ class FakeGitHub:
     def ci_runs(self, sha): return [self.ci]
     def jobs(self, identifier, attempt):
         names = rc.REQUIRED_JOBS if identifier != 20 else {
-            'check (ubuntu-latest)', 'check (macos-latest)', 'check (windows-latest)'}
+            'check (ubuntu-latest)', 'check (ubuntu-latest shard 2)',
+            'check (macos-latest)', 'check (macos-latest shard 2)', 'check (macOS DB observation)',
+            'check (windows-latest)', 'check (windows-latest shard 2)'}
         return [{'name': name, 'conclusion': 'success' if identifier != 20 or self.ci_pass else 'failure'} for name in names]
     def run(self, identifier):
         current = dict(self.ci if identifier == 20 else next(r for r in self.runs_data if r['id'] == identifier))
