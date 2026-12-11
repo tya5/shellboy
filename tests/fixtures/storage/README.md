@@ -22,7 +22,8 @@ shipped schema 8, so no publicly shipped database can be left at those cuts.
 The old convergence matrix included unreleased v12; v12 remains only as the
 synthetic input to the separate positive-vs-unknown admission conversion
 witness. The five-way empty recovery matrix asserted only a repeated ledger
-result; v24-to-current still exercises that sequence and the tool-group crash
+result; v24-to-current now checks saved rows through restart instead of comparing
+empty DDL strings, and the tool-group crash
 recovery suite checks the recovered data and idempotence.
 
 The following reproduces the snapshots from the pinned source checkout using
