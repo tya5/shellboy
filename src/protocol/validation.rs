@@ -1654,8 +1654,8 @@ impl Validate for Command {
                 if a.backend_session.as_ref().is_some_and(|s| s.len() > 8192) {
                     return Err(invalid("backend session exceeds byte limit"));
                 }
-                if let Some(selection) = &a.reported_selection {
-                    if (selection.model.is_none() && selection.effort.is_none())
+                if let Some(selection) = &a.reported_selection
+                    && ((selection.model.is_none() && selection.effort.is_none())
                         || [selection.model.as_deref(), selection.effort.as_deref()]
                             .into_iter()
                             .flatten()
@@ -1663,12 +1663,11 @@ impl Validate for Command {
                                 value.len() > 256
                                     || value.trim().is_empty()
                                     || value.chars().any(char::is_control)
-                            })
-                    {
-                        return Err(invalid(
-                            "Invalid reported selection: expected one or two nonblank strings of up to 256 bytes without control characters",
-                        ));
-                    }
+                            }))
+                {
+                    return Err(invalid(
+                        "Invalid reported selection: expected one or two nonblank strings of up to 256 bytes without control characters",
+                    ));
                 }
                 if let Some(u) = a.usage
                     && [
