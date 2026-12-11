@@ -2132,6 +2132,37 @@ mod tests {
             control.start().await.unwrap();
             assert!(control.agent_handlers.entries.lock().await.is_empty());
             let invoke = |command| crate::ipc::call(&data, command, None, None);
+            let read_hash = || async {
+                invoke(Command::ConfigGet(crate::protocol::ConfigGetArgs {})).await.unwrap().result.unwrap()
+                    ["file"]["content_hash"].as_str().unwrap().to_owned()
+            };
+            let observed = read_hash().await;
+            let stored = invoke(Command::CredentialsSet(crate::protocol::CredentialsSetArgs {
+                connection: "model".into(), value: "fixture-key-only".into(),
+            })).await.unwrap();
+            assert!(stored.ok);
+            let config_path = root.path().join("config.toml");
+            let original = std::fs::read_to_string(&config_path).unwrap();
+            std::fs::write(&config_path, format!("{original}\n# changed observation\n")).unwrap();
+            let current = read_hash().await;
+            assert_ne!(observed, current);
+            let guarded_clear = |expected_hash| Command::CredentialsClear(crate::protocol::CredentialsClearArgs {
+                connection: "model".into(), expected_hash: Some(expected_hash),
+            });
+            for command in [false, true].map(|try_reply| Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
+                connection: Some("fixture".into()), expected_hash: Some(observed.clone()), try_reply, ..Default::default()
+            })).into_iter().chain([guarded_clear(observed)]) {
+                let response = invoke(command).await.unwrap();
+                let error = response.error.unwrap();
+                assert_eq!(error.code, ErrorCode::OperationConflict);
+                let details = error.details.unwrap();
+                assert_eq!(details["reason"], "expected_hash_changed");
+                assert_eq!(details["current"], current);
+                assert_eq!(details["request_may_have_been_applied"], false);
+            }
+            assert!(control.agent_handlers.entries.lock().await.is_empty());
+            let cleared = invoke(guarded_clear(current)).await.unwrap().result.unwrap();
+            assert_eq!(cleared["cleared"], true);
             let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None })).await.unwrap();
             let created = created.result.unwrap_or_else(|| panic!("{:?}", created.error));
             let thread = created["thread_id"].as_str().unwrap().to_owned();
@@ -2213,8 +2244,9 @@ mod tests {
                 if index == 2 {
                     assert_eq!(catalog().await.unwrap().result.unwrap()["models"], json!([]));
                 }
+                let hash = read_hash().await;
                 let check = |try_reply| Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
-                    connection: Some("fixture".into()), try_reply, ..Default::default()
+                    connection: Some("fixture".into()), expected_hash: Some(hash.clone()), try_reply, ..Default::default()
                 });
                 let reply = crate::ipc::call(&data, check(index == 1), None, None).await.unwrap();
                 let operation = reply.operation_id;

@@ -205,6 +205,7 @@ fn set(connection: &str, value: &str) -> Command {
 }
 fn clear(connection: &str) -> Command {
     Command::CredentialsClear(CredentialsClearArgs {
+        expected_hash: None,
         connection: connection.into(),
     })
 }

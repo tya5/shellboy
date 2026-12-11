@@ -804,9 +804,24 @@ impl Control {
                 {
                     return Ok(saved);
                 }
+                use super::credential_ops::GuardedCheck;
+                let selected = if args.expected_hash.is_some() {
+                    Some(self.select_guarded_check(args.clone()).await?)
+                } else {
+                    None
+                };
+                let (agent, prepared) = match selected {
+                    Some(GuardedCheck::Agent(generation)) => (Some(generation), None),
+                    Some(GuardedCheck::Http(test)) => (None, Some(test)),
+                    None => (
+                        args.connection
+                            .as_deref()
+                            .and_then(|name| self.store.clients.snapshot().agent(name).cloned()),
+                        None,
+                    ),
+                };
                 if let Some(connection) = args.connection.as_deref()
-                    && let Some(generation) =
-                        self.store.clients.snapshot().agent(connection).cloned()
+                    && let Some(generation) = agent
                 {
                     if args.post_model.is_some() || caller.is_some() {
                         return Err(ApiError::new(
@@ -828,7 +843,7 @@ impl Control {
                         "try_reply requires a saved agent connection",
                     ))
                 } else {
-                    self.connection_test(args, disconnected).await
+                    self.connection_test(args, disconnected, prepared).await
                 }
             }
             Command::AgentTurnWait(args) => {
