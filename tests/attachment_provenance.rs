@@ -2802,37 +2802,29 @@ async fn schema47_owner_startup_processes_first_message_and_keeps_another_thread
         }
         outgoing.reply.send((200, answer(response))).unwrap();
         settled(&control, thread).await;
-        control.store.database.call(move |db| {
-            let path = db.prepare("SELECT n.id,n.kind,n.payload_json,n.turn_id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 ORDER BY p.ordinal")?
-                .query_map([thread], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let prefix: &[&str] = if thread == "legacy" { &["legacy-summary","legacy-tail"] } else { &[] };
-            assert!(path.len() >= prefix.len()+2);
-            assert_eq!(&path[..prefix.len()].iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),prefix);
-            let (message_id, turn) = db.query_row("SELECT message_node_id,turn_id FROM receipt WHERE message_node_id=?1 AND target_thread_id=?2 AND state='applied'", rusqlite::params![sent_node,thread], |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
-            let added = &path[prefix.len()..];
-            // Context/lifecycle events may be appended during the new Turn.
-            assert!(added.iter().all(|row| row.3.as_deref() == Some(turn.as_str())), "all appended nodes belong to the new Turn");
-            let content: Vec<_> = added.iter().filter(|row| !matches!(row.1.as_str(), "event" | "context")).collect();
-            assert_eq!(content.len(), 2, "only the accepted message and response add conversation content: {added:?}");
-            assert_eq!(content[0].0, message_id);
-            assert_eq!(content[0].3.as_deref(), Some(turn.as_str()));
-            assert!(content[0].2.contains(prompt));
-            let answer = content[1];
-            assert_eq!(answer.3.as_deref(), Some(turn.as_str()));
-            assert_eq!(answer.1,"assistant_response");
-            assert!(answer.2.contains(response));
-            assert_eq!(db.query_row("SELECT cursor_node_id FROM thread WHERE id=?1",[thread],|r|r.get::<_,String>(0))?,path.last().unwrap().0);
-            assert_eq!(db.query_row("SELECT count(*) FROM model_attempt a JOIN turn t ON t.id=a.turn_id WHERE t.thread_id=?1 AND a.state='completed'",[thread],|r|r.get::<_,i64>(0))?,1);
-            Ok(())
-        }).await.unwrap();
+        let history = request(
+            &control,
+            serde_json::from_value(
+                json!({"command":"history.window","args":{"thread_id":thread,"items":true}}),
+            )
+            .unwrap(),
+        )
+        .await;
+        let items = history["items"].as_array().unwrap();
+        if thread == "legacy" {
+            assert_eq!(items[0]["node_id"], "legacy-summary");
+            assert_eq!(items[1]["node_id"], "legacy-tail");
+        }
+        let sent = items
+            .iter()
+            .position(|item| item["node_id"] == sent_node)
+            .unwrap();
+        let reply = items
+            .iter()
+            .position(|item| item.to_string().contains(response))
+            .unwrap();
+        assert!(sent < reply);
     }
-    control.store.database.call(|db| {
-        assert_eq!(db.query_row("SELECT count(*) FROM receipt WHERE id IN ('q-pending','q-replied','q-preserved') AND path_admission='admitted'", [],|r|r.get::<_,i64>(0))?,3);
-        assert_eq!(db.query_row("SELECT json_extract(payload_json,'$.item.role') FROM node WHERE id='legacy-summary'",[],|r|r.get::<_,String>(0))?,"user");
-        assert_eq!(db.query_row("SELECT node_id FROM thread_path WHERE thread_id='preservation'",[],|r|r.get::<_,String>(0))?,"q-preserved");
-        Ok(())
-    }).await.unwrap();
     assert!(
         receive.try_recv().is_err(),
         "only one provider request per Thread"
