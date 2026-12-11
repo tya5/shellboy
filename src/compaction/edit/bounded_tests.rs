@@ -241,16 +241,18 @@ async fn explicit_range_is_sent_as_one_summary_request() {
     let root = tempfile::tempdir().unwrap();
     let log = root.path().join("requests.jsonl");
     let (f, server) = setup(vec!["Final state; exact sources retained".into()], &log).await;
-    for i in 0..3 {
-        f.text(&format!("n{i}"), &"x".repeat(1_024)).await;
+    let markers = ["copper ledger", "indigo stamp", "cedar drawer"];
+    for (i, marker) in markers.iter().enumerate() {
+        f.text(&format!("n{i}"), &format!("{marker} {}", "x".repeat(1_024)))
+            .await;
     }
     let result = edit(&f, &args("n2")).await.unwrap();
     assert_eq!(result.compact.model_requests, Some(1));
     assert_eq!(lines(&log), 1);
     let request: Value = serde_json::from_str(&std::fs::read_to_string(&log).unwrap()).unwrap();
     let prompt = request["input"][1]["content"][0]["text"].as_str().unwrap();
-    for i in [0, 1, 2] {
-        assert!(prompt.contains(&format!("Node n{i} ")), "{i}");
+    for marker in markers {
+        assert!(prompt.contains(marker), "missing source text: {marker}");
     }
     assert!(result.after_characters < result.before_characters);
     finish(f, server).await;

@@ -1750,36 +1750,45 @@ async fn ordinary_history_gc_preserves_submitted_draft_identity() {
             "draft_revision_submitted"
         );
     }
-    let mut cursor = None;
-    let mut records = Vec::new();
-    loop {
-        let page = store
-            .execute(
-                Request::new(
-                    "fixture:gc-draft-list",
-                    Command::DraftList(DraftListArgs {
-                        thread_id: Some("t".into()),
-                        kind: DraftListKind::Submitted,
-                        limit: 100,
-                        cursor,
-                    }),
-                ),
-                None,
-            )
-            .await
-            .unwrap()
-            .result;
-        let page: DraftListPage = serde_json::from_value(page).unwrap();
-        records.extend(page.items);
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            break;
+    let mut records = crate::test_watchdog::watchdog("submitted draft pages finish", async {
+        let mut cursor = None;
+        let mut records = std::collections::BTreeMap::new();
+        loop {
+            let response = store
+                .execute(
+                    Request::new(
+                        "fixture:gc-draft-list",
+                        Command::DraftList(DraftListArgs {
+                            thread_id: Some("t".into()),
+                            kind: DraftListKind::Submitted,
+                            limit: 1,
+                            cursor,
+                        }),
+                    ),
+                    None,
+                )
+                .await
+                .unwrap();
+            let page: DraftListPage = serde_json::from_value(response.result).unwrap();
+            for record in page.items {
+                let DraftRecord::Submitted { operation_id, .. } = &record else {
+                    panic!("unexpected draft record: {record:?}");
+                };
+                assert!(records.insert(operation_id.clone(), record).is_none());
+            }
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return records;
+            }
         }
-        assert!(records.len() < 2, "draft list cursor must advance");
-    }
-    assert_eq!(records.len(), 2);
-    for (n, record) in records.into_iter().rev().enumerate() {
+    })
+    .await
+    .unwrap();
+    for n in 0..2 {
         let op = format!("old-op-{n:03}");
+        let record = records
+            .remove(&op)
+            .expect("submitted operation remains listed");
         assert_eq!(
             record,
             DraftRecord::Submitted {
@@ -1808,5 +1817,9 @@ async fn ordinary_history_gc_preserves_submitted_draft_identity() {
         assert_eq!(message["message_id"], op);
         assert_eq!(message["thread_id"], "t");
     }
+    assert!(
+        records.is_empty(),
+        "unexpected submitted operations: {records:?}"
+    );
     store.database.shutdown().await.unwrap();
 }

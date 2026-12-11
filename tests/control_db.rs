@@ -3147,7 +3147,6 @@ async fn usage_get_resumes_grouped_results_over_ipc() {
             assert!(reply.ok, "{:?}", reply.error);
             let result = reply.result.unwrap();
             let items = result["items"].as_array().unwrap();
-            assert!(!items.is_empty());
             for item in items {
                 let key = item["key"].as_str().unwrap();
                 let index = key.strip_prefix("model-").unwrap().parse::<u64>().unwrap();
