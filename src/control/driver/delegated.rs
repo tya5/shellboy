@@ -261,7 +261,7 @@ pub(super) async fn drive(
     let loaded = {
         let thread = snapshot.thread.clone();
         let turn = snapshot.turn.clone();
-        control.store.database.call(move |db| {
+        crate::control::db::read_only(&control.store.database, "AgentTurnGrant", move |db| {
             let session = db.query_row("SELECT backend_session FROM thread WHERE id=?1", [&thread], |r| r.get::<_, Option<String>>(0))?;
             // The delegated adoption receipt also predates persisted session bindings.
             let had_continuity = session.is_some() || db.query_row(
@@ -282,7 +282,7 @@ pub(super) async fn drive(
                 input.push(serde_json::from_str::<Value>(raw).map_err(|_| invalid("Agent input is not JSON"))?);
             }
             Ok((session, had_continuity, input))
-        }).await.map_err(storage_error)
+        }).await
     };
     let (session, had_continuity, input) = match loaded {
         Ok(input) => input,
