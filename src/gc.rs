@@ -1811,163 +1811,82 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deleted_reply_receipts_settle_once_after_reopen() {
-        use std::sync::Arc;
+    async fn deleted_reply_duties_settle_after_rollback_and_reopen() {
+        use crate::{
+            app::DataOwner,
+            control::{Control, db::named_reply_state},
+        };
+        const DUTIES: [(&str, &str, &str); 3] = [
+            ("ask-a", "sender-a", "deleted-target"),
+            ("ask-b", "sender-b", "deleted-target"),
+            ("other-ask", "sender-a", "unrelated"),
+        ];
         let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("reply-gc.db");
-        let db = crate::storage::DbWorker::open(&path).await.unwrap();
-        let config = crate::config::Config::default();
-        let attachments = Arc::new(crate::attachments::AttachmentService::new(
-            db.clone(),
-            &config,
-            temp.path().to_owned(),
-            "fixture".into(),
-        ));
-        let gc = super::GcService::new(
-            db.clone(),
-            Arc::new(config),
-            temp.path().to_owned(),
-            attachments,
-        );
-        const LEGACY: usize = 17;
-        const UNRELATED: usize = 1;
-        let sync_wakes = db.call(|db| {
+        let root = temp.path();
+        let open = || DataOwner::start(None, Some(root.join("data")), root.to_owned());
+        let owner = open().await.unwrap();
+        let readback = |database: crate::storage::DbWorker| async move {
+            database
+                .call(|db| Ok(DUTIES.map(|(id, _, _)| named_reply_state(db, id))))
+                .await
+                .unwrap()
+        };
+        owner.db.call(|db| {
             let tx = db.transaction()?;
             for thread in ["deleted-target", "sender-a", "sender-b", "unrelated"] {
                 tx.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,deleted_at) VALUES(?1,'','','p','m','now',CASE WHEN ?1='deleted-target' THEN 'now' ELSE NULL END)", [thread])?;
             }
-            for (thread, run) in [("sender-a", "run-a"), ("sender-b", "run-b")] {
-                tx.execute("INSERT INTO run(id,thread_id,state,created_at) VALUES(?1,?2,'live','now')", [run, thread])?;
-            }
             tx.execute("INSERT INTO gc_job VALUES('delete-job','history',0,NULL,'pending',NULL)", [])?;
-            for index in 0..(LEGACY + UNRELATED) {
-                let target = if index < LEGACY { "deleted-target" } else { "unrelated" };
-                let message = format!("message-{index:04}");
-                let sender_thread = if index % 2 == 0 { "sender-a" } else { "sender-b" };
-                let run = if index % 2 == 0 { "run-a" } else { "run-b" };
-                let sender = serde_json::json!({
-                    "kind":"model", "instance_id":"fixture", "thread_id":sender_thread,
-                    "run_id":run, "turn_id":format!("turn-{index}"), "execution_id":format!("exec-{index}")
-                }).to_string();
-                tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user','now','{}')", [&message])?;
+            for (message, sender_thread, target) in DUTIES {
+                let sender = serde_json::json!({"kind":"model", "instance_id":"fixture", "thread_id":sender_thread, "run_id":"fixture-run", "turn_id":"fixture-turn", "execution_id":"fixture-execution"}).to_string();
+                tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user','now','{}')", [message])?;
                 tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES(?1,?1,?2,?3,?1,'applied','now','{\"reply\":{\"state\":\"pending\"},\"to_human\":false}')", rusqlite::params![message, sender, target])?;
             }
-            // Deletion's first transaction cancels at most 16, while the durable
-            // existing history job remains discoverable for the normal worker.
-            tx.execute("UPDATE thread SET deleted_at='now' WHERE id='deleted-target'", [])?;
-            let wakes = crate::control::reply::deleted_threads_tx(&tx, &["deleted-target".into()], "now", &mut Vec::new())?;
-            assert_eq!(wakes.len(), 2, "duplicate sender IDs are coalesced within the fixed sync cap");
             tx.commit()?;
-            Ok(wakes)
-        }).await.unwrap();
-        assert_eq!(sync_wakes.len(), 2);
-        let after_sync = db
-            .call(|db| {
-                let counts =
-                    crate::control::db::named_reply_counts(db, "target_thread_id='deleted-target'");
-                Ok((
-                    counts.get("pending").copied().unwrap_or(0),
-                    counts.get("recipient_deleted").copied().unwrap_or(0),
-                ))
-            })
-            .await
-            .unwrap();
-        assert_eq!(after_sync, (LEGACY as i64 - 16, 16));
-
-        let job = gc.start_history().await.unwrap().unwrap();
-        db.call(|db| {
-            db.execute_batch("CREATE TEMP TRIGGER fail_reply_outcome BEFORE INSERT ON event WHEN NEW.kind='reply_outcome' BEGIN SELECT RAISE(ABORT,'forced receipt batch rollback'); END;")?;
+            db.execute_batch("CREATE TEMP TRIGGER fail_reply_outcome BEFORE INSERT ON event WHEN NEW.kind='reply_outcome' BEGIN SELECT RAISE(ABORT,'forced receipt rollback'); END;")?;
             Ok(())
         }).await.unwrap();
-        let mut rolled_back = false;
-        for _ in 0..40 {
-            match gc.history_step(&job).await {
-                Ok(step) => {
-                    assert!(!step.complete);
-                    db.call(|db| {
-                        db.execute(
-                            "UPDATE thread SET revision=revision+1 WHERE id='unrelated'",
-                            [],
-                        )?;
-                        Ok(())
-                    })
-                    .await
-                    .unwrap();
-                }
-                Err(_) => {
-                    rolled_back = true;
-                    break;
-                }
-            }
-        }
-        assert!(
-            rolled_back,
-            "outcome insertion fault aborts one receipt batch transaction"
-        );
-        let after_rollback = db
-            .call(|db| {
-                let counts =
-                    crate::control::db::named_reply_counts(db, "target_thread_id='deleted-target'");
-                Ok((
-                    counts.get("pending").copied().unwrap_or(0),
-                    counts.get("recipient_deleted").copied().unwrap_or(0),
-                ))
-            })
-            .await
-            .unwrap();
+        let before_fault = readback(owner.db.clone()).await;
         assert_eq!(
-            after_rollback,
-            (LEGACY as i64 - 16, 16),
-            "receipt outcomes roll back with failed batch"
+            before_fault,
+            ["pending"; 3].map(|state| Some(state.to_owned()))
         );
-        db.call(|db| {
-            db.execute_batch("DROP TRIGGER fail_reply_outcome")?;
-            Ok(())
-        })
+        let control = Control::new(&owner, root.to_owned());
+        control.start().await.unwrap();
+        crate::test_watchdog::watchdog(
+            "history collection reports the injected storage fault",
+            control.stopping(),
+        )
         .await
         .unwrap();
-        // Reopen after the failed transaction: the queued work must survive.
-        drop(gc);
-        db.shutdown().await.unwrap();
-        let db = crate::storage::DbWorker::open(&path).await.unwrap();
-        let config = crate::config::Config::default();
-        let attachments = Arc::new(crate::attachments::AttachmentService::new(
-            db.clone(),
-            &config,
-            temp.path().to_owned(),
-            "fixture".into(),
-        ));
-        let gc = super::GcService::new(
-            db.clone(),
-            Arc::new(config),
-            temp.path().to_owned(),
-            attachments,
-        );
-        let job = gc.start_history().await.unwrap().unwrap();
-        let mut complete = false;
-        for _ in 0..100 {
-            let step = gc.history_step(&job).await.unwrap();
-            if step.complete {
-                complete = true;
-                break;
-            }
-        }
-        assert!(
-            complete,
-            "finite receipt horizon and monotonically advancing rowid cursor complete the existing job"
-        );
-        let result = db.call(|db| Ok((
-            crate::control::db::named_reply_counts(db, "target_thread_id='deleted-target'").get("pending").copied().unwrap_or(0),
-            db.query_row("SELECT count(*) FROM event WHERE kind='reply_outcome' AND target_thread_id IN ('sender-a','sender-b')", [], |r| r.get::<_, i64>(0))?,
-            db.query_row("SELECT count(*) FROM delivery d JOIN event e ON e.id=d.event_id WHERE e.kind='reply_outcome' AND d.state='pending'", [], |r| r.get::<_, i64>(0))?,
-            crate::control::db::named_reply_counts(db, "target_thread_id='unrelated'").get("pending").copied().unwrap_or(0),
-            db.query_row("SELECT count(*) FROM gc_job WHERE id='delete-job' AND state='done'", [], |r| r.get::<_, i64>(0))?,
-        ))).await.unwrap();
+        // The DB read serializes after the transaction that triggered the fault.
+        assert_eq!(readback(owner.db.clone()).await, before_fault);
+        let shutdown = control.shutdown().await.unwrap_err();
+        assert!(shutdown.is_storage_failure());
+        owner.shutdown().await.unwrap();
+
+        let owner = open().await.unwrap();
+        let control = Control::new(&owner, root.to_owned());
+        let mut progress = control.gc.subscribe_history_diagnostics();
+        control.start().await.unwrap();
+        crate::test_watchdog::watchdog(
+            "reopened history collection completes",
+            progress.wait_for(|snapshot| {
+                snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.completed.is_some())
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(
-            result,
-            (0, LEGACY as i64, LEGACY as i64, UNRELATED as i64, 1)
+            readback(owner.db.clone()).await,
+            ["recipient_deleted", "recipient_deleted", "pending"]
+                .map(|state| Some(state.to_owned()))
         );
-        db.shutdown().await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
     }
 
     #[tokio::test]

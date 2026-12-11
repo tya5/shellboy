@@ -2810,18 +2810,33 @@ async fn schema47_owner_startup_processes_first_message_and_keeps_another_thread
             .unwrap(),
         )
         .await;
-        let items = history["items"].as_array().unwrap();
+        use shellboy_protocol::history_reply::{HistoryItem, HistoryWindow};
+        let items = serde_json::from_value::<HistoryWindow>(history)
+            .unwrap()
+            .items;
         if thread == "legacy" {
-            assert_eq!(items[0]["node_id"], "legacy-summary");
-            assert_eq!(items[1]["node_id"], "legacy-tail");
+            assert_eq!(items[0].node_id, "legacy-summary");
+            assert_eq!(items[1].node_id, "legacy-tail");
         }
         let sent = items
             .iter()
-            .position(|item| item["node_id"] == sent_node)
+            .position(|item| item.node_id == sent_node)
             .unwrap();
         let reply = items
             .iter()
-            .position(|item| item.to_string().contains(response))
+            .position(|item| {
+                item.kind == "assistant_response"
+                    && item
+                        .item_projection
+                        .as_ref()
+                        .and_then(|projection| projection.items.as_deref())
+                        .is_some_and(|items| {
+                            items.iter().any(|item| {
+                                matches!(item,
+                    HistoryItem::Text { text, text_complete: true, .. } if text == response)
+                            })
+                        })
+            })
             .unwrap();
         assert!(sent < reply);
     }
