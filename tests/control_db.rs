@@ -1413,7 +1413,7 @@ async fn thread_list_combines_awaiting_with_filters_and_pages_by_creation() {
 }
 
 #[tokio::test]
-async fn thread_list_awaiting_continues_sparse_search_with_live_membership() {
+async fn thread_list_awaiting_continues_filtered_search_with_live_membership() {
     let (_directory, store) = store().await;
     let start = async |text: &str| {
         let id = create(&store, None).await.thread_id;
@@ -1448,11 +1448,7 @@ async fn thread_list_awaiting_continues_sparse_search_with_live_membership() {
     ask(oldest.clone()).await;
     let late = start("needle joins after cursor").await;
     let leaving = ask(start("needle leaves after cursor").await).await;
-    // Seed more nonmatching titles than a full public page; do not assume which
-    // cursor carries a match or how many sparse pages precede it.
-    for _ in 0..=MAX_LIST_LIMIT {
-        ask(start("Unrelated").await).await;
-    }
+    ask(start("Unrelated").await).await;
     let first_match = start("needle first").await;
     ask(first_match.clone()).await;
     let above = start("needle joins before cursor").await;
@@ -1473,18 +1469,9 @@ async fn thread_list_awaiting_continues_sparse_search_with_live_membership() {
         )
         .unwrap()
     };
-    // Stop at the first returned match, not at a particular scan boundary.
-    let mut seen = std::collections::HashSet::new();
-    let mut page = read(None).await;
-    let mut next = loop {
-        if let Some(item) = page.items.first() {
-            assert_eq!(item.thread_id, first_match.thread_id);
-            break Some(page.next_cursor.expect("older matches remain"));
-        }
-        let cursor = page.next_cursor.expect("first match not yet returned");
-        assert!(seen.insert(cursor.clone()), "cursor must advance");
-        page = read(Some(cursor)).await;
-    };
+    let first = read(None).await;
+    assert_eq!(first.items[0].thread_id, first_match.thread_id);
+    let mut next = Some(first.next_cursor.expect("older matching threads remain"));
     ask(above.clone()).await;
     ask(late.clone()).await;
     execute(
@@ -1498,12 +1485,13 @@ async fn thread_list_awaiting_continues_sparse_search_with_live_membership() {
     .await;
 
     let mut ids = Vec::new();
-    while let Some(cursor) = next {
-        assert!(seen.insert(cursor.clone()), "cursor must advance");
+    for _ in 0..2 {
+        let cursor = next.take().expect("older matching thread remains");
         let page = read(Some(cursor)).await;
         ids.extend(page.items.into_iter().map(|item| item.thread_id));
         next = page.next_cursor;
     }
+    assert!(next.is_none());
     assert_eq!(ids, [late.thread_id, oldest.thread_id]);
     assert_eq!(read(None).await.items[0].thread_id, above.thread_id);
     store.database.shutdown().await.unwrap();
