@@ -1138,7 +1138,7 @@ the reply ID and omits the stale position. Use the
 current owner-qualified `history.window` placement for a selected cut.
 Success-only attachment notices reserve their preceding ordinals and appear only
 with successful adoption. An unconsumed send belongs in the Outbox, not the
-transcript. See [the wire change](protocol-versions/next-622.md).
+transcript. See [the wire change](protocol-versions/109.md).
 
 Owners advertise `history.window.placement` for this extension. An owner
 without that capability continues to serve ordinary `history.window` reads.
