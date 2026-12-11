@@ -1,5 +1,12 @@
 # Development status
 
+## Recent main landings (#614, #617, #623)
+
+- **Settings preconditions (#614):** Connection tests and settings/credential changes can be bound to the exact configuration snapshot read by the client, refusing stale operations before provider calls or writes.
+- **Scoped child recovery (#617):** Recovering a child Thread refreshes child details and parent counts without reloading the currently selected parent conversation.
+- **macOS test-shard balance (#623):** The macOS qualification shards are rebalanced using measured test timings, preserving the existing job limit and test coverage.
+
+
 ## Recent main landings (#618, #619, #621)
 
 - **Agent-only setup (#618):** An external-agent connection can be the default without a model API connection or `default_model`; agent-declared model options remain optional.
