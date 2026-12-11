@@ -3,6 +3,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "capabilities": [
     "events.reasoning_activity",
+    "history.window.placement",
     "id.resolve",
     "operation.cancel",
     "docs.source.registry"
