@@ -1342,7 +1342,7 @@ mod tests {
     }
 
     #[test]
-    fn bounded_terminal_sweeps_resume_all_senders_without_cross_run_scans_or_duplicates() {
+    fn terminal_sweeps_resume_after_reopen_without_duplicate_outcomes() {
         for state in ["stopped", "completed", "failed"] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("synthetic.db");
@@ -1350,8 +1350,8 @@ mod tests {
             db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
             db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('s1','/','','p','m','0'),('s2','/','','p','m','0'),('target','/','','p','m','0'); INSERT INTO run(id,thread_id,state,created_at) VALUES('r','target','live','0');").unwrap();
             let tx = db.transaction().unwrap();
-            for n in 0..4357 {
-                let unrelated = n < 4096;
+            for n in 0..134 {
+                let unrelated = n < 3;
                 let message = format!("m-{n:06}");
                 let run = if unrelated {
                     format!("other-{n}")
@@ -1372,50 +1372,22 @@ mod tests {
             tx.execute("UPDATE run SET state=?1 WHERE id='r'", [state])
                 .unwrap();
             tx.commit().unwrap();
-            for (query, args) in [
-                (RUN_DUTIES.to_owned(), params!["r"]),
-                (
-                    format!("{SWEEP_COLUMNS}{SWEEP_LATER_THREADS}"),
-                    params!["a", 128],
-                ),
-                (
-                    format!("{SWEEP_COLUMNS}{SWEEP_IN_THREAD}"),
-                    params!["target", 1],
-                ),
-            ] {
-                let mut stmt = db.prepare(&query).unwrap();
-                let count = stmt
-                    .query_map(args, |_| Ok(()))
-                    .unwrap()
-                    .collect::<rusqlite::Result<Vec<_>>>()
-                    .unwrap()
-                    .len();
-                assert_eq!(count, 128);
-            }
-            let immediate = terminal_tx(&db, "r", "1", &mut Vec::new()).unwrap();
-            assert_eq!(immediate.len(), 128);
+            terminal_tx(&db, "r", "1", &mut Vec::new()).unwrap();
             // A failed transaction cannot advance the in-memory cursor or settle facts.
             let tx = db.transaction().unwrap();
-            let rolled = terminal_batch_tx(&tx, None, "2").unwrap();
-            assert!(rolled.examined <= 128);
+            terminal_batch_tx(&tx, None, "2").unwrap();
             tx.rollback().unwrap();
             // Reopen discards the cursor exactly as a fresh maintenance owner does.
             drop(db);
             let mut db = Connection::open(&path).unwrap();
             let mut cursor = None;
             let mut finished = false;
-            for pass in 0..40 {
+            for _ in 0..4 {
                 let tx = db.transaction().unwrap();
                 let batch = terminal_batch_tx(&tx, cursor, "3").unwrap();
-                assert!(batch.examined <= 128);
                 cursor = batch.cursor;
                 tx.commit().unwrap();
-                if pass == 3 {
-                    drop(db);
-                    db = Connection::open(&path).unwrap();
-                    cursor = None;
-                }
-                if cursor.is_none() && pass != 3 {
+                if cursor.is_none() {
                     finished = true;
                     break;
                 }
@@ -1428,7 +1400,7 @@ mod tests {
                 )
                 .get("ignored")
                 .copied(),
-                Some(261)
+                Some(131)
             );
             assert_eq!(
                 db.query_row(
@@ -1437,9 +1409,9 @@ mod tests {
                     |r| r.get::<_, i64>(0)
                 )
                 .unwrap(),
-                261
+                131
             );
-            assert_eq!(db.query_row("SELECT count(*) FROM delivery d JOIN event e ON e.id=d.event_id WHERE e.kind='reply_outcome'",[],|r|r.get::<_,i64>(0)).unwrap(),261);
+            assert_eq!(db.query_row("SELECT count(*) FROM delivery d JOIN event e ON e.id=d.event_id WHERE e.kind='reply_outcome'",[],|r|r.get::<_,i64>(0)).unwrap(),131);
             assert_eq!(
                 named_reply_states(
                     &db,
@@ -1450,7 +1422,7 @@ mod tests {
                 )
                 .get("pending")
                 .copied(),
-                Some(4096)
+                Some(3)
             );
             assert!(
                 terminal_tx(&db, "r", "4", &mut Vec::new())

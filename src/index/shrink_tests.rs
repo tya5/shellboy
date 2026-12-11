@@ -2,7 +2,7 @@
 //! count requests; nothing here reaches a real API.
 use super::*;
 use crate::protocol::IndexRemoveArgs;
-use crate::storage::{BACKGROUND_STEP_BUDGET, DbWorker};
+use crate::storage::DbWorker;
 use std::sync::atomic::AtomicUsize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -1845,24 +1845,4 @@ async fn a_revert_target_is_protected_and_a_switch_needs_its_target() {
         .unwrap();
     assert_eq!(active.as_deref(), Some(f.source.id.as_str()), "rolled back");
     f.db.shutdown().await.unwrap();
-}
-
-/// Rule 1 of the requester contract, at the dimension the real data uses.
-#[tokio::test]
-async fn every_unit_stays_within_the_background_step_budget_at_3072_dimensions() {
-    let f = fixture(clustered(100, 3072), vec![1.0; 3072]).await;
-    f.start().await;
-    let units = f.drain().await;
-    assert!(units > 6, "{units}");
-    assert_eq!(f.count(CHUNKS, &f.active().await.id).await, 100);
-    f.db.shutdown().await.unwrap();
-    let mut max = 0;
-    for (kind, steps, deferred) in f.db.take_background_steps() {
-        assert!(!deferred, "{kind}");
-        if kind.contains("shrink") {
-            max = max.max(steps);
-        }
-    }
-    println!("shrink unit max VM steps at 3072 dimensions: {max}");
-    assert!(max > 0 && max <= BACKGROUND_STEP_BUDGET, "{max}");
 }

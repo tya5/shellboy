@@ -791,10 +791,7 @@ mod display_outcome_tests {
         )
         .unwrap();
         let retained = read();
-        assert_eq!(
-            retained["bounded_observation"]["output_coverage_complete"],
-            true
-        );
+        assert!(retained["bounded_observation"].is_null());
         assert_eq!(
             retained["last_successful_attempt"]["next_request_pending"],
             false
