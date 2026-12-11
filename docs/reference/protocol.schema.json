@@ -7546,6 +7546,9 @@
         "include_observation": {
           "type": "boolean"
         },
+        "include_placement": {
+          "type": "boolean"
+        },
         "items": {
           "type": "boolean"
         },
@@ -7899,6 +7902,39 @@
         "excerpt",
         "excerpt_truncated",
         "attachment_count"
+      ],
+      "type": "object"
+    },
+    "HistoryWindowPlacement": {
+      "properties": {
+        "input_placements": {
+          "items": {
+            "$ref": "#/definitions/InputPlacement"
+          },
+          "type": "array"
+        },
+        "instance_id": {
+          "type": "string"
+        },
+        "live": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LiveReplyPlacement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "read_sequence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "instance_id",
+        "read_sequence"
       ],
       "type": "object"
     },
@@ -9285,6 +9321,21 @@
         "start",
         "end",
         "text"
+      ],
+      "type": "object"
+    },
+    "LiveReplyPlacement": {
+      "properties": {
+        "position": {
+          "$ref": "#/definitions/ReplyPosition"
+        },
+        "reply_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reply_id",
+        "position"
       ],
       "type": "object"
     },
@@ -22528,6 +22579,16 @@
             }
           ]
         },
+        "placement": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HistoryWindowPlacement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "revision": {
           "format": "uint64",
           "minimum": 0,
@@ -22548,7 +22609,7 @@
         "total",
         "items"
       ],
-      "title": "HistoryWindow",
+      "title": "HistoryWindowResult",
       "type": "object"
     },
     "id.resolve": {
