@@ -826,3 +826,44 @@ async fn rejected_units_cascade_without_removing_unrelated_survivors() {
         [true, true, true, true, false]
     );
 }
+
+#[tokio::test]
+async fn prune_preview_refuses_a_reply_larger_than_an_ipc_frame() {
+    let f = Fixture::new(basic()).await;
+    f.db.call(|db| {
+        let source = "s".repeat(shellboy::protocol::MAX_FRAME_BYTES);
+        db.execute(
+            "INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user','now','{}')",
+            [&source],
+        )?;
+        db.execute(
+            "INSERT INTO replacement_source VALUES('r1',100,?1,0,NULL)",
+            [&source],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let store = Store::new(
+        f.db.clone(),
+        Arc::new(Config::default()),
+        f._temp.path().to_owned(),
+        "instance".into(),
+    );
+    let error = store
+        .execute(
+            Request::new(
+                store.operation_epoch.mint(),
+                Command::ThreadPrune(ThreadPruneArgs {
+                    thread_id: Some("live".into()),
+                    before_node_id: Some("tail".into()),
+                    dry_run: true,
+                    preview_marker: None,
+                }),
+            ),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InputLimit);
+}
