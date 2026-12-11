@@ -3292,31 +3292,17 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (_root, owner, control, accepted) =
         fixture(&format!("http://{}/v1", listener.local_addr().unwrap())).await;
-    let snapshot = ready(&control, &accepted).await;
-    let prepared = Arc::new(
-        control
-            .attachments
-            .prepare_at_revision(
-                &snapshot.thread,
-                CancellationToken::new(),
-                false,
-                snapshot.selection,
-            )
-            .await
-            .unwrap(),
-    );
-    let attempt = "late-http";
-    assert!(
-        admit_attempt(&control, &snapshot, attempt, prepared.clone(), 0, 0)
-            .await
-            .unwrap()
-    );
+    let thread = accepted.thread_id.clone();
+    let run = accepted.run_id.clone().unwrap();
+    let (received, at_barrier) = tokio::sync::oneshot::channel();
+    let (release, resume) = tokio::sync::oneshot::channel();
+    *control.received_reply_barrier.lock().unwrap() = Some((received, resume));
     let events = |cursor| {
         Request::new(
             format!("{}:{}", owner.operation_epoch.current(), id()),
             Command::EventsWait(EventsWaitArgs {
                 change_cursor: cursor,
-                thread_ids: vec![snapshot.thread.clone()],
+                thread_ids: vec![thread.clone()],
                 timeout_ms: 0,
                 include_text: true,
                 include_reasoning_activity: false,
@@ -3324,12 +3310,6 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
             }),
         )
     };
-    let live = control.request(events(None)).await.result.unwrap();
-    let key = live["live_text"][0]["reply_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let cursor = live["change_cursor"].as_str().unwrap().to_owned();
     let server = async {
         let (stream, _) = listener.accept().await.unwrap();
         let mut stream = BufReader::new(stream);
@@ -3350,49 +3330,33 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
             .parse::<usize>()
             .unwrap();
         stream.read_exact(&mut vec![0; length]).await.unwrap();
-        let stopped = super::super::turn_interrupt::admit_locked(
-            &control,
-            &snapshot.thread,
-            &snapshot.turn,
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(stopped["requested"], true);
         let body = json!({"id":"late","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"not selected"}]}]}).to_string();
         stream.get_mut().write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     };
-    // Keep the transport independent of the Turn token to force the already
-    // committed stop to race a successfully decoded result, not a socket error.
-    let client = HttpModelClient::new(control.store.config.connections["fixture"].clone()).unwrap();
-    let request = model::response_request("fixture", Vec::new(), None, false);
-    let (response, ()) = crate::test_watchdog::watchdog(
+    let (attempt, key, cursor) = crate::test_watchdog::watchdog(
         "src/control/driver/preparation_tests.rs: stopped_http_reply_returning_late_publishes_one_keyed_retirement",
-        async { tokio::join!(client.response(request, CancellationToken::new(), None), server) },
+        async {
+            control.kick_quiet(thread.clone()).await;
+            server.await;
+            at_barrier.await.unwrap();
+            let live = control.request(events(None)).await.result.unwrap();
+            let frame = &live["live_text"][0];
+            let attempt = frame["attempt_id"].as_str().unwrap().to_owned();
+            let key = frame["reply_id"].as_str().unwrap().to_owned();
+            let cursor = live["change_cursor"].as_str().unwrap().to_owned();
+            control.request(Request::new(
+                format!("{}:{}", owner.operation_epoch.current(), id()),
+                Command::RunStop(crate::protocol::RunStopTarget::exact(run.clone())),
+            )).await.result.unwrap();
+            release.send(()).unwrap();
+            let settled = super::super::wait::observe(control.clone(), id(), crate::protocol::WaitArgs {
+                conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run }],
+                timeout_ms: 10_000, settlement_cursor: None,
+            }, None, CancellationToken::new()).await.unwrap();
+            assert_eq!(settled["status"], "satisfied");
+            (attempt, key, cursor)
+        },
     ).await.unwrap();
-    let response = response.unwrap();
-    model::request_path::persist_received_attempt(
-        &control.store.database,
-        attempt,
-        model::request_path::AttemptKind::Conversation,
-        true,
-        &Ok(response.clone()),
-    )
-    .await
-    .unwrap();
-    assert!(
-        !adopt_response(
-            &control,
-            &snapshot,
-            attempt,
-            &response,
-            prepared,
-            None,
-            Vec::new()
-        )
-        .await
-        .unwrap()
-    );
     let terminal = control.request(events(Some(cursor))).await.result.unwrap();
     let ends = terminal["attempt_ends"].as_array().unwrap();
     assert_eq!(ends.len(), 1);
@@ -3403,7 +3367,7 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
         .request(Request::new(
             format!("{}:{}", owner.operation_epoch.current(), id()),
             Command::ConversationObserve(crate::protocol::ConversationObserveArgs {
-                thread_id: snapshot.thread.clone(),
+                thread_id: thread.clone(),
                 ordinal: None,
                 node_id: None,
                 expect_node_id: None,
@@ -3412,7 +3376,7 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
                 observe_node_ids: Vec::new(),
                 painted: Some(PaintedReply {
                     instance_id: owner.instance_id.clone(),
-                    thread_id: snapshot.thread,
+                    thread_id: thread,
                     reply_id: key.clone(),
                     start: 0,
                     end: 1,

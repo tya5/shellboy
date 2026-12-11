@@ -188,6 +188,13 @@ pub struct Control {
     memory_samples: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     automatic_fault: std::sync::Mutex<Option<AutomaticFault>>,
+    #[cfg(test)]
+    received_reply_barrier: std::sync::Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
     pub store: Store,
     pub attachments: Arc<crate::attachments::AttachmentService>,
     pub index: Arc<crate::index::IndexService>,
@@ -487,6 +494,8 @@ impl Control {
             memory_samples: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             automatic_fault: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            received_reply_barrier: std::sync::Mutex::new(None),
             store,
             attachments,
             gc,
