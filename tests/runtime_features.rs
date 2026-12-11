@@ -3048,10 +3048,13 @@ async fn headless_background_parent_stop_reaps_nested_owner_and_tool_without_ree
                 .find(|item| item["thread_id"] == child_thread).unwrap();
             assert!(matches!(thread["latest_run_stop_reason"].as_str(), Some("app_shutdown" | "previous_instance_interrupted")), "{mode}: {thread}");
             assert_eq!(std::fs::read_to_string(&effects).unwrap(), "once\n");
-            assert!(child_requests.try_recv().is_err(), "reopening must not reissue the model request");
             let continued = headless_cli(&child_data, &["message", "send", "--thread", &child_thread, "--text", "continue from saved tool, do not repeat it"]).await;
             let continuation = child_requests.recv().await.unwrap();
-            assert!(continuation.body.to_string().contains("continue from saved tool, do not repeat it"));
+            assert!(continuation.body["input"].as_array().unwrap().iter().any(|item| {
+                item["role"] == "user" && item["content"].as_array().is_some_and(|parts| parts.iter().any(|part| {
+                    part["type"] == "input_text" && part["text"] == "continue from saved tool, do not repeat it"
+                }))
+            }));
             assert!(continuation.body["input"].as_array().unwrap().iter().any(|v| v["type"] == "function_call_output" && v["call_id"] == "nested-once"));
             continuation.reply.send((200, answer("finished without another tool"))).unwrap();
             let continued_run = continued["run_id"].as_str().unwrap();

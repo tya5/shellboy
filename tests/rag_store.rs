@@ -1290,9 +1290,6 @@ async fn history_keyword_warns_when_node_limit_truncates_search() {
     };
     let statuses = found["result"]["scope_status"].as_array().unwrap();
     crate::test_watchdog::watchdog("history keyword continuation", async {
-        if has_older_match(&found["result"]) {
-            return;
-        }
         for scope in ["history:old-thread", "history"] {
             let status = statuses
                 .iter()

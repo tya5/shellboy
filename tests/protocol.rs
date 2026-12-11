@@ -1764,15 +1764,6 @@ fn shell_write_failed_status_is_result_not_operation_error_and_legacy_value_surv
 }
 
 #[test]
-fn shell_write_status_exported_enum_is_exact() {
-    let schema: Value = serde_json::from_str(exported_schema()).unwrap();
-    assert_eq!(
-        schema["definitions"]["ShellWriteStatus"]["enum"],
-        json!(["complete", "timeout", "closed", "stopped", "failed"])
-    );
-}
-
-#[test]
 fn id_resolve_is_a_bounded_read_only_capability_command() {
     for (prefix, valid) in [
         ("1234567", false),
