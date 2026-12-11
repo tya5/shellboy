@@ -3458,6 +3458,36 @@ pub(crate) fn named_reply_state_of_receipt(db: &Connection, receipt: &str) -> Op
     named_reply_state(db, &message)
 }
 
+/// Test helper: named-message reply state counts for the receipts matching a
+/// selector that does not itself read reply state.
+#[cfg(test)]
+pub(crate) fn named_reply_counts(
+    db: &Connection,
+    receipt_where: &str,
+) -> std::collections::BTreeMap<String, i64> {
+    let ids: Vec<String> = db
+        .prepare(&format!(
+            "SELECT message_node_id FROM receipt WHERE {receipt_where}"
+        ))
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<std::result::Result<_, _>>()
+        .unwrap();
+    let mut counts = std::collections::BTreeMap::new();
+    for id in ids {
+        let details = message_details(db, &id).unwrap();
+        let state = details
+            .reply
+            .as_ref()
+            .and_then(|reply| reply["state"].as_str())
+            .unwrap_or("none")
+            .to_owned();
+        *counts.entry(state).or_default() += 1;
+    }
+    counts
+}
+
 pub(crate) fn saved_usage_for_detail(
     db: &Connection,
     scope: &crate::usage_totals::Scope,
