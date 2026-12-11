@@ -1125,6 +1125,10 @@ A keyed `attempt_end` announces either `adopted` after History commit or
 `not_adopted`; stop Writing on adoption even if the saved body is not hydrated.
 A retry has a fresh ID. Forks copy only saved nodes, not live permits.
 
+Every projected live-text item reports `receive_age_ms`: elapsed time since the
+last received bytes, or since live admission if no bytes have arrived. Sampling
+this age does not advance the cursor or complete a wait.
+
 An event position names its selected cut, not a permanent ordinal. On a
 page older than a placement rewrite, `position_superseded: true` retains
 the reply ID and omits the stale position. Use the
