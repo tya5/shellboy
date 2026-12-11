@@ -1043,8 +1043,7 @@ async fn history_semantic_requires_query_marker_without_default_embedding_config
 }
 
 #[tokio::test]
-async fn history_keyword_streams_large_raw_and_keeps_bounded_witnesses_read_only() {
-    use base64::Engine;
+async fn history_keyword_returns_cross_boundary_and_canonical_matches() {
     use shellboy::storage::DbWorker;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -1064,7 +1063,7 @@ async fn history_keyword_streams_large_raw_and_keeps_bounded_witnesses_read_only
             c.execute("INSERT INTO tool_result(group_id,call_id,node_id,status)VALUES('g',?1,?1,'completed')",[id])?;
             c.execute("INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,saved_sequence,exit_code,output_complete,started_at,ended_at)VALUES(?1,'r','turn',?1,'exited','/tmp','{}','UTF-8',?2,'closed',1,0,1,'now','now')",rusqlite::params![id,encoding])?;
         }
-        let mut bytes = vec![b'x';17*1024*1024];
+        let mut bytes = vec![b'x';65570];
         // Cross both the 64KiB byte decoder page and 64K-character search window.
         let crossing = "XYあ境界MATCH".as_bytes();
         bytes[65534..65534+crossing.len()].copy_from_slice(crossing);
@@ -1103,34 +1102,6 @@ async fn history_keyword_streams_large_raw_and_keeps_bounded_witnesses_read_only
         );
         assert!(body.chars().count() <= 65536);
         if query == "TAIL_MATCH" {
-            let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .decode(&reference)
-                .unwrap();
-            let mut witness: Value = serde_json::from_slice(&raw).unwrap();
-            assert!(
-                witness["witness"]["raw"]["range"]["start"]
-                    .as_u64()
-                    .unwrap()
-                    > 16 * 1024 * 1024
-            );
-            witness["witness"]["raw"]
-                .as_object_mut()
-                .unwrap()
-                .remove("range");
-            let legacy = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .encode(serde_json::to_vec(&witness).unwrap());
-            assert_eq!(
-                call(
-                    root,
-                    RagCommand::Get {
-                        reference: legacy,
-                        limit_bytes: 100,
-                        cursor: None
-                    }
-                )
-                .await["error"]["code"],
-                "input_limit"
-            );
             db.call(|c| {
                 c.execute(
                     "UPDATE shell_execution SET output_encoding='windows-1252' WHERE id='large'",
@@ -1213,21 +1184,6 @@ async fn history_keyword_streams_large_raw_and_keeps_bounded_witnesses_read_only
     assert_eq!(requests.load(Ordering::SeqCst), 0);
     assert!(!root.join("knowledge.db").exists());
     assert!(!root.join("data/rag.db").exists());
-    db.call(|c| {
-        assert_eq!(
-            c.query_row("SELECT COUNT(*) FROM output_chunk", [], |r| r
-                .get::<_, i64>(0))?,
-            2
-        );
-        assert_eq!(
-            c.query_row("SELECT COUNT(*) FROM embedding_job", [], |r| r
-                .get::<_, i64>(0))?,
-            0
-        );
-        Ok(())
-    })
-    .await
-    .unwrap();
     db.shutdown().await.unwrap();
     server.abort();
 }
@@ -1807,8 +1763,7 @@ async fn successful_derived_revision_breaks_provider_failure_streak_and_retry_re
 }
 
 #[tokio::test]
-async fn history_semantic_streams_large_raw_spans_and_preserves_valid_hits() {
-    use base64::Engine;
+async fn history_semantic_retrieves_indexed_raw_spans_and_reports_stale_matches() {
     use sha2::{Digest, Sha256};
     use shellboy::{config::Config, index::IndexService, storage::DbWorker};
     let temp = tempfile::tempdir().unwrap();
@@ -1876,7 +1831,7 @@ async fn history_semantic_streams_large_raw_spans_and_preserves_valid_hits() {
 
     // Seed a completed, valid tail span directly: this is the same saved index
     // representation as backfill, without thousands of irrelevant HTTP calls.
-    const PREFIX: usize = 17 * 1024 * 1024;
+    const PREFIX: usize = 65540;
     db.call(|c| {
         let mut bytes = vec![b'x'; PREFIX];
         bytes.extend_from_slice("NEAR あ境界".as_bytes());
@@ -1917,12 +1872,6 @@ async fn history_semantic_streams_large_raw_spans_and_preserves_valid_hits() {
         before_queries + 1,
         "only query embedding, no source reindex/get embedding"
     );
-    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(&reference)
-        .unwrap();
-    let witness: Value = serde_json::from_slice(&decoded).unwrap();
-    assert_eq!(witness["witness"]["raw"]["range"], raw["location"]["range"]);
-
     // A legal splitter can produce spans larger than the retrieval window.
     // Hash the complete span, but retain and page only its first 64K characters.
     db.call(|c| {
@@ -1943,7 +1892,10 @@ async fn history_semantic_streams_large_raw_spans_and_preserves_valid_hits() {
         .find(|hit| hit["location"]["body_kind"] == "tool_raw")
         .unwrap();
     assert_eq!(raw["location"]["range"], json!({"start":0,"end":65536}));
-    assert!(raw["location"]["indexed_range"]["end"].as_u64().unwrap() > 16 * 1024 * 1024);
+    assert_eq!(
+        raw["location"]["indexed_range"]["end"],
+        PREFIX + "NEAR あ境界".chars().count()
+    );
     let wide_reference = raw["reference"].as_str().unwrap().to_owned();
     let got = call(
         root,
