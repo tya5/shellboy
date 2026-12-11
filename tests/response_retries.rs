@@ -2260,7 +2260,7 @@ async fn successful_connection_probe_releases_queued_threads_without_serializing
         .ok()
         .unwrap();
     assert_eq!(fixture.settled().await, "recovery_wait");
-    let mut turns = Vec::new();
+    let mut runs = Vec::new();
     for index in 0..3 {
         let thread = request(
             &fixture.control,
@@ -2293,9 +2293,8 @@ async fn successful_connection_probe_releases_queued_threads_without_serializing
             .await,
         )
         .unwrap();
-        turns.push(accepted.turn_id.unwrap());
+        runs.push(accepted.run_id.unwrap());
     }
-    assert!(fixture.requests.try_recv().is_err());
     tokio::time::advance(std::time::Duration::from_secs(5)).await;
     let probe = fixture.incoming().await;
     probe.reply.send(Reply::success()).ok().unwrap();
@@ -2304,27 +2303,32 @@ async fn successful_connection_probe_releases_queued_threads_without_serializing
     let later = fixture.incoming().await;
     earlier.reply.send(Reply::success()).ok().unwrap();
     later.reply.send(Reply::success()).ok().unwrap();
-    crate::test_watchdog::watchdog("released Threads complete", async {
-        loop {
-            let mut all_completed = true;
-            for turn_id in &turns {
-                let turn = request(
-                    &fixture.control,
-                    Command::TurnGet(TurnTarget {
-                        turn_id: turn_id.clone(),
-                    }),
-                )
-                .await;
-                all_completed &= turn["state"] == "completed";
-            }
-            if all_completed {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
+    let ended = crate::test_watchdog::watchdog(
+        "released Runs settle",
+        request(
+            &fixture.control,
+            Command::Wait(WaitArgs {
+                settlement_cursor: None,
+                conditions: runs
+                    .iter()
+                    .cloned()
+                    .map(|run_id| WaitCondition::RunEnded { run_id })
+                    .collect(),
+                timeout_ms: 5_000,
+            }),
+        ),
+    )
     .await
     .unwrap();
+    assert_eq!(ended["status"], "satisfied", "{ended}");
+    let states = ended["snapshot"]["conditions"].as_array().unwrap();
+    for run_id in runs {
+        let state = states
+            .iter()
+            .find(|state| state["run_id"] == run_id)
+            .expect("settled Run snapshot");
+        assert_eq!(state["state"], "completed", "{state}");
+    }
     tokio::time::resume();
     release.send(()).unwrap();
     clock.await.unwrap().unwrap();

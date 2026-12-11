@@ -2865,10 +2865,12 @@ async fn headless_stop_and_reopen_preserve_a_saved_tool_effect() {
             assert!(resumed.body["input"].as_array().unwrap().iter().any(|item| item["type"] == "function_call_output" && item["call_id"] == "count-once"));
             resumed.reply.send((200, answer("finished without another tool"))).unwrap();
             let resumed_run = continuation["run_id"].as_str().unwrap();
-            loop {
-                if headless_cli(&data, &["run", "get", "--run", resumed_run]).await["state"] == "completed" { break; }
-                tokio::task::yield_now().await;
-            }
+            let conditions = serde_json::to_string(&[WaitCondition::RunEnded { run_id: resumed_run.into() }]).unwrap();
+            let ended = headless_cli(&data, &["wait", "--conditions-json", &conditions, "--timeout-ms", "5000"]).await;
+            assert_eq!(ended["status"], "satisfied", "{ended}");
+            let state = &ended["snapshot"]["conditions"][0];
+            assert_eq!(state["run_id"], resumed_run);
+            assert_eq!(state["state"], "completed", "{state}");
             assert_eq!(std::fs::read_to_string(&counter).unwrap(), "once\n");
             headless_cli(&data,&["shutdown"]).await;
             restarted.finish(true,&root.path().join("restart-stdout.jsonl")).await;
