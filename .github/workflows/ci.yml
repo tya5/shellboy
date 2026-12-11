@@ -179,11 +179,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Preserve existing Linux/Windows selection; split macOS only on full qualification runs.
-        include: ${{ fromJSON(inputs.windows_test_threads == '4' && '[{"os":"windows-latest","job":"check (windows-latest)"}]' || (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/land/') || startsWith(github.ref, 'refs/heads/integration/') || inputs.all_oses || inputs.windows_test_threads == '2') && '[{"os":"ubuntu-latest","job":"check (ubuntu-latest)"},{"os":"macos-latest","job":"check (macos-latest)","shard":"1"},{"os":"macos-latest","job":"check (macos-latest shard 2)","shard":"2"},{"os":"windows-latest","job":"check (windows-latest)"}]' || '[{"os":"ubuntu-latest","job":"check (ubuntu-latest)"}]') }}
+        # Preserve OS selection for each dispatch mode; every selected OS runs both shards.
+        include: ${{ fromJSON(inputs.windows_test_threads == '4' && '[{"os":"windows-latest","job":"check (windows-latest)","shard":"1"},{"os":"windows-latest","job":"check (windows-latest shard 2)","shard":"2"}]' || (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/land/') || startsWith(github.ref, 'refs/heads/integration/') || inputs.all_oses || inputs.windows_test_threads == '2') && '[{"os":"ubuntu-latest","job":"check (ubuntu-latest)","shard":"1"},{"os":"ubuntu-latest","job":"check (ubuntu-latest shard 2)","shard":"2"},{"os":"macos-latest","job":"check (macos-latest)","shard":"1"},{"os":"macos-latest","job":"check (macos-latest shard 2)","shard":"2"},{"os":"windows-latest","job":"check (windows-latest)","shard":"1"},{"os":"windows-latest","job":"check (windows-latest shard 2)","shard":"2"}]' || '[{"os":"ubuntu-latest","job":"check (ubuntu-latest)","shard":"1"},{"os":"ubuntu-latest","job":"check (ubuntu-latest shard 2)","shard":"2"}]') }}
     name: ${{ matrix.job }}
     runs-on: ${{ matrix.os }}
-    # Keep the 45-minute qualification cap; see #623 for the measured macOS split.
+    # Keep the 45-minute qualification cap; see #623/#629 for the measured split.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -214,7 +214,7 @@ jobs:
       - name: Check language classification consistency
         run: python scripts/dev/language-audit.py --classifications scripts/dev/language-classifications.json --summary
       - name: Synthetic Windows ConPTY send observation
-        if: runner.os == 'Windows' && inputs.conpty_repro == true
+        if: runner.os == 'Windows' && matrix.shard == '2' && inputs.conpty_repro == true
         shell: pwsh
         run: |
           python -m pip install pywinpty==2.0.15 pyte==0.8.2
@@ -228,10 +228,10 @@ jobs:
       - name: Check timing runner failure gates
         run: python -m unittest discover -s scripts/tests
       - name: Check exact-SHA reuse failure gates
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.shard == '1'
         run: node --test scripts/tests/ci-reuse.test.cjs
       - name: Diagnose native Windows overflow recovery
-        if: runner.os == 'Windows' && inputs.diagnostics == true
+        if: runner.os == 'Windows' && matrix.shard == '2' && inputs.diagnostics == true
         run: cargo test --locked --test integration runtime_features::both_overflow_retries_preserve_call_groups_and_never_execute_saved_tools_twice -- --exact --nocapture
       - name: Select measured Windows fixture concurrency
         if: runner.os == 'Windows'
@@ -239,50 +239,42 @@ jobs:
         env:
           SELECTED_TEST_THREADS: ${{ inputs.windows_test_threads == '2' && '2' || '4' }}
         run: '"RUST_TEST_THREADS=$env:SELECTED_TEST_THREADS" >> $env:GITHUB_ENV'
-      - name: Verify macOS target shards
-        if: runner.os == 'macOS'
-        run: python scripts/check-macos-test-shards.py
-      - name: Tests
-        if: runner.os != 'macOS'
-        run: python scripts/test-timings.py --output .local/ci-timings
-      - name: Protocol leaf tests (macOS)
-        if: runner.os == 'macOS' && matrix.shard == '1'
-        run: cargo test --locked -p shellboy-protocol
-      - name: TUI library tests (macOS)
-        if: runner.os == 'macOS' && matrix.shard == '1'
-        run: cargo test --locked -p shellboy-tui --lib
-      - name: Build macOS test shard
-        if: runner.os == 'macOS'
+      - name: Build native test shard
         shell: bash
         env:
-          MACOS_TEST_SHARD: ${{ matrix.shard }}
+          TEST_OS: ${{ runner.os }}
+          TEST_SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          target_args=$(python scripts/check-macos-test-shards.py --shard "$MACOS_TEST_SHARD")
+          target_args=$(python scripts/test_shards.py --os "$TEST_OS" --shard "$TEST_SHARD")
           read -r -a targets <<< "$target_args"
           mkdir -p .local/ci-timings
           cargo test --locked "${targets[@]}" --no-run --message-format=json \
             > .local/ci-timings/cargo-artifacts.jsonl \
             2> .local/ci-timings/build.log
-      - name: Run macOS test shard with timing records
-        if: runner.os == 'macOS'
+      - name: Run native test shard with timing records
+        shell: bash
         env:
-          MACOS_TEST_SHARD: ${{ matrix.shard }}
-        run: python scripts/test-timings.py --macos-shard "$MACOS_TEST_SHARD" --artifacts .local/ci-timings/cargo-artifacts.jsonl --output ".local/ci-timings/shard-$MACOS_TEST_SHARD"
+          TEST_OS: ${{ runner.os }}
+          TEST_SHARD: ${{ matrix.shard }}
+        run: python scripts/test-timings.py --os "$TEST_OS" --shard "$TEST_SHARD" --artifacts .local/ci-timings/cargo-artifacts.jsonl --output .local/ci-timings
+      - name: Protocol doctests (macOS)
+        if: runner.os == 'macOS' && matrix.shard == '1'
+        run: cargo test --locked -p shellboy-protocol --doc
       - name: Verify real CLI against fallback Unix namespace
-        if: runner.os != 'Windows' && (runner.os != 'macOS' || matrix.shard == '2')
+        if: (runner.os == 'Linux' && matrix.shard == '2') || (runner.os == 'macOS' && matrix.shard == '1')
         shell: bash
         run: |
           # Tests already built the default-feature CLI for integration tests.
           SHELLBOY_TEST_CLI_BINARY="$PWD/target/debug/shellboy" cargo test --locked --lib ipc::server::endpoint::tests::denied_temporary_bases_use_data_directory_and_cli_locator -- --exact
       - name: Verify integration DB observation build
-        if: runner.os != 'macOS'
+        if: runner.os != 'macOS' && matrix.shard == '1'
         run: cargo test --locked --features test-db-observation --test db_observation_feature
       - name: Observe closed-proxy retry phases and timings
-        if: inputs.diagnostics == true && (runner.os != 'macOS' || matrix.shard == '2')
+        if: inputs.diagnostics == true && matrix.shard == '2'
         run: cargo test --locked --test integration response_upload_recovery::refused_proxy_connections_keep_retrying_beyond_two_and_recover_when_it_listens -- --exact --nocapture
       - name: Repeat attachment preparation observations in fresh processes
-        if: inputs.diagnostics == true && (runner.os != 'macOS' || matrix.shard == '2')
+        if: inputs.diagnostics == true && matrix.shard == '2'
         shell: bash
         run: |
           set -euo pipefail
@@ -293,7 +285,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-test-timings-${{ runner.os }}${{ runner.os == 'macOS' && format('-shard-{0}', matrix.shard) || '' }}
+          name: native-test-timings-${{ runner.os }}-shard-${{ matrix.shard }}
           path: .local/ci-timings
           include-hidden-files: true
   macos-db-observation:

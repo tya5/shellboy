@@ -9,6 +9,8 @@ import subprocess
 import sys
 import time
 
+from test_shards import shard_targets
+
 
 def run(command, log):
     started = time.monotonic()
@@ -34,31 +36,20 @@ def identities(target, names):
     return result
 
 
-# 433.288s on run 48665025327, macOS shard 1 (artifact 16469495754).
-MACOS_MOVED_TEST = 'usage_totals::breakdown::tests::recent_period_skips_old_attempts_and_summaries_without_losing_wider_period_totals'
-
-
-def listing(binary, ignored=False, filters=()):
-    command = [binary, '--list', '--format=terse', *filters]
+def listing(binary, ignored=False):
+    command = [binary, '--list', '--format=terse']
     if ignored:
         command.append('--ignored')
     result = subprocess.run(command, check=True, text=True, encoding='utf-8', capture_output=True)
     return sorted(line[:-6] for line in result.stdout.splitlines() if line.endswith(': test'))
 
 
-def select_macos_core_lib(binary, names, ignored, shard):
-    moved = MACOS_MOVED_TEST
-    if names.count(moved) != 1 or moved in ignored:
-        raise ValueError(f'macOS shard test missing, duplicated or ignored: {moved}')
-    if shard == '1':
-        filters = ['--exact', '--skip', moved]
-        expected, expected_ignored = [name for name in names if name != moved], ignored
-    else:
-        filters = ['--exact', moved]
-        expected, expected_ignored = [moved], []
-    if listing(binary, filters=filters) != expected or listing(binary, ignored=True, filters=filters) != expected_ignored:
-        raise ValueError(f'macOS shard {shard} Core lib inventory does not match its exact partition')
-    return filters, expected, expected_ignored
+def verify_shard_targets(binaries, os_name, shard):
+    expected = shard_targets(os_name, shard)
+    actual = set(binaries)
+    if actual != expected:
+        raise ValueError(f'shard {os_name}/{shard} build mismatch: missing={sorted(expected - actual)}, '
+                         f'extra={sorted(actual - expected)}')
 
 
 def main():
@@ -69,13 +60,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--artifacts', type=Path, help='existing Cargo JSON from an all-target no-run build')
-    parser.add_argument('--macos-shard', choices=['1', '2'], help='partition the Core lib harness between macOS shards')
+    parser.add_argument('--os', choices=['Linux', 'macOS', 'Windows'], help='native shard runner OS')
+    parser.add_argument('--shard', choices=['1', '2'], help='validate the selected Cargo shard inventory')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--inventory-only', action='store_true')
     mode.add_argument('--profile-only', action='store_true', help='inventory plus isolated profiles, without full suite execution')
     parser.add_argument('--compare', type=Path, help='same-OS baseline results.json; require identical tests/ignored sets')
     parser.add_argument('--per-test', default='', help='comma-separated suite names for extra isolated-process profiles')
     args = parser.parse_args()
+    if (args.os or args.shard) and not (args.os and args.shard and args.artifacts):
+        parser.error('native shards require --os, --shard and --artifacts together')
     if args.inventory_only and args.per_test:
         parser.error('--inventory-only cannot execute --per-test; use --profile-only')
     if not Path('Cargo.toml').is_file():
@@ -113,25 +107,25 @@ def main():
                 continue
             target = message['target']
             key = f"{target['kind'][0]}:{target['name']}"
+            if key in binaries and binaries[key] != message['executable']:
+                raise ValueError(f'duplicate test executable for {key}')
             binaries[key] = message['executable']
         if not binaries:
             raise ValueError('all-target Cargo output contained no test executables')
-        if args.macos_shard and 'lib:shellboy' not in binaries:
-            raise ValueError('macOS shard build did not include the shared Core lib harness')
+        if args.shard:
+            record['shard'] = {'os': args.os, 'number': args.shard}
+            verify_shard_targets(binaries, args.os, args.shard)
         all_tests, all_ignored = [], []
         requested_suites = set(filter(None, args.per_test.split(',')))
         discovered_suites = set()
         for number, (target, binary) in enumerate(sorted(binaries.items())):
             names, ignored = listing(binary), listing(binary, ignored=True)
-            filters = []
-            if args.macos_shard and target == 'lib:shellboy':
-                filters, names, ignored = select_macos_core_lib(binary, names, ignored, args.macos_shard)
             item = {'target': target, 'tests': len(names), 'ignored': len(ignored)}
             all_tests.extend(identities(target, names))
             all_ignored.extend(identities(target, ignored))
             if not (args.inventory_only or args.profile_only):
                 print(f'Running {target} ({len(names)} tests, {len(ignored)} ignored)', flush=True)
-                item.update(run([binary, '-Zunstable-options', '--report-time', *filters], args.output / f'harness-{number:03d}.log'))
+                item.update(run([binary, '-Zunstable-options', '--report-time'], args.output / f'harness-{number:03d}.log'))
                 # A successful process running zero tests must not replace a suite.
                 text = (args.output / item['log']).read_text(encoding='utf-8', errors='replace')
                 summary = re.search(r'test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored;', text)

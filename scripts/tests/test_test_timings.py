@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('test_timings', Path(__file__).parents[1] / 'test-timings.py')
 runner = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(runner)
+with patch.object(sys, 'path', [str(Path(runner.__file__).parent), *sys.path]):
+    spec.loader.exec_module(runner)
 
 
 class TimingGateTests(unittest.TestCase):
@@ -53,30 +54,18 @@ class TimingGateTests(unittest.TestCase):
                 code = runner.main()
             return code, json.loads((root / 'results/results.json').read_text()), calls
 
-    def test_macos_shared_lib_partitions_exact_runnable_inventory(self):
-        moved = runner.MACOS_MOVED_TEST
-        names = sorted([moved, moved + '_neighbor', 'other::ignored'])
-        ignored = ['other::ignored']
-        remaining = [name for name in names if name != moved]
-        inventories = []
-        for shard, selected, skipped in [('1', remaining, ignored), ('2', [moved], [])]:
-            with patch.object(runner, 'listing', side_effect=lambda binary, ignored=False, **_: skipped if ignored else selected):
-                _, tests, ignored_tests = runner.select_macos_core_lib('lib', names, ignored, shard)
-            inventories.append(set(tests))
-            self.assertEqual(ignored_tests, skipped)
-        first, second = inventories
-        self.assertEqual(second, {moved})
-        self.assertFalse(first & second)
-        self.assertEqual(first | second, set(names))
-
-    def test_macos_shared_lib_rejects_lost_test_or_wrong_actual_selection(self):
-        moved = runner.MACOS_MOVED_TEST
-        for names, ignored in [([], []), ([moved], [moved])]:
-            with self.assertRaises(ValueError):
-                runner.select_macos_core_lib('lib', names, ignored, '2')
-        with patch.object(runner, 'listing', return_value=[]):
-            with self.assertRaises(ValueError):
-                runner.select_macos_core_lib('lib', [moved], [], '2')
+    def test_native_shards_partition_complete_harnesses(self):
+        for os_name in ('Linux', 'macOS', 'Windows'):
+            first, second = (runner.shard_targets(os_name, n) for n in ('1', '2'))
+            self.assertFalse(first & second)
+            self.assertIn('lib:shellboy', first)
+            self.assertIn('test:integration', second)
+            for shard, targets in [('1', first), ('2', second)]:
+                runner.verify_shard_targets(targets, os_name, shard)
+                with self.assertRaisesRegex(ValueError, 'missing='):
+                    runner.verify_shard_targets(set(), os_name, shard)
+                with self.assertRaisesRegex(ValueError, 'extra='):
+                    runner.verify_shard_targets(targets | {'test:extra'}, os_name, shard)
 
     def test_added_module_prefix_preserves_identity(self):
         self.assertEqual(runner.identities('test:storage', ['case']),
@@ -127,6 +116,7 @@ import sys
 from unittest.mock import patch
 spec = importlib.util.spec_from_file_location('test_timings', {str(Path(runner.__file__).resolve())!r})
 runner = importlib.util.module_from_spec(spec)
+sys.path.insert(0, {str(Path(runner.__file__).resolve().parent)!r})
 spec.loader.exec_module(runner)
 assert sys.stdout.encoding == 'ascii' and sys.stdout.errors == 'strict'
 actual_run = subprocess.run

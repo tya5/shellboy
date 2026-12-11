@@ -192,7 +192,9 @@ def plan(api, sha, tag):
             if any(item['id'] == older_proof.get('asset_id') and item['name'] == 'candidate-assets'
                    and not item.get('expired') for item in older_artifacts):
                 raise ValueError('multiple available candidates match; resolve ambiguity before release')
-        required_ci = {'check (ubuntu-latest)', 'check (macos-latest)', 'check (windows-latest)'}
+        required_ci = {f'check ({os}{suffix})'
+                       for os in ('ubuntu-latest', 'macos-latest', 'windows-latest')
+                       for suffix in ('', ' shard 2')} | {'check (macOS DB observation)'}
         ci = None
         for candidate in api.ci_runs(sha):
             if (candidate.get('head_sha') != sha or candidate.get('path') != '.github/workflows/ci.yml'

@@ -33,13 +33,14 @@ for (const conclusion of ['skipped', 'failure', 'cancelled']) {
     assert.equal((await gate.decide({github: api([run], selected), context})).reuse, false);
   });
 }
-test('reject evidence missing either separately qualified macOS job', async () => {
-  for (const missing of ['check (macos-latest shard 2)', 'check (macOS DB observation)']) {
+test('reject evidence missing any second shard or the macOS DB observation', async () => {
+  for (const os of ['ubuntu-latest', 'macos-latest', 'windows-latest', 'macOS DB observation']) {
+    const missing = os.includes('latest') ? `check (${os} shard 2)` : `check (${os})`;
     assert.equal((await gate.decide({github: api([run], jobs.filter(job => job.name !== missing)), context})).reuse, false);
   }
 });
 test('reject incomplete Windows-only evidence', async () => {
-  assert.equal((await gate.decide({github: api([run], jobs.slice(2)), context})).reuse, false);
+  assert.equal((await gate.decide({github: api([run], jobs.filter(job => job.name.includes('windows-latest'))), context})).reuse, false);
 });
 test('API failure records fallback output and summary', async () => {
   const output = {}, summary = [];
