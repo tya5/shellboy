@@ -24,6 +24,7 @@ pub(in crate::control) enum TurnCall {
         Option<AttemptUsage>,
         Option<AgentFailureReason>,
         Option<ReportedSelection>,
+        bool,
     ),
 }
 
@@ -48,9 +49,11 @@ pub(in crate::control) struct Terminal {
 impl Terminal {
     pub(in crate::control) fn reply(&self, call: TurnCall) -> Reply {
         match call {
-            TurnCall::Finish(operation, outcome, session, usage, reason, selection)
+            TurnCall::Finish(operation, outcome, session, usage, reason, selection, fresh)
                 if self.finish
-                    == finish_digest(&operation, outcome, &session, usage, reason, &selection) =>
+                    == finish_digest(
+                        &operation, outcome, &session, usage, reason, &selection, fresh,
+                    ) =>
             {
                 Ok(self.result.clone())
             }
@@ -92,13 +95,19 @@ fn finish_digest(
     usage: Option<AttemptUsage>,
     reason: Option<AgentFailureReason>,
     selection: &Option<ReportedSelection>,
+    fresh: bool,
 ) -> String {
-    let bytes = match (reason, selection) {
-        (_, Some(selection)) => {
+    let bytes = match (reason, selection, fresh) {
+        (_, _, true) => {
+            serde_json::to_vec(&(operation, outcome, session, usage, reason, selection, fresh))
+        }
+        (_, Some(selection), false) => {
             serde_json::to_vec(&(operation, outcome, session, usage, reason, selection))
         }
-        (Some(reason), None) => serde_json::to_vec(&(operation, outcome, session, usage, reason)),
-        (None, None) => serde_json::to_vec(&(operation, outcome, session, usage)),
+        (Some(reason), None, false) => {
+            serde_json::to_vec(&(operation, outcome, session, usage, reason))
+        }
+        (None, None, false) => serde_json::to_vec(&(operation, outcome, session, usage)),
     };
     crate::digest::sha256_hex(bytes.expect("serializable agent finish"))
 }
@@ -108,6 +117,9 @@ fn reported_failure(reason: Option<AgentFailureReason>) -> ApiError {
         Some(AgentFailureReason::NotSignedIn) => "The agent is not signed in.",
         Some(AgentFailureReason::SelectionRefused) => {
             "The agent did not accept the selected model or effort."
+        }
+        Some(AgentFailureReason::SavedSessionLoadFailed) => {
+            "The agent could not load the saved session. No new session was started."
         }
         Some(AgentFailureReason::AgentExited) => "The agent exited before finishing the Turn.",
         Some(AgentFailureReason::Refused) => "The agent refused the request.",
@@ -388,7 +400,7 @@ pub(super) async fn drive(
                         Err(conflict("Agent Turn is not admitted"))
                     }
                 }
-                TurnCall::Finish(operation, outcome, session, usage, reason, selection) => {
+                TurnCall::Finish(operation, outcome, session, usage, reason, selection, fresh) => {
                     if live.is_none() {
                         Err(conflict("Agent Turn is not admitted"))
                     } else if cancel.is_cancelled() {
@@ -409,7 +421,7 @@ pub(super) async fn drive(
                                 }
                             }
                             let _ = terminal.set(Arc::new(Terminal {
-                                finish: finish_digest(&operation, outcome, &session, usage, reason, &selection),
+                                finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
                                 appends: output.appends,
                                 result: cancellation(),
                             }));
@@ -421,7 +433,7 @@ pub(super) async fn drive(
                         recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason, reported_selection: selection.clone() })).await?;
                         let result = json!({"kind":"reported"});
                         let _ = terminal.set(Arc::new(Terminal {
-                            finish: finish_digest(&operation, outcome, &session, usage, reason, &selection),
+                            finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
                             appends: output.appends,
                             result: result.clone(),
                         }));
@@ -442,6 +454,7 @@ pub(super) async fn drive(
                             delegated: Some(adoption::DelegatedFinish {
                                 operation: operation.clone(),
                                 reported_selection: selection.clone(),
+                                session_started_fresh: fresh,
                                 backend_session: session.clone().map(|reference| {
                                     crate::config::AgentSession::bind(
                                         connection,
@@ -466,7 +479,7 @@ pub(super) async fn drive(
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
                                 let _ = terminal.set(Arc::new(Terminal {
-                                    finish: finish_digest(&operation, outcome, &session, usage, reason, &selection),
+                                    finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
                                     appends: output.appends,
                                     result: result.clone(),
                                 }));

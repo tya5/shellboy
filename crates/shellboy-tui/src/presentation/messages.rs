@@ -901,6 +901,9 @@ pub fn event_title(kind: &str, language: UiLanguage) -> &str {
         "previous_instance_interrupted" => "Previous interruption record",
         "app_shutdown" => "Saved shutdown record",
         "turn_started" => "Turn started",
+        "agent_session_started_fresh" => {
+            "Started a new agent session without previous agent context"
+        }
         "run_started" => "Run started",
         "thread_settings" | "thread_parent" | "connection_changed" | "model_changed"
         | "settings_changed" => "Connection / settings changed",

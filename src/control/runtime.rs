@@ -891,6 +891,7 @@ impl Control {
                         args.usage,
                         args.failure_reason,
                         args.reported_selection,
+                        args.session_started_fresh,
                     ),
                 )
                 .await

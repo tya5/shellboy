@@ -1678,6 +1678,14 @@ impl Validate for Command {
                 {
                     return Err(invalid("Agent failure reason requires a failed outcome"));
                 }
+                if a.session_started_fresh
+                    && (a.outcome != shellboy_protocol::agent::Outcome::Completed
+                        || a.backend_session.as_ref().is_none_or(String::is_empty))
+                {
+                    return Err(invalid(
+                        "A fresh session notice requires completed session adoption",
+                    ));
+                }
                 if a.backend_session.as_ref().is_some_and(|s| s.len() > 8192) {
                     return Err(invalid("backend session exceeds byte limit"));
                 }

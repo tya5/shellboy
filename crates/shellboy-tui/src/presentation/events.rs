@@ -5,6 +5,9 @@ use shellboy_protocol::{history_display::fields::PresentationField, plain_text::
 
 pub fn event_title(kind: &str) -> &str {
     match kind {
+        "agent_session_started_fresh" => {
+            "過去の会話を引き継がずに新しいエージェントセッションを開始しました"
+        }
         "reply_reminder" => "返信待ちの依頼",
         "reply_outcome" => "返信の結果",
         "index_state" => "索引の状態",

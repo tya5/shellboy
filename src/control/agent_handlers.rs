@@ -1221,6 +1221,7 @@ mod tests {
                             let finish = |outcome, backend_session| {
                                 Command::AgentTurnFinish(FinishArgs {
                                     reported_selection: None,
+                                    session_started_fresh: false,
                                     failure_reason: None,
                                     handler: key.clone(),
                                     attempt_id: attempt_id.clone(),
@@ -1386,6 +1387,7 @@ mod tests {
                                 effort: Some("different".into()),
                             }
                         }),
+                        session_started_fresh: false,
                         failure_reason: None,
                         handler: key.clone(),
                         attempt_id,
@@ -1806,6 +1808,7 @@ mod tests {
             assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);
             let finish = |grant: &Value, outcome| Command::AgentTurnFinish(FinishArgs {
                 reported_selection: None,
+                session_started_fresh: false,
                 failure_reason: None,
                 handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
                 outcome, backend_session: None,
@@ -2081,6 +2084,7 @@ mod tests {
             assert_eq!(preview["kind"], "accepted");
             let failure = Command::AgentTurnFinish(FinishArgs {
                 reported_selection: None,
+                session_started_fresh: false,
                 failure_reason: Some(shellboy_protocol::agent::AgentFailureReason::NotSignedIn),
                 handler: handler.clone(), attempt_id: attempt_id.clone(), outcome: Outcome::Failed,
                 backend_session: None, usage: Some(shellboy_protocol::agent::AttemptUsage {
