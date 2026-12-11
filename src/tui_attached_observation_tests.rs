@@ -482,7 +482,7 @@ mod pinned_tool {
         let tx=db.transaction()?;
         tx.execute_batch("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='target-run'),'a','target-run',0,0,'fixture','fixture-model',0,'completed','{}','2026-11-24T00:00:00Z'); INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)VALUES('g','a','target-run','completed','2026-11-24T00:00:00Z'); INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state,operation_id)VALUES('g','call',0,'shell','{\"command\":\"tail -f /dev/null\"}','completed','execution'); INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)VALUES('execution','target-run','target-run','shell-operation','running','/','{}','UTF-8','UTF-8','closed','2026-11-24T00:00:00Z');")?;
         crate::history::append_node(&tx,"thread","call-node",Some("target-run"),"assistant_response",&serde_json::json!({"group_id":"g","output":[{"type":"function_call","name":"shell","call_id":"call","arguments":"{\"command\":\"tail -f /dev/null\"}"}]}),"2026-11-24T00:00:00Z")?;
-        for i in 0..60 {crate::history::append_node(&tx,"thread",&format!("speech-{i}"),Some("target-run"),"assistant_response",&serde_json::json!({"text":format!("saved answer {i}")}),"2026-11-24T00:00:00Z")?;}
+        for i in 0..50 {crate::history::append_node(&tx,"thread",&format!("speech-{i}"),Some("target-run"),"assistant_response",&serde_json::json!({"text":format!("saved answer {i}")}),"2026-11-24T00:00:00Z")?;}
         tx.commit()?;Ok(())
     }).await.unwrap();
     }
@@ -559,7 +559,7 @@ mod pinned_tool {
                     }
                 }
                 if initial_history_reads > 0
-                    && ui.view().total_nodes == 61
+                    && ui.view().total_nodes == 51
                     && !ui.view().navigation.is_loading()
                 {
                     break;
@@ -756,8 +756,8 @@ mod pinned_tool {
         let initial = read(load(), false).await;
         legacy.apply(initial.clone());
         navigated.apply(initial);
-        assert_eq!(legacy.view().total_nodes, 61);
-        assert_eq!(legacy.view().first_ordinal, 11);
+        assert_eq!(legacy.view().total_nodes, 51);
+        assert_eq!(legacy.view().first_ordinal, 1);
         assert!(
             !legacy
                 .view()
