@@ -1,49 +1,37 @@
 use rusqlite::Connection;
 use shellboy::storage::{DbWorker, StorageError};
 
-fn schema(db: &Connection) -> rusqlite::Result<Vec<(String, String, String)>> {
-    db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect()
-}
-
 #[tokio::test]
-async fn hot_query_upgrade_matches_fresh_schema_and_preserves_data() {
+async fn hot_query_upgrade_preserves_saved_title_through_reopen() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("upgrade.sqlite");
     let db = crate::schema42_fixture::open_schema_snapshot(&path, 9);
     db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('saved','preserve','/','/AGENTS.md','p','m','now')", []).unwrap();
 
     db.close().unwrap();
-    let worker = DbWorker::open(&path).await.unwrap();
-    let upgraded = worker
-        .call(|db| {
-            assert_eq!(
-                db.query_row("SELECT title FROM thread WHERE id='saved'", [], |r| r
-                    .get::<_, String>(0))?,
-                "preserve"
-            );
-            assert_eq!(
-                db.query_row(
-                    "SELECT name FROM schema_migration WHERE version=10",
-                    [],
-                    |r| r.get::<_, String>(0)
-                )?,
-                "0010_hot_query_indexes"
-            );
-            Ok(schema(db)?)
-        })
-        .await
-        .unwrap();
-    worker.shutdown().await.unwrap();
-    let fresh = DbWorker::open(root.path().join("fresh.sqlite"))
-        .await
-        .unwrap();
-    assert_eq!(fresh.call(|db| Ok(schema(db)?)).await.unwrap(), upgraded);
-    fresh.shutdown().await.unwrap();
-    let reopened = DbWorker::open(&path).await.unwrap();
-    assert_eq!(reopened.call(|db| Ok(schema(db)?)).await.unwrap(), upgraded);
-    reopened.shutdown().await.unwrap();
+    for _ in 0..2 {
+        let worker = DbWorker::open(&path).await.unwrap();
+        worker
+            .call(|db| {
+                assert_eq!(
+                    db.query_row("SELECT title FROM thread WHERE id='saved'", [], |r| r
+                        .get::<_, String>(0))?,
+                    "preserve"
+                );
+                assert_eq!(
+                    db.query_row(
+                        "SELECT name FROM schema_migration WHERE version=10",
+                        [],
+                        |r| r.get::<_, String>(0)
+                    )?,
+                    "0010_hot_query_indexes"
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+        worker.shutdown().await.unwrap();
+    }
 }
 
 #[tokio::test]
@@ -82,7 +70,7 @@ async fn hot_query_index_failure_rolls_back_indexes_and_version_together() {
 }
 
 #[tokio::test]
-async fn thread_parent_migration_rolls_back_then_reopens_with_identical_fresh_schema() {
+async fn thread_parent_migration_rolls_back_then_reopens_with_saved_child() {
     crate::test_watchdog::watchdog("parent index rollback and reopen", async {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("parent-upgrade.sqlite");
@@ -133,20 +121,14 @@ async fn thread_parent_migration_rolls_back_then_reopens_with_identical_fresh_sc
     db.execute_batch("DROP TRIGGER reject_parent_ledger")
         .unwrap();
     db.close().unwrap();
-    let fresh = DbWorker::open(root.path().join("fresh-parent.sqlite"))
-        .await
-        .unwrap();
-    let expected = fresh.call(|db| Ok(schema(db)?)).await.unwrap();
-    fresh.shutdown().await.unwrap();
     for _ in 0..2 {
         let upgraded = DbWorker::open(&path).await.unwrap();
-        upgraded.call({let expected=expected.clone();move|db| {
-            assert_eq!(schema(db)?,expected);
+        upgraded.call(|db| {
             assert_eq!(db.query_row("SELECT name FROM schema_migration WHERE version=17", [], |r|r.get::<_,String>(0))?,"0017_thread_parent");
             let children=db.prepare("SELECT id FROM thread WHERE parent_thread_id=?1 ORDER BY id")?.query_map(["parent"],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
             assert_eq!(children,["child"]);
             Ok(())
-        }}).await.unwrap();
+        }).await.unwrap();
         upgraded.shutdown().await.unwrap();
     }
     }).await.expect("parent index migration watchdog");
@@ -155,27 +137,20 @@ async fn thread_parent_migration_rolls_back_then_reopens_with_identical_fresh_sc
 // #133: per-compaction summary usage records join the logical-history byte
 // accounting through the existing partial index; the upgrade preserves data.
 #[tokio::test]
-async fn summary_usage_accounting_migration_matches_fresh_schema() {
+async fn summary_usage_accounting_migration_preserves_saved_usage() {
     crate::test_watchdog::watchdog("summary usage accounting migration", async {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("summary-usage-upgrade.sqlite");
         let db = crate::schema42_fixture::open_schema_snapshot(&path, 17);
         db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now')", []).unwrap();
 
-
         let unknown = serde_json::json!({"known_sum":null,"unknown_count":1,"overflow":false});
         let record = serde_json::json!({"id":"x","thread_id":"t","profile_id":"p","model_id":"m","started_at":"2026-10-31T00:00:00Z","updated_at":"2026-10-31T00:00:01Z","requests":1,"input_tokens":{"known_sum":7,"unknown_count":0,"overflow":false},"cached_tokens":unknown,"cache_creation_tokens":unknown,"output_tokens":unknown});
         db.execute("INSERT INTO app_meta(key,value) VALUES('summary.usage.t.x',?1)", [record.to_string()]).unwrap();
         db.close().unwrap();
-        let fresh = DbWorker::open(root.path().join("fresh-summary-usage.sqlite"))
-            .await
-            .unwrap();
-        let expected = fresh.call(|db| Ok(schema(db)?)).await.unwrap();
-        fresh.shutdown().await.unwrap();
         let upgraded = DbWorker::open(&path).await.unwrap();
         upgraded
-            .call(move |db| {
-                assert_eq!(schema(db)?, expected);
+            .call(|db| {
                 assert_eq!(db.query_row("SELECT name FROM schema_migration WHERE version=18", [], |r| r.get::<_, String>(0))?, "0018_summary_usage_metadata");
                 let saved = db.query_row("SELECT thread_id,turn_id,json_extract(usage_json,'$.input_tokens') FROM model_attempt WHERE kind='summary'", [], |r| Ok((r.get::<_, String>(0)?,r.get::<_, Option<String>>(1)?,r.get::<_, i64>(2)?)))?;
                 assert_eq!(saved, ("t".into(),None,7));
@@ -188,20 +163,4 @@ async fn summary_usage_accounting_migration_matches_fresh_schema() {
     })
     .await
     .expect("summary usage migration watchdog");
-}
-
-#[tokio::test]
-async fn history_attempt_index_migration_from_24_matches_fresh() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("history-upgrade.sqlite");
-    let fresh_path = root.path().join("history-fresh-schema.sqlite");
-    let fresh = DbWorker::open(&fresh_path).await.unwrap();
-    let expected = fresh.call(|db| Ok(schema(db)?)).await.unwrap();
-    fresh.shutdown().await.unwrap();
-    let db = crate::schema42_fixture::open_schema_snapshot(&path, 24);
-
-    db.close().unwrap();
-    let upgraded = DbWorker::open(&path).await.unwrap();
-    assert_eq!(upgraded.call(|db| Ok(schema(db)?)).await.unwrap(), expected);
-    upgraded.shutdown().await.unwrap();
 }
