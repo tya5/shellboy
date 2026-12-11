@@ -1468,6 +1468,12 @@ mod tests {
             let run = accepted["run_id"].as_str().unwrap().to_owned();
             let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
             assert!(waited.ok, "{:?}", waited.error);
+            let page = invoke(Command::Status(crate::protocol::StatusArgs {
+                thread_id: Some(thread.clone()), all: true, ..Default::default()
+            })).await.unwrap().result.unwrap();
+            let attempt = page["items"].as_array().unwrap().iter().find(|row| row["kind"] == "attempt" && row["run_id"] == run).unwrap();
+            assert_eq!(attempt["attempt_model"], "fixture/careful");
+            assert_eq!(attempt["reported_selection"], json!({"model":"fixture/substitute", "effort":"different"}));
             let totals = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
                 run_id: Some(run), ..Default::default()
             })).await.unwrap();
@@ -1481,6 +1487,11 @@ mod tests {
             let ask_run = asked["run_id"].as_str().unwrap().to_owned();
             let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: ask_run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
             assert!(waited.ok, "{:?}", waited.error);
+            let page = invoke(Command::Status(crate::protocol::StatusArgs {
+                thread_id: Some(thread.clone()), all: true, ..Default::default()
+            })).await.unwrap().result.unwrap();
+            let attempt = page["items"].as_array().unwrap().iter().find(|row| row["kind"] == "attempt" && row["run_id"] == ask_run).unwrap();
+            assert!(attempt.get("reported_selection").is_none());
             let quiet = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "quiet cancellation".into() })).await.unwrap();
             let quiet = quiet.result.unwrap_or_else(|| panic!("{:?}", quiet.error));
             let quiet_run = quiet["run_id"].as_str().unwrap().to_owned();
