@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Verify the fixed macOS Cargo target shards cover the default test inventory."""
+"""Verify macOS Cargo build targets; test-timings partitions the shared Core lib."""
 import argparse
 import json
 import subprocess
 
 
+SHARED = "lib:shellboy"
 SHARDS = {
-    "1": ["lib:shellboy", "bin:shellboy"],
+    "1": ["bin:shellboy"],
     "2": ["test:integration", "test:termination_signals", "test:tool_group_crash_recovery", "test:detached_lock"],
 }
 
@@ -36,7 +37,7 @@ def main():
     args = parser.parse_args()
 
     inventory = test_inventory()
-    selected = [target for targets in SHARDS.values() for target in targets]
+    selected = [SHARED] + [target for targets in SHARDS.values() for target in targets]
     if len(selected) != len(set(selected)):
         raise SystemExit("macOS test shard target is duplicated")
     missing = sorted(inventory - set(selected))
@@ -45,7 +46,7 @@ def main():
         raise SystemExit(f"macOS test shard inventory mismatch: missing={missing}, extra={extra}")
 
     if args.shard:
-        print(" ".join(arg for target in SHARDS[args.shard] for arg in cargo_args(target)))
+        print(" ".join(arg for target in [SHARED, *SHARDS[args.shard]] for arg in cargo_args(target)))
     else:
         print(f"macOS test shards cover all {len(inventory)} default test targets exactly once")
 
