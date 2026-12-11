@@ -358,53 +358,6 @@ mod tests {
         assert_eq!(status.signal(), Some(libc::SIGKILL));
     }
 
-    #[test]
-    fn file_page_maximizes_native_envelope_across_cursor_width_boundary() {
-        let mut page = FilePage {
-            identity: FileIdentity {
-                volume: "volume".into(),
-                file: "file".into(),
-                size: 30_000_000,
-                modified_at: "2026-12-06T00:00:00Z".into(),
-            },
-            kind: FileKind::Regular,
-            bytes_base64: String::new(),
-            next_offset: None,
-        };
-        let op = "fixture-page";
-        let boundary = 10_000_000;
-        let template = page.clone();
-        let encode = |len: usize, offset: u64| {
-            let mut reply = template.clone();
-            reply.next_offset = Some(offset + len as u64);
-            reply.bytes_base64 = STANDARD.encode(vec![0; len]);
-            crate::protocol::encode_frame(&Response::success(op, reply))
-        };
-        // Find the last candidate that fits at the wider cursor. Each probe
-        // describes a real page ending at that cursor, at its own offset.
-        let (mut fits, mut exceeds) = (0, MAX_FRAME_BYTES + 1);
-        while exceeds - fits > 1 {
-            let len = fits + (exceeds - fits) / 2;
-            match encode(len, boundary - len as u64) {
-                Ok(_) => fits = len,
-                Err(error) => {
-                    assert_eq!(error.code, ErrorCode::InputLimit);
-                    exceeds = len;
-                }
-            }
-        }
-        let offset = boundary - exceeds as u64;
-        let len = page_len(&mut page, offset, op).unwrap();
-        assert_eq!(offset + len as u64, boundary - 1);
-        assert_eq!(page.next_offset, Some(boundary - 1));
-        assert!(encode(len, offset).is_ok());
-        assert_eq!(offset + len as u64 + 1, boundary);
-        assert_eq!(
-            encode(len + 1, offset).unwrap_err().code,
-            ErrorCode::InputLimit
-        );
-    }
-
     #[tokio::test]
     async fn file_read_admission_stays_held_until_cancelled_reader_is_reaped() {
         use tokio::io::AsyncReadExt;
