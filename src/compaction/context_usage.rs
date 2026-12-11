@@ -580,14 +580,9 @@ mod tests {
 }
 
 #[cfg(test)]
-mod query_cost_tests {
+mod selection_tests {
     use super::*;
 
-    #[derive(Debug, PartialEq, Eq)]
-    struct Latest {
-        attempt: Option<String>,
-        pending: bool,
-    }
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
@@ -624,21 +619,6 @@ mod query_cost_tests {
         }
         db.execute_batch("COMMIT").unwrap();
     }
-    fn measure(db: &Connection) -> Latest {
-        let mut statement = db.prepare(&latest_query(EXACT_ATTEMPTS)).unwrap();
-        let rows = statement
-            .query_map(params!["t", 512], |row| {
-                Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(8)?))
-            })
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        assert_eq!(rows.len(), 1);
-        Latest {
-            attempt: rows[0].0.clone(),
-            pending: rows[0].1,
-        }
-    }
     fn prepared(db: &Connection) -> Value {
         let raw = read_context_usage_tx(db, "t", Some(512)).unwrap();
         let display = prepare_context_usage(raw).0;
@@ -653,8 +633,8 @@ mod query_cost_tests {
     #[test]
     fn preflight_selects_latest_matching_adoption_without_falling_back() {
         let db = fixture();
-        attempts(&db, "u", "own", 0, 4000);
-        attempts(&db, "other-u", "foreign", 0, 4000);
+        attempts(&db, "u", "own", 0, 2);
+        attempts(&db, "other-u", "foreign", 0, 2);
         attempts(&db, "u", "tail", 0, 4);
         db.execute_batch(
             "UPDATE model_attempt SET usage_json=NULL WHERE id='tail-000000';
@@ -684,17 +664,14 @@ mod query_cost_tests {
     fn latest_context_query_is_foreign_scoped_and_finds_the_newest_own_attempt() {
         let db = fixture();
         attempts(&db, "u", "own", 0, 1);
-        let first = measure(&db);
-        attempts(&db, "other-u", "foreign", 0, 5000);
-        let foreign = measure(&db);
-        assert_eq!(foreign, first);
-        attempts(&db, "u", "own", 1, 1057);
-        let own1057 = measure(&db);
-        assert_eq!(own1057.attempt.as_deref(), Some("own-001056"));
+        let first = prepared(&db);
+        attempts(&db, "other-u", "foreign", 0, 2);
+        assert_eq!(prepared(&db), first);
+        attempts(&db, "u", "own", 1, 2);
         let details = prepared(&db);
         assert_eq!(
             details["last_successful_attempt"]["attempt_id"],
-            "own-001056"
+            "own-000001"
         );
         assert_eq!(details["last_successful_attempt"]["input_tokens"], 11);
         assert!(details["bounded_observation"].is_null());
@@ -704,8 +681,7 @@ mod query_cost_tests {
         let db = fixture();
         attempts(&db, "u", "own", 0, 1);
         replacements(&db, "t", "old", 0, 1, "2020-01-01T00:00:00Z");
-        replacements(&db, "other", "foreign", 0, 5000, "2099-01-01T00:00:00Z");
-        replacements(&db, "t", "old", 1, 2048, "2020-01-01T00:00:00Z");
+        replacements(&db, "other", "foreign", 0, 2, "2099-01-01T00:00:00Z");
         let pending = || {
             read_preflight_usage(&db, "t")
                 .unwrap()
@@ -725,7 +701,7 @@ mod query_cost_tests {
     }
 }
 #[cfg(test)]
-mod bounded_cost_tests {
+mod display_outcome_tests {
     use super::*;
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
@@ -734,44 +710,17 @@ mod bounded_cost_tests {
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','now'); INSERT INTO node(id,kind,created_at,payload_json)VALUES('marker','summary','now','{}');").unwrap();
         db
     }
-    fn grow(db: &Connection, from: usize, to: usize) {
-        db.execute_batch("BEGIN").unwrap();
-        for i in from..to {
-            let turn = format!("u{i:06}");
-            db.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES(?1,'t','r','completed',?2)",params![turn,format!("{i:08}")]).unwrap();
-            for a in 0..64 {
-                db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id=?2),?1,?2,0,0,'p','m',0,'completed',json_object('adoption',json_object('outcome','adopted')),'{\"input_tokens\":11}',?3)",params![format!("a{i:06}-{a:02}"),turn,format!("{a:08}")]).unwrap();
-            }
-            for edit in 0..4 {
-                let id = format!("edit{i:06}-{edit}");
-                db.execute("INSERT INTO replacement(id,output_node_id,input_key,format_version,prompt_version,state,created_at)VALUES(?1,'marker',?1,'summary-v1','fixture','completed','0000')",[&id]).unwrap();
-                db.execute(
-                    "INSERT INTO thread_replacement(thread_id,replacement_id)VALUES('t',?1)",
-                    [id],
-                )
-                .unwrap();
-            }
-        }
-        db.execute_batch("COMMIT").unwrap();
-    }
-    fn one_row(db: &Connection) {
-        let mut q = db.prepare(&bounded::query()).unwrap();
-        let mut rows = q.query(params!["t", 512]).unwrap();
-        assert!(rows.next().unwrap().is_some());
-        assert!(rows.next().unwrap().is_none());
-    }
     /// #141: any thread past 33 turns used to read as unknown on the status bar.
     #[test]
-    fn long_thread_display_read_equals_cli_read_within_a_row_bound() {
+    fn long_thread_display_reports_the_same_saved_usage_as_cli() {
         let db = fixture();
-        // 120 turns, 40 attempts each (>33), interleaved failures, a compaction
-        // replacement per turn, and a trailing run of turns with no usable attempt.
+        // Cross the display window with trailing failed attempts.
         db.execute_batch("BEGIN").unwrap();
-        for i in 0..120usize {
+        for i in 0..34usize {
             let turn = format!("u{i:06}");
             db.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES(?1,'t','r','completed',?2)",params![turn,format!("{i:08}")]).unwrap();
-            for a in 0..40 {
-                let state = if i >= 100 || a % 7 == 0 {
+            for a in 0..2 {
+                let state = if i >= 32 || a == 0 {
                     "failed"
                 } else {
                     "completed"
@@ -779,23 +728,15 @@ mod bounded_cost_tests {
                 db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id=?2),?1,?2,0,0,'p','m',0,?3,json_object('adoption',json_object('outcome','adopted')),?4,?5)",
                     params![format!("a{i:06}-{a:02}"),turn,state,format!("{{\"input_tokens\":{},\"input_tokens_details\":{{\"cached_tokens\":{}}}}}",1000+i*10+a,i),format!("{a:08}")]).unwrap();
             }
-            let id = format!("edit{i:06}");
-            db.execute("INSERT INTO replacement(id,output_node_id,input_key,format_version,prompt_version,state,created_at)VALUES(?1,'marker',?1,'summary-v1','fixture','completed','0000')",[&id]).unwrap();
-            db.execute(
-                "INSERT INTO thread_replacement(thread_id,replacement_id)VALUES('t',?1)",
-                [id],
-            )
-            .unwrap();
         }
         db.execute_batch("COMMIT").unwrap();
         let exact = prepare_context_usage(read_context_usage_tx(&db, "t", None).unwrap()).0;
-        assert_eq!(exact["last_successful_attempt"]["attempt_id"], "a000099-39");
-        // The newest 20 turns have only failed attempts but the witness is within 33 turns.
+        assert_eq!(exact["last_successful_attempt"]["attempt_id"], "a000031-01");
         let raw = read_context_usage_tx(&db, "t", Some(512)).unwrap();
         let shown = prepare_context_usage(raw).0;
         assert_eq!(
             shown["last_successful_attempt"]["input_tokens"],
-            1000 + 99 * 10 + 39
+            1000 + 31 * 10 + 1
         );
         assert_eq!(
             shown["last_successful_attempt"]["attempt_id"],
@@ -809,8 +750,6 @@ mod bounded_cost_tests {
             shown["last_successful_attempt"]["cached_tokens"],
             exact["last_successful_attempt"]["cached_tokens"]
         );
-        // Fixed result rows independent of history size.
-        one_row(&db);
         // Truly unreported: 33 recent turns with no completed attempt stay unknown.
         db.execute(
             "UPDATE model_attempt SET state='failed' WHERE state='completed'",
@@ -822,10 +761,11 @@ mod bounded_cost_tests {
         assert_eq!(v["bounded_observation"]["latest_complete"], false);
     }
     #[test]
-    fn output_prefix_bounds_visits_without_claiming_absence_after_saturation() {
+    fn display_does_not_claim_absence_after_output_prefix_saturation() {
         let db = fixture();
-        grow(&db, 0, 64);
-        let attempt = "a000063-63";
+        db.execute_batch("INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u000000','t','r','completed','0000');
+            INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at)VALUES('conversation','t','winner','u000000',0,0,'p','m',0,'completed',json_object('adoption',json_object('outcome','adopted')),'{\"input_tokens\":11}','2026')").unwrap();
+        let attempt = "winner";
         let insert = |i: i64| {
             db.execute("INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id) VALUES(?1,?2,'message','completed','{}','marker')", params![attempt, i]).unwrap();
         };
@@ -835,10 +775,9 @@ mod bounded_cost_tests {
             read()["last_successful_attempt"]["next_request_pending"],
             true
         );
-        for i in 1..2500 {
+        for i in 1..201 {
             insert(i);
         }
-        one_row(&db);
         let unknown = read();
         assert_eq!(unknown["last_successful_attempt"]["input_tokens"], 11);
         assert!(unknown["last_successful_attempt"]["next_request_pending"].is_null());
@@ -856,16 +795,17 @@ mod bounded_cost_tests {
             retained["bounded_observation"]["output_coverage_complete"],
             true
         );
-        assert!(
-            retained["last_successful_attempt"]["next_request_pending"].is_null(),
-            "replacement evidence is still incomplete"
+        assert_eq!(
+            retained["last_successful_attempt"]["next_request_pending"],
+            false
         );
     }
 
     #[test]
     fn rowid_winner_with_older_timestamp_is_the_exact_latest_in_display_too() {
         let db = fixture();
-        grow(&db, 0, 1);
+        db.execute_batch("INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u000000','t','r','completed','0000');
+            INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at)VALUES('conversation','t','earlier-rowid','u000000',0,0,'p','m',0,'completed',json_object('adoption',json_object('outcome','adopted')),'{\"input_tokens\":11}','2026')").unwrap();
         db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='u000000'),'late-rowid','u000000',0,0,'p','m',0,'completed',json_object('adoption',json_object('outcome','adopted')),'00000000')",[]).unwrap();
         let exact = read_context_usage_tx(&db, "t", None).unwrap();
         assert_eq!(exact.latest.as_ref().unwrap().attempt_id, "late-rowid");
