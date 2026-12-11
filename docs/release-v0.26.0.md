@@ -1,7 +1,7 @@
 # Shellboy Core v0.26.0
 
 Changes since the published [v0.25.0 tag][previous], through Core main
-[`be44cf0`][source]. These notes cover Core only.
+[`cb1343a`][source]. These notes cover Core only.
 
 ## 日本語
 
@@ -150,9 +150,9 @@ generate notices from the locked release checkout with the [notice script][notic
 固定したリリースソースから生成する `THIRD-PARTY-NOTICES.html` を同梱します。
 
 [previous]: https://github.com/tya5/shellboy/releases/tag/v0.25.0
-[source]: https://github.com/tya5/shellboy/commit/be44cf0950a8d4630a212019c281bf3ee15f2efc
-[cli]: https://github.com/tya5/shellboy/blob/be44cf0950a8d4630a212019c281bf3ee15f2efc/docs/guides/cli-reference.md
-[migration-91]: https://github.com/tya5/shellboy/blob/be44cf0950a8d4630a212019c281bf3ee15f2efc/migrations/0091_thread_backend_session.sql
-[migration-92]: https://github.com/tya5/shellboy/blob/be44cf0950a8d4630a212019c281bf3ee15f2efc/migrations/0092_interrupted_work_indexes.sql
-[notices]: https://github.com/tya5/shellboy/blob/be44cf0950a8d4630a212019c281bf3ee15f2efc/scripts/generate-third-party-notices.sh
+[source]: https://github.com/tya5/shellboy/commit/cb1343a746bf095158bfeb2e73bdb022525b0fb6
+[cli]: https://github.com/tya5/shellboy/blob/cb1343a746bf095158bfeb2e73bdb022525b0fb6/docs/guides/cli-reference.md
+[migration-91]: https://github.com/tya5/shellboy/blob/cb1343a746bf095158bfeb2e73bdb022525b0fb6/migrations/0091_thread_backend_session.sql
+[migration-92]: https://github.com/tya5/shellboy/blob/cb1343a746bf095158bfeb2e73bdb022525b0fb6/migrations/0092_interrupted_work_indexes.sql
+[notices]: https://github.com/tya5/shellboy/blob/cb1343a746bf095158bfeb2e73bdb022525b0fb6/scripts/generate-third-party-notices.sh
 [acceptance]: validation/acceptance.md#core-v0260-release-readiness
