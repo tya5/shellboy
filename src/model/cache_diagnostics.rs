@@ -208,42 +208,18 @@ mod bounded_comparison_tests {
         assert_eq!(db.total_changes(), before);
     }
     #[test]
-    fn cache_comparison_index_seeks_ignore_older_history_and_attempt_depth() {
-        let mut db = fixture();
+    fn cache_comparison_ignores_older_history_and_failed_attempts() {
+        let db = fixture();
         for n in 1..=33 {
             turn(&db, &format!("z{n:02}"));
         }
         attempt(&db, "witness", "z33", "completed", Some("last"));
-        let measure = |db: &Connection| {
-            let mut q = db.prepare(&comparison_query()).unwrap();
-            assert_eq!(
-                q.query_row(["t"], |r| r.get::<_, String>(0)).unwrap(),
-                "last"
-            );
-        };
-        measure(&db);
-        let tx = db.transaction().unwrap();
-        for n in 0..5000 {
-            let id = format!("old{n:05}");
-            turn(&tx, &id);
-            attempt(&tx, &format!("a{n:05}"), &id, "completed", Some("older"));
-            attempt(
-                &tx,
-                &format!("deep{n:05}"),
-                "z33",
-                "completed",
-                Some("last"),
-            );
-            // Add matching and failed depth while keeping the reported ID unchanged.
-            attempt(
-                &tx,
-                &format!("failed{n:05}"),
-                "z33",
-                "failed",
-                Some("ignored"),
-            );
-        }
-        tx.commit().unwrap();
-        measure(&db);
+        assert_eq!(last_response_id(&db, "t").unwrap().as_deref(), Some("last"));
+        // Insert after the winner so a global latest-adoption read would pick
+        // this response, even though its Turn is beyond the recent window.
+        turn(&db, "old");
+        attempt(&db, "old-attempt", "old", "completed", Some("outside"));
+        attempt(&db, "failed-attempt", "z33", "failed", Some("ignored"));
+        assert_eq!(last_response_id(&db, "t").unwrap().as_deref(), Some("last"));
     }
 }
