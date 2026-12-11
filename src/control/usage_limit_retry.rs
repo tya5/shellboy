@@ -54,7 +54,7 @@ fn parked(
 ) -> rusqlite::Result<()> {
     let mut rows = db.prepare(
         "SELECT u.thread_id,u.run_id,u.id,u.generation,u.recovery_reason_json
-         FROM turn u INDEXED BY one_open_turn JOIN run r ON r.id=u.run_id
+         FROM turn u INDEXED BY one_open_turn CROSS JOIN run r ON r.id=u.run_id
          WHERE u.state IN ('preparing','running','waiting','recovery_wait')
            AND u.state='recovery_wait' AND r.state='live' AND u.interrupt_requested_at IS NULL
            AND u.recovery_reason_json IS NOT NULL AND (?1 IS NULL OR r.id=?1)",

@@ -905,6 +905,18 @@ is read-only to scratch maintenance, with the reason reported in status.
 No cleanup runs automatically and no writer, lock protocol, or persisted state
 is added.
 
+## Startup interrupted work (#578)
+
+Every start, including one after a clean shutdown, settles outstanding work before
+ready. Discovery starts from live Runs and open Turns, tool recovery candidates,
+staged capture headers, and the pending Wait key range. Global settlement uses
+partial indexes for active executions and attempts, actionable attachment
+deliveries, enabled services, and accepted or held message receipts. Settled
+history is not enumerated; held input and durable usage-limit waits remain
+eligible for the existing recovery policies. The clean marker controls the
+integrity check, not whether settlement runs. Upgrading to the recovery indexes
+is a one-time migration and can read historical rows to build the indexes.
+
 ## Ready-publication temporary files (#565 part 3)
 
 `storage status` reports a fixed `endpoint_temps` summary (bytes and count,

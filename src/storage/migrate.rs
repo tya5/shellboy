@@ -479,6 +479,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0091_thread_backend_session.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
+    Migration {
+        version: 92,
+        sql: include_str!("../../migrations/0092_interrupted_work_indexes.sql"),
+        foreign_keys: Some(Impact::IndexOnly),
+    },
 ];
 
 pub(super) fn pending(version: i64) -> impl Iterator<Item = &'static Migration> {
