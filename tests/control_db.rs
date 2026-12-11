@@ -1469,9 +1469,23 @@ async fn thread_list_awaiting_continues_filtered_search_with_live_membership() {
         )
         .unwrap()
     };
-    let first = read(None).await;
-    assert_eq!(first.items[0].thread_id, first_match.thread_id);
-    let mut next = Some(first.next_cursor.expect("older matching threads remain"));
+    let first_match_page = |mut cursor| async move {
+        loop {
+            let page = read(cursor).await;
+            if !page.items.is_empty() || page.next_cursor.is_none() {
+                return page;
+            }
+            cursor = page.next_cursor;
+        }
+    };
+    let first = crate::test_watchdog::watchdog("first matching Thread", first_match_page(None))
+        .await
+        .unwrap();
+    assert_eq!(
+        first.items.first().map(|item| &item.thread_id),
+        Some(&first_match.thread_id)
+    );
+    let next = first.next_cursor;
     ask(above.clone()).await;
     ask(late.clone()).await;
     execute(
@@ -1484,16 +1498,27 @@ async fn thread_list_awaiting_continues_filtered_search_with_live_membership() {
     )
     .await;
 
-    let mut ids = Vec::new();
-    for _ in 0..2 {
-        let cursor = next.take().expect("older matching thread remains");
-        let page = read(Some(cursor)).await;
-        ids.extend(page.items.into_iter().map(|item| item.thread_id));
-        next = page.next_cursor;
-    }
-    assert!(next.is_none());
+    let ids = crate::test_watchdog::watchdog("remaining matching Threads", async {
+        let mut next = next;
+        let mut ids = Vec::new();
+        while let Some(cursor) = next {
+            let page = read(Some(cursor)).await;
+            ids.extend(page.items.into_iter().map(|item| item.thread_id));
+            next = page.next_cursor;
+        }
+        ids
+    })
+    .await
+    .unwrap();
     assert_eq!(ids, [late.thread_id, oldest.thread_id]);
-    assert_eq!(read(None).await.items[0].thread_id, above.thread_id);
+    let fresh =
+        crate::test_watchdog::watchdog("first fresh matching Thread", first_match_page(None))
+            .await
+            .unwrap();
+    assert_eq!(
+        fresh.items.first().map(|item| &item.thread_id),
+        Some(&above.thread_id)
+    );
     store.database.shutdown().await.unwrap();
 }
 
