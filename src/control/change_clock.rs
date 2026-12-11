@@ -60,6 +60,7 @@ const DELTA_RECORD_BYTES: usize = std::mem::size_of::<Delta>();
 
 struct AttemptText {
     attempt: String,
+    admitted_at: std::time::Instant,
     input_through_node_id: Option<String>,
     input_operation_id: Option<String>,
     /// Ascending by sequence; never empty after the first write.
@@ -74,6 +75,7 @@ impl AttemptText {
     fn empty(attempt: &str) -> Self {
         Self {
             attempt: attempt.into(),
+            admitted_at: std::time::Instant::now(),
             input_through_node_id: None,
             input_operation_id: None,
             deltas: VecDeque::new(),
@@ -584,7 +586,11 @@ impl ChangeClock {
         }
         inner.seq += 1;
         let sequence = inner.seq;
-        inner.text.remove(thread);
+        let admitted_at = inner
+            .text
+            .remove(thread)
+            .filter(|entry| entry.attempt == attempt)
+            .map_or_else(std::time::Instant::now, |entry| entry.admitted_at);
         inner.reasoning_activity.insert(
             thread.into(),
             AttemptActivity {
@@ -601,6 +607,7 @@ impl ChangeClock {
             AttemptText {
                 input_through_node_id,
                 input_operation_id,
+                admitted_at,
                 ..AttemptText::empty(attempt)
             },
         );
@@ -816,14 +823,9 @@ impl ChangeClock {
             inner.text.insert(
                 thread.to_owned(),
                 AttemptText {
-                    attempt: attempt.to_owned(),
-                    input_through_node_id: None,
-                    input_operation_id: None,
-                    deltas: VecDeque::new(),
-                    charged: 0,
-                    public_end: 0,
                     // Entered mid-attempt after being refused: earlier text is gone.
                     floor: if offset == 0 { 0 } else { seq },
+                    ..AttemptText::empty(attempt)
                 },
             );
         }
@@ -1141,19 +1143,14 @@ impl Inner {
                     && (permit.admitted_seq > after
                         || (after < permit.placement_seq && permit.placement_seq <= upto))
             });
-            let receive_age_ms = self
+            let last_receive = self
                 .reasoning_activity
                 .get(thread)
-                .and_then(|active| active.last_receive)
-                .map(|at| {
-                    now.saturating_duration_since(at)
-                        .as_millis()
-                        .min(u64::MAX as u128) as u64
-                });
+                .filter(|active| active.attempt == entry.attempt)
+                .and_then(|active| active.last_receive);
             // Admission reserves capacity, but is not itself a received text delta.
             // Retired deltas retain a floor, so their empty/gap entries stay visible.
-            if !declared && entry.deltas.is_empty() && entry.floor == 0 && receive_age_ms.is_none()
-            {
+            if !declared && entry.deltas.is_empty() && entry.floor == 0 && last_receive.is_none() {
                 continue;
             }
 
@@ -1192,7 +1189,11 @@ impl Inner {
                     .map(|(position, _)| position.clone()),
                 input_through_node_id: entry.input_through_node_id.clone(),
                 input_operation_id: entry.input_operation_id.clone(),
-                receive_age_ms,
+                receive_age_ms: Some(
+                    now.saturating_duration_since(last_receive.unwrap_or(entry.admitted_at))
+                        .as_millis()
+                        .min(u64::MAX as u128) as u64,
+                ),
                 gap: after < entry.floor,
                 deltas,
             });
@@ -1268,6 +1269,7 @@ mod tests {
             panic!("expected one declaration");
         };
         assert_eq!(frame.reply_id.as_deref(), Some("reply"));
+        assert!(frame.receive_age_ms.is_some());
         assert!(frame.position_superseded && frame.position.is_none() && frame.deltas.is_empty());
         let Some(Poll::Ready { text, .. }) = clock.poll(cursor, &[], true, false, false) else {
             panic!("expected placement update");
