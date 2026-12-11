@@ -177,6 +177,8 @@ mod bounded_comparison_tests {
         );
         assert!(body.get("prompt_cache_options").is_none());
         attempt(&db, "inside", "z02", "completed", Some("inside"));
+        // A later adoption on an out-of-window Turn must not replace `inside`.
+        attempt(&db, "late-outside", "z01", "completed", Some("outside"));
         for state in ["failed", "incomplete", "cancelled", "inflight"] {
             attempt(&db, state, "z34", state, Some("not-adopted"));
         }
@@ -206,20 +208,5 @@ mod bounded_comparison_tests {
         assert_eq!(last_response_id(&db, "unknown-thread").unwrap(), None);
         assert_eq!(last_response_id(&db, "t").unwrap(), None);
         assert_eq!(db.total_changes(), before);
-    }
-    #[test]
-    fn cache_comparison_ignores_older_history_and_failed_attempts() {
-        let db = fixture();
-        for n in 1..=33 {
-            turn(&db, &format!("z{n:02}"));
-        }
-        attempt(&db, "witness", "z33", "completed", Some("last"));
-        assert_eq!(last_response_id(&db, "t").unwrap().as_deref(), Some("last"));
-        // Insert after the winner so a global latest-adoption read would pick
-        // this response, even though its Turn is beyond the recent window.
-        turn(&db, "old");
-        attempt(&db, "old-attempt", "old", "completed", Some("outside"));
-        attempt(&db, "failed-attempt", "z33", "failed", Some("ignored"));
-        assert_eq!(last_response_id(&db, "t").unwrap().as_deref(), Some("last"));
     }
 }

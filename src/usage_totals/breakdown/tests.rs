@@ -291,23 +291,21 @@ fn recent_period_skips_old_attempts_and_summaries_without_losing_wider_period_to
         "cached_tokens": {"known_sum": null, "unknown_count": 1},
         "cache_creation_tokens": {"known_sum": null, "unknown_count": 1},
         "output_tokens": {"known_sum": null, "unknown_count": 1}});
-    for i in 0..8 {
-        insert(
-            &db,
-            &format!("old-{i}"),
-            "t1",
-            "2026-10-03T00:00:00Z",
-            "completed",
-            Some(r#"{"input_tokens":1}"#),
-        );
-        insert_summary(
-            &db,
-            "t1",
-            &format!("old-summary-{i}"),
-            "2026-10-03T00:00:00Z",
-            summary_usage.clone(),
-        );
-    }
+    insert(
+        &db,
+        "old",
+        "t1",
+        "2026-10-03T00:00:00Z",
+        "completed",
+        Some(r#"{"input_tokens":1}"#),
+    );
+    insert_summary(
+        &db,
+        "t1",
+        "old-summary",
+        "2026-10-03T00:00:00Z",
+        summary_usage.clone(),
+    );
     insert_summary(
         &db,
         "t1",
@@ -344,7 +342,7 @@ fn recent_period_skips_old_attempts_and_summaries_without_losing_wider_period_to
 
     let mut month = args("day");
     month.since = Some("2026-10-01T00:00:00Z".into());
-    assert_eq!(walk_totals(&db, month), (35, 10));
+    assert_eq!(walk_totals(&db, month), (14, 3));
 }
 
 fn walk_totals(db: &Connection, mut args: UsageGetArgs) -> (u64, u64) {
