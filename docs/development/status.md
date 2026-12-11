@@ -2,7 +2,7 @@
 
 ## Recent main landings (#629, #630)
 
-- **Faster native test checks (#629):** Expensive synthetic-size, timing, and step-budget witnesses have been replaced with small outcome-focused tests. CI shards are derived from Cargo metadata and balanced using measured harness timings, without raising job limits or skipping tests.
+- **Faster native test checks (#629):** Expensive synthetic-size, timing, and step-budget witnesses have been replaced with small outcome-focused tests. Native CI shards are derived from Cargo metadata and balanced using measured harness timings; retry and restart witnesses wait for the exact Run they exercise. No tests are skipped and job limits are unchanged.
 - **Live reply after attachment edits (#630):** The regression witness follows an already-accepted attachment through the next Turn boundary and verifies the original live reply reaches adoption at its existing position.
 
 
