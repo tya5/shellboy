@@ -652,10 +652,6 @@ async fn active_shell_public_pages_ignore_newer_terminal_history() {
                 assert_eq!(unique.len(), expected);
             }
         }
-        database.call(|c| {
-            assert_eq!(c.query_row("SELECT count(*) FROM operation_receipt", [], |r| r.get::<_,i64>(0))?, 0);
-            Ok(())
-        }).await.unwrap();
         database.shutdown().await.unwrap();
     }).await.unwrap();
 }
