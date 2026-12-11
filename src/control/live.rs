@@ -2,7 +2,7 @@
 //! DB Run/Turn state remains authoritative; these maps contain owned handles.
 #[cfg(test)]
 use super::ForegroundRelease;
-use super::{DriverSlot, LiveShell, foreground::ForegroundPublications};
+use super::{DriverSlot, ForegroundSlot, LiveShell, foreground::ForegroundPublications};
 use crate::control::driver::proactive::ThreadJob;
 use crate::{protocol::ApiError, shell::ShellHandle};
 use std::{
