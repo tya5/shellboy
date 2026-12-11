@@ -53,6 +53,28 @@ class TimingGateTests(unittest.TestCase):
                 code = runner.main()
             return code, json.loads((root / 'results/results.json').read_text()), calls
 
+    def test_macos_shared_lib_partitions_exact_runnable_inventory(self):
+        moved = runner.MACOS_MOVED_TEST
+        names = sorted([moved, moved + '_neighbor', 'other::ignored'])
+        ignored = ['other::ignored']
+        for shard, filters, selected, skipped in [
+            ('1', ['--exact', '--skip', moved], [moved + '_neighbor', *ignored], ignored),
+            ('2', ['--exact', moved], [moved], []),
+        ]:
+            with self.subTest(shard=shard), patch.object(runner, 'listing', side_effect=[selected, skipped]) as listing:
+                self.assertEqual(runner.select_macos_core_lib('lib', names, ignored, shard), (filters, selected, skipped))
+                self.assertEqual(listing.call_args_list[0].kwargs['filters'], filters)
+                self.assertEqual(listing.call_args_list[1].kwargs, {'ignored': True, 'filters': filters})
+
+    def test_macos_shared_lib_rejects_lost_test_or_wrong_actual_selection(self):
+        moved = runner.MACOS_MOVED_TEST
+        for names, ignored in [([], []), ([moved], [moved])]:
+            with self.assertRaisesRegex(ValueError, 'missing, duplicated or ignored'):
+                runner.select_macos_core_lib('lib', names, ignored, '2')
+        with patch.object(runner, 'listing', return_value=[]):
+            with self.assertRaisesRegex(ValueError, 'does not match its exact partition'):
+                runner.select_macos_core_lib('lib', [moved], [], '2')
+
     def test_added_module_prefix_preserves_identity(self):
         self.assertEqual(runner.identities('test:storage', ['case']),
                          runner.identities('test:integration', ['storage::case']))

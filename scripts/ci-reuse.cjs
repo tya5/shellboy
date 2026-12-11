@@ -1,6 +1,7 @@
 // Only genuine first-attempt native checks qualify; a reuse-only run cannot chain.
 const requiredJobs = [
-  'check (ubuntu-latest)', 'check (macos-latest)', 'check (windows-latest)',
+  'check (ubuntu-latest)', 'check (macos-latest)', 'check (macos-latest shard 2)',
+  'check (macOS DB observation)', 'check (windows-latest)',
 ];
 
 // Docs-only push detection (#245). A path is documentation when it is under docs/
