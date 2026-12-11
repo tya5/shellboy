@@ -45,19 +45,38 @@ The IPC protocol number is separate.
 
 ## Release validation gates (#57)
 
-Run the full local standard check (`sh scripts/check.sh` or
-`./scripts/check.ps1`) successfully on the proposed tree before pushing. Rust
-checks automatically run only for main pushes; branch pushes and pull requests
-do not trigger them. Use explicit manual branch checks for native-OS concerns.
-If main CI is red, investigate and restore it before landing other main work.
+Review precedes hosted qualification. The reviewed changes are combined in a
+landing batch, and the normal all-OS Rust checks qualify that exact batch SHA
+before it becomes `main`. A task-branch push is a review handoff, not a release
+qualification run. A separate full local standard check before pushing is not
+part of the release gate.
 
-Create tags and publish releases only from an exact main SHA whose ordinary
-three-OS Rust checks are green. Older-SHA checks, Windows-only experiments and
-successful release artifact builds are separate evidence and cannot replace
-that gate. Retain an unrelated intermittent Windows failure and any explicit
-same-SHA failed-job rerun as separate records; rerun success does not erase the
-failure or prove its cause. Pushing does not require approval. Release tags and
-publication still require the user's explicit approval. See the [adopted CI policy](../design/ci-test-performance.md#ci-execution-and-publication-policy-57).
+The [v0.24.0 acceptance record](../validation/acceptance.md#core-v0240-release-readiness)
+([run 47516142208](https://github.com/tya5/shellboy/actions/runs/47516142208),
+`39022f9`) and the
+[v0.25.0 acceptance record](../validation/acceptance.md#core-v0250-release-readiness)
+([run 47640044180](https://github.com/tya5/shellboy/actions/runs/47640044180),
+`5692d5a`) record hosted three-OS qualification of their source cuts, not a
+full local `check.sh` or qualification of a different release-candidate SHA.
+
+For the current workflow, all of these jobs must pass on the same exact source
+SHA that will be tagged:
+
+- `quality`
+- `check (ubuntu-latest)`
+- `check (ubuntu-latest shard 2)`
+- `check (windows-latest)`
+- `check (windows-latest shard 2)`
+- `check (macos-latest)`
+- `check (macos-latest shard 2)`
+- `check (macOS DB observation)`
+
+Use the qualifying hosted evidence for that exact `main` SHA. A reuse-only run
+points back to prior exact-SHA evidence; a skipped job is not a pass. An older
+SHA, a platform-only check, and a successful archive build do not substitute
+for this gate. Retain any original failure and explicit same-SHA failed-job
+rerun as separate records. Release tags and publication still require the
+user's explicit approval.
 
 ## Third-party notices (#557)
 
