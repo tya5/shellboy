@@ -2756,7 +2756,7 @@ where
                     initial_pause_epoch,
                 }) => {
                     if let Some(pause_epoch) = initial_pause_epoch {
-                        selection::handle_initial_activity(&mut selection, &updates, &mut dirty_threads, (thread_id, generation, epoch, pause_epoch), *result).await;
+                        selection::handle_initial_activity(&mut selection, &updates, (thread_id, generation, epoch, pause_epoch), *result).await;
                     } else {
                         selection::publish_activity(&mut selection, &updates, thread_id, generation, epoch, *result).await;
                     }
