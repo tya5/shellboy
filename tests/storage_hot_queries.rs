@@ -1,10 +1,6 @@
 use rusqlite::Connection;
 use shellboy::storage::{DbWorker, StorageError};
 
-// Historical fixtures must remove the additive witness before replaying migration 40.
-const DROP_SELECTION_WITNESS: &str = "DROP TRIGGER selection_generation_combined_write; DROP TRIGGER selection_generation_update; DROP TRIGGER selection_thread_conflict; DROP TRIGGER selection_generation_insert; DROP TRIGGER selection_path_insert; DROP TRIGGER selection_path_delete; DROP TRIGGER selection_path_update; DROP TRIGGER selection_revision_same_cursor; ALTER TABLE thread DROP COLUMN selection_nonappend_generation;";
-const DROP_HOT_INDEXES: &str = "DROP INDEX shell_active_owner; DROP INDEX run_thread_created; DROP INDEX shell_terminal_time; DROP INDEX draft_state_thread_updated; DROP INDEX draft_submitted_source_revision; ALTER TABLE turn DROP COLUMN interrupt_requested_at; ALTER TABLE receipt DROP COLUMN path_admission; DROP INDEX IF EXISTS shell_started_readback; DROP INDEX IF EXISTS shell_owner_started_readback; DROP INDEX IF EXISTS compact_operation_thread; DROP INDEX IF EXISTS automatic_compaction_turn; DROP INDEX IF EXISTS thread_parent; DROP INDEX IF EXISTS wait_run_state; DROP INDEX IF EXISTS wait_recovery_thread; DROP INDEX IF EXISTS thread_answer_latest; DROP INDEX IF EXISTS receipt_thread_order; DROP INDEX IF EXISTS node_event_retention; DROP INDEX IF EXISTS delivery_event_state; DROP INDEX IF EXISTS receipt_run_completion; DROP INDEX IF EXISTS attempts_completed_scope; DROP INDEX IF EXISTS receipt_reply_pending; DROP INDEX IF EXISTS history_tool_group_attempt; DROP INDEX IF EXISTS jobs_running_recovery; ALTER TABLE thread DROP COLUMN auto_compact_at; ALTER TABLE thread DROP COLUMN segment_chars; ALTER TABLE thread DROP COLUMN reduce_rounds; DROP INDEX IF EXISTS threads_visible_updated; DROP INDEX IF EXISTS threads_archived_updated; DROP TABLE thread_tag; DROP INDEX threads_cwd_updated; DROP TRIGGER logical_index_embedding_chunk_insert; DROP TRIGGER logical_index_embedding_chunk_delete; DROP TRIGGER logical_index_embedding_chunk_update; DROP TRIGGER logical_index_space_insert; DROP TRIGGER logical_index_space_delete; DROP TRIGGER logical_index_space_update; DROP INDEX chunks_job; ALTER TABLE index_space DROP COLUMN int8_scale; ALTER TABLE thread DROP COLUMN branch_kind; ALTER TABLE thread DROP COLUMN archived_at; DROP INDEX node_notification_event; ALTER TABLE node DROP COLUMN notification_event_id; ALTER TABLE event DROP COLUMN semantic_json; DROP INDEX receipt_reply_node_lookup; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=10; DROP INDEX IF EXISTS receipt_human_reply_pending; PRAGMA user_version=9;";
-
 fn schema(db: &Connection) -> rusqlite::Result<Vec<(String, String, String)>> {
     db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -15,10 +11,9 @@ fn schema(db: &Connection) -> rusqlite::Result<Vec<(String, String, String)>> {
 async fn hot_query_upgrade_matches_fresh_schema_and_preserves_data() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("upgrade.sqlite");
-    let db = crate::schema42_fixture::open_schema42_fixture(&path);
+    let db = crate::schema42_fixture::open_schema_snapshot(&path, 9);
     db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('saved','preserve','/','/AGENTS.md','p','m','now')", []).unwrap();
-    db.execute_batch(DROP_SELECTION_WITNESS).unwrap();
-    db.execute_batch(DROP_HOT_INDEXES).unwrap();
+
     db.close().unwrap();
     let worker = DbWorker::open(&path).await.unwrap();
     let upgraded = worker
@@ -55,9 +50,8 @@ async fn hot_query_upgrade_matches_fresh_schema_and_preserves_data() {
 async fn hot_query_index_failure_rolls_back_indexes_and_version_together() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("rollback.sqlite");
-    let db = crate::schema42_fixture::open_schema42_fixture(&path);
-    db.execute_batch(DROP_SELECTION_WITNESS).unwrap();
-    db.execute_batch(DROP_HOT_INDEXES).unwrap();
+    let db = crate::schema42_fixture::open_schema_snapshot(&path, 9);
+
     db.execute("CREATE TABLE run_thread_created(blocker INTEGER)", [])
         .unwrap();
     db.close().unwrap();
@@ -92,12 +86,11 @@ async fn thread_parent_migration_rolls_back_then_reopens_with_identical_fresh_sc
     crate::test_watchdog::watchdog("parent index rollback and reopen", async {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("parent-upgrade.sqlite");
-    let db = crate::schema42_fixture::open_schema42_fixture(&path);
+    let db = crate::schema42_fixture::open_schema_snapshot(&path, 16);
     db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('parent','saved parent','/','','p','m','now')", []).unwrap();
     db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at,parent_thread_id)VALUES('child','saved child','/','','p','m','now','parent')", []).unwrap();
-    db.execute_batch(DROP_SELECTION_WITNESS).unwrap();
-    db.execute_batch("DROP INDEX thread_parent; DROP INDEX IF EXISTS node_event_retention; DROP INDEX IF EXISTS delivery_event_state; DROP INDEX IF EXISTS receipt_run_completion; DROP INDEX IF EXISTS attempts_completed_scope; DROP INDEX IF EXISTS receipt_reply_pending; DROP INDEX IF EXISTS history_tool_group_attempt; DROP INDEX IF EXISTS jobs_running_recovery; ALTER TABLE thread DROP COLUMN auto_compact_at; ALTER TABLE thread DROP COLUMN segment_chars; ALTER TABLE thread DROP COLUMN reduce_rounds; DROP INDEX IF EXISTS threads_visible_updated; DROP INDEX IF EXISTS threads_archived_updated; DROP TABLE thread_tag; DROP INDEX threads_cwd_updated; DROP TRIGGER logical_index_embedding_chunk_insert; DROP TRIGGER logical_index_embedding_chunk_delete; DROP TRIGGER logical_index_embedding_chunk_update; DROP TRIGGER logical_index_space_insert; DROP TRIGGER logical_index_space_delete; DROP TRIGGER logical_index_space_update; DROP INDEX chunks_job; ALTER TABLE index_space DROP COLUMN int8_scale; ALTER TABLE thread DROP COLUMN branch_kind; ALTER TABLE thread DROP COLUMN archived_at; DROP INDEX node_notification_event; ALTER TABLE node DROP COLUMN notification_event_id; ALTER TABLE event DROP COLUMN semantic_json; DROP INDEX receipt_reply_node_lookup; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=17; DROP INDEX IF EXISTS receipt_human_reply_pending; PRAGMA user_version=16;
-        CREATE TRIGGER reject_parent_ledger BEFORE INSERT ON schema_migration WHEN NEW.version=17
+
+    db.execute_batch("CREATE TRIGGER reject_parent_ledger BEFORE INSERT ON schema_migration WHEN NEW.version=17
         BEGIN SELECT RAISE(ABORT,'injected ledger failure after index creation'); END;").unwrap();
     db.close().unwrap();
     assert!(matches!(
@@ -166,9 +159,10 @@ async fn summary_usage_accounting_migration_matches_fresh_schema() {
     crate::test_watchdog::watchdog("summary usage accounting migration", async {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("summary-usage-upgrade.sqlite");
-        let db = crate::schema42_fixture::open_schema42_fixture(&path);
-        db.execute_batch(DROP_SELECTION_WITNESS).unwrap();
-        db.execute_batch("DROP INDEX gc_bytes_app_meta_history; CREATE INDEX gc_bytes_app_meta_history ON app_meta(octet_length(value)) WHERE key LIKE 'summary.part.%' OR key LIKE 'wait.pending.%' OR key LIKE 'compact.result.%' OR key LIKE 'revisit.%'; DROP INDEX IF EXISTS node_event_retention; DROP INDEX IF EXISTS delivery_event_state; DROP INDEX IF EXISTS receipt_run_completion; DROP INDEX IF EXISTS attempts_completed_scope; DROP INDEX IF EXISTS receipt_reply_pending; DROP INDEX IF EXISTS history_tool_group_attempt; DROP INDEX IF EXISTS jobs_running_recovery; ALTER TABLE thread DROP COLUMN auto_compact_at; ALTER TABLE thread DROP COLUMN segment_chars; ALTER TABLE thread DROP COLUMN reduce_rounds; DROP INDEX IF EXISTS threads_visible_updated; DROP INDEX IF EXISTS threads_archived_updated; DROP TABLE thread_tag; DROP INDEX threads_cwd_updated; DROP TRIGGER logical_index_embedding_chunk_insert; DROP TRIGGER logical_index_embedding_chunk_delete; DROP TRIGGER logical_index_embedding_chunk_update; DROP TRIGGER logical_index_space_insert; DROP TRIGGER logical_index_space_delete; DROP TRIGGER logical_index_space_update; DROP INDEX chunks_job; ALTER TABLE index_space DROP COLUMN int8_scale; ALTER TABLE thread DROP COLUMN branch_kind; ALTER TABLE thread DROP COLUMN archived_at; DROP INDEX node_notification_event; ALTER TABLE node DROP COLUMN notification_event_id; ALTER TABLE event DROP COLUMN semantic_json; DROP INDEX receipt_reply_node_lookup; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=18; DROP INDEX IF EXISTS receipt_human_reply_pending; PRAGMA user_version=17; INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');").unwrap();
+        let db = crate::schema42_fixture::open_schema_snapshot(&path, 17);
+        db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now')", []).unwrap();
+
+
         let unknown = serde_json::json!({"known_sum":null,"unknown_count":1,"overflow":false});
         let record = serde_json::json!({"id":"x","thread_id":"t","profile_id":"p","model_id":"m","started_at":"2026-10-31T00:00:00Z","updated_at":"2026-10-31T00:00:01Z","requests":1,"input_tokens":{"known_sum":7,"unknown_count":0,"overflow":false},"cached_tokens":unknown,"cache_creation_tokens":unknown,"output_tokens":unknown});
         db.execute("INSERT INTO app_meta(key,value) VALUES('summary.usage.t.x',?1)", [record.to_string()]).unwrap();
@@ -204,9 +198,8 @@ async fn history_attempt_index_migration_from_24_matches_fresh() {
     let fresh = DbWorker::open(&fresh_path).await.unwrap();
     let expected = fresh.call(|db| Ok(schema(db)?)).await.unwrap();
     fresh.shutdown().await.unwrap();
-    let db = crate::schema42_fixture::open_schema42_fixture(&path);
-    db.execute_batch(DROP_SELECTION_WITNESS).unwrap();
-    db.execute_batch("DROP INDEX history_tool_group_attempt; DROP INDEX receipt_reply_pending; ALTER TABLE thread DROP COLUMN auto_compact_at; ALTER TABLE thread DROP COLUMN segment_chars; ALTER TABLE thread DROP COLUMN reduce_rounds; DROP INDEX IF EXISTS threads_visible_updated; DROP INDEX IF EXISTS threads_archived_updated; DROP TABLE thread_tag; DROP INDEX threads_cwd_updated; DROP TRIGGER logical_index_embedding_chunk_insert; DROP TRIGGER logical_index_embedding_chunk_delete; DROP TRIGGER logical_index_embedding_chunk_update; DROP TRIGGER logical_index_space_insert; DROP TRIGGER logical_index_space_delete; DROP TRIGGER logical_index_space_update; DROP INDEX chunks_job; ALTER TABLE index_space DROP COLUMN int8_scale; ALTER TABLE thread DROP COLUMN branch_kind; ALTER TABLE thread DROP COLUMN archived_at; DROP INDEX node_notification_event; ALTER TABLE node DROP COLUMN notification_event_id; ALTER TABLE event DROP COLUMN semantic_json; DROP INDEX receipt_reply_node_lookup; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=25; DROP INDEX IF EXISTS receipt_human_reply_pending; PRAGMA user_version=24;").unwrap();
+    let db = crate::schema42_fixture::open_schema_snapshot(&path, 24);
+
     db.close().unwrap();
     let upgraded = DbWorker::open(&path).await.unwrap();
     assert_eq!(upgraded.call(|db| Ok(schema(db)?)).await.unwrap(), expected);
