@@ -4043,7 +4043,7 @@ async fn connection_test_prints_optional_agent_auth_label() {
         let config = root.path().join("config.toml");
         let data = root.path().join("data");
         let argv = serde_json::to_string(&[
-            std::env::current_exe().unwrap().to_str().unwrap(), "--exact", "agent_auth_label_check_child",
+            std::env::current_exe().unwrap().to_str().unwrap(), "--exact", "cli_process::agent_auth_label_check_child",
         ]).unwrap();
         std::fs::write(&config, format!("default_connection='labeled'\ndefault_model='synthetic'\n[connections.labeled]\nkind='agent'\nhandler.command={argv}\n[connections.unlabeled]\nkind='agent'\nhandler.command={argv}\n")).unwrap();
         let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
