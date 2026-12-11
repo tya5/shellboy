@@ -1,5 +1,10 @@
 # Development status
 
+## Delegated agent session continuity (#632)
+
+When a delegated Turn starts a fresh backend session despite an existing binding, Core records a notice after the answer. A failed session load is reported as a typed failure instead of silently falling back to a new session.
+
+
 ## Main update since the previous status checkpoint
 
 No Core Issues landed in this interval. The held v0.26.0 draft release notes were refreshed for protocol 109; this is not a published release.
