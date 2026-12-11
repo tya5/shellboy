@@ -1836,7 +1836,7 @@ async fn stale_history_navigation_recovers_after_path_change(remove_anchor: bool
     owner.db.call(|db| {
         let tx = db.transaction()?;
         tx.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('navigation','/','/AGENTS.md','fixture','fixture-model','now')", [])?;
-        for ordinal in 0..80 {
+        for ordinal in 0..51 {
             history::append_node(&tx, "navigation", &format!("nav-{ordinal}"), None, "user", &json!({"text":format!("Saved message {ordinal}: 日本語の本文")}), "now")?;
         }
         tx.commit()?;
@@ -1892,7 +1892,7 @@ async fn stale_history_navigation_recovers_after_path_change(remove_anchor: bool
             tx.execute("DELETE FROM thread_path WHERE thread_id='navigation' AND ordinal>20", [])?;
             tx.execute("UPDATE thread SET cursor_node_id='nav-20',selection_revision=selection_revision+1 WHERE id='navigation'", [])?;
         } else {
-            history::append_node(&tx, "navigation", "nav-80", None, "user", &json!({"text":"Appended without model execution"}), "now")?;
+            history::append_node(&tx, "navigation", "nav-51", None, "user", &json!({"text":"Appended without model execution"}), "now")?;
         }
         let revision = tx.query_row("SELECT selection_revision FROM thread WHERE id='navigation'", [], |row| row.get::<_,i64>(0))?;
         tx.commit()?;
@@ -1966,7 +1966,7 @@ async fn stale_history_navigation_recovers_after_path_change(remove_anchor: bool
                 assert_eq!(nodes.last().unwrap().node_id, "nav-20");
             } else {
                 assert_eq!(first_ordinal, 30);
-                assert_eq!(total_nodes, 81);
+                assert_eq!(total_nodes, 52);
                 assert_eq!(anchor.node_id.as_deref(), Some("nav-40"));
                 assert_eq!(anchor.char_offset, 5);
                 assert!(

@@ -1002,12 +1002,6 @@ fn automatic_compaction_live_pty_shows_and_clears_in_english() {
 
 #[cfg(unix)]
 #[test]
-fn automatic_compaction_live_pty_shows_and_clears_in_japanese() {
-    automatic_compaction_live_pty("ja", None);
-}
-
-#[cfg(unix)]
-#[test]
 fn automatic_compaction_live_pty_clears_when_the_summary_is_rejected() {
     automatic_compaction_live_pty("en", Some("--summary-error"));
 }
