@@ -86,6 +86,8 @@ pub struct FinishArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<AgentFailureReason>,
     pub backend_session: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_started_fresh: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<AttemptUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,6 +110,7 @@ pub struct ReportedSelection {
 pub enum AgentFailureReason {
     NotSignedIn,
     SelectionRefused,
+    SavedSessionLoadFailed,
     AgentExited,
     Refused,
 }

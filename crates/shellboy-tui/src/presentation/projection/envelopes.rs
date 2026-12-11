@@ -79,7 +79,7 @@ fn event(
             "index_state" if event.pointer("/change/after/paused") == Some(&Value::Bool(true)) => {
                 EventClass::Attention
             }
-            "recovery_wait" => EventClass::Attention,
+            "recovery_wait" | "agent_session_started_fresh" => EventClass::Attention,
             "recovery_resumed" | "thread_unarchived" | "shell_ended" => EventClass::Change,
             "index_state"
             | "thread_settings"
