@@ -1,5 +1,14 @@
 # Development status
 
+## Recent main landings (#622, #624, #625, #627, #628)
+
+- **Stable conversation rows (#622):** Live answers and saved replies share a Core-assigned row identity and position, so clients replace the live row in place; queued inputs receive their position when consumed.
+- **Reported agent selection (#624):** A delegated Turn can retain the model and effort the agent actually used, separately from the person's requested selection.
+- **Agent authentication label (#625):** Connection checks can display a bounded, opaque handler-reported authentication label without Core-specific agent mappings.
+- **Fresh reply placement (#627):** Attachment-removal commits now refresh the selection-revision witness used to qualify live reply positions, avoiding stale placement facts.
+- **Scoped child recovery (#628):** Recovering an unowned child updates its details without reloading the selected parent conversation.
+
+
 ## Recent main landings (#614, #617, #623)
 
 - **Settings preconditions (#614):** Connection tests and settings/credential changes can be bound to the exact configuration snapshot read by the client, refusing stale operations before provider calls or writes.
