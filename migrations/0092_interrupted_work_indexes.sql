@@ -17,5 +17,5 @@ CREATE TRIGGER receipt_count_assign AFTER UPDATE OF run_id ON receipt
  BEGIN UPDATE run SET receipt_count=receipt_count+1 WHERE id=NEW.run_id; END;
 CREATE TRIGGER receipt_count_delete AFTER DELETE ON receipt WHEN OLD.run_id IS NOT NULL
  BEGIN UPDATE run SET receipt_count=receipt_count-1 WHERE id=OLD.run_id; END;
-INSERT INTO schema_migration(version,name) VALUES(92,'next_interrupted_work_indexes');
+INSERT INTO schema_migration(version,name) VALUES(92,'0092_interrupted_work_indexes');
 PRAGMA user_version=92;

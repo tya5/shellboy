@@ -917,7 +917,7 @@ exact ID, and uses the receipt count maintained at assignment and removal.
 Staged capture cleanup seeks each header and sweeps only its row-key range.
 Held input and durable usage-limit waits remain eligible for the existing
 recovery policies. The clean marker controls the integrity check, not whether
-settlement runs. The one-time migration `next_interrupted_work_indexes` can read
+settlement runs. The one-time migration `0092_interrupted_work_indexes` can read
 historical receipts to build indexes and initialize the count.
 
 ## Ready-publication temporary files (#565 part 3)
