@@ -47,8 +47,6 @@ pub(super) struct LiveRegistry {
     #[cfg(all(test, unix))]
     pub(super) test_registration: Mutex<()>,
     #[cfg(all(test, unix))]
-    pub(super) test_hold_acquisition_pending: Notify,
-    #[cfg(all(test, unix))]
     pub(super) test_window_admitted: Notify,
 }
 impl LiveRegistry {
@@ -277,6 +275,7 @@ impl LiveRegistry {
             .get(thread)
             .is_some_and(|current| current.id == slot.id && current.run_id == run)
         {
+            slot.foreground.retire();
             drivers.remove(thread);
         }
         StoppedRunBoundary::InactiveRunClear
@@ -321,7 +320,7 @@ impl LiveRegistry {
         let mut job = slot.proactive_job.lock().await;
         match transition {
             SlotTransition::Departed(id) if slot.id == id => {
-                slot.foreground.retire();
+                slot.foreground.depart();
                 slot.driver_active.store(false, Ordering::Release);
             }
             SlotTransition::Completed(exact) if Arc::ptr_eq(&slot.proactive_job, exact) => {
@@ -336,53 +335,20 @@ impl LiveRegistry {
             return false;
         }
         drop(job);
+        slot.foreground.retire();
         drivers.remove(thread);
         true
     }
 
-    fn foreground_in(
-        drivers: &HashMap<String, DriverSlot>,
-        thread: &str,
-        run: &str,
-    ) -> Result<Option<String>, ()> {
-        match drivers.get(thread) {
-            Some(slot)
-                if slot.run_id == run
-                    && !slot.stop.is_cancelled()
-                    && slot.driver_active.load(Ordering::Acquire) =>
-            {
-                Ok(slot.foreground.waiting_execution())
-            }
-            Some(_) => Err(()),
-            None => Ok(None),
-        }
-    }
-
-    /// Only for read-only WAL inspections on the blocking inspection lane.
-    /// Registry holders can await the writer, so never call from that worker.
     pub(super) fn inspect_foreground(&self, thread: &str, run: &str) -> Result<Option<String>, ()> {
-        let acquisition = self.drivers.lock();
-        #[cfg(all(test, unix))]
-        let acquisition = {
-            let mut acquisition = Box::pin(acquisition);
-            std::future::poll_fn(move |cx| {
-                let result = acquisition.as_mut().poll(cx);
-                if result.is_pending() {
-                    self.test_hold_acquisition_pending.notify_waiters();
-                }
-                result
-            })
-        };
-        let drivers = tokio::runtime::Handle::current().block_on(acquisition);
-        Self::foreground_in(&drivers, thread, run)
+        self.foreground.inspect(thread, run)
     }
 
     /// Project only returned rows, after the saved read releases its transaction.
-    pub(super) async fn project_shell_foreground<'a>(
+    pub(super) fn project_shell_foreground<'a>(
         &self,
         rows: impl IntoIterator<Item = &'a mut serde_json::Value>,
     ) {
-        let drivers = self.drivers.lock().await;
         let mut by_run = HashMap::new();
         for row in rows {
             if row["state"] != "running" {
@@ -397,9 +363,7 @@ impl LiveRegistry {
                 (Some(thread), Some(run), Some(_), Some(execution)) => {
                     by_run
                         .entry((thread.to_owned(), run.to_owned()))
-                        .or_insert_with(|| {
-                            Self::foreground_in(&drivers, thread, run).ok().flatten()
-                        })
+                        .or_insert_with(|| self.foreground.inspect(thread, run).ok().flatten())
                         .as_deref()
                         == Some(execution)
                 }
@@ -479,7 +443,7 @@ impl LiveRegistry {
         let active = {
             let drivers = self.drivers.lock().await;
             if let Some(slot) = drivers.get(thread).filter(|slot| slot.run_id == run) {
-                slot.foreground.retire();
+                slot.foreground.cancel();
                 slot.stop.cancel();
                 true
             } else {
@@ -502,7 +466,7 @@ impl LiveRegistry {
             let drivers = self.drivers.lock().await;
             for (thread, slot) in drivers.iter() {
                 if runs.contains(&slot.run_id) && current_thread != Some(thread.as_str()) {
-                    slot.foreground.retire();
+                    slot.foreground.cancel();
                     slot.stop.cancel();
                 }
             }
@@ -900,7 +864,12 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            slot.foreground.waiting_execution().as_deref() == Some("execution"),
+            registry
+                .foreground
+                .inspect("thread", "run")
+                .unwrap()
+                .as_deref()
+                == Some("execution"),
             "quiet kick nudges without releasing foreground"
         );
         registry.background("thread", None).await.unwrap();

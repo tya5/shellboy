@@ -1,19 +1,31 @@
-//! The bounded delivery slot for the currently awaited shell call.
+//! The foreground owner: one exact Run and at most one current call per Thread.
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
 };
 use tokio::sync::watch;
 
-/// One publication per active driver. Cut readers never consult the async
-/// driver registry or a shell's delivery slot.
 #[derive(Clone, Default)]
-pub(in crate::control) struct ForegroundPublications(Arc<Mutex<HashMap<String, Publication>>>);
+pub(in crate::control) struct ForegroundPublications(Arc<Mutex<HashMap<String, RunSlot>>>);
 
-struct Publication {
+struct RunSlot {
     driver: String,
     run: String,
-    execution: Option<String>,
+    active: bool,
+    call: Option<Call>,
+}
+
+struct Call {
+    execution: String,
+    identity: Arc<()>,
+    released: bool,
+    notify: watch::Sender<Option<ForegroundRelease>>,
+}
+
+impl Call {
+    fn waiting_execution(&self) -> Option<&str> {
+        (!self.released).then_some(self.execution.as_str())
+    }
 }
 
 pub(in crate::control) struct ForegroundBinding {
@@ -37,40 +49,45 @@ impl ForegroundBinding {
 }
 
 impl ForegroundPublications {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, RunSlot>> {
+        self.0.lock().expect("foreground owner poisoned")
+    }
+
     pub(super) fn install(&self, thread: &str, driver: &str, run: &str) -> ForegroundSlot {
-        self.0
-            .lock()
-            .expect("foreground publications poisoned")
-            .insert(
-                thread.into(),
-                Publication {
-                    driver: driver.into(),
-                    run: run.into(),
-                    execution: None,
-                },
-            );
-        ForegroundSlot {
-            publication: Some(PublicationOwner {
-                publications: self.clone(),
-                thread: thread.into(),
+        self.lock().insert(
+            thread.into(),
+            RunSlot {
                 driver: driver.into(),
-            }),
-            ..ForegroundSlot::default()
+                run: run.into(),
+                active: true,
+                call: None,
+            },
+        );
+        ForegroundSlot {
+            owner: self.clone(),
+            thread: thread.into(),
+            driver: driver.into(),
         }
     }
 
-    /// Keep publication transitions ordered with the short writer cut, but
-    /// carry only the owned binding into window hydration.
+    /// Keep owner transitions ordered with the short writer cut. Only the
+    /// immutable binding, not the owner guard, reaches window hydration.
     pub(in crate::control) fn pin<T, E>(
         &self,
         thread: &str,
         pin: impl FnOnce() -> Result<T, E>,
     ) -> Result<(T, ForegroundBinding), E> {
-        let publications = self.0.lock().expect("foreground publications poisoned");
+        let slots = self.lock();
         let pinned = pin()?;
-        let binding = publications
-            .get(thread)
-            .map(|p| (p.run.clone(), p.execution.clone()));
+        let binding = slots.get(thread).filter(|slot| slot.active).map(|slot| {
+            (
+                slot.run.clone(),
+                slot.call
+                    .as_ref()
+                    .and_then(Call::waiting_execution)
+                    .map(str::to_owned),
+            )
+        });
         Ok((
             pinned,
             ForegroundBinding {
@@ -79,41 +96,19 @@ impl ForegroundPublications {
             },
         ))
     }
-}
 
-#[derive(Clone)]
-struct PublicationOwner {
-    publications: ForegroundPublications,
-    thread: String,
-    driver: String,
-}
-
-impl PublicationOwner {
-    fn retire(&self) {
-        let mut publications = self
-            .publications
-            .0
-            .lock()
-            .expect("foreground publications poisoned");
-        if publications
-            .get(&self.thread)
-            .is_some_and(|p| p.driver == self.driver)
-        {
-            publications.remove(&self.thread);
+    /// Unpinned inspection retains its no-driver result. An installed but
+    /// different or stopped Run does not qualify an absence.
+    pub(super) fn inspect(&self, thread: &str, run: &str) -> Result<Option<String>, ()> {
+        match self.lock().get(thread) {
+            Some(slot) if slot.active && slot.run == run => Ok(slot
+                .call
+                .as_ref()
+                .and_then(Call::waiting_execution)
+                .map(str::to_owned)),
+            Some(_) => Err(()),
+            None => Ok(None),
         }
-    }
-
-    fn change<T>(&self, apply: impl FnOnce(Option<&mut Publication>) -> T) -> T {
-        let mut publications = self
-            .publications
-            .0
-            .lock()
-            .expect("foreground publications poisoned");
-        apply(
-            publications
-                .get_mut(&self.thread)
-                .filter(|p| p.driver == self.driver),
-        )
     }
 }
 
@@ -122,107 +117,118 @@ pub enum ForegroundRelease {
     Background,
 }
 
-/// One bounded delivery slot for the currently awaited call; no permit survives
-/// its receiver. Run nudges and durable input remain independent of this slot.
-#[derive(Default)]
+/// An exact driver handle, not a second copy of its call or binding.
+#[derive(Clone)]
 pub(super) struct ForegroundSlot {
-    current: Mutex<Option<(String, watch::Sender<Option<ForegroundRelease>>)>>,
-    publication: Option<PublicationOwner>,
+    owner: ForegroundPublications,
+    thread: String,
+    driver: String,
 }
+
+#[cfg(test)]
+impl Default for ForegroundSlot {
+    fn default() -> Self {
+        ForegroundPublications::default().install("fixture-thread", "fixture-driver", "fixture-run")
+    }
+}
+
 impl ForegroundSlot {
-    fn publish<T>(&self, change: impl FnOnce(Option<&mut Publication>) -> T) -> T {
-        match &self.publication {
-            Some(owner) => owner.change(change),
-            None => change(None),
-        }
+    fn with_slot<T>(&self, apply: impl FnOnce(&mut RunSlot) -> T) -> Option<T> {
+        let mut slots = self.owner.lock();
+        slots
+            .get_mut(&self.thread)
+            .filter(|slot| slot.driver == self.driver)
+            .map(apply)
+    }
+
+    pub(super) fn cancel(&self) {
+        self.with_slot(|slot| slot.active = false);
+    }
+
+    pub(super) fn depart(&self) {
+        self.with_slot(|slot| {
+            slot.active = false;
+            slot.call = None;
+        });
     }
 
     pub(super) fn retire(&self) {
-        if let Some(owner) = &self.publication {
-            owner.retire();
+        let mut slots = self.owner.lock();
+        if slots
+            .get(&self.thread)
+            .is_some_and(|slot| slot.driver == self.driver)
+        {
+            slots.remove(&self.thread);
         }
     }
 
     pub(super) fn register(&self, execution: &str) -> ForegroundReceiver {
-        let (sender, receiver) = watch::channel(None);
-        let mut current = self.current.lock().expect("foreground slot poisoned");
-        self.publish(|publication| {
-            *current = Some((execution.into(), sender));
-            if let Some(p) = publication {
-                p.execution = Some(execution.into());
-            }
-        });
-        ForegroundReceiver(
-            receiver,
-            self.publication
-                .clone()
-                .map(|owner| (owner, execution.into())),
-        )
-    }
-    pub(super) fn release_matching(&self, execution: Option<&str>) -> Option<(String, bool)> {
-        let current = self.current.lock().expect("foreground slot poisoned");
-        let (id, sender) = current.as_ref().filter(|(id, sender)| {
-            !sender.is_closed() && execution.is_none_or(|expected| expected == id)
-        })?;
-        self.publish(|publication| {
-            let changed = sender.send_if_modified(|pending| {
-                if pending.is_some() {
-                    return false;
-                }
-                *pending = Some(ForegroundRelease::Background);
-                true
+        let (notify, receive) = watch::channel(None);
+        let identity = Arc::new(());
+        self.with_slot(|slot| {
+            slot.call = Some(Call {
+                execution: execution.into(),
+                identity: identity.clone(),
+                released: false,
+                notify,
             });
-            if let Some(p) = publication {
-                p.execution = None;
-            }
-            Some((id.clone(), changed))
-        })
+        });
+        ForegroundReceiver(receive, self.clone(), identity)
     }
 
-    /// Serialize a short DB update with foreground release, without awaiting.
-    pub(super) fn with_current<T>(&self, execution: &str, apply: impl FnOnce() -> T) -> Option<T> {
-        let current = self.current.lock().expect("foreground slot poisoned");
-        current
-            .as_ref()
-            .filter(|(id, sender)| id == execution && !sender.is_closed())
-            .map(|_| apply())
+    pub(super) fn release_matching(&self, execution: Option<&str>) -> Option<(String, bool)> {
+        self.with_slot(|slot| {
+            let call = slot
+                .call
+                .as_mut()
+                .filter(|call| execution.is_none_or(|id| id == call.execution))?;
+            let changed = !call.released;
+            if changed {
+                call.released = true;
+                call.notify
+                    .send_replace(Some(ForegroundRelease::Background));
+            }
+            Some((call.execution.clone(), changed))
+        })
+        .flatten()
     }
-    pub(super) fn waiting_execution(&self) -> Option<String> {
-        self.current
-            .lock()
-            .expect("foreground slot poisoned")
-            .as_ref()
-            .filter(|(_, sender)| {
-                !sender.is_closed() && *sender.borrow() != Some(ForegroundRelease::Background)
-            })
-            .map(|(id, _)| id.clone())
+
+    /// Serialize a short Wait write with departure/release. A background
+    /// notification does not itself end the receiving tool call.
+    pub(super) fn with_current<T>(&self, execution: &str, apply: impl FnOnce() -> T) -> Option<T> {
+        self.with_slot(|slot| {
+            slot.call
+                .as_ref()
+                .filter(|call| call.execution == execution)
+                .map(|_| apply())
+        })
+        .flatten()
     }
 
     pub(super) fn clear(&self) {
-        let mut current = self.current.lock().expect("foreground slot poisoned");
-        self.publish(|publication| {
-            current.take();
-            if let Some(p) = publication {
-                p.execution = None;
-            }
+        self.with_slot(|slot| {
+            slot.call = None;
         });
     }
 }
 
-/// One coalesced release for this exact foreground call.
+/// The watch channel delivers the release. The owner records call liveness.
 pub(super) struct ForegroundReceiver(
     watch::Receiver<Option<ForegroundRelease>>,
-    Option<(PublicationOwner, String)>,
+    ForegroundSlot,
+    Arc<()>,
 );
 impl Drop for ForegroundReceiver {
     fn drop(&mut self) {
-        if let Some((owner, execution)) = &self.1 {
-            owner.change(|publication| {
-                if let Some(p) = publication.filter(|p| p.execution.as_ref() == Some(execution)) {
-                    p.execution = None;
-                }
-            });
-        }
+        self.1.with_slot(|slot| {
+            if slot
+                .call
+                .as_ref()
+                .is_some_and(|call| Arc::ptr_eq(&call.identity, &self.2))
+            {
+                slot.call = None;
+            }
+        });
     }
 }
 impl ForegroundReceiver {

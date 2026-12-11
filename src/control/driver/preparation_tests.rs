@@ -1821,18 +1821,9 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
         assert_eq!(detail["held_by"], json!({"kind":"run_completion"}));
         {
             let busy = control.live.test_drivers().lock().await;
-            let acquisition_pending = control.live.test_hold_acquisition_pending.notified();
-            tokio::pin!(acquisition_pending);
-            acquisition_pending.as_mut().enable();
-            let read = control.request(message_get.clone());
-            tokio::pin!(read);
-            tokio::select! {
-                _ = &mut acquisition_pending => {},
-                reply = &mut read => panic!("hold read completed while the registry was busy: {reply:?}"),
-            }
-            drop(busy);
-            let detail = read.await.result.unwrap();
+            let detail = control.request(message_get.clone()).await.result.unwrap();
             assert_eq!(detail["held_by"], json!({"kind":"foreground_shell","execution_id":execution}));
+            drop(busy);
         }
         let events = |cursor, thread_id| Request::new("observe-placement",
             Command::EventsWait(crate::protocol::EventsWaitArgs {
@@ -1863,46 +1854,29 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
             };
             let before = control.request(window.clone()).await.result.unwrap();
             assert_eq!(pending_row(before)["held_by"], json!({"kind":"foreground_shell","execution_id":execution}));
-            let mut ack = None;
-            for replace in [false, true] {
-                let (entered, running) = tokio::sync::oneshot::channel();
-                let (unblock, blocked) = std::sync::mpsc::channel();
-                let writer = control.store.database.admit_with_requester(None, move |_| {
-                    entered.send(()).unwrap();
-                    let _ = blocked.recv();
-                    Ok(())
-                }).await.unwrap();
-                running.await.unwrap();
-                let admitted = control.live.test_window_admitted.notified();
-                tokio::pin!(admitted);
-                admitted.as_mut().enable();
-                let cut = control.request(window.clone());
-                tokio::pin!(cut);
-                tokio::select! {
-                    _ = &mut admitted => {},
-                    response = &mut cut => panic!("window returned before snapshot pin: {response:?}"),
-                }
-                let replacement = if replace {
-                    control.live.remove_driver_if_current(&snapshot.thread, &slot.id).await;
-                    let replacement = control.live.register_or_nudge_driver(&snapshot.thread, snapshot.run.clone(), &control.stop).await.unwrap();
-                    // The writer is paused, so reuse an already saved running execution.
-                    let receiver = replacement.foreground.register(other["execution_id"].as_str().unwrap());
-                    Some((replacement, receiver))
-                } else {
-                    ack = Some(control.background(&snapshot.thread, None).await);
-                    None
-                };
-                unblock.send(()).unwrap();
-                writer.receive().await.unwrap();
-                let row = pending_row(cut.await.result.unwrap());
-                if let Some((replacement, _receiver)) = replacement {
-                    assert_eq!(row["held_by"], json!({"kind":"foreground_shell","execution_id":other["execution_id"]}));
-                    control.live.remove_driver_if_current(&snapshot.thread, &replacement.id).await;
-                } else {
-                    assert!(row.get("held_by").is_none(), "released shell is not a hold: {row}");
-                }
+            let (entered, running) = tokio::sync::oneshot::channel();
+            let (unblock, blocked) = std::sync::mpsc::channel();
+            let writer = control.store.database.admit_with_requester(None, move |_| {
+                entered.send(()).unwrap();
+                let _ = blocked.recv();
+                Ok(())
+            }).await.unwrap();
+            running.await.unwrap();
+            let admitted = control.live.test_window_admitted.notified();
+            tokio::pin!(admitted);
+            admitted.as_mut().enable();
+            let cut = control.request(window.clone());
+            tokio::pin!(cut);
+            tokio::select! {
+                _ = &mut admitted => {},
+                response = &mut cut => panic!("window returned before snapshot pin: {response:?}"),
             }
-            ack.unwrap()
+            let ack = control.background(&snapshot.thread, None).await;
+            unblock.send(()).unwrap();
+            writer.receive().await.unwrap();
+            let row = pending_row(cut.await.result.unwrap());
+            assert!(row.get("held_by").is_none(), "released shell is not a hold: {row}");
+            ack
         };
         if let Ok(ack) = &accepted { assert_eq!(ack, &json!({"execution_id":execution,"requested":true})); }
         let first_admitted = accepted.is_ok();

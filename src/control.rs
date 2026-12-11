@@ -1421,7 +1421,7 @@ impl Control {
                     Command::ShellList(_) => {
                         let mut result = self.store.execute(request, origin).await?;
                         if let Some(items) = result.result["items"].as_array_mut() {
-                            self.live.project_shell_foreground(items.iter_mut()).await;
+                            self.live.project_shell_foreground(items.iter_mut());
                             self.project_shell_waits(items.iter_mut()).await?;
                         }
                         Ok(result)

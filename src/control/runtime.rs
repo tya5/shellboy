@@ -983,8 +983,7 @@ impl Control {
                     "Cannot encode shell details",
                 )?;
                 self.live
-                    .project_shell_foreground(std::iter::once(&mut result))
-                    .await;
+                    .project_shell_foreground(std::iter::once(&mut result));
                 self.project_shell_waits(std::iter::once(&mut result))
                     .await?;
                 Ok(result)
