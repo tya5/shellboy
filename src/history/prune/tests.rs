@@ -86,3 +86,51 @@ async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
         owner.shutdown().await.unwrap();
     }).await.expect("crash and ordinary startup maintenance complete");
 }
+
+#[test]
+fn oversized_confirmed_prune_reply_is_refused_before_writes() {
+    use super::{plan_prune, prune_thread};
+    use crate::protocol::{ErrorCode, MAX_FRAME_BYTES};
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('live','/','','p','m','now');
+        INSERT INTO node(id,kind,created_at,payload_json) VALUES('summary','summary','now','{}'),('tail','user','now','{}');
+        INSERT INTO thread_path VALUES('live',0,'summary'),('live',1,'tail');
+        INSERT INTO replacement VALUES('r','summary','key','1','1','completed','now');
+        INSERT INTO thread_replacement(thread_id,replacement_id) VALUES('live','r');").unwrap();
+    let tx = db.transaction().unwrap();
+    // The escaped source ID alone exceeds the frame bound. No preview
+    // headroom or confirmation-specific field size is assumed.
+    let source = "\u{1}".repeat(MAX_FRAME_BYTES / 6 + 1);
+    tx.execute(
+        "INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user','now','{}')",
+        [&source],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO replacement_source VALUES('r',0,?1,0,NULL)",
+        [&source],
+    )
+    .unwrap();
+    let marker = plan_prune(&tx, "live", Some("tail"), true).unwrap().marker;
+    assert_eq!(
+        prune_thread(&tx, "live", Some("tail"), Some(&marker), "confirmation")
+            .unwrap_err()
+            .code,
+        ErrorCode::InputLimit
+    );
+    // Commit even the refusal so transaction rollback cannot mask writes.
+    tx.commit().unwrap();
+    assert_eq!(
+        db.query_row("SELECT state FROM replacement WHERE id='r'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap(),
+        "completed"
+    );
+    assert!(
+        !db.query_row("SELECT EXISTS(SELECT 1 FROM gc_job)", [], |row| row
+            .get::<_, bool>(0))
+            .unwrap()
+    );
+}

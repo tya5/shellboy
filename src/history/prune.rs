@@ -47,6 +47,71 @@ pub fn prune_thread(
     confirm: Option<&str>,
     operation_id: &str,
 ) -> Result<Value, ApiError> {
+    let PrunePlan {
+        mut result,
+        marker,
+        ids,
+        chosen_count,
+    } = plan_prune(tx, thread, before, confirm.is_some())?;
+    if confirm.is_some_and(|expected| expected != marker) {
+        return Err(ApiError::new(
+            ErrorCode::PreviewStale,
+            "Thread prune range changed; request a fresh preview",
+        ));
+    }
+    result["dry_run"] = json!(confirm.is_none());
+    result["preview_marker"] = json!(marker);
+    let job = (confirm.is_some() && !ids.is_empty()).then(|| uuid::Uuid::new_v4().to_string());
+    result["gc_job_id"] = json!(job);
+    // Use the IPC encoder before changing any durable state.
+    crate::protocol::encode_frame(&crate::protocol::Response::success(operation_id, &result))
+        .map_err(|_| too_large())?;
+    if let Some(job) = job {
+        for chunk in ids.chunks(1000) {
+            tx.execute(
+                "UPDATE replacement SET state='pruned' WHERE state='completed' AND id IN (SELECT value FROM json_each(?1))",
+                [serde_json::to_string(chunk).expect("ids serialize")],
+            )
+            .map_err(sql_error)?;
+        }
+        tx.execute(
+            "UPDATE app_meta SET value=CAST(value AS INTEGER)+1 WHERE key='root_revision'",
+            [],
+        )
+        .map_err(sql_error)?;
+        let revision: i64 = tx
+            .query_row(
+                "SELECT CAST(value AS INTEGER) FROM app_meta WHERE key='root_revision'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(sql_error)?;
+        tx.execute(
+            "INSERT INTO gc_job(id,kind,root_revision,cursor_json,state) VALUES(?1,'history',?2,?3,'pending')",
+            params![
+                job,
+                revision,
+                json!({"pruned_thread_id":thread,"replacements":chosen_count}).to_string()
+            ],
+        )
+        .map_err(sql_error)?;
+    }
+    Ok(result)
+}
+
+struct PrunePlan {
+    result: Value,
+    marker: String,
+    ids: Vec<String>,
+    chosen_count: usize,
+}
+
+fn plan_prune(
+    tx: &Transaction<'_>,
+    thread: &str,
+    before: Option<&str>,
+    confirming: bool,
+) -> Result<PrunePlan, ApiError> {
     let exists: bool = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND deleted_at IS NULL)",
@@ -66,7 +131,7 @@ pub fn prune_thread(
     ).map_err(sql_error)?;
     if busy {
         return Err(ApiError::new(
-            if confirm.is_some() {
+            if confirming {
                 ErrorCode::PreviewStale
             } else {
                 ErrorCode::InvalidState
@@ -85,7 +150,7 @@ pub fn prune_thread(
             .map_err(sql_error)?
             .ok_or_else(|| {
                 ApiError::new(
-                    if confirm.is_some() {
+                    if confirming {
                         ErrorCode::PreviewStale
                     } else {
                         ErrorCode::InvalidArgument
@@ -351,56 +416,12 @@ pub fn prune_thread(
         ))
         .expect("prune plan encodes"),
     );
-    if confirm.is_some_and(|expected| expected != marker) {
-        return Err(ApiError::new(
-            ErrorCode::PreviewStale,
-            "Thread prune range changed; request a fresh preview",
-        ));
-    }
-    result["dry_run"] = json!(confirm.is_none());
-    result["preview_marker"] = json!(marker);
-    // Size the actual success envelope before changing any durable state.
-    let job = (confirm.is_some() && !ids.is_empty()).then(|| uuid::Uuid::new_v4().to_string());
-    result["gc_job_id"] = json!(job);
-    if serde_json::to_vec(&crate::protocol::Response::success(operation_id, &result))
-        .expect("prune envelope encodes")
-        .len()
-        > crate::protocol::MAX_FRAME_BYTES
-    {
-        return Err(too_large());
-    }
-    if let Some(job) = job {
-        let ids: Vec<_> = ids.into_iter().collect();
-        for chunk in ids.chunks(1000) {
-            tx.execute(
-                "UPDATE replacement SET state='pruned' WHERE state='completed' AND id IN (SELECT value FROM json_each(?1))",
-                [serde_json::to_string(chunk).expect("ids serialize")],
-            )
-            .map_err(sql_error)?;
-        }
-        tx.execute(
-            "UPDATE app_meta SET value=CAST(value AS INTEGER)+1 WHERE key='root_revision'",
-            [],
-        )
-        .map_err(sql_error)?;
-        let revision: i64 = tx
-            .query_row(
-                "SELECT CAST(value AS INTEGER) FROM app_meta WHERE key='root_revision'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(sql_error)?;
-        tx.execute(
-            "INSERT INTO gc_job(id,kind,root_revision,cursor_json,state) VALUES(?1,'history',?2,?3,'pending')",
-            params![
-                job,
-                revision,
-                json!({"pruned_thread_id":thread,"replacements":chosen.len()}).to_string()
-            ],
-        )
-        .map_err(sql_error)?;
-    }
-    Ok(result)
+    Ok(PrunePlan {
+        result,
+        marker,
+        ids: ids.into_iter().map(str::to_owned).collect(),
+        chosen_count: chosen.len(),
+    })
 }
 
 fn charge(budget: &mut usize, amount: usize) -> Result<(), ApiError> {

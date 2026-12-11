@@ -9,7 +9,7 @@ use shellboy::{
     control::db::Store,
     gc::GcService,
     history::{prune::prune_thread, reachability_for_tests, read_node_body},
-    protocol::{Command, ErrorCode, HistoryReadArgs, Request, Response, ThreadPruneArgs},
+    protocol::{Command, ErrorCode, HistoryReadArgs, Request, ThreadPruneArgs},
     storage::DbWorker,
 };
 use std::sync::Arc;
@@ -825,55 +825,4 @@ async fn rejected_units_cascade_without_removing_unrelated_survivors() {
         f.alive(&["pin", "a", "b", "c", "free"]).await,
         [true, true, true, true, false]
     );
-}
-
-#[tokio::test]
-async fn oversized_prune_success_envelope_refuses_without_writing() {
-    use shellboy::protocol::MAX_FRAME_BYTES;
-
-    const FIXTURE: &str = "INSERT INTO node(id,kind,created_at,payload_json) VALUES('s1','summary','now','{}'),('tail','user','now','{}');
-INSERT INTO thread_path VALUES('live',0,'s1'),('live',1,'tail');
-INSERT INTO replacement VALUES('r1','s1','k','1','1','completed','now');
-INSERT INTO thread_replacement(thread_id,replacement_id) VALUES('live','r1');
-WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1368)
-INSERT INTO node(id,kind,created_at,payload_json) SELECT printf('%04d',x)||replace(hex(zeroblob(510)),'0',char(1)),'user','now','{}' FROM n;
-INSERT INTO replacement_source SELECT 'r1',rowid,id,0,NULL FROM node WHERE length(id)=1024;";
-    let f = Fixture::new(FIXTURE).await;
-    f.db.call(|db| {
-        let tx = db.transaction()?;
-        let operation_id = "test-operation";
-        let first = prune_thread(&tx, "live", Some("tail"), None, operation_id).unwrap();
-        let encoded = |result: &Value| {
-            serde_json::to_vec(&Response::success(operation_id, result))
-                .unwrap()
-                .len()
-        };
-        // Put the preview just below the encoded cap. The confirmation needs
-        // room for a GC job ID, so the same selection cannot be confirmed.
-        let padding = (MAX_FRAME_BYTES - encoded(&first) - 16) / 6;
-        let id = format!("padding{}", "\u{1}".repeat(padding));
-        tx.execute(
-            "INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'message','now','{}')",
-            [&id],
-        )?;
-        tx.execute(
-            "INSERT INTO replacement_source VALUES('r1',2000,?1,0,NULL)",
-            [&id],
-        )?;
-        let preview = prune_thread(&tx, "live", Some("tail"), None, operation_id).unwrap();
-        let error = prune_thread(
-            &tx,
-            "live",
-            Some("tail"),
-            preview["preview_marker"].as_str(),
-            operation_id,
-        )
-        .unwrap_err();
-        assert_eq!(error.code, ErrorCode::InputLimit);
-        tx.commit()?;
-        Ok(())
-    })
-    .await
-    .unwrap();
-    assert_prune_did_not_write(&f.db).await;
 }
