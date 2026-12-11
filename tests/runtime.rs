@@ -3686,7 +3686,7 @@ async fn startup_maintenance_settles_terminal_reply_backlog_beyond_one_batch() {
     let target = threads[2].clone();
     control.store.database.call(move|db| {
         let tx=db.transaction()?;
-        tx.execute("INSERT INTO run(id,thread_id,state,created_at,ended_at) VALUES('terminal-backlog',?1,'completed','0','1')",[target])?;
+        tx.execute("INSERT INTO run(id,thread_id,state,created_at,ended_at) VALUES('terminal-backlog',?1,'completed','0','1')",[&target])?;
         for n in 0..129 {
             let id=format!("backlog-{n}");
             let sender=json!({"kind":"model","instance_id":"synthetic","thread_id":if n%2==0 {&sender1}else{&sender2},"run_id":"prior-run","turn_id":"prior-turn","execution_id":"prior-shell"});
