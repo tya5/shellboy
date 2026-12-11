@@ -782,7 +782,6 @@ pub fn snapshot(
         )) ELSE 0 END,
       CASE WHEN w.kind='attempt' THEN (SELECT CASE WHEN json_valid(a.input_manifest_json) THEN
         CASE WHEN json_type(a.input_manifest_json,'$.reported_selection')='object'
-         AND octet_length(json_extract(a.input_manifest_json,'$.reported_selection'))<=4096
          THEN json_extract(a.input_manifest_json,'$.reported_selection') END END
         FROM model_attempt a WHERE a.rowid=p.rid) END
     FROM page_keys p JOIN work w ON w.kind=p.kind AND w.id=p.id JOIN thread t ON t.id=w.thread_id ORDER BY p.activity DESC,p.kind,p.id"#
