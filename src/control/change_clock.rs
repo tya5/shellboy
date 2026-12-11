@@ -1150,14 +1150,17 @@ impl Inner {
                     && (permit.admitted_seq > after
                         || (after < permit.placement_seq && permit.placement_seq <= upto))
             });
-            // Admission reserves capacity, but is not itself a received text delta.
-            // Retired deltas retain a floor, so their empty/gap entries stay visible.
-            if !declared
-                && entry.deltas.is_empty()
-                && entry.floor == 0
-                && entry.last_receive.is_none()
-            {
-                continue;
+            // A declaration, retained delta or gap can outlive intake. A
+            // receive-only item qualifies only while this attempt has intake.
+            if !declared && entry.deltas.is_empty() && entry.floor == 0 {
+                let receiving = entry.last_receive.is_some()
+                    && self
+                        .reasoning_activity
+                        .get(thread)
+                        .is_some_and(|active| active.attempt == entry.attempt);
+                if !receiving {
+                    continue;
+                }
             }
 
             if !filter.is_empty() && !filter.iter().any(|wanted| wanted == thread) {
@@ -1673,10 +1676,6 @@ mod tests {
         assert_eq!(text[0].attempt_id, "first");
         assert!(text[0].deltas.is_empty());
         assert!(text[0].receive_age_ms.unwrap() >= 5_000);
-        assert_eq!(
-            clock.lock().text["selected"].last_receive.unwrap(),
-            now - std::time::Duration::from_secs(5)
-        );
         let (hidden, _) = text_poll(&clock, baseline, &["other".into()]);
         assert!(hidden.is_empty());
         let second = clock.live_text_guard("selected", "second");
@@ -1686,6 +1685,18 @@ mod tests {
         second.received(now);
         let (current, _) = text_poll(&clock, cursor, &["selected".into()]);
         assert_eq!(current[0].attempt_id, "second");
+    }
+
+    #[test]
+    fn receive_only_item_requires_open_intake_even_with_a_reply_permit() {
+        let clock = ChangeClock::new(Wakes::default());
+        clock.reserve_reply("thread", "run", "turn", "attempt", "reply".into());
+        let producer = clock.live_text_guard("thread", "attempt");
+        producer.received(std::time::Instant::now());
+        assert_eq!(clock.snapshot(&[], true, false).1.len(), 1);
+
+        drop(producer);
+        assert!(clock.snapshot(&[], true, false).1.is_empty());
     }
 
     #[test]
