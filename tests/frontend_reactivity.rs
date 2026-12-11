@@ -2129,7 +2129,7 @@ async fn open_browser_keeps_reordered_running_rows_visible_without_reopen() {
                 "message",
                 "send",
                 "--thread",
-                worker,
+                &worker,
                 "--text",
                 "Synthetic running work",
             ])
