@@ -11,10 +11,10 @@ use serde_json::Value;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     mem::size_of,
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -115,9 +115,6 @@ struct Ledger {
     summary_live: AtomicUsize,
     pinned: AtomicUsize,
 }
-// A clock mark holds a weak slot; a page pins only the body. Evicting the
-// slot therefore removes the image from future pages even during delivery.
-pub(super) struct SummarySlot(Arc<SummaryBody>);
 struct SummaryBody {
     json: Box<[u8]>,
     bytes: usize,
@@ -133,9 +130,8 @@ impl Drop for SummaryBody {
     }
 }
 pub(crate) struct SummaryPin(Arc<SummaryBody>);
-impl SummarySlot {
-    pub(super) fn pin(&self) -> SummaryPin {
-        let body = &self.0;
+impl SummaryBody {
+    fn pin(body: &Arc<Self>) -> SummaryPin {
         if body.pins.fetch_add(1, Ordering::AcqRel) == 0 {
             body.ledger.pinned.fetch_add(body.bytes, Ordering::AcqRel);
         }
@@ -495,10 +491,12 @@ struct Entry {
 }
 #[derive(Default)]
 struct State {
-    entries: HashMap<String, Entry>,
+    entries: HashMap<String, Arc<Entry>>,
     order: VecDeque<String>,
     retained: usize,
-    summaries: VecDeque<Arc<SummarySlot>>,
+    summaries: BTreeMap<Arc<str>, (u64, Arc<SummaryBody>)>,
+    summary_lru: BTreeMap<u64, Arc<str>>,
+    recency: u64,
     summary_bytes: usize,
     hits: u64,
     append_hits: u64,
@@ -521,26 +519,29 @@ impl State {
             0
         } else {
             buckets
-                .saturating_mul(size_of::<(String, Entry)>() + 1)
+                .saturating_mul(size_of::<(String, Arc<Entry>)>() + 1)
                 .saturating_add(32)
         };
         map.saturating_add(self.order.capacity() * size_of::<String>())
-            .saturating_add(self.summaries.capacity() * size_of::<Arc<SummarySlot>>())
     }
     fn retained_bytes(&self) -> usize {
         self.retained
             .saturating_add(self.summary_bytes)
             .saturating_add(self.metadata_bytes())
     }
+    fn remove_summary(&mut self, thread: &str) {
+        if let Some((age, body)) = self.summaries.remove(thread) {
+            self.summary_lru.remove(&age);
+            self.summary_bytes -= body.bytes;
+        }
+    }
     fn evict_summary(&mut self) -> bool {
-        let Some(slot) = self.summaries.pop_front() else {
+        let Some((_, thread)) = self.summary_lru.first_key_value() else {
             return false;
         };
-        self.summary_bytes -= slot.0.bytes;
+        let thread = thread.clone();
+        self.remove_summary(&thread);
         self.evictions += 1;
-        if self.summaries.is_empty() {
-            self.summaries = VecDeque::new();
-        }
         true
     }
     fn compact_metadata(&mut self) {
@@ -588,53 +589,43 @@ impl ReplayCache {
             .saturating_sub(state.summary_bytes)
             .saturating_add(self.ledger.summary_live.load(Ordering::Acquire))
     }
-    pub(super) fn retain_summary(
-        &self,
-        summary: shellboy_protocol::thread_reply::ThreadSummary,
-    ) -> Option<Weak<SummarySlot>> {
-        let json = serde_json::to_vec(&summary).ok()?.into_boxed_slice();
-        if json.len() > super::change_clock::MAX_SUMMARY_BYTES {
-            return None;
-        }
-        let bytes = json.len()
-            + size_of::<SummaryBody>()
-            + size_of::<SummarySlot>()
-            + 4 * size_of::<usize>();
+    pub(super) fn replace_summary(&self, thread: &str, json: Option<Box<[u8]>>) {
         let mut state = self.state.lock().expect("replay cache poisoned");
-        let mut retired = 0;
-        state.summaries.retain(|slot| {
-            let keep = Arc::weak_count(slot) != 0;
-            if !keep {
-                retired += slot.0.bytes;
-            }
-            keep
-        });
-        state.summary_bytes -= retired;
-        if state.summaries.is_empty() {
-            state.summaries = VecDeque::new();
-        }
+        state.remove_summary(thread);
+        let Some(json) = json else { return };
+        // Include the body, shared key and conservative index allocation.
+        let bytes = json.len() + thread.len() + size_of::<SummaryBody>() + 24 * size_of::<usize>();
         while self.budgeted_bytes(&state).saturating_add(bytes) > self.budget {
             if !state.evict_summary() {
-                return None;
+                return;
             }
         }
         self.ledger.live.fetch_add(bytes, Ordering::AcqRel);
         self.ledger.summary_live.fetch_add(bytes, Ordering::AcqRel);
-        let slot = Arc::new(SummarySlot(Arc::new(SummaryBody {
+        let body = Arc::new(SummaryBody {
             json,
             bytes,
             pins: AtomicUsize::new(0),
             ledger: self.ledger.clone(),
-        })));
-        let mark = Arc::downgrade(&slot);
+        });
+        let thread: Arc<str> = thread.into();
+        state.recency += 1;
+        let age = state.recency;
         state.summary_bytes += bytes;
-        state.summaries.push_back(slot);
-        while self.budgeted_bytes(&state) > self.budget {
-            if !state.evict_summary() {
-                break;
-            }
-        }
-        Some(mark)
+        state.summary_lru.insert(age, thread.clone());
+        state.summaries.insert(thread, (age, body));
+    }
+
+    pub(super) fn pin_summary(&self, thread: &str) -> Option<SummaryPin> {
+        let mut state = self.state.lock().expect("replay cache poisoned");
+        let old = state.summaries.get(thread)?.0;
+        let key = state.summary_lru.remove(&old).expect("indexed summary");
+        state.recency += 1;
+        let age = state.recency;
+        state.summary_lru.insert(age, key);
+        let (old, body) = state.summaries.get_mut(thread).expect("indexed summary");
+        *old = age;
+        Some(SummaryBody::pin(body))
     }
 
     pub fn stats(&self) -> ReplayStats {
@@ -680,16 +671,23 @@ impl ReplayCache {
         let context=db.query_row("SELECT replay_path_revision,profile_revision,profile_id,model_id,reasoning_epoch FROM thread WHERE id=?1 AND deleted_at IS NULL",[thread],|row|Ok(Context{thread:thread.into(),path_revision:row.get(0)?,profile_revision:row.get(1)?,profile:row.get(2)?,model:row.get(3)?,epoch:row.get(4)?,adapter_version:ADAPTER_VERSION,tool_schema_version:TOOL_SCHEMA_VERSION}))?;
         let mut work = AssemblyBudget(MAX_RESPONSE_BYTES);
         work.charge(context.bytes())?;
-        let mut state = self.state.lock().expect("replay cache poisoned");
-        let reuse = state.entries.get(thread).filter(|entry| {
-            entry.context.same_conversion(&context)
-                && entry.context.path_revision == context.path_revision
-        });
-        let reused = reuse.map_or(0, |entry| entry.frames.len());
-        let mut last_ordinal = reuse.and_then(|entry| entry.last_ordinal);
+        let reuse = self
+            .state
+            .lock()
+            .expect("replay cache poisoned")
+            .entries
+            .get(thread)
+            .filter(|entry| {
+                entry.context.same_conversion(&context)
+                    && entry.context.path_revision == context.path_revision
+            })
+            .cloned();
+        let reused = reuse.as_ref().map_or(0, |entry| entry.frames.len());
+        let mut last_ordinal = reuse.as_ref().and_then(|entry| entry.last_ordinal);
         let after = last_ordinal.unwrap_or(-1);
-        let settings_reuse =
-            reuse.is_some_and(|entry| entry.context.profile_revision != context.profile_revision);
+        let settings_reuse = reuse
+            .as_ref()
+            .is_some_and(|entry| entry.context.profile_revision != context.profile_revision);
         let reused_prefix = reuse.is_some();
         let mut statement = db.prepare("SELECT n.id,n.payload_revision,n.deleted_reason IS NOT NULL OR n.payload_json IS NULL,n.kind,n.import_origin_json IS NOT NULL,p.ordinal FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND p.ordinal>?2 ORDER BY p.ordinal")?;
         let mut rows = statement.query(rusqlite::params![thread, after])?;
@@ -721,16 +719,20 @@ impl ReplayCache {
                 frames.push(frame.clone());
             }
         }
-        if settings_reuse {
-            state.settings_reuses += 1;
+        {
+            let mut state = self.state.lock().expect("replay cache poisoned");
+            if settings_reuse {
+                state.settings_reuses += 1;
+            }
+            if stamps.is_empty() && reused_prefix {
+                state.hits += 1;
+            } else if reused > 0 {
+                state.append_hits += 1;
+            } else {
+                state.rebuilds += 1;
+            }
         }
-        if stamps.is_empty() && reused_prefix {
-            state.hits += 1;
-        } else if reused > 0 {
-            state.append_hits += 1;
-        } else {
-            state.rebuilds += 1;
-        }
+        let mut parsed_nodes = 0;
         if !stamps.is_empty() {
             // Don't read an oversized SQLite value into the result row at all.
             let mut statement = db.prepare(
@@ -757,7 +759,7 @@ impl ReplayCache {
                     work.check(row.get::<_, u32>(1)? as usize)?;
                     Some(row_text(row, 2)?)
                 };
-                state.parsed_nodes += u64::from(!stamp.tombstone);
+                parsed_nodes += u64::from(!stamp.tombstone);
                 let kept = body.is_some()
                     && crate::history::keeps_reasoning(db, thread, context.epoch, id)?;
                 let frame = decode_frame(
@@ -778,8 +780,15 @@ impl ReplayCache {
                 ));
             }
         }
-        let overhead =
-            context.bytes() + frames.capacity() * size_of::<Arc<Frame>>() + thread.len() * 2;
+        self.state
+            .lock()
+            .expect("replay cache poisoned")
+            .parsed_nodes += parsed_nodes;
+        let overhead = size_of::<Entry>()
+            + 2 * size_of::<usize>()
+            + context.bytes()
+            + frames.capacity() * size_of::<Arc<Frame>>()
+            + thread.len() * 2;
         let bytes = overhead.saturating_add(frames.iter().map(|frame| frame.bytes).sum::<usize>());
         drop(stamps);
         let lease = ReplayLease::new(&frames, Some(&work))?;
@@ -804,7 +813,7 @@ impl ReplayCache {
         if self.budget > 0 && entry.bytes <= self.budget {
             state.retained = state.retained.saturating_add(entry.bytes);
             state.order.push_back(thread.into());
-            state.entries.insert(thread.into(), entry);
+            state.entries.insert(thread.into(), Arc::new(entry));
             while self.budgeted_bytes(&state) > self.budget {
                 if state.evict_summary() {
                     continue;
@@ -1538,7 +1547,7 @@ mod tests {
             drop(run.load(db, "t")?);
             {
                 let mut state = run.state.lock().unwrap();
-                let entry = state.entries.get_mut("t").unwrap();
+                let entry = Arc::get_mut(state.entries.get_mut("t").unwrap()).unwrap();
                 entry.context.adapter_version = 1;
                 // Simulate a retained old conversion, rather than merely testing
                 // version equality: a stale frame must never reach the request.

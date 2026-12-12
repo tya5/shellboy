@@ -35,6 +35,7 @@ pub(super) fn history_step(
         complete: state == "done",
         deferred: false,
         reply_wake_threads: Vec::new(),
+        reply_summary_parents: Vec::new(),
     };
     if report.complete {
         return Ok(report);
@@ -135,8 +136,14 @@ fn receipts_step(
         *candidate.lock().expect("history candidate") = Some(id.clone());
         // Persist recipient-deleted outcome before any payload/receipt sweep.
         // The reply state guard makes restart/replay idempotent.
-        if let Some(thread) = crate::control::reply::deleted_recipient_receipt_tx(tx, id, &at, keys)
-            .map_err(sql_error)?
+        if let Some(thread) = crate::control::reply::deleted_recipient_receipt_tx(
+            tx,
+            id,
+            &at,
+            keys,
+            &mut report.reply_summary_parents,
+        )
+        .map_err(sql_error)?
         {
             wake_threads.insert(thread);
         }

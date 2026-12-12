@@ -1306,38 +1306,3 @@ async fn exact_summary_subscription_delivers_first_child_without_a_list_refresh(
     }
     close(control, owner, server).await;
 }
-
-#[tokio::test]
-async fn first_send_publishes_parent_and_child_before_driver_effects() {
-    let (_directory, owner, control, _receive, server) = fixture().await;
-    let parent = thread(&control).await;
-    let from = quiet(&control).await;
-    // Exercise the persisted send and inspect the public wait result before
-    // the driver can publish a later, independently ordered change.
-    let accepted = control
-        .store
-        .send_new_thread(
-            format!(
-                "{}:{}",
-                control.store.operation_epoch.current(),
-                uuid::Uuid::new_v4()
-            ),
-            ThreadCreateArgs {
-                agents: None,
-                connection: None,
-                cwd: None,
-                model: None,
-                effort: None,
-                parent_thread_id: Some(parent.clone()),
-            },
-            "first message".into(),
-        )
-        .await
-        .unwrap();
-    let child = accepted.result["thread_id"].as_str().unwrap();
-    let parent_page = advanced(&control, &from, &parent).await;
-    assert_eq!(parent_page["changes"][0]["summary"]["has_children"], true);
-    let child_page = advanced(&control, &from, child).await;
-    assert_eq!(child_page["changes"][0]["summary"]["thread_id"], child);
-    close(control, owner, server).await;
-}

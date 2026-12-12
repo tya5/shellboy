@@ -777,10 +777,12 @@ async fn next_with_clients(
     let shutting_down = control.shell.start_gate();
     let wakes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let committed_wakes = wakes.clone();
+    let clock = control.change_clock.clone();
     let wait_wakes = control.waits.keyed.clone();
     let result = control.store.database.call(move|db|{
         let tx=db.transaction()?;
         let mut keys = Vec::new();
+        let mut parents = Vec::new();
         let status:Option<(String,Option<String>)>=tx.query_row("SELECT state,stop_reason FROM run WHERE thread_id=?1 AND id=?2",params![thread,run_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         match status.as_ref().map(|(state, reason)| (state.as_str(), reason.as_deref())) {
             Some(("stopping", Some(super::state::MODEL_REQUEST_CEILING_REACHED))) => return Ok(Next::Drain),
@@ -815,7 +817,7 @@ async fn next_with_clients(
             turn=super::revisit::release_tx(&tx,&thread,&run,&now())?;
             if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
             if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst)
-                && let Some(event)=super::reply::complete_tx(&tx,&thread,&run,&now(),&mut wakes.lock().unwrap(), &mut keys)? {
+                && let Some(event)=super::reply::complete_tx(&tx,&thread,&run,&now(),&mut wakes.lock().unwrap(), &mut keys, &mut parents)? {
                 turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);
                 events.push(tx.query_row("SELECT id,json_object('event_id',id,'kind',kind,'payload',json(payload_ref_json)) FROM event WHERE id=?1",[event],|r|Ok((r.get(0)?,r.get(1)?)))?);
             }
@@ -824,6 +826,7 @@ async fn next_with_clients(
                 super::message_delivery::append_admitted_tx(&tx,&thread,revision as u64,&[],&now())?;
                 super::state::complete_idle_run(&tx, &run)?;
                 tx.commit()?;
+                for parent in parents { clock.record(&parent); }
                 keys.extend([super::wait::wakes::Key::Run(run), super::wait::wakes::Key::ThreadSettled(thread)]);
                 wait_wakes.publish(keys);
                 return Ok(Next::Done);
@@ -855,6 +858,7 @@ async fn next_with_clients(
         if instructions_fixed { snapshot.ensure_context_tx(&tx,&now())?; }
         snapshot.selection=history::selection_revision(&tx, &thread, history::ThreadScope::Any)?;
         snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
+        for parent in parents { clock.record(&parent); }
         wait_wakes.publish(keys);Ok(Next::Ready(Box::new(snapshot)))
     }).await.map_err(storage_error);
     if result.is_ok() {
@@ -1237,6 +1241,7 @@ async fn try_drain_and_stop(
         notified.await;
     }
     let stopping_for_shutdown = control.stop.is_cancelled();
+    let clock = control.change_clock.clone();
     let wait_wakes = control.waits.keyed.clone();
     let wakes = control
         .store
@@ -1252,10 +1257,20 @@ async fn try_drain_and_stop(
                 report.as_ref(),
             )?;
             let mut wakes = Vec::new();
+            let mut parents = Vec::new();
             for (run, _) in &owned {
-                wakes.extend(super::reply::terminal_tx(&tx, run, &now(), &mut keys)?);
+                wakes.extend(super::reply::terminal_tx(
+                    &tx,
+                    run,
+                    &now(),
+                    &mut keys,
+                    &mut parents,
+                )?);
             }
             tx.commit()?;
+            for parent in parents {
+                clock.record(&parent);
+            }
             wait_wakes.publish(keys);
             Ok(wakes)
         })

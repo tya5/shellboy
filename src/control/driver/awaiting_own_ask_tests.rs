@@ -205,7 +205,13 @@ impl Fixture {
             .database
             .call(move |db| {
                 let tx = db.transaction()?;
-                super::super::reply::terminal_tx(&tx, &old, "sweep", &mut Vec::new())?;
+                super::super::reply::terminal_tx(
+                    &tx,
+                    &old,
+                    "sweep",
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                )?;
                 let mut cursor = None;
                 loop {
                     let batch = super::super::reply::terminal_batch_tx(&tx, cursor, "sweep")?;
@@ -270,7 +276,13 @@ impl Fixture {
                 let tx = db.transaction()?;
                 let mut keys = Vec::new();
                 super::super::state::stop_drained_runs(&tx, &owned, false, &mut keys)?;
-                super::super::reply::terminal_tx(&tx, &owned[0].0, "stopped", &mut keys)?;
+                super::super::reply::terminal_tx(
+                    &tx,
+                    &owned[0].0,
+                    "stopped",
+                    &mut keys,
+                    &mut Vec::new(),
+                )?;
                 tx.commit()?;
                 Ok(())
             })
