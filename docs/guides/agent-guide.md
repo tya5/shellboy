@@ -595,13 +595,35 @@ tool start and finish all change your Thread and would wake you every round at a
 delegate to children, use `message ask --thread` and end the Turn; use `events wait` mainly
 for tools and clients outside a model Turn.
 
-`status:"changed"` lists the Threads that changed (`changes[].thread_id`); then read
-their saved state (`thread get`, `turn get`, `history list`); `thread get.activity` shows the
-latest Run, Turn and attempt state, recovery reason and owned shell count in one read. Keep `result.change_cursor`, even
-after `timeout`. While `more:true`, call again immediately with the returned
-cursor and the same filters, then reread the indicated saved facts. On
-`resync_required`, drop tentative previews, reread everything you track, and
-continue from the returned cursor. Hints coalesce; they are not a full timeline.
+`status:"changed"` can include Thread hints (`changes[].thread_id`) or only a
+global hint, such as `config_changed`. Reread the affected saved facts (`thread
+get`, `turn get`, `history list`). `thread get` can include `activity` with the latest Run, Turn and attempt,
+including the Run's owned shell count and the Turn's recovery reason when present.
+Keep `result.change_cursor`, even after `timeout`. While `more:true`, call again
+immediately with the returned cursor and the same filters. On `resync_required`,
+drop unsaved previews, reread the saved facts you track, and continue from the
+returned cursor. On `cursor_expired`, get a fresh baseline. Hints coalesce;
+they are not a full timeline.
+
+**Native IPC consumers:** A Core owner advertising `events.thread_summary` may
+attach `changes[].summary` to an `events.wait` Thread hint. It is the complete
+canonical `ThreadSummary` for that exact ID, including `has_children` but not
+numeric child totals. It is bounded (4 KiB per encoded image) and available
+only to an eligible wait already pending at commit. It is not replayed. If
+there is no image, the entry remains a hint, not evidence of deletion. History,
+file contents, enriched descendants and child totals still need their own reads.
+
+Start with a canonical native `thread.list` read using `thread_ids` (up to 64,
+with no enrichment) and its optional `change_cursor`. Pass that opaque fence
+to `events.wait` for the same Thread IDs. `read_sequence` is not an event cursor. Replace an already loaded
+row only if the baseline and stream still cover it in the same owner, session
+and scope; do not let an older read overwrite an accepted image. Drain `more`;
+sequence gaps alone are normal. An image does not prove filtered membership,
+sort position or absence. If the baseline is unfenced, delivery is lost,
+continuity is unproven after reconnect, or the scope changes, keep the last
+accepted same-scope data while requalifying it with bounded reads. See the
+[native protocol contract](../design/protocol.md#canonical-thread-summary-after-images-638).
+
 `shell_placement_changes` gives up to 64 `{thread_id, execution_id, seq}` hints
 for successful explicit foreground releases to background. Hints share the
 Thread filter and cursor and are not replayed on baseline, timeout, or resync.

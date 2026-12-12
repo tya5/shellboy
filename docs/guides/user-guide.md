@@ -26,12 +26,16 @@ cursor expires. These are usage facts, not a cost estimate.
 
 ## Updating
 
-Update Core and the clients and services that connect to it together. Core
-refuses a different protocol version: the error names both versions and which
-side is older. Update the client to a build for Core's protocol, or use a Core
-build for the client's protocol. If a client bundles Core, update it through
-that client. Use `shellboy --version` for the local build and protocol, and
-`shellboy status` for the running Core's build and protocol.
+Update the Core owner and its `shellboy` CLI together. A protocol mismatch is
+rejected before the command runs; the error names both versions and which side
+is older. Use `shellboy --version` for the local build and protocol, and
+`shellboy status` for the running owner's build and protocol when they match.
+If they do not match, use the owner's executable to query its status.
+
+Published release notes come from `docs/release-vX.Y.Z.md` in the exact tagged
+Core commit. Publication refuses missing or blank notes or a `Held:` marker;
+it appends build provenance to the authored notes rather than generating them
+from commit history.
 
 ## UI language and diagnostics
 
