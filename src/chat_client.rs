@@ -296,6 +296,7 @@ impl<W: Write> Chat<'_, W> {
                 include_text: false,
                 include_reasoning_activity: false,
                 include_output: false,
+                history_thread_ids: Vec::new(),
             }))
             .await?;
         self.cursor = Some(result.change_cursor);
@@ -317,6 +318,7 @@ impl<W: Write> Chat<'_, W> {
                     include_text: false,
                     include_reasoning_activity: false,
                     include_output: false,
+                    history_thread_ids: Vec::new(),
                 }))
                 .await?;
             after = result.change_cursor;

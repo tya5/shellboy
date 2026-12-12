@@ -4,6 +4,7 @@
   "capabilities": [
     "events.reasoning_activity",
     "events.thread_summary",
+    "events.history_image",
     "history.window.placement",
     "id.resolve",
     "operation.cancel",
@@ -4899,6 +4900,16 @@
     },
     "EventChange": {
       "properties": {
+        "history": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SelectedHistoryImage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "seq": {
           "format": "uint64",
           "minimum": 0,
@@ -5136,6 +5147,12 @@
             "string",
             "null"
           ]
+        },
+        "history_thread_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "include_output": {
           "type": "boolean"
@@ -7532,6 +7549,12 @@
     "HistoryWindow": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "change_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "items": {
           "items": {
             "$ref": "#/definitions/HistorySnippet"
@@ -16392,6 +16415,41 @@
       "title": "SearchMatch",
       "type": "object"
     },
+    "SelectedHistoryImage": {
+      "properties": {
+        "base_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "predecessor_node_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "row": {
+          "$ref": "#/definitions/HistorySnippet"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "base_revision",
+        "revision",
+        "total",
+        "row"
+      ],
+      "type": "object"
+    },
     "SelectedInputPosition": {
       "properties": {
         "node_id": {
@@ -22736,6 +22794,12 @@
     "history.window": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "change_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "items": {
           "items": {
             "$ref": "#/definitions/HistorySnippet"

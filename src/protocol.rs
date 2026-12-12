@@ -58,6 +58,7 @@ pub const PROTOCOL_VERSION: u32 = 111;
 pub const PROTOCOL_CAPABILITIES: &[&str] = &[
     "events.reasoning_activity",
     "events.thread_summary",
+    "events.history_image",
     "history.window.placement",
     "id.resolve",
     "operation.cancel",

@@ -1,5 +1,5 @@
 //! Owner-local, coalescing invalidations. The registry never stores predicate values.
-use shellboy_protocol::thread_reply::ThreadSummary;
+use shellboy_protocol::{history_reply::SelectedHistoryImage, thread_reply::ThreadSummary};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -58,6 +58,8 @@ struct Cursor {
     text: bool,
     notify: Arc<Notify>,
     summaries: Option<HashMap<u64, Arc<ThreadSummary>>>,
+    history_threads: Vec<String>,
+    history: Option<(u64, Arc<SelectedHistoryImage>)>,
 }
 
 #[derive(Clone, Default)]
@@ -175,6 +177,31 @@ impl Wakes {
         }
     }
 
+    pub(in crate::control) fn history_demanded(&self, after: u64, thread: &str) -> bool {
+        self.0.lock().unwrap().cursors.values().any(|cursor| {
+            cursor.after == after && cursor.history_threads.iter().any(|id| id == thread)
+        })
+    }
+
+    pub(in crate::control) fn offer_history(
+        &self,
+        after: u64,
+        admission: u64,
+        thread: &str,
+        seq: u64,
+        image: SelectedHistoryImage,
+    ) {
+        let image = Arc::new(image);
+        for cursor in self.0.lock().unwrap().cursors.values_mut() {
+            if cursor.after == after
+                && cursor.admission <= admission
+                && cursor.history_threads.iter().any(|id| id == thread)
+            {
+                cursor.history = Some((seq, image.clone()));
+            }
+        }
+    }
+
     pub(crate) fn publish(&self, keys: impl IntoIterator<Item = Key>) {
         self.publish_clock(keys, 0, 0);
     }
@@ -233,7 +260,13 @@ impl Subscription {
         }
     }
 
-    pub(in crate::control) fn cursor(&self, after: u64, text: bool, accept_summaries: bool) {
+    pub(in crate::control) fn cursor(
+        &self,
+        after: u64,
+        text: bool,
+        accept_summaries: bool,
+        history_threads: Vec<String>,
+    ) {
         let mut index = self.wakes.0.lock().unwrap();
         index.next = index
             .next
@@ -248,9 +281,22 @@ impl Subscription {
                 text,
                 notify: self.notify.clone(),
                 summaries: accept_summaries.then(HashMap::new),
+                history_threads,
+                history: None,
             },
         );
     }
+    pub(in crate::control) fn take_history(&self) -> Option<(u64, Arc<SelectedHistoryImage>)> {
+        self.wakes
+            .0
+            .lock()
+            .unwrap()
+            .cursors
+            .get_mut(&self.id)?
+            .history
+            .take()
+    }
+
     pub(in crate::control) fn take_summaries(&self) -> HashMap<u64, Arc<ThreadSummary>> {
         self.wakes
             .0

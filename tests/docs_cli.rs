@@ -686,6 +686,7 @@ async fn docs_registry_changes_invalidate_independent_clients() {
                 include_text: false,
                 include_reasoning_activity: false,
                 include_output: false,
+                history_thread_ids: Vec::new(),
             }),
             None,
             None,

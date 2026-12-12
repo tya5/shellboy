@@ -217,6 +217,7 @@ pub(super) async fn adopt_answer(
             if let Some((finish, _, _)) = &delegated && let Some(session) = &finish.backend_session {
                 tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
             }
+            let tail = history::SelectedTail::read(&tx, &current.thread).ok().flatten();
             save_partial_attempts(&tx,&current,&partial_attempts)?;
             // Replay the exact non-binary suffix sent before this answer. It
             // must not outlive a failed, cancelled, or rejected attempt.
@@ -260,6 +261,7 @@ pub(super) async fn adopt_answer(
             };
             crate::attachments::mark_success_tx(&tx,&successful_attachments,&attempt_id).map_err(crate::storage::StorageError::from)?;
             tx.commit()?;
+            super::publish_saved_tail(&reply_clock, db, &current.thread, &node, tail);
             reply_clock.settle_reply(&current.thread, &attempt_id, EventAttemptOutcome::Adopted, end_limit);
             use crate::control::wait::wakes::Key;
             if completed { wait_wakes.publish([Key::Turn(current.turn)]); }
@@ -271,7 +273,11 @@ pub(super) async fn adopt_answer(
         return Ok(true);
     }
     control.index.wake();
-    control.changed(&snapshot.thread);
+    if adoption == Some(EventAttemptOutcome::Adopted) {
+        control.notify_thread_changed(&snapshot.thread, false);
+    } else {
+        control.changed(&snapshot.thread);
+    }
 
     Ok(adoption == Some(EventAttemptOutcome::Adopted))
 }

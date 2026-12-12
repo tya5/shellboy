@@ -83,7 +83,7 @@ args!(MessageTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_thread_id: Option<String>,
 });
-args!(EventsWaitArgs { #[serde(default, skip_serializing_if="Option::is_none")] change_cursor: Option<String>, #[serde(default, skip_serializing_if="Vec::is_empty")] thread_ids: Vec<String>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_text: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_reasoning_activity: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_output: bool });
+args!(EventsWaitArgs { #[serde(default, skip_serializing_if="Option::is_none")] change_cursor: Option<String>, #[serde(default, skip_serializing_if="Vec::is_empty")] thread_ids: Vec<String>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_text: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_reasoning_activity: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_output: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] history_thread_ids: Vec<String> });
 args!(WaitArgs { conditions: Vec<WaitCondition>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="Option::is_none")] settlement_cursor: Option<String> });
 
 /// Message delivery timing; `Complete` is Revisit.

@@ -1759,6 +1759,7 @@ mod tests {
             let events = |thread: &str, cursor: Option<&Value>| Command::EventsWait(crate::protocol::EventsWaitArgs {
                 change_cursor: cursor.map(|value| value.as_str().unwrap().into()), thread_ids: vec![thread.into()],
                 include_text: true, include_reasoning_activity: false, include_output: false,
+                    history_thread_ids: Vec::new(),
                 timeout_ms: 0,
             });
             let observe = |thread: &str, ordinal| Command::ConversationObserve(crate::protocol::ConversationObserveArgs {
@@ -2095,6 +2096,7 @@ mod tests {
                 change_cursor, thread_ids: vec![thread.into()],
                 timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
                 include_text: true, include_reasoning_activity: false, include_output: false,
+                    history_thread_ids: Vec::new(),
             });
             let (baseline, _) = invoke(events(&competing_thread, None), None).await;
             let mut unsupported = serde_json::to_value(crate::protocol::Request::new(

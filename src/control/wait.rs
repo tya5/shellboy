@@ -1902,6 +1902,7 @@ mod tests {
                     include_text: true,
                     include_reasoning_activity: false,
                     include_output: false,
+                    history_thread_ids: Vec::new(),
                 }),
             )
         };

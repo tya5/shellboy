@@ -45,14 +45,12 @@ pub(crate) const MAX_ATTEMPT_TEXT_BYTES: usize = 64 * 1024;
 const JSON_WORST_EXPANSION: usize = 6;
 // All retained text always fits one reply, so text needs no paging of its own. The
 // margin covers the envelope, IDs and the 64 change entries.
-const _: () = assert!(
-    MAX_LIVE_TEXT_ATTEMPTS
-        * (MAX_ATTEMPT_TEXT_BYTES + MAX_OPAQUE_TOKEN_BYTES)
-        * JSON_WORST_EXPANSION
-        + MAX_EVENT_CHANGES * MAX_SUMMARY_BYTES
-        + 1024 * 1024
-        <= MAX_FRAME_BYTES
-);
+const BASE_EVENT_BYTES: usize = MAX_LIVE_TEXT_ATTEMPTS
+    * (MAX_ATTEMPT_TEXT_BYTES + MAX_OPAQUE_TOKEN_BYTES)
+    * JSON_WORST_EXPANSION
+    + MAX_EVENT_CHANGES * MAX_SUMMARY_BYTES
+    + 1024 * 1024;
+const MAX_EVENT_HISTORY_BYTES: usize = MAX_FRAME_BYTES - BASE_EVENT_BYTES;
 
 struct Delta {
     seq: u64,
@@ -316,14 +314,24 @@ impl ChangeClock {
     pub(crate) fn record_committed<'a>(
         &self,
         threads: impl IntoIterator<Item = &'a str>,
+        project: impl FnMut(&str) -> Option<ThreadSummary>,
+    ) {
+        self.record_with_history(threads, project, None, || None);
+    }
+
+    pub(super) fn record_with_history<'a>(
+        &self,
+        threads: impl IntoIterator<Item = &'a str>,
         mut project: impl FnMut(&str) -> Option<ThreadSummary>,
+        history_thread: Option<&str>,
+        project_history: impl FnOnce() -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
     ) {
         let mut seen = std::collections::HashSet::new();
         let changes: Vec<_> = threads.into_iter().filter(|id| seen.insert(*id)).collect();
         if changes.is_empty() {
             return;
         }
-        let (before, admission, selected) = {
+        let (before, admission, selected, history) = {
             let inner = self.lock();
             // If this unit overruns the clock horizon, these waiters will resync.
             let (admission, selected) = self.wakes.summary_page(
@@ -335,7 +343,15 @@ impl ChangeClock {
                 }),
                 MAX_EVENT_CHANGES,
             );
-            (inner.seq, admission, selected)
+            let history = history_thread
+                .filter(|thread| self.wakes.history_demanded(inner.seq, thread))
+                .and_then(|thread| {
+                    changes
+                        .iter()
+                        .position(|id| *id == thread)
+                        .map(|i| (thread, i))
+                });
+            (inner.seq, admission, selected, history)
         };
         // No SQLite I/O under either lock. A concurrent mark invalidates the
         // handoff, not the committed hint publication.
@@ -347,6 +363,11 @@ impl ChangeClock {
                     .then(|| (before + offset as u64 + 1, Arc::new(body)))
             })
             .collect();
+        let history = history.and_then(|(thread, i)| {
+            let image = project_history()?;
+            (serde_json::to_vec(&image).ok()?.len() <= MAX_EVENT_HISTORY_BYTES)
+                .then_some((thread, i, image))
+        });
         let mut inner = self.lock();
         let after = inner.seq;
         let old_floor = inner.floor;
@@ -357,6 +378,10 @@ impl ChangeClock {
         }
         if before == after {
             self.wakes.offer_summaries(after, admission, offered);
+            if let Some((thread, i, image)) = history {
+                self.wakes
+                    .offer_history(after, admission, thread, after + i as u64 + 1, image);
+            }
         }
         let floor = if inner.floor != old_floor {
             inner.floor
@@ -390,9 +415,16 @@ impl ChangeClock {
         after: u64,
         text: bool,
         accept_summaries: bool,
+        history_threads: Vec<String>,
     ) {
         let inner = self.lock();
-        subscription.cursor(after, text, accept_summaries && inner.seq == after);
+        let current = inner.seq == after;
+        subscription.cursor(
+            after,
+            text,
+            accept_summaries && current,
+            if current { history_threads } else { Vec::new() },
+        );
     }
 
     pub(super) fn head(&self) -> u64 {
@@ -2169,6 +2201,7 @@ mod tests {
                         thread_id,
                         seq,
                         summary: None,
+                        history: None,
                     },
                 )
                 .collect(),
@@ -2203,6 +2236,7 @@ mod tests {
                     timeout_ms: 600_000,
                     include_text,
                     include_output: false,
+                    history_thread_ids: Vec::new(),
                     include_reasoning_activity: false,
                 })
             };
@@ -2270,6 +2304,7 @@ mod tests {
                 include_text: true,
                 include_reasoning_activity: false,
                 include_output: false,
+                history_thread_ids: Vec::new(),
             })
         };
         let changed = control.changed.notified();
@@ -2324,6 +2359,7 @@ mod tests {
                     include_text: true,
                     include_reasoning_activity: false,
                     include_output: false,
+                    history_thread_ids: Vec::new(),
                 }),
             )
         };
@@ -2365,6 +2401,7 @@ mod tests {
                     include_text: false,
                     include_reasoning_activity: false,
                     include_output: false,
+                    history_thread_ids: Vec::new(),
                 }),
             )
         };
@@ -2405,6 +2442,7 @@ mod tests {
                     include_text: false,
                     include_reasoning_activity: true,
                     include_output: false,
+                    history_thread_ids: Vec::new(),
                 }),
             )
         };
@@ -2466,6 +2504,7 @@ mod tests {
                     include_text,
                     include_reasoning_activity: false,
                     include_output: false,
+                    history_thread_ids: Vec::new(),
                 }),
             )
         };

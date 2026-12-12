@@ -18,7 +18,18 @@ use serde_json::Value;
 // ordinal; `revision` is the Thread's selected-path revision (it also advances
 // on append, which keeps every earlier position valid).
 record!(HistoryWindow { thread_id: String, revision: u64, total: u64, items: Vec<HistorySnippet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] change_cursor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] observation: Option<HistoryWindowObservation>
+});
+// A bounded selected-tail change. Coverage belongs to the whole unit, not
+// to any individual projected item in the row.
+record!(SelectedHistoryImage {
+    base_revision: u64,
+    revision: u64,
+    total: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    predecessor_node_id: Option<String>,
+    row: HistorySnippet,
 });
 record!(HistoryWindowResult {
     #[serde(flatten)] window: HistoryWindow,

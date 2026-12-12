@@ -154,6 +154,7 @@ async fn wait_for_live_text(control: &Arc<Control>, thread: &str, expected: &str
                     include_text: true,
                     include_reasoning_activity: false,
                     include_output: false,
+                    history_thread_ids: Vec::new(),
                 }),
             )
             .await,

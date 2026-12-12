@@ -571,6 +571,7 @@ mod tests {
             include_text: false,
             include_reasoning_activity: false,
             include_output: false,
+            history_thread_ids: Vec::new(),
         };
         let admitted = control.observe_events_wait_admission(wait_args.clone());
         let mut wait = tokio::spawn({

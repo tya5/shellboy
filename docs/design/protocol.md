@@ -988,6 +988,36 @@ no image proves membership of a filtered/sorted page or an unloaded row. Keep th
 last accepted same-scope display while requalifying. Numeric child totals remain
 hints; they would need a fence and budget for their own shape before being pushed.
 
+### Selected History after-images (#642 slice 1)
+
+The Studio follow-tail path uses the same ordered `events.wait` publication as
+Thread summaries. With capability `events.history_image`, `history_thread_ids`
+opts an existing wait into images for up to the existing Thread-filter bound
+of exact Threads. An explicit change filter must include every History key.
+A qualifying wait can receive one canonical `HistorySnippet` in `changes[].history`
+for a proved single-node append after the writer commits. Replacement, path
+rewrite, tombstones and finalization are hints in this slice. The image carries the base/result selected-path revisions, the
+resulting total, the selected ordinal and node ID, and the predecessor for an
+append. A changed key without a complete offer does not remove a node; it
+requires requalifying the affected selected window. A newer unproved change
+cannot preserve an older offer across coalescing.
+
+An item-projected window with `include_placement` returns a `change_cursor`
+when its database snapshot can be paired with the owner clock. Only a qualified
+same-owner, same-scope tail may apply the image. Initial
+selection, reconnect, scope change, oversize and unproved continuity use the
+existing bounded read. The source and encoded row admission derive from the
+existing History item-source limit and space left after the native event frame
+reservation. Do not project or retain
+History bodies for unscoped waits, replay bodies, or widen independent hints.
+
+Group counts stay a Studio projection: apply the canonical row's kind and tool
+associations against the accepted group baseline, using the same deduplication
+as the bounded read. Do not infer a group from a Core Turn ID or replace a
+known count with unknown during requalification. The wire pairing includes
+TUI, but slice 1 does not opt TUI into the capability or change its reads
+(#645). Pending hold facts are separate (#643).
+
 Protocol 7 adds required `config_changed: bool` to the strict `EventsWaitResult`.
 `ChangeClock` retains only the newest global config change sequence, separately
 from its bounded per-Thread entries. Every caller compares that entry with its own

@@ -11,7 +11,9 @@ record!(EventChange {
     thread_id: String,
     seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    summary: Option<crate::thread_reply::ThreadSummary>
+    summary: Option<crate::thread_reply::ThreadSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history: Option<crate::history_reply::SelectedHistoryImage>
 });
 // Committed shell output after the cursor: the execution's latest output position only.
 // `output_at` is that batch's saved receipt time (`shell.get` `last_output_at`, RFC 3339).
