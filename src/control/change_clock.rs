@@ -25,12 +25,12 @@ use shellboy_protocol::event_reply::EventShellPlacementChange;
 use shellboy_protocol::event_reply::EventTextDelta;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    sync::{Mutex, Weak},
+    sync::Mutex,
 };
 
 pub(crate) const MAX_CHANGE_THREADS: usize = 4096;
 pub(super) const MAX_SUMMARY_BYTES: usize = 4 * 1024;
-use super::replay::{SummaryPin, SummarySlot};
+use super::replay::{ReplayCache, SummaryPin};
 
 pub(super) type ThreadChange = (String, u64, Option<SummaryPin>);
 // A hard count bound. Eviction advances the live cursor floor so clients resync
@@ -101,7 +101,7 @@ struct Inner {
     index_changed_seq: Option<u64>,
     retention_changed_seq: Option<u64>,
     by_thread: HashMap<String, u64>,
-    by_seq: BTreeMap<u64, (String, Option<Weak<SummarySlot>>)>,
+    by_seq: BTreeMap<u64, String>,
     /// Latest committed-output sequence per execution, with its Thread.
     output_by_execution: HashMap<String, u64>,
     /// Seq -> (Thread, execution, saved output time).
@@ -138,6 +138,7 @@ pub(crate) struct ChangeClock {
     wakes: Wakes,
     inner: Mutex<Inner>,
     cap: usize,
+    cache: Option<ReplayCache>,
 }
 
 pub(crate) enum Poll {
@@ -236,11 +237,18 @@ impl ChangeClock {
     fn with_capacity(cap: usize) -> Self {
         Self::with_registry(cap, Wakes::default())
     }
+    pub(super) fn with_cache(wakes: Wakes, cache: ReplayCache) -> Self {
+        Self {
+            cache: Some(cache),
+            ..Self::new(wakes)
+        }
+    }
     fn with_registry(cap: usize, wakes: Wakes) -> Self {
         Self {
             wakes,
             inner: Mutex::new(Inner::default()),
             cap: cap.max(1),
+            cache: None,
         }
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -314,9 +322,13 @@ impl ChangeClock {
     pub(super) fn record_committed_summary(
         &self,
         thread_id: &str,
-        summary: Option<Weak<SummarySlot>>,
+        summary: Option<shellboy_protocol::thread_reply::ThreadSummary>,
     ) {
-        self.record_thread_change(thread_id, false, None, summary);
+        let json = summary
+            .and_then(|row| serde_json::to_vec(&row).ok())
+            .filter(|bytes| bytes.len() <= MAX_SUMMARY_BYTES)
+            .map(Vec::into_boxed_slice);
+        self.record_thread_change(thread_id, false, None, json);
     }
 
     pub(super) fn head(&self) -> u64 {
@@ -328,7 +340,7 @@ impl ChangeClock {
         thread_id: &str,
         recovery: bool,
         execution_id: Option<&str>,
-        summary: Option<Weak<SummarySlot>>,
+        summary: Option<Box<[u8]>>,
     ) {
         let mut inner = self.lock();
         inner.seq += 1;
@@ -336,7 +348,10 @@ impl ChangeClock {
         if let Some(old) = inner.by_thread.insert(thread_id.to_owned(), seq) {
             inner.by_seq.remove(&old);
         }
-        inner.by_seq.insert(seq, (thread_id.to_owned(), summary));
+        inner.by_seq.insert(seq, thread_id.to_owned());
+        if let Some(cache) = &self.cache {
+            cache.replace_summary(thread_id, summary);
+        }
         let old_floor = inner.floor;
         if recovery {
             inner.recovery.push_back(EventRecoveryTransition {
@@ -362,10 +377,13 @@ impl ChangeClock {
             }
         }
         while inner.by_thread.len() > self.cap {
-            let Some((evicted, (thread, _))) = inner.by_seq.pop_first() else {
+            let Some((evicted, thread)) = inner.by_seq.pop_first() else {
                 break;
             };
             inner.by_thread.remove(&thread);
+            if let Some(cache) = &self.cache {
+                cache.replace_summary(&thread, None);
+            }
             inner.floor = inner.floor.max(evicted);
         }
         let floor = if inner.floor != old_floor {
@@ -958,7 +976,7 @@ impl ChangeClock {
         }
         let mut changes = Vec::new();
         let mut more = false;
-        for (seq, (thread, summary)) in inner.by_seq.range(after + 1..) {
+        for (seq, thread) in inner.by_seq.range(after + 1..) {
             if !filter.is_empty() && !filter.iter().any(|wanted| wanted == thread) {
                 continue;
             }
@@ -969,10 +987,9 @@ impl ChangeClock {
             changes.push((
                 thread.clone(),
                 *seq,
-                summary
+                self.cache
                     .as_ref()
-                    .and_then(Weak::upgrade)
-                    .map(|slot| slot.pin()),
+                    .and_then(|cache| cache.pin_summary(thread)),
             ));
         }
         let mut cursor = if more {
@@ -1241,42 +1258,6 @@ impl Inner {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn evicted_summary_leaves_hint_while_selected_delivery_keeps_its_body() {
-        let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) VALUES ('t','Title','/','','p','m','now')", []).unwrap();
-        let summary = crate::control::db::thread_list(
-            &db,
-            &crate::protocol::ThreadListArgs {
-                thread_ids: Some(vec!["t".into()]),
-                ..Default::default()
-            },
-        )
-        .unwrap()
-        .items
-        .pop()
-        .unwrap();
-        let clock = ChangeClock::new(Wakes::default());
-        let cache = super::super::replay::ReplayCache::new(
-            serde_json::to_vec(&summary).unwrap().len() as u64 + 160,
-        );
-        clock.record_committed_summary("t", cache.retain_summary(summary.clone()));
-        let Some(Poll::Ready { changes, .. }) = clock.poll(0, &[], false, false, false) else {
-            panic!("expected change")
-        };
-        let pin = changes[0].2.as_ref().unwrap();
-        // A second image cannot fit with the pinned first image. The first
-        // mark still exists, but only the selected delivery owns its body.
-        assert!(cache.retain_summary(summary.clone()).is_none());
-        let Some(Poll::Ready { changes, .. }) = clock.poll(0, &[], false, false, false) else {
-            panic!("expected hint")
-        };
-        assert_eq!((changes[0].0.as_str(), changes[0].1), ("t", 1));
-        assert!(changes[0].2.is_none());
-        assert_eq!(pin.decode(), summary);
-    }
-
     use super::*;
     use serde_json::Value;
 

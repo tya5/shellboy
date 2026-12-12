@@ -5,7 +5,7 @@
 //! mark in `assign_message`; nothing archives automatically.
 use super::{MutationResult, error, sql_error, target};
 use crate::protocol::{ErrorCode, Origin, ThreadArchiveArgs};
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::json;
 use std::collections::HashSet;
 
@@ -124,12 +124,12 @@ pub(super) fn clear_automatically(
     thread: &str,
     reason: UnarchiveReason,
     now: &str,
-) -> rusqlite::Result<bool> {
-    let changed = tx.execute(
-        "UPDATE thread SET archived_at=NULL,revision=revision+1 WHERE id=?1 AND archived_at IS NOT NULL",
-        [thread],
-    )? > 0;
-    if changed {
+) -> rusqlite::Result<Option<String>> {
+    let changed = tx.query_row(
+        "UPDATE thread SET archived_at=NULL,revision=revision+1 WHERE id=?1 AND archived_at IS NOT NULL RETURNING parent_thread_id",
+        [thread], |row| row.get::<_, Option<String>>(0),
+    ).optional()?;
+    if changed.is_some() {
         let (actor, reason) = match reason {
             UnarchiveReason::RunStarted { actor } => (actor, "run_started"),
             UnarchiveReason::QuestionAsked => (json!({"kind":"model"}), "question_asked"),
@@ -143,5 +143,5 @@ pub(super) fn clear_automatically(
             now,
         )?;
     }
-    Ok(changed)
+    Ok(changed.flatten())
 }

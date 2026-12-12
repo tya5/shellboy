@@ -150,6 +150,8 @@ pub struct CollectionReport {
     /// Bounded sender Threads whose reply outcomes committed in this pass.
     #[serde(skip)]
     pub(crate) reply_wake_threads: Vec<String>,
+    #[serde(skip)]
+    pub(crate) reply_summary_parents: Vec<String>,
 }
 impl CollectionReport {
     fn defer(&mut self, work: Work) {
@@ -294,6 +296,8 @@ pub struct HistoryStep {
     /// Bounded sender Threads whose reply outcomes committed in this pass.
     #[serde(skip)]
     pub(crate) reply_wake_threads: Vec<String>,
+    #[serde(skip)]
+    pub(crate) reply_summary_parents: Vec<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct Progress {
@@ -573,6 +577,7 @@ impl GcService {
                         report.nodes_tombstoned += step.nodes_tombstoned;
                         report.history_bytes_collected += step.bytes_collected;
                         report.reply_wake_threads = step.reply_wake_threads;
+                        report.reply_summary_parents = step.reply_summary_parents;
                         if !step.complete {
                             report.defer(Work::History);
                         }
@@ -1203,6 +1208,7 @@ impl GcService {
                 complete: false,
                 deferred: true,
                 reply_wake_threads: Vec::new(),
+                reply_summary_parents: Vec::new(),
             },
         };
         if step.deferred {

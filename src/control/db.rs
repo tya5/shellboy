@@ -134,14 +134,6 @@ pub struct MutationResult {
     pub compact_threads: Vec<String>,
 }
 impl MutationResult {
-    fn track_wake_parents(&mut self, tx: &Connection) -> Result<()> {
-        // A reply outcome can start a new Run (and unarchive its Thread).
-        for id in &self.quiet_wake_threads {
-            self.summary_parents
-                .extend(summary_parent(tx, id).map_err(sql_error)?);
-        }
-        Ok(())
-    }
     pub(super) fn record_hints(&self, clock: &super::ChangeClock) {
         for thread in self
             .changed_threads
@@ -290,10 +282,14 @@ impl Store {
         instance_id: String,
     ) -> Self {
         let clients = config.live_connections.clients(&config);
-        let change_clock = Arc::new(super::ChangeClock::new(database.wait_wakes()));
+        let replay_cache = super::replay::ReplayCache::new(config.cache.history_bytes);
+        let change_clock = Arc::new(super::ChangeClock::with_cache(
+            database.wait_wakes(),
+            replay_cache.clone(),
+        ));
         Self {
             change_clock,
-            replay_cache: super::replay::ReplayCache::new(config.cache.history_bytes),
+            replay_cache,
             index: crate::index::IndexService::with_clients(
                 database.clone(),
                 config.clone(),
@@ -1175,10 +1171,7 @@ impl Store {
             .call(move |db| {
                 let tx = db.transaction()?;
                 tx.execute_batch("SAVEPOINT deletion")?;
-                let mut outcome = delete(&tx).and_then(|mut effects| {
-                    effects.track_wake_parents(&tx)?;
-                    Ok(effects)
-                });
+                let mut outcome = delete(&tx);
                 let response = outcome
                     .as_ref()
                     .map(|effects| effects.result.clone())
@@ -1467,10 +1460,7 @@ impl Store {
         }
         tx.execute_batch("SAVEPOINT operation_mutation")
             .map_err(sql_error)?;
-        let mut outcome = operation(&tx, &now).and_then(|mut effects| {
-            effects.track_wake_parents(&tx)?;
-            Ok(effects)
-        });
+        let mut outcome = operation(&tx, &now);
         let projected = outcome.as_ref().map_err(Clone::clone).and_then(|r| {
             r.committed_error
                 .clone()
@@ -1550,8 +1540,7 @@ impl Store {
                         thread_list::event_summary(connection, thread)
                     })
                 })
-                .flatten()
-                .and_then(|summary| self.replay_cache.retain_summary(summary));
+                .flatten();
             self.change_clock.record_committed_summary(thread, image);
         }
     }
@@ -1965,12 +1954,20 @@ impl Store {
             }
             Command::MessageCancel(args) => {
                 let mut keys = Vec::new();
-                let (cancelled, changed) =
-                    super::pending_messages::cancel_tx(tx, args, caller, now, &mut keys)
-                        .map_err(StorageError::into_api_error)?;
+                let mut parents = Vec::new();
+                let (cancelled, changed) = super::pending_messages::cancel_tx(
+                    tx,
+                    args,
+                    caller,
+                    now,
+                    &mut keys,
+                    &mut parents,
+                )
+                .map_err(StorageError::into_api_error)?;
                 let mut result = MutationResult::value(cancelled)?;
                 result.wait_keys = keys;
                 result.changed_threads = changed;
+                result.summary_parents = parents;
                 result.quiet_wake_threads =
                     super::reply::cancellation_wakes_tx(tx, &args.message_ids)
                         .map_err(sql_error)?;
@@ -2718,6 +2715,7 @@ impl Store {
             reason,
             wake,
             recovery_changed,
+            unarchived_parent,
         } = if named {
             MessageAssignment {
                 run: None,
@@ -2727,6 +2725,7 @@ impl Store {
                 reason: None,
                 wake: false,
                 recovery_changed: false,
+                unarchived_parent: None,
             }
         } else {
             assign_message(tx, &id, caller, args, now, input_operation_id)?
@@ -2778,15 +2777,12 @@ impl Store {
             saved_acceptance["answer_schema"] = json!(schema);
         }
         tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,updated_at,hold_reason,result_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?11)",params![receipt_id,operation_id,serde_json::to_string(&content.sender).unwrap(),id,message_id,accepted.run_id,accepted.turn_id,state,now,reason,saved_acceptance.to_string()]).map_err(sql_error)?;
-        let mut summary_parent = None;
-        if named {
-            // Unarchive immediately, but defer only selected-path mutation to a real path boundary.
-            if archive::clear_automatically(tx, &id, archive::UnarchiveReason::QuestionAsked, now)
+        let summary_parent = if named {
+            archive::clear_automatically(tx, &id, archive::UnarchiveReason::QuestionAsked, now)
                 .map_err(sql_error)?
-            {
-                summary_parent = self::summary_parent(tx, &id).map_err(sql_error)?;
-            }
-        }
+        } else {
+            unarchived_parent
+        };
         tx.execute(
             "UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",
             params![id, now],
@@ -2837,6 +2833,7 @@ struct MessageAssignment {
     reason: Option<&'static str>,
     wake: bool,
     recovery_changed: bool,
+    unarchived_parent: Option<String>,
 }
 
 fn assign_message(
@@ -2878,6 +2875,7 @@ fn assign_message(
     let mut reason = None;
     let mut wake = false;
     let mut recovery_changed = false;
+    let mut unarchived_parent = None;
     if let Some((run_id, state)) = run {
         if max_model_requests.is_some() {
             return Err(error(
@@ -2957,7 +2955,7 @@ fn assign_message(
             }
         }
     } else {
-        let (run_id, turn_id) = start_run_tx(
+        let (run_id, turn_id, parent) = start_run_tx(
             tx,
             id,
             actor(caller),
@@ -2966,6 +2964,7 @@ fn assign_message(
             input_operation_id,
         )
         .map_err(sql_error)?;
+        unarchived_parent = parent;
         // A human's new instruction resumes unassigned saved input.
         // An independent model send does not silently admit recovery input.
         // Previously assigned receipts keep their original Run/Turn forever.
@@ -2999,6 +2998,7 @@ fn assign_message(
         reason,
         wake,
         recovery_changed,
+        unarchived_parent,
     })
 }
 
@@ -3010,7 +3010,7 @@ pub(super) fn start_run_tx(
     at: &str,
     max_model_requests: Option<std::num::NonZeroU32>,
     input_operation_id: Option<&str>,
-) -> rusqlite::Result<(String, String)> {
+) -> rusqlite::Result<(String, String, Option<String>)> {
     let run = uuid::Uuid::new_v4().to_string();
     tx.execute(
         "INSERT INTO run(id,thread_id,state,created_at,max_model_requests) VALUES(?1,?2,'live',?3,?4)",
@@ -3024,14 +3024,14 @@ pub(super) fn start_run_tx(
         json!({"run_id":run}),
         at,
     )?;
-    archive::clear_automatically(
+    let parent = archive::clear_automatically(
         tx,
         thread,
         archive::UnarchiveReason::RunStarted { actor: source },
         at,
     )?;
     let turn = super::state::create_turn_tx(tx, thread, &run, at, at, input_operation_id)?;
-    Ok((run, turn))
+    Ok((run, turn, parent))
 }
 
 fn actor(caller: Option<&Origin>) -> Value {
@@ -3322,8 +3322,14 @@ pub(crate) fn recovery_rewind_tx(
     {
         result.changed_threads.push(branch.to_owned());
     }
-    result.quiet_wake_threads =
-        super::reply::terminal_tx(tx, run, now, &mut result.wait_keys).map_err(sql_error)?;
+    result.quiet_wake_threads = super::reply::terminal_tx(
+        tx,
+        run,
+        now,
+        &mut result.wait_keys,
+        &mut result.summary_parents,
+    )
+    .map_err(sql_error)?;
     Ok(result)
 }
 
@@ -4066,8 +4072,9 @@ pub(super) fn delete_targets_effects(
         tx.execute("UPDATE receipt SET state='cancelled',hold_reason='target_unavailable',updated_at=?2 WHERE target_thread_id=?1 AND state IN ('accepted','held')",params![id,now]).map_err(sql_error)?;
     }
     let mut keys = Vec::new();
-    let reply_wakes =
-        super::reply::deleted_threads_tx(tx, targets, now, &mut keys).map_err(sql_error)?;
+    let mut parents = Vec::new();
+    let reply_wakes = super::reply::deleted_threads_tx(tx, targets, now, &mut keys, &mut parents)
+        .map_err(sql_error)?;
     bump_roots(tx)?;
     let revision: i64 = tx
         .query_row(
@@ -4095,6 +4102,7 @@ pub(super) fn delete_targets_effects(
         .into_iter()
         .flatten()
         .collect();
+    result.summary_parents.extend(parents);
     result.changed_threads = targets.to_vec();
     result.deleted_threads = targets.to_vec();
     result.quiet_wake_threads = reply_wakes;

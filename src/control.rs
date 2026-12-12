@@ -343,6 +343,7 @@ async fn maintenance_loop(
                     crate::storage::BackgroundRequester::new(strong.store.database.clone())
                 });
                 let after = reply_cursor.clone();
+                let clock = strong.change_clock.clone();
                 let wait_wakes = strong.waits.keyed.clone();
                 match requester
                     .unit(std::num::NonZeroU32::new(128).unwrap(), move |db, _| {
@@ -350,6 +351,9 @@ async fn maintenance_loop(
                         let mut batch =
                             reply::terminal_batch_tx(&tx, after, &chrono::Utc::now().to_rfc3339())?;
                         tx.commit()?;
+                        for parent in std::mem::take(&mut batch.parents) {
+                            clock.record(&parent);
+                        }
                         wait_wakes.publish(std::mem::take(&mut batch.keys));
                         Ok(batch)
                     })
@@ -406,6 +410,9 @@ async fn maintenance_loop(
                         Ok(report) => {
                             // Reply outcomes are committed in the GC batch before
                             // these bounded, post-commit driver kicks are emitted.
+                            for parent in report.reply_summary_parents {
+                                if let Some(control) = control.upgrade() { control.changed(&parent); }
+                            }
                             for thread in report.reply_wake_threads {
                                 if let Some(control) = control.upgrade() {
                                     control.changed(&thread);
