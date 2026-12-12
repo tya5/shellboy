@@ -1281,6 +1281,13 @@ impl Control {
             include_text,
             args.timeout_ms != 0,
         );
+        #[cfg(test)]
+        {
+            let mut probe = self.events_wait_admission.lock().unwrap();
+            if probe.as_ref().is_some_and(|probe| probe.args == args) {
+                let _ = probe.take().unwrap().admitted.send(());
+            }
+        }
         loop {
             let notified = subscription.notify.notified();
             tokio::pin!(notified);

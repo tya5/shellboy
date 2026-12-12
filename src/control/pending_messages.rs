@@ -20,7 +20,6 @@ pub(crate) fn cancel_tx(
     caller: Option<&Origin>,
     at: &str,
     keys: &mut Vec<super::wait::wakes::Key>,
-    parents: &mut Vec<String>,
 ) -> Result<(MessageCancelResult, Vec<String>), StorageError> {
     use MessageCancelOutcome::*;
     let actor = caller
@@ -99,14 +98,19 @@ pub(crate) fn cancel_tx(
             continue;
         }
         if admission == "admitted" || selected || (state == "applied" && !to_human) {
-            if super::reply::cancel_reply_tx(tx, &thread, message, at, &actor, !to_human, parents)?
-            {
+            if super::reply::cancel_reply_tx(
+                tx,
+                &thread,
+                message,
+                at,
+                &actor,
+                !to_human,
+                &mut changed,
+            )? {
                 keys.push(super::wait::wakes::Key::Reply(message.clone()));
                 item.outcome = ReplyCancelled;
-                for id in std::iter::once(thread.as_str()).chain(sender_thread) {
-                    if !changed.iter().any(|changed| changed == id) {
-                        changed.push(id.to_owned());
-                    }
+                if !changed.contains(&thread) {
+                    changed.push(thread);
                 }
                 items.push(item);
                 continue;
@@ -144,7 +148,15 @@ pub(crate) fn cancel_tx(
             && admission == "unadmitted"
             && reply_state.as_deref() == Some("pending");
         if reply_cancelled_before_archive
-            && !super::reply::cancel_reply_tx(tx, &thread, message, at, &actor, false, parents)?
+            && !super::reply::cancel_reply_tx(
+                tx,
+                &thread,
+                message,
+                at,
+                &actor,
+                false,
+                &mut changed,
+            )?
         {
             // A reply that already won its receipt CAS keeps the question eligible for admission.
             item.outcome = Unavailable;
@@ -154,7 +166,7 @@ pub(crate) fn cancel_tx(
         tx.execute("INSERT INTO draft(id,thread_id,revision,body_json,state,updated_at)VALUES(?1,?2,0,?3,'archived',?4)",params![archive,thread,archived,at])?;
         tx.execute("UPDATE receipt SET state='cancelled',hold_reason=?2,updated_at=?3,result_json=json_set(COALESCE(result_json,'{}'),'$.cancellation',json(?4)) WHERE id=?1",params![receipt,if caller.is_none(){"cancelled_by_human"}else{"cancelled_by_sender"},at,json!({"actor":actor,"at":at,"archive_draft_id":archive}).to_string()])?;
         if reply_cancelled_before_archive
-            || super::reply::cancel_reply_tx(tx, &thread, message, at, &actor, false, parents)?
+            || super::reply::cancel_reply_tx(tx, &thread, message, at, &actor, false, &mut changed)?
         {
             keys.push(super::wait::wakes::Key::Reply(message.clone()));
         }
@@ -164,12 +176,8 @@ pub(crate) fn cancel_tx(
         super::submission_retention::collect_operation(tx, &operation)?;
         item.outcome = Cancelled;
         item.archive_draft_id = Some(archive);
-        for id in
-            std::iter::once(thread.as_str()).chain(sender_thread.filter(|_| reply_state.is_some()))
-        {
-            if !changed.iter().any(|changed| changed == id) {
-                changed.push(id.to_owned());
-            }
+        if !changed.contains(&thread) {
+            changed.push(thread);
         }
         archived_order.push((created, row_id, items.len()));
         items.push(item);
