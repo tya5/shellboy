@@ -97,14 +97,14 @@ fn unavailable(names: Vec<String>) -> ApiError {
 
 pub async fn read_from_owner(
     command: DocsRead,
-    data: Result<std::path::PathBuf, ApiError>,
-    origin: Option<crate::protocol::Origin>,
+    select_owner: impl FnOnce()
+        -> Result<(std::path::PathBuf, Option<crate::protocol::Origin>), ApiError>,
 ) -> Value {
     let result = async {
         if sources::bundled_only(&command) {
             return sources::browse(command, &[], None);
         }
-        let data = data?;
+        let (data, origin) = select_owner()?;
         let (id, filters) = match &command {
             DocsRead::Get { id, sources, .. } => (Some(id.as_str()), sources),
             DocsRead::List {
@@ -713,6 +713,21 @@ mod tests {
         } else {
             Err(response["error"]["code"].as_str().unwrap().into())
         }
+    }
+
+    #[tokio::test]
+    async fn bundled_docs_read_does_not_resolve_an_owner() {
+        let output = read_from_owner(
+            DocsRead::List {
+                parent: None,
+                sources: vec!["shellboy".into()],
+                limit: 50,
+                cursor: None,
+            },
+            || panic!("bundled-only read must not resolve an owner"),
+        )
+        .await;
+        assert_eq!(output["ok"], true, "{output}");
     }
 
     #[test]
