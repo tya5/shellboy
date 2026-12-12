@@ -181,6 +181,12 @@ impl From<Origin> for IssuedOrigin {
     }
 }
 
+#[cfg(test)]
+struct EventsWaitAdmission {
+    args: EventsWaitArgs,
+    admitted: tokio::sync::oneshot::Sender<()>,
+}
+
 pub struct Control {
     #[cfg(all(test, unix))]
     file_read_probe: std::sync::Mutex<Option<file_transfer::ReaderProbe>>,
@@ -195,6 +201,8 @@ pub struct Control {
             tokio::sync::oneshot::Receiver<()>,
         )>,
     >,
+    #[cfg(test)]
+    events_wait_admission: std::sync::Mutex<Option<EventsWaitAdmission>>,
     pub store: Store,
     pub attachments: Arc<crate::attachments::AttachmentService>,
     pub index: Arc<crate::index::IndexService>,
@@ -351,9 +359,9 @@ async fn maintenance_loop(
                         let mut batch =
                             reply::terminal_batch_tx(&tx, after, &chrono::Utc::now().to_rfc3339())?;
                         tx.commit()?;
-                        for parent in std::mem::take(&mut batch.parents) {
-                            clock.record(&parent);
-                        }
+                        clock.record_committed(batch.committed.iter().map(String::as_str), |id| {
+                            db::committed_summary(db, id)
+                        });
                         wait_wakes.publish(std::mem::take(&mut batch.keys));
                         Ok(batch)
                     })
@@ -367,7 +375,7 @@ async fn maintenance_loop(
                             reply_rescan = false;
                         }
                         for thread in batch.wakes {
-                            strong.changed(&thread);
+                            strong.notify_thread_changed(&thread, false);
                             strong.kick_quiet(thread).await;
                         }
                     }
@@ -500,6 +508,8 @@ impl Control {
             automatic_fault: std::sync::Mutex::new(None),
             #[cfg(test)]
             received_reply_barrier: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            events_wait_admission: std::sync::Mutex::new(None),
             store,
             attachments,
             gc,
@@ -545,6 +555,22 @@ impl Control {
     #[cfg(test)]
     pub(crate) fn keep_maintenance_signals_for_test(&self) {
         assert!(self.maintenance.set(Mutex::new(None)).is_ok());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe_events_wait_admission(
+        &self,
+        args: EventsWaitArgs,
+    ) -> tokio::sync::oneshot::Receiver<()> {
+        let (admitted, receiver) = tokio::sync::oneshot::channel();
+        assert!(
+            self.events_wait_admission
+                .lock()
+                .unwrap()
+                .replace(EventsWaitAdmission { args, admitted })
+                .is_none()
+        );
+        receiver
     }
 
     pub async fn start(self: &Arc<Self>) -> Result<(), ApiError> {

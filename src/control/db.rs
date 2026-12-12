@@ -1932,20 +1932,12 @@ impl Store {
             }
             Command::MessageCancel(args) => {
                 let mut keys = Vec::new();
-                let mut parents = Vec::new();
-                let (cancelled, changed) = super::pending_messages::cancel_tx(
-                    tx,
-                    args,
-                    caller,
-                    now,
-                    &mut keys,
-                    &mut parents,
-                )
-                .map_err(StorageError::into_api_error)?;
+                let (cancelled, changed) =
+                    super::pending_messages::cancel_tx(tx, args, caller, now, &mut keys)
+                        .map_err(StorageError::into_api_error)?;
                 let mut result = MutationResult::value(cancelled)?;
                 result.wait_keys = keys;
                 result.changed_threads = changed;
-                result.summary_parents = parents;
                 result.quiet_wake_threads =
                     super::reply::cancellation_wakes_tx(tx, &args.message_ids)
                         .map_err(sql_error)?;
@@ -3305,7 +3297,7 @@ pub(crate) fn recovery_rewind_tx(
         run,
         now,
         &mut result.wait_keys,
-        &mut result.summary_parents,
+        &mut result.changed_threads,
     )
     .map_err(sql_error)?;
     Ok(result)
@@ -4050,8 +4042,8 @@ pub(super) fn delete_targets_effects(
         tx.execute("UPDATE receipt SET state='cancelled',hold_reason='target_unavailable',updated_at=?2 WHERE target_thread_id=?1 AND state IN ('accepted','held')",params![id,now]).map_err(sql_error)?;
     }
     let mut keys = Vec::new();
-    let mut parents = Vec::new();
-    let reply_wakes = super::reply::deleted_threads_tx(tx, targets, now, &mut keys, &mut parents)
+    let mut committed = Vec::new();
+    let reply_wakes = super::reply::deleted_threads_tx(tx, targets, now, &mut keys, &mut committed)
         .map_err(sql_error)?;
     bump_roots(tx)?;
     let revision: i64 = tx
@@ -4080,8 +4072,8 @@ pub(super) fn delete_targets_effects(
         .into_iter()
         .flatten()
         .collect();
-    result.summary_parents.extend(parents);
     result.changed_threads = targets.to_vec();
+    result.changed_threads.extend(committed);
     result.deleted_threads = targets.to_vec();
     result.quiet_wake_threads = reply_wakes;
     Ok(result)

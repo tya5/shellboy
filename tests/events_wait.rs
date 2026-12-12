@@ -7,10 +7,10 @@ use shellboy::{
     control::Control,
     protocol::{
         ApiError, AttachmentAddArgs, AttachmentKind, AttachmentRemoveArgs, Command, Deliver,
-        ErrorCode, EventCursor, EventsWaitArgs, MessageCancelArgs, MessageReplyArgs,
-        MessageSendArgs, Request, ThreadArchiveArgs, ThreadCreateArgs, ThreadDeleteArgs,
-        ThreadForkArgs, ThreadListArgs, ThreadPruneArgs, ThreadRewindArgs, ThreadSetArgs,
-        ThreadTarget,
+        ErrorCode, EventCursor, EventsWaitArgs, MessageCancelArgs, MessageIgnoreArgs,
+        MessageReplyArgs, MessageSendArgs, Request, ThreadArchiveArgs, ThreadCreateArgs,
+        ThreadDeleteArgs, ThreadForkArgs, ThreadListArgs, ThreadPruneArgs, ThreadRewindArgs,
+        ThreadSetArgs, ThreadTarget,
     },
 };
 use std::sync::Arc;
@@ -1305,4 +1305,35 @@ async fn parent_only_resume_receives_membership_hints_without_replayed_images() 
         at = cursor(&change);
     }
     close(control, owner, server).await;
+}
+
+#[tokio::test]
+async fn ignored_reply_marks_stopping_sender_without_a_driver_wake() {
+    let root = tempfile::tempdir().unwrap();
+    let owner = owner(root.path(), "http://127.0.0.1:1").await;
+    let control = Control::new(&owner, root.path().into());
+    owner.db.call(|db| {
+        db.execute_batch(r#"
+            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES
+                ('sender','/','','fixture','fixture','now'),('recipient','/','','fixture','fixture','now');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('stopping-run','sender','stopping','now');
+            INSERT INTO node(id,kind,created_at,payload_json) VALUES('ask','user','now','{}');
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES
+                ('ask','ask','{"kind":"model","instance_id":"owner","thread_id":"sender","run_id":"stopping-run","turn_id":"t","execution_id":"e"}','recipient','ask','applied','now','{"to_human":true,"ask_name":"fixture","reply":{"state":"pending"}}');
+        "#)?;
+        Ok(())
+    }).await.unwrap();
+    let before = baseline(&control).await;
+    command(
+        &control,
+        Command::MessageIgnore(MessageIgnoreArgs {
+            message_id: "ask".into(),
+        }),
+    )
+    .await
+    .unwrap();
+    let page = ev(&control, Some(&before), &["sender"], 0).await;
+    assert_eq!(ids(&page), ["sender"]);
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
 }

@@ -366,7 +366,7 @@ pub(crate) fn cancel_reply_tx(
     at: &str,
     actor: &Value,
     admitted: bool,
-    parents: &mut Vec<String>,
+    committed: &mut Vec<String>,
 ) -> rusqlite::Result<bool> {
     let changed = db.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json(?2)),updated_at=?3 WHERE message_node_id=?1 AND ", open_reply!("")),params![message,json!({"state":"cancelled","at":at,"cancelled_by":actor,"cancel_reason":"sender"}).to_string(),at])?;
     if changed == 1 {
@@ -375,7 +375,7 @@ pub(crate) fn cancel_reply_tx(
             [message],
             |r| r.get(0),
         )?;
-        outcome_tx(db, message, &sender, "cancelled", at, parents)?;
+        outcome_tx(db, message, &sender, "cancelled", at, committed)?;
     }
     if changed == 1 && admitted {
         // Leave the current selected path and inflight manifest intact. The
@@ -398,13 +398,15 @@ fn ignore_tx(
     at: &str,
     keys: &mut Vec<Key>,
     wakes: &mut Vec<String>,
-    parents: &mut Vec<String>,
+    committed: &mut Vec<String>,
 ) -> rusqlite::Result<bool> {
-    if db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','ignored','$.reply.at',?2),updated_at=?2 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending'",params![message,at])? != 1 {
+    let recipient: Option<String> = db.query_row("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','ignored','$.reply.at',?2),updated_at=?2 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending' RETURNING target_thread_id",params![message,at], |row| row.get(0)).optional()?;
+    let Some(recipient) = recipient else {
         return Ok(false);
-    }
+    };
+    committed.push(recipient);
     keys.push(Key::Reply(message.to_owned()));
-    if let Some((thread, true)) = outcome_tx(db, message, sender, "ignored", at, parents)? {
+    if let Some(thread) = outcome_tx(db, message, sender, "ignored", at, committed)? {
         wakes.push(thread);
     }
     Ok(true)
@@ -465,7 +467,7 @@ impl super::db::Store {
             at,
             &mut result.wait_keys,
             &mut result.quiet_wake_threads,
-            &mut result.summary_parents,
+            &mut result.changed_threads,
         )
         .map_err(sql)?
         {
@@ -484,9 +486,6 @@ impl super::db::Store {
             [],
         )
         .map_err(sql)?;
-        if !result.quiet_wake_threads.contains(&thread) {
-            result.changed_threads.push(thread);
-        }
         Ok(result)
     }
 
@@ -642,7 +641,9 @@ impl super::db::Store {
                 )
                 .map_err(sql)?;
             let mut keys = Vec::new();
-            deleted_sender_receipt_tx(tx, &receipt, at, &mut keys).map_err(sql)?;
+            let mut changed_threads = Vec::new();
+            deleted_sender_receipt_tx(tx, &receipt, at, &mut keys, &mut changed_threads)
+                .map_err(sql)?;
             tx.execute(
                 "UPDATE app_meta SET value=CAST(value AS INTEGER)+1 WHERE key='root_revision'",
                 [],
@@ -650,6 +651,7 @@ impl super::db::Store {
             .map_err(sql)?;
             return Ok(super::db::MutationResult {
                 wait_keys: keys,
+                changed_threads,
                 committed_error: Some(
                     ApiError::new(ErrorCode::InvalidState, "reply sender Thread was deleted")
                         .details(json!({"reason":"sender_deleted","reply_state":"cancelled"})),
@@ -774,7 +776,7 @@ pub(crate) fn complete_tx(
     at: &str,
     wakes: &mut Vec<String>,
     keys: &mut Vec<Key>,
-    parents: &mut Vec<String>,
+    committed: &mut Vec<String>,
 ) -> rusqlite::Result<Option<String>> {
     let rows = db
         .prepare(RUN_DUTIES)?
@@ -792,6 +794,7 @@ pub(crate) fn complete_tx(
             "UPDATE thread SET revision=revision+1 WHERE id=?1",
             [thread],
         )?;
+        committed.push(thread.to_owned());
     }
     let mut pending = Vec::new();
     for (message, sender, saved) in rows {
@@ -813,7 +816,7 @@ pub(crate) fn complete_tx(
         // A reopened duty already had its one wake: the answer or outcome of
         // the ask it awaited.
         if reply.get("reminded_at").is_some() || reply.get("reopened_after").is_some() {
-            ignore_tx(db, &message, &sender, at, keys, wakes, parents)?;
+            ignore_tx(db, &message, &sender, at, keys, wakes, committed)?;
         } else {
             db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.reminded_at',?2,'$.reply.reminded_run_id',?3),updated_at=?2 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending'",params![message,at,run])?;
             pending.push(json!({"message_id":message,"sender":crate::protocol::sender::from_saved(Some(&sender))}));
@@ -839,7 +842,7 @@ pub(crate) fn terminal_tx(
     run: &str,
     at: &str,
     keys: &mut Vec<Key>,
-    parents: &mut Vec<String>,
+    committed: &mut Vec<String>,
 ) -> rusqlite::Result<Vec<String>> {
     let mut wakes = Vec::new();
     let terminal: bool = db.query_row(
@@ -857,7 +860,7 @@ pub(crate) fn terminal_tx(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (message, sender) in rows {
-        ignore_tx(db, &message, &sender, at, keys, &mut wakes, parents)?;
+        ignore_tx(db, &message, &sender, at, keys, &mut wakes, committed)?;
     }
     Ok(wakes)
 }
@@ -868,7 +871,7 @@ pub(crate) type PendingCursor = (String, i64);
 pub(crate) struct OutcomeBatch {
     pub cursor: Option<PendingCursor>,
     pub wakes: Vec<String>,
-    pub parents: Vec<String>,
+    pub committed: Vec<String>,
     pub examined: usize,
     pub keys: Vec<Key>,
 }
@@ -921,7 +924,7 @@ pub(crate) fn terminal_batch_tx(
     };
     let mut wakes = Vec::new();
     let mut keys = Vec::new();
-    let mut parents = Vec::new();
+    let mut committed = Vec::new();
     for (_, _, message, sender, run, state, human, reply) in rows {
         // Only an owned pending duty can be settled; one awaiting its own ask
         // stays open whatever happened to the Run that delivered it.
@@ -937,14 +940,14 @@ pub(crate) fn terminal_batch_tx(
                 at,
                 &mut keys,
                 &mut wakes,
-                &mut parents,
+                &mut committed,
             )?;
         }
     }
     Ok(OutcomeBatch {
         cursor,
         wakes,
-        parents,
+        committed,
         examined,
         keys,
     })
@@ -1040,8 +1043,8 @@ fn outcome_tx(
     raw_sender: &str,
     state: &str,
     at: &str,
-    parents: &mut Vec<String>,
-) -> rusqlite::Result<Option<(String, bool)>> {
+    committed: &mut Vec<String>,
+) -> rusqlite::Result<Option<String>> {
     let sender = crate::protocol::sender::from_saved(Some(raw_sender));
     if sender.kind != shellboy_protocol::sender::SenderKind::Model {
         return Ok(None);
@@ -1096,7 +1099,7 @@ fn outcome_tx(
                     None,
                     None,
                 )?;
-                parents.extend(parent);
+                committed.extend(parent);
                 Some(run)
             }
         }
@@ -1112,7 +1115,8 @@ fn outcome_tx(
             params![id, run],
         )?;
     }
-    Ok(Some((thread, run.is_some())))
+    committed.push(thread.clone());
+    Ok(run.map(|_| thread))
 }
 
 // Thread deletion handles at most this many receipts synchronously. The
@@ -1128,7 +1132,7 @@ pub(crate) fn deleted_threads_tx(
     targets: &[String],
     at: &str,
     keys: &mut Vec<Key>,
-    parents: &mut Vec<String>,
+    committed: &mut Vec<String>,
 ) -> rusqlite::Result<Vec<String>> {
     let mut wakes = std::collections::BTreeSet::new();
     let mut budget = crate::protocol::MAX_SYNC_DELETION_REPLY_DUTIES as usize;
@@ -1153,7 +1157,7 @@ pub(crate) fn deleted_threads_tx(
                 let saved: Value = serde_json::from_str(&saved)
                     .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                 if saved["to_human"] != true
-                    && let Some((thread, true)) = outcome_tx(db, &message, &sender, "recipient_deleted", at, parents)?
+                    && let Some(thread) = outcome_tx(db, &message, &sender, "recipient_deleted", at, committed)?
                 { wakes.insert(thread); }
                 db.execute("UPDATE thread SET revision=revision+1 WHERE id=?1", [target])?;
             }
@@ -1188,10 +1192,7 @@ pub(crate) fn deleted_recipient_receipt_tx(
         if saved["to_human"] != true {
             // outcome_tx stores the sender event and delivery atomically with
             // this receipt transition; dispatch occurs only after this commits.
-            if let Some((thread, should_wake)) = outcome_tx(db, &message, &sender, "recipient_deleted", at, committed)? {
-                if should_wake { wake = Some(thread.clone()); }
-                committed.push(thread);
-            }
+            wake = outcome_tx(db, &message, &sender, "recipient_deleted", at, committed)?;
         } else if admission == "admitted" {
             cancelled_notice_tx(db, &target, &message, at)?;
         }
@@ -1206,6 +1207,7 @@ pub(crate) fn deleted_sender_receipt_tx(
     receipt: &str,
     at: &str,
     keys: &mut Vec<Key>,
+    committed: &mut Vec<String>,
 ) -> rusqlite::Result<()> {
     let row: Option<(String,String,String,String)> = db.query_row(
         concat!("SELECT r.message_node_id,r.target_thread_id,r.sender_json,r.path_admission FROM receipt r WHERE r.id=?1 AND ", open_reply!("r."), " AND json_extract(r.sender_json,'$.kind')='model' AND EXISTS(SELECT 1 FROM thread s WHERE s.id=json_extract(r.sender_json,'$.thread_id') AND s.deleted_at IS NOT NULL) AND EXISTS(SELECT 1 FROM thread t WHERE t.id=r.target_thread_id AND t.deleted_at IS NULL)"),
@@ -1218,7 +1220,8 @@ pub(crate) fn deleted_sender_receipt_tx(
     if db.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json(?2)),updated_at=?3 WHERE id=?1 AND ", open_reply!("")),params![receipt,json!({"state":"cancelled","at":at,"cancelled_by":actor,"cancel_reason":"sender_deleted"}).to_string(),at])? == 1 {
         keys.push(Key::Reply(message.clone()));
         if admission == "admitted" { cancelled_notice_tx(db,&target,&message,at)?; }
-        db.execute("UPDATE thread SET revision=revision+1 WHERE id=?1", [target])?;
+        db.execute("UPDATE thread SET revision=revision+1 WHERE id=?1", [&target])?;
+        committed.push(target);
     }
     Ok(())
 }
@@ -1525,7 +1528,14 @@ mod tests {
         .unwrap();
         deleted_recipient_receipt_tx(&tx, "gc-question", "now", &mut Vec::new(), &mut Vec::new())
             .unwrap();
-        deleted_sender_receipt_tx(&tx, "sender-question", "now", &mut Vec::new()).unwrap();
+        deleted_sender_receipt_tx(
+            &tx,
+            "sender-question",
+            "now",
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert!(
             cancel_reply_tx(
                 &tx,

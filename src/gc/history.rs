@@ -153,7 +153,8 @@ fn receipts_step(
             progress.last_rowid = *rowid;
             continue;
         }
-        crate::control::reply::deleted_sender_receipt_tx(tx, id, &at, keys).map_err(sql_error)?;
+        crate::control::reply::deleted_sender_receipt_tx(tx, id, &at, keys, committed)
+            .map_err(sql_error)?;
         if let Some(message) = tx
             .query_row(&sql, [id], |r| r.get::<_, Option<String>>(0))
             .optional()
@@ -571,18 +572,16 @@ mod tests {
             include_reasoning_activity: false,
             include_output: false,
         };
+        let admitted = control.observe_events_wait_admission(wait_args.clone());
         let mut wait = tokio::spawn({
             let control = control.clone();
             let request = request(Command::EventsWait(wait_args.clone()));
             async move { control.request(request).await }
         });
-        let wakes = owner.db.wait_wakes();
-        // This single-threaded fixture has no other subscribers. Registration
-        // completes synchronously before the wait next yields.
         crate::test_watchdog::watchdog("parent wait is registered", async {
             tokio::select! {
                 result = &mut wait => panic!("wait returned before the receipt commit: {result:?}"),
-                () = async { while wakes.is_empty() { tokio::task::yield_now().await; } } => {}
+                result = admitted => result.unwrap(),
             }
         })
         .await

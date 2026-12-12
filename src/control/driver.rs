@@ -782,7 +782,7 @@ async fn next_with_clients(
     let result = control.store.database.call(move|db|{
         let tx=db.transaction()?;
         let mut keys = Vec::new();
-        let mut parents = Vec::new();
+        let mut committed = Vec::new();
         let status:Option<(String,Option<String>)>=tx.query_row("SELECT state,stop_reason FROM run WHERE thread_id=?1 AND id=?2",params![thread,run_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         match status.as_ref().map(|(state, reason)| (state.as_str(), reason.as_deref())) {
             Some(("stopping", Some(super::state::MODEL_REQUEST_CEILING_REACHED))) => return Ok(Next::Drain),
@@ -817,7 +817,7 @@ async fn next_with_clients(
             turn=super::revisit::release_tx(&tx,&thread,&run,&now())?;
             if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
             if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst)
-                && let Some(event)=super::reply::complete_tx(&tx,&thread,&run,&now(),&mut wakes.lock().unwrap(), &mut keys, &mut parents)? {
+                && let Some(event)=super::reply::complete_tx(&tx,&thread,&run,&now(),&mut wakes.lock().unwrap(), &mut keys, &mut committed)? {
                 turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);
                 events.push(tx.query_row("SELECT id,json_object('event_id',id,'kind',kind,'payload',json(payload_ref_json)) FROM event WHERE id=?1",[event],|r|Ok((r.get(0)?,r.get(1)?)))?);
             }
@@ -826,7 +826,7 @@ async fn next_with_clients(
                 super::message_delivery::append_admitted_tx(&tx,&thread,revision as u64,&[],&now())?;
                 super::state::complete_idle_run(&tx, &run)?;
                 tx.commit()?;
-                for parent in parents { clock.record(&parent); }
+                clock.record_committed(committed.iter().map(String::as_str), |id| super::db::committed_summary(db, id));
                 keys.extend([super::wait::wakes::Key::Run(run), super::wait::wakes::Key::ThreadSettled(thread)]);
                 wait_wakes.publish(keys);
                 return Ok(Next::Done);
@@ -858,13 +858,13 @@ async fn next_with_clients(
         if instructions_fixed { snapshot.ensure_context_tx(&tx,&now())?; }
         snapshot.selection=history::selection_revision(&tx, &thread, history::ThreadScope::Any)?;
         snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
-        for parent in parents { clock.record(&parent); }
+        clock.record_committed(committed.iter().map(String::as_str), |id| super::db::committed_summary(db, id));
         wait_wakes.publish(keys);Ok(Next::Ready(Box::new(snapshot)))
     }).await.map_err(storage_error);
     if result.is_ok() {
         let wakes = std::mem::take(&mut *committed_wakes.lock().unwrap());
         for thread in wakes {
-            control.changed(&thread);
+            control.notify_thread_changed(&thread, false);
             control.kick_quiet(thread).await;
         }
         // The commit may have created a Turn and applied queued input: announce it now,
@@ -1257,26 +1257,26 @@ async fn try_drain_and_stop(
                 report.as_ref(),
             )?;
             let mut wakes = Vec::new();
-            let mut parents = Vec::new();
+            let mut committed = Vec::new();
             for (run, _) in &owned {
                 wakes.extend(super::reply::terminal_tx(
                     &tx,
                     run,
                     &now(),
                     &mut keys,
-                    &mut parents,
+                    &mut committed,
                 )?);
             }
             tx.commit()?;
-            for parent in parents {
-                clock.record(&parent);
-            }
+            clock.record_committed(committed.iter().map(String::as_str), |id| {
+                super::db::committed_summary(db, id)
+            });
             wait_wakes.publish(keys);
             Ok(wakes)
         })
         .await?;
     for thread in wakes {
-        control.changed(&thread);
+        control.notify_thread_changed(&thread, false);
         control.kick_quiet(thread).await;
     }
     Ok(())
