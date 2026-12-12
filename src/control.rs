@@ -624,6 +624,9 @@ impl Control {
         }
         // Record before waking so a woken long-poll always finds the entry.
         self.change_clock.record_change(thread_id, recovery);
+        self.notify_thread_changed(thread_id, recovery);
+    }
+    fn notify_thread_changed(&self, thread_id: &str, recovery: bool) {
         self.publish_event(EngineEvent::Changed {
             thread_id: thread_id.into(),
             recovery,
@@ -1570,7 +1573,11 @@ impl Control {
                 .await;
         }
         for thread in effects.changed_threads {
-            self.changed(&thread);
+            if effects.clock_published {
+                self.notify_thread_changed(&thread, false);
+            } else {
+                self.changed(&thread);
+            }
         }
         for thread in effects.compact_threads {
             self.queue_compact(thread).await;

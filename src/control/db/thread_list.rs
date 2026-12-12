@@ -23,6 +23,29 @@ fn list_scope(mode: ArchivedFilter) -> &'static str {
     }
 }
 
+/// Exact-ID rows have no membership or enrichment beyond this projection.
+pub(super) fn is_summary_baseline(args: &ThreadListArgs) -> bool {
+    args.thread_ids
+        .as_ref()
+        .is_some_and(|ids| !ids.is_empty() && ids.len() <= crate::protocol::MAX_EVENT_THREAD_FILTER)
+        && args.root.is_none()
+        && args.state.is_none()
+        && !args.include_descendant_count
+        && !args.include_activity
+        && !args.include_availability
+}
+
+pub(super) fn event_summary(connection: &Connection, id: &str) -> Option<ThreadSummary> {
+    let args = ThreadListArgs {
+        thread_ids: Some(vec![id.to_owned()]),
+        ..Default::default()
+    };
+    let (raw, _) = thread_summary::read_exact_ids_tx(connection, &[id.to_owned()], false).ok()?;
+    let mut items = complete_summaries(connection, raw).ok()?;
+    enrich_summaries(connection, &args, &mut items).ok()?;
+    items.pop()
+}
+
 pub(crate) fn thread_list(
     connection: &Connection,
     args: &ThreadListArgs,
@@ -69,6 +92,7 @@ pub(crate) fn thread_list(
             filters: list_filters(args, false),
             next_cursor: None,
             read_sequence,
+            change_cursor: None,
             root_count: None,
             root_count_exact: None,
         });
@@ -281,6 +305,26 @@ fn observation(
     next_cursor: Option<String>,
     (read_sequence, root_count): (u64, Option<(u64, bool)>),
 ) -> Result<ThreadListPage> {
+    enrich_summaries(connection, args, &mut items)?;
+    Ok(ThreadListPage {
+        total: None,
+        availability: None,
+        items,
+        limit,
+        filters: list_filters(args, has_query),
+        next_cursor,
+        read_sequence,
+        change_cursor: None,
+        root_count: root_count.map(|(count, _)| count),
+        root_count_exact: root_count.map(|(_, exact)| exact),
+    })
+}
+
+fn enrich_summaries(
+    connection: &Connection,
+    args: &ThreadListArgs,
+    items: &mut [ThreadSummary],
+) -> Result<()> {
     let archive = child_archive_filter(args.archived);
     let mut has_children = connection
         .prepare_cached(&format!(
@@ -288,7 +332,7 @@ fn observation(
          WHERE parent_thread_id=?1 AND deleted_at IS NULL{archive})"
         ))
         .map_err(sql_error)?;
-    for item in &mut items {
+    for item in items {
         item.has_children = has_children
             .query_row([&item.thread_id], |row| row.get(0))
             .map_err(sql_error)?;
@@ -311,17 +355,7 @@ fn observation(
             ).optional().map_err(sql_error)?;
         }
     }
-    Ok(ThreadListPage {
-        total: None,
-        availability: None,
-        items,
-        limit,
-        filters: list_filters(args, has_query),
-        next_cursor,
-        read_sequence,
-        root_count: root_count.map(|(count, _)| count),
-        root_count_exact: root_count.map(|(_, exact)| exact),
-    })
+    Ok(())
 }
 
 fn list_filters(args: &ThreadListArgs, has_query: bool) -> ThreadListFilters {

@@ -1625,6 +1625,26 @@ where
     )
 }
 
+thread_local! {
+    static OPTIONAL_WRITER_READ_TICKS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Bound an optional autocommit read on the foreground writer after the
+/// required mutation has already finished. The writer's progress hook remains
+/// installed; hitting this limit must not interrupt the next database job.
+pub(crate) fn with_optional_writer_read_budget<T>(ticks: u32, read: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            OPTIONAL_WRITER_READ_TICKS.set(None);
+        }
+    }
+    assert!(OPTIONAL_WRITER_READ_TICKS.get().is_none());
+    OPTIONAL_WRITER_READ_TICKS.set(Some(ticks));
+    let _reset = Reset;
+    read()
+}
+
 fn make_job<T, F>(operation: F) -> (Command, DbReply<T>)
 where
     T: Send + 'static,
@@ -1637,7 +1657,14 @@ where
                 PROGRESS_GRANULARITY as std::ffi::c_int,
                 Some(move || {
                     slow_backtrace.observe(Instant::now());
-                    false
+                    OPTIONAL_WRITER_READ_TICKS.with(|budget| match budget.get() {
+                        None => false,
+                        Some(0) => true,
+                        Some(ticks) => {
+                            budget.set(Some(ticks - 1));
+                            false
+                        }
+                    })
                 }),
             )
             .is_ok();

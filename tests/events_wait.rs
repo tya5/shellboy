@@ -8,8 +8,9 @@ use shellboy::{
     protocol::{
         ApiError, AttachmentAddArgs, AttachmentKind, AttachmentRemoveArgs, Command, Deliver,
         ErrorCode, EventCursor, EventsWaitArgs, MessageCancelArgs, MessageReplyArgs,
-        MessageSendArgs, Request, ThreadArchiveArgs, ThreadDeleteArgs, ThreadForkArgs,
-        ThreadPruneArgs, ThreadRewindArgs, ThreadSetArgs, ThreadTarget,
+        MessageSendArgs, Request, ThreadArchiveArgs, ThreadCreateArgs, ThreadDeleteArgs,
+        ThreadForkArgs, ThreadListArgs, ThreadPruneArgs, ThreadRewindArgs, ThreadSetArgs,
+        ThreadTarget,
     },
 };
 use std::sync::Arc;
@@ -1238,5 +1239,42 @@ async fn coverage_continuation_refusals_distinguish_size_and_initial_selection()
             .await;
         assert_eq!(response.error.unwrap().code, code);
     }
+    close(control, owner, server).await;
+}
+
+#[tokio::test]
+async fn exact_summary_subscription_delivers_first_child_without_a_list_refresh() {
+    let (_directory, owner, control, _receive, server) = fixture().await;
+    let parent = thread(&control).await;
+    let list = || {
+        Command::ThreadList(ThreadListArgs {
+            thread_ids: Some(vec![parent.clone()]),
+            ..Default::default()
+        })
+    };
+    let baseline = command(&control, list()).await.unwrap();
+    assert_eq!(baseline["items"][0]["has_children"], false);
+    let from = cursor(&baseline);
+
+    command(
+        &control,
+        Command::ThreadCreate(ThreadCreateArgs {
+            agents: None,
+            connection: None,
+            cwd: None,
+            model: None,
+            effort: None,
+            parent_thread_id: Some(parent.clone()),
+        }),
+    )
+    .await
+    .unwrap();
+    let page = advanced(&control, &from, &parent).await;
+    let image = &page["changes"][0]["summary"];
+    assert_eq!(image["thread_id"], parent);
+    assert_eq!(image["has_children"], true);
+    // Read only after the subscription supplied the changed row.
+    let exact = command(&control, list()).await.unwrap();
+    assert_eq!(image, &exact["items"][0]);
     close(control, owner, server).await;
 }
