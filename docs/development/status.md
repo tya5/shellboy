@@ -1,8 +1,8 @@
 # Development status
 
-## Core v0.27.0 freeze checkpoint
+## Core v0.27.0 release
 
-No Core Issues landed in this interval. Main prepares v0.27.0 on the approved freeze cut, with release notes and acceptance records; this is a release candidate, not a published release.
+No Core Issues landed in this interval. Core v0.27.0 is published; the release notes and publication guide now reflect the tagged release.
 
 
 ## Bounded Thread summary after-images (#638)
