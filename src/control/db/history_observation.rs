@@ -220,12 +220,21 @@ impl Store {
             let thread = args.thread_id.clone();
             let terminal_key = args.terminal_reply_id.clone();
             let instance_id = self.instance_id.clone();
-            let (pinned, placement, outcome) = observer
+            let (pinned, placement, outcome, fence) = observer
                 .call_with_requester(requester, move |_| {
                     // The first SQL read pins the inspection WAL snapshot while the
                     // writer still owns the corresponding reply permit.
+                    let before = clock.head();
                     db.execute_batch("BEGIN")?;
                     db.query_row("SELECT 1 FROM app_meta LIMIT 1", [], |_| Ok(()))?;
+                    let fence = (clock.head() == before).then(|| {
+                        crate::protocol::EventCursor {
+                            v: 1,
+                            instance_id: instance_id.clone(),
+                            seq: before,
+                        }
+                        .encode()
+                    });
                     let (live, outcome) =
                         clock.selected_reply_facts(&thread, terminal_key.as_deref());
                     Ok((
@@ -238,12 +247,13 @@ impl Store {
                             outstanding_inputs: Vec::new(),
                         },
                         outcome,
+                        fence,
                     ))
                 })
                 .await
                 .map_err(StorageError::into_api_error)?;
             db = pinned;
-            Some((placement, outcome, foreground))
+            Some((placement, outcome, foreground, fence))
         } else {
             None
         };
@@ -256,13 +266,16 @@ impl Store {
                 queued_at,
                 requester,
                 |db| {
-                    if let Some((placement, outcome, foreground)) = &mut placement {
-                        let window = hydrate_observed_window(
+                    if let Some((placement, outcome, foreground, fence)) = &mut placement {
+                        let mut window = hydrate_observed_window(
                             db,
                             &args,
                             &|thread, run| foreground.as_ref().ok_or(())?(thread, run),
                             placement.read_sequence,
                         )?;
+                        if args.items {
+                            window.change_cursor = fence.take();
+                        }
                         placement.outstanding_inputs = outstanding_inputs(db, &args)?;
                         if let Some(key) = &args.terminal_reply_id {
                             use shellboy_protocol::event_reply::EventAttemptOutcome;
@@ -303,7 +316,7 @@ impl Store {
                 },
             )?;
             match placement {
-                Some((placement, _, _)) => finish_window(
+                Some((placement, _, _, _)) => finish_window(
                     HistoryWindowResult {
                         window,
                         placement: Some(placement),

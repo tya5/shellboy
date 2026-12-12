@@ -1282,6 +1282,21 @@ async fn try_drain_and_stop(
     Ok(())
 }
 
+fn publish_saved_tail(
+    clock: &super::ChangeClock,
+    db: &rusqlite::Connection,
+    thread: &str,
+    node: &str,
+    tail: Option<history::SelectedTail>,
+) {
+    clock.record_with_history(
+        [thread],
+        |id| super::db::committed_summary(db, id),
+        Some(thread),
+        || tail?.append_image(db, thread, node, crate::protocol::MAX_HISTORY_EXCERPT_CHARS),
+    );
+}
+
 async fn save_tool_result(
     control: &Control,
     snapshot: &Snapshot,
@@ -1294,6 +1309,7 @@ async fn save_tool_result(
     let group = group.to_owned();
     let call = call.to_owned();
     let index = control.index.clone();
+    let clock = control.change_clock.clone();
     control.store.database.call(move|db|{let tx=db.transaction()?;let node=id();
         if let Some(execution) = result.get("execution_id").and_then(Value::as_str) {
             let (command,cwd,thread,run,turn):(Option<String>,String,String,String,String) = tx.query_row(
@@ -1306,6 +1322,7 @@ async fn save_tool_result(
             result["run_id"] = json!(run);
             result["turn_id"] = json!(turn);
         }
+        let tail = history::SelectedTail::read(&tx, &snapshot.thread).ok().flatten();
         history::append_node(&tx,&snapshot.thread,&node,Some(&snapshot.turn),"tool_result",&json!({"item":{"type":"function_call_output","call_id":call,"output":result.to_string()},"group_id":group}),&now())?;
         tx.execute("INSERT INTO tool_result(group_id,call_id,node_id,status)VALUES(?1,?2,?3,?4)",params![group,call,node,result.get("status").and_then(Value::as_str).unwrap_or("completed")])?;
         index.authorize_new_tx(&tx,std::slice::from_ref(&node)).map_err(crate::storage::StorageError::from)?;
@@ -1315,10 +1332,12 @@ async fn save_tool_result(
         {
             tx.execute("UPDATE delivery SET state='processed' WHERE event_id=?1 AND recipient_id=?2",params![format!("shell-ended-{execution}"),snapshot.run])?;
         }
-        tx.commit()?;Ok(())}).await.map_err(storage_error)?;
+        tx.commit()?;
+        publish_saved_tail(&clock, db, &snapshot.thread, &node, tail);
+        Ok(())}).await.map_err(storage_error)?;
     // Shell collection can notify before this canonical result exists. Publish
     // its own committed history change even when the next HTTP sends no bytes.
-    control.changed(&thread);
+    control.notify_thread_changed(&thread, false);
     Ok(())
 }
 

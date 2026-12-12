@@ -13,6 +13,108 @@ pub fn window(
     window_projected(connection, args)
 }
 
+/// The writer captures this before a mutation so publication can distinguish
+/// an exact tail update from a path change that needs a new baseline.
+pub(crate) struct SelectedTail {
+    revision: u64,
+    total: u64,
+    last: Option<String>,
+}
+
+impl SelectedTail {
+    pub(crate) fn read(db: &Connection, thread: &str) -> rusqlite::Result<Option<Self>> {
+        db.query_row(
+            "SELECT t.selection_revision, COALESCE(p.ordinal+1, 0), p.node_id
+             FROM thread t LEFT JOIN thread_path p ON p.thread_id=t.id AND p.ordinal=(
+                 SELECT ordinal FROM thread_path WHERE thread_id=t.id ORDER BY ordinal DESC LIMIT 1
+             ) WHERE t.id=?1 AND t.deleted_at IS NULL",
+            [thread],
+            |row| {
+                Ok(Self {
+                    revision: row.get::<_, i64>(0)? as u64,
+                    total: row.get::<_, i64>(1)? as u64,
+                    last: row.get(2)?,
+                })
+            },
+        )
+        .optional()
+    }
+
+    /// Qualify exactly one appended row against the writer's previous tail.
+    pub(crate) fn append_image(
+        self,
+        db: &Connection,
+        thread: &str,
+        node: &str,
+        excerpt_chars: u32,
+    ) -> Option<shellboy_protocol::history_reply::SelectedHistoryImage> {
+        use shellboy_protocol::history_reply::SelectedHistoryImage;
+        let after = Self::read(db, thread).ok()??;
+        let ordinal = after.total.checked_sub(1)?;
+        if after.last.as_deref() != Some(node) {
+            return None;
+        }
+        if after.revision != self.revision.checked_add(1)? || ordinal != self.total {
+            return None;
+        }
+        let predecessor_node_id: Option<String> = if ordinal == 0 {
+            None
+        } else {
+            db.query_row(
+                ORDINAL_SQL,
+                params![thread, i64::try_from(ordinal.checked_sub(1)?).ok()?],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()?
+        };
+        if predecessor_node_id != self.last {
+            return None;
+        }
+        let mut cut = window(
+            db,
+            &crate::protocol::HistoryWindowArgs {
+                thread_id: thread.into(),
+                items: true,
+                excerpt_chars,
+                before: 0,
+                after: 0,
+                ordinal: Some(ordinal),
+                node_id: None,
+                expect_node_id: Some(node.into()),
+                include_placement: false,
+                terminal_reply_id: None,
+                outstanding_operation_ids: Vec::new(),
+                include_observation: false,
+                observe_node_ids: Vec::new(),
+            },
+        )
+        .ok()?;
+        let row = cut.items.pop()?;
+        // A display placeholder is not enough to apply a count delta or retire a live row.
+        let items = row.item_projection.as_ref()?.items.as_ref()?;
+        if items.iter().any(|item| {
+            matches!(
+                item,
+                shellboy_protocol::history_reply::HistoryItem::Unavailable { .. }
+            )
+        }) {
+            return None;
+        }
+        let image = SelectedHistoryImage {
+            base_revision: self.revision,
+            revision: cut.revision,
+            total: cut.total,
+            predecessor_node_id,
+            row,
+        };
+        // Use the existing item-source admission as the per-row encoded bound;
+        // the event page must independently fit the native reply frame.
+        (serde_json::to_vec(&image).ok()?.len() <= crate::history::items::NODE_SOURCE_BYTES)
+            .then_some(image)
+    }
+}
+
 /// Return only unambiguous saved attempt bindings for the caller's bounded
 /// selected assistant-response nodes. An imported split or ambiguous binding
 /// does not identify an attempt that the client can adopt.
@@ -165,6 +267,7 @@ fn window_projected(
             revision,
             total,
             items: Vec::new(),
+            change_cursor: None,
             observation: None,
         });
     } else {
@@ -350,6 +453,7 @@ fn window_projected(
         revision,
         total,
         items: window_items,
+        change_cursor: None,
         observation: None,
     })
 }
@@ -456,6 +560,55 @@ mod items_source_guard_tests {
             after: 0,
             excerpt_chars: 32,
         }
+    }
+
+    #[test]
+    fn committed_tail_uses_the_bounded_history_row_and_requires_exact_revision() {
+        let mut db = fixture("first".into());
+        let prior = SelectedTail::read(&db, "t").unwrap().unwrap();
+        let stale = SelectedTail::read(&db, "t").unwrap().unwrap();
+        let tx = db.transaction().unwrap();
+        crate::history::append_node(&tx, "t", "second", None, "assistant_response",
+            &json!({"output":[{"type":"message","content":[{"type":"output_text","text":"committed"}]}]}), "now").unwrap();
+        tx.commit().unwrap();
+        let image = prior.append_image(&db, "t", "second", 32).unwrap();
+        let read = window(
+            &db,
+            &crate::protocol::HistoryWindowArgs {
+                ordinal: None,
+                expect_node_id: None,
+                before: 1,
+                ..args(true)
+            },
+        )
+        .unwrap();
+        assert_eq!(image.row, read.items[1]);
+        assert_eq!(image.predecessor_node_id.as_deref(), Some("n"));
+        assert_eq!(image.total, read.total);
+        assert_eq!(image.revision, read.revision);
+        assert!(stale.append_image(&db, "t", "n", 32).is_none());
+    }
+
+    #[test]
+    fn committed_tail_does_not_offer_an_oversized_node_placeholder() {
+        let mut db = fixture("first".into());
+        let prior = SelectedTail::read(&db, "t").unwrap().unwrap();
+        let payload = json!({"output":[{"type":"message","content":[{"type":"output_text","text":"x".repeat(crate::history::items::NODE_SOURCE_BYTES + 1)}]}]});
+        let tx = db.transaction().unwrap();
+        crate::history::append_node(
+            &tx,
+            "t",
+            "large",
+            None,
+            "assistant_response",
+            &payload,
+            "now",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        let payload_reads = payload_read_counter(&db);
+        assert!(prior.append_image(&db, "t", "large", 32).is_none());
+        assert_eq!(payload_reads.load(Ordering::Relaxed), 0);
     }
 
     #[test]

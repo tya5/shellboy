@@ -21,7 +21,9 @@ pub(crate) fn is_legacy_admission_node(id: &str, kind: &str) -> bool {
 }
 
 mod window;
-pub(crate) use window::{NODE_SQL as SELECTED_NODE_ORDINAL_SQL, committed_attempt_bindings};
+pub(crate) use window::{
+    NODE_SQL as SELECTED_NODE_ORDINAL_SQL, SelectedTail, committed_attempt_bindings,
+};
 pub use window::{STATEMENTS_FOR_TESTS as WINDOW_STATEMENTS_FOR_TESTS, window};
 pub(crate) mod body_page;
 #[doc(hidden)]

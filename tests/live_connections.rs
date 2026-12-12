@@ -1376,6 +1376,7 @@ async fn backfill_and_wait_for_space(
                 include_text: false,
                 include_reasoning_activity: false,
                 include_output: false,
+                history_thread_ids: Vec::new(),
             }),
         )
         .await

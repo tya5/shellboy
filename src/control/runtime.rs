@@ -1166,6 +1166,10 @@ impl Control {
         let include_reasoning_activity = args.include_reasoning_activity;
         let include_output = args.include_output;
         struct Page {
+            history: Option<(
+                u64,
+                Arc<shellboy_protocol::history_reply::SelectedHistoryImage>,
+            )>,
             status: EventsWaitStatus,
             seq: u64,
             changes: Vec<ThreadChange>,
@@ -1199,6 +1203,11 @@ impl Control {
                             thread_id: thread_id.clone(),
                             seq: *seq,
                             summary: page.summaries.get(seq).map(|row| (**row).clone()),
+                            history: page
+                                .history
+                                .as_ref()
+                                .filter(|(at, _)| at == seq)
+                                .map(|(_, row)| (**row).clone()),
                         })
                         .collect(),
                     more: page.more,
@@ -1222,6 +1231,7 @@ impl Control {
             seq: head,
             changes: vec![],
             summaries: Default::default(),
+            history: None,
             more: false,
             marks: [false; 3],
             text,
@@ -1280,6 +1290,11 @@ impl Control {
             after.seq,
             include_text,
             args.timeout_ms != 0,
+            if args.timeout_ms != 0 {
+                args.history_thread_ids.clone()
+            } else {
+                Vec::new()
+            },
         );
         #[cfg(test)]
         {
@@ -1359,6 +1374,7 @@ impl Control {
                             seq: cursor,
                             changes: if changed { changes } else { vec![] },
                             summaries: subscription.take_summaries(),
+                            history: subscription.take_history(),
                             more: changed && more,
                             marks: if changed { marks } else { [false; 3] },
                             text,
@@ -1668,6 +1684,7 @@ base_url="http://127.0.0.1:1"
             include_text: false,
             include_reasoning_activity: false,
             include_output: false,
+            history_thread_ids: Vec::new(),
         };
         // Poll the production wait handler before submitting the mutation.
         let (result, _) = tokio::join!(biased;
@@ -1681,6 +1698,96 @@ base_url="http://127.0.0.1:1"
         let resumed = request(Command::EventsWait(wait(0))).await;
         assert_eq!(resumed["changes"][0]["thread_id"], parent);
         assert!(resumed["changes"][0].get("summary").is_none());
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn selected_history_offer_matches_fenced_window_and_is_not_replayed() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(
+            &config,
+            r#"default_connection="fixture"
+default_model="fixture"
+[connections.fixture]
+base_url="http://127.0.0.1:1"
+"#,
+        )
+        .unwrap();
+        let owner = crate::app::DataOwner::start(
+            Some(config),
+            Some(root.path().join("data")),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let request = |command| async {
+            let id = format!(
+                "{}:{}",
+                control.store.operation_epoch.current(),
+                uuid::Uuid::new_v4()
+            );
+            let response = control
+                .request(crate::protocol::Request::new(id, command))
+                .await;
+            assert!(response.ok, "{:?}", response.error);
+            response.result.unwrap()
+        };
+        let thread = request(Command::ThreadCreate(
+            serde_json::from_value(json!({})).unwrap(),
+        ))
+        .await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let window = || {
+            Command::HistoryWindow(serde_json::from_value(json!({
+            "thread_id": thread, "items": true, "before": 0, "after": 0,
+            "excerpt_chars": crate::protocol::MAX_HISTORY_EXCERPT_CHARS, "include_placement": true
+        })).unwrap())
+        };
+        let baseline = request(window()).await;
+        assert_eq!(baseline["total"], 0);
+        let wait = |timeout_ms| EventsWaitArgs {
+            change_cursor: Some(baseline["change_cursor"].as_str().unwrap().to_owned()),
+            thread_ids: vec![thread.clone()],
+            timeout_ms,
+            include_text: false,
+            include_reasoning_activity: false,
+            include_output: false,
+            history_thread_ids: vec![thread.clone()],
+        };
+        let save = async {
+            let clock = control.change_clock.clone();
+            let thread = thread.clone();
+            control.store.database.call(move |db| {
+                let tx = db.transaction()?;
+                let tail = crate::history::SelectedTail::read(&tx, &thread)?.unwrap();
+                crate::history::append_node(&tx, &thread, "saved", None, "assistant_response",
+                    &json!({"output":[{"type":"message","content":[{"type":"output_text","text":"committed"}]}]}), "now")?;
+                tx.commit()?;
+                clock.record_with_history([thread.as_str()], |_| None, Some(&thread), || {
+                    tail.append_image(db, &thread, "saved", crate::protocol::MAX_HISTORY_EXCERPT_CHARS)
+                });
+                Ok(())
+            }).await.unwrap();
+        };
+        let (offered, ()) = tokio::join!(biased;
+            control.runtime_events_wait(wait(30_000), CancellationToken::new()), save,
+        );
+        let offered = offered.unwrap();
+        let image = &offered["changes"][0]["history"];
+        assert_eq!(image["base_revision"], baseline["revision"]);
+        let next = request(window()).await;
+        assert_eq!(image["revision"], next["revision"]);
+        assert_eq!(image["total"], next["total"]);
+        assert_eq!(image["row"], next["items"][0]);
+        assert_eq!(offered["change_cursor"], next["change_cursor"]);
+        let resumed = request(Command::EventsWait(wait(0))).await;
+        assert_eq!(resumed["changes"][0]["thread_id"], thread);
+        assert!(resumed["changes"][0].get("history").is_none());
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
     }

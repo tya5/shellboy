@@ -3060,6 +3060,7 @@ impl Cli {
                 include_text: a.text,
                 include_reasoning_activity: a.reasoning_activity,
                 include_output: a.output,
+                history_thread_ids: Vec::new(),
             }),
             CliCommand::File {
                 command: FileCommand::Read(options),

@@ -106,6 +106,7 @@ fn wait_command(after: Option<&str>, threads: &[&str], timeout_ms: u64, text: bo
         include_text: text,
         include_reasoning_activity: false,
         include_output: false,
+        history_thread_ids: Vec::new(),
     })
 }
 fn wait_request(control: &Control, command: Command) -> Request {
@@ -376,6 +377,7 @@ async fn deltas_arrive_in_order_with_offsets_then_the_attempt_ends_and_saved_out
                         include_text: false,
                         include_reasoning_activity: true,
                         include_output: false,
+                        history_thread_ids: Vec::new(),
                     }),
                 )
             };

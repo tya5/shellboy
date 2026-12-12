@@ -724,6 +724,19 @@ impl ValidateArgument for EventsWaitArgs {
         for id in &self.thread_ids {
             nonempty(id, "thread_id")?;
         }
+        if self.history_thread_ids.len() > MAX_EVENT_THREAD_FILTER {
+            return Err(invalid(format!(
+                "events.wait accepts at most {MAX_EVENT_THREAD_FILTER} History filters"
+            )));
+        }
+        for id in &self.history_thread_ids {
+            nonempty(id, "history_thread_ids")?;
+            if !self.thread_ids.is_empty() && !self.thread_ids.contains(id) {
+                return Err(invalid(
+                    "History filters must be included in the wait scope",
+                ));
+            }
+        }
         Ok(())
     }
 }
