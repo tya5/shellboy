@@ -2245,9 +2245,11 @@ async fn owner_restart_clears_connection_cooldown_without_resuming_old_work() {
     server.abort();
 }
 
-#[tokio::test]
+// Start paused so the five-second cooldown lands on a timer tick. Pausing
+// after runtime startup can leave the deadline between ticks while loopback
+// I/O inhibits auto-advance.
+#[tokio::test(start_paused = true)]
 async fn successful_connection_probe_releases_queued_threads_without_serializing_requests() {
-    tokio::time::pause();
     let (release, held) = std::sync::mpsc::channel::<()>();
     let clock = tokio::task::spawn_blocking(move || {
         crate::test_watchdog::blocking_recv("hold virtual loopback clock", &held)
