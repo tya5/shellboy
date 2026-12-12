@@ -188,6 +188,9 @@ When you want the user to open a file or folder, write its absolute `file://` UR
 
 Origin is authenticated context inherited from the model shell by the CLI. Shells started by Shellboy already carry `SHELLBOY_DATA_DIR` and `SHELLBOY_THREAD_ID`; do not add `--data-dir` to `shellboy` commands there. Do not dump the whole environment, display tokens, or copy them. Permissions and ownership checks differ from an ordinary human's external CLI. See [Identity and operations](delegation.md#identity-and-operations).
 
+If `--data-dir` or `--config` conflicts with inherited owner routing, the CLI refuses before sending a request; drop the explicit selector to use the inherited owner, or clear the inherited routing to select a disposable owner.
+
+
 Add attachments through the shell as well, using `shellboy attachment add --path PATH --kind image`. Inspect the returned array's `source_node_id` and `delivery_status`; acceptance is not proof that the model has read the attachment. It is applied to a dedicated node after all results in your tool group are ready. Older attachments are resent at their original provenance positions, so do not treat one as a new image if the current message has no attachment. Shellboy puts the current binary hash at the source position and appends attachment status notices at the conversation tail. Replayed notices describe what happened at that point, not a fresh update; check `shellboy attachment list --thread THREAD` for current selection and availability. `shellboy attach PATH --kind image` (or `--kind file`) is shorthand for `attachment add --path PATH --kind KIND`. See [Attachments](attachments.md).
 
 ## Safety boundary

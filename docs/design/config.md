@@ -10,7 +10,7 @@
 
 `Config::parse` は純粋な解析・検証。`Config::load` / `load_with_env` / `load_with_overrides` はblocking I/Oを含み、UI開始前または有限file worker上で呼ぶ。明示ファイルのNotFoundはエラー、既定ファイルのNotFoundだけ組込み値に戻す。存在する不正ファイル・読取り失敗を黙って無視しない。`LoadedConfig` は解決したdata-dirと実際の設定ファイル位置（既定ファイル不存在ならNone）を保持。
 
-`PathEnvironment` はOS・環境パスの注入境界。owner用 `resolve_data_dir` はCLI > SHELLBOY_DATA_DIR > TOML > OS、接続CLI用 `resolve_cli_data_dir` はCLI > SHELLBOY_DATA_DIR > OS。接続CLIはTOMLを読まない。CLI/環境相対data-dirは起動cwd、TOML相対data-dirとshell executableは設定ファイル親へ一度絶対化する。OS既定環境パスは絶対パスを必要とし、解決不能時はエラー。存在しない保存先も扱うためcanonicalizeは行わず、directory作成/lockは起動層が行う。Unixホーム、XDG、macOS Application Support、Windows APPDATA/LOCALAPPDATAは [設定ガイド](../guides/configuration.md) のOS別パスを明示実装し、外部ライブラリ既定に置換しない。
+`PathEnvironment` はOS・環境パスの注入境界。owner用 `resolve_data_dir` はCLI > SHELLBOY_DATA_DIR > TOML > OS、接続CLI用 `resolve_cli_data_dir` はCLI > SHELLBOY_DATA_DIR > OS。接続CLIはTOMLを設定として読み込まない（明示 `--config` と継承ownerの競合確認を除く。 [CLI](cli.md) 参照）。CLI/環境相対data-dirは起動cwd、TOML相対data-dirとshell executableは設定ファイル親へ一度絶対化する。OS既定環境パスは絶対パスを必要とし、解決不能時はエラー。存在しない保存先も扱うためcanonicalizeは行わず、directory作成/lockは起動層が行う。Unixホーム、XDG、macOS Application Support、Windows APPDATA/LOCALAPPDATAは [設定ガイド](../guides/configuration.md) のOS別パスを明示実装し、外部ライブラリ既定に置換しない。
 
 `Connection::endpoint` はHTTP(S) API rootからresponses/embeddingsを一度だけ連結。終端API名、URL内資格情報、query、fragmentを拒否し、URLの推測修正を行わない。固定headersのHTTP名/値、case-insensitive重複、Authorizationとapi_key_envの二重定義を検査する。資格情報取得は `credentials` で要求開始直前に遅延実行し、空/不存在ならエラー。接続、shell env、解決済資格情報のDebugは機密値を伏せる。TOMLエラーには入力本文の抜粋を表示しない。
 
