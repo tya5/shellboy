@@ -11,7 +11,7 @@ use serde_json::Value;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{HashMap, VecDeque},
     mem::size_of,
     sync::{
         Arc, Mutex,
@@ -112,48 +112,8 @@ fn row_text<'a>(row: &'a rusqlite::Row<'_>, column: usize) -> rusqlite::Result<&
 #[derive(Default)]
 struct Ledger {
     live: AtomicUsize,
-    summary_live: AtomicUsize,
     pinned: AtomicUsize,
 }
-struct SummaryBody {
-    json: Box<[u8]>,
-    bytes: usize,
-    pins: AtomicUsize,
-    ledger: Arc<Ledger>,
-}
-impl Drop for SummaryBody {
-    fn drop(&mut self) {
-        self.ledger.live.fetch_sub(self.bytes, Ordering::AcqRel);
-        self.ledger
-            .summary_live
-            .fetch_sub(self.bytes, Ordering::AcqRel);
-    }
-}
-pub(crate) struct SummaryPin(Arc<SummaryBody>);
-impl SummaryBody {
-    fn pin(body: &Arc<Self>) -> SummaryPin {
-        if body.pins.fetch_add(1, Ordering::AcqRel) == 0 {
-            body.ledger.pinned.fetch_add(body.bytes, Ordering::AcqRel);
-        }
-        SummaryPin(body.clone())
-    }
-}
-impl SummaryPin {
-    pub(super) fn decode(&self) -> shellboy_protocol::thread_reply::ThreadSummary {
-        serde_json::from_slice(&self.0.json).expect("cached typed summary serializes")
-    }
-}
-impl Drop for SummaryPin {
-    fn drop(&mut self) {
-        if self.0.pins.fetch_sub(1, Ordering::AcqRel) == 1 {
-            self.0
-                .ledger
-                .pinned
-                .fetch_sub(self.0.bytes, Ordering::AcqRel);
-        }
-    }
-}
-
 struct Frame {
     #[cfg(test)]
     ordinal: usize,
@@ -491,13 +451,9 @@ struct Entry {
 }
 #[derive(Default)]
 struct State {
-    entries: HashMap<String, Arc<Entry>>,
+    entries: HashMap<String, Entry>,
     order: VecDeque<String>,
     retained: usize,
-    summaries: BTreeMap<Arc<str>, (u64, Arc<SummaryBody>)>,
-    summary_lru: BTreeMap<u64, Arc<str>>,
-    recency: u64,
-    summary_bytes: usize,
     hits: u64,
     append_hits: u64,
     rebuilds: u64,
@@ -519,30 +475,13 @@ impl State {
             0
         } else {
             buckets
-                .saturating_mul(size_of::<(String, Arc<Entry>)>() + 1)
+                .saturating_mul(size_of::<(String, Entry)>() + 1)
                 .saturating_add(32)
         };
         map.saturating_add(self.order.capacity() * size_of::<String>())
     }
     fn retained_bytes(&self) -> usize {
-        self.retained
-            .saturating_add(self.summary_bytes)
-            .saturating_add(self.metadata_bytes())
-    }
-    fn remove_summary(&mut self, thread: &str) {
-        if let Some((age, body)) = self.summaries.remove(thread) {
-            self.summary_lru.remove(&age);
-            self.summary_bytes -= body.bytes;
-        }
-    }
-    fn evict_summary(&mut self) -> bool {
-        let Some((_, thread)) = self.summary_lru.first_key_value() else {
-            return false;
-        };
-        let thread = thread.clone();
-        self.remove_summary(&thread);
-        self.evictions += 1;
-        true
+        self.retained.saturating_add(self.metadata_bytes())
     }
     fn compact_metadata(&mut self) {
         if self.entries.is_empty() {
@@ -583,51 +522,6 @@ impl ReplayCache {
             ledger: Arc::new(Ledger::default()),
         }
     }
-    fn budgeted_bytes(&self, state: &State) -> usize {
-        state
-            .retained_bytes()
-            .saturating_sub(state.summary_bytes)
-            .saturating_add(self.ledger.summary_live.load(Ordering::Acquire))
-    }
-    pub(super) fn replace_summary(&self, thread: &str, json: Option<Box<[u8]>>) {
-        let mut state = self.state.lock().expect("replay cache poisoned");
-        state.remove_summary(thread);
-        let Some(json) = json else { return };
-        // Include the body, shared key and conservative index allocation.
-        let bytes = json.len() + thread.len() + size_of::<SummaryBody>() + 24 * size_of::<usize>();
-        while self.budgeted_bytes(&state).saturating_add(bytes) > self.budget {
-            if !state.evict_summary() {
-                return;
-            }
-        }
-        self.ledger.live.fetch_add(bytes, Ordering::AcqRel);
-        self.ledger.summary_live.fetch_add(bytes, Ordering::AcqRel);
-        let body = Arc::new(SummaryBody {
-            json,
-            bytes,
-            pins: AtomicUsize::new(0),
-            ledger: self.ledger.clone(),
-        });
-        let thread: Arc<str> = thread.into();
-        state.recency += 1;
-        let age = state.recency;
-        state.summary_bytes += bytes;
-        state.summary_lru.insert(age, thread.clone());
-        state.summaries.insert(thread, (age, body));
-    }
-
-    pub(super) fn pin_summary(&self, thread: &str) -> Option<SummaryPin> {
-        let mut state = self.state.lock().expect("replay cache poisoned");
-        let old = state.summaries.get(thread)?.0;
-        let key = state.summary_lru.remove(&old).expect("indexed summary");
-        state.recency += 1;
-        let age = state.recency;
-        state.summary_lru.insert(age, key);
-        let (old, body) = state.summaries.get_mut(thread).expect("indexed summary");
-        *old = age;
-        Some(SummaryBody::pin(body))
-    }
-
     pub fn stats(&self) -> ReplayStats {
         let state = self.state.lock().expect("replay cache poisoned");
         ReplayStats {
@@ -671,23 +565,16 @@ impl ReplayCache {
         let context=db.query_row("SELECT replay_path_revision,profile_revision,profile_id,model_id,reasoning_epoch FROM thread WHERE id=?1 AND deleted_at IS NULL",[thread],|row|Ok(Context{thread:thread.into(),path_revision:row.get(0)?,profile_revision:row.get(1)?,profile:row.get(2)?,model:row.get(3)?,epoch:row.get(4)?,adapter_version:ADAPTER_VERSION,tool_schema_version:TOOL_SCHEMA_VERSION}))?;
         let mut work = AssemblyBudget(MAX_RESPONSE_BYTES);
         work.charge(context.bytes())?;
-        let reuse = self
-            .state
-            .lock()
-            .expect("replay cache poisoned")
-            .entries
-            .get(thread)
-            .filter(|entry| {
-                entry.context.same_conversion(&context)
-                    && entry.context.path_revision == context.path_revision
-            })
-            .cloned();
-        let reused = reuse.as_ref().map_or(0, |entry| entry.frames.len());
-        let mut last_ordinal = reuse.as_ref().and_then(|entry| entry.last_ordinal);
+        let mut state = self.state.lock().expect("replay cache poisoned");
+        let reuse = state.entries.get(thread).filter(|entry| {
+            entry.context.same_conversion(&context)
+                && entry.context.path_revision == context.path_revision
+        });
+        let reused = reuse.map_or(0, |entry| entry.frames.len());
+        let mut last_ordinal = reuse.and_then(|entry| entry.last_ordinal);
         let after = last_ordinal.unwrap_or(-1);
-        let settings_reuse = reuse
-            .as_ref()
-            .is_some_and(|entry| entry.context.profile_revision != context.profile_revision);
+        let settings_reuse =
+            reuse.is_some_and(|entry| entry.context.profile_revision != context.profile_revision);
         let reused_prefix = reuse.is_some();
         let mut statement = db.prepare("SELECT n.id,n.payload_revision,n.deleted_reason IS NOT NULL OR n.payload_json IS NULL,n.kind,n.import_origin_json IS NOT NULL,p.ordinal FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND p.ordinal>?2 ORDER BY p.ordinal")?;
         let mut rows = statement.query(rusqlite::params![thread, after])?;
@@ -719,20 +606,16 @@ impl ReplayCache {
                 frames.push(frame.clone());
             }
         }
-        {
-            let mut state = self.state.lock().expect("replay cache poisoned");
-            if settings_reuse {
-                state.settings_reuses += 1;
-            }
-            if stamps.is_empty() && reused_prefix {
-                state.hits += 1;
-            } else if reused > 0 {
-                state.append_hits += 1;
-            } else {
-                state.rebuilds += 1;
-            }
+        if settings_reuse {
+            state.settings_reuses += 1;
         }
-        let mut parsed_nodes = 0;
+        if stamps.is_empty() && reused_prefix {
+            state.hits += 1;
+        } else if reused > 0 {
+            state.append_hits += 1;
+        } else {
+            state.rebuilds += 1;
+        }
         if !stamps.is_empty() {
             // Don't read an oversized SQLite value into the result row at all.
             let mut statement = db.prepare(
@@ -759,7 +642,7 @@ impl ReplayCache {
                     work.check(row.get::<_, u32>(1)? as usize)?;
                     Some(row_text(row, 2)?)
                 };
-                parsed_nodes += u64::from(!stamp.tombstone);
+                state.parsed_nodes += u64::from(!stamp.tombstone);
                 let kept = body.is_some()
                     && crate::history::keeps_reasoning(db, thread, context.epoch, id)?;
                 let frame = decode_frame(
@@ -780,15 +663,8 @@ impl ReplayCache {
                 ));
             }
         }
-        self.state
-            .lock()
-            .expect("replay cache poisoned")
-            .parsed_nodes += parsed_nodes;
-        let overhead = size_of::<Entry>()
-            + 2 * size_of::<usize>()
-            + context.bytes()
-            + frames.capacity() * size_of::<Arc<Frame>>()
-            + thread.len() * 2;
+        let overhead =
+            context.bytes() + frames.capacity() * size_of::<Arc<Frame>>() + thread.len() * 2;
         let bytes = overhead.saturating_add(frames.iter().map(|frame| frame.bytes).sum::<usize>());
         drop(stamps);
         let lease = ReplayLease::new(&frames, Some(&work))?;
@@ -813,11 +689,8 @@ impl ReplayCache {
         if self.budget > 0 && entry.bytes <= self.budget {
             state.retained = state.retained.saturating_add(entry.bytes);
             state.order.push_back(thread.into());
-            state.entries.insert(thread.into(), Arc::new(entry));
-            while self.budgeted_bytes(&state) > self.budget {
-                if state.evict_summary() {
-                    continue;
-                }
+            state.entries.insert(thread.into(), entry);
+            while state.retained_bytes() > self.budget {
                 let Some(old) = state.order.pop_front() else {
                     break;
                 };
@@ -1547,7 +1420,7 @@ mod tests {
             drop(run.load(db, "t")?);
             {
                 let mut state = run.state.lock().unwrap();
-                let entry = Arc::get_mut(state.entries.get_mut("t").unwrap()).unwrap();
+                let entry = state.entries.get_mut("t").unwrap();
                 entry.context.adapter_version = 1;
                 // Simulate a retained old conversion, rather than merely testing
                 // version equality: a stale frame must never reach the request.

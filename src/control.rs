@@ -410,9 +410,6 @@ async fn maintenance_loop(
                         Ok(report) => {
                             // Reply outcomes are committed in the GC batch before
                             // these bounded, post-commit driver kicks are emitted.
-                            for parent in report.reply_summary_parents {
-                                if let Some(control) = control.upgrade() { control.changed(&parent); }
-                            }
                             for thread in report.reply_wake_threads {
                                 if let Some(control) = control.upgrade() {
                                     control.changed(&thread);
@@ -468,7 +465,6 @@ impl Control {
         store.usage_diagnostics = Some(owner.diagnostics.clone());
         store.index.set_diagnostics(owner.diagnostics.clone());
         let index = store.index.clone();
-        let replay = store.replay_cache.clone();
         let owner_lifetime = CancellationToken::new();
         let compactor = crate::compaction::Compactor::with_clients(
             owner.db.clone(),
@@ -517,7 +513,7 @@ impl Control {
             compact_tasks: Mutex::new(HashMap::new()),
             shell: ShellSupervisor::new(&config),
             agent_handlers: agent_handlers::AgentHandlers::default(),
-            replay,
+            replay: replay::ReplayCache::new(config.cache.history_bytes),
             data_dir: owner.loaded.data_dir.clone(),
             endpoint: owner.endpoint.clone(),
             live: Arc::new(LiveRegistry::default()),

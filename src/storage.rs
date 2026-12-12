@@ -1626,23 +1626,11 @@ where
 }
 
 thread_local! {
-    static OPTIONAL_WRITER_READ_TICKS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    static FOREGROUND_PROGRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Bound an optional autocommit read on the foreground writer after the
-/// required mutation has already finished. The writer's progress hook remains
-/// installed; hitting this limit must not interrupt the next database job.
-pub(crate) fn with_optional_writer_read_budget<T>(ticks: u32, read: impl FnOnce() -> T) -> T {
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            OPTIONAL_WRITER_READ_TICKS.set(None);
-        }
-    }
-    assert!(OPTIONAL_WRITER_READ_TICKS.get().is_none());
-    OPTIONAL_WRITER_READ_TICKS.set(Some(ticks));
-    let _reset = Reset;
-    read()
+pub(crate) fn foreground_progress_available() -> bool {
+    FOREGROUND_PROGRESS.get()
 }
 
 fn make_job<T, F>(operation: F) -> (Command, DbReply<T>)
@@ -1657,23 +1645,18 @@ where
                 PROGRESS_GRANULARITY as std::ffi::c_int,
                 Some(move || {
                     slow_backtrace.observe(Instant::now());
-                    OPTIONAL_WRITER_READ_TICKS.with(|budget| match budget.get() {
-                        None => false,
-                        Some(0) => true,
-                        Some(ticks) => {
-                            budget.set(Some(ticks - 1));
-                            false
-                        }
-                    })
+                    false
                 }),
             )
             .is_ok();
+        FOREGROUND_PROGRESS.set(installed);
         let mut result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             operation(connection)
         })) {
             Ok(result) => result,
             Err(_) => Err(StorageError::JobPanicked),
         };
+        FOREGROUND_PROGRESS.set(false);
         if installed {
             let _ = connection.progress_handler(0, None::<fn() -> bool>);
         }

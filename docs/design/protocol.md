@@ -968,16 +968,13 @@ writer after commit, before another write can overtake projection. The clock
 keeps one mark per key, so a newer hint replaces any older image. Other publishers
 stay hint-only. No DB reads run in `events.wait` or under the clock lock.
 
-The writer tries at most eight keys per mutation; optional projection has a
-SQLite progress budget and an encoded limit of 4 KiB per image. Retained images
-share the owner `cache.history_bytes` budget with replay entries. Selecting an
-image refreshes its recency; replacing or dropping its mark retires the image.
-Eviction leaves
-the ordered mark intact; a page already selected pins its body through encoding.
-If a row is absent
-or the projection cannot produce a bounded image, its ordinary hint still
-advances the clock. Count-only child totals, enriched descendants, History and
-file contents continue to use their own bounded reads.
+A committed writer unit projects only the changed keys demanded by current
+waiters. Images are handed off only to requests already waiting at the unit's
+change-clock position; they are never retained on a mark or replayed to a future
+wait. Each handoff fits the existing page limit and each encoded image is at most
+4 KiB. A missed handoff, older cursor, projection failure, or unavailable worker
+hook leaves the ordinary ordered hint. Count-only child totals, enriched
+descendants, History and file contents continue to use their own reads.
 
 The canonical exact-ID `thread.list` can return `change_cursor`, an opaque fence
 from the **same** change clock for its SQLite snapshot. An unfenced read (including

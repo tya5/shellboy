@@ -9,6 +9,7 @@ pub(super) fn history_step(
     candidate: &std::sync::Mutex<Option<String>>,
     keep: Option<&str>,
     wakes: &Wakes,
+    clock: Option<&crate::control::ChangeClock>,
 ) -> Result<HistoryStep> {
     work_tables(db)?;
     let tx = db.transaction().map_err(sql_error)?;
@@ -35,7 +36,6 @@ pub(super) fn history_step(
         complete: state == "done",
         deferred: false,
         reply_wake_threads: Vec::new(),
-        reply_summary_parents: Vec::new(),
     };
     if report.complete {
         return Ok(report);
@@ -67,6 +67,7 @@ pub(super) fn history_step(
     // Keep the last candidate identified until this unit commits: a budget
     // interrupt may arrive while writing the cursor, after its work finished.
     let mut keys = Vec::new();
+    let mut parents = Vec::new();
     match progress.stage {
         Stage::Reset => clean_marks(&tx, job, &mut progress, &mut report, batch, candidate, keep)?,
         Stage::Receipts => receipts_step(
@@ -76,7 +77,7 @@ pub(super) fn history_step(
             batch,
             candidate,
             keep,
-            &mut keys,
+            (&mut keys, &mut parents),
         )?,
         Stage::Instructions => {
             instructions_step(&tx, &mut progress, &mut report, batch, candidate, keep)?
@@ -105,6 +106,9 @@ pub(super) fn history_step(
         .map_err(sql_error)?;
     }
     tx.commit().map_err(sql_error)?;
+    if let Some(clock) = clock {
+        clock.record_committed(parents.iter().map(String::as_str), |_| None);
+    }
     wakes.publish(keys);
     Ok(report)
 }
@@ -119,7 +123,7 @@ fn receipts_step(
     batch: usize,
     candidate: &std::sync::Mutex<Option<String>>,
     keep: Option<&str>,
-    keys: &mut Vec<Key>,
+    (keys, parents): (&mut Vec<Key>, &mut Vec<String>),
 ) -> Result<()> {
     let rows=tx.prepare("SELECT rowid,id,octet_length(sender_json)+COALESCE(octet_length(result_json),0) FROM receipt WHERE rowid>?1 AND rowid<=?2 ORDER BY rowid LIMIT ?3").map_err(sql_error)?
         .query_map(params![progress.last_rowid,progress.receipt_horizon,batch as i64],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))) .map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
@@ -136,14 +140,9 @@ fn receipts_step(
         *candidate.lock().expect("history candidate") = Some(id.clone());
         // Persist recipient-deleted outcome before any payload/receipt sweep.
         // The reply state guard makes restart/replay idempotent.
-        if let Some(thread) = crate::control::reply::deleted_recipient_receipt_tx(
-            tx,
-            id,
-            &at,
-            keys,
-            &mut report.reply_summary_parents,
-        )
-        .map_err(sql_error)?
+        if let Some(thread) =
+            crate::control::reply::deleted_recipient_receipt_tx(tx, id, &at, keys, parents)
+                .map_err(sql_error)?
         {
             wake_threads.insert(thread);
         }
@@ -516,6 +515,43 @@ fn finish_step(
 mod tests {
     use super::*;
     #[test]
+    fn committed_receipt_unarchive_marks_parent_even_if_next_unit_fails() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch(r#"
+            INSERT INTO thread(id,parent_thread_id,cwd,agents_path,profile_id,model_id,updated_at,archived_at,deleted_at) VALUES
+                ('parent',NULL,'/','','p','m','now',NULL,NULL),
+                ('sender','parent','/','','p','m','now','now',NULL),
+                ('recipient',NULL,'/','','p','m','now',NULL,'now');
+            INSERT INTO node(id,kind,created_at,payload_json) VALUES('ask','user','now','{}');
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES
+                ('ask','ask','{"kind":"model","instance_id":"owner","thread_id":"sender","run_id":"r","turn_id":"t","execution_id":"e"}','recipient','ask','applied','now','{"reply":{"state":"pending"}}');
+            INSERT INTO gc_job VALUES('job','history',0,NULL,'pending',NULL);
+        "#).unwrap();
+        let clock = crate::control::ChangeClock::standalone();
+        let before = clock.snapshot(&[], false, false).0;
+        let candidate = std::sync::Mutex::new(None);
+        let wakes = Wakes::default();
+        let step = |db: &mut Connection| {
+            history_step(db, "job", BATCH, &candidate, None, &wakes, Some(&clock))
+        };
+        step(&mut db).unwrap(); // Start the job.
+        step(&mut db).unwrap(); // Finish resetting the mark set.
+        step(&mut db).unwrap(); // Commit the receipt outcome and unarchive.
+        db.execute_batch("CREATE TEMP TRIGGER fail_gc BEFORE UPDATE ON gc_job BEGIN SELECT RAISE(ABORT, 'later GC failure'); END;").unwrap();
+        assert!(step(&mut db).is_err());
+        assert!(clock.thread_position("parent") > before);
+        let archived: Option<String> = db
+            .query_row(
+                "SELECT archived_at FROM thread WHERE id='sender'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(archived, None);
+    }
+
+    #[test]
     fn history_gc_marks_saved_replies_and_independent_pending_receipts() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
@@ -534,8 +570,16 @@ mod tests {
         )
         .unwrap();
         let candidate = std::sync::Mutex::new(None);
-        let mut report =
-            history_step(&mut db, "job", BATCH, &candidate, None, &Wakes::default()).unwrap();
+        let mut report = history_step(
+            &mut db,
+            "job",
+            BATCH,
+            &candidate,
+            None,
+            &Wakes::default(),
+            None,
+        )
+        .unwrap();
         let tx = db.transaction().unwrap();
         let (cursor,): (String,) = tx
             .query_row("SELECT cursor_json FROM gc_job WHERE id='job'", [], |r| {
@@ -616,7 +660,7 @@ mod tests {
             let candidate = std::sync::Mutex::new(None);
             let wakes = Wakes::default();
             assert!((0..64).any(|_| {
-                history_step(db, job, BATCH, &candidate, None, &wakes)
+                history_step(db, job, BATCH, &candidate, None, &wakes, None)
                     .unwrap()
                     .complete
             }));

@@ -1,4 +1,5 @@
 //! Owner-local, coalescing invalidations. The registry never stores predicate values.
+use shellboy_protocol::thread_reply::ThreadSummary;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -55,6 +56,7 @@ struct Cursor {
     after: u64,
     text: bool,
     notify: Arc<Notify>,
+    summaries: Option<HashMap<u64, Arc<ThreadSummary>>>,
 }
 
 #[derive(Clone, Default)]
@@ -108,6 +110,54 @@ impl Wakes {
         };
         subscription.add(keys);
         subscription
+    }
+
+    pub(in crate::control) fn wants_summary(&self, thread: &str, after: u64) -> bool {
+        let index = self.0.lock().unwrap();
+        [Key::Changed(None), Key::Changed(Some(thread.into()))]
+            .iter()
+            .filter_map(|key| index.by_key.get(key))
+            .flat_map(|subscribers| subscribers.keys())
+            .any(|id| {
+                index.cursors.get(id).is_some_and(|cursor| {
+                    cursor.after == after
+                        && cursor.summaries.as_ref().is_some_and(HashMap::is_empty)
+                })
+            })
+    }
+
+    /// One page of in-flight delivery per eligible wait, never replayed.
+    /// Called under the clock lock before the committed marks become readable.
+    pub(in crate::control) fn offer_summaries(
+        &self,
+        after: u64,
+        rows: Vec<(u64, Arc<ThreadSummary>)>,
+    ) {
+        if rows.is_empty() {
+            return;
+        }
+        let mut index = self.0.lock().unwrap();
+        let Index {
+            by_key, cursors, ..
+        } = &mut *index;
+        for (seq, row) in rows {
+            for id in [
+                Key::Changed(None),
+                Key::Changed(Some(row.thread_id.clone())),
+            ]
+            .iter()
+            .filter_map(|key| by_key.get(key))
+            .flat_map(|bucket| bucket.keys())
+            {
+                if let Some(cursor) = cursors.get_mut(id)
+                    && cursor.after == after
+                    && let Some(slot) = &mut cursor.summaries
+                    && slot.len() < crate::protocol::MAX_EVENT_CHANGES
+                {
+                    slot.insert(seq, row.clone());
+                }
+            }
+        }
     }
 
     pub(crate) fn publish(&self, keys: impl IntoIterator<Item = Key>) {
@@ -168,15 +218,26 @@ impl Subscription {
         }
     }
 
-    pub(in crate::control) fn cursor(&self, after: u64, text: bool) {
+    pub(in crate::control) fn cursor(&self, after: u64, text: bool, accept_summaries: bool) {
         self.wakes.0.lock().unwrap().cursors.insert(
             self.id,
             Cursor {
                 after,
                 text,
                 notify: self.notify.clone(),
+                summaries: accept_summaries.then(HashMap::new),
             },
         );
+    }
+    pub(in crate::control) fn take_summaries(&self) -> HashMap<u64, Arc<ThreadSummary>> {
+        self.wakes
+            .0
+            .lock()
+            .unwrap()
+            .cursors
+            .get_mut(&self.id)
+            .and_then(|cursor| cursor.summaries.take())
+            .unwrap_or_default()
     }
 }
 

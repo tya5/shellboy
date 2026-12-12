@@ -33,7 +33,7 @@ use crate::{
 };
 use shellboy_protocol::history_reply::HistoryWindow;
 use shellboy_protocol::sender::MessageSender;
-use shellboy_protocol::thread_reply::ThreadDetails;
+use shellboy_protocol::thread_reply::{ThreadDetails, ThreadSummary};
 
 pub(super) enum ReplyIntent<'a> {
     None,
@@ -134,15 +134,15 @@ pub struct MutationResult {
     pub compact_threads: Vec<String>,
 }
 impl MutationResult {
-    pub(super) fn record_hints(&self, clock: &super::ChangeClock) {
-        for thread in self
-            .changed_threads
+    fn committed_keys(&self) -> impl Iterator<Item = &str> {
+        self.changed_threads
             .iter()
             .chain(&self.quiet_wake_threads)
             .chain(&self.summary_parents)
-        {
-            clock.record(thread);
-        }
+            .map(String::as_str)
+    }
+    pub(super) fn record_hints(&self, clock: &super::ChangeClock) {
+        clock.record_committed(self.committed_keys(), |_| None);
     }
     pub(super) fn value(result: impl Serialize) -> Result<Self> {
         Ok(Self {
@@ -187,7 +187,6 @@ pub struct ReceiptPass {
 #[derive(Clone)]
 pub struct Store {
     pub(super) change_clock: Arc<super::ChangeClock>,
-    pub(super) replay_cache: super::replay::ReplayCache,
     pub(crate) clients: Arc<crate::model::http::HttpClients>,
     pub database: DbWorker,
     pub config: Arc<Config>,
@@ -282,14 +281,9 @@ impl Store {
         instance_id: String,
     ) -> Self {
         let clients = config.live_connections.clients(&config);
-        let replay_cache = super::replay::ReplayCache::new(config.cache.history_bytes);
-        let change_clock = Arc::new(super::ChangeClock::with_cache(
-            database.wait_wakes(),
-            replay_cache.clone(),
-        ));
+        let change_clock = Arc::new(super::ChangeClock::new(database.wait_wakes()));
         Self {
             change_clock,
-            replay_cache,
             index: crate::index::IndexService::with_clients(
                 database.clone(),
                 config.clone(),
@@ -1523,26 +1517,10 @@ impl Store {
         connection: &Connection,
         effects: &MutationResult,
     ) {
-        let mut seen = std::collections::HashSet::new();
-        let threads: Vec<_> = effects
-            .changed_threads
-            .iter()
-            .chain(&effects.quiet_wake_threads)
-            .chain(&effects.summary_parents)
-            .filter(|id| seen.insert(id.as_str()))
-            .collect();
-        // The foreground writer still owns the committed cut. Limit optional projection work.
-        let materialize = threads.len() <= 8;
-        for thread in threads {
-            let image = materialize
-                .then(|| {
-                    crate::storage::with_optional_writer_read_budget(32, || {
-                        thread_list::event_summary(connection, thread)
-                    })
-                })
-                .flatten();
-            self.change_clock.record_committed_summary(thread, image);
-        }
+        self.change_clock
+            .record_committed(effects.committed_keys(), |thread| {
+                committed_summary(connection, thread)
+            });
     }
 
     fn dispatch(
@@ -4107,6 +4085,12 @@ pub(super) fn delete_targets_effects(
     result.deleted_threads = targets.to_vec();
     result.quiet_wake_threads = reply_wakes;
     Ok(result)
+}
+
+fn committed_summary(connection: &Connection, thread: &str) -> Option<ThreadSummary> {
+    crate::storage::foreground_progress_available()
+        .then(|| thread_list::event_summary(connection, thread))
+        .flatten()
 }
 
 fn summary_parent(db: &Connection, thread: &str) -> rusqlite::Result<Option<String>> {
