@@ -4087,10 +4087,8 @@ pub(super) fn delete_targets_effects(
     Ok(result)
 }
 
-fn committed_summary(connection: &Connection, thread: &str) -> Option<ThreadSummary> {
-    crate::storage::foreground_progress_available()
-        .then(|| thread_list::event_summary(connection, thread))
-        .flatten()
+pub(crate) fn committed_summary(connection: &Connection, thread: &str) -> Option<ThreadSummary> {
+    thread_list::event_summary(connection, thread)
 }
 
 fn summary_parent(db: &Connection, thread: &str) -> rusqlite::Result<Option<String>> {

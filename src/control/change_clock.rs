@@ -318,41 +318,45 @@ impl ChangeClock {
         threads: impl IntoIterator<Item = &'a str>,
         mut project: impl FnMut(&str) -> Option<ThreadSummary>,
     ) {
-        let before = self.head();
         let mut seen = std::collections::HashSet::new();
-        let changes: Vec<_> = threads
-            .into_iter()
-            .filter(|id| seen.insert(*id))
-            .map(|id| {
-                let body = self
-                    .wakes
-                    .wants_summary(id, before)
-                    .then(|| project(id))
-                    .flatten()
-                    .filter(|row| {
-                        serde_json::to_vec(row).is_ok_and(|bytes| bytes.len() <= MAX_SUMMARY_BYTES)
-                    })
-                    .map(Arc::new);
-                (id, body)
-            })
-            .collect();
+        let changes: Vec<_> = threads.into_iter().filter(|id| seen.insert(*id)).collect();
         if changes.is_empty() {
             return;
         }
+        let (before, admission, selected) = {
+            let inner = self.lock();
+            // If this unit overruns the clock horizon, these waiters will resync.
+            let (admission, selected) = self.wakes.summary_page(
+                inner.seq,
+                changes.iter().copied().take(if changes.len() > self.cap {
+                    0
+                } else {
+                    changes.len()
+                }),
+                MAX_EVENT_CHANGES,
+            );
+            (inner.seq, admission, selected)
+        };
+        // No SQLite I/O under either lock. A concurrent mark invalidates the
+        // handoff, not the committed hint publication.
+        let offered: Vec<_> = selected
+            .into_iter()
+            .filter_map(|(offset, id)| {
+                let body = project(id)?;
+                (serde_json::to_vec(&body).ok()?.len() <= MAX_SUMMARY_BYTES)
+                    .then(|| (before + offset as u64 + 1, Arc::new(body)))
+            })
+            .collect();
         let mut inner = self.lock();
         let after = inner.seq;
         let old_floor = inner.floor;
-        let mut offered = Vec::new();
         let mut keys = vec![Key::Changed(None)];
-        for (id, body) in changes {
-            let seq = self.mark_thread(&mut inner, id);
+        for id in changes {
+            self.mark_thread(&mut inner, id);
             keys.push(Key::Changed(Some(id.into())));
-            if let Some(body) = body {
-                offered.push((seq, body));
-            }
         }
         if before == after {
-            self.wakes.offer_summaries(after, offered);
+            self.wakes.offer_summaries(after, admission, offered);
         }
         let floor = if inner.floor != old_floor {
             inner.floor

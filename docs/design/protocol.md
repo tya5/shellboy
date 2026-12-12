@@ -968,12 +968,11 @@ writer after commit, before another write can overtake projection. The clock
 keeps one mark per key, so a newer hint replaces any older image. Other publishers
 stay hint-only. No DB reads run in `events.wait` or under the clock lock.
 
-A committed writer unit projects only the changed keys demanded by current
-waiters. Images are handed off only to requests already waiting at the unit's
+The clock first selects at most one ordered page of a committed writer unit's
+changed keys demanded by current waiters. The writer projects only those keys. Images are handed off only to requests already waiting at the unit's
 change-clock position; they are never retained on a mark or replayed to a future
 wait. Each handoff fits the existing page limit and each encoded image is at most
-4 KiB. A missed handoff, older cursor, projection failure, or unavailable worker
-hook leaves the ordinary ordered hint. Count-only child totals, enriched
+4 KiB. A missed handoff, older cursor, or projection failure leaves the ordinary ordered hint. Count-only child totals, enriched
 descendants, History and file contents continue to use their own reads.
 
 The canonical exact-ID `thread.list` can return `change_cursor`, an opaque fence
