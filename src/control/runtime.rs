@@ -1169,6 +1169,8 @@ impl Control {
             status: EventsWaitStatus,
             seq: u64,
             changes: Vec<ThreadChange>,
+            summaries:
+                std::collections::HashMap<u64, Arc<shellboy_protocol::thread_reply::ThreadSummary>>,
             more: bool,
             marks: [bool; 3],
             text: Vec<shellboy_protocol::event_reply::EventLiveText>,
@@ -1193,10 +1195,10 @@ impl Control {
                     changes: page
                         .changes
                         .iter()
-                        .map(|(thread_id, seq, summary)| EventChange {
+                        .map(|(thread_id, seq)| EventChange {
                             thread_id: thread_id.clone(),
                             seq: *seq,
-                            summary: summary.as_ref().map(|image| image.decode()),
+                            summary: page.summaries.get(seq).map(|row| (**row).clone()),
                         })
                         .collect(),
                     more: page.more,
@@ -1219,6 +1221,7 @@ impl Control {
             status,
             seq: head,
             changes: vec![],
+            summaries: Default::default(),
             more: false,
             marks: [false; 3],
             text,
@@ -1272,7 +1275,12 @@ impl Control {
             }
         }
         let subscription = self.waits.keyed.subscribe(keys);
-        subscription.cursor(after.seq, include_text);
+        self.change_clock.register_wait(
+            &subscription,
+            after.seq,
+            include_text,
+            args.timeout_ms != 0,
+        );
         loop {
             let notified = subscription.notify.notified();
             tokio::pin!(notified);
@@ -1343,6 +1351,7 @@ impl Control {
                             status,
                             seq: cursor,
                             changes: if changed { changes } else { vec![] },
+                            summaries: subscription.take_summaries(),
                             more: changed && more,
                             marks: if changed { marks } else { [false; 3] },
                             text,
@@ -1589,6 +1598,85 @@ impl Control {
 mod cancel_tests {
     use super::*;
     use crate::protocol::{ConfigChange, ConfigSetArgs, OperationTarget, WaitArgs, WaitCondition};
+
+    #[tokio::test]
+    async fn waiting_exact_summary_observes_first_child_without_refresh_and_resume_gets_hint() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(
+            &config,
+            r#"default_connection="fixture"
+default_model="fixture"
+[connections.fixture]
+base_url="http://127.0.0.1:1"
+"#,
+        )
+        .unwrap();
+        let owner = crate::app::DataOwner::start(
+            Some(config),
+            Some(root.path().join("data")),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let request = |command| async {
+            let id = format!(
+                "{}:{}",
+                control.store.operation_epoch.current(),
+                uuid::Uuid::new_v4()
+            );
+            let response = control
+                .request(crate::protocol::Request::new(id, command))
+                .await;
+            assert!(response.ok, "{:?}", response.error);
+            response.result.unwrap()
+        };
+        let create = |parent_thread_id| {
+            Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None,
+                connection: None,
+                cwd: None,
+                model: None,
+                effort: None,
+                parent_thread_id,
+            })
+        };
+        let parent = request(create(None)).await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let list = || {
+            Command::ThreadList(crate::protocol::ThreadListArgs {
+                thread_ids: Some(vec![parent.clone()]),
+                ..Default::default()
+            })
+        };
+        let baseline = request(list()).await;
+        assert_eq!(baseline["items"][0]["has_children"], false);
+        let wait = |timeout_ms| EventsWaitArgs {
+            change_cursor: Some(baseline["change_cursor"].as_str().unwrap().to_owned()),
+            thread_ids: vec![parent.clone()],
+            timeout_ms,
+            include_text: false,
+            include_reasoning_activity: false,
+            include_output: false,
+        };
+        // Poll the production wait handler before submitting the mutation.
+        let (result, _) = tokio::join!(biased;
+            control.runtime_events_wait(wait(30_000), CancellationToken::new()),
+            request(create(Some(parent.clone()))),
+        );
+        let page = result.unwrap();
+        let image = &page["changes"][0]["summary"];
+        assert_eq!(image["has_children"], true);
+        assert_eq!(image, &request(list()).await["items"][0]);
+        let resumed = request(Command::EventsWait(wait(0))).await;
+        assert_eq!(resumed["changes"][0]["thread_id"], parent);
+        assert!(resumed["changes"][0].get("summary").is_none());
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn public_cancel_replies_to_the_original_wait_but_refuses_active_mutation() {

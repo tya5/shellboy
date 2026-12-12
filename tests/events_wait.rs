@@ -511,7 +511,7 @@ async fn thread_create_set_fork_rewind_and_delete_advance_the_clock() {
     let fork = forked["thread_id"].as_str().unwrap().to_owned();
     advanced(&control, &at, &fork).await;
     let parent_change = advanced(&control, &at, &t).await;
-    assert_eq!(parent_change["changes"][0]["summary"]["has_children"], true);
+    assert!(ids(&parent_change).contains(&t));
     assert_eq!(
         count(&control, "SELECT count(*) FROM thread WHERE id=?1", &fork).await,
         1
@@ -1245,7 +1245,7 @@ async fn coverage_continuation_refusals_distinguish_size_and_initial_selection()
 }
 
 #[tokio::test]
-async fn exact_summary_subscription_delivers_first_child_without_a_list_refresh() {
+async fn parent_only_resume_receives_membership_hints_without_replayed_images() {
     let (_directory, owner, control, _receive, server) = fixture().await;
     let parent = thread(&control).await;
     let list = || {
@@ -1272,12 +1272,12 @@ async fn exact_summary_subscription_delivers_first_child_without_a_list_refresh(
     .await
     .unwrap();
     let page = advanced(&control, &from, &parent).await;
-    let image = &page["changes"][0]["summary"];
-    assert_eq!(image["thread_id"], parent);
-    assert_eq!(image["has_children"], true);
-    // Read only after the subscription supplied the changed row.
-    let exact = command(&control, list()).await.unwrap();
-    assert_eq!(image, &exact["items"][0]);
+    assert_eq!(page["changes"][0]["thread_id"], parent);
+    assert!(page["changes"][0].get("summary").is_none());
+    assert_eq!(
+        command(&control, list()).await.unwrap()["items"][0]["has_children"],
+        true
+    );
     let child = child["thread_id"].as_str().unwrap();
     let archive = || ThreadArchiveArgs {
         thread_ids: vec![child.to_owned()],
@@ -1299,7 +1299,7 @@ async fn exact_summary_subscription_delivers_first_child_without_a_list_refresh(
         command(&control, mutation).await.unwrap();
         let change = advanced(&control, &at, &parent).await;
         assert_eq!(
-            change["changes"][0]["summary"]["has_children"],
+            command(&control, list()).await.unwrap()["items"][0]["has_children"],
             has_children
         );
         at = cursor(&change);

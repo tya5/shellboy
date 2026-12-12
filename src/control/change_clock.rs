@@ -25,14 +25,14 @@ use shellboy_protocol::event_reply::EventShellPlacementChange;
 use shellboy_protocol::event_reply::EventTextDelta;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 pub(crate) const MAX_CHANGE_THREADS: usize = 4096;
 pub(super) const MAX_SUMMARY_BYTES: usize = 4 * 1024;
-use super::replay::{ReplayCache, SummaryPin};
+use shellboy_protocol::thread_reply::ThreadSummary;
 
-pub(super) type ThreadChange = (String, u64, Option<SummaryPin>);
+pub(super) type ThreadChange = (String, u64);
 // A hard count bound. Eviction advances the live cursor floor so clients resync
 // from saved history instead of guessing which attempt was discarded.
 const MAX_ATTEMPT_ENDS: usize = 256;
@@ -138,7 +138,6 @@ pub(crate) struct ChangeClock {
     wakes: Wakes,
     inner: Mutex<Inner>,
     cap: usize,
-    cache: Option<ReplayCache>,
 }
 
 pub(crate) enum Poll {
@@ -237,18 +236,11 @@ impl ChangeClock {
     fn with_capacity(cap: usize) -> Self {
         Self::with_registry(cap, Wakes::default())
     }
-    pub(super) fn with_cache(wakes: Wakes, cache: ReplayCache) -> Self {
-        Self {
-            cache: Some(cache),
-            ..Self::new(wakes)
-        }
-    }
     fn with_registry(cap: usize, wakes: Wakes) -> Self {
         Self {
             wakes,
             inner: Mutex::new(Inner::default()),
             cap: cap.max(1),
-            cache: None,
         }
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -314,45 +306,99 @@ impl ChangeClock {
         self.record_change(thread_id, false);
     }
     pub(super) fn record_change(&self, thread_id: &str, recovery: bool) {
-        self.record_thread_change(thread_id, recovery, None, None);
+        self.record_thread_change(thread_id, recovery, None);
     }
     pub(super) fn record_shell_placement(&self, thread_id: &str, execution_id: &str) {
-        self.record_thread_change(thread_id, false, Some(execution_id), None);
+        self.record_thread_change(thread_id, false, Some(execution_id));
     }
-    pub(super) fn record_committed_summary(
+    /// Project only demanded rows while the DB writer still owns the committed cut.
+    /// The clock keeps only ordered keys; the wake registry offers bodies once.
+    pub(crate) fn record_committed<'a>(
         &self,
-        thread_id: &str,
-        summary: Option<shellboy_protocol::thread_reply::ThreadSummary>,
+        threads: impl IntoIterator<Item = &'a str>,
+        mut project: impl FnMut(&str) -> Option<ThreadSummary>,
     ) {
-        let json = summary
-            .and_then(|row| serde_json::to_vec(&row).ok())
-            .filter(|bytes| bytes.len() <= MAX_SUMMARY_BYTES)
-            .map(Vec::into_boxed_slice);
-        self.record_thread_change(thread_id, false, None, json);
+        let before = self.head();
+        let mut seen = std::collections::HashSet::new();
+        let changes: Vec<_> = threads
+            .into_iter()
+            .filter(|id| seen.insert(*id))
+            .map(|id| {
+                let body = self
+                    .wakes
+                    .wants_summary(id, before)
+                    .then(|| project(id))
+                    .flatten()
+                    .filter(|row| {
+                        serde_json::to_vec(row).is_ok_and(|bytes| bytes.len() <= MAX_SUMMARY_BYTES)
+                    })
+                    .map(Arc::new);
+                (id, body)
+            })
+            .collect();
+        if changes.is_empty() {
+            return;
+        }
+        let mut inner = self.lock();
+        let after = inner.seq;
+        let old_floor = inner.floor;
+        let mut offered = Vec::new();
+        let mut keys = vec![Key::Changed(None)];
+        for (id, body) in changes {
+            let seq = self.mark_thread(&mut inner, id);
+            keys.push(Key::Changed(Some(id.into())));
+            if let Some(body) = body {
+                offered.push((seq, body));
+            }
+        }
+        if before == after {
+            self.wakes.offer_summaries(after, offered);
+        }
+        let floor = if inner.floor != old_floor {
+            inner.floor
+        } else {
+            0
+        };
+        drop(inner);
+        self.wakes.publish_clock(keys, floor, 0);
+    }
+
+    fn mark_thread(&self, inner: &mut Inner, thread: &str) -> u64 {
+        inner.seq += 1;
+        let seq = inner.seq;
+        if let Some(old) = inner.by_thread.insert(thread.to_owned(), seq) {
+            inner.by_seq.remove(&old);
+        }
+        inner.by_seq.insert(seq, thread.to_owned());
+        while inner.by_thread.len() > self.cap {
+            let Some((evicted, thread)) = inner.by_seq.pop_first() else {
+                break;
+            };
+            inner.by_thread.remove(&thread);
+            inner.floor = inner.floor.max(evicted);
+        }
+        seq
+    }
+
+    pub(super) fn register_wait(
+        &self,
+        subscription: &super::wait::wakes::Subscription,
+        after: u64,
+        text: bool,
+        accept_summaries: bool,
+    ) {
+        let inner = self.lock();
+        subscription.cursor(after, text, accept_summaries && inner.seq == after);
     }
 
     pub(super) fn head(&self) -> u64 {
         self.lock().seq
     }
 
-    fn record_thread_change(
-        &self,
-        thread_id: &str,
-        recovery: bool,
-        execution_id: Option<&str>,
-        summary: Option<Box<[u8]>>,
-    ) {
+    fn record_thread_change(&self, thread_id: &str, recovery: bool, execution_id: Option<&str>) {
         let mut inner = self.lock();
-        inner.seq += 1;
-        let seq = inner.seq;
-        if let Some(old) = inner.by_thread.insert(thread_id.to_owned(), seq) {
-            inner.by_seq.remove(&old);
-        }
-        inner.by_seq.insert(seq, thread_id.to_owned());
-        if let Some(cache) = &self.cache {
-            cache.replace_summary(thread_id, summary);
-        }
         let old_floor = inner.floor;
+        let seq = self.mark_thread(&mut inner, thread_id);
         if recovery {
             inner.recovery.push_back(EventRecoveryTransition {
                 thread_id: thread_id.into(),
@@ -375,16 +421,6 @@ impl ChangeClock {
             {
                 inner.floor = inner.floor.max(evicted.seq);
             }
-        }
-        while inner.by_thread.len() > self.cap {
-            let Some((evicted, thread)) = inner.by_seq.pop_first() else {
-                break;
-            };
-            inner.by_thread.remove(&thread);
-            if let Some(cache) = &self.cache {
-                cache.replace_summary(&thread, None);
-            }
-            inner.floor = inner.floor.max(evicted);
         }
         let floor = if inner.floor != old_floor {
             inner.floor
@@ -984,16 +1020,10 @@ impl ChangeClock {
                 more = true;
                 break;
             }
-            changes.push((
-                thread.clone(),
-                *seq,
-                self.cache
-                    .as_ref()
-                    .and_then(|cache| cache.pin_summary(thread)),
-            ));
+            changes.push((thread.clone(), *seq));
         }
         let mut cursor = if more {
-            changes.last().map_or(inner.seq, |(_, seq, _)| *seq)
+            changes.last().map_or(inner.seq, |(_, seq)| *seq)
         } else {
             inner.seq
         };
@@ -1016,7 +1046,7 @@ impl ChangeClock {
                 .last()
                 .expect("nonempty recovery page")
                 .seq;
-            changes.retain(|(_, seq, _)| *seq <= cursor);
+            changes.retain(|(_, seq)| *seq <= cursor);
             more = true;
         }
         let mut output = Vec::new();
@@ -1029,7 +1059,7 @@ impl ChangeClock {
                 }
                 if output.len() == MAX_EVENT_CHANGES {
                     cursor = output.last().map_or(cursor, |last: &EventOutput| last.seq);
-                    changes.retain(|(_, seq, _)| *seq <= cursor);
+                    changes.retain(|(_, seq)| *seq <= cursor);
                     recovery_transitions.retain(|event| event.seq <= cursor);
                     more = true;
                     break;
@@ -1061,7 +1091,7 @@ impl ChangeClock {
                 .last()
                 .expect("nonempty shell placement page")
                 .seq;
-            changes.retain(|(_, seq, _)| *seq <= cursor);
+            changes.retain(|(_, seq)| *seq <= cursor);
             recovery_transitions.retain(|event| event.seq <= cursor);
             output.retain(|event| event.seq <= cursor);
             more = true;
@@ -1268,11 +1298,7 @@ mod tests {
                 more,
                 cursor,
                 ..
-            }) => (
-                changes.into_iter().map(|(id, seq, _)| (id, seq)).collect(),
-                more,
-                cursor,
-            ),
+            }) => (changes, more, cursor),
             _ => panic!("expected ready"),
         }
     }
@@ -2091,7 +2117,7 @@ mod tests {
             panic!("expected final page")
         };
         assert!(!more);
-        assert!(changes.iter().any(|(_, seq, _)| *seq == end_seq));
+        assert!(changes.iter().any(|(_, seq)| *seq == end_seq));
         assert!(
             reasoning_activity.is_empty(),
             "ended attempt appeared before its end cursor"
@@ -2135,10 +2161,10 @@ mod tests {
             changes: changes
                 .into_iter()
                 .map(
-                    |(thread_id, seq, summary)| shellboy_protocol::event_reply::EventChange {
+                    |(thread_id, seq)| shellboy_protocol::event_reply::EventChange {
                         thread_id,
                         seq,
-                        summary: summary.map(|image| image.decode()),
+                        summary: None,
                     },
                 )
                 .collect(),
