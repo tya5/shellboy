@@ -102,6 +102,14 @@ pub(super) fn run(
         "not_found": not_found,
         "descendants": args.descendants,
     }))?;
+    result.summary_parents = changed
+        .iter()
+        .map(|id| super::summary_parent(tx, id))
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(sql_error)?
+        .into_iter()
+        .flatten()
+        .collect();
     result.changed_threads = changed;
     Ok(result)
 }
@@ -116,17 +124,24 @@ pub(super) fn clear_automatically(
     thread: &str,
     reason: UnarchiveReason,
     now: &str,
-) -> rusqlite::Result<()> {
-    if tx.execute(
+) -> rusqlite::Result<bool> {
+    let changed = tx.execute(
         "UPDATE thread SET archived_at=NULL,revision=revision+1 WHERE id=?1 AND archived_at IS NOT NULL",
         [thread],
-    )? > 0
-    {
+    )? > 0;
+    if changed {
         let (actor, reason) = match reason {
             UnarchiveReason::RunStarted { actor } => (actor, "run_started"),
             UnarchiveReason::QuestionAsked => (json!({"kind":"model"}), "question_asked"),
         };
-        super::super::context::record(tx, thread, "thread_unarchived", actor, json!({"reason":reason}), now)?;
+        super::super::context::record(
+            tx,
+            thread,
+            "thread_unarchived",
+            actor,
+            json!({"reason":reason}),
+            now,
+        )?;
     }
-    Ok(())
+    Ok(changed)
 }

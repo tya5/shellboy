@@ -124,8 +124,8 @@ pub struct MutationResult {
     pub result: Value,
     /// Publish committed metadata without starting or resuming a driver.
     pub changed_threads: Vec<String>,
-    /// The receipt writer has already recorded these changed Threads on the clock.
-    pub(super) clock_published: bool,
+    /// Additional keys affected by child membership, independent of driver effects.
+    pub(super) summary_parents: Vec<String>,
     /// Notify a driver without interrupting its foreground shell/tool group.
     pub quiet_wake_threads: Vec<String>,
     pub stop_runs: Vec<String>,
@@ -134,6 +134,24 @@ pub struct MutationResult {
     pub compact_threads: Vec<String>,
 }
 impl MutationResult {
+    fn track_wake_parents(&mut self, tx: &Connection) -> Result<()> {
+        // A reply outcome can start a new Run (and unarchive its Thread).
+        for id in &self.quiet_wake_threads {
+            self.summary_parents
+                .extend(summary_parent(tx, id).map_err(sql_error)?);
+        }
+        Ok(())
+    }
+    pub(super) fn record_hints(&self, clock: &super::ChangeClock) {
+        for thread in self
+            .changed_threads
+            .iter()
+            .chain(&self.quiet_wake_threads)
+            .chain(&self.summary_parents)
+        {
+            clock.record(thread);
+        }
+    }
     pub(super) fn value(result: impl Serialize) -> Result<Self> {
         Ok(Self {
             result: serde_json::to_value(result)
@@ -177,6 +195,7 @@ pub struct ReceiptPass {
 #[derive(Clone)]
 pub struct Store {
     pub(super) change_clock: Arc<super::ChangeClock>,
+    pub(super) replay_cache: super::replay::ReplayCache,
     pub(crate) clients: Arc<crate::model::http::HttpClients>,
     pub database: DbWorker,
     pub config: Arc<Config>,
@@ -274,6 +293,7 @@ impl Store {
         let change_clock = Arc::new(super::ChangeClock::new(database.wait_wakes()));
         Self {
             change_clock,
+            replay_cache: super::replay::ReplayCache::new(config.cache.history_bytes),
             index: crate::index::IndexService::with_clients(
                 database.clone(),
                 config.clone(),
@@ -1150,12 +1170,15 @@ impl Store {
     ) -> Result<MutationResult> {
         let instance = self.instance_id.clone();
         let wakes = self.database.wait_wakes();
-        let clock = self.change_clock.clone();
+        let store = self.clone();
         self.database
             .call(move |db| {
                 let tx = db.transaction()?;
                 tx.execute_batch("SAVEPOINT deletion")?;
-                let mut outcome = delete(&tx);
+                let mut outcome = delete(&tx).and_then(|mut effects| {
+                    effects.track_wake_parents(&tx)?;
+                    Ok(effects)
+                });
                 let response = outcome
                     .as_ref()
                     .map(|effects| effects.result.clone())
@@ -1175,8 +1198,9 @@ impl Store {
                 tx.commit()?;
                 if let Ok(result) = &mut outcome {
                     for thread in &result.deleted_threads {
-                        clock.retire_thread_reply(thread);
+                        store.change_clock.retire_thread_reply(thread);
                     }
+                    store.publish_committed_effects(db, result);
                     wakes.publish(std::mem::take(&mut result.wait_keys));
                 }
                 Ok(outcome)
@@ -1255,6 +1279,7 @@ impl Store {
                 let revision:i64=history::selection_revision(&tx, &fork, history::ThreadScope::Any).map_err(sql_error)?;
                 let mut result=store.send_content(&tx,&MessageSendArgs { max_model_requests: None, human: true, resume_recovery: false,
   sender_label: None,thread_id:Some(fork),text:content.text.clone(),deliver:options.deliver},None,&operation_id,&now,SendContent { reply: ReplyIntent::None, elements: content.new_source_elements(files.len())?, sender: crate::protocol::sender::recorded(None, None, true) })?;
+                result.summary_parents.push(thread.clone());
                 let message=result.result.get("message_id").and_then(Value::as_str).ok_or_else(||error(ErrorCode::InvalidState,"Accepted edit has no source node"))?;
                 crate::attachments::add_tx(&tx,&crate::attachments::AddPlan{thread_id:result.result["thread_id"].as_str().unwrap().into(),selection_revision:revision,files},Some(message))?;
                 result.result["source_thread_id"]=json!(thread);result.result["replaced_request_id"]=json!(node);
@@ -1267,7 +1292,9 @@ impl Store {
             tx.execute_batch("RELEASE edit_accept")?;
             let body=match &result{Ok(result)=>SavedOutcome{result:Some(result.result.clone()),error:None},Err(error)=>SavedOutcome{result:None,error:Some(error.clone())}};
             tx.execute("UPDATE operation_receipt SET state=?2,result_ref_json=?3,reserved_bytes=0 WHERE operation_id=?1 AND state='pending'",params![operation_id,if result.is_ok(){"completed"}else{"failed"},serde_json::to_string(&body).unwrap()])?;
-            tx.commit()?;Ok(result)
+            tx.commit()?;
+            if let Ok(effects) = &result { store.publish_committed_effects(db, effects); }
+            Ok(result)
         }).await.map_err(StorageError::into_api_error)?
     }
 
@@ -1373,7 +1400,7 @@ impl Store {
                 pressure,
                 |tx, now| {
                     let thread_id = store.create_thread(tx, &args, now)?;
-                    store.send_content(
+                    let mut result = store.send_content(
                         tx,
                         &MessageSendArgs {
                             max_model_requests: None,
@@ -1392,7 +1419,11 @@ impl Store {
                             elements: vec![json!({"type":"input_text","text":text.as_str()})],
                             sender: crate::protocol::sender::recorded(None, None, true),
                         },
-                    )
+                    )?;
+                    result
+                        .summary_parents
+                        .extend(args.parent_thread_id.iter().cloned());
+                    Ok(result)
                 },
             ))
         })
@@ -1436,7 +1467,10 @@ impl Store {
         }
         tx.execute_batch("SAVEPOINT operation_mutation")
             .map_err(sql_error)?;
-        let mut outcome = operation(&tx, &now);
+        let mut outcome = operation(&tx, &now).and_then(|mut effects| {
+            effects.track_wake_parents(&tx)?;
+            Ok(effects)
+        });
         let projected = outcome.as_ref().map_err(Clone::clone).and_then(|r| {
             r.committed_error
                 .clone()
@@ -1477,22 +1511,7 @@ impl Store {
             tx.commit().map_err(sql_error)?;
         }
         if let Ok(result) = &mut outcome {
-            // Keep image construction and publication on the serialized writer, after
-            // commit and before another write can overtake the captured state.
-            const MAX_IMAGE_KEYS_PER_MUTATION: usize = 8;
-            let materialize = result.changed_threads.len() <= MAX_IMAGE_KEYS_PER_MUTATION;
-            for thread in &result.changed_threads {
-                let image = materialize
-                    .then(|| {
-                        crate::storage::with_optional_writer_read_budget(32, || {
-                            thread_list::event_summary(connection, thread)
-                        })
-                    })
-                    .flatten()
-                    .and_then(super::change_clock::SummaryImage::bounded);
-                self.change_clock.record_committed_summary(thread, image);
-            }
-            result.clock_published = true;
+            self.publish_committed_effects(connection, result);
             for run in &result.stop_runs {
                 self.change_clock.retire_run_reply(run);
             }
@@ -1507,6 +1526,34 @@ impl Store {
             Some(error) => Err(error),
             None => Ok(result),
         })
+    }
+
+    pub(super) fn publish_committed_effects(
+        &self,
+        connection: &Connection,
+        effects: &MutationResult,
+    ) {
+        let mut seen = std::collections::HashSet::new();
+        let threads: Vec<_> = effects
+            .changed_threads
+            .iter()
+            .chain(&effects.quiet_wake_threads)
+            .chain(&effects.summary_parents)
+            .filter(|id| seen.insert(id.as_str()))
+            .collect();
+        // The foreground writer still owns the committed cut. Limit optional projection work.
+        let materialize = threads.len() <= 8;
+        for thread in threads {
+            let image = materialize
+                .then(|| {
+                    crate::storage::with_optional_writer_read_budget(32, || {
+                        thread_list::event_summary(connection, thread)
+                    })
+                })
+                .flatten()
+                .and_then(|summary| self.replay_cache.retain_summary(summary));
+            self.change_clock.record_committed_summary(thread, image);
+        }
     }
 
     fn dispatch(
@@ -1594,7 +1641,7 @@ impl Store {
                 let mut result = MutationResult::value(details)?;
                 result.changed_threads.push(id);
                 result
-                    .changed_threads
+                    .summary_parents
                     .extend(args.parent_thread_id.iter().cloned());
                 Ok(result)
             }
@@ -1610,6 +1657,7 @@ impl Store {
                 self.project_thread_details(&mut details, false);
                 let mut result = MutationResult::value(details)?;
                 result.changed_threads.push(id);
+                result.summary_parents.push(args.thread_id.clone());
                 Ok(result)
             }
             Command::ThreadGet(args) => {
@@ -2730,10 +2778,14 @@ impl Store {
             saved_acceptance["answer_schema"] = json!(schema);
         }
         tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,updated_at,hold_reason,result_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?11)",params![receipt_id,operation_id,serde_json::to_string(&content.sender).unwrap(),id,message_id,accepted.run_id,accepted.turn_id,state,now,reason,saved_acceptance.to_string()]).map_err(sql_error)?;
+        let mut summary_parent = None;
         if named {
             // Unarchive immediately, but defer only selected-path mutation to a real path boundary.
-            archive::clear_automatically(tx, &id, archive::UnarchiveReason::QuestionAsked, now)
-                .map_err(sql_error)?;
+            if archive::clear_automatically(tx, &id, archive::UnarchiveReason::QuestionAsked, now)
+                .map_err(sql_error)?
+            {
+                summary_parent = self::summary_parent(tx, &id).map_err(sql_error)?;
+            }
         }
         tx.execute(
             "UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",
@@ -2743,6 +2795,7 @@ impl Store {
         bump_roots(tx)?;
         let accepted_thread = accepted.thread_id.clone();
         let mut result = MutationResult::value(&accepted)?;
+        result.summary_parents.extend(summary_parent);
         use super::wait::wakes::Key;
         if state == "accepted" || recovery_changed {
             // A successful resume can accept older inputs while the new receipt stays held.
@@ -3819,7 +3872,7 @@ fn retry_run(
         revised_reply_thread: None,
         result: serde_json::to_value(run_details(tx, id)?).unwrap(),
         changed_threads: vec![],
-        clock_published: false,
+        summary_parents: vec![],
         quiet_wake_threads: vec![details.thread_id],
         stop_runs: vec![],
         deleted_threads: vec![],
@@ -4034,10 +4087,28 @@ pub(super) fn delete_targets_effects(
             .cloned()
             .map(super::wait::wakes::Key::ThreadUnavailable),
     );
+    result.summary_parents = targets
+        .iter()
+        .map(|id| summary_parent(tx, id))
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(sql_error)?
+        .into_iter()
+        .flatten()
+        .collect();
     result.changed_threads = targets.to_vec();
     result.deleted_threads = targets.to_vec();
     result.quiet_wake_threads = reply_wakes;
     Ok(result)
+}
+
+fn summary_parent(db: &Connection, thread: &str) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT parent_thread_id FROM thread WHERE id=?1",
+        [thread],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
 }
 
 fn bump_roots(tx: &Transaction<'_>) -> Result<()> {

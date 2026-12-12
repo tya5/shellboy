@@ -1192,11 +1192,11 @@ impl Control {
                     change_cursor: cursor,
                     changes: page
                         .changes
-                        .into_iter()
+                        .iter()
                         .map(|(thread_id, seq, summary)| EventChange {
-                            thread_id,
-                            seq,
-                            summary: summary.as_deref().cloned(),
+                            thread_id: thread_id.clone(),
+                            seq: *seq,
+                            summary: summary.as_ref().map(|image| image.decode()),
                         })
                         .collect(),
                     more: page.more,

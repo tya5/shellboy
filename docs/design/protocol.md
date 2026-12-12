@@ -969,7 +969,10 @@ keeps one mark per key, so a newer hint replaces any older image. Other publishe
 stay hint-only. No DB reads run in `events.wait` or under the clock lock.
 
 The writer tries at most eight keys per mutation; optional projection has a
-SQLite progress budget and an encoded limit of 4 KiB per image. If a row is absent
+SQLite progress budget and an encoded limit of 4 KiB per image. Retained images
+share the owner `cache.history_bytes` budget with replay entries. Eviction leaves
+the ordered mark intact; a page already selected pins its body through encoding.
+If a row is absent
 or the projection cannot produce a bounded image, its ordinary hint still
 advances the clock. Count-only child totals, enriched descendants, History and
 file contents continue to use their own bounded reads.

@@ -510,6 +510,8 @@ async fn thread_create_set_fork_rewind_and_delete_advance_the_clock() {
     .unwrap();
     let fork = forked["thread_id"].as_str().unwrap().to_owned();
     advanced(&control, &at, &fork).await;
+    let parent_change = advanced(&control, &at, &t).await;
+    assert_eq!(parent_change["changes"][0]["summary"]["has_children"], true);
     assert_eq!(
         count(&control, "SELECT count(*) FROM thread WHERE id=?1", &fork).await,
         1
@@ -1256,7 +1258,7 @@ async fn exact_summary_subscription_delivers_first_child_without_a_list_refresh(
     assert_eq!(baseline["items"][0]["has_children"], false);
     let from = cursor(&baseline);
 
-    command(
+    let child = command(
         &control,
         Command::ThreadCreate(ThreadCreateArgs {
             agents: None,
@@ -1276,5 +1278,66 @@ async fn exact_summary_subscription_delivers_first_child_without_a_list_refresh(
     // Read only after the subscription supplied the changed row.
     let exact = command(&control, list()).await.unwrap();
     assert_eq!(image, &exact["items"][0]);
+    let child = child["thread_id"].as_str().unwrap();
+    let archive = || ThreadArchiveArgs {
+        thread_ids: vec![child.to_owned()],
+        descendants: false,
+    };
+    let mut at = cursor(&page);
+    for (mutation, has_children) in [
+        (Command::ThreadArchive(archive()), false),
+        (Command::ThreadUnarchive(archive()), true),
+        (
+            Command::ThreadDelete(ThreadDeleteArgs {
+                thread_id: child.to_owned(),
+                descendants: false,
+                preview_marker: None,
+            }),
+            false,
+        ),
+    ] {
+        command(&control, mutation).await.unwrap();
+        let change = advanced(&control, &at, &parent).await;
+        assert_eq!(
+            change["changes"][0]["summary"]["has_children"],
+            has_children
+        );
+        at = cursor(&change);
+    }
+    close(control, owner, server).await;
+}
+
+#[tokio::test]
+async fn first_send_publishes_parent_and_child_before_driver_effects() {
+    let (_directory, owner, control, _receive, server) = fixture().await;
+    let parent = thread(&control).await;
+    let from = quiet(&control).await;
+    // Exercise the persisted send and inspect the public wait result before
+    // the driver can publish a later, independently ordered change.
+    let accepted = control
+        .store
+        .send_new_thread(
+            format!(
+                "{}:{}",
+                control.store.operation_epoch.current(),
+                uuid::Uuid::new_v4()
+            ),
+            ThreadCreateArgs {
+                agents: None,
+                connection: None,
+                cwd: None,
+                model: None,
+                effort: None,
+                parent_thread_id: Some(parent.clone()),
+            },
+            "first message".into(),
+        )
+        .await
+        .unwrap();
+    let child = accepted.result["thread_id"].as_str().unwrap();
+    let parent_page = advanced(&control, &from, &parent).await;
+    assert_eq!(parent_page["changes"][0]["summary"]["has_children"], true);
+    let child_page = advanced(&control, &from, child).await;
+    assert_eq!(child_page["changes"][0]["summary"]["thread_id"], child);
     close(control, owner, server).await;
 }

@@ -14,7 +14,7 @@ use std::{
     collections::{HashMap, VecDeque},
     mem::size_of,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -112,8 +112,52 @@ fn row_text<'a>(row: &'a rusqlite::Row<'_>, column: usize) -> rusqlite::Result<&
 #[derive(Default)]
 struct Ledger {
     live: AtomicUsize,
+    summary_live: AtomicUsize,
     pinned: AtomicUsize,
 }
+// A clock mark holds a weak slot; a page pins only the body. Evicting the
+// slot therefore removes the image from future pages even during delivery.
+pub(super) struct SummarySlot(Arc<SummaryBody>);
+struct SummaryBody {
+    json: Box<[u8]>,
+    bytes: usize,
+    pins: AtomicUsize,
+    ledger: Arc<Ledger>,
+}
+impl Drop for SummaryBody {
+    fn drop(&mut self) {
+        self.ledger.live.fetch_sub(self.bytes, Ordering::AcqRel);
+        self.ledger
+            .summary_live
+            .fetch_sub(self.bytes, Ordering::AcqRel);
+    }
+}
+pub(crate) struct SummaryPin(Arc<SummaryBody>);
+impl SummarySlot {
+    pub(super) fn pin(&self) -> SummaryPin {
+        let body = &self.0;
+        if body.pins.fetch_add(1, Ordering::AcqRel) == 0 {
+            body.ledger.pinned.fetch_add(body.bytes, Ordering::AcqRel);
+        }
+        SummaryPin(body.clone())
+    }
+}
+impl SummaryPin {
+    pub(super) fn decode(&self) -> shellboy_protocol::thread_reply::ThreadSummary {
+        serde_json::from_slice(&self.0.json).expect("cached typed summary serializes")
+    }
+}
+impl Drop for SummaryPin {
+    fn drop(&mut self) {
+        if self.0.pins.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.0
+                .ledger
+                .pinned
+                .fetch_sub(self.0.bytes, Ordering::AcqRel);
+        }
+    }
+}
+
 struct Frame {
     #[cfg(test)]
     ordinal: usize,
@@ -454,6 +498,8 @@ struct State {
     entries: HashMap<String, Entry>,
     order: VecDeque<String>,
     retained: usize,
+    summaries: VecDeque<Arc<SummarySlot>>,
+    summary_bytes: usize,
     hits: u64,
     append_hits: u64,
     rebuilds: u64,
@@ -479,9 +525,23 @@ impl State {
                 .saturating_add(32)
         };
         map.saturating_add(self.order.capacity() * size_of::<String>())
+            .saturating_add(self.summaries.capacity() * size_of::<Arc<SummarySlot>>())
     }
     fn retained_bytes(&self) -> usize {
-        self.retained.saturating_add(self.metadata_bytes())
+        self.retained
+            .saturating_add(self.summary_bytes)
+            .saturating_add(self.metadata_bytes())
+    }
+    fn evict_summary(&mut self) -> bool {
+        let Some(slot) = self.summaries.pop_front() else {
+            return false;
+        };
+        self.summary_bytes -= slot.0.bytes;
+        self.evictions += 1;
+        if self.summaries.is_empty() {
+            self.summaries = VecDeque::new();
+        }
+        true
     }
     fn compact_metadata(&mut self) {
         if self.entries.is_empty() {
@@ -522,6 +582,61 @@ impl ReplayCache {
             ledger: Arc::new(Ledger::default()),
         }
     }
+    fn budgeted_bytes(&self, state: &State) -> usize {
+        state
+            .retained_bytes()
+            .saturating_sub(state.summary_bytes)
+            .saturating_add(self.ledger.summary_live.load(Ordering::Acquire))
+    }
+    pub(super) fn retain_summary(
+        &self,
+        summary: shellboy_protocol::thread_reply::ThreadSummary,
+    ) -> Option<Weak<SummarySlot>> {
+        let json = serde_json::to_vec(&summary).ok()?.into_boxed_slice();
+        if json.len() > super::change_clock::MAX_SUMMARY_BYTES {
+            return None;
+        }
+        let bytes = json.len()
+            + size_of::<SummaryBody>()
+            + size_of::<SummarySlot>()
+            + 4 * size_of::<usize>();
+        let mut state = self.state.lock().expect("replay cache poisoned");
+        let mut retired = 0;
+        state.summaries.retain(|slot| {
+            let keep = Arc::weak_count(slot) != 0;
+            if !keep {
+                retired += slot.0.bytes;
+            }
+            keep
+        });
+        state.summary_bytes -= retired;
+        if state.summaries.is_empty() {
+            state.summaries = VecDeque::new();
+        }
+        while self.budgeted_bytes(&state).saturating_add(bytes) > self.budget {
+            if !state.evict_summary() {
+                return None;
+            }
+        }
+        self.ledger.live.fetch_add(bytes, Ordering::AcqRel);
+        self.ledger.summary_live.fetch_add(bytes, Ordering::AcqRel);
+        let slot = Arc::new(SummarySlot(Arc::new(SummaryBody {
+            json,
+            bytes,
+            pins: AtomicUsize::new(0),
+            ledger: self.ledger.clone(),
+        })));
+        let mark = Arc::downgrade(&slot);
+        state.summary_bytes += bytes;
+        state.summaries.push_back(slot);
+        while self.budgeted_bytes(&state) > self.budget {
+            if !state.evict_summary() {
+                break;
+            }
+        }
+        Some(mark)
+    }
+
     pub fn stats(&self) -> ReplayStats {
         let state = self.state.lock().expect("replay cache poisoned");
         ReplayStats {
@@ -690,7 +805,10 @@ impl ReplayCache {
             state.retained = state.retained.saturating_add(entry.bytes);
             state.order.push_back(thread.into());
             state.entries.insert(thread.into(), entry);
-            while state.retained_bytes() > self.budget {
+            while self.budgeted_bytes(&state) > self.budget {
+                if state.evict_summary() {
+                    continue;
+                }
                 let Some(old) = state.order.pop_front() else {
                     break;
                 };

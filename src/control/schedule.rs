@@ -201,6 +201,7 @@ pub(super) async fn dispatch(control: &Arc<Control>) -> Result<Option<DateTime<U
             let next = read_deadline(&tx)?;
             tx.commit()?;
             if let Some(notice) = &mut advanced.notice {
+                notice.record_hints(&owner.change_clock);
                 wakes.publish(std::mem::take(&mut notice.wait_keys));
             }
             Ok((
@@ -319,6 +320,7 @@ async fn spawn_reserved(control: &Arc<Control>, shell: DueShell) -> Result<(), A
                     }
                     tx.commit()?;
                     if changed {
+                        if let Some(effects) = &effects { effects.record_hints(&store.change_clock); }
                         wakes.publish(
                             super::wait::wakes::Key::shell_terminal(shell.id)
                                 .into_iter()
