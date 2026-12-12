@@ -43,6 +43,19 @@ TUI, and protocol crate inherit that product version. Run
 `cargo update --workspace` to refresh `Cargo.lock` and review the lockfile diff.
 The IPC protocol number is separate.
 
+## Authoring release notes
+
+List only Core changes since the previous release tag in `docs/release-vX.Y.Z.md`.
+Check the release range against the Unreleased queue. Use `git tag --contains
+<commit>` to identify already shipped changes and remove their stale queue
+entries instead of carrying them into the new notes.
+
+Follow the earlier release structure: a Japanese section and an English
+section with matching topics in the same order, including upgrade guidance.
+Use absolute links pinned to the relevant release tag or exact commit, not
+relative paths or moving branches. The publication workflow appends provenance;
+do not copy that block into the authored file.
+
 ## Release validation gates (#57)
 
 Review precedes hosted qualification. The reviewed changes are combined in a
