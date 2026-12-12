@@ -1,5 +1,20 @@
 # Validation record
 
+## Core v0.27.0 release readiness
+
+The release preparation branch `task/core-640-release-0270` is based on Core
+`main` `127a17376ecb82e7d7b8e9f1024722f67a7138b8`. Before tagging, follow the
+[publication policy's release validation gates](../development/publication.md#release-validation-gates-57)
+on the exact `main` SHA that will be tagged.
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| Source candidate | Untagged | Native IPC 111, owner DB schema 92, CLI contract 1. |
+| Hosted CI on the source cut | Passed | [Run 48983601612](https://github.com/tya5/shellboy/actions/runs/48983601612) passed quality, both native shards on each OS, and macOS DB observation on `127a173`; this does not qualify the release commit. |
+| Hosted CI on the release candidate | Pending | No exact-main qualification recorded. |
+| Published packages, installation, upgrade and rollback | Not run | No archive, installed binary, v0.26.0 data upgrade or rollback verified. |
+| Physical-host and real-provider checks | Not run | No physical-host or live-provider qualification on this candidate. |
+
 ## Core v0.26.0 release readiness
 
 The release preparation branch `task/core-release-0260` is based on Core `main`
