@@ -9,7 +9,7 @@ An owner client refuses an explicit `--data-dir` (or a `data_dir` in an explicit
 routing. It returns `invalid_argument` with `details.reason = owner_selection_mismatch`,
 both owner selections, and `request_may_have_been_applied = false`, before any
 request. A selected file is checked for intent, not adopted as live settings.
-Standalone startup and offline commands do not use inherited owner routing.
+Docs indexing passes the qualified directory to the registry and local RAG steps; embedding configuration is separate. Bundled-only Docs reads skip owner selection. Standalone startup and offline commands do not use inherited owner routing.
 
 
 基本形:

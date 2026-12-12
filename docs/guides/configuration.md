@@ -279,7 +279,7 @@ OS environment paths must be absolute. Use `--config PATH` to select a configura
 
 Owner data-directory precedence is `--data-dir` > `SHELLBOY_DATA_DIR` > TOML `data_dir` > OS default. Relative CLI/environment paths resolve against startup cwd; relative TOML `data_dir` and `shell.executable` paths resolve against the configuration file's parent. TOML strings do not expand `~` or `$HOME` like a shell.
 
-Subcommand connection resolution uses **`--data-dir` > `SHELLBOY_DATA_DIR` > OS default**. The CLI does not read the owner's TOML. `--config` alone cannot connect to an owner using another data directory; supply the same `--data-dir`. Storage is independent of conversation cwd, and only one owner may use a data directory.
+Subcommand connection resolution uses **`--data-dir` > `SHELLBOY_DATA_DIR` > OS default**. A conflict with inherited owner routing is refused before dispatch. To select a disposable owner, clear inherited routing (`SHELLBOY_DATA_DIR`, `SHELLBOY_SOCKET`, and `SHELLBOY_INSTANCE_ID`) and pass the disposable `--data-dir` explicitly; `--config` can reveal conflicting intent but does not select a connection. Storage is independent of conversation cwd, and only one owner may use a data directory.
 
 ## Connection names
 

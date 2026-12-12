@@ -1,6 +1,5 @@
 use super::{Registration, hash};
 use crate::{
-    config::{PathEnvironment, resolve_cli_data_dir},
     config_edit,
     protocol::{ApiError, ErrorCode, PROTOCOL_VERSION},
     rag::{IndexMode, RagCommand, RagOptions, SourceCommand},
@@ -111,7 +110,7 @@ pub async fn execute(
     all: bool,
     dry_run: bool,
     config: Option<PathBuf>,
-    data: Option<PathBuf>,
+    data: PathBuf,
     cwd: &Path,
 ) -> Value {
     match index(names, all, dry_run, config, data, cwd).await {
@@ -127,7 +126,7 @@ async fn index(
     all: bool,
     dry_run: bool,
     config: Option<PathBuf>,
-    data: Option<PathBuf>,
+    data: PathBuf,
     cwd: &Path,
 ) -> Result<Value, ApiError> {
     if names.is_empty() != all {
@@ -136,9 +135,6 @@ async fn index(
             "Choose --source NAME or --all",
         ));
     }
-    let env = PathEnvironment::current();
-    let data = resolve_cli_data_dir(data.as_deref(), &env, cwd)
-        .map_err(|e| ApiError::new(ErrorCode::ConfigInvalid, e.to_string()))?;
     let registry = super::owner_rows(&data, None, &names).await?;
     if registry.is_none() && !all {
         return Err(super::unavailable(names));
@@ -234,7 +230,7 @@ mod tests {
             false,
             true,
             Some(root.path().join("config.toml")),
-            Some(data.clone()),
+            data.clone(),
             root.path(),
         )
         .await;

@@ -212,6 +212,11 @@ fn main() -> ExitCode {
         }
     };
     let mut cli = cli;
+    let selected_owner = || {
+        let data = owner_selection::resolve(cli.data_dir.as_deref(), cli.config.as_deref(), &cwd)?;
+        let caller = origin(&data);
+        Ok((data, caller))
+    };
     match cli.command.take() {
         Some(CliCommand::Serve(options)) => {
             let Some(data) = cli.data_dir else {
@@ -247,12 +252,8 @@ fn main() -> ExitCode {
             }
         }
         Some(CliCommand::Shutdown) => {
-            let data = match owner_selection::resolve(
-                cli.data_dir.as_deref(),
-                cli.config.as_deref(),
-                &cwd,
-            ) {
-                Ok(data) => data,
+            let (data, _) = match selected_owner() {
+                Ok(owner) => owner,
                 Err(error) => return print_error(error, cli.operation_id),
             };
             match runtime.block_on(ipc::shutdown_owner(&data, cli.operation_id.clone())) {
@@ -267,33 +268,21 @@ fn main() -> ExitCode {
             }
         }
         Some(CliCommand::Exec(options)) => {
-            let data = match owner_selection::resolve(
-                cli.data_dir.as_deref(),
-                cli.config.as_deref(),
-                &cwd,
-            ) {
-                Ok(data) => data,
+            let (data, caller) = match selected_owner() {
+                Ok(owner) => owner,
                 Err(error) => return cli_argument_error(error, DiagnosticFamily::Exec),
             };
-            emit_exec(runtime.block_on(shellboy::exec_client::execute(
-                options,
-                &data,
-                &cwd,
-                origin(&data),
-            )))
+            emit_exec(
+                runtime.block_on(shellboy::exec_client::execute(options, &data, &cwd, caller)),
+            )
         }
         Some(CliCommand::Chat(mut options)) => {
-            let data = match owner_selection::resolve(
-                cli.data_dir.as_deref(),
-                cli.config.as_deref(),
-                &cwd,
-            ) {
-                Ok(data) => data,
+            let (data, origin) = match selected_owner() {
+                Ok(owner) => owner,
                 Err(error) => return print_error(error, cli.operation_id),
             };
             let (signal, interrupts) = tokio::sync::mpsc::channel(4);
             let stdin_is_tty = std::io::stdin().is_terminal();
-            let origin = origin(&data);
             if let Err(error) = runtime.block_on(shellboy::cli::resolve_conversation_ids(
                 &data,
                 origin.as_ref(),
@@ -446,24 +435,20 @@ fn main() -> ExitCode {
                     all,
                     dry_run,
                 },
-        }) => standalone_response(runtime.block_on(shellboy::docs::index(
-            sources,
-            all,
-            dry_run,
-            cli.config,
-            cli.data_dir,
-            &cwd,
-        ))),
+        }) => {
+            let (data, _) = match selected_owner() {
+                Ok(owner) => owner,
+                Err(error) => return print_error(error, cli.operation_id),
+            };
+            standalone_response(runtime.block_on(shellboy::docs::index(
+                sources, all, dry_run, cli.config, data, &cwd,
+            )))
+        }
         Some(CliCommand::Docs {
             command: shellboy::docs::DocsCommand::Read(command),
-        }) => {
-            let data =
-                owner_selection::resolve(cli.data_dir.as_deref(), cli.config.as_deref(), &cwd);
-            let caller = data.as_ref().ok().and_then(|data| origin(data));
-            standalone_response(
-                runtime.block_on(shellboy::docs::read_from_owner(command, data, caller)),
-            )
-        }
+        }) => standalone_response(
+            runtime.block_on(shellboy::docs::read_from_owner(command, selected_owner)),
+        ),
         Some(CliCommand::Startup(options)) => standalone_response(runtime.block_on(
             shellboy::startup::execute(options, cli.config, cli.data_dir, &cwd),
         )),
@@ -471,9 +456,8 @@ fn main() -> ExitCode {
             command: shellboy::cli::ThreadCommand::Export(options),
         }) => {
             match runtime.block_on(async {
-                let data_dir =
-                    owner_selection::resolve(cli.data_dir.as_deref(), cli.config.as_deref(), &cwd)?;
-                shellboy::thread_export::execute(options, &data_dir, origin(&data_dir)).await
+                let (data, caller) = selected_owner()?;
+                shellboy::thread_export::execute(options, &data, caller).await
             }) {
                 Ok(result) => standalone_response(
                     serde_json::json!({"protocol_version":shellboy::protocol::PROTOCOL_VERSION,"ok":true,"result":result}),
@@ -493,8 +477,9 @@ fn main() -> ExitCode {
             shellboy::rag::execute(options, cli.config, cli.data_dir, &cwd),
         )),
         command @ Some(_) => {
+            let owner = selected_owner();
             cli.command = command;
-            runtime.block_on(run_owner(cli, &cwd))
+            runtime.block_on(run_owner(cli, &cwd, owner))
         }
         None => run_tui(cli, runtime),
     }
@@ -607,7 +592,11 @@ async fn stream_layer(
     }
 }
 
-async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
+async fn run_owner(
+    cli: Cli,
+    cwd: &Path,
+    owner: Result<(std::path::PathBuf, Option<Origin>), ApiError>,
+) -> ExitCode {
     let layer_read = matches!(
         cli.command,
         Some(CliCommand::Layer {
@@ -623,10 +612,8 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
         )
     );
     let result = async {
-        let data_dir =
-            owner_selection::resolve(cli.data_dir.as_deref(), cli.config.as_deref(), cwd)?;
+        let (data_dir, caller_origin) = owner?;
         let result = async {
-            let caller_origin = origin(&data_dir);
             if let Some(CliCommand::Message {
                 command: shellboy::cli::MessageCommand::Send(options),
             }) = &cli.command

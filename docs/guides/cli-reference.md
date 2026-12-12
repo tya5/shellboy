@@ -61,7 +61,7 @@ shellboy <group> <operation> --help
 shellboy --version
 ```
 
-Global flags may also follow subcommands. `--data-dir` selects owner storage, not work cwd; `--config` selects TUI startup settings, standalone config init/check, or standalone RAG embedding connection settings. CLI connection resolution is `--data-dir` > `SHELLBOY_DATA_DIR` > OS default; it does not read TOML. See [OS paths](configuration.md#locations-and-precedence).
+Global flags may also follow subcommands. `--data-dir` selects owner storage, not work cwd; `--config` selects TUI startup settings, standalone config init/check, or standalone RAG embedding connection settings. CLI connection resolution is `--data-dir` > `SHELLBOY_DATA_DIR` > OS default. A conflict with inherited owner routing is refused before dispatch. To select a disposable owner, clear inherited routing (`SHELLBOY_DATA_DIR`, `SHELLBOY_SOCKET`, and `SHELLBOY_INSTANCE_ID`) and pass the disposable `--data-dir` explicitly; `--config` can reveal conflicting intent but does not select a connection. See [OS paths](configuration.md#locations-and-precedence).
 
 The CLI automatically uses `SHELLBOY_*` context injected into the model shell. Do not display, copy, or manually generate origin tokens. Choosing another data directory does not inherit this context. Even when `--thread` is optional, external terminals have no current Thread: specify it. Omission resolves to the authenticated caller's Thread, never silently to the TUI's selected Thread.
 

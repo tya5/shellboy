@@ -32,70 +32,110 @@ async fn explicit_owner_selection_refuses_conflicting_inherited_route_before_dis
     )
     .unwrap();
     std::fs::remove_file(first.loaded.data_dir.join("endpoint.json")).unwrap();
-    let replies = tokio::spawn(async move {
-        loop {
-            let (item, owner) =
-                tokio::select! {item=a.recv()=>(item,"first"),item=b.recv()=>(item,"second")};
-            let Some(item) = item else { break };
-            let _ = item.reply.send(Response::success(
-                item.request.operation_id,
-                serde_json::json!({"owner":owner}),
-            ));
-        }
-    });
     let matching_config = root.path().join("first.toml");
     let conflicting_config = root.path().join("second.toml");
     std::fs::write(&matching_config, "data_dir = 'first'\n").unwrap();
     std::fs::write(&conflicting_config, "data_dir = 'second'\n").unwrap();
-    for (flag, selected, instance, expected) in [
+    let list = &["thread", "list"][..];
+    for (flag, selected, instance, expected, args) in [
         (
             "--data-dir",
             &first.loaded.data_dir,
             Some(endpoint.instance_id.as_str()),
             "first",
+            list,
         ),
         (
             "--data-dir",
             &second.loaded.data_dir,
             Some(endpoint.instance_id.as_str()),
             "mismatch",
+            list,
         ),
         (
             "--config",
             &matching_config,
             Some(endpoint.instance_id.as_str()),
             "first",
+            list,
         ),
         (
             "--config",
             &conflicting_config,
             Some(endpoint.instance_id.as_str()),
             "mismatch",
+            list,
         ),
         (
             "--data-dir",
             &first.loaded.data_dir,
             Some("wrong-instance"),
             "stale",
+            list,
         ),
-        ("--data-dir", &second.loaded.data_dir, None, "second"),
+        ("--data-dir", &second.loaded.data_dir, None, "second", list),
+        (
+            "--config",
+            &conflicting_config,
+            Some(endpoint.instance_id.as_str()),
+            "mismatch",
+            &["docs", "list"],
+        ),
+        (
+            "--config",
+            &conflicting_config,
+            Some(endpoint.instance_id.as_str()),
+            "mismatch",
+            &["docs", "index", "--all"],
+        ),
+        (
+            "--config",
+            &conflicting_config,
+            Some(endpoint.instance_id.as_str()),
+            "bundled",
+            &["docs", "list", "--source", "shellboy"],
+        ),
     ] {
         let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"));
         child
             .arg(flag)
             .arg(selected)
-            .args(["thread", "list"])
+            .args(args)
             .current_dir(root.path())
-            .env("SHELLBOY_DATA_DIR", &first.loaded.data_dir)
+            .kill_on_drop(true)
+            .env_remove("SHELLBOY_DATA_DIR")
             .env_remove("SHELLBOY_ORIGIN_TOKEN")
             .env_remove("SHELLBOY_SOCKET")
             .env_remove("SHELLBOY_INSTANCE_ID");
         if let Some(instance) = instance {
             child
+                .env("SHELLBOY_DATA_DIR", &first.loaded.data_dir)
                 .env("SHELLBOY_SOCKET", &endpoint.address)
                 .env("SHELLBOY_INSTANCE_ID", instance);
         }
-        let output = child.output().await.unwrap();
+        let output = child.output();
+        tokio::pin!(output);
+        let output = loop {
+            let (request, owner) = tokio::select! {
+                biased;
+                request = a.recv() => (request, "first"),
+                request = b.recv() => (request, "second"),
+                result = &mut output => break result.unwrap(),
+            };
+            let request = request.expect("fixture owner receiver closed");
+            assert_eq!(owner, expected, "unexpected dispatch for {flag} {args:?}");
+            request
+                .reply
+                .send(Response::success(
+                    request.request.operation_id,
+                    serde_json::json!({"owner":owner}),
+                ))
+                .unwrap();
+        };
+        assert!(
+            a.is_empty() && b.is_empty(),
+            "late fixture request for {flag} {args:?}"
+        );
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
         match expected {
             "mismatch" => {
@@ -116,6 +156,7 @@ async fn explicit_owner_selection_refuses_conflicting_inherited_route_before_dis
                 assert_eq!(details["request_may_have_been_applied"], false);
                 assert!(value.get("operation_id").is_none(), "{value}");
             }
+            "bundled" => assert!(output.status.success(), "{value}"),
             "stale" => {
                 assert!(!output.status.success(), "{value}");
                 assert_eq!(value["error"]["code"], "protocol_mismatch");
@@ -128,8 +169,6 @@ async fn explicit_owner_selection_refuses_conflicting_inherited_route_before_dis
     }
     first_server.shutdown().await.unwrap();
     second_server.shutdown().await.unwrap();
-    replies.abort();
-    let _ = replies.await;
     first.shutdown().await.unwrap();
     second.shutdown().await.unwrap();
 }
