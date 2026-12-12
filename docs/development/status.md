@@ -1,19 +1,15 @@
 # Development status
 
+## Bounded Thread summary after-images (#638)
+
+An eligible pending `events.wait` can receive a bounded canonical `ThreadSummary` image with a committed Thread-change hint. Clients can update an already-loaded same-scope row without an immediate read; images are neither cached nor replayed, and hints without an image do not imply deletion. The change clock remains the ordering source, with bounded reads needed to establish a baseline or recover gaps. History, files, child totals, and client-specific payloads remain outside the image.
+
 ## Uniform live-to-History identity (#637)
 
 Every live event that becomes a saved History node now carries the exact node identity clients use to reconcile it, including attachment input status and exclusion notices. Clients can replace the live item with its committed History row by identity, without guessing or showing duplicates; the event stream remains bounded and ordered by Core's change clock.
 
 
 
-## Main update since the previous status checkpoint
-
-No Core Issues landed in this interval. The only intervening main change adjusts the response-retry connection-probe fixture to start on a timer boundary; it does not change product behavior.
-
-
-## Main update since the previous status checkpoint
-
-No Core Issues landed in this interval. Core v0.26.0 was prepared on its approved freeze cut, with the exact source base recorded; the release has not been published. Main's subsequent advance is status-only.
 
 
 ## Recent main updates (#631, #633)
@@ -26,10 +22,6 @@ No Core Issues landed in this interval. Core v0.26.0 was prepared on its approve
 
 When a delegated Turn starts a fresh backend session despite an existing binding, Core records a notice after the answer. A failed session load is reported as a typed failure instead of silently falling back to a new session.
 
-
-## Main update since the previous status checkpoint
-
-No Core Issues landed in this interval. The held v0.26.0 draft release notes were refreshed for protocol 109; this is not a published release.
 
 
 ## Recent main landings (#629, #630)
