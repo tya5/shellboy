@@ -25,22 +25,14 @@ use shellboy_protocol::event_reply::EventShellPlacementChange;
 use shellboy_protocol::event_reply::EventTextDelta;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{Mutex, Weak},
 };
 
 pub(crate) const MAX_CHANGE_THREADS: usize = 4096;
-const MAX_SUMMARY_BYTES: usize = 4 * 1024;
-use shellboy_protocol::thread_reply::ThreadSummary;
+pub(super) const MAX_SUMMARY_BYTES: usize = 4 * 1024;
+use super::replay::{SummaryPin, SummarySlot};
 
-pub(super) struct SummaryImage(Arc<ThreadSummary>);
-impl SummaryImage {
-    pub(super) fn bounded(summary: ThreadSummary) -> Option<Self> {
-        (serde_json::to_vec(&summary).ok()?.len() <= MAX_SUMMARY_BYTES)
-            .then(|| Self(Arc::new(summary)))
-    }
-}
-
-pub(super) type ThreadChange = (String, u64, Option<Arc<ThreadSummary>>);
+pub(super) type ThreadChange = (String, u64, Option<SummaryPin>);
 // A hard count bound. Eviction advances the live cursor floor so clients resync
 // from saved history instead of guessing which attempt was discarded.
 const MAX_ATTEMPT_ENDS: usize = 256;
@@ -109,7 +101,7 @@ struct Inner {
     index_changed_seq: Option<u64>,
     retention_changed_seq: Option<u64>,
     by_thread: HashMap<String, u64>,
-    by_seq: BTreeMap<u64, (String, Option<Arc<ThreadSummary>>)>,
+    by_seq: BTreeMap<u64, (String, Option<Weak<SummarySlot>>)>,
     /// Latest committed-output sequence per execution, with its Thread.
     output_by_execution: HashMap<String, u64>,
     /// Seq -> (Thread, execution, saved output time).
@@ -319,7 +311,11 @@ impl ChangeClock {
     pub(super) fn record_shell_placement(&self, thread_id: &str, execution_id: &str) {
         self.record_thread_change(thread_id, false, Some(execution_id), None);
     }
-    pub(super) fn record_committed_summary(&self, thread_id: &str, summary: Option<SummaryImage>) {
+    pub(super) fn record_committed_summary(
+        &self,
+        thread_id: &str,
+        summary: Option<Weak<SummarySlot>>,
+    ) {
         self.record_thread_change(thread_id, false, None, summary);
     }
 
@@ -332,7 +328,7 @@ impl ChangeClock {
         thread_id: &str,
         recovery: bool,
         execution_id: Option<&str>,
-        summary: Option<SummaryImage>,
+        summary: Option<Weak<SummarySlot>>,
     ) {
         let mut inner = self.lock();
         inner.seq += 1;
@@ -340,9 +336,7 @@ impl ChangeClock {
         if let Some(old) = inner.by_thread.insert(thread_id.to_owned(), seq) {
             inner.by_seq.remove(&old);
         }
-        inner
-            .by_seq
-            .insert(seq, (thread_id.to_owned(), summary.map(|image| image.0)));
+        inner.by_seq.insert(seq, (thread_id.to_owned(), summary));
         let old_floor = inner.floor;
         if recovery {
             inner.recovery.push_back(EventRecoveryTransition {
@@ -972,7 +966,14 @@ impl ChangeClock {
                 more = true;
                 break;
             }
-            changes.push((thread.clone(), *seq, summary.clone()));
+            changes.push((
+                thread.clone(),
+                *seq,
+                summary
+                    .as_ref()
+                    .and_then(Weak::upgrade)
+                    .map(|slot| slot.pin()),
+            ));
         }
         let mut cursor = if more {
             changes.last().map_or(inner.seq, |(_, seq, _)| *seq)
@@ -1240,6 +1241,42 @@ impl Inner {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn evicted_summary_leaves_hint_while_selected_delivery_keeps_its_body() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) VALUES ('t','Title','/','','p','m','now')", []).unwrap();
+        let summary = crate::control::db::thread_list(
+            &db,
+            &crate::protocol::ThreadListArgs {
+                thread_ids: Some(vec!["t".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .items
+        .pop()
+        .unwrap();
+        let clock = ChangeClock::new(Wakes::default());
+        let cache = super::super::replay::ReplayCache::new(
+            serde_json::to_vec(&summary).unwrap().len() as u64 + 160,
+        );
+        clock.record_committed_summary("t", cache.retain_summary(summary.clone()));
+        let Some(Poll::Ready { changes, .. }) = clock.poll(0, &[], false, false, false) else {
+            panic!("expected change")
+        };
+        let pin = changes[0].2.as_ref().unwrap();
+        // A second image cannot fit with the pinned first image. The first
+        // mark still exists, but only the selected delivery owns its body.
+        assert!(cache.retain_summary(summary.clone()).is_none());
+        let Some(Poll::Ready { changes, .. }) = clock.poll(0, &[], false, false, false) else {
+            panic!("expected hint")
+        };
+        assert_eq!((changes[0].0.as_str(), changes[0].1), ("t", 1));
+        assert!(changes[0].2.is_none());
+        assert_eq!(pin.decode(), summary);
+    }
+
     use super::*;
     use serde_json::Value;
 
@@ -2120,7 +2157,7 @@ mod tests {
                     |(thread_id, seq, summary)| shellboy_protocol::event_reply::EventChange {
                         thread_id,
                         seq,
-                        summary: summary.as_deref().cloned(),
+                        summary: summary.map(|image| image.decode()),
                     },
                 )
                 .collect(),

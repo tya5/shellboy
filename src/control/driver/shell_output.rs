@@ -423,6 +423,7 @@ async fn save_completion(
         }
         let mut effects = service.map(|service| service.finish(&store,&tx,&execution,None)).transpose()?.flatten();
         tx.commit()?;
+        if let Some(effects) = &effects { effects.record_hints(&store.change_clock); }
         wakes.publish(Key::shell_terminal(execution).into_iter().chain(effects.iter_mut().flat_map(|effects| std::mem::take(&mut effects.wait_keys))));
         Ok(effects)}).await.map_err(storage_error)?;
     control.apply_effects(effects).await;

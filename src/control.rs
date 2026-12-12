@@ -461,6 +461,7 @@ impl Control {
         store.usage_diagnostics = Some(owner.diagnostics.clone());
         store.index.set_diagnostics(owner.diagnostics.clone());
         let index = store.index.clone();
+        let replay = store.replay_cache.clone();
         let owner_lifetime = CancellationToken::new();
         let compactor = crate::compaction::Compactor::with_clients(
             owner.db.clone(),
@@ -509,7 +510,7 @@ impl Control {
             compact_tasks: Mutex::new(HashMap::new()),
             shell: ShellSupervisor::new(&config),
             agent_handlers: agent_handlers::AgentHandlers::default(),
-            replay: replay::ReplayCache::new(config.cache.history_bytes),
+            replay,
             data_dir: owner.loaded.data_dir.clone(),
             endpoint: owner.endpoint.clone(),
             live: Arc::new(LiveRegistry::default()),
@@ -1573,11 +1574,7 @@ impl Control {
                 .await;
         }
         for thread in effects.changed_threads {
-            if effects.clock_published {
-                self.notify_thread_changed(&thread, false);
-            } else {
-                self.changed(&thread);
-            }
+            self.notify_thread_changed(&thread, false);
         }
         for thread in effects.compact_threads {
             self.queue_compact(thread).await;
@@ -1589,7 +1586,7 @@ impl Control {
             }
         }
         for thread in effects.quiet_wake_threads {
-            self.changed(&thread);
+            self.notify_thread_changed(&thread, false);
             self.kick_quiet(thread).await;
         }
     }
