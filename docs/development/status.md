@@ -1,5 +1,10 @@
 # Development status
 
+## Core v0.27.0 freeze checkpoint
+
+No Core Issues landed in this interval. Main prepares v0.27.0 on the approved freeze cut, with release notes and acceptance records; this is a release candidate, not a published release.
+
+
 ## Bounded Thread summary after-images (#638)
 
 An eligible pending `events.wait` can receive a bounded canonical `ThreadSummary` image with a committed Thread-change hint. Clients can update an already-loaded same-scope row without an immediate read; images are neither cached nor replayed, and hints without an image do not imply deletion. The change clock remains the ordering source, with bounded reads needed to establish a baseline or recover gaps. History, files, child totals, and client-specific payloads remain outside the image.
