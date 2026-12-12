@@ -458,22 +458,31 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          source = Path('docs', f"release-{os.environ['RELEASE_TAG']}.md")
+          if not source.is_file():
+              raise SystemExit(f"Cannot publish: missing release notes {source} in the tagged commit")
+          notes = source.read_bytes()
+          if re.search(rb'^[ \t]*Held:', notes, re.IGNORECASE | re.MULTILINE):
+              raise SystemExit(f"Cannot publish: {source} is marked Held:")
+          if not notes.strip():
+              raise SystemExit(f"Cannot publish: release notes {source} are empty")
+
+          separator = b'\n' if notes.endswith(b'\n') else b'\n\n'
+          marker = b'<!-- shellboy-release-provenance -->\n'
+          evidence = Path('release-evidence.txt').read_bytes()
+          Path('release-notes.txt').write_bytes(notes + separator + marker + evidence)
+          PY
           # A failed upload leaves a draft, which a rerun may safely resume.
           # Published releases are immutable here; never silently replace their binaries.
           if gh release view "$RELEASE_TAG" --json isDraft > release-state.json; then
             python -c 'import json; assert json.load(open("release-state.json"))["isDraft"], "Release is already published"'
           else
-            gh release create "$RELEASE_TAG" --verify-tag --draft --title "Shellboy $RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" --verify-tag --draft --title "Shellboy $RELEASE_TAG"
           fi
-          gh release view "$RELEASE_TAG" --json body --jq .body > release-notes.txt
-          python3 - <<'PY'
-          from pathlib import Path
-          notes = Path('release-notes.txt').read_text(encoding='utf-8')
-          marker = '<!-- shellboy-release-provenance -->'
-          notes = notes.split(marker, 1)[0].rstrip()
-          evidence = Path('release-evidence.txt').read_text(encoding='utf-8')
-          Path('release-notes.txt').write_text(f'{notes}\n\n{marker}\n{evidence}', encoding='utf-8')
-          PY
           gh release upload "$RELEASE_TAG" dist/* --clobber
           gh release edit "$RELEASE_TAG" --notes-file release-notes.txt --draft=false
 
