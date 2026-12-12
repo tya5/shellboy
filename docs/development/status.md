@@ -5,10 +5,6 @@
 Every live event that becomes a saved History node now carries the exact node identity clients use to reconcile it, including attachment input status and exclusion notices. Clients can replace the live item with its committed History row by identity, without guessing or showing duplicates; the event stream remains bounded and ordered by Core's change clock.
 
 
-## Main update since the previous status checkpoint
-
-No Core Issues landed in this interval. The release workflow now publishes release notes from the tagged source; the v0.26.0 draft notes were removed from main. This records the workflow change, not a claim about release publication.
-
 
 ## Main update since the previous status checkpoint
 
