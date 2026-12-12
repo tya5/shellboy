@@ -56,6 +56,7 @@ record!(ThreadListPage {
     filters: ThreadListFilters,
     #[serde(skip_serializing_if = "Option::is_none")] next_cursor: Option<String>,
     read_sequence: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")] change_cursor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] root_count: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")] root_count_exact: Option<bool>,
 });

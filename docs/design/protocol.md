@@ -957,6 +957,36 @@ the owner keeps nothing per client. The call holds one [wait permit](#ipc-admiss
 returns on a matching change, timeout, caller disconnect or owner shutdown, and is
 cancellable by the shared runtime-observation wrapper. Models may call it.
 
+### Canonical Thread summary after-images (#638)
+
+Owners advertising `events.thread_summary` can include `changes[].summary`.
+It is a complete `ThreadSummary` for that `thread_id`, in the canonical exact-ID
+`thread.list` projection (default archive mode, no root/state restriction or
+activity/descendant enrichment). When absent, the entry remains a hint; absence
+is **not** evidence of deletion. Receipt mutations publish on the serialized DB
+writer after commit, before another write can overtake projection. The clock
+keeps one mark per key, so a newer hint replaces any older image. Other publishers
+stay hint-only. No DB reads run in `events.wait` or under the clock lock.
+
+The writer tries at most eight keys per mutation; optional projection has a
+SQLite progress budget and an encoded limit of 4 KiB per image. If a row is absent
+or the projection cannot produce a bounded image, its ordinary hint still
+advances the clock. Count-only child totals, enriched descendants, History and
+file contents continue to use their own bounded reads.
+
+The canonical exact-ID `thread.list` can return `change_cursor`, an opaque fence
+from the **same** change clock for its SQLite snapshot. An unfenced read (including
+a clock advance while pinning the snapshot) cannot establish coverage. Subscribe
+with that cursor and the same Thread scope. Do not use `read_sequence` as an
+event cursor. For covered, already-loaded keys, replace the row from the image
+without re-reading it. Apply only in the current owner/epoch/scope, drain `more`,
+and do not let an older read overwrite a newer accepted image. Sequence holes are
+normal because the clock coalesces and filters. A resync, reconnect without proven
+continuity, scope change or missing baseline requires requalifying bounded reads;
+no image proves membership of a filtered/sorted page or an unloaded row. Keep the
+last accepted same-scope display while requalifying. Numeric child totals remain
+hints; they would need a fence and budget for their own shape before being pushed.
+
 Protocol 7 adds required `config_changed: bool` to the strict `EventsWaitResult`.
 `ChangeClock` retains only the newest global config change sequence, separately
 from its bounded per-Thread entries. Every caller compares that entry with its own

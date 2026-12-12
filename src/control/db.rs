@@ -124,6 +124,8 @@ pub struct MutationResult {
     pub result: Value,
     /// Publish committed metadata without starting or resuming a driver.
     pub changed_threads: Vec<String>,
+    /// The receipt writer has already recorded these changed Threads on the clock.
+    pub(super) clock_published: bool,
     /// Notify a driver without interrupting its foreground shell/tool group.
     pub quiet_wake_threads: Vec<String>,
     pub stop_runs: Vec<String>,
@@ -1475,6 +1477,22 @@ impl Store {
             tx.commit().map_err(sql_error)?;
         }
         if let Ok(result) = &mut outcome {
+            // Keep image construction and publication on the serialized writer, after
+            // commit and before another write can overtake the captured state.
+            const MAX_IMAGE_KEYS_PER_MUTATION: usize = 8;
+            let materialize = result.changed_threads.len() <= MAX_IMAGE_KEYS_PER_MUTATION;
+            for thread in &result.changed_threads {
+                let image = materialize
+                    .then(|| {
+                        crate::storage::with_optional_writer_read_budget(32, || {
+                            thread_list::event_summary(connection, thread)
+                        })
+                    })
+                    .flatten()
+                    .and_then(super::change_clock::SummaryImage::bounded);
+                self.change_clock.record_committed_summary(thread, image);
+            }
+            result.clock_published = true;
             for run in &result.stop_runs {
                 self.change_clock.retire_run_reply(run);
             }
@@ -1575,6 +1593,9 @@ impl Store {
                 self.project_thread_details(&mut details, false);
                 let mut result = MutationResult::value(details)?;
                 result.changed_threads.push(id);
+                result
+                    .changed_threads
+                    .extend(args.parent_thread_id.iter().cloned());
                 Ok(result)
             }
             Command::ThreadFork(args) => {
@@ -1727,7 +1748,29 @@ impl Store {
                 let thread = target(args.thread_id.as_deref(), caller)?;
                 MutationResult::value(super::schedule::list(tx, &thread, false)?)
             }
-            Command::ThreadList(args) => MutationResult::value(thread_list(tx, args)?),
+            Command::ThreadList(args) => {
+                // Pin the SQLite snapshot between two observations of the same clock.
+                // The clock is never held during SQLite I/O. Newer committed images
+                // cannot overtake one another on the serialized writer.
+                let fence = if thread_list::is_summary_baseline(args) {
+                    let before = self.change_clock.head();
+                    tx.query_row("SELECT EXISTS(SELECT 1 FROM thread)", [], |_| Ok(()))
+                        .map_err(sql_error)?;
+                    (self.change_clock.head() == before).then_some(before)
+                } else {
+                    None
+                };
+                let mut page = thread_list(tx, args)?;
+                page.change_cursor = fence.map(|seq| {
+                    EventCursor {
+                        v: 1,
+                        instance_id: self.instance_id.clone(),
+                        seq,
+                    }
+                    .encode()
+                });
+                MutationResult::value(page)
+            }
             Command::ThreadTags(args) => MutationResult::value(tags::names(tx, args)?),
             Command::ThreadCwds(args) => MutationResult::value(tags::cwds(tx, args)?),
             Command::ThreadSet(args) => {
@@ -3776,6 +3819,7 @@ fn retry_run(
         revised_reply_thread: None,
         result: serde_json::to_value(run_details(tx, id)?).unwrap(),
         changed_threads: vec![],
+        clock_published: false,
         quiet_wake_threads: vec![details.thread_id],
         stop_runs: vec![],
         deleted_threads: vec![],

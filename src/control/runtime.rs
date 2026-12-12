@@ -1161,14 +1161,14 @@ impl Control {
         _disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
         // Shutdown and caller disconnect cancel this future in `runtime_observation`.
-        use super::change_clock::Poll;
+        use super::change_clock::{Poll, ThreadChange};
         let include_text = args.include_text;
         let include_reasoning_activity = args.include_reasoning_activity;
         let include_output = args.include_output;
         struct Page {
             status: EventsWaitStatus,
             seq: u64,
-            changes: Vec<(String, u64)>,
+            changes: Vec<ThreadChange>,
             more: bool,
             marks: [bool; 3],
             text: Vec<shellboy_protocol::event_reply::EventLiveText>,
@@ -1193,7 +1193,11 @@ impl Control {
                     changes: page
                         .changes
                         .into_iter()
-                        .map(|(thread_id, seq)| EventChange { thread_id, seq })
+                        .map(|(thread_id, seq, summary)| EventChange {
+                            thread_id,
+                            seq,
+                            summary: summary.as_deref().cloned(),
+                        })
                         .collect(),
                     more: page.more,
                     config_changed,

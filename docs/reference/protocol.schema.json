@@ -3,6 +3,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "capabilities": [
     "events.reasoning_activity",
+    "events.thread_summary",
     "history.window.placement",
     "id.resolve",
     "operation.cancel",
@@ -4902,6 +4903,16 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "thread_id": {
           "type": "string"
@@ -11397,6 +11408,12 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "change_cursor": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -24615,6 +24632,12 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "change_cursor": {
+          "type": [
+            "string",
             "null"
           ]
         },

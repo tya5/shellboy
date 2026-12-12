@@ -25,10 +25,22 @@ use shellboy_protocol::event_reply::EventShellPlacementChange;
 use shellboy_protocol::event_reply::EventTextDelta;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 pub(crate) const MAX_CHANGE_THREADS: usize = 4096;
+const MAX_SUMMARY_BYTES: usize = 4 * 1024;
+use shellboy_protocol::thread_reply::ThreadSummary;
+
+pub(super) struct SummaryImage(Arc<ThreadSummary>);
+impl SummaryImage {
+    pub(super) fn bounded(summary: ThreadSummary) -> Option<Self> {
+        (serde_json::to_vec(&summary).ok()?.len() <= MAX_SUMMARY_BYTES)
+            .then(|| Self(Arc::new(summary)))
+    }
+}
+
+pub(super) type ThreadChange = (String, u64, Option<Arc<ThreadSummary>>);
 // A hard count bound. Eviction advances the live cursor floor so clients resync
 // from saved history instead of guessing which attempt was discarded.
 const MAX_ATTEMPT_ENDS: usize = 256;
@@ -45,6 +57,7 @@ const _: () = assert!(
     MAX_LIVE_TEXT_ATTEMPTS
         * (MAX_ATTEMPT_TEXT_BYTES + MAX_OPAQUE_TOKEN_BYTES)
         * JSON_WORST_EXPANSION
+        + MAX_EVENT_CHANGES * MAX_SUMMARY_BYTES
         + 1024 * 1024
         <= MAX_FRAME_BYTES
 );
@@ -96,7 +109,7 @@ struct Inner {
     index_changed_seq: Option<u64>,
     retention_changed_seq: Option<u64>,
     by_thread: HashMap<String, u64>,
-    by_seq: BTreeMap<u64, String>,
+    by_seq: BTreeMap<u64, (String, Option<Arc<ThreadSummary>>)>,
     /// Latest committed-output sequence per execution, with its Thread.
     output_by_execution: HashMap<String, u64>,
     /// Seq -> (Thread, execution, saved output time).
@@ -143,7 +156,7 @@ pub(crate) enum Poll {
         reasoning_activity: Vec<EventReasoningActivity>,
     },
     Ready {
-        changes: Vec<(String, u64)>,
+        changes: Vec<ThreadChange>,
         more: bool,
         /// Position to continue from: last returned change when `more`, else the head.
         cursor: u64,
@@ -301,19 +314,35 @@ impl ChangeClock {
         self.record_change(thread_id, false);
     }
     pub(super) fn record_change(&self, thread_id: &str, recovery: bool) {
-        self.record_thread_change(thread_id, recovery, None);
+        self.record_thread_change(thread_id, recovery, None, None);
     }
     pub(super) fn record_shell_placement(&self, thread_id: &str, execution_id: &str) {
-        self.record_thread_change(thread_id, false, Some(execution_id));
+        self.record_thread_change(thread_id, false, Some(execution_id), None);
     }
-    fn record_thread_change(&self, thread_id: &str, recovery: bool, execution_id: Option<&str>) {
+    pub(super) fn record_committed_summary(&self, thread_id: &str, summary: Option<SummaryImage>) {
+        self.record_thread_change(thread_id, false, None, summary);
+    }
+
+    pub(super) fn head(&self) -> u64 {
+        self.lock().seq
+    }
+
+    fn record_thread_change(
+        &self,
+        thread_id: &str,
+        recovery: bool,
+        execution_id: Option<&str>,
+        summary: Option<SummaryImage>,
+    ) {
         let mut inner = self.lock();
         inner.seq += 1;
         let seq = inner.seq;
         if let Some(old) = inner.by_thread.insert(thread_id.to_owned(), seq) {
             inner.by_seq.remove(&old);
         }
-        inner.by_seq.insert(seq, thread_id.to_owned());
+        inner
+            .by_seq
+            .insert(seq, (thread_id.to_owned(), summary.map(|image| image.0)));
         let old_floor = inner.floor;
         if recovery {
             inner.recovery.push_back(EventRecoveryTransition {
@@ -339,7 +368,7 @@ impl ChangeClock {
             }
         }
         while inner.by_thread.len() > self.cap {
-            let Some((evicted, thread)) = inner.by_seq.pop_first() else {
+            let Some((evicted, (thread, _))) = inner.by_seq.pop_first() else {
                 break;
             };
             inner.by_thread.remove(&thread);
@@ -935,7 +964,7 @@ impl ChangeClock {
         }
         let mut changes = Vec::new();
         let mut more = false;
-        for (seq, thread) in inner.by_seq.range(after + 1..) {
+        for (seq, (thread, summary)) in inner.by_seq.range(after + 1..) {
             if !filter.is_empty() && !filter.iter().any(|wanted| wanted == thread) {
                 continue;
             }
@@ -943,10 +972,10 @@ impl ChangeClock {
                 more = true;
                 break;
             }
-            changes.push((thread.clone(), *seq));
+            changes.push((thread.clone(), *seq, summary.clone()));
         }
         let mut cursor = if more {
-            changes.last().map_or(inner.seq, |(_, seq)| *seq)
+            changes.last().map_or(inner.seq, |(_, seq, _)| *seq)
         } else {
             inner.seq
         };
@@ -969,7 +998,7 @@ impl ChangeClock {
                 .last()
                 .expect("nonempty recovery page")
                 .seq;
-            changes.retain(|(_, seq)| *seq <= cursor);
+            changes.retain(|(_, seq, _)| *seq <= cursor);
             more = true;
         }
         let mut output = Vec::new();
@@ -982,7 +1011,7 @@ impl ChangeClock {
                 }
                 if output.len() == MAX_EVENT_CHANGES {
                     cursor = output.last().map_or(cursor, |last: &EventOutput| last.seq);
-                    changes.retain(|(_, seq)| *seq <= cursor);
+                    changes.retain(|(_, seq, _)| *seq <= cursor);
                     recovery_transitions.retain(|event| event.seq <= cursor);
                     more = true;
                     break;
@@ -1014,7 +1043,7 @@ impl ChangeClock {
                 .last()
                 .expect("nonempty shell placement page")
                 .seq;
-            changes.retain(|(_, seq)| *seq <= cursor);
+            changes.retain(|(_, seq, _)| *seq <= cursor);
             recovery_transitions.retain(|event| event.seq <= cursor);
             output.retain(|event| event.seq <= cursor);
             more = true;
@@ -1221,7 +1250,11 @@ mod tests {
                 more,
                 cursor,
                 ..
-            }) => (changes, more, cursor),
+            }) => (
+                changes.into_iter().map(|(id, seq, _)| (id, seq)).collect(),
+                more,
+                cursor,
+            ),
             _ => panic!("expected ready"),
         }
     }
@@ -2040,7 +2073,7 @@ mod tests {
             panic!("expected final page")
         };
         assert!(!more);
-        assert!(changes.iter().any(|(_, seq)| *seq == end_seq));
+        assert!(changes.iter().any(|(_, seq, _)| *seq == end_seq));
         assert!(
             reasoning_activity.is_empty(),
             "ended attempt appeared before its end cursor"
@@ -2084,9 +2117,10 @@ mod tests {
             changes: changes
                 .into_iter()
                 .map(
-                    |(thread_id, seq)| shellboy_protocol::event_reply::EventChange {
+                    |(thread_id, seq, summary)| shellboy_protocol::event_reply::EventChange {
                         thread_id,
                         seq,
+                        summary: summary.as_deref().cloned(),
                     },
                 )
                 .collect(),
