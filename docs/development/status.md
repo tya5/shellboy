@@ -1,5 +1,10 @@
 # Development status
 
+## Main update since the previous status checkpoint
+
+No Core Issues landed in this interval. Core v0.26.0 was prepared on its approved freeze cut, with the exact source base recorded; the release has not been published. Main's subsequent advance is status-only.
+
+
 ## Recent main updates (#631, #633)
 
 - **Shorter CI tests (#631):** The #629 cleanup continues by removing or simplifying remaining slow internal witnesses while retaining small public-outcome checks and controlled-clock behavior; the goal is to keep tests to a few seconds without skipping coverage.
