@@ -4,12 +4,14 @@ use shellboy::{
         CLI_CONTRACT_VERSION, Cli, CliCommand, DiagnosticFamily, ProtocolCommand,
         command_with_stability,
     },
-    config::{PathEnvironment, resolve_cli_data_dir},
     ipc,
     protocol::{ApiError, ErrorCode, Origin, Response},
 };
 use shellboy_tui::ui_action::UiAction;
 use std::{io::IsTerminal, path::Path, process::ExitCode};
+
+#[path = "main/owner_selection.rs"]
+mod owner_selection;
 
 fn print_error(error: ApiError, operation: Option<String>) -> ExitCode {
     let operation = operation.filter(|id| !id.trim().is_empty()).or_else(|| {
@@ -245,21 +247,13 @@ fn main() -> ExitCode {
             }
         }
         Some(CliCommand::Shutdown) => {
-            let data = match resolve_cli_data_dir(
+            let data = match owner_selection::resolve(
                 cli.data_dir.as_deref(),
-                &PathEnvironment::current(),
+                cli.config.as_deref(),
                 &cwd,
             ) {
                 Ok(data) => data,
-                Err(_) => {
-                    return print_error(
-                        ApiError::new(
-                            ErrorCode::InvalidArgument,
-                            "Cannot resolve shutdown data directory",
-                        ),
-                        cli.operation_id,
-                    );
-                }
+                Err(error) => return print_error(error, cli.operation_id),
             };
             match runtime.block_on(ipc::shutdown_owner(&data, cli.operation_id.clone())) {
                 Ok(response) => match serde_json::to_value(response) {
@@ -273,17 +267,13 @@ fn main() -> ExitCode {
             }
         }
         Some(CliCommand::Exec(options)) => {
-            let data = match resolve_cli_data_dir(
+            let data = match owner_selection::resolve(
                 cli.data_dir.as_deref(),
-                &PathEnvironment::current(),
+                cli.config.as_deref(),
                 &cwd,
             ) {
                 Ok(data) => data,
-                Err(_) => {
-                    return emit_exec(shellboy::exec_client::Outcome::input(
-                        "Cannot resolve owner data directory",
-                    ));
-                }
+                Err(error) => return cli_argument_error(error, DiagnosticFamily::Exec),
             };
             emit_exec(runtime.block_on(shellboy::exec_client::execute(
                 options,
@@ -293,16 +283,13 @@ fn main() -> ExitCode {
             )))
         }
         Some(CliCommand::Chat(mut options)) => {
-            let data = match resolve_cli_data_dir(
+            let data = match owner_selection::resolve(
                 cli.data_dir.as_deref(),
-                &PathEnvironment::current(),
+                cli.config.as_deref(),
                 &cwd,
             ) {
                 Ok(data) => data,
-                Err(_) => {
-                    eprintln!("Cannot resolve owner data directory");
-                    return ExitCode::from(2);
-                }
+                Err(error) => return print_error(error, cli.operation_id),
             };
             let (signal, interrupts) = tokio::sync::mpsc::channel(4);
             let stdin_is_tty = std::io::stdin().is_terminal();
@@ -471,8 +458,7 @@ fn main() -> ExitCode {
             command: shellboy::docs::DocsCommand::Read(command),
         }) => {
             let data =
-                resolve_cli_data_dir(cli.data_dir.as_deref(), &PathEnvironment::current(), &cwd)
-                    .map_err(|error| ApiError::new(ErrorCode::ConfigInvalid, error.to_string()));
+                owner_selection::resolve(cli.data_dir.as_deref(), cli.config.as_deref(), &cwd);
             let caller = data.as_ref().ok().and_then(|data| origin(data));
             standalone_response(
                 runtime.block_on(shellboy::docs::read_from_owner(command, data, caller)),
@@ -485,12 +471,8 @@ fn main() -> ExitCode {
             command: shellboy::cli::ThreadCommand::Export(options),
         }) => {
             match runtime.block_on(async {
-                let data_dir = resolve_cli_data_dir(
-                    cli.data_dir.as_deref(),
-                    &PathEnvironment::current(),
-                    &cwd,
-                )
-                .map_err(|error| ApiError::new(ErrorCode::ConfigInvalid, error.to_string()))?;
+                let data_dir =
+                    owner_selection::resolve(cli.data_dir.as_deref(), cli.config.as_deref(), &cwd)?;
                 shellboy::thread_export::execute(options, &data_dir, origin(&data_dir)).await
             }) {
                 Ok(result) => standalone_response(
@@ -642,8 +624,7 @@ async fn run_owner(cli: Cli, cwd: &Path) -> ExitCode {
     );
     let result = async {
         let data_dir =
-            resolve_cli_data_dir(cli.data_dir.as_deref(), &PathEnvironment::current(), cwd)
-                .map_err(|e| ApiError::new(ErrorCode::ConfigInvalid, e.to_string()))?;
+            owner_selection::resolve(cli.data_dir.as_deref(), cli.config.as_deref(), cwd)?;
         let result = async {
             let caller_origin = origin(&data_dir);
             if let Some(CliCommand::Message {

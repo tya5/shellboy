@@ -4,7 +4,7 @@ use std::process::Command;
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn socket_environment_bypasses_metadata_but_never_overrides_another_data_directory() {
+async fn explicit_owner_selection_refuses_conflicting_inherited_route_before_dispatch() {
     use shellboy::{app::Endpoint, protocol::Response};
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
@@ -43,36 +43,87 @@ async fn socket_environment_bypasses_metadata_but_never_overrides_another_data_d
             ));
         }
     });
-    for (directory, instance, expected) in [
+    let matching_config = root.path().join("first.toml");
+    let conflicting_config = root.path().join("second.toml");
+    std::fs::write(&matching_config, "data_dir = 'first'\n").unwrap();
+    std::fs::write(&conflicting_config, "data_dir = 'second'\n").unwrap();
+    for (flag, selected, instance, expected) in [
         (
+            "--data-dir",
             &first.loaded.data_dir,
-            endpoint.instance_id.as_str(),
-            Some("first"),
+            Some(endpoint.instance_id.as_str()),
+            "first",
         ),
         (
+            "--data-dir",
             &second.loaded.data_dir,
-            endpoint.instance_id.as_str(),
-            Some("second"),
+            Some(endpoint.instance_id.as_str()),
+            "mismatch",
         ),
-        (&first.loaded.data_dir, "wrong-instance", None),
+        (
+            "--config",
+            &matching_config,
+            Some(endpoint.instance_id.as_str()),
+            "first",
+        ),
+        (
+            "--config",
+            &conflicting_config,
+            Some(endpoint.instance_id.as_str()),
+            "mismatch",
+        ),
+        (
+            "--data-dir",
+            &first.loaded.data_dir,
+            Some("wrong-instance"),
+            "stale",
+        ),
+        ("--data-dir", &second.loaded.data_dir, None, "second"),
     ] {
-        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
-            .arg("--data-dir")
-            .arg(directory)
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"));
+        child
+            .arg(flag)
+            .arg(selected)
             .args(["thread", "list"])
+            .current_dir(root.path())
             .env("SHELLBOY_DATA_DIR", &first.loaded.data_dir)
-            .env("SHELLBOY_SOCKET", &endpoint.address)
-            .env("SHELLBOY_INSTANCE_ID", instance)
-            .output()
-            .await
-            .unwrap();
+            .env_remove("SHELLBOY_ORIGIN_TOKEN")
+            .env_remove("SHELLBOY_SOCKET")
+            .env_remove("SHELLBOY_INSTANCE_ID");
+        if let Some(instance) = instance {
+            child
+                .env("SHELLBOY_SOCKET", &endpoint.address)
+                .env("SHELLBOY_INSTANCE_ID", instance);
+        }
+        let output = child.output().await.unwrap();
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-        if let Some(expected) = expected {
-            assert!(output.status.success(), "{value}");
-            assert_eq!(value["result"]["owner"], expected);
-        } else {
-            assert!(!output.status.success());
-            assert_eq!(value["error"]["code"], "protocol_mismatch");
+        match expected {
+            "mismatch" => {
+                assert!(!output.status.success(), "{value}");
+                assert_eq!(value["error"]["code"], "invalid_argument");
+                let details = &value["error"]["details"];
+                assert_eq!(details["reason"], "owner_selection_mismatch");
+                assert_eq!(details["explicit_flag"], flag);
+                assert_eq!(
+                    details["explicit_data_dir"],
+                    second.loaded.data_dir.to_str().unwrap()
+                );
+                assert_eq!(
+                    details["inherited_data_dir"],
+                    first.loaded.data_dir.to_str().unwrap()
+                );
+                assert_eq!(details["inherited_instance_id"], endpoint.instance_id);
+                assert_eq!(details["request_may_have_been_applied"], false);
+                assert!(value.get("operation_id").is_none(), "{value}");
+            }
+            "stale" => {
+                assert!(!output.status.success(), "{value}");
+                assert_eq!(value["error"]["code"], "protocol_mismatch");
+            }
+            owner => {
+                assert!(output.status.success(), "{value}");
+                assert_eq!(value["result"]["owner"], owner);
+            }
         }
     }
     first_server.shutdown().await.unwrap();
@@ -81,6 +132,36 @@ async fn socket_environment_bypasses_metadata_but_never_overrides_another_data_d
     let _ = replies.await;
     first.shutdown().await.unwrap();
     second.shutdown().await.unwrap();
+}
+
+#[test]
+fn explicit_owner_selection_refuses_inherited_instance_without_a_socket() {
+    let root = tempfile::tempdir().unwrap();
+    let explicit = root.path().join("disposable");
+    let inherited = root.path().join("inherited");
+    let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .arg("--data-dir")
+        .arg(&explicit)
+        .args(["status"])
+        .env("SHELLBOY_DATA_DIR", &inherited)
+        .env_remove("SHELLBOY_SOCKET")
+        .env("SHELLBOY_INSTANCE_ID", "inherited-instance")
+        .output()
+        .unwrap();
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(!output.status.success(), "{value}");
+    assert_eq!(
+        value["error"]["details"]["reason"],
+        "owner_selection_mismatch"
+    );
+    assert_eq!(
+        value["error"]["details"]["explicit_data_dir"],
+        explicit.to_str().unwrap()
+    );
+    assert_eq!(
+        value["error"]["details"]["inherited_data_dir"],
+        inherited.to_str().unwrap()
+    );
 }
 
 #[test]
