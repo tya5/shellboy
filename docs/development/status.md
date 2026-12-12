@@ -2,6 +2,11 @@
 
 ## Main update since the previous status checkpoint
 
+No Core Issues landed in this interval. The only intervening main change adjusts the response-retry connection-probe fixture to start on a timer boundary; it does not change product behavior.
+
+
+## Main update since the previous status checkpoint
+
 No Core Issues landed in this interval. Core v0.26.0 was prepared on its approved freeze cut, with the exact source base recorded; the release has not been published. Main's subsequent advance is status-only.
 
 
