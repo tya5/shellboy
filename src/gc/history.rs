@@ -67,7 +67,7 @@ pub(super) fn history_step(
     // Keep the last candidate identified until this unit commits: a budget
     // interrupt may arrive while writing the cursor, after its work finished.
     let mut keys = Vec::new();
-    let mut parents = Vec::new();
+    let mut committed = Vec::new();
     match progress.stage {
         Stage::Reset => clean_marks(&tx, job, &mut progress, &mut report, batch, candidate, keep)?,
         Stage::Receipts => receipts_step(
@@ -77,7 +77,7 @@ pub(super) fn history_step(
             batch,
             candidate,
             keep,
-            (&mut keys, &mut parents),
+            (&mut keys, &mut committed),
         )?,
         Stage::Instructions => {
             instructions_step(&tx, &mut progress, &mut report, batch, candidate, keep)?
@@ -107,7 +107,9 @@ pub(super) fn history_step(
     }
     tx.commit().map_err(sql_error)?;
     if let Some(clock) = clock {
-        clock.record_committed(parents.iter().map(String::as_str), |_| None);
+        clock.record_committed(committed.iter().map(String::as_str), |id| {
+            crate::control::db::committed_summary(db, id)
+        });
     }
     wakes.publish(keys);
     Ok(report)
@@ -123,7 +125,7 @@ fn receipts_step(
     batch: usize,
     candidate: &std::sync::Mutex<Option<String>>,
     keep: Option<&str>,
-    (keys, parents): (&mut Vec<Key>, &mut Vec<String>),
+    (keys, committed): (&mut Vec<Key>, &mut Vec<String>),
 ) -> Result<()> {
     let rows=tx.prepare("SELECT rowid,id,octet_length(sender_json)+COALESCE(octet_length(result_json),0) FROM receipt WHERE rowid>?1 AND rowid<=?2 ORDER BY rowid LIMIT ?3").map_err(sql_error)?
         .query_map(params![progress.last_rowid,progress.receipt_horizon,batch as i64],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))) .map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
@@ -141,7 +143,7 @@ fn receipts_step(
         // Persist recipient-deleted outcome before any payload/receipt sweep.
         // The reply state guard makes restart/replay idempotent.
         if let Some(thread) =
-            crate::control::reply::deleted_recipient_receipt_tx(tx, id, &at, keys, parents)
+            crate::control::reply::deleted_recipient_receipt_tx(tx, id, &at, keys, committed)
                 .map_err(sql_error)?
         {
             wake_threads.insert(thread);
@@ -514,11 +516,23 @@ fn finish_step(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn committed_receipt_unarchive_marks_parent_even_if_next_unit_fails() {
-        let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        db.execute_batch(r#"
+    #[tokio::test]
+    async fn parent_wait_sees_committed_gc_summary_even_if_the_next_unit_fails() {
+        use crate::protocol::{Command, EventsWaitArgs, Request, ThreadListArgs};
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, "").unwrap();
+        let owner = crate::app::DataOwner::start(
+            Some(config),
+            Some(root.path().join("data")),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
+        let control = crate::control::Control::new(&owner, root.path().into());
+        control.keep_maintenance_signals_for_test();
+        owner.db.call(|db| {
+            db.execute_batch(r#"
             INSERT INTO thread(id,parent_thread_id,cwd,agents_path,profile_id,model_id,updated_at,archived_at,deleted_at) VALUES
                 ('parent',NULL,'/','','p','m','now',NULL,NULL),
                 ('sender','parent','/','','p','m','now','now',NULL),
@@ -527,28 +541,78 @@ mod tests {
             INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) VALUES
                 ('ask','ask','{"kind":"model","instance_id":"owner","thread_id":"sender","run_id":"r","turn_id":"t","execution_id":"e"}','recipient','ask','applied','now','{"reply":{"state":"pending"}}');
             INSERT INTO gc_job VALUES('job','history',0,NULL,'pending',NULL);
-        "#).unwrap();
-        let clock = crate::control::ChangeClock::standalone();
-        let before = clock.snapshot(&[], false, false).0;
-        let candidate = std::sync::Mutex::new(None);
-        let wakes = Wakes::default();
-        let step = |db: &mut Connection| {
-            history_step(db, "job", BATCH, &candidate, None, &wakes, Some(&clock))
+        "#)?;
+            Ok(())
+        }).await.unwrap();
+        control.gc.history_step("job").await.unwrap();
+        control.gc.history_step("job").await.unwrap();
+        let request = |command| {
+            let id = format!(
+                "{}:{}",
+                owner.operation_epoch.current(),
+                uuid::Uuid::new_v4()
+            );
+            Request::new(id, command)
         };
-        step(&mut db).unwrap(); // Start the job.
-        step(&mut db).unwrap(); // Finish resetting the mark set.
-        step(&mut db).unwrap(); // Commit the receipt outcome and unarchive.
-        db.execute_batch("CREATE TEMP TRIGGER fail_gc BEFORE UPDATE ON gc_job BEGIN SELECT RAISE(ABORT, 'later GC failure'); END;").unwrap();
-        assert!(step(&mut db).is_err());
-        assert!(clock.thread_position("parent") > before);
-        let archived: Option<String> = db
-            .query_row(
-                "SELECT archived_at FROM thread WHERE id='sender'",
-                [],
-                |row| row.get(0),
-            )
+        let baseline = control
+            .request(request(Command::ThreadList(ThreadListArgs {
+                thread_ids: Some(vec!["parent".into()]),
+                ..Default::default()
+            })))
+            .await
+            .result
             .unwrap();
-        assert_eq!(archived, None);
+        assert_eq!(baseline["items"][0]["has_children"], false);
+        let wait_args = EventsWaitArgs {
+            change_cursor: Some(baseline["change_cursor"].as_str().unwrap().into()),
+            thread_ids: vec!["parent".into()],
+            timeout_ms: 30_000,
+            include_text: false,
+            include_reasoning_activity: false,
+            include_output: false,
+        };
+        let mut wait = tokio::spawn({
+            let control = control.clone();
+            let request = request(Command::EventsWait(wait_args.clone()));
+            async move { control.request(request).await }
+        });
+        let wakes = owner.db.wait_wakes();
+        // This single-threaded fixture has no other subscribers. Registration
+        // completes synchronously before the wait next yields.
+        crate::test_watchdog::watchdog("parent wait is registered", async {
+            tokio::select! {
+                result = &mut wait => panic!("wait returned before the receipt commit: {result:?}"),
+                () = async { while wakes.is_empty() { tokio::task::yield_now().await; } } => {}
+            }
+        })
+        .await
+        .unwrap();
+        control.gc.history_step("job").await.unwrap();
+        owner.db.call(|db| {
+            db.execute_batch("CREATE TRIGGER fail_gc BEFORE UPDATE ON gc_job BEGIN SELECT RAISE(ABORT, 'later GC failure'); END;")?;
+            Ok(())
+        }).await.unwrap();
+        assert!(control.gc.history_step("job").await.is_err());
+        let page = crate::test_watchdog::watchdog("parent sees the committed GC change", wait)
+            .await
+            .unwrap()
+            .unwrap()
+            .result
+            .unwrap();
+        assert_eq!(page["changes"][0]["thread_id"], "parent");
+        assert_eq!(page["changes"][0]["summary"]["has_children"], true);
+        let resumed = control
+            .request(request(Command::EventsWait(EventsWaitArgs {
+                timeout_ms: 0,
+                ..wait_args
+            })))
+            .await
+            .result
+            .unwrap();
+        assert_eq!(resumed["changes"][0]["thread_id"], "parent");
+        assert!(resumed["changes"][0].get("summary").is_none());
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
     }
 
     #[test]

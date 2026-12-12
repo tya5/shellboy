@@ -54,6 +54,7 @@ struct Index {
 }
 struct Cursor {
     after: u64,
+    admission: u64,
     text: bool,
     notify: Arc<Notify>,
     summaries: Option<HashMap<u64, Arc<ThreadSummary>>>,
@@ -112,18 +113,30 @@ impl Wakes {
         subscription
     }
 
-    pub(in crate::control) fn wants_summary(&self, thread: &str, after: u64) -> bool {
+    pub(in crate::control) fn summary_page<'a>(
+        &self,
+        after: u64,
+        changes: impl Iterator<Item = &'a str>,
+        limit: usize,
+    ) -> (u64, Vec<(usize, &'a str)>) {
         let index = self.0.lock().unwrap();
-        [Key::Changed(None), Key::Changed(Some(thread.into()))]
-            .iter()
-            .filter_map(|key| index.by_key.get(key))
-            .flat_map(|subscribers| subscribers.keys())
-            .any(|id| {
-                index.cursors.get(id).is_some_and(|cursor| {
-                    cursor.after == after
-                        && cursor.summaries.as_ref().is_some_and(HashMap::is_empty)
+        let demanded = |key| {
+            index.by_key.get(&key).is_some_and(|subscribers| {
+                subscribers.keys().any(|id| {
+                    index.cursors.get(id).is_some_and(|cursor| {
+                        cursor.after == after
+                            && cursor.summaries.as_ref().is_some_and(HashMap::is_empty)
+                    })
                 })
             })
+        };
+        let all = demanded(Key::Changed(None));
+        let page = changes
+            .enumerate()
+            .filter(|(_, id)| all || demanded(Key::Changed(Some((*id).into()))))
+            .take(limit)
+            .collect();
+        (index.next, page)
     }
 
     /// One page of in-flight delivery per eligible wait, never replayed.
@@ -131,6 +144,7 @@ impl Wakes {
     pub(in crate::control) fn offer_summaries(
         &self,
         after: u64,
+        admission: u64,
         rows: Vec<(u64, Arc<ThreadSummary>)>,
     ) {
         if rows.is_empty() {
@@ -151,6 +165,7 @@ impl Wakes {
             {
                 if let Some(cursor) = cursors.get_mut(id)
                     && cursor.after == after
+                    && cursor.admission <= admission
                     && let Some(slot) = &mut cursor.summaries
                     && slot.len() < crate::protocol::MAX_EVENT_CHANGES
                 {
@@ -219,10 +234,17 @@ impl Subscription {
     }
 
     pub(in crate::control) fn cursor(&self, after: u64, text: bool, accept_summaries: bool) {
-        self.wakes.0.lock().unwrap().cursors.insert(
+        let mut index = self.wakes.0.lock().unwrap();
+        index.next = index
+            .next
+            .checked_add(1)
+            .expect("wait registration ID exhausted");
+        let admission = index.next;
+        index.cursors.insert(
             self.id,
             Cursor {
                 after,
+                admission,
                 text,
                 notify: self.notify.clone(),
                 summaries: accept_summaries.then(HashMap::new),

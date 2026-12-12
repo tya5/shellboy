@@ -404,7 +404,7 @@ fn ignore_tx(
         return Ok(false);
     }
     keys.push(Key::Reply(message.to_owned()));
-    if let Some(thread) = outcome_tx(db, message, sender, "ignored", at, parents)? {
+    if let Some((thread, true)) = outcome_tx(db, message, sender, "ignored", at, parents)? {
         wakes.push(thread);
     }
     Ok(true)
@@ -1041,7 +1041,7 @@ fn outcome_tx(
     state: &str,
     at: &str,
     parents: &mut Vec<String>,
-) -> rusqlite::Result<Option<String>> {
+) -> rusqlite::Result<Option<(String, bool)>> {
     let sender = crate::protocol::sender::from_saved(Some(raw_sender));
     if sender.kind != shellboy_protocol::sender::SenderKind::Model {
         return Ok(None);
@@ -1106,14 +1106,13 @@ fn outcome_tx(
     // Run stops first, the Thread's next runnable Turn admits it.
     db.execute("INSERT INTO event(id,target_thread_id,target_run_id,kind,payload_ref_json,created_at,source_json) VALUES(?1,?2,NULL,'reply_outcome',?3,?4,'{}')",params![id,thread,payload.to_string(),at])?;
     reopen_awaiting_tx(db, message, &thread, at)?;
-    if let Some(run) = run {
+    if let Some(run) = &run {
         db.execute(
             "INSERT INTO delivery(event_id,recipient_id,state) VALUES(?1,?2,'pending')",
             params![id, run],
         )?;
-        return Ok(Some(thread));
     }
-    Ok(None)
+    Ok(Some((thread, run.is_some())))
 }
 
 // Thread deletion handles at most this many receipts synchronously. The
@@ -1154,7 +1153,7 @@ pub(crate) fn deleted_threads_tx(
                 let saved: Value = serde_json::from_str(&saved)
                     .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                 if saved["to_human"] != true
-                    && let Some(thread) = outcome_tx(db, &message, &sender, "recipient_deleted", at, parents)?
+                    && let Some((thread, true)) = outcome_tx(db, &message, &sender, "recipient_deleted", at, parents)?
                 { wakes.insert(thread); }
                 db.execute("UPDATE thread SET revision=revision+1 WHERE id=?1", [target])?;
             }
@@ -1171,7 +1170,7 @@ pub(crate) fn deleted_recipient_receipt_tx(
     receipt: &str,
     at: &str,
     keys: &mut Vec<Key>,
-    parents: &mut Vec<String>,
+    committed: &mut Vec<String>,
 ) -> rusqlite::Result<Option<String>> {
     let row: Option<(String, String, String, String, String)> = db.query_row(
         concat!("SELECT r.message_node_id,r.sender_json,r.target_thread_id,COALESCE(r.result_json,'{}'),r.path_admission FROM receipt r JOIN thread t ON t.id=r.target_thread_id WHERE r.id=?1 AND ", open_reply!("r."), " AND t.deleted_at IS NOT NULL"),
@@ -1189,7 +1188,10 @@ pub(crate) fn deleted_recipient_receipt_tx(
         if saved["to_human"] != true {
             // outcome_tx stores the sender event and delivery atomically with
             // this receipt transition; dispatch occurs only after this commits.
-            wake = outcome_tx(db, &message, &sender, "recipient_deleted", at, parents)?;
+            if let Some((thread, should_wake)) = outcome_tx(db, &message, &sender, "recipient_deleted", at, committed)? {
+                if should_wake { wake = Some(thread.clone()); }
+                committed.push(thread);
+            }
         } else if admission == "admitted" {
             cancelled_notice_tx(db, &target, &message, at)?;
         }

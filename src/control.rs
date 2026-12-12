@@ -412,7 +412,7 @@ async fn maintenance_loop(
                             // these bounded, post-commit driver kicks are emitted.
                             for thread in report.reply_wake_threads {
                                 if let Some(control) = control.upgrade() {
-                                    control.changed(&thread);
+                                    control.notify_thread_changed(&thread, false);
                                     control.kick_quiet(thread).await;
                                 } else {
                                     return;

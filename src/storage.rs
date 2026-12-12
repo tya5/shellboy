@@ -1625,14 +1625,6 @@ where
     )
 }
 
-thread_local! {
-    static FOREGROUND_PROGRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(crate) fn foreground_progress_available() -> bool {
-    FOREGROUND_PROGRESS.get()
-}
-
 fn make_job<T, F>(operation: F) -> (Command, DbReply<T>)
 where
     T: Send + 'static,
@@ -1649,14 +1641,12 @@ where
                 }),
             )
             .is_ok();
-        FOREGROUND_PROGRESS.set(installed);
         let mut result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             operation(connection)
         })) {
             Ok(result) => result,
             Err(_) => Err(StorageError::JobPanicked),
         };
-        FOREGROUND_PROGRESS.set(false);
         if installed {
             let _ = connection.progress_handler(0, None::<fn() -> bool>);
         }
