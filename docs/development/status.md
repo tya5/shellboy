@@ -2,6 +2,11 @@
 
 ## Main update since the previous status checkpoint
 
+No Core Issues landed in this interval. The release workflow now publishes release notes from the tagged source; the v0.26.0 draft notes were removed from main. This records the workflow change, not a claim about release publication.
+
+
+## Main update since the previous status checkpoint
+
 No Core Issues landed in this interval. The only intervening main change adjusts the response-retry connection-probe fixture to start on a timer boundary; it does not change product behavior.
 
 
