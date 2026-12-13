@@ -748,6 +748,19 @@ impl ValidateArgument for EventsWaitArgs {
         if let Some(name) = &self.named_request_recipient {
             validate_recipient_name(name)?;
         }
+        if let Some(fence) = &self.named_request_fence {
+            let name = self
+                .named_request_recipient
+                .as_deref()
+                .ok_or_else(|| invalid("Named request fence requires an exact recipient"))?;
+            if self.change_cursor.is_none() {
+                return Err(invalid("Named request fence requires change_cursor"));
+            }
+            EventCursor::decode(&fence.page_cursor)?;
+            if let Some(unit) = &fence.unit_cursor {
+                super::decode_named_unit_cursor(name, unit)?;
+            }
+        }
         Ok(())
     }
 }

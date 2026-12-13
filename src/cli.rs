@@ -3075,6 +3075,7 @@ impl Cli {
                 include_output: a.output,
                 history_thread_ids: Vec::new(),
                 named_request_recipient: None,
+                named_request_fence: None,
             }),
             CliCommand::File {
                 command: FileCommand::Read(options),

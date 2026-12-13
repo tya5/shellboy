@@ -94,6 +94,7 @@ async fn marker_case(rollback: bool) {
                         include_output: true,
                         history_thread_ids: Vec::new(),
                         named_request_recipient: None,
+                        named_request_fence: None,
                     }),
                 ))
                 .await;

@@ -864,6 +864,7 @@ async fn stalled_permanent_error_body_is_not_retried() {
                             include_output: false,
                             history_thread_ids: Vec::new(),
                             named_request_recipient: None,
+                            named_request_fence: None,
                         }),
                     )
                     .await,
@@ -2384,6 +2385,7 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
                 include_output: false,
                 history_thread_ids: Vec::new(),
                 named_request_recipient: None,
+                named_request_fence: None,
             })
         };
         let cursor = request(&fixture.control, events(None)).await["change_cursor"]

@@ -1379,6 +1379,7 @@ async fn backfill_and_wait_for_space(
                 include_output: false,
                 history_thread_ids: Vec::new(),
                 named_request_recipient: None,
+                named_request_fence: None,
             }),
         )
         .await

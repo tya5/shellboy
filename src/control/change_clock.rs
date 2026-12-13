@@ -23,7 +23,10 @@ use shellboy_protocol::event_reply::EventReasoningActivity;
 use shellboy_protocol::event_reply::EventRecoveryTransition;
 use shellboy_protocol::event_reply::EventShellPlacementChange;
 use shellboy_protocol::event_reply::ThreadExecutionChange;
-use shellboy_protocol::event_reply::{EventTextDelta, NamedRequestChanges};
+use shellboy_protocol::event_reply::{
+    EventTextDelta, NamedFenceCoverage, NamedFencePosition, NamedRequestChanges,
+    NamedRequestFenceResult,
+};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, Mutex},
@@ -34,6 +37,20 @@ pub(super) const MAX_SUMMARY_BYTES: usize = 4 * 1024;
 use super::wait::wakes::{KeyedSummaries, SummaryScope};
 use shellboy_protocol::thread_reply::ActiveThreadSummary;
 
+pub(super) struct NamedFenceJoin {
+    pub page: u64,
+    pub unit: Option<u64>,
+}
+
+pub(super) struct SubscribedPage {
+    pub poll: Option<Poll>,
+    pub summaries: SummaryOffers,
+    pub named: Option<Arc<NamedRequestChanges>>,
+    pub named_unit: Option<u64>,
+    pub named_fence: Option<NamedRequestFenceResult>,
+    pub execution: Option<Arc<ThreadExecutionChange>>,
+}
+
 pub(super) struct SavedReplyEnd<'a> {
     pub attempt: &'a str,
     pub output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
@@ -41,12 +58,6 @@ pub(super) struct SavedReplyEnd<'a> {
 
 pub(super) type ThreadChange = (String, u64);
 pub(super) type SummaryOffers = HashMap<u64, Arc<ActiveThreadSummary>>;
-pub(super) struct SubscribedPage {
-    pub poll: Option<Poll>,
-    pub summaries: SummaryOffers,
-    pub named: Option<Arc<NamedRequestChanges>>,
-    pub execution: Option<Arc<ThreadExecutionChange>>,
-}
 // A hard count bound. Eviction advances the live cursor floor so clients resync
 // from saved history instead of guessing which attempt was discarded.
 const MAX_ATTEMPT_ENDS: usize = 256;
@@ -65,7 +76,7 @@ const BASE_EVENT_BYTES: usize = MAX_LIVE_TEXT_ATTEMPTS
     + MAX_EVENT_CHANGES * MAX_SUMMARY_BYTES
     + 1024 * 1024;
 const MAX_EVENT_HISTORY_BYTES: usize =
-    MAX_FRAME_BYTES - BASE_EVENT_BYTES - super::named_requests::MAX_NAMED_BYTES - 16 * 1024;
+    MAX_FRAME_BYTES - BASE_EVENT_BYTES - super::named_requests::MAX_NAMED_BYTES - 16 * 1024 - 2048;
 
 struct Delta {
     seq: u64,
@@ -1402,6 +1413,7 @@ impl ChangeClock {
         after: u64,
         args: &crate::protocol::EventsWaitArgs,
         subscription: &super::wait::wakes::Subscription,
+        join: Option<&NamedFenceJoin>,
     ) -> SubscribedPage {
         let inner = self.lock();
         let poll = inner.poll(
@@ -1430,6 +1442,7 @@ impl ChangeClock {
         } else {
             offers.clear();
         }
+        let mut named_unit = None;
         let named = args.named_request_recipient.as_ref().and_then(|name| {
             let Some(Poll::Ready { cursor, .. }) = &poll else {
                 return None;
@@ -1443,7 +1456,11 @@ impl ChangeClock {
             match inner.named_coverage(name, after, *cursor) {
                 NamedCoverage::Unchanged => None,
                 NamedCoverage::Eligible(seq) => {
-                    Some(subscription.named_snapshot(seq).unwrap_or_else(gap))
+                    let body = subscription.named_snapshot(seq).unwrap_or_else(gap);
+                    if !body.gap {
+                        named_unit = Some(seq);
+                    }
+                    Some(body)
                 }
                 NamedCoverage::Gap => Some(gap()),
             }
@@ -1465,11 +1482,19 @@ impl ChangeClock {
                 NamedCoverage::Gap => Some(gap()),
             }
         });
+        let named_fence = match (&poll, join, args.named_request_recipient.as_deref()) {
+            (Some(Poll::Ready { .. }), Some(join), Some(name)) => {
+                Some(inner.join_named_fence(name, after, join))
+            }
+            _ => None,
+        };
         SubscribedPage {
             poll,
             summaries: offers,
             named,
             execution,
+            named_unit,
+            named_fence,
         }
     }
 }
@@ -1513,6 +1538,30 @@ impl Inner {
             }
             _ => NamedCoverage::Unchanged,
         }
+    }
+
+    fn join_named_fence(
+        &self,
+        name: &str,
+        after: u64,
+        join: &NamedFenceJoin,
+    ) -> NamedRequestFenceResult {
+        use std::cmp::Ordering;
+        let (position, coverage) = match join.page.cmp(&after) {
+            Ordering::Equal => (NamedFencePosition::At, NamedFenceCoverage::Covered),
+            Ordering::Greater => (NamedFencePosition::After, NamedFenceCoverage::NotReached),
+            Ordering::Less => {
+                let coverage = match self.named_coverage(name, join.page, after) {
+                    NamedCoverage::Unchanged => NamedFenceCoverage::Covered,
+                    NamedCoverage::Eligible(seq) if join.unit == Some(seq) => {
+                        NamedFenceCoverage::ApplyUnit
+                    }
+                    _ => NamedFenceCoverage::Gap,
+                };
+                (NamedFencePosition::Before, coverage)
+            }
+        };
+        NamedRequestFenceResult { position, coverage }
     }
 
     fn named_coverage(&self, name: &str, after: u64, cutoff: u64) -> NamedCoverage {
@@ -2982,6 +3031,8 @@ mod tests {
         let reply = serde_json::to_vec(&shellboy_protocol::event_reply::EventsWaitResult {
             named_request_changes: None,
             execution_change: None,
+            named_request_fence: None,
+            named_request_unit_cursor: None,
             status: shellboy_protocol::event_reply::EventsWaitStatus::Changed,
             change_cursor: "c".repeat(MAX_OPAQUE_TOKEN_BYTES),
             changes: changes
@@ -3031,6 +3082,7 @@ mod tests {
                     include_output: false,
                     history_thread_ids: Vec::new(),
                     named_request_recipient: None,
+                    named_request_fence: None,
                     include_reasoning_activity: false,
                 })
             };
@@ -3101,6 +3153,7 @@ mod tests {
                 include_output: false,
                 history_thread_ids: Vec::new(),
                 named_request_recipient: None,
+                named_request_fence: None,
             })
         };
         let changed = control.changed.notified();
@@ -3158,6 +3211,7 @@ mod tests {
                     include_output: false,
                     history_thread_ids: Vec::new(),
                     named_request_recipient: None,
+                    named_request_fence: None,
                 }),
             )
         };
@@ -3202,6 +3256,7 @@ mod tests {
                     include_output: false,
                     history_thread_ids: Vec::new(),
                     named_request_recipient: None,
+                    named_request_fence: None,
                 }),
             )
         };
@@ -3245,6 +3300,7 @@ mod tests {
                     include_output: false,
                     history_thread_ids: Vec::new(),
                     named_request_recipient: None,
+                    named_request_fence: None,
                 }),
             )
         };
@@ -3309,6 +3365,7 @@ mod tests {
                     include_output: false,
                     history_thread_ids: Vec::new(),
                     named_request_recipient: None,
+                    named_request_fence: None,
                 }),
             )
         };

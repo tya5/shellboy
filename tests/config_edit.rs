@@ -1201,6 +1201,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
                 include_output: false,
                 history_thread_ids: Vec::new(),
                 named_request_recipient: None,
+                named_request_fence: None,
             }),
         )
         .await;
@@ -1233,6 +1234,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
                 include_output: false,
                 history_thread_ids: Vec::new(),
                 named_request_recipient: None,
+                named_request_fence: None,
             }),
         )
         .await;
@@ -1263,6 +1265,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
                 include_output: false,
                 history_thread_ids: Vec::new(),
                 named_request_recipient: None,
+                named_request_fence: None,
             }),
         )
         .await;
@@ -1290,6 +1293,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
                 include_output: false,
                 history_thread_ids: Vec::new(),
                 named_request_recipient: None,
+                named_request_fence: None,
             }),
         )
         .await;

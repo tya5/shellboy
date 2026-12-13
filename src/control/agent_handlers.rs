@@ -1761,6 +1761,7 @@ mod tests {
                 include_text: true, include_reasoning_activity: false, include_output: false,
                     history_thread_ids: Vec::new(),
                     named_request_recipient: None,
+                    named_request_fence: None,
                 timeout_ms: 0,
             });
             let observe = |thread: &str, ordinal| Command::ConversationObserve(crate::protocol::ConversationObserveArgs {
@@ -2100,6 +2101,7 @@ mod tests {
                     history_thread_ids: Vec::new(),
                     execution_thread_id: None,
                     named_request_recipient: None,
+                    named_request_fence: None,
             });
             let (baseline, _) = invoke(events(&competing_thread, None), None).await;
             let mut unsupported = serde_json::to_value(crate::protocol::Request::new(

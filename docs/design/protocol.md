@@ -951,6 +951,44 @@ reports a gap; the ordinary event cursor stays valid. A missing recipient at
 or above the watermark has no missed mark. Quiet timeouts do not invalidate
 the named Inbox.
 
+### Join a named page on a shared EventsWait (#652)
+
+With the `events.named_request_fence` capability, a complete named reply also
+carries `named_request_unit_cursor`, an opaque token for that one committed
+unit in the exact recipient and owner epoch. It is absent on a gap. It is not
+an ordinary cursor and cannot resume a wait. An older request may have been
+armed before a new first page returned its `change_cursor`; its reply can
+cross that page fence without explicitly stopping there.
+
+Keep at most that one named reply while joining the first page on the next
+request on the same wait lane. Pass the ordinary reply's `change_cursor` and
+exact `named_request_recipient` as usual, plus `named_request_fence` with the
+first page's `page_cursor` and, if present, the held `unit_cursor`. Only one
+of each token is allowed, each at most 1,024 bytes. A wrong epoch, invalid
+unit scope or impossible unit bound cannot prove the join.
+
+The observation returns `named_request_fence` on its next ordinary reply,
+even without a mutation. `position` (`before`, `at`, `after`) compares the
+page fence to the **request's** ordinary cursor, not the reply endpoint.
+`coverage` classifies the named interval from the page through that request
+cursor:
+
+- `covered`: the interval is empty or the owner proves no named change; no
+  held unit should be applied.
+- `apply_unit`: exactly one covered unit follows the page and matches the
+  supplied token. Apply the previously held complete unit, not a replay.
+- `gap`: coverage is incomplete. Use the existing bounded first-page repair.
+- `not_reached`: the page is ahead of the request cursor. Advance ordinary
+  coverage as usual before retrying the comparison.
+
+A normal named extension in this same reply covers the new request interval
+only. Ordinary page limits, marks and continuation are unchanged; joining
+never rewinds that cursor. The owner uses the existing bounded recipient
+marks and eviction watermark only; it does not record a client checkpoint,
+load SQLite, fetch older bodies, or start a second wait. An ordinary resync
+is not a successful join. The frame maximum and named fact limits are
+unchanged.
+
 Reply eligibility, authority, body creation, delivery, and terminal-state CAS
 commit atomically. Operation replay returns the saved result, not a second
 reply. The receiving Thread's model, or a caller without an Origin, may reply after application.
