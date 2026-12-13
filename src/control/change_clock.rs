@@ -110,6 +110,7 @@ struct Inner {
     by_seq: BTreeMap<u64, String>,
     named_by_recipient: HashMap<String, (u64, u64)>,
     named_by_seq: BTreeMap<(u64, String), ()>,
+    named_evicted_through: u64,
     // When the latest Thread notice preserves membership, remember the last relevant mark.
     active_before_notice: HashMap<String, u64>,
     /// Latest committed-output sequence per execution, with its Thread.
@@ -456,6 +457,7 @@ impl ChangeClock {
                         .named_audience(name, |after, text, filter, output| {
                             let (cutoff, more) = inner.page_cutoff(after, filter, output, None);
                             !more
+                                && after >= inner.named_evicted_through
                                 && !inner.cursor_expired(after, text)
                                 && !inner.splits_membership_fact(after, cutoff, filter)
                                 && inner
@@ -493,6 +495,7 @@ impl ChangeClock {
             .collect();
         let mut inner = self.lock();
         let old_floor = inner.floor;
+        let old_named_eviction = inner.named_evicted_through;
         let mut keys = vec![Key::Changed(None)];
         let mut end_floor = 0;
         // Settle before marking the append so any page containing that change
@@ -553,8 +556,7 @@ impl ChangeClock {
                     break;
                 };
                 inner.named_by_recipient.remove(&name);
-                // A discarded mark is licensed only by ordinary cursor expiry.
-                inner.floor = inner.floor.max(at);
+                inner.named_evicted_through = inner.named_evicted_through.max(at);
             }
             for (name, readers, page) in named_offers {
                 if let Some(&(at, previous)) = inner.named_by_recipient.get(name) {
@@ -563,6 +565,7 @@ impl ChangeClock {
                             let (cutoff, _) = inner.page_cutoff(after, filter, output, None);
                             at <= cutoff
                                 && previous <= after
+                                && after >= inner.named_evicted_through
                                 && !inner.cursor_expired(after, text)
                                 && !inner.splits_membership_fact(after, cutoff, filter)
                         });
@@ -582,8 +585,11 @@ impl ChangeClock {
         } else {
             0
         };
+        let named_eviction = (inner.named_evicted_through > old_named_eviction)
+            .then_some(inner.named_evicted_through);
         drop(inner);
-        self.wakes.publish_clock(keys, floor, end_floor);
+        self.wakes
+            .publish_clock_with_named_eviction(keys, floor, end_floor, named_eviction);
     }
 
     fn mark_thread(&self, inner: &mut Inner, thread: &str, preserves_active: bool) -> u64 {
@@ -1329,10 +1335,14 @@ impl ChangeClock {
                 gap: true,
                 facts: vec![],
             };
+            if after < inner.named_evicted_through {
+                return Some(gap());
+            }
             let &(latest, previous) = inner.named_by_recipient.get(name)?;
             if previous > after {
-                // Do not cross an earlier mark while its coalesced successor is off-page.
-                return (previous <= *cursor || latest <= *cursor).then(gap);
+                // Coalescing loses the lower edge: the predecessor is not proof
+                // that an earlier change lies beyond this page's fence.
+                return (*cursor > after).then(gap);
             }
             (after < latest && latest <= *cursor)
                 .then(|| subscription.named_snapshot(latest).unwrap_or_else(gap))
@@ -2203,37 +2213,133 @@ mod tests {
         assert_eq!(changes.len(), 1);
     }
 
-    #[test]
-    fn named_mark_eviction_uses_ordinary_cursor_expiry_not_an_inbox_gap() {
-        use crate::protocol::EventsWaitArgs;
-        use shellboy_protocol::event_reply::NamedRequestDisposition::Ignored;
-
-        let clock = ChangeClock::with_capacity(1);
-        let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE receipt(message_node_id TEXT, result_json TEXT);")
+    fn named_wait_at(
+        clock: &ChangeClock,
+        after: u64,
+        recipient: Option<&str>,
+    ) -> (Option<Poll>, Option<NamedRequestChanges>) {
+        let args: crate::protocol::EventsWaitArgs =
+            serde_json::from_value(serde_json::json!({"named_request_recipient":recipient}))
+                .unwrap();
+        let subscription = clock.wakes.subscribe([Key::Marks]);
+        clock
+            .register_wait(&subscription, after, false, &args)
             .unwrap();
-        for name in ["alice", "bob"] {
-            db.execute("INSERT INTO receipt VALUES (?1, json_object('to_human',1,'ask_name',?1,'reply',json_object('state','ignored')))", [name]).unwrap();
+        let (poll, _, named) = clock.poll_subscribed(after, &args, &subscription);
+        (poll, named)
+    }
+
+    fn named_receipts() -> rusqlite::Connection {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE receipt(message_node_id TEXT PRIMARY KEY, result_json TEXT);",
+        )
+        .unwrap();
+        db
+    }
+
+    fn named_change(
+        db: &rusqlite::Connection,
+        batch: &mut super::super::named_requests::Batch,
+        id: &str,
+        name: &str,
+    ) {
+        db.execute("INSERT INTO receipt VALUES (?1, json_object('to_human',1,'ask_name',?2,'reply',json_object('state','ignored')))", [id, name]).unwrap();
+        batch
+            .changed(
+                db,
+                id,
+                shellboy_protocol::event_reply::NamedRequestDisposition::Ignored,
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn scoped_gap_precedes_fence_that_could_cross_an_earlier_coalesced_change() {
+        let clock = ChangeClock::new(Wakes::default());
+        let db = named_receipts();
+        let baseline = clock.head();
+        for id in ["first", "second", "third"] {
             let mut batch = super::super::named_requests::Batch::default();
-            batch.changed(&db, name, Ignored).unwrap();
-            clock.record_committed_named([], |_| None, &db, &batch);
+            named_change(&db, &mut batch, id, "reviewer");
+            clock.record_committed_named(["shared"], |_| None, &db, &batch);
+            if id == "first" {
+                for n in 0..MAX_EVENT_CHANGES {
+                    clock.record(&format!("changed-{n}"));
+                }
+            }
         }
-        let args: EventsWaitArgs =
-            serde_json::from_value(serde_json::json!({"named_request_recipient":"other"})).unwrap();
-        let subscription = clock
-            .wakes
-            .subscribe([Key::NamedRequest("other".into()), Key::Marks]);
-        clock.register_wait(&subscription, 1, false, &args).unwrap();
-        let (poll, _, named) = clock.poll_subscribed(1, &args, &subscription);
-        assert!(matches!(poll, Some(Poll::Ready { cursor: 2, .. })));
+        let (poll, named) = named_wait_at(&clock, baseline, Some("reviewer"));
+        assert!(matches!(poll, Some(Poll::Ready { more: true, .. })));
+        assert!(
+            matches!(named, Some(NamedRequestChanges { gap: true, facts }) if facts.is_empty())
+        );
+        let (poll, named) = named_wait_at(&clock, baseline, Some("unrelated"));
+        assert!(matches!(poll, Some(Poll::Ready { more: true, .. })));
         assert!(named.is_none());
-        let (poll, _, named) = clock.poll_subscribed(0, &args, &subscription);
-        assert!(matches!(poll, Some(Poll::Resync { .. })));
+    }
+
+    #[test]
+    fn named_index_pressure_only_loses_named_coverage_behind_eviction() {
+        let clock = ChangeClock::with_capacity(1);
+        let db = named_receipts();
+        let baseline = clock.head();
+        let mut first = super::super::named_requests::Batch::default();
+        named_change(&db, &mut first, "first", "alice");
+        clock.record_committed_named(["shared"], |_| None, &db, &first);
+        let covered = clock.head();
+        let mut next = super::super::named_requests::Batch::default();
+        named_change(&db, &mut next, "next", "bob");
+        clock.record_committed_named(["shared"], |_| None, &db, &next);
+
+        let (poll, named) = named_wait_at(&clock, baseline, Some("alice"));
+        assert!(matches!(poll, Some(Poll::Ready { .. })));
+        assert!(
+            matches!(named, Some(NamedRequestChanges { gap: true, facts }) if facts.is_empty())
+        );
+        for (after, recipient) in [(covered, Some("unrelated")), (baseline, None)] {
+            let (poll, named) = named_wait_at(&clock, after, recipient);
+            assert!(matches!(poll, Some(Poll::Ready { .. })));
+            assert!(named.is_none());
+        }
+    }
+
+    #[test]
+    fn oversized_named_unit_leaves_scoped_gaps_without_partial_facts() {
+        let clock = ChangeClock::new(Wakes::default());
+        let db = named_receipts();
+        let baseline = clock.head();
+        let mut batch = super::super::named_requests::Batch::default();
+        for n in 0..=MAX_EVENT_CHANGES {
+            let name = if n == MAX_EVENT_CHANGES {
+                "last"
+            } else {
+                "first"
+            };
+            named_change(&db, &mut batch, &format!("msg-{n}"), name);
+        }
+        let wait = |name: &str| {
+            let args: crate::protocol::EventsWaitArgs =
+                serde_json::from_value(serde_json::json!({"named_request_recipient":name}))
+                    .unwrap();
+            let subscription = clock.wakes.subscribe([Key::NamedRequest(name.into())]);
+            clock
+                .register_wait(&subscription, baseline, false, &args)
+                .unwrap();
+            (args, subscription)
+        };
+        let waiting = [wait("first"), wait("last")];
+        clock.record_committed_named(["shared"], |_| None, &db, &batch);
+        for (args, subscription) in waiting {
+            let (poll, _, named) = clock.poll_subscribed(baseline, &args, &subscription);
+            assert!(matches!(poll, Some(Poll::Ready { .. })));
+            assert!(
+                matches!(named, Some(NamedRequestChanges { gap: true, facts }) if facts.is_empty())
+            );
+        }
+        let (poll, named) = named_wait_at(&clock, baseline, Some("unrelated"));
+        assert!(matches!(poll, Some(Poll::Ready { .. })));
         assert!(named.is_none());
-        assert!(matches!(
-            clock.poll(0, &[], false, false, false),
-            Some(Poll::Resync { .. })
-        ));
     }
 
     #[test]

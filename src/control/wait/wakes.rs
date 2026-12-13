@@ -62,6 +62,7 @@ struct Cursor {
     change_filter: Vec<String>,
     include_output: bool,
     history: Option<(u64, Arc<SelectedHistoryImage>)>,
+    observes_named_requests: bool,
     named_request: Option<(
         u64,
         Arc<shellboy_protocol::event_reply::NamedRequestChanges>,
@@ -312,6 +313,16 @@ impl Wakes {
         floor: u64,
         end_floor: u64,
     ) {
+        self.publish_clock_with_named_eviction(keys, floor, end_floor, None);
+    }
+
+    pub(in crate::control) fn publish_clock_with_named_eviction(
+        &self,
+        keys: impl IntoIterator<Item = Key>,
+        floor: u64,
+        end_floor: u64,
+        named_eviction: Option<u64>,
+    ) {
         let listeners = {
             let index = self.0.lock().unwrap();
             #[cfg(test)]
@@ -326,13 +337,16 @@ impl Wakes {
                     listeners.extend(bucket.iter().map(|(&id, notify)| (id, notify.clone())));
                 }
             }
-            if floor != 0 || end_floor != 0 {
+            if floor != 0 || end_floor != 0 || named_eviction.is_some() {
                 listeners.extend(
                     index
                         .cursors
                         .iter()
                         .filter(|(_, cursor)| {
-                            cursor.after < floor || cursor.text && cursor.after < end_floor
+                            cursor.after < floor
+                                || cursor.text && cursor.after < end_floor
+                                || cursor.observes_named_requests
+                                    && named_eviction.is_some_and(|at| cursor.after < at)
                         })
                         .map(|(&id, cursor)| (id, cursor.notify.clone())),
                 );
@@ -387,6 +401,7 @@ impl Subscription {
                 },
                 include_output: args.include_output,
                 history: None,
+                observes_named_requests: args.named_request_recipient.is_some(),
                 named_request: None,
             },
         );
