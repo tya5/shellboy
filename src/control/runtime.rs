@@ -1305,7 +1305,7 @@ impl Control {
         self.change_clock
             .register_wait(&subscription, after.seq, include_text, &args)?;
         #[cfg(test)]
-        let mut first_wake = {
+        {
             let probe = {
                 let mut registered = self.events_wait_admission.lock().unwrap();
                 if registered.as_ref().is_some_and(|probe| probe.args == args) {
@@ -1319,11 +1319,8 @@ impl Control {
                 if let Some(resume) = probe.resume {
                     let _ = resume.await;
                 }
-                probe.first_wake
-            } else {
-                None
             }
-        };
+        }
         loop {
             let notified = subscription.notify.notified();
             tokio::pin!(notified);
@@ -1405,14 +1402,8 @@ impl Control {
                 }
             }
             tokio::select! {
-                _ = &mut notified => {
-                    #[cfg(test)]
-                    if let Some(report) = first_wake.take() { let _ = report.send(true); }
-                }
-                _ = async { match deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => {
-                    #[cfg(test)]
-                    if let Some(report) = first_wake.take() { let _ = report.send(false); }
-                }
+                _ = &mut notified => {}
+                _ = async { match deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => {}
             }
         }
     }
@@ -1824,6 +1815,9 @@ base_url="http://127.0.0.1:1"
         server.abort();
     }
 
+    // The outer watchdog fails first; the request deadline cannot rescue a lost wake.
+    const ARMED_NAMED_WAIT_MS: u64 = crate::test_watchdog::WATCHDOG.as_secs() * 2_000;
+
     fn named_wait_fixture_unit(
         recipients: impl IntoIterator<Item = String>,
     ) -> super::super::named_requests::Batch {
@@ -1890,22 +1884,8 @@ base_url="http://127.0.0.1:1"
         )
         .await;
         let mut wait = named_wait_fixture_args(Some("watching"), Some(&old), true);
-        wait.timeout_ms = 30_000;
-        let (admitted, admission) = tokio::sync::oneshot::channel();
-        let (first_wake, wake) = tokio::sync::oneshot::channel();
-        assert!(
-            control
-                .events_wait_admission
-                .lock()
-                .unwrap()
-                .replace(super::super::EventsWaitAdmission {
-                    args: wait.clone(),
-                    admitted,
-                    resume: None,
-                    first_wake: Some(first_wake),
-                })
-                .is_none()
-        );
+        wait.timeout_ms = ARMED_NAMED_WAIT_MS;
+        let admitted = control.observe_events_wait_admission(wait.clone());
         let pending = tokio::spawn({
             let control = control.clone();
             async move { rpc(&control, Command::EventsWait(wait)).await }
@@ -1913,15 +1893,19 @@ base_url="http://127.0.0.1:1"
         // On the current-thread runtime, the observer registers and reaches its
         // quiet wait before this task resumes. The filtered Thread and exact
         // recipient keys do not match any publication below.
-        admission.await.unwrap();
+        crate::test_watchdog::watchdog("native named EventsWait is armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
         for n in 0..super::super::change_clock::MAX_CHANGE_THREADS {
             publish(format!("recipient-{n}"));
         }
-        assert!(
-            wake.await.unwrap(),
-            "the armed wait must wake by publication, not its deadline"
+        assert_named_gap(
+            &crate::test_watchdog::watchdog("armed native named EventsWait replies", pending)
+                .await
+                .unwrap()
+                .unwrap(),
         );
-        assert_named_gap(&pending.await.unwrap());
         for (recipient, baseline) in [(None, &old), (Some("unrelated"), &covered)] {
             let page = rpc(
                 &control,
@@ -1947,13 +1931,16 @@ base_url="http://127.0.0.1:1"
         )
         .await;
         let mut wait = named_wait_fixture_args(Some("first"), Some(&baseline), true);
-        wait.timeout_ms = 30_000;
+        wait.timeout_ms = ARMED_NAMED_WAIT_MS;
         let admitted = control.observe_events_wait_admission(wait.clone());
         let pending = tokio::spawn({
             let control = control.clone();
             async move { rpc(&control, Command::EventsWait(wait)).await }
         });
-        admitted.await.unwrap();
+        crate::test_watchdog::watchdog("native named EventsWait is armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
         let batch = named_wait_fixture_unit((0..=MAX_EVENT_CHANGES).map(|n| {
             if n == MAX_EVENT_CHANGES {
                 "last"
@@ -1965,7 +1952,12 @@ base_url="http://127.0.0.1:1"
         control
             .change_clock
             .record_committed_named([], |_| None, &db, &batch);
-        assert_named_gap(&pending.await.unwrap());
+        assert_named_gap(
+            &crate::test_watchdog::watchdog("armed native named EventsWait replies", pending)
+                .await
+                .unwrap()
+                .unwrap(),
+        );
         assert_named_gap(
             &rpc(
                 &control,
@@ -2127,11 +2119,17 @@ base_url="http://127.0.0.1:1"
             (admitted, pending)
         };
         let empty = baseline().await;
-        let (admitted, pending) = arm(wait(&empty, "reviewer", 30_000));
-        admitted.await.unwrap();
+        let (admitted, pending) = arm(wait(&empty, "reviewer", ARMED_NAMED_WAIT_MS));
+        crate::test_watchdog::watchdog("native named EventsWait is armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
         let request = ask(None).await;
         let message = request["message_id"].as_str().unwrap();
-        let page = pending.await.unwrap();
+        let page = crate::test_watchdog::watchdog("armed native named EventsWait replies", pending)
+            .await
+            .unwrap()
+            .unwrap();
         let listed = baseline().await;
         assert_eq!(
             page["named_request_changes"],
@@ -2142,8 +2140,11 @@ base_url="http://127.0.0.1:1"
         let unrelated = rpc(&control, Command::EventsWait(wait(&empty, "other", 0))).await;
         assert!(unrelated.get("named_request_changes").is_none());
 
-        let (admitted, pending) = arm(wait(&listed, "reviewer", 30_000));
-        admitted.await.unwrap();
+        let (admitted, pending) = arm(wait(&listed, "reviewer", ARMED_NAMED_WAIT_MS));
+        crate::test_watchdog::watchdog("native named EventsWait is armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
         rpc(
             &control,
             Command::MessageIgnore(MessageIgnoreArgs {
@@ -2151,7 +2152,10 @@ base_url="http://127.0.0.1:1"
             }),
         )
         .await;
-        let page = pending.await.unwrap();
+        let page = crate::test_watchdog::watchdog("armed native named EventsWait replies", pending)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             page["named_request_changes"],
             json!({"gap":false,"facts":[{
@@ -2223,18 +2227,38 @@ base_url="http://127.0.0.1:1"
                 })),
             ),
         ] {
-            let (admitted, pending) = arm(wait(&baseline().await, "reviewer", 30_000));
-            admitted.await.unwrap();
+            let (admitted, pending) = arm(wait(&baseline().await, "reviewer", ARMED_NAMED_WAIT_MS));
+            crate::test_watchdog::watchdog("native named EventsWait is armed", admitted)
+                .await
+                .unwrap()
+                .unwrap();
             rpc(&control, command).await;
-            terminal(&pending.await.unwrap(), message, "replied");
+            terminal(
+                &crate::test_watchdog::watchdog("armed native named EventsWait replies", pending)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                message,
+                "replied",
+            );
         }
-        let (admitted, pending) = arm(wait(&baseline().await, "reviewer", 30_000));
-        admitted.await.unwrap();
+        let (admitted, pending) = arm(wait(&baseline().await, "reviewer", ARMED_NAMED_WAIT_MS));
+        crate::test_watchdog::watchdog("native named EventsWait is armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
         request_with_origin(Command::MessageCancel(MessageCancelArgs {
             message_ids: vec![message_id(&cancelled)],
         }))
         .await;
-        terminal(&pending.await.unwrap(), &cancelled, "cancelled");
+        terminal(
+            &crate::test_watchdog::watchdog("armed native named EventsWait replies", pending)
+                .await
+                .unwrap()
+                .unwrap(),
+            &cancelled,
+            "cancelled",
+        );
 
         rpc(
             &control,
@@ -2252,8 +2276,11 @@ base_url="http://127.0.0.1:1"
             rpc(&control, Command::Wait(settled)).await["status"],
             "satisfied"
         );
-        let (admitted, pending) = arm(wait(&baseline().await, "reviewer", 30_000));
-        admitted.await.unwrap();
+        let (admitted, pending) = arm(wait(&baseline().await, "reviewer", ARMED_NAMED_WAIT_MS));
+        crate::test_watchdog::watchdog("native named EventsWait is armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
         rpc(
             &control,
             Command::ThreadDelete(ThreadDeleteArgs {
@@ -2263,7 +2290,14 @@ base_url="http://127.0.0.1:1"
             }),
         )
         .await;
-        terminal(&pending.await.unwrap(), &deleted, "recipient_deleted");
+        terminal(
+            &crate::test_watchdog::watchdog("armed native named EventsWait replies", pending)
+                .await
+                .unwrap()
+                .unwrap(),
+            &deleted,
+            "recipient_deleted",
+        );
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         server.abort();
@@ -2297,7 +2331,6 @@ base_url="http://127.0.0.1:1"
                         .lock()
                         .unwrap()
                         .replace(super::super::EventsWaitAdmission {
-                            first_wake: None,
                             args: args.clone(),
                             admitted,
                             resume: Some(resume),
@@ -2574,7 +2607,6 @@ base_url="http://127.0.0.1:1"
                 .lock()
                 .unwrap()
                 .replace(super::super::EventsWaitAdmission {
-                    first_wake: None,
                     args: wildcard.clone(),
                     admitted,
                     resume: Some(resume)
