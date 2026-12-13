@@ -19,7 +19,7 @@ pub(super) fn project(db: &Connection, thread: &str) -> rusqlite::Result<Option<
            ON u.thread_id=t.id AND u.run_id=r.id
            AND u.state IN ('preparing','running','waiting','recovery_wait')
          WHERE t.id=?1 AND t.deleted_at IS NULL",
-            (thread, MAX_IMAGE_BYTES),
+            (thread, MAX_IMAGE_BYTES as i64),
             |row| {
                 Ok((
                     ThreadExecution {

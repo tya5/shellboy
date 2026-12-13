@@ -146,7 +146,7 @@ pub(crate) fn read_tx(db: &Connection, thread: &str) -> Result<RawHeader, Storag
         return Err(header_scalar_limit(&field));
     }
     let details = ThreadDetails {
-        detail_revision: row.get(15)?,
+        detail_revision: row.get::<_, i64>(15)? as u64,
         display_coverage: None,
         instruction_sources: None,
         instruction_warnings: Vec::new(),

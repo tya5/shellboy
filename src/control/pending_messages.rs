@@ -107,7 +107,7 @@ pub(crate) fn cancel_tx(
                 at,
                 &actor,
                 !to_human,
-                (&mut changed, &mut keys),
+                (&mut changed, keys),
             )? {
                 named_requests.record(super::named_requests::Effect::from_identity(
                     message,
@@ -163,7 +163,7 @@ pub(crate) fn cancel_tx(
                 at,
                 &actor,
                 false,
-                (&mut changed, &mut keys),
+                (&mut changed, keys),
             )?
         {
             // A reply that already won its receipt CAS keeps the question eligible for admission.
@@ -181,7 +181,7 @@ pub(crate) fn cancel_tx(
                 at,
                 &actor,
                 false,
-                (&mut changed, &mut keys),
+                (&mut changed, keys),
             )?
         {
             named_requests.record(super::named_requests::Effect::from_identity(

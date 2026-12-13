@@ -5,6 +5,7 @@
     "events.reasoning_activity",
     "events.thread_summary",
     "events.history_image",
+    "events.thread_execution",
     "history.window.placement",
     "id.resolve",
     "operation.cancel",
@@ -5364,6 +5365,12 @@
             "null"
           ]
         },
+        "execution_thread_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "history_thread_ids": {
           "items": {
             "type": "string"
@@ -5423,6 +5430,16 @@
         },
         "config_changed": {
           "type": "boolean"
+        },
+        "execution_change": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadExecutionChange"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "index_changed": {
           "type": "boolean"
@@ -19068,6 +19085,12 @@
         "cwd": {
           "type": "string"
         },
+        "detail_revision": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "display_coverage": {
           "anyOf": [
             {
@@ -19261,6 +19284,90 @@
       },
       "type": "object"
     },
+    "ThreadExecution": {
+      "properties": {
+        "recovering": {
+          "type": "boolean"
+        },
+        "recovery_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "thread_id",
+        "recovering"
+      ],
+      "type": "object"
+    },
+    "ThreadExecutionBaseline": {
+      "properties": {
+        "change_cursor": {
+          "type": "string"
+        },
+        "execution": {
+          "$ref": "#/definitions/ThreadExecution"
+        }
+      },
+      "required": [
+        "execution",
+        "change_cursor"
+      ],
+      "type": "object"
+    },
+    "ThreadExecutionChange": {
+      "oneOf": [
+        {
+          "properties": {
+            "execution": {
+              "$ref": "#/definitions/ThreadExecution"
+            },
+            "status": {
+              "const": "current",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "execution"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "gap",
+              "type": "string"
+            },
+            "thread_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "thread_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ThreadForkArgs": {
       "additionalProperties": false,
       "properties": {
@@ -19294,6 +19401,9 @@
       "additionalProperties": false,
       "properties": {
         "display": {
+          "type": "boolean"
+        },
+        "include_execution": {
           "type": "boolean"
         },
         "thread_id": {
@@ -22815,6 +22925,16 @@
         "config_changed": {
           "type": "boolean"
         },
+        "execution_change": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadExecutionChange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "index_changed": {
           "type": "boolean"
         },
@@ -24821,235 +24941,15 @@
     "thread.fork": true,
     "thread.get": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "activity": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ThreadActivity"
-            },
-            {
-              "type": "null"
-            }
-          ]
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ThreadDetails"
         },
-        "agents_path": {
-          "type": "string"
-        },
-        "archived_at": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "auto_compact_at": {
-          "default": null,
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "auto_compact_target_percent": {
-          "default": null,
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "connection": {
-          "type": "string"
-        },
-        "context": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ExecutionContext"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "context_usage": true,
-        "cwd": {
-          "type": "string"
-        },
-        "display_coverage": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ThreadDisplayCoverage"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "effective_auto_compact_at": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "effective_auto_compact_target_percent": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "effective_max_tokens": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "effective_spill": {
-          "default": true,
-          "type": "boolean"
-        },
-        "effective_summary_max_chars": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "effort": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "instruction_sources": true,
-        "instruction_warnings": {
-          "items": {
-            "$ref": "#/definitions/InstructionWarning"
-          },
-          "type": "array"
-        },
-        "last_compaction": true,
-        "last_end_message": {
-          "default": null
-        },
-        "last_input": {
-          "default": null
-        },
-        "max_tokens": {
-          "default": null,
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "model": {
-          "type": "string"
-        },
-        "parent_change": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ParentChange"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "parent_thread_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "pending_replies": {
-          "$ref": "#/definitions/PendingReplyCounts",
-          "default": {
-            "asked_by": {
-              "count": 0,
-              "exact": true
-            },
-            "owed_by": {
-              "count": 0,
-              "exact": true
-            }
-          }
-        },
-        "recovery_reason": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "run_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "shells_count": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "spill": {
-          "default": null,
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "summarizing": {
-          "type": "boolean"
-        },
-        "summary_max_chars": {
-          "default": null,
-          "format": "uint64",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "tags": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "thread_id": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "turn_id": {
-          "type": [
-            "string",
-            "null"
-          ]
+        {
+          "$ref": "#/definitions/ThreadExecutionBaseline"
         }
-      },
-      "required": [
-        "summarizing",
-        "agents_path",
-        "thread_id",
-        "title",
-        "cwd",
-        "connection",
-        "model",
-        "shells_count"
       ],
-      "title": "ThreadDetails",
-      "type": "object"
+      "title": "ThreadGetResult"
     },
     "thread.import": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -25197,6 +25097,12 @@
         "context_usage": true,
         "cwd": {
           "type": "string"
+        },
+        "detail_revision": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "display_coverage": {
           "anyOf": [
