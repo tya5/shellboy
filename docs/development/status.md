@@ -1,5 +1,12 @@
 # Development status
 
+## Recent main landings (#642, #644, #648)
+
+- **Committed History after-images (#642, slice 1):** Eligible pending event waits can receive bounded committed History append images with their node identity, avoiding an immediate `history.window` reread. Images follow the existing change clock and gap rules; uncommitted text remains on its live path.
+- **Consistent CLI owner routing (#644):** An explicit owner selector routes the whole command to that owner's endpoint rather than inheriting a conflicting live-owner socket. Origin is qualified separately, avoiding accidental writes to another owner's data.
+- **Bounded stdin wait conditions (#648):** `wait --conditions-stdin` accepts up to 4,096 conditions and 1 MiB, rejects combining stdin with inline JSON, and returns matches through the existing any-of wait contract. The CLI witness checks exact Ask IDs and saved reply dispositions.
+
+
 ## Core v0.27.0 release
 
 No Core Issues landed in this interval. Core v0.27.0 is published; the release notes and publication guide now reflect the tagged release.
