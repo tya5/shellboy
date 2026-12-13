@@ -164,6 +164,11 @@ pub(crate) struct ChangeClock {
     cap: usize,
 }
 
+pub(crate) enum ActiveNotice {
+    Unchanged,
+    MembershipAt(u64),
+}
+
 pub(crate) enum Poll {
     /// Cursor older than the retained window.
     Resync {
@@ -173,7 +178,7 @@ pub(crate) enum Poll {
     },
     Ready {
         changes: Vec<ThreadChange>,
-        active_before_notice: HashMap<u64, u64>,
+        active_notices: HashMap<u64, ActiveNotice>,
         more: bool,
         /// Position to continue from: last returned change when `more`, else the head.
         cursor: u64,
@@ -636,21 +641,15 @@ impl ChangeClock {
             .map(|permit| permit.id.clone())
     }
 
-    /// A bulk writer that cannot name a bounded exact key set invalidates the
-    /// existing page fence atomically with the commit.
-    pub(super) fn commit_coverage_loss(
-        &self,
-        tx: rusqlite::Transaction<'_>,
-    ) -> rusqlite::Result<()> {
+    /// Called by the serialized writer immediately after a bulk repair commits.
+    pub(super) fn invalidate_coverage(&self) {
         let floor = {
             let mut inner = self.lock();
-            tx.commit()?;
             inner.seq += 1;
             inner.floor = inner.seq;
             inner.floor
         };
         self.wakes.publish_clock([], floor, 0);
-        Ok(())
     }
 
     pub(crate) fn commit_selected_path(
@@ -661,32 +660,37 @@ impl ChangeClock {
         let Some(clock) = clock else {
             return Ok(tx.commit()?);
         };
-        let mut inner = clock.lock();
-        let Some((old, notices)) = inner
-            .replies
-            .get(thread)
-            .and_then(|permit| permit.placement.as_ref())
-        else {
-            drop(inner);
+        // Positioned admission and path edits share the serialized writer.
+        // A permit can retire during I/O; only update the same live reply.
+        let target = clock.lock().replies.get(thread).and_then(|permit| {
+            let (_, notices) = permit.placement.as_ref()?;
+            Some((permit.id.clone(), *notices))
+        });
+        let Some((id, notices)) = target else {
             return Ok(tx.commit()?);
         };
-        let position = crate::history::next_reply_position(&tx, thread, *notices)?;
-        let changed = old.revision != position.revision || old.ordinal != position.ordinal;
+        let position = crate::history::next_reply_position(&tx, thread, notices)?;
         tx.commit()?;
-        if changed {
+        {
+            let mut inner = clock.lock();
+            let changed = inner.replies.get(thread).is_some_and(|permit| {
+                permit.id == id
+                    && permit.placement.as_ref().is_some_and(|(old, _)| {
+                        old.revision != position.revision || old.ordinal != position.ordinal
+                    })
+            });
+            if !changed {
+                return Ok(());
+            }
             inner.seq += 1;
             let seq = inner.seq;
-            if let Some(permit) = inner.replies.get_mut(thread) {
-                if let Some((old, _)) = &mut permit.placement {
-                    *old = position;
-                }
-                permit.placement_seq = seq;
-            }
-            drop(inner);
-            clock
-                .wakes
-                .publish([Key::Live(Some(thread.into())), Key::Live(None)]);
+            let permit = inner.replies.get_mut(thread).expect("matched above");
+            permit.placement = Some((position, notices));
+            permit.placement_seq = seq;
         }
+        clock
+            .wakes
+            .publish([Key::Live(Some(thread.into())), Key::Live(None)]);
         Ok(())
     }
 
@@ -1194,14 +1198,17 @@ impl ChangeClock {
         let mut offers = subscription.summary_snapshot();
         if let Some(Poll::Ready {
             changes,
-            active_before_notice,
+            active_notices,
             ..
         }) = &poll
         {
             let admitted: std::collections::HashSet<_> = changes
                 .iter()
-                .map(|(_, seq)| *active_before_notice.get(seq).unwrap_or(seq))
-                .filter(|seq| *seq > after)
+                .filter_map(|(_, seq)| match active_notices.get(seq) {
+                    Some(ActiveNotice::Unchanged) => None,
+                    Some(ActiveNotice::MembershipAt(prior)) => Some(*prior),
+                    None => Some(*seq),
+                })
                 .collect();
             offers.retain(|seq, _| admitted.contains(seq));
         } else {
@@ -1224,7 +1231,10 @@ impl Inner {
         if !inner.cursor_in_range(after) {
             return None;
         }
-        if inner.cursor_expired(after, include_text) {
+        let (cursor, more) = inner.page_cutoff(after, filter, include_output, None);
+        if inner.cursor_expired(after, include_text)
+            || inner.splits_membership_fact(after, cursor, filter)
+        {
             let text = if include_text {
                 inner.live_text(0, inner.seq, filter).0
             } else {
@@ -1241,18 +1251,23 @@ impl Inner {
                 reasoning_activity,
             });
         }
-        let (cursor, more) = inner.page_cutoff(after, filter, include_output, None);
         let changes = inner
             .thread_marks(after, cursor, filter)
             .map(|(seq, thread)| (thread.clone(), *seq))
             .collect();
-        let active_before_notice = inner
+        let active_notices = inner
             .thread_marks(after, cursor, filter)
             .filter_map(|(seq, thread)| {
-                inner
-                    .active_before_notice
-                    .get(thread)
-                    .map(|previous| (*seq, *previous))
+                inner.active_before_notice.get(thread).map(|&prior| {
+                    (
+                        *seq,
+                        if prior > after {
+                            ActiveNotice::MembershipAt(prior)
+                        } else {
+                            ActiveNotice::Unchanged
+                        },
+                    )
+                })
             })
             .collect();
         let recovery_transitions = inner
@@ -1303,7 +1318,7 @@ impl Inner {
         };
         Some(Poll::Ready {
             changes,
-            active_before_notice,
+            active_notices,
             more,
             cursor,
             text,
@@ -1538,6 +1553,17 @@ impl Inner {
             .collect()
     }
 
+    // Only the notice can carry the superseded mark's proof. Do not let a
+    // normal page fence pass that mark while leaving its notice behind.
+    fn splits_membership_fact(&self, after: u64, cutoff: u64, filter: &[String]) -> bool {
+        cutoff < self.seq
+            && self.thread_marks(cutoff, self.seq, filter).any(|(_, key)| {
+                self.active_before_notice
+                    .get(key)
+                    .is_some_and(|prior| after < *prior && *prior <= cutoff)
+            })
+    }
+
     fn summary_marks<'a>(&'a self, scope: &'a SummaryScope) -> HashMap<&'a str, u64> {
         let SummaryScope {
             after,
@@ -1549,6 +1575,9 @@ impl Inner {
             return HashMap::new();
         }
         let (cutoff, _) = self.page_cutoff(*after, filter, *output, None);
+        if self.splits_membership_fact(*after, cutoff, filter) {
+            return HashMap::new();
+        }
         self.thread_marks(*after, cutoff, filter)
             .filter_map(|(seq, thread)| {
                 let relevant = self.active_before_notice.get(thread).unwrap_or(seq);
@@ -1740,6 +1769,52 @@ mod tests {
             }) => (changes, more, cursor),
             _ => panic!("expected ready"),
         }
+    }
+
+    #[test]
+    fn split_page_cannot_pass_a_membership_mark_hidden_by_a_later_notice() {
+        let clock = ChangeClock::new(Wakes::default());
+        let after = clock.snapshot(&[], false, false).0;
+        clock.record("active-thread");
+        let membership = clock.thread_position("active-thread");
+        for i in 0..=MAX_EVENT_CHANGES {
+            clock.record(&format!("unrelated-{i}"));
+        }
+        let (_, more, cutoff) = ready(clock.poll(after, &[], false, false, false));
+        assert!(more && membership <= cutoff);
+        clock.record_active_preserving_notice("active-thread");
+        assert!(matches!(
+            clock.poll(after, &[], false, false, false),
+            Some(Poll::Resync { .. })
+        ));
+
+        // Exact scope can deliver the notice on the same page as the fact.
+        let filter = ["active-thread".to_owned()];
+        let Some(Poll::Ready {
+            changes,
+            active_notices,
+            ..
+        }) = clock.poll(after, &filter, false, false, false)
+        else {
+            panic!("expected an intact exact-key page");
+        };
+        let [(_, notice)] = changes.as_slice() else {
+            panic!("expected one notice")
+        };
+        assert!(
+            matches!(active_notices.get(notice), Some(ActiveNotice::MembershipAt(prior)) if *prior == membership)
+        );
+
+        // A cursor from a page that actually included the original mark can
+        // safely continue across the preserving notice.
+        let Some(Poll::Ready { active_notices, .. }) = clock.poll(cutoff, &[], false, false, false)
+        else {
+            panic!("expected the previously accounted-for notice to be covered");
+        };
+        assert!(matches!(
+            active_notices.get(notice),
+            Some(ActiveNotice::Unchanged)
+        ));
     }
 
     #[test]

@@ -1161,7 +1161,7 @@ impl Control {
         _disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
         // Shutdown and caller disconnect cancel this future in `runtime_observation`.
-        use super::change_clock::{Poll, SummaryOffers, ThreadChange};
+        use super::change_clock::{ActiveNotice, Poll, SummaryOffers, ThreadChange};
         let include_text = args.include_text;
         let include_reasoning_activity = args.include_reasoning_activity;
         let include_output = args.include_output;
@@ -1173,7 +1173,7 @@ impl Control {
             status: EventsWaitStatus,
             seq: u64,
             changes: Vec<ThreadChange>,
-            active_before_notice: std::collections::HashMap<u64, u64>,
+            active_notices: std::collections::HashMap<u64, ActiveNotice>,
             summaries: SummaryOffers,
             more: bool,
             marks: [bool; 3],
@@ -1184,7 +1184,7 @@ impl Control {
             shell_placement_changes: Vec<shellboy_protocol::event_reply::EventShellPlacementChange>,
             output: Vec<shellboy_protocol::event_reply::EventOutput>,
         }
-        let result = |page: Page, after: u64| {
+        let result = |page: Page| {
             let cursor = EventCursor {
                 v: 1,
                 instance_id: self.store.instance_id.clone(),
@@ -1203,16 +1203,16 @@ impl Control {
                             thread_id: thread_id.clone(),
                             seq: *seq,
                             summary: page.summaries.get(seq).map(|row| (**row).clone()),
-                            active: page
-                                .active_before_notice
-                                .get(seq)
-                                .filter(|prior| **prior > after)
-                                .and_then(|prior| page.summaries.get(prior))
-                                .map(|row| row.active),
-                            active_unchanged: page
-                                .active_before_notice
-                                .get(seq)
-                                .is_some_and(|prior| *prior <= after),
+                            active: match page.active_notices.get(seq) {
+                                Some(ActiveNotice::MembershipAt(prior)) => {
+                                    page.summaries.get(prior).map(|row| row.active)
+                                }
+                                _ => None,
+                            },
+                            active_unchanged: matches!(
+                                page.active_notices.get(seq),
+                                Some(ActiveNotice::Unchanged)
+                            ),
                             history: page
                                 .history
                                 .as_ref()
@@ -1240,7 +1240,7 @@ impl Control {
             status,
             seq: head,
             changes: vec![],
-            active_before_notice: Default::default(),
+            active_notices: Default::default(),
             summaries: Default::default(),
             history: None,
             more: false,
@@ -1258,10 +1258,7 @@ impl Control {
                 include_text,
                 include_reasoning_activity,
             );
-            return result(
-                snapshot(EventsWaitStatus::Baseline, head, text, activity),
-                head,
-            );
+            return result(snapshot(EventsWaitStatus::Baseline, head, text, activity));
         };
         let after = EventCursor::decode(token)?;
         if after.instance_id != self.store.instance_id {
@@ -1270,10 +1267,12 @@ impl Control {
                 include_text,
                 include_reasoning_activity,
             );
-            return result(
-                snapshot(EventsWaitStatus::ResyncRequired, head, text, activity),
+            return result(snapshot(
+                EventsWaitStatus::ResyncRequired,
                 head,
-            );
+                text,
+                activity,
+            ));
         }
         let deadline = tokio::time::Instant::now()
             .checked_add(std::time::Duration::from_millis(args.timeout_ms));
@@ -1330,19 +1329,16 @@ impl Control {
                     text,
                     reasoning_activity,
                 }) => {
-                    return result(
-                        snapshot(
-                            EventsWaitStatus::ResyncRequired,
-                            head,
-                            text,
-                            reasoning_activity,
-                        ),
+                    return result(snapshot(
+                        EventsWaitStatus::ResyncRequired,
                         head,
-                    );
+                        text,
+                        reasoning_activity,
+                    ));
                 }
                 Some(Poll::Ready {
                     changes,
-                    active_before_notice,
+                    active_notices,
                     more,
                     cursor,
                     text,
@@ -1378,25 +1374,22 @@ impl Control {
                     };
                     if let Some(status) = status {
                         let changed = status == EventsWaitStatus::Changed;
-                        return result(
-                            Page {
-                                status,
-                                seq: cursor,
-                                changes: if changed { changes } else { vec![] },
-                                active_before_notice,
-                                summaries,
-                                history: subscription.take_history(),
-                                more: changed && more,
-                                marks: if changed { marks } else { [false; 3] },
-                                text,
-                                reasoning_activity,
-                                attempt_ends,
-                                recovery_transitions,
-                                shell_placement_changes,
-                                output,
-                            },
-                            after.seq,
-                        );
+                        return result(Page {
+                            status,
+                            seq: cursor,
+                            changes: if changed { changes } else { vec![] },
+                            active_notices,
+                            summaries,
+                            history: subscription.take_history(),
+                            more: changed && more,
+                            marks: if changed { marks } else { [false; 3] },
+                            text,
+                            reasoning_activity,
+                            attempt_ends,
+                            recovery_transitions,
+                            shell_placement_changes,
+                            output,
+                        });
                     }
                 }
             }
