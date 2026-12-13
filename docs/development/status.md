@@ -1,5 +1,10 @@
 # Development status
 
+## Thread detail revision in summary images (#647)
+
+Thread summary after-images now carry a monotonic detail revision, advanced transactionally when saved settings or overrides actually change. Clients can compare the revision to decide when to reread Thread details; unchanged settings do not advance it, while derived fields continue to follow their own facts.
+
+
 ## Recent main landings (#642, #644, #648)
 
 - **Committed History after-images (#642, slice 1):** Eligible pending event waits can receive bounded committed History append images with their node identity, avoiding an immediate `history.window` reread. Images follow the existing change clock and gap rules; uncommitted text remains on its live path.
