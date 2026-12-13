@@ -279,7 +279,11 @@ fn main() -> ExitCode {
         Some(CliCommand::Exec(options)) => {
             let (client, caller) = match selected_owner() {
                 Ok(owner) => owner,
-                Err(error) => return cli_argument_error(error, DiagnosticFamily::Exec),
+                Err(_) => {
+                    return emit_exec(shellboy::exec_client::Outcome::input(
+                        "Cannot resolve owner data directory",
+                    ));
+                }
             };
             emit_exec(runtime.block_on(shellboy::exec_client::execute(
                 options, &client, &cwd, caller,
