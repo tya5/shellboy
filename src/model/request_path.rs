@@ -145,8 +145,9 @@ async fn persist_outcome(
             } else {
                 state
             };
+            let tx = db.transaction()?;
             let usage = write_outcome(
-                db,
+                &tx,
                 &id,
                 &body,
                 state,
@@ -157,8 +158,20 @@ async fn persist_outcome(
             let can_adopt = state == "completed"
                 || state == "incomplete"
                     && body.pointer("/error/kind").and_then(Value::as_str) == Some("output_limit");
-            if !can_adopt && let Some((clock, thread)) = reply {
-                clock.retire_reply(&thread, &id);
+            let terminal = reply.filter(|_| !can_adopt);
+            let kept = match &terminal {
+                Some((clock, thread)) => {
+                    clock.keep_commentary(&tx, thread, Some(&id), None, None)?
+                }
+                None => None,
+            };
+            tx.commit()?;
+            if let Some((clock, thread)) = terminal {
+                if let Some(kept) = kept {
+                    clock.publish_kept(db, kept);
+                } else {
+                    clock.retire_reply(&thread, &id);
+                }
             }
             Ok(usage)
         })

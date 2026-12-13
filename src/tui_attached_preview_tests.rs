@@ -341,25 +341,30 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn selected_reply_recovers_through_native_dispatch_without_another_provider_event() {
-    selected_reply_handoff(false, false, false).await;
+    selected_reply_handoff(false, false, false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_scrolled_history_keeps_its_anchor_on_a_covered_append() {
-    selected_reply_handoff(true, false, false).await;
+    selected_reply_handoff(true, false, false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_missed_history_offer_recovers_with_one_baseline() {
-    selected_reply_handoff(false, true, false).await;
+    selected_reply_handoff(false, true, false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_saved_header_refreshes_before_replacement_history_fence() {
-    selected_reply_handoff(false, true, true).await;
+    selected_reply_handoff(false, true, true, false).await;
 }
 
-async fn selected_reply_handoff(scrolled: bool, miss_offer: bool, hold_replacement: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attached_failed_reply_with_unsaved_attachment_notice_stays_visible() {
+    selected_reply_handoff(false, false, false, true).await;
+}
+
+async fn selected_reply_handoff(scrolled: bool, miss_offer: bool, hold_replacement: bool, failed_attachment: bool) {
     use crate::{
         ipc::{Invocation, LocalServer},
         protocol::{
@@ -488,6 +493,15 @@ async fn selected_reply_handoff(scrolled: bool, miss_offer: bool, hold_replaceme
         .as_str()
         .unwrap()
         .to_owned();
+    if failed_attachment {
+        let file = root.path().join("first-inclusion.txt");
+        std::fs::write(&file, "attachment fixture").unwrap();
+        let attached = crate::ipc::call(&data_dir, Command::AttachmentAdd(crate::protocol::AttachmentAddArgs {
+            thread_id: Some(thread.clone()), paths: vec![file.to_string_lossy().into_owned()],
+            kind: crate::protocol::AttachmentKind::File,
+        }), None, None).await.unwrap();
+        assert!(attached.ok, "{attached:?}");
+    }
     // Finish setup before the bridge's non-waiting named-pipe probe.
     let bridge = tokio::spawn(run_attached_fixture(
         control,
@@ -603,10 +617,17 @@ async fn selected_reply_handoff(scrolled: bool, miss_offer: bool, hold_replaceme
         if miss_offer {
             assert!(settled_owner.header_barrier.lock().unwrap().replace((thread.clone(), header_arrived, header_release)).is_none());
         }
+        if failed_attachment {
+            assert!(provider.body["input"].to_string().contains("Shellboy attachment first inclusion"));
+            provider.raw(sse(&json!({"type":"response.failed","response":{
+                "id":"native-reply", "status":"failed", "error":{"code":"invalid_request_error","message":"fixture failure"}
+            }})));
+        } else {
         provider.raw(sse(&json!({"type":"response.completed","response":{
             "id":"native-reply", "status":"completed", "output":[{"type":"message", "role":"assistant",
                 "status":"completed", "content":[{"type":"output_text","text":text}]}]
         }})));
+        }
         drop(provider);
         if miss_offer {
             let wait = settled_owner.request(Request::new(settled_owner.store.operation_epoch.mint(), Command::Wait(WaitArgs {
@@ -619,7 +640,7 @@ async fn selected_reply_handoff(scrolled: bool, miss_offer: bool, hold_replaceme
             release_wait.send(()).unwrap();
             (&mut held_header).await.unwrap();
         }
-        let mut settled = false;
+        let mut settled = failed_attachment;
         let mut shown = false;
         let mut release_header = Some(release_header);
         if hold_replacement {
@@ -670,6 +691,12 @@ async fn selected_reply_handoff(scrolled: bool, miss_offer: bool, hold_replaceme
                     release.send(()).unwrap();
                 }
             }
+        }
+        if failed_attachment {
+            assert_eq!(ui.view().nodes().iter().map(|node| node.node_id.clone()).collect::<Vec<_>>(),
+                retained.into_iter().chain(reply).collect::<Vec<_>>(),
+                "the unsaved attachment notice must not leave a visible row or replace the live ID");
+            return;
         }
         let selected_cursor = loop {
             let cursor = admissions.recv().await.unwrap().unwrap();

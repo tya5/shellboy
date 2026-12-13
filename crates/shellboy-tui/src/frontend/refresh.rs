@@ -175,7 +175,7 @@ pub(super) async fn apply_event_page<H: Host>(
     mut revision: u64,
     stop: CancellationToken,
 ) -> SelectedPage {
-    use shellboy_protocol::event_reply::{EventAttemptOutcome, EventsWaitStatus};
+    use shellboy_protocol::event_reply::EventsWaitStatus;
     let ends = page.attempt_ends.unwrap_or_default();
     let resync = page.status == EventsWaitStatus::ResyncRequired || page.retention_changed;
     let mut gap = resync;
@@ -207,7 +207,6 @@ pub(super) async fn apply_event_page<H: Host>(
             let adopted = ends.iter().find(|end| {
                 end.thread_id == thread
                     && end.seq <= change.seq
-                    && end.outcome == EventAttemptOutcome::Adopted
                     && end.reply_id.as_ref() == Some(&image.row.node_id)
             });
             match apply_append::<H>(
