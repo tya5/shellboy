@@ -1002,9 +1002,16 @@ append. A changed key without a complete offer does not remove a node; it
 requires requalifying the affected selected window. A newer unproved change
 cannot preserve an older offer across coalescing.
 
-An item-projected window with `include_placement` returns a `change_cursor`
-when its database snapshot can be paired with the owner clock. Only a qualified
-same-owner, same-scope tail may apply the image. Initial
+An unanchored tail window (`ordinal` and `node_id` omitted) with `items: true`,
+`include_placement: true`, and `excerpt_chars: 4096` returns a `change_cursor`
+paired with its database snapshot. The image uses the same item and excerpt
+projection for one row. Other reads keep their requested projection and do not
+return the fence. Only a qualified same-owner, same-scope tail may apply the
+image. An armed wait's coverage is checked against the selected Thread's last
+change and the delivered page, not against unrelated sequence advances. An
+adopted live reply settles in the same clock cut as its append; for a wait that
+includes text, the delivered append page also covers that attempt disposition.
+Initial
 selection, reconnect, scope change, oversize and unproved continuity use the
 existing bounded read. The source and encoded row admission derive from the
 existing History item-source limit and space left after the native event frame

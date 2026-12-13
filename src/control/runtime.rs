@@ -1206,7 +1206,7 @@ impl Control {
                             history: page
                                 .history
                                 .as_ref()
-                                .filter(|(at, _)| at == seq)
+                                .filter(|(at, _)| at == seq && !retention_changed)
                                 .map(|(_, row)| (**row).clone()),
                         })
                         .collect(),
@@ -1703,93 +1703,83 @@ base_url="http://127.0.0.1:1"
     }
 
     #[tokio::test]
-    async fn selected_history_offer_matches_fenced_window_and_is_not_replayed() {
-        let root = tempfile::tempdir().unwrap();
-        let config = root.path().join("config.toml");
-        std::fs::write(
-            &config,
-            r#"default_connection="fixture"
-default_model="fixture"
-[connections.fixture]
-base_url="http://127.0.0.1:1"
-"#,
-        )
-        .unwrap();
-        let owner = crate::app::DataOwner::start(
-            Some(config),
-            Some(root.path().join("data")),
-            root.path().into(),
-        )
-        .await
-        .unwrap();
-        let control = Control::new(&owner, root.path().into());
-        let request = |command| async {
-            let id = format!(
-                "{}:{}",
-                control.store.operation_epoch.current(),
-                uuid::Uuid::new_v4()
-            );
-            let response = control
-                .request(crate::protocol::Request::new(id, command))
-                .await;
-            assert!(response.ok, "{:?}", response.error);
-            response.result.unwrap()
+    async fn saved_history_wait_delivers_real_adoption_and_never_replays_its_row() {
+        use super::super::shell_lifecycle_tests::{answer, fixture, incoming, rpc, start};
+        use crate::test_watchdog::watchdog;
+
+        let (_root, owner, control, mut requests, server) = fixture().await;
+        let thread = start(&control).await;
+        let (_, provider_reply) = incoming(&mut requests).await;
+        let window = |excerpt_chars| {
+            Command::HistoryWindow(
+                serde_json::from_value(json!({
+                    "thread_id": thread, "items": true, "before": 0, "after": 0,
+                    "excerpt_chars": excerpt_chars, "include_placement": true
+                }))
+                .unwrap(),
+            )
         };
-        let thread = request(Command::ThreadCreate(
-            serde_json::from_value(json!({})).unwrap(),
-        ))
-        .await["thread_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let window = || {
-            Command::HistoryWindow(serde_json::from_value(json!({
-            "thread_id": thread, "items": true, "before": 0, "after": 0,
-            "excerpt_chars": crate::protocol::MAX_HISTORY_EXCERPT_CHARS, "include_placement": true
-        })).unwrap())
-        };
-        let baseline = request(window()).await;
-        assert_eq!(baseline["total"], 0);
-        let wait = |timeout_ms| EventsWaitArgs {
-            change_cursor: Some(baseline["change_cursor"].as_str().unwrap().to_owned()),
+        let baseline = rpc(&control, window(crate::protocol::MAX_HISTORY_EXCERPT_CHARS)).await;
+        let reply_id = baseline["placement"]["live"]["reply_id"].as_str().unwrap();
+        let wait = EventsWaitArgs {
+            change_cursor: Some(baseline["change_cursor"].as_str().unwrap().into()),
             thread_ids: vec![thread.clone()],
-            timeout_ms,
-            include_text: false,
+            timeout_ms: 30_000,
+            include_text: true,
             include_reasoning_activity: false,
             include_output: false,
             history_thread_ids: vec![thread.clone()],
         };
-        let save = async {
-            let clock = control.change_clock.clone();
-            let thread = thread.clone();
-            control.store.database.call(move |db| {
-                let tx = db.transaction()?;
-                let tail = crate::history::SelectedTail::read(&tx, &thread)?.unwrap();
-                crate::history::append_node(&tx, &thread, "saved", None, "assistant_response",
-                    &json!({"output":[{"type":"message","content":[{"type":"output_text","text":"committed"}]}]}), "now")?;
-                tx.commit()?;
-                clock.record_with_history([thread.as_str()], |_| None, Some(&thread), || {
-                    tail.append_image(db, &thread, "saved", crate::protocol::MAX_HISTORY_EXCERPT_CHARS)
-                });
-                Ok(())
-            }).await.unwrap();
-        };
-        let (offered, ()) = tokio::join!(biased;
-            control.runtime_events_wait(wait(30_000), CancellationToken::new()), save,
-        );
-        let offered = offered.unwrap();
+        let admitted = control.observe_events_wait_admission(wait.clone());
+        let mut pending = tokio::spawn({
+            let control = control.clone();
+            let wait = wait.clone();
+            async move { rpc(&control, Command::EventsWait(wait)).await }
+        });
+        watchdog("public selected History wait is armed", async {
+            tokio::select! {
+                result = &mut pending => panic!("wait returned before adoption: {result:?}"),
+                result = admitted => result.unwrap(),
+            }
+        })
+        .await
+        .unwrap();
+        // A delta for another Thread moves the same clock without waking this wait.
+        let unrelated = control.change_clock.live_text_guard("unrelated", "stream");
+        assert!(unrelated.record(0, "unrelated delta", false));
+        provider_reply.send(answer()).unwrap();
+        let offered = watchdog("public selected History append", pending)
+            .await
+            .unwrap()
+            .unwrap();
         let image = &offered["changes"][0]["history"];
+        let readback = rpc(&control, window(crate::protocol::MAX_HISTORY_EXCERPT_CHARS)).await;
         assert_eq!(image["base_revision"], baseline["revision"]);
-        let next = request(window()).await;
-        assert_eq!(image["revision"], next["revision"]);
-        assert_eq!(image["total"], next["total"]);
-        assert_eq!(image["row"], next["items"][0]);
-        assert_eq!(offered["change_cursor"], next["change_cursor"]);
-        let resumed = request(Command::EventsWait(wait(0))).await;
+        assert_eq!(
+            image["predecessor_node_id"],
+            baseline["items"][0]["node_id"]
+        );
+        assert_eq!(image["revision"], readback["revision"]);
+        assert_eq!(image["total"], readback["total"]);
+        assert_eq!(image["row"], readback["items"][0]);
+        assert_eq!(image["row"]["node_id"], reply_id);
+        assert_eq!(offered["changes"][0]["thread_id"], thread);
+        assert_eq!(offered["attempt_ends"].as_array().unwrap().len(), 1);
+        assert_eq!(offered["attempt_ends"][0]["reply_id"], reply_id);
+        assert_eq!(offered["attempt_ends"][0]["outcome"], "adopted");
+        assert!(offered["live_text"].as_array().unwrap().is_empty());
+
+        let ordinary = rpc(&control, window(1)).await;
+        assert!(ordinary.get("change_cursor").is_none());
+        assert_eq!(ordinary["items"][0]["excerpt"], "d");
+        assert_eq!(ordinary["items"][0]["excerpt_truncated"], true);
+        let resumed = rpc(&control, Command::EventsWait(wait)).await;
         assert_eq!(resumed["changes"][0]["thread_id"], thread);
         assert!(resumed["changes"][0].get("history").is_none());
+        drop(unrelated);
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
+        server.abort();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

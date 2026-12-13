@@ -32,6 +32,11 @@ pub(crate) const MAX_CHANGE_THREADS: usize = 4096;
 pub(super) const MAX_SUMMARY_BYTES: usize = 4 * 1024;
 use shellboy_protocol::thread_reply::ThreadSummary;
 
+pub(super) struct SavedReplyEnd<'a> {
+    pub attempt: &'a str,
+    pub output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
+}
+
 pub(super) type ThreadChange = (String, u64);
 // A hard count bound. Eviction advances the live cursor floor so clients resync
 // from saved history instead of guessing which attempt was discarded.
@@ -112,6 +117,23 @@ struct Inner {
     attempt_ends: VecDeque<EventAttemptEnd>,
     attempt_end_floor: u64,
     replies: HashMap<String, ReplyPermit>,
+}
+
+impl Inner {
+    fn history_floor(&self, thread: &str) -> u64 {
+        self.floor
+            .max(self.retention_changed_seq.unwrap_or_default())
+            .max(self.by_thread.get(thread).copied().unwrap_or_default())
+    }
+}
+
+fn attempt_end_keys(thread: &str) -> [Key; 4] {
+    [
+        Key::AttemptEnd(Some(thread.into())),
+        Key::AttemptEnd(None),
+        Key::Reasoning(Some(thread.into())),
+        Key::Reasoning(None),
+    ]
 }
 
 struct ReplyPermit {
@@ -316,7 +338,7 @@ impl ChangeClock {
         threads: impl IntoIterator<Item = &'a str>,
         project: impl FnMut(&str) -> Option<ThreadSummary>,
     ) {
-        self.record_with_history(threads, project, None, || None);
+        self.record_with_history(threads, project, None, None, || None);
     }
 
     pub(super) fn record_with_history<'a>(
@@ -324,6 +346,7 @@ impl ChangeClock {
         threads: impl IntoIterator<Item = &'a str>,
         mut project: impl FnMut(&str) -> Option<ThreadSummary>,
         history_thread: Option<&str>,
+        saved_reply: Option<SavedReplyEnd<'_>>,
         project_history: impl FnOnce() -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
     ) {
         let mut seen = std::collections::HashSet::new();
@@ -344,13 +367,11 @@ impl ChangeClock {
                 MAX_EVENT_CHANGES,
             );
             let history = history_thread
-                .filter(|thread| self.wakes.history_demanded(inner.seq, thread))
-                .and_then(|thread| {
-                    changes
-                        .iter()
-                        .position(|id| *id == thread)
-                        .map(|i| (thread, i))
-                });
+                .filter(|thread| {
+                    self.wakes
+                        .history_demanded(inner.history_floor(thread), thread)
+                })
+                .filter(|thread| changes.contains(thread));
             (inner.seq, admission, selected, history)
         };
         // No SQLite I/O under either lock. A concurrent mark invalidates the
@@ -363,25 +384,55 @@ impl ChangeClock {
                     .then(|| (before + offset as u64 + 1, Arc::new(body)))
             })
             .collect();
-        let history = history.and_then(|(thread, i)| {
+        let history = history.and_then(|thread| {
             let image = project_history()?;
-            (serde_json::to_vec(&image).ok()?.len() <= MAX_EVENT_HISTORY_BYTES)
-                .then_some((thread, i, image))
+            (serde_json::to_vec(&image).ok()?.len()
+                <= MAX_EVENT_HISTORY_BYTES.min(crate::history::items::NODE_SOURCE_BYTES))
+            .then_some((thread, image))
         });
         let mut inner = self.lock();
         let after = inner.seq;
         let old_floor = inner.floor;
         let mut keys = vec![Key::Changed(None)];
+        let mut end_floor = 0;
+        // Settle before marking the append so any page containing that change
+        // also covers its disposition, even when the page stops at the append.
+        if let (Some(thread), Some(end)) = (history_thread, saved_reply)
+            && let Some(floor) = Self::finish_reply_locked(
+                &mut inner,
+                thread,
+                end.attempt,
+                EventAttemptOutcome::Adopted,
+                end.output_limit,
+                None,
+                true,
+            )
+        {
+            end_floor = floor;
+            keys.extend(attempt_end_keys(thread));
+        }
+        let summary_base = inner.seq;
         for id in changes {
-            self.mark_thread(&mut inner, id);
+            let previous = inner.history_floor(id);
+            let seq = self.mark_thread(&mut inner, id);
+            if let Some((thread, image)) = &history
+                && *thread == id
+            {
+                self.wakes
+                    .offer_history(previous, admission, thread, seq, image.clone());
+            }
             keys.push(Key::Changed(Some(id.into())));
         }
+        // Summary qualification is independent of History's scoped coverage.
         if before == after {
-            self.wakes.offer_summaries(after, admission, offered);
-            if let Some((thread, i, image)) = history {
-                self.wakes
-                    .offer_history(after, admission, thread, after + i as u64 + 1, image);
-            }
+            self.wakes.offer_summaries(
+                after,
+                admission,
+                offered
+                    .into_iter()
+                    .map(|(seq, row)| (seq + (summary_base - after), row))
+                    .collect(),
+            );
         }
         let floor = if inner.floor != old_floor {
             inner.floor
@@ -389,7 +440,7 @@ impl ChangeClock {
             0
         };
         drop(inner);
-        self.wakes.publish_clock(keys, floor, 0);
+        self.wakes.publish_clock(keys, floor, end_floor);
     }
 
     fn mark_thread(&self, inner: &mut Inner, thread: &str) -> u64 {
@@ -419,12 +470,7 @@ impl ChangeClock {
     ) {
         let inner = self.lock();
         let current = inner.seq == after;
-        subscription.cursor(
-            after,
-            text,
-            accept_summaries && current,
-            if current { history_threads } else { Vec::new() },
-        );
+        subscription.cursor(after, text, accept_summaries && current, history_threads);
     }
 
     pub(super) fn head(&self) -> u64 {
@@ -782,12 +828,37 @@ impl ChangeClock {
         permit_only: bool,
     ) {
         let mut inner = self.lock();
+        let floor = Self::finish_reply_locked(
+            &mut inner,
+            thread,
+            attempt,
+            outcome,
+            output_limit,
+            agent_failure_reason,
+            permit_only,
+        );
+        drop(inner);
+        if let Some(floor) = floor {
+            self.wakes.publish_clock(attempt_end_keys(thread), 0, floor);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_reply_locked(
+        inner: &mut Inner,
+        thread: &str,
+        attempt: &str,
+        outcome: EventAttemptOutcome,
+        output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
+        agent_failure_reason: Option<shellboy_protocol::agent::AgentFailureReason>,
+        permit_only: bool,
+    ) -> Option<u64> {
         let permit = inner
             .replies
             .get(thread)
             .filter(|permit| permit.attempt == attempt);
         if permit_only && permit.is_none() {
-            return;
+            return None;
         }
         let reply_id =
             permit.and_then(|permit| permit.placement.as_ref().map(|_| permit.id.clone()));
@@ -797,7 +868,7 @@ impl ChangeClock {
         if permit_only && reply_id.is_none() {
             inner.reasoning_activity.remove(thread);
             inner.text.remove(thread);
-            return;
+            return None;
         }
         inner.seq += 1;
         let seq = inner.seq;
@@ -833,22 +904,11 @@ impl ChangeClock {
                 .expect("end queue exceeds bound")
                 .seq;
         }
-        let floor = if inner.attempt_end_floor != old_floor {
+        Some(if inner.attempt_end_floor != old_floor {
             inner.attempt_end_floor
         } else {
             0
-        };
-        drop(inner);
-        self.wakes.publish_clock(
-            [
-                Key::AttemptEnd(Some(thread.into())),
-                Key::AttemptEnd(None),
-                Key::Reasoning(Some(thread.into())),
-                Key::Reasoning(None),
-            ],
-            0,
-            floor,
-        );
+        })
     }
     pub(crate) fn revoke_live(&self, thread: &str, attempt: &str, token: Option<&str>) {
         let mut inner = self.lock();

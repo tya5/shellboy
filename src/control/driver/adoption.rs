@@ -261,8 +261,9 @@ pub(super) async fn adopt_answer(
             };
             crate::attachments::mark_success_tx(&tx,&successful_attachments,&attempt_id).map_err(crate::storage::StorageError::from)?;
             tx.commit()?;
-            super::publish_saved_tail(&reply_clock, db, &current.thread, &node, tail);
-            reply_clock.settle_reply(&current.thread, &attempt_id, EventAttemptOutcome::Adopted, end_limit);
+            super::publish_saved_tail(&reply_clock, db, &current.thread, &node, tail, Some(
+                crate::control::change_clock::SavedReplyEnd { attempt: &attempt_id, output_limit: end_limit }
+            ));
             use crate::control::wait::wakes::Key;
             if completed { wait_wakes.publish([Key::Turn(current.turn)]); }
             if !current.receipts.is_empty() { wait_wakes.publish([Key::CallerInput(current.thread)]); }

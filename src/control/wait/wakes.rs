@@ -62,6 +62,14 @@ struct Cursor {
     history: Option<(u64, Arc<SelectedHistoryImage>)>,
 }
 
+impl Cursor {
+    fn covers_history(&self, floor: u64, thread: &str) -> bool {
+        self.after >= floor
+            && self.history.is_none()
+            && self.history_threads.iter().any(|id| id == thread)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Wakes(Arc<Mutex<Index>>);
 
@@ -177,15 +185,18 @@ impl Wakes {
         }
     }
 
-    pub(in crate::control) fn history_demanded(&self, after: u64, thread: &str) -> bool {
-        self.0.lock().unwrap().cursors.values().any(|cursor| {
-            cursor.after == after && cursor.history_threads.iter().any(|id| id == thread)
-        })
+    pub(in crate::control) fn history_demanded(&self, floor: u64, thread: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .cursors
+            .values()
+            .any(|cursor| cursor.covers_history(floor, thread))
     }
 
     pub(in crate::control) fn offer_history(
         &self,
-        after: u64,
+        floor: u64,
         admission: u64,
         thread: &str,
         seq: u64,
@@ -193,10 +204,7 @@ impl Wakes {
     ) {
         let image = Arc::new(image);
         for cursor in self.0.lock().unwrap().cursors.values_mut() {
-            if cursor.after == after
-                && cursor.admission <= admission
-                && cursor.history_threads.iter().any(|id| id == thread)
-            {
+            if cursor.admission <= admission && cursor.covers_history(floor, thread) {
                 cursor.history = Some((seq, image.clone()));
             }
         }
