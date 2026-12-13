@@ -238,6 +238,8 @@ impl Fixture {
                     let result = EventsWaitResult {
                         named_request_changes: None,
                         execution_change: None,
+                        named_request_fence: None,
+                        named_request_unit_cursor: None,
                         status: EventsWaitStatus::Timeout,
                         change_cursor: cursor,
                         changes: vec![],
@@ -264,6 +266,8 @@ impl Fixture {
                     let result = EventsWaitResult {
                         named_request_changes: None,
                         execution_change: None,
+                        named_request_fence: None,
+                        named_request_unit_cursor: None,
                         status: EventsWaitStatus::ResyncRequired,
                         change_cursor: EventCursor {
                             v: 1,

@@ -60,6 +60,7 @@ pub const PROTOCOL_CAPABILITIES: &[&str] = &[
     "events.thread_summary",
     "events.history_image",
     "events.thread_execution",
+    "events.named_request_fence",
     "history.window.placement",
     "id.resolve",
     "operation.cancel",
@@ -544,6 +545,33 @@ impl EventCursor {
         }
         Ok(value)
     }
+}
+
+// A unit cursor is scoped to a name without embedding that name or trusting
+// the token as authority. The clock independently verifies interval coverage.
+pub(crate) fn named_unit_cursor(recipient: &str, cursor: &EventCursor) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "{}.{}",
+        cursor.encode(),
+        URL_SAFE_NO_PAD.encode(Sha256::digest(recipient.as_bytes()))
+    )
+}
+
+pub(crate) fn decode_named_unit_cursor(
+    recipient: &str,
+    token: &str,
+) -> Result<EventCursor, ApiError> {
+    let bad = || invalid("Invalid named request unit cursor");
+    if token.len() > MAX_OPAQUE_TOKEN_BYTES {
+        return Err(bad());
+    }
+    let (position, _) = token.split_once('.').ok_or_else(bad)?;
+    let cursor = EventCursor::decode(position)?;
+    if named_unit_cursor(recipient, &cursor) != token {
+        return Err(bad());
+    }
+    Ok(cursor)
 }
 
 pub const DRAFT_IMAGE_CHUNK_BYTES: usize = 1024 * 1024;

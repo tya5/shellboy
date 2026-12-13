@@ -39,6 +39,7 @@ async fn raw(
                 include_output: false,
                 history_thread_ids: Vec::new(),
                 named_request_recipient: None,
+                named_request_fence: None,
             }),
         )),
     )
@@ -396,6 +397,7 @@ async fn confirmed_thread_prune_advances_the_clock_for_another_native_client() {
             include_output: false,
             history_thread_ids: Vec::new(),
             named_request_recipient: None,
+            named_request_fence: None,
         })
     };
     let preview = native(prune(None)).await.unwrap();

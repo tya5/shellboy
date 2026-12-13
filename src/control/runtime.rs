@@ -1161,13 +1161,17 @@ impl Control {
         _disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
         // Shutdown and caller disconnect cancel this future in `runtime_observation`.
-        use super::change_clock::{ActiveNotice, Poll, SummaryOffers, ThreadChange};
+        use super::change_clock::{
+            ActiveNotice, NamedFenceJoin, Poll, SubscribedPage, SummaryOffers, ThreadChange,
+        };
         let include_text = args.include_text;
         let include_reasoning_activity = args.include_reasoning_activity;
         let include_output = args.include_output;
         struct Page {
             named_request_changes: Option<Arc<shellboy_protocol::event_reply::NamedRequestChanges>>,
             execution: Option<Arc<shellboy_protocol::event_reply::ThreadExecutionChange>>,
+            named_fence: Option<shellboy_protocol::event_reply::NamedRequestFenceResult>,
+            named_unit: Option<u64>,
             history: Option<(
                 u64,
                 Arc<shellboy_protocol::history_reply::SelectedHistoryImage>,
@@ -1198,6 +1202,20 @@ impl Control {
                 EventsWaitResult {
                     named_request_changes: page.named_request_changes.map(Arc::unwrap_or_clone),
                     execution_change: page.execution.map(Arc::unwrap_or_clone),
+                    named_request_fence: page.named_fence,
+                    named_request_unit_cursor: page
+                        .named_unit
+                        .zip(args.named_request_recipient.as_deref())
+                        .map(|(seq, name)| {
+                            crate::protocol::named_unit_cursor(
+                                name,
+                                &EventCursor {
+                                    v: 1,
+                                    instance_id: self.store.instance_id.clone(),
+                                    seq,
+                                },
+                            )
+                        }),
                     status: page.status,
                     change_cursor: cursor,
                     changes: page
@@ -1244,6 +1262,8 @@ impl Control {
             execution: None,
             status,
             named_request_changes: None,
+            named_fence: None,
+            named_unit: None,
             seq: head,
             changes: vec![],
             active_notices: Default::default(),
@@ -1280,6 +1300,39 @@ impl Control {
                 activity,
             ));
         }
+        let join = args
+            .named_request_fence
+            .as_ref()
+            .map(|fence| {
+                let page = EventCursor::decode(&fence.page_cursor)?;
+                let name = args
+                    .named_request_recipient
+                    .as_deref()
+                    .expect("validated recipient");
+                let unit = fence
+                    .unit_cursor
+                    .as_deref()
+                    .map(|token| crate::protocol::decode_named_unit_cursor(name, token))
+                    .transpose()?;
+                if page.instance_id != after.instance_id
+                    || page.seq > self.change_clock.head()
+                    || unit.as_ref().is_some_and(|unit| {
+                        unit.instance_id != after.instance_id
+                            || unit.seq > after.seq
+                            || unit.seq == 0
+                    })
+                {
+                    return Err(ApiError::new(
+                        ErrorCode::CursorExpired,
+                        "Named request fence is outside this owner cut",
+                    ));
+                }
+                Ok(NamedFenceJoin {
+                    page: page.seq,
+                    unit: unit.map(|unit| unit.seq),
+                })
+            })
+            .transpose()?;
         let deadline = tokio::time::Instant::now()
             .checked_add(std::time::Duration::from_millis(args.timeout_ms));
         use super::wait::wakes::Key;
@@ -1331,14 +1384,16 @@ impl Control {
             let notified = subscription.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let super::change_clock::SubscribedPage {
+            let SubscribedPage {
                 poll,
                 summaries,
                 named: named_request_changes,
                 execution,
+                named_unit,
+                named_fence,
             } = self
                 .change_clock
-                .poll_subscribed(after.seq, &args, &subscription);
+                .poll_subscribed(after.seq, &args, &subscription, join.as_ref());
             match poll {
                 None => unreachable!("registered cursor cannot be ahead of this clock"),
                 Some(Poll::Resync {
@@ -1373,6 +1428,7 @@ impl Control {
                     let marks = [config_changed, index_changed, retention_changed];
                     let status = if named_request_changes.is_some()
                         || execution.is_some()
+                        || named_fence.is_some()
                         || !changes.is_empty()
                         || marks.contains(&true)
                         || !output.is_empty()
@@ -1397,6 +1453,8 @@ impl Control {
                             execution,
                             status,
                             named_request_changes,
+                            named_unit,
+                            named_fence,
                             seq: cursor,
                             changes: if changed { changes } else { vec![] },
                             active_notices,
@@ -2029,6 +2087,7 @@ base_url="http://127.0.0.1:1"
             include_output: false,
             history_thread_ids: Vec::new(),
             named_request_recipient: None,
+            named_request_fence: None,
         };
         // Poll the production wait handler before submitting the mutation.
         let (result, _) = tokio::join!(biased;
@@ -2105,6 +2164,7 @@ base_url="http://127.0.0.1:1"
                 include_output: false,
                 history_thread_ids: Vec::new(),
                 named_request_recipient: None,
+                named_request_fence: None,
             };
             let admitted = control.observe_events_wait_admission(wait.clone());
             let pending = tokio::spawn({
@@ -2185,6 +2245,7 @@ base_url="http://127.0.0.1:1"
 
             change_cursor: cursor.map(|page| page["change_cursor"].as_str().unwrap().into()),
             named_request_recipient: recipient.map(str::to_owned),
+            named_request_fence: None,
             thread_ids: if filtered {
                 vec!["unrelated-thread".into()]
             } else {
@@ -2453,6 +2514,7 @@ base_url="http://127.0.0.1:1"
             include_output: false,
             history_thread_ids: vec![],
             named_request_recipient: Some(name.into()),
+            named_request_fence: None,
         };
         let arm = |args: EventsWaitArgs| {
             let admitted = control.observe_events_wait_admission(args.clone());
@@ -2463,17 +2525,52 @@ base_url="http://127.0.0.1:1"
             (admitted, pending)
         };
         let empty = baseline().await;
-        let (admitted, pending) = arm(wait(&empty, "reviewer", ARMED_NAMED_WAIT_MS));
-        crate::test_watchdog::watchdog("native named EventsWait is armed", admitted)
+        let crossing = wait(&empty, "reviewer", ARMED_NAMED_WAIT_MS);
+        let (admitted, ready) = tokio::sync::oneshot::channel();
+        let (release, resume) = tokio::sync::oneshot::channel();
+        assert!(
+            control
+                .events_wait_admission
+                .lock()
+                .unwrap()
+                .replace(super::super::EventsWaitAdmission {
+                    args: crossing.clone(),
+                    admitted,
+                    resume: Some(resume)
+                })
+                .is_none()
+        );
+        let crossing = tokio::spawn({
+            let control = control.clone();
+            async move { rpc(&control, Command::EventsWait(crossing)).await }
+        });
+        crate::test_watchdog::watchdog("native C10 wait armed before page fence", ready)
             .await
             .unwrap()
             .unwrap();
+        let create = || Command::ThreadCreate(serde_json::from_value(json!({})).unwrap());
+        let ordinary = rpc(&control, create()).await;
+        let between = baseline().await;
+        assert_ne!(between["change_cursor"], empty["change_cursor"]);
+        assert!(between["items"].as_array().unwrap().is_empty());
         let request = ask(None).await;
+        release.send(()).unwrap();
         let message = request["message_id"].as_str().unwrap();
-        let page = crate::test_watchdog::watchdog("armed native named EventsWait replies", pending)
-            .await
-            .unwrap()
-            .unwrap();
+        let page = crate::test_watchdog::watchdog(
+            "native C10 wait crosses C11 and delivers C12",
+            crossing,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_ne!(page["change_cursor"], between["change_cursor"]);
+        assert!(
+            page["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|change| change["thread_id"] == ordinary["thread_id"])
+        );
         let listed = baseline().await;
         assert_eq!(
             page["named_request_changes"],
@@ -2481,10 +2578,87 @@ base_url="http://127.0.0.1:1"
                 "recipient":"reviewer","message_id":message,"disposition":"pending","row":listed["items"][0]
             }]})
         );
+        let unit = page["named_request_unit_cursor"].as_str().unwrap();
+        let join = |position: &Value, baseline: &Value, unit: Option<&str>| {
+            let mut args = wait(position, "reviewer", ARMED_NAMED_WAIT_MS);
+            args.named_request_fence = Some(crate::protocol::NamedRequestFence {
+                page_cursor: baseline["change_cursor"].as_str().unwrap().into(),
+                unit_cursor: unit.map(str::to_owned),
+            });
+            Command::EventsWait(args)
+        };
+        let joined = crate::test_watchdog::watchdog(
+            "native join does not wait for another mutation",
+            rpc(&control, join(&page, &between, Some(unit))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            joined["named_request_fence"],
+            json!({"position":"before", "coverage":"apply_unit"})
+        );
+        assert!(
+            joined.get("named_request_changes").is_none(),
+            "join must not replay the held unit"
+        );
+        let missed = rpc(&control, join(&page, &between, None)).await;
+        assert_eq!(
+            missed["named_request_fence"],
+            json!({"position":"before", "coverage":"gap"})
+        );
+        let equal = rpc(&control, join(&listed, &listed, Some(unit))).await;
+        assert_eq!(
+            equal["named_request_fence"],
+            json!({"position":"at", "coverage":"covered"})
+        );
+        let forward = rpc(&control, join(&empty, &between, None)).await;
+        assert_eq!(
+            forward["named_request_fence"],
+            json!({"position":"after", "coverage":"not_reached"})
+        );
+        rpc(&control, create()).await;
+        let advanced = baseline().await;
+        let already_saved = rpc(&control, join(&advanced, &listed, Some(unit))).await;
+        assert_eq!(
+            already_saved["named_request_fence"],
+            json!({"position":"before", "coverage":"covered"})
+        );
+        let Command::EventsWait(valid) = join(&page, &between, Some(unit)) else {
+            unreachable!()
+        };
+        let mut wrong_name = valid.clone();
+        wrong_name.named_request_recipient = Some("other".into());
+        let mut wrong_owner = valid.clone();
+        wrong_owner
+            .named_request_fence
+            .as_mut()
+            .unwrap()
+            .page_cursor = EventCursor {
+            v: 1,
+            instance_id: uuid::Uuid::new_v4().to_string(),
+            seq: 0,
+        }
+        .encode();
+        let mut malformed = valid;
+        malformed.named_request_fence.as_mut().unwrap().unit_cursor = Some("malformed".into());
+        for args in [wrong_name, wrong_owner, malformed] {
+            let rejected = control
+                .request(Request::new(
+                    format!(
+                        "{}:{}",
+                        control.store.operation_epoch.current(),
+                        uuid::Uuid::new_v4()
+                    ),
+                    Command::EventsWait(args),
+                ))
+                .await;
+            assert!(!rejected.ok);
+        }
         let unrelated = rpc(&control, Command::EventsWait(wait(&empty, "other", 0))).await;
         assert!(unrelated.get("named_request_changes").is_none());
+        assert!(unrelated.get("named_request_unit_cursor").is_none());
 
-        let (admitted, pending) = arm(wait(&listed, "reviewer", ARMED_NAMED_WAIT_MS));
+        let (admitted, pending) = arm(wait(&advanced, "reviewer", ARMED_NAMED_WAIT_MS));
         crate::test_watchdog::watchdog("native named EventsWait is armed", admitted)
             .await
             .unwrap()
@@ -2917,6 +3091,7 @@ base_url="http://127.0.0.1:1"
             include_output: false,
             history_thread_ids: vec![thread.clone()],
             named_request_recipient: None,
+            named_request_fence: None,
         };
         let live = rpc(
             &control,
