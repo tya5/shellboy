@@ -111,6 +111,13 @@ impl Fixture {
         )
         .await
     }
+    async fn connect_ordinary(&self, number: usize) -> Client {
+        self.connect_command(
+            number,
+            Command::ConfigGet(crate::protocol::ConfigGetArgs {}),
+        )
+        .await
+    }
     pub(crate) async fn connect_command(&self, number: usize, command: Command) -> Client {
         let (client, server) = tokio::io::duplex(4096);
         self.input.send(Ok(server)).await.unwrap();
@@ -318,6 +325,7 @@ async fn parked_waits_leave_ordinary_and_stop_admission_available() {
     let details = error.details.unwrap();
     assert_eq!(details["phase"], "admission");
     assert_eq!(details["request_may_have_been_applied"], false);
+    assert_eq!(details["retry_after_ms"], RETRY_AFTER_MS);
     assert!(details.get("next_operation").is_none());
     let eof = crate::test_watchdog::watchdog(
         "refused wait closes",
@@ -422,6 +430,7 @@ async fn refused_wait_frame_survives_native_pipe_close() {
     let details = error.details.unwrap();
     assert_eq!(details["phase"], "admission");
     assert_eq!(details["request_may_have_been_applied"], false);
+    assert_eq!(details["retry_after_ms"], RETRY_AFTER_MS);
     assert!(details.get("next_operation").is_none());
     served.await.unwrap().unwrap();
     assert!(incoming.try_recv().is_err());
@@ -434,7 +443,7 @@ async fn full_work_admission_does_not_block_status_or_stop_and_remains_bounded()
     let mut clients = Vec::new();
     let mut accepted = Vec::new();
     for number in 0..MAX_IPC_WORK {
-        clients.push(fixture.connect(number).await);
+        clients.push(fixture.connect_ordinary(number).await);
         accepted.push(fixture.accepted().await);
     }
     for (number, command) in [
@@ -474,7 +483,7 @@ async fn each_reserved_class_is_bounded_and_releases_only_its_own_capacity() {
     let mut controls = Vec::new();
     let mut observations = Vec::new();
     for number in 0..MAX_IPC_WORK {
-        clients.push(fixture.connect(number).await);
+        clients.push(fixture.connect_ordinary(number).await);
         ordinary.push(fixture.accepted().await);
     }
     for number in 0..MAX_CONTROL_WORK {
@@ -813,7 +822,7 @@ async fn disconnected_accepted_work_keeps_all_slots_until_consumer_completion() 
     let mut fixture = Fixture::new();
     let mut clients = Vec::new();
     let mut accepted = Vec::new();
-    for number in 0..MAX_IPC_WORK {
+    for number in 0..MAX_BOUNDED_WORK {
         clients.push(fixture.connect(number).await);
         accepted.push(fixture.accepted().await);
     }
@@ -826,7 +835,12 @@ async fn disconnected_accepted_work_keeps_all_slots_until_consumer_completion() 
             .await
             .unwrap();
     }
-    let busy = fixture.connect(MAX_IPC_WORK).await.await.unwrap().unwrap();
+    let busy = fixture
+        .connect(MAX_BOUNDED_WORK)
+        .await
+        .await
+        .unwrap()
+        .unwrap();
     assert!(!busy.ok);
     let error = busy.error.unwrap();
     assert_eq!(error.code, ErrorCode::InvalidState);
@@ -839,11 +853,11 @@ async fn disconnected_accepted_work_keeps_all_slots_until_consumer_completion() 
         "capacity refusal must not dispatch"
     );
     drop(accepted.pop().unwrap());
-    let next = fixture.connect(MAX_IPC_WORK).await;
+    let next = fixture.connect(MAX_BOUNDED_WORK).await;
     let invocation = fixture.accepted().await;
     assert_eq!(
         invocation.request.operation_id,
-        format!("fixture.0:{MAX_IPC_WORK}")
+        format!("fixture.0:{MAX_BOUNDED_WORK}")
     );
     invocation
         .reply

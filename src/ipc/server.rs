@@ -27,11 +27,14 @@ pub(crate) const MAX_WAIT_WORK: usize = 32;
 const CONNECTION_HEADROOM: usize = 8;
 pub(crate) const MAX_CONNECTIONS: usize = MAX_WAIT_WORK
     + MAX_IPC_WORK
+    + MAX_BOUNDED_WORK
     + MAX_CONTROL_WORK
     + MAX_OBSERVATION_WORK
     + MAX_MEMORY_OBSERVATION_WORK
     + CONNECTION_HEADROOM;
-const MAX_IPC_WORK: usize = 24;
+const MAX_IPC_WORK: usize = 16;
+const MAX_BOUNDED_WORK: usize = 8;
+const RETRY_AFTER_MS: u64 = 250;
 const MAX_CONTROL_WORK: usize = 2;
 const MAX_OBSERVATION_WORK: usize = 2;
 const MAX_MEMORY_OBSERVATION_WORK: usize = 1;
@@ -40,6 +43,7 @@ const MAX_MEMORY_OBSERVATION_WORK: usize = 1;
 pub(crate) struct AdmissionRefusals {
     waits: AtomicU64,
     ordinary: AtomicU64,
+    bounded: AtomicU64,
     stop: AtomicU64,
     status: AtomicU64,
     memory: AtomicU64,
@@ -55,6 +59,7 @@ impl AdmissionRefusals {
             max_connections: MAX_CONNECTIONS,
             wait: class(MAX_WAIT_WORK, &self.waits),
             ordinary: class(MAX_IPC_WORK, &self.ordinary),
+            bounded: class(MAX_BOUNDED_WORK, &self.bounded),
             stop: class(MAX_CONTROL_WORK, &self.stop),
             status: class(MAX_OBSERVATION_WORK, &self.status),
             memory: class(MAX_MEMORY_OBSERVATION_WORK, &self.memory),
@@ -68,6 +73,7 @@ pub(super) struct WorkAdmission {
     refused: Arc<AdmissionRefusals>,
     waits: Arc<Semaphore>,
     ordinary: Arc<Semaphore>,
+    bounded: Arc<Semaphore>,
     control: Arc<Semaphore>,
     observation: Arc<Semaphore>,
     memory_observation: Arc<Semaphore>,
@@ -76,6 +82,20 @@ pub(crate) fn is_wait(command: &Command) -> bool {
     matches!(
         command,
         Command::Wait(_) | Command::EventsWait(_) | Command::AgentTurnWait(_)
+    )
+}
+
+pub(crate) fn is_bounded(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::MessageSend(_)
+            | Command::MessageAsk(_)
+            | Command::MessageReply(_)
+            | Command::HistoryWindow(_)
+            | Command::ConversationObserve(_)
+            | Command::ThreadGet(_)
+            | Command::ThreadList(_)
+            | Command::OperationGet(_)
     )
 }
 
@@ -89,6 +109,7 @@ impl WorkAdmission {
             refused,
             waits: Arc::new(Semaphore::new(MAX_WAIT_WORK)),
             ordinary: Arc::new(Semaphore::new(MAX_IPC_WORK)),
+            bounded: Arc::new(Semaphore::new(MAX_BOUNDED_WORK)),
             control: Arc::new(Semaphore::new(MAX_CONTROL_WORK)),
             observation: Arc::new(Semaphore::new(MAX_OBSERVATION_WORK)),
             memory_observation: Arc::new(Semaphore::new(MAX_MEMORY_OBSERVATION_WORK)),
@@ -111,13 +132,14 @@ impl WorkAdmission {
             }
             Command::Status(_) => (&self.observation, &self.refused.status),
             command if is_wait(command) => (&self.waits, &self.refused.waits),
+            command if is_bounded(command) => (&self.bounded, &self.refused.bounded),
             _ => (&self.ordinary, &self.refused.ordinary),
         };
         slots.clone().try_acquire_owned().map_err(|_| {
             let _ = refused.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
             ApiError::new(ErrorCode::InvalidState,"Local IPC work capacity is busy; this request was not accepted")
                 .hint("Wait for pending work to complete, then retry with the same operation ID. Use shellboy status to observe work or stop the intended Run")
-                .details(serde_json::json!({"phase":"admission","request_may_have_been_applied":false}))
+                .details(serde_json::json!({"phase":"admission","request_may_have_been_applied":false,"retry_after_ms":RETRY_AFTER_MS}))
         })
     }
 }

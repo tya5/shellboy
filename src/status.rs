@@ -101,6 +101,7 @@ pub struct IpcAdmissionStatus {
     pub max_connections: usize,
     pub wait: IpcAdmissionClass,
     pub ordinary: IpcAdmissionClass,
+    pub bounded: IpcAdmissionClass,
     pub stop: IpcAdmissionClass,
     pub status: IpcAdmissionClass,
     pub memory: IpcAdmissionClass,

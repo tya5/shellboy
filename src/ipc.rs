@@ -28,7 +28,7 @@ pub use server::LocalServer;
 pub(crate) use server::MAX_CONNECTIONS;
 #[cfg(test)]
 pub(crate) use server::tests::Fixture as TestServer;
-pub(crate) use server::{AdmissionRefusals, MAX_WAIT_WORK, is_wait};
+pub(crate) use server::{AdmissionRefusals, MAX_WAIT_WORK, is_bounded, is_wait};
 
 const FRAME_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -871,14 +871,42 @@ async fn connect_with_capability(
     let stream = open_transport(&endpoint, true)
         .await?
         .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
+    let wait_command = server::is_wait(&command);
+    let (welcome, response) = call_stream_requiring_capability(
+        stream,
+        endpoint.clone(),
+        command.clone(),
+        operation_id,
+        origin.clone(),
+        required_capability,
+        announce,
+    )
+    .await?;
+    if wait_command {
+        return Ok((welcome, response));
+    }
+    let Some(delay) = response.error.as_ref().and_then(|error| {
+        let details = error.details.as_ref()?;
+        (details["phase"] == "admission" && details["request_may_have_been_applied"] == false)
+            .then(|| details["retry_after_ms"].as_u64())
+            .flatten()
+            .filter(|delay| (1..=1000).contains(delay))
+    }) else {
+        return Ok((welcome, response));
+    };
+    // Only an explicit pre-admission refusal is safe to retry automatically.
+    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+    let stream = open_transport(&endpoint, true)
+        .await?
+        .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
     call_stream_requiring_capability(
         stream,
         endpoint,
         command,
-        operation_id,
+        Some(response.operation_id),
         origin,
         required_capability,
-        announce,
+        None,
     )
     .await
 }

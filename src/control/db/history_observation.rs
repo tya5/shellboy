@@ -23,8 +23,9 @@ impl Store {
         holds: MessageHolds,
         operation: &str,
         shell: bool,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> Result<MutationResult> {
-        self.admit_conversation(args, holds, operation, shell)
+        self.admit_conversation(args, holds, operation, shell, cancel)
             .await?
             .await
     }
@@ -35,6 +36,7 @@ impl Store {
         holds: MessageHolds,
         operation: &str,
         shell: bool,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> Result<impl std::future::Future<Output = Result<MutationResult>> + use<>> {
         use shellboy_protocol::history_reply::{ConversationObservation, ReplyDisposition};
         if args.before.saturating_add(args.after).saturating_add(1) > 50 {
@@ -49,7 +51,7 @@ impl Store {
         let requester = Some(if shell { "shell" } else { "external" });
         let cut = self
             .database
-            .admit_with_requester(requester, move |db| {
+            .admit_observation(requester, cancel, move |db| {
                 Ok((|| {
                     let tx = db.transaction().map_err(sql_error)?;
                     // The writer orders the stamp, live membership and saved window
@@ -216,10 +218,7 @@ impl Store {
             .map_err(StorageError::into_api_error)?;
         let operation = operation.to_owned();
         Ok(async move {
-            let (mut reply, proof, anchor_index, display_rows) = cut
-                .receive()
-                .await
-                .map_err(StorageError::into_api_error)??;
+            let (mut reply, proof, anchor_index, display_rows) = cut.await.map_err(StorageError::into_api_error)??;
             if let (Some(ReplyDisposition::Saved { window_matches, .. }), Some((json, painted))) =
                 (&mut reply.painted, proof)
             {
@@ -248,6 +247,7 @@ impl Store {
         holds: MessageHolds,
         operation: &str,
         shell: bool,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> Result<MutationResult> {
         if args.include_observation
             && args.before.saturating_add(args.after).saturating_add(1) as usize
@@ -263,11 +263,13 @@ impl Store {
         let observer = self.database.clone();
         let queued_at = std::time::Instant::now();
         let requester = Some(if shell { "shell" } else { "external" });
-        let permit = inspection_slots()
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
+        let permit = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(error(ErrorCode::InvalidState, "History observation cancelled")),
+            permit = InspectionClass::Bounded.slots().clone().acquire_owned() => {
+                permit.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?
+            }
+        };
         let path = observer.path().to_path_buf();
         let (mut db, permit) = tokio::task::spawn_blocking(move || {
             Ok::<_, ApiError>((open_inspection(&path)?, permit))
@@ -289,7 +291,7 @@ impl Store {
                 && args.ordinal.is_none()
                 && args.node_id.is_none();
             let (pinned, placement, outcome, fence) = observer
-                .call_with_requester(requester, move |_| {
+                .admit_observation(requester, cancel.clone(), move |_| {
                     // The first SQL read pins the inspection WAL snapshot while the
                     // writer still owns the corresponding reply permit.
                     let before = history_baseline.then(|| clock.head());
@@ -319,6 +321,8 @@ impl Store {
                     ))
                 })
                 .await
+                .map_err(StorageError::into_api_error)?
+                .await
                 .map_err(StorageError::into_api_error)?;
             db = pinned;
             Some((placement, outcome, foreground, fence))
@@ -328,11 +332,12 @@ impl Store {
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let mut placement = placement;
-            let window = observer.observe_inspection(
+            let window = observer.observe_inspection_with_cancel(
                 &mut db,
                 "HistoryWindow",
                 queued_at,
                 requester,
+                Some(Box::new(move || cancel.is_cancelled())),
                 |db| {
                     if let Some((placement, outcome, foreground, fence)) = &mut placement {
                         let mut window = hydrate_observed_window(

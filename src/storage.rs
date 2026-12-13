@@ -1268,6 +1268,71 @@ impl DbWorker {
         reply.receive().await
     }
 
+    /// Preserve writer ordering for an observation without letting a cancelled
+    /// observer start SQL or release admission while its SQL is still running.
+    pub(crate) async fn admit_observation<T, F>(
+        &self,
+        requester: Option<&'static str>,
+        cancel: tokio_util::sync::CancellationToken,
+        operation: F,
+    ) -> Result<impl std::future::Future<Output = Result<T, StorageError>> + use<T, F>, StorageError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T, StorageError> + Send + 'static,
+    {
+        const QUEUED: usize = 0;
+        const RUNNING: usize = 1;
+        const CANCELLED: usize = 2;
+        fn cancelled() -> StorageError {
+            crate::protocol::ApiError::new(
+                crate::protocol::ErrorCode::InvalidState,
+                "Storage observation cancelled",
+            )
+            .into()
+        }
+        let phase = Arc::new(AtomicUsize::new(QUEUED));
+        let worker = phase.clone();
+        let progress = cancel.clone();
+        let before_start = cancel.clone();
+        let (mut command, reply) = make_job_with_progress(
+            move |db| {
+                if worker
+                    .compare_exchange(QUEUED, RUNNING, Ordering::AcqRel, Ordering::Acquire)
+                    .is_err()
+                    || before_start.is_cancelled()
+                {
+                    return Err(cancelled());
+                }
+                operation(db)
+            },
+            move || progress.is_cancelled(),
+        );
+        if let Command::Run {
+            requester: slot, ..
+        } = &mut command
+        {
+            *slot = requester;
+        }
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(cancelled()),
+            result = self.admit(Lane::Foreground, command) => result?,
+        }
+        Ok(async move {
+            let receive = reply.receive();
+            tokio::pin!(receive);
+            tokio::select! {
+                result = &mut receive => result,
+                _ = cancel.cancelled() => {
+                    if phase.compare_exchange(QUEUED, CANCELLED, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                        let _ = receive.await;
+                    }
+                    Err(cancelled())
+                }
+            }
+        })
+    }
+
     /// A foreground writer job with one scoped discovery budget. The job's
     /// existing progress callback remains the sole callback on the connection.
     pub(crate) async fn call_with_read_budget<T, F>(
