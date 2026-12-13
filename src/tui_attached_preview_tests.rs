@@ -341,20 +341,25 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn selected_reply_recovers_through_native_dispatch_without_another_provider_event() {
-    selected_reply_handoff(false, false).await;
+    selected_reply_handoff(false, false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_scrolled_history_keeps_its_anchor_on_a_covered_append() {
-    selected_reply_handoff(true, false).await;
+    selected_reply_handoff(true, false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_missed_history_offer_recovers_with_one_baseline() {
-    selected_reply_handoff(false, true).await;
+    selected_reply_handoff(false, true, false).await;
 }
 
-async fn selected_reply_handoff(scrolled: bool, miss_offer: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attached_saved_header_refreshes_before_replacement_history_fence() {
+    selected_reply_handoff(false, true, true).await;
+}
+
+async fn selected_reply_handoff(scrolled: bool, miss_offer: bool, hold_replacement: bool) {
     use crate::{
         ipc::{Invocation, LocalServer},
         protocol::{
@@ -384,7 +389,11 @@ async fn selected_reply_handoff(scrolled: bool, miss_offer: bool) {
     let settled_owner = control.clone();
     let (release_wait, blocked_wait) = tokio::sync::oneshot::channel();
     let (wait_blocked, mut blocked_cursor) = tokio::sync::mpsc::unbounded_channel();
+    let (recovery_arrived, held_recovery) = tokio::sync::oneshot::channel();
+    let (release_recovery, recovery_release) = tokio::sync::oneshot::channel();
     let relay = tokio::spawn(async move {
+        let mut recovery_hold = hold_replacement.then_some((recovery_arrived, recovery_release));
+        let mut recovering = false;
         let mut refused = false;
         let mut hold_recovered_wait = false;
         let mut blocked_wait = Some(blocked_wait);
@@ -406,6 +415,21 @@ async fn selected_reply_handoff(scrolled: bool, miss_offer: bool) {
             {
                 wait_blocked.send(args.change_cursor.clone()).unwrap();
                 blocked_wait.await.unwrap();
+                recovering = true;
+            }
+            if recovering
+                && matches!(&invocation.request.command,
+                    Command::ConversationObserve(args) if args.display.is_some())
+                && let Some((arrived, release)) = recovery_hold.take()
+            {
+                let dispatch = dispatch.clone();
+                tokio::spawn(async move {
+                    arrived.send(()).unwrap();
+                    if release.await.is_ok() {
+                        let _ = dispatch.send(invocation).await;
+                    }
+                });
+                continue;
             }
             let admission = match &invocation.request.command {
                 Command::EventsWait(args) if args.history_display && args.timeout_ms > 0 => Some((
@@ -598,6 +622,25 @@ async fn selected_reply_handoff(scrolled: bool, miss_offer: bool) {
         let mut settled = false;
         let mut shown = false;
         let mut release_header = Some(release_header);
+        if hold_replacement {
+            held_recovery.await.unwrap();
+            release_header.take().unwrap().send(()).unwrap();
+            let title = "saved while History is recovering";
+            let changed = crate::ipc::call(&data_dir, Command::ThreadSet(Box::new(ThreadSetArgs {
+                thread_id: Some(thread.clone()), title: Some(title.into()), ..Default::default()
+            })), None, None).await.unwrap();
+            assert!(changed.ok, "{changed:?}");
+            loop {
+                let update = next_on_blocking_worker(&mut incoming, &deadline).await;
+                let refreshed = matches!(&update, UiUpdate::SelectedHeader { generation: g, details, .. }
+                    if *g == generation && details.title == title);
+                settled |= matches!(&update, UiUpdate::Activity { thread_id, snapshot, .. }
+                    if thread_id == &thread && snapshot.phase == shellboy_protocol::activity::ActivityPhase::Completed);
+                ui.apply(update);
+                if refreshed { break; }
+            }
+            release_recovery.send(()).unwrap();
+        }
         while !settled || !shown {
             let update = next_on_blocking_worker(&mut incoming, &deadline).await;
             if let UiUpdate::Activity { thread_id, snapshot, .. } = &update

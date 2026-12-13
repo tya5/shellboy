@@ -3086,10 +3086,8 @@ where
                 match event {
                     Ok(page) => {
                         let resync = saved_events::schedule_reload(&page, &mut browser);
-                        // Until History supplies a scoped cursor, saved notices
-                        // still invalidate the selected facts they describe.
-                        if matches!(selected_history, SelectedHistory::AwaitingBaseline)
-                            && let Some(thread) = selection.active_thread.as_ref()
+                        // Saved facts stay current even without a scoped History cursor.
+                        if let Some(thread) = selection.active_thread.as_ref()
                             && (resync || page.config_changed || page.changes.iter().any(|change| &change.thread_id == thread))
                         {
                             let thread = thread.clone();
