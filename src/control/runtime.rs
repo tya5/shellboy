@@ -1754,11 +1754,24 @@ base_url="http://127.0.0.1:1"
                 include_output: false,
                 history_thread_ids: Vec::new(),
             };
-            let (page, _) = tokio::join!(biased;
-                control.runtime_events_wait(wait, CancellationToken::new()),
-                rpc(&control, Command::ThreadSet(serde_json::from_value(args).unwrap())),
-            );
-            let page = page.unwrap();
+            let admitted = control.observe_events_wait_admission(wait.clone());
+            let pending = tokio::spawn({
+                let control = control.clone();
+                async move { rpc(&control, Command::EventsWait(wait)).await }
+            });
+            crate::test_watchdog::watchdog("saved detail History wait is armed", admitted)
+                .await
+                .unwrap()
+                .unwrap();
+            rpc(
+                &control,
+                Command::ThreadSet(serde_json::from_value(args).unwrap()),
+            )
+            .await;
+            let page = crate::test_watchdog::watchdog("saved detail summary image", pending)
+                .await
+                .unwrap()
+                .unwrap();
             let image = &page["changes"][0]["summary"];
             let previous = baseline["items"][0]["detail_revision"].as_u64().unwrap();
             let next = image["detail_revision"].as_u64().unwrap();
