@@ -1339,7 +1339,6 @@ impl Control {
         let receipt_free = !request.command.requires_receipt();
         let read_only = request.command.is_read_only();
         let command_name = request.command.name();
-        let terminal_fence = matches!(&request.command, Command::Status(args) if !args.memory);
         let result = async {
             request.validate()?;
             if let Command::OwnerShutdown(args) = &request.command {
@@ -1516,6 +1515,7 @@ impl Control {
                                 self.message_holds(),
                                 &request.operation_id,
                                 origin.is_some(),
+                                disconnected,
                             )
                             .await
                     }
@@ -1528,6 +1528,7 @@ impl Control {
                                 self.message_holds(),
                                 &request.operation_id,
                                 origin.is_some(),
+                                disconnected,
                             )
                             .await
                     }
@@ -1544,7 +1545,10 @@ impl Control {
                             && args.thread_id.is_none()
                             && args.run_id.is_none() =>
                     {
-                        let mut effects = self.store.execute(request, origin).await?;
+                        let mut effects = self
+                            .store
+                            .execute_cancellable(request, origin, disconnected.clone())
+                            .await?;
                         effects.result["data_dir"] = json!(self.data_dir.to_string_lossy());
                         if let Some(source) = &self.store.config.source {
                             effects.result["config_path"] = json!(source.path.to_string_lossy());
@@ -1572,20 +1576,15 @@ impl Control {
                         }
                         Ok(effects)
                     }
-                    _ => self.store.execute(request, origin).await,
+                    _ => {
+                        self.store
+                            .execute_cancellable(request, origin, disconnected)
+                            .await
+                    }
                 },
             }
         }
         .await;
-        let result = match result {
-            Ok(effects) if terminal_fence => {
-                match self.fence_terminal_status(&effects.result).await {
-                    Ok(()) => Ok(effects),
-                    Err(error) => Err(error),
-                }
-            }
-            other => other,
-        };
         // Receipt-free results still obey the exact response-envelope bound,
         // including operation ID and recovery hints, before reaching transport.
         let result = if receipt_free {

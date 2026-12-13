@@ -70,6 +70,32 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
     )
     .await
     .unwrap();
+    let (entered, ready) = oneshot::channel();
+    let (release, paused) = std::sync::mpsc::channel();
+    let writer = owner
+        .db
+        .try_call(move |_| {
+            entered.send(()).unwrap();
+            paused.recv().unwrap();
+            Ok(())
+        })
+        .unwrap();
+    ready.await.unwrap();
+    let history = crate::test_watchdog::watchdog(
+        "bounded History while saved waits and the writer are held",
+        crate::ipc::call(
+            &owner.loaded.data_dir,
+            Command::HistoryWindow(
+                serde_json::from_value(json!({"thread_id":"thread","before":1,"after":0})).unwrap(),
+            ),
+            None,
+            None,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(history.ok, "{history:?}");
     let status = crate::test_watchdog::watchdog(
         "src/control/ipc_admission_tests.rs: real_ipc_waiters_leave_status_and_run_stop_available",
         crate::ipc::call(
@@ -88,12 +114,15 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
         serde_json::json!({
             "max_connections": 69,
             "wait": {"limit": 32, "refused": 0},
-            "ordinary": {"limit": 24, "refused": 0},
+            "ordinary": {"limit": 16, "refused": 0},
+            "bounded": {"limit": 8, "refused": 0},
             "stop": {"limit": 2, "refused": 0},
             "status": {"limit": 2, "refused": 0},
             "memory": {"limit": 1, "refused": 0}
         })
     );
+    release.send(()).unwrap();
+    writer.receive().await.unwrap();
     let still_pending = owner
         .db
         .call(|db| {

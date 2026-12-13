@@ -1,6 +1,6 @@
 use super::{
-    MutationResult, Result, Store, error, execute_kind, inspection_work, open_inspection,
-    sql_error, target,
+    InspectionClass, MutationResult, Result, Store, error, execute_kind, inspection_work_until,
+    open_inspection, sql_error, target,
 };
 use crate::protocol::{ErrorCode, Origin, Request, StatusArgs, UsageGetArgs};
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -11,6 +11,7 @@ impl Store {
         request: &Request,
         caller: Option<Origin>,
         mut args: StatusArgs,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> Result<MutationResult> {
         if args.thread_id.is_none() && args.run_id.is_none() {
             args.thread_id = caller.as_ref().map(|origin| origin.thread_id.clone());
@@ -26,15 +27,29 @@ impl Store {
         } else {
             "external"
         });
-        inspection_work(move || {
-            let mut db = open_inspection(&path)?;
-            observer.observe_inspection(&mut db, &kind, queued_at, requester, |db| {
-                let tx = db.transaction().map_err(sql_error)?;
-                let result = crate::status::snapshot(&tx, &args, &instance, &epoch)?;
-                tx.commit().map_err(sql_error)?;
-                MutationResult::value(result)
-            })
-        })
+        let interrupted = cancel.clone();
+        inspection_work_until(
+            InspectionClass::Status,
+            Some(&cancel),
+            #[cfg(test)]
+            None,
+            move || {
+                let mut db = open_inspection(&path)?;
+                observer.observe_inspection_with_cancel(
+                    &mut db,
+                    &kind,
+                    queued_at,
+                    requester,
+                    Some(Box::new(move || interrupted.is_cancelled())),
+                    |db| {
+                        let tx = db.transaction().map_err(sql_error)?;
+                        let result = crate::status::snapshot(&tx, &args, &instance, &epoch)?;
+                        tx.commit().map_err(sql_error)?;
+                        MutationResult::value(result)
+                    },
+                )
+            },
+        )
         .await?
     }
 

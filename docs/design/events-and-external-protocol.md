@@ -608,14 +608,16 @@ deltas/offsets are not a complete baseline; retain the normal baseline/resync ru
 Owner changes, disconnect/reconnect and changed filters require a new baseline and
 same-owner qualification; never compare opaque cursors as attempt generations.
 
-Implementation linearization: durable status is currently projected by bounded
-inspection work on a separate read connection (`control/db.rs`, Status branch),
-NOT the DB mutation worker. Before returning that response, Control revalidates
-ONLY its bounded returned terminal attempt identities on the ordinary DB worker
-and revokes their live admissions. Stream admission checks exact Thread/attempt
-nonterminal state and registers bounded memory on that SAME worker. DB borrows
-finish before the memory lock; no lock spans external callbacks/IPC/provider work.
-`events.wait` remains receipt-free and memory-only. No new wire fields or tables.
+Implementation linearization: status uses a separate read connection and does
+not acquire the mutation writer. The terminal writer closes the attempt's live
+stream admission before making the terminal row visible. Stream admission checks
+exact Thread/attempt nonterminal state on that same writer. `events.wait` remains
+receipt-free and memory-only.
+
+Capacity refusals before admission include `retry_after_ms`. After that delay,
+a client may retry the same request with the same operation ID; a transport
+failure without a pre-admission refusal does not establish that a write was not
+accepted.
 
 A guard token is reserved before queuing admission. Pending admission is cancelled
 by dropping its owned reservation, including lost responses and shutdown. It must

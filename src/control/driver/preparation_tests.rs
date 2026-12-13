@@ -3785,6 +3785,7 @@ async fn selected_reply_adoption_cut(limited: bool, large: bool) {
             control.message_holds(),
             "reply-cut-witness",
             false,
+            tokio_util::sync::CancellationToken::new(),
         )
     };
     let producer = control
@@ -4035,6 +4036,7 @@ async fn selected_reply_replacement_fences_late_adoption() {
         control.message_holds(),
         "reply-replacement-witness",
         false,
+        tokio_util::sync::CancellationToken::new(),
     );
     let admitted =
         crate::test_watchdog::watchdog("selected cut admitted behind replacement", admission)
@@ -4137,7 +4139,7 @@ async fn selected_reply_stop_saves_the_painted_reply_without_a_live_successor() 
         serde_json::from_value(json!({"thread_id":snapshot.thread,"display":{},"before":0,"after":0,"painted":{
             "instance_id":control.store.instance_id,"thread_id":snapshot.thread,"reply_id":reply_id,
             "start":0,"end":4,"sha256":crate::digest::sha256_hex(b"live")
-        }})).unwrap(), control.message_holds(), "reply-stop-witness", false)
+        }})).unwrap(), control.message_holds(), "reply-stop-witness", false, tokio_util::sync::CancellationToken::new())
     };
     assert_eq!(observe().await.unwrap().result["painted"]["state"], "live");
     control

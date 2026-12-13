@@ -155,6 +155,10 @@ async fn persist_outcome(
                 (Some(rate), http),
                 None,
             )?;
+            if let Some((clock, thread)) = &reply {
+                clock.seal_terminal_stream(thread, &id);
+            }
+            tx.commit()?;
             let can_adopt = state == "completed"
                 || state == "incomplete"
                     && body.pointer("/error/kind").and_then(Value::as_str) == Some("output_limit");

@@ -542,6 +542,16 @@ impl Store {
         request: Request,
         caller: Option<Origin>,
     ) -> Result<MutationResult> {
+        self.execute_cancellable(request, caller, tokio_util::sync::CancellationToken::new())
+            .await
+    }
+
+    pub(super) async fn execute_cancellable(
+        &self,
+        request: Request,
+        caller: Option<Origin>,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<MutationResult> {
         request.validate()?;
         if matches!(&request.command, Command::Status(a) if a.memory) {
             return Err(error(
@@ -550,7 +560,7 @@ impl Store {
             ));
         }
         if let Command::Status(args) = request.command.clone() {
-            return self.inspect_status(&request, caller, args).await;
+            return self.inspect_status(&request, caller, args, cancel).await;
         }
         if let Command::ThreadPrune(args) = &request.command {
             let thread = target(args.thread_id.as_deref(), caller.as_ref())?;
@@ -740,21 +750,39 @@ impl Store {
             } else {
                 "external"
             });
-            return inspection_work(move || {
-                let mut db = open_inspection(&path)?;
-                observer.observe_inspection(&mut db, &kind, queued_at, requester, |db| {
-                    let tx = db.transaction().map_err(sql_error)?;
-                    let value = store.dispatch(
-                        &tx,
-                        &request.command,
-                        caller.as_ref(),
-                        &request.operation_id,
-                        &chrono::Utc::now().to_rfc3339(),
-                    );
-                    tx.commit().map_err(sql_error)?;
-                    value
-                })
-            })
+            let interrupted = cancel.clone();
+            return inspection_work_until(
+                if crate::ipc::is_bounded(&request.command) {
+                    InspectionClass::Bounded
+                } else {
+                    InspectionClass::Ordinary
+                },
+                Some(&cancel),
+                #[cfg(test)]
+                None,
+                move || {
+                    let mut db = open_inspection(&path)?;
+                    observer.observe_inspection_with_cancel(
+                        &mut db,
+                        &kind,
+                        queued_at,
+                        requester,
+                        Some(Box::new(move || interrupted.is_cancelled())),
+                        |db| {
+                            let tx = db.transaction().map_err(sql_error)?;
+                            let value = store.dispatch(
+                                &tx,
+                                &request.command,
+                                caller.as_ref(),
+                                &request.operation_id,
+                                &chrono::Utc::now().to_rfc3339(),
+                            );
+                            tx.commit().map_err(sql_error)?;
+                            value
+                        },
+                    )
+                },
+            )
             .await?;
         }
         let plan = Arc::new(self.prepare_agents(&request, &caller).await?);
@@ -7296,6 +7324,7 @@ pub(crate) async fn read_only_with_cancel<T: Send + 'static>(
         .then(|| database.thread_size_queued_probe().lock().unwrap().take())
         .flatten();
     inspection_work_until(
+        InspectionClass::Ordinary,
         cancel.as_ref(),
         #[cfg(test)]
         queued,
@@ -7323,6 +7352,7 @@ async fn inspection_work<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T> {
     inspection_work_until(
+        InspectionClass::Ordinary,
         None,
         #[cfg(test)]
         None,
@@ -7332,11 +7362,12 @@ async fn inspection_work<T: Send + 'static>(
 }
 
 async fn inspection_work_until<T: Send + 'static>(
+    class: InspectionClass,
     cancel: Option<&tokio_util::sync::CancellationToken>,
     #[cfg(test)] mut queued: Option<tokio::sync::oneshot::Sender<()>>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T> {
-    let admission = inspection_slots().clone().acquire_owned();
+    let admission = class.slots().clone().acquire_owned();
     #[cfg(test)]
     let mut waiting = std::pin::pin!(admission);
     #[cfg(test)]
@@ -7366,10 +7397,26 @@ async fn inspection_work_until<T: Send + 'static>(
     .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))
 }
 
-fn inspection_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
-    static SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
-        std::sync::OnceLock::new();
-    SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)))
+#[derive(Clone, Copy)]
+enum InspectionClass {
+    Ordinary,
+    Bounded,
+    Status,
+}
+
+impl InspectionClass {
+    fn slots(self) -> &'static Arc<tokio::sync::Semaphore> {
+        type Slots = std::sync::OnceLock<Arc<tokio::sync::Semaphore>>;
+        static ORDINARY: Slots = Slots::new();
+        static BOUNDED: Slots = Slots::new();
+        static STATUS: Slots = Slots::new();
+        match self {
+            Self::Ordinary => &ORDINARY,
+            Self::Bounded => &BOUNDED,
+            Self::Status => &STATUS,
+        }
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2)))
+    }
 }
 
 fn open_inspection(path: &std::path::Path) -> Result<rusqlite::Connection> {
@@ -7465,7 +7512,10 @@ mod inspection_isolation_tests {
         let data = root.path().join("data");
         let permits = watchdog(
             "reserve inspection slots",
-            inspection_slots().clone().acquire_many_owned(2),
+            InspectionClass::Ordinary
+                .slots()
+                .clone()
+                .acquire_many_owned(2),
         )
         .await
         .unwrap()

@@ -1637,6 +1637,27 @@ impl ChangeClock {
             0
         })
     }
+    // Terminal SQL may become visible to an independent reader immediately.
+    // Close intake and clear stream data before that write, but keep the
+    // reserved reply identity for the subsequent adoption transaction.
+    pub(crate) fn seal_terminal_stream(&self, thread: &str, attempt: &str) {
+        let mut inner = self.lock();
+        if inner
+            .reasoning_activity
+            .get(thread)
+            .is_some_and(|entry| entry.attempt == attempt)
+        {
+            inner.reasoning_activity.remove(thread);
+        }
+        if inner
+            .text
+            .get(thread)
+            .is_some_and(|entry| entry.attempt == attempt)
+        {
+            inner.text.remove(thread);
+        }
+    }
+
     pub(crate) fn revoke_live(&self, thread: &str, attempt: &str, token: Option<&str>) {
         let mut inner = self.lock();
         let positioned = inner
