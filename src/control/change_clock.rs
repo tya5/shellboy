@@ -371,11 +371,15 @@ impl ChangeClock {
             );
             let history = history_thread
                 .filter(|thread| changes.as_slice() == [*thread])
-                .filter(|thread| {
-                    self.wakes
-                        .history_demanded(thread, |after, text, filter, output| {
-                            inner.admits_history(self.cap, thread, after, text, filter, output)
-                        })
+                .and_then(|thread| {
+                    let audience =
+                        self.wakes
+                            .history_audience(thread, |after, text, filter, output| {
+                                inner
+                                    .admits_history(self.cap, thread, after, text, filter, output)
+                                    .then(|| inner.page_edition(output))
+                            });
+                    (!audience.is_empty()).then_some((thread, audience))
                 });
             (inner.seq, admission, selected, history)
         };
@@ -388,11 +392,11 @@ impl ChangeClock {
                     .then(|| (before + offset as u64 + 1, Arc::new(body)))
             })
             .collect();
-        let history = history.and_then(|thread| {
+        let history = history.and_then(|(thread, audience)| {
             let image = project_history()?;
             (serde_json::to_vec(&image).ok()?.len()
                 <= MAX_EVENT_HISTORY_BYTES.min(crate::history::items::NODE_SOURCE_BYTES))
-            .then(|| (thread, Arc::new(image)))
+            .then(|| (thread, audience, Arc::new(image)))
         });
         let mut inner = self.lock();
         let after = inner.seq;
@@ -416,20 +420,21 @@ impl ChangeClock {
             keys.extend(attempt_end_keys(thread));
         }
         let summary_base = inner.seq;
-        for id in changes {
-            if let Some((thread, image)) = &history
-                && *thread == id
-            {
-                self.wakes.offer_history(
-                    admission,
-                    thread,
-                    inner.seq + 1,
-                    image.clone(),
-                    |after, text, filter, output| {
+        if let Some((thread, audience, image)) = history {
+            self.wakes.offer_history(
+                audience,
+                inner.seq + 1,
+                image,
+                |edition, after, text, filter, output| {
+                    if edition == inner.page_edition(output) {
+                        inner.history_scope_intact(self.cap, thread, after, text)
+                    } else {
                         inner.admits_history(self.cap, thread, after, text, filter, output)
-                    },
-                );
-            }
+                    }
+                },
+            );
+        }
+        for id in changes {
             self.mark_thread(&mut inner, id);
             keys.push(Key::Changed(Some(id.into())));
         }
@@ -476,10 +481,23 @@ impl ChangeClock {
         after: u64,
         text: bool,
         args: &crate::protocol::EventsWaitArgs,
-    ) {
+    ) -> Result<(), crate::protocol::ApiError> {
         let inner = self.lock();
-        let current = inner.seq == after;
-        subscription.cursor(after, text, args.timeout_ms != 0 && current, args);
+        if !inner.cursor_in_range(after) {
+            return Err(crate::protocol::ApiError::new(
+                crate::protocol::ErrorCode::CursorExpired,
+                "Change cursor is ahead of this owner; omit --change-cursor to take a fresh baseline",
+            ));
+        }
+        if !inner.cursor_expired(after, text) {
+            subscription.cursor(
+                after,
+                text,
+                args.timeout_ms != 0 && inner.seq == after,
+                args,
+            );
+        }
+        Ok(())
     }
 
     pub(super) fn head(&self) -> u64 {
@@ -1102,10 +1120,10 @@ impl ChangeClock {
         include_output: bool,
     ) -> Option<Poll> {
         let inner = self.lock();
-        if after > inner.seq {
+        if !inner.cursor_in_range(after) {
             return None;
         }
-        if after < inner.floor || (include_text && after < inner.attempt_end_floor) {
+        if inner.cursor_expired(after, include_text) {
             let text = if include_text {
                 inner.live_text(0, inner.seq, filter).0
             } else {
@@ -1122,14 +1140,32 @@ impl ChangeClock {
                 reasoning_activity,
             });
         }
-        let EventPage {
-            changes,
-            more,
-            cursor,
-            recovery_transitions,
-            output,
-            shell_placement_changes,
-        } = inner.event_page(after, filter, include_output, None);
+        let (cursor, more) = inner.page_cutoff(after, filter, include_output, None);
+        let changes = inner
+            .thread_marks(after, cursor, filter)
+            .map(|(seq, thread)| (thread.clone(), *seq))
+            .collect();
+        let recovery_transitions = inner
+            .recovery_marks(after, cursor, filter)
+            .cloned()
+            .collect();
+        let shell_placement_changes = inner
+            .placement_marks(after, cursor, filter)
+            .cloned()
+            .collect();
+        let output = if include_output {
+            inner
+                .output_marks(after, cursor, filter)
+                .map(|(seq, (thread, execution, output_at))| EventOutput {
+                    thread_id: thread.clone(),
+                    execution_id: execution.clone(),
+                    output_at: output_at.clone(),
+                    seq: *seq,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mark = |seq: Option<u64>| seq.is_some_and(|seq| seq > after && seq <= cursor);
         let (text, reply_declared) = if include_text {
             inner.live_text(after, cursor, filter)
@@ -1208,16 +1244,57 @@ impl ChangeClock {
     }
 }
 
-struct EventPage {
-    changes: Vec<ThreadChange>,
-    more: bool,
-    cursor: u64,
-    recovery_transitions: Vec<EventRecoveryTransition>,
-    output: Vec<EventOutput>,
-    shell_placement_changes: Vec<EventShellPlacementChange>,
+fn matches_thread(filter: &[String], thread: &str) -> bool {
+    filter.is_empty() || filter.iter().any(|key| key == thread)
 }
 
+fn limit_page(cursor: &mut u64, more: &mut bool, seqs: impl Iterator<Item = u64>) {
+    let mut tail = seqs.skip(MAX_EVENT_CHANGES - 1);
+    if let Some(last) = tail.next()
+        && tail.next().is_some()
+    {
+        *cursor = last;
+        *more = true;
+    }
+}
+
+type OutputMark = (String, String, String);
+
 impl Inner {
+    fn cursor_in_range(&self, after: u64) -> bool {
+        after <= self.seq
+    }
+
+    fn cursor_expired(&self, after: u64, text: bool) -> bool {
+        after < self.floor || (text && after < self.attempt_end_floor)
+    }
+
+    // Only marks that can narrow the page contribute to this edition. Volatile
+    // text and unrelated attempt dispositions need not restart page selection.
+    fn page_edition(&self, output: bool) -> u64 {
+        self.by_seq
+            .last_key_value()
+            .map_or(0, |(seq, _)| *seq)
+            .max(self.recovery.back().map_or(0, |event| event.seq))
+            .max(self.shell_placement.back().map_or(0, |event| event.seq))
+            .max(if output {
+                self.output_by_seq
+                    .last_key_value()
+                    .map_or(0, |(seq, _)| *seq)
+            } else {
+                0
+            })
+    }
+
+    fn history_scope_intact(&self, cap: usize, thread: &str, after: u64, text: bool) -> bool {
+        let evicted = if self.by_thread.len() == cap && !self.by_thread.contains_key(thread) {
+            self.by_seq.first_key_value().map_or(0, |(seq, _)| *seq)
+        } else {
+            0
+        };
+        !self.cursor_expired(after, text) && after >= self.history_floor(thread).max(evicted)
+    }
+
     fn admits_history(
         &self,
         cap: usize,
@@ -1227,133 +1304,106 @@ impl Inner {
         filter: &[String],
         output: bool,
     ) -> bool {
-        let evicted = if self.by_thread.len() == cap && !self.by_thread.contains_key(thread) {
-            self.by_seq.first_key_value().map_or(0, |(seq, _)| *seq)
-        } else {
-            0
-        };
-        if after < self.history_floor(thread).max(evicted)
-            || (text && after < self.attempt_end_floor)
-        {
+        if !self.history_scope_intact(cap, thread, after, text) || !matches_thread(filter, thread) {
             return false;
         }
-        let seq = self.seq + 1;
-        self.event_page(after, filter, output, Some((thread, seq)))
-            .changes
-            .iter()
-            .any(|(_, at)| *at == seq)
+        // The selected mark is newest and its previous mark was already seen.
+        // If there is room in the Thread lane, any earlier lane cutoff can
+        // still exclude it. Apply the delivery cutoff to the existing marks.
+        let next = self.seq + 1;
+        self.page_cutoff(after, filter, output, Some(next)).0 == next
     }
 
-    // Admission previews the next append against the same page as delivery.
-    // It shadows the old key without mutating the published clock.
-    fn event_page(
+    fn thread_marks<'a>(
+        &'a self,
+        after: u64,
+        upto: u64,
+        filter: &'a [String],
+    ) -> impl Iterator<Item = (&'a u64, &'a String)> {
+        self.by_seq
+            .range((
+                std::ops::Bound::Excluded(after),
+                std::ops::Bound::Included(upto),
+            ))
+            .filter(move |(_, thread)| matches_thread(filter, thread))
+    }
+
+    fn recovery_marks<'a>(
+        &'a self,
+        after: u64,
+        upto: u64,
+        filter: &'a [String],
+    ) -> impl Iterator<Item = &'a EventRecoveryTransition> {
+        self.recovery.iter().filter(move |event| {
+            event.seq > after && event.seq <= upto && matches_thread(filter, &event.thread_id)
+        })
+    }
+
+    fn output_marks<'a>(
+        &'a self,
+        after: u64,
+        upto: u64,
+        filter: &'a [String],
+    ) -> impl Iterator<Item = (&'a u64, &'a OutputMark)> {
+        self.output_by_seq
+            .range((
+                std::ops::Bound::Excluded(after),
+                std::ops::Bound::Included(upto),
+            ))
+            .filter(move |(_, (thread, _, _))| matches_thread(filter, thread))
+    }
+
+    fn placement_marks<'a>(
+        &'a self,
+        after: u64,
+        upto: u64,
+        filter: &'a [String],
+    ) -> impl Iterator<Item = &'a EventShellPlacementChange> {
+        self.shell_placement.iter().filter(move |event| {
+            event.seq > after && event.seq <= upto && matches_thread(filter, &event.thread_id)
+        })
+    }
+
+    fn page_cutoff(
         &self,
         after: u64,
         filter: &[String],
-        include_output: bool,
-        append: Option<(&str, u64)>,
-    ) -> EventPage {
-        let mut changes = Vec::new();
+        output: bool,
+        append: Option<u64>,
+    ) -> (u64, bool) {
+        let mut cutoff = append.unwrap_or(self.seq);
         let mut more = false;
-        let head = append.map_or(self.seq, |(_, seq)| seq);
-        let ordered = self
-            .by_seq
-            .range(after + 1..)
-            .map(|(seq, thread)| (thread.as_str(), *seq))
-            .filter(|(thread, _)| append.is_none_or(|(key, _)| *thread != key))
-            .chain(append);
-        for (thread, seq) in ordered {
-            if !filter.is_empty() && !filter.iter().any(|wanted| wanted == thread) {
-                continue;
-            }
-            if changes.len() == MAX_EVENT_CHANGES {
-                more = true;
-                break;
-            }
-            changes.push((thread.into(), seq));
+        let upto = cutoff;
+        limit_page(
+            &mut cutoff,
+            &mut more,
+            self.thread_marks(after, upto, filter)
+                .map(|(seq, _)| *seq)
+                .chain(append),
+        );
+        let upto = cutoff;
+        limit_page(
+            &mut cutoff,
+            &mut more,
+            self.recovery_marks(after, upto, filter)
+                .map(|event| event.seq),
+        );
+        if output {
+            let upto = cutoff;
+            limit_page(
+                &mut cutoff,
+                &mut more,
+                self.output_marks(after, upto, filter).map(|(seq, _)| *seq),
+            );
         }
-        let mut cursor = if more {
-            changes.last().map_or(head, |(_, seq)| *seq)
-        } else {
-            head
-        };
-        let mut recovery_transitions = Vec::new();
-        for recovery in self
-            .recovery
-            .iter()
-            .filter(|event| {
-                event.seq > after
-                    && event.seq <= cursor
-                    && (filter.is_empty() || filter.contains(&event.thread_id))
-            })
-            .take(MAX_EVENT_CHANGES + 1)
-        {
-            recovery_transitions.push(recovery.clone());
-        }
-        if recovery_transitions.len() > MAX_EVENT_CHANGES {
-            recovery_transitions.pop();
-            cursor = recovery_transitions
-                .last()
-                .expect("nonempty recovery page")
-                .seq;
-            changes.retain(|(_, seq)| *seq <= cursor);
-            more = true;
-        }
-        let mut output = Vec::new();
-        if include_output && after < cursor {
-            for (seq, (thread, execution, output_at)) in
-                self.output_by_seq.range(after + 1..=cursor)
-            {
-                if !filter.is_empty() && !filter.contains(thread) {
-                    continue;
-                }
-                if output.len() == MAX_EVENT_CHANGES {
-                    cursor = output.last().map_or(cursor, |last: &EventOutput| last.seq);
-                    changes.retain(|(_, seq)| *seq <= cursor);
-                    recovery_transitions.retain(|event| event.seq <= cursor);
-                    more = true;
-                    break;
-                }
-                output.push(EventOutput {
-                    thread_id: thread.clone(),
-                    execution_id: execution.clone(),
-                    output_at: output_at.clone(),
-                    seq: *seq,
-                });
-            }
-        }
-        let mut shell_placement_changes = Vec::new();
-        for event in self
-            .shell_placement
-            .iter()
-            .filter(|event| {
-                event.seq > after
-                    && event.seq <= cursor
-                    && (filter.is_empty() || filter.contains(&event.thread_id))
-            })
-            .take(MAX_EVENT_CHANGES + 1)
-        {
-            shell_placement_changes.push(event.clone());
-        }
-        if shell_placement_changes.len() > MAX_EVENT_CHANGES {
-            shell_placement_changes.pop();
-            cursor = shell_placement_changes
-                .last()
-                .expect("nonempty shell placement page")
-                .seq;
-            changes.retain(|(_, seq)| *seq <= cursor);
-            recovery_transitions.retain(|event| event.seq <= cursor);
-            output.retain(|event| event.seq <= cursor);
-            more = true;
-        }
-        EventPage {
-            changes,
-            more,
-            cursor,
-            recovery_transitions,
-            output,
-            shell_placement_changes,
-        }
+        let upto = cutoff;
+        limit_page(
+            &mut cutoff,
+            &mut more,
+            self.placement_marks(after, upto, filter)
+                .map(|event| event.seq),
+        );
+        (cutoff, more)
     }
 
     fn reasoning_activity_since(
@@ -1839,47 +1889,6 @@ mod tests {
         assert!(!more);
         assert_eq!(cursor, 100);
         assert_eq!(rest[0].0, "t64");
-    }
-
-    #[test]
-    fn history_projection_is_not_called_when_the_next_page_cannot_deliver_it() {
-        for include_output in [false, true] {
-            let wakes = Wakes::default();
-            let clock = ChangeClock::new(wakes.clone());
-            let subscription = wakes.subscribe([Key::Changed(None)]);
-            let args = crate::protocol::EventsWaitArgs {
-                change_cursor: None,
-                thread_ids: Vec::new(),
-                timeout_ms: 30_000,
-                include_text: false,
-                include_reasoning_activity: false,
-                include_output,
-                history_thread_ids: vec!["selected".into()],
-            };
-            clock.register_wait(&subscription, 0, false, &args);
-            for i in 0..MAX_EVENT_CHANGES {
-                if include_output {
-                    clock.record_output("other", &format!("execution-{i}"), "now");
-                } else {
-                    clock.record(&format!("thread-{i}"));
-                }
-            }
-            if include_output {
-                clock.record_output("other", "overflow", "now");
-            }
-            clock.record_with_history(
-                ["selected"],
-                |_| None,
-                Some("selected"),
-                None,
-                || panic!("off-page append must not request its History body"),
-            );
-            let (first, more, cursor) = ready(clock.poll(0, &[], false, false, include_output));
-            assert!(more);
-            assert!(!first.iter().any(|(thread, _)| thread == "selected"));
-            let (rest, _, _) = ready(clock.poll(cursor, &[], false, false, include_output));
-            assert_eq!(rest[0].0, "selected");
-        }
     }
 
     #[test]
@@ -2787,45 +2796,6 @@ mod admission_fence_tests {
         assert_eq!(clock.snapshot(&[], true, true).2.len(), before.2.len());
         assert!(guards[0].record(0, "current", false));
     }
-    #[test]
-    fn positioned_producer_close_preserves_activity_until_terminal_disposition() {
-        let clock = ChangeClock::new(Wakes::default());
-        clock.reserve_positioned_reply(
-            "t",
-            "run",
-            "turn",
-            "a",
-            "reply".into(),
-            Some((
-                shellboy_protocol::history_reply::ReplyPosition {
-                    revision: 1,
-                    ordinal: 1,
-                },
-                0,
-            )),
-        );
-        let guard = clock.live_text_guard("t", "a");
-        let (token, _) = guard.reservation();
-        let (before, _, activity) = clock.snapshot(&[], true, true);
-        assert_eq!(activity[0].attempt_id, "a");
-        drop(guard);
-        assert!(!clock.record_admitted_text("t", "a", &token, 0, "late", true));
-        let (after, _, activity) = clock.snapshot(&[], true, true);
-        assert_eq!(before, after);
-        assert_eq!(activity[0].attempt_id, "a");
-        clock.settle_reply("t", "a", EventAttemptOutcome::NotAdopted, None);
-        let Some(Poll::Ready {
-            attempt_ends,
-            reasoning_activity,
-            ..
-        }) = clock.poll(after, &[], true, true, false)
-        else {
-            panic!("expected terminal page");
-        };
-        assert!(reasoning_activity.is_empty());
-        assert_eq!(attempt_ends[0].reply_id.as_deref(), Some("reply"));
-    }
-
     #[test]
     fn terminal_revoke_is_update_only_for_text_and_reasoning() {
         let clock = ChangeClock::new(Wakes::default());

@@ -217,7 +217,6 @@ pub(super) async fn adopt_answer(
             if let Some((finish, _, _)) = &delegated && let Some(session) = &finish.backend_session {
                 tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
             }
-            let tail = history::SelectedTail::read(&tx, &current.thread).ok().flatten();
             save_partial_attempts(&tx,&current,&partial_attempts)?;
             // Replay the exact non-binary suffix sent before this answer. It
             // must not outlive a failed, cancelled, or rejected attempt.
@@ -225,7 +224,7 @@ pub(super) async fn adopt_answer(
                 history::append_node(&tx,&current.thread,&id(),Some(&current.turn),"event",notice,&now())?;
             }
             let payload = json!({"output":output,"reasoning_epoch":current.epoch,"group_id":group_id});
-            history::append_node(&tx,&current.thread,&node,Some(&current.turn),"assistant_response",&payload,&now())?;
+            let append = history::append_node_with_cut(&tx,&current.thread,&node,Some(&current.turn),"assistant_response",&payload,&now())?;
             tx.execute("UPDATE node SET cwd=?2 WHERE id=?1",params![node,current.cwd.to_string_lossy()])?;
             if is_output_limited {
                 tx.execute("UPDATE node SET output_limit_attempt_id=?2 WHERE id=?1",params![node,attempt_id])?;
@@ -240,6 +239,10 @@ pub(super) async fn adopt_answer(
             for (ordinal,item)in output.iter().enumerate(){tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_id,item_type,phase,status,payload_json,node_id)VALUES(?1,?2,?3,?4,?5,'completed',?6,?7)",params![attempt_id,ordinal as i64,item.get("id").and_then(Value::as_str),item.get("type").and_then(Value::as_str).unwrap_or("unknown"),item.get("phase").and_then(Value::as_str),item.to_string(),node])?;}
             for receipt in &current.receipts{tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",params![receipt,now()])?;}
             for event in &current.events{crate::control::message_delivery::settle_notification_tx(&tx,event,&current.run,Some(&attempt_id))?;}
+            let single_append = successful_attachments.sent_suffix.is_empty()
+                && delegated.as_ref().is_none_or(|(finish, _, _)| {
+                    finish.tool_results.is_empty() && !(finish.session_started_fresh && finish.had_continuity)
+                });
             let completed = if let Some((finish, _, _)) = &delegated {
                 if let Some(group) = &group_id {
                     save_delegated_tools(&tx, &index, &current, &attempt_id, group, &output, finish)?;
@@ -261,7 +264,7 @@ pub(super) async fn adopt_answer(
             };
             crate::attachments::mark_success_tx(&tx,&successful_attachments,&attempt_id).map_err(crate::storage::StorageError::from)?;
             tx.commit()?;
-            super::publish_saved_tail(&reply_clock, db, &current.thread, &node, tail, Some(
+            super::publish_saved_tail(&reply_clock, db, &current.thread, &node, single_append.then_some(append), Some(
                 crate::control::change_clock::SavedReplyEnd { attempt: &attempt_id, output_limit: end_limit }
             ));
             use crate::control::wait::wakes::Key;

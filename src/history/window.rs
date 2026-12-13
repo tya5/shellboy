@@ -10,67 +10,20 @@ pub fn window(
     connection: &Connection,
     args: &crate::protocol::HistoryWindowArgs,
 ) -> Result<shellboy_protocol::history_reply::HistoryWindow, ApiError> {
-    window_projected(connection, args)
+    window_projected(connection, args, None)
 }
 
-/// The writer captures this before a mutation so publication can distinguish
-/// an exact tail update from a path change that needs a new baseline.
-pub(crate) struct SelectedTail {
-    revision: u64,
-    total: u64,
-    last: Option<String>,
-}
-
-impl SelectedTail {
-    pub(crate) fn read(db: &Connection, thread: &str) -> rusqlite::Result<Option<Self>> {
-        db.query_row(
-            "SELECT t.selection_revision, COALESCE(p.ordinal+1, 0), p.node_id
-             FROM thread t LEFT JOIN thread_path p ON p.thread_id=t.id AND p.ordinal=(
-                 SELECT ordinal FROM thread_path WHERE thread_id=t.id ORDER BY ordinal DESC LIMIT 1
-             ) WHERE t.id=?1 AND t.deleted_at IS NULL",
-            [thread],
-            |row| {
-                Ok(Self {
-                    revision: row.get::<_, i64>(0)? as u64,
-                    total: row.get::<_, i64>(1)? as u64,
-                    last: row.get(2)?,
-                })
-            },
-        )
-        .optional()
-    }
-
-    /// Qualify exactly one appended row against the writer's previous tail.
-    pub(crate) fn append_image(
+impl super::SelectedAppend {
+    pub(crate) fn image(
         self,
         db: &Connection,
         thread: &str,
         node: &str,
     ) -> Option<shellboy_protocol::history_reply::SelectedHistoryImage> {
         use shellboy_protocol::history_reply::SelectedHistoryImage;
-        let after = Self::read(db, thread).ok()??;
-        let ordinal = after.total.checked_sub(1)?;
-        if after.last.as_deref() != Some(node) {
-            return None;
-        }
-        if after.revision != self.revision.checked_add(1)? || ordinal != self.total {
-            return None;
-        }
-        let predecessor_node_id: Option<String> = if ordinal == 0 {
-            None
-        } else {
-            db.query_row(
-                ORDINAL_SQL,
-                params![thread, i64::try_from(ordinal.checked_sub(1)?).ok()?],
-                |row| row.get(0),
-            )
-            .optional()
-            .ok()?
-        };
-        if predecessor_node_id != self.last {
-            return None;
-        }
-        let mut cut = window(
+        let revision = self.base_revision.checked_add(1)?;
+        let total = self.ordinal.checked_add(1)?;
+        let mut cut = window_projected(
             db,
             &crate::protocol::HistoryWindowArgs {
                 thread_id: thread.into(),
@@ -78,18 +31,19 @@ impl SelectedTail {
                 excerpt_chars: crate::protocol::MAX_HISTORY_EXCERPT_CHARS,
                 before: 0,
                 after: 0,
-                ordinal: Some(ordinal),
+                ordinal: None,
                 node_id: None,
-                expect_node_id: Some(node.into()),
+                expect_node_id: None,
                 include_placement: false,
                 terminal_reply_id: None,
                 outstanding_operation_ids: Vec::new(),
                 include_observation: false,
                 observe_node_ids: Vec::new(),
             },
+            Some((revision, total)),
         )
         .ok()?;
-        let row = cut.items.pop()?;
+        let row = cut.items.pop().filter(|row| row.node_id == node)?;
         // A display placeholder is not enough to apply a count delta or retire a live row.
         let items = row.item_projection.as_ref()?.items.as_ref()?;
         if items.iter().any(|item| {
@@ -101,10 +55,10 @@ impl SelectedTail {
             return None;
         }
         Some(SelectedHistoryImage {
-            base_revision: self.revision,
-            revision: cut.revision,
-            total: cut.total,
-            predecessor_node_id,
+            base_revision: self.base_revision,
+            revision,
+            total,
+            predecessor_node_id: self.predecessor_node_id,
             row,
         })
     }
@@ -189,6 +143,7 @@ fn response_budget_projection() -> shellboy_protocol::history_reply::HistoryNode
 fn window_projected(
     connection: &Connection,
     args: &crate::protocol::HistoryWindowArgs,
+    committed_cut: Option<(u64, u64)>,
 ) -> Result<shellboy_protocol::history_reply::HistoryWindow, ApiError> {
     use crate::history::items;
     use crate::protocol::HistoryItemUnavailableReason as Unavailable;
@@ -210,22 +165,34 @@ fn window_projected(
     // dispatched inside the inspection transaction; a nested BEGIN on the same
     // SQLite connection fails and would also split the caller's snapshot.
     let snapshot = connection;
-    let (revision, current_cwd): (u64, String) = snapshot
-        .query_row(
-            "SELECT selection_revision,cwd FROM thread WHERE id=?1 AND deleted_at IS NULL",
-            [&args.thread_id],
-            |row| Ok((row.get::<_, i64>(0)? as u64, row.get(1)?)),
-        )
-        .optional()
-        .map_err(sql_error)?
-        .ok_or_else(|| ApiError::new(ErrorCode::ThreadNotFound, "Thread not found"))?;
-    let total: u64 = snapshot
-        .query_row(TOTAL_SQL, [&args.thread_id], |row| {
-            row.get::<_, i64>(0).map(|n| n as u64)
-        })
-        .optional()
-        .map_err(sql_error)?
-        .unwrap_or(0);
+    let (revision, total, current_cwd) = if let Some((revision, total)) = committed_cut {
+        let cwd = snapshot
+            .query_row(
+                "SELECT cwd FROM thread WHERE id=?1 AND deleted_at IS NULL",
+                [&args.thread_id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        (revision, total, cwd)
+    } else {
+        let (revision, current_cwd): (u64, String) = snapshot
+            .query_row(
+                "SELECT selection_revision,cwd FROM thread WHERE id=?1 AND deleted_at IS NULL",
+                [&args.thread_id],
+                |row| Ok((row.get::<_, i64>(0)? as u64, row.get(1)?)),
+            )
+            .optional()
+            .map_err(sql_error)?
+            .ok_or_else(|| ApiError::new(ErrorCode::ThreadNotFound, "Thread not found"))?;
+        let total: u64 = snapshot
+            .query_row(TOTAL_SQL, [&args.thread_id], |row| {
+                row.get::<_, i64>(0).map(|n| n as u64)
+            })
+            .optional()
+            .map_err(sql_error)?
+            .unwrap_or(0);
+        (revision, total, current_cwd)
+    };
     let stale = |reason: &str| {
         ApiError::new(ErrorCode::CursorExpired, reason)
             .details(serde_json::json!({"revision": revision, "total": total}))

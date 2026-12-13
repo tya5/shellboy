@@ -64,20 +64,11 @@ struct Cursor {
     history: Option<(u64, Arc<SelectedHistoryImage>)>,
 }
 
-impl Cursor {
-    fn covers_history(
-        &self,
-        thread: &str,
-        in_page: &impl Fn(u64, bool, &[String], bool) -> bool,
-    ) -> bool {
-        self.history.is_none()
-            && self.history_threads.iter().any(|id| id == thread)
-            && in_page(
-                self.after,
-                self.text,
-                &self.change_filter,
-                self.include_output,
-            )
+pub(in crate::control) struct HistoryAudience(Vec<(u64, u64)>);
+
+impl HistoryAudience {
+    pub(in crate::control) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -196,29 +187,53 @@ impl Wakes {
         }
     }
 
-    pub(in crate::control) fn history_demanded(
+    pub(in crate::control) fn history_audience(
         &self,
         thread: &str,
-        in_page: impl Fn(u64, bool, &[String], bool) -> bool,
-    ) -> bool {
-        self.0
-            .lock()
-            .unwrap()
-            .cursors
-            .values()
-            .any(|cursor| cursor.covers_history(thread, &in_page))
+        qualify: impl Fn(u64, bool, &[String], bool) -> Option<u64>,
+    ) -> HistoryAudience {
+        let index = self.0.lock().unwrap();
+        HistoryAudience(
+            index
+                .cursors
+                .iter()
+                .filter_map(|(&id, cursor)| {
+                    if cursor.history.is_some()
+                        || !cursor.history_threads.iter().any(|key| key == thread)
+                    {
+                        return None;
+                    }
+                    qualify(
+                        cursor.after,
+                        cursor.text,
+                        &cursor.change_filter,
+                        cursor.include_output,
+                    )
+                    .map(|edition| (id, edition))
+                })
+                .collect(),
+        )
     }
 
     pub(in crate::control) fn offer_history(
         &self,
-        admission: u64,
-        thread: &str,
+        audience: HistoryAudience,
         seq: u64,
         image: Arc<SelectedHistoryImage>,
-        in_page: impl Fn(u64, bool, &[String], bool) -> bool,
+        qualifies: impl Fn(u64, u64, bool, &[String], bool) -> bool,
     ) {
-        for cursor in self.0.lock().unwrap().cursors.values_mut() {
-            if cursor.admission <= admission && cursor.covers_history(thread, &in_page) {
+        let mut index = self.0.lock().unwrap();
+        for (id, edition) in audience.0 {
+            if let Some(cursor) = index.cursors.get_mut(&id)
+                && cursor.history.is_none()
+                && qualifies(
+                    edition,
+                    cursor.after,
+                    cursor.text,
+                    &cursor.change_filter,
+                    cursor.include_output,
+                )
+            {
                 cursor.history = Some((seq, image.clone()));
             }
         }

@@ -1287,7 +1287,7 @@ fn publish_saved_tail(
     db: &rusqlite::Connection,
     thread: &str,
     node: &str,
-    tail: Option<history::SelectedTail>,
+    append: Option<history::SelectedAppend>,
     saved_reply: Option<super::change_clock::SavedReplyEnd<'_>>,
 ) {
     clock.record_with_history(
@@ -1295,7 +1295,7 @@ fn publish_saved_tail(
         |id| super::db::committed_summary(db, id),
         Some(thread),
         saved_reply,
-        || tail?.append_image(db, thread, node),
+        || append?.image(db, thread, node),
     );
 }
 
@@ -1324,8 +1324,7 @@ async fn save_tool_result(
             result["run_id"] = json!(run);
             result["turn_id"] = json!(turn);
         }
-        let tail = history::SelectedTail::read(&tx, &snapshot.thread).ok().flatten();
-        history::append_node(&tx,&snapshot.thread,&node,Some(&snapshot.turn),"tool_result",&json!({"item":{"type":"function_call_output","call_id":call,"output":result.to_string()},"group_id":group}),&now())?;
+        let append = history::append_node_with_cut(&tx,&snapshot.thread,&node,Some(&snapshot.turn),"tool_result",&json!({"item":{"type":"function_call_output","call_id":call,"output":result.to_string()},"group_id":group}),&now())?;
         tx.execute("INSERT INTO tool_result(group_id,call_id,node_id,status)VALUES(?1,?2,?3,?4)",params![group,call,node,result.get("status").and_then(Value::as_str).unwrap_or("completed")])?;
         index.authorize_new_tx(&tx,std::slice::from_ref(&node)).map_err(crate::storage::StorageError::from)?;
         super::state::complete_tool_call(&tx, &group, &call)?;
@@ -1335,7 +1334,7 @@ async fn save_tool_result(
             tx.execute("UPDATE delivery SET state='processed' WHERE event_id=?1 AND recipient_id=?2",params![format!("shell-ended-{execution}"),snapshot.run])?;
         }
         tx.commit()?;
-        publish_saved_tail(&clock, db, &snapshot.thread, &node, tail, None);
+        publish_saved_tail(&clock, db, &snapshot.thread, &node, Some(append), None);
         Ok(())}).await.map_err(storage_error)?;
     // Shell collection can notify before this canonical result exists. Publish
     // its own committed history change even when the next HTTP sends no bytes.

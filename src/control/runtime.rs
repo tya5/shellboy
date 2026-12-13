@@ -1286,7 +1286,7 @@ impl Control {
         }
         let subscription = self.waits.keyed.subscribe(keys);
         self.change_clock
-            .register_wait(&subscription, after.seq, include_text, &args);
+            .register_wait(&subscription, after.seq, include_text, &args)?;
         #[cfg(test)]
         {
             let mut probe = self.events_wait_admission.lock().unwrap();
@@ -1305,12 +1305,7 @@ impl Control {
                 include_reasoning_activity,
                 include_output,
             ) {
-                None => {
-                    return Err(ApiError::new(
-                        ErrorCode::CursorExpired,
-                        "Change cursor is ahead of this owner; omit --change-cursor to take a fresh baseline",
-                    ));
-                }
+                None => unreachable!("registered cursor cannot be ahead of this clock"),
                 Some(Poll::Resync {
                     head,
                     text,
@@ -1717,10 +1712,21 @@ base_url="http://127.0.0.1:1"
             thread_ids: vec![thread.clone()],
             timeout_ms: 30_000,
             include_text: true,
-            include_reasoning_activity: false,
+            include_reasoning_activity: true,
             include_output: false,
             history_thread_ids: vec![thread.clone()],
         };
+        let live = rpc(
+            &control,
+            Command::EventsWait(EventsWaitArgs {
+                change_cursor: None,
+                ..wait.clone()
+            }),
+        )
+        .await;
+        let activity = live["reasoning_activity"].as_array().unwrap();
+        assert_eq!(activity.len(), 1);
+        let attempt = activity[0]["attempt_id"].clone();
         let admitted = control.observe_events_wait_admission(wait.clone());
         let mut pending = tokio::spawn({
             let control = control.clone();
@@ -1735,6 +1741,24 @@ base_url="http://127.0.0.1:1"
         })
         .await
         .unwrap();
+        let wildcard = EventsWaitArgs {
+            thread_ids: Vec::new(),
+            ..wait.clone()
+        };
+        let wildcard_admitted = control.observe_events_wait_admission(wildcard.clone());
+        let first_page = rpc(&control, Command::EventsWait(wildcard.clone()));
+        tokio::pin!(first_page);
+        watchdog("wildcard History wait is armed", async {
+            tokio::select! {
+                result = &mut first_page => panic!("wildcard wait returned before changes: {result}"),
+                result = wildcard_admitted => result.unwrap(),
+            }
+        }).await.unwrap();
+        // Leave the armed wildcard wait unpolled until the real append commits.
+        // Its page fills with older keys; the exact wait can still take the row.
+        for i in 0..crate::protocol::MAX_EVENT_CHANGES {
+            control.change_clock.record(&format!("other-{i}"));
+        }
         // A delta for another Thread moves the same clock without waking this wait.
         let unrelated = control.change_clock.live_text_guard("unrelated", "stream");
         assert!(unrelated.record(0, "unrelated delta", false));
@@ -1762,6 +1786,30 @@ base_url="http://127.0.0.1:1"
         assert_eq!(offered["attempt_ends"][0]["reply_id"], reply_id);
         assert_eq!(offered["attempt_ends"][0]["outcome"], "adopted");
         assert!(offered["live_text"].as_array().unwrap().is_empty());
+
+        assert_eq!(offered["attempt_ends"][0]["attempt_id"], attempt);
+        assert!(offered["reasoning_activity"].as_array().unwrap().is_empty());
+        let first_page = watchdog("wildcard History first page", first_page)
+            .await
+            .unwrap();
+        let changes = first_page["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), crate::protocol::MAX_EVENT_CHANGES);
+        assert!(changes.iter().all(|change| change["thread_id"] != thread));
+        assert_eq!(first_page["more"], true);
+        let later = rpc(
+            &control,
+            Command::EventsWait(EventsWaitArgs {
+                change_cursor: Some(first_page["change_cursor"].as_str().unwrap().into()),
+                ..wildcard
+            }),
+        )
+        .await;
+        let later_changes = later["changes"].as_array().unwrap();
+        let keyed_hint = later_changes
+            .iter()
+            .find(|change| change["thread_id"] == thread)
+            .unwrap();
+        assert!(keyed_hint.get("history").is_none());
 
         let ordinary = rpc(&control, window(1)).await;
         assert!(ordinary.get("change_cursor").is_none());

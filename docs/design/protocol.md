@@ -1009,7 +1009,9 @@ projection for one row. Other reads keep their requested projection and do not
 return the fence. Only a qualified same-owner, same-scope tail may apply the
 image. An armed wait's coverage is checked against the selected Thread's last
 change, not against unrelated sequence advances. The owner admits the key to
-the next deliverable page before loading or encoding its History body. An
+the next deliverable page using ordered marks before loading or encoding its
+History body. A requested cursor cannot enter this audience before owner-clock
+validation. Only the original audience can receive the offer. An
 adopted live reply settles in the same clock cut as its append; for a wait that
 includes text, the delivered append page also covers that attempt disposition.
 Closing the producer stops new input; the terminal cut removes the published
