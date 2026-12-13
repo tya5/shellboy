@@ -968,6 +968,16 @@ writer after commit, before another write can overtake projection. The clock
 keeps one mark per key, so a newer hint replaces any older image. Other publishers
 stay hint-only. No DB reads run in `events.wait` or under the clock lock.
 
+`ThreadSummary.detail_revision` is a saved, per-Thread monotonic revision for
+Thread-only settings: connection, model, effort, agents path, and the five
+compaction/output overrides (`auto_compact_at`, `auto_compact_target_percent`,
+`summary_max_chars`, `max_tokens`, `spill`). It advances on actual changes to
+those saved settings, not on summary-only edits or no-op writes. The exact-ID
+list and its after-image carry the same revision. It is not a revision of the
+whole `thread.get` reply: derived fields follow their own facts. In particular,
+`config_changed` still requires refreshing details that use effective defaults;
+instructions, usage, compaction, and activity retain their existing reads.
+
 The clock first selects at most one ordered page of a committed writer unit's
 changed keys demanded by current waiters. The writer projects only those keys. Images are handed off only to requests already waiting at the unit's
 change-clock position; they are never retained on a mark or replayed to a future

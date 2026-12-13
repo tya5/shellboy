@@ -1699,6 +1699,83 @@ base_url="http://127.0.0.1:1"
     }
 
     #[tokio::test]
+    async fn saved_detail_revision_tracks_settings_in_exact_summary_images() {
+        use super::super::shell_lifecycle_tests::{fixture_with_settings, rpc};
+        use crate::protocol::{ThreadCreateArgs, ThreadListArgs};
+
+        let (root, owner, control, _provider, server) =
+            fixture_with_settings("[connections.second]\nbase_url='http://127.0.0.1:1'\n").await;
+        let thread = rpc(
+            &control,
+            Command::ThreadCreate(ThreadCreateArgs {
+                agents: None,
+                connection: None,
+                cwd: None,
+                model: None,
+                effort: None,
+                parent_thread_id: None,
+            }),
+        )
+        .await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let list = || {
+            Command::ThreadList(ThreadListArgs {
+                thread_ids: Some(vec![thread.clone()]),
+                ..Default::default()
+            })
+        };
+        let agents = root.path().join("custom.md");
+        std::fs::write(&agents, "test instructions").unwrap();
+        let mut baseline = rpc(&control, list()).await;
+        for (field, value, changed) in [
+            ("title", json!("summary only"), false),
+            ("connection", json!("second"), true),
+            ("model", json!("another-model"), true),
+            ("effort", json!("high"), true),
+            ("agents", json!(agents), true),
+            ("auto_compact_at", json!("50000"), true),
+            ("auto_compact_target_percent", json!("70"), true),
+            ("summary_max_chars", json!("12000"), true),
+            ("max_tokens", json!("4096"), true),
+            ("spill", json!("off"), true),
+            ("spill", json!("off"), false),
+            ("spill", json!(""), true),
+        ] {
+            let mut args = json!({"thread_id": thread});
+            args[field] = value;
+            let wait = EventsWaitArgs {
+                change_cursor: Some(baseline["change_cursor"].as_str().unwrap().into()),
+                thread_ids: vec![thread.clone()],
+                timeout_ms: 30_000,
+                include_text: false,
+                include_reasoning_activity: false,
+                include_output: false,
+                history_thread_ids: Vec::new(),
+            };
+            let (page, _) = tokio::join!(biased;
+                control.runtime_events_wait(wait, CancellationToken::new()),
+                rpc(&control, Command::ThreadSet(serde_json::from_value(args).unwrap())),
+            );
+            let page = page.unwrap();
+            let image = &page["changes"][0]["summary"];
+            let previous = baseline["items"][0]["detail_revision"].as_u64().unwrap();
+            let next = image["detail_revision"].as_u64().unwrap();
+            if changed {
+                assert!(next > previous, "{field}");
+            } else {
+                assert_eq!(next, previous, "{field}");
+            }
+            baseline = rpc(&control, list()).await;
+            assert_eq!(image, &baseline["items"][0]);
+        }
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn saved_history_wait_delivers_real_adoption_and_never_replays_its_row() {
         use super::super::model_fixture::{answer, fixture, incoming, rpc, start};
         use crate::test_watchdog::watchdog;

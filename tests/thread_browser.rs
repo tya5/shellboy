@@ -8,6 +8,7 @@ use shellboy_tui::ui_update::UiUpdate;
 
 fn item(id: &str, parent: Option<&str>) -> ThreadSummary {
     ThreadSummary {
+        detail_revision: 0,
         has_children: false,
         title_fallback: None,
         descendants: None,

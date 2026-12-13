@@ -3029,6 +3029,7 @@ fn dense_thread_rows_and_selected_preview_stay_compact() {
         next_cursor: None,
         threads: (0..30)
             .map(|i| shellboy_protocol::thread_reply::ThreadSummary {
+                detail_revision: 0,
                 has_children: false,
                 title_fallback: None,
                 descendants: None,

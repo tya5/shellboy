@@ -40,7 +40,7 @@ fn columns_from(source: &str, title: &str, extra_columns: &str) -> String {
     (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_reply_pending WHERE q.target_thread_id=t.id AND {open} LIMIT {sample_limit})),
     (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_other_reply_pending WHERE q.target_thread_id=t.id AND {open} AND COALESCE(json_extract(q.result_json,'$.to_human'),0)<>1 LIMIT {sample_limit})),
     (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_human_reply_pending WHERE q.target_thread_id=t.id AND json_extract(q.result_json,'$.reply.state')='pending' AND json_extract(q.result_json,'$.to_human')=1 LIMIT {sample_limit})),
-    CASE WHEN (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_human_reply_pending WHERE q.target_thread_id=t.id AND json_extract(q.result_json,'$.reply.state')='pending' AND json_extract(q.result_json,'$.to_human')=1 LIMIT {sample_limit}))<={limit} THEN (SELECT min(q.created_at) FROM (SELECT r.created_at FROM receipt r INDEXED BY receipt_human_reply_pending WHERE r.target_thread_id=t.id AND json_extract(r.result_json,'$.reply.state')='pending' AND json_extract(r.result_json,'$.to_human')=1 ORDER BY r.created_at LIMIT {sample_limit}) q) END, t.created_at{extra_columns}
+    CASE WHEN (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_human_reply_pending WHERE q.target_thread_id=t.id AND json_extract(q.result_json,'$.reply.state')='pending' AND json_extract(q.result_json,'$.to_human')=1 LIMIT {sample_limit}))<={limit} THEN (SELECT min(q.created_at) FROM (SELECT r.created_at FROM receipt r INDEXED BY receipt_human_reply_pending WHERE r.target_thread_id=t.id AND json_extract(r.result_json,'$.reply.state')='pending' AND json_extract(r.result_json,'$.to_human')=1 ORDER BY r.created_at LIMIT {sample_limit}) q) END, t.created_at,t.detail_revision{extra_columns}
 FROM {source} {activity_joins}
 "
     )
@@ -98,6 +98,7 @@ pub(crate) fn coarse_activity(raw: &RawActivity) -> shellboy_protocol::activity:
 
 #[derive(Clone)]
 pub(crate) struct RawSummary {
+    detail_revision: u64,
     pub(crate) thread_id: String,
     pub(crate) stored_title: String,
     pub(super) cwd: String,
@@ -283,6 +284,7 @@ pub(super) fn created_page_sql(
 
 pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<RawSummary> {
     Ok(RawSummary {
+        detail_revision: row.get::<_, i64>(24)? as u64,
         thread_id: row.get(0)?,
         stored_title: row.get(1)?,
         cwd: row.get(2)?,
@@ -320,6 +322,7 @@ pub(crate) fn prepare(raw: RawSummary, mut title: String, excerpt: String) -> Th
         title.truncate(title.floor_char_boundary(crate::thread_header::TITLE_BYTES));
     }
     ThreadSummary {
+        detail_revision: raw.detail_revision,
         has_children: false,
         title_fallback: None,
         descendants: None,
