@@ -39,7 +39,7 @@ shellboy message get --message ID
 shellboy operation get --operation ID
 shellboy run (get|retry|stop) --run ID
 shellboy turn get --turn ID
-shellboy wait --conditions-json JSON [--timeout-ms 30000]
+shellboy wait (--conditions-json JSON | --conditions-stdin) [--timeout-ms 30000]
 shellboy history list --thread ID [--limit 50] [--cursor TOKEN]
 shellboy history window --thread ID [--ordinal N [--expect-node ID] | --node ID] [--before 20] [--after 20] [--excerpt-chars 512]
 shellboy history read --node ID [--limit-bytes 65536] [--segments] [--cursor TOKEN] [--encoding UTF-8]

@@ -1429,6 +1429,19 @@ heap. SQLite/allocator/other untracked allocations are not estimated. No periodi
 sampling/logging, cache purge or provider request is performed. F8 display remains
 separate #41 work.
 
+### Wait conditions from stdin
+
+Use `shellboy wait --conditions-stdin --timeout-ms N < conditions.json` to
+avoid command-line length limits. Supply one UTF-8 JSON array (up to 4,096
+conditions and 1 MiB, including whitespace), then close stdin. Do not combine
+`--conditions-stdin` with `--conditions-json`. The inline form is unchanged.
+
+Wait uses any-of semantics. On satisfaction, `result.matched` lists the
+conditions met in the returning snapshot. For `reply_received`, look up each
+matched `message_id` in `result.snapshot.conditions` for its saved `state`:
+`replied`, `ignored`, `cancelled`, or `recipient_deleted`. To keep waiting,
+submit only the remaining IDs. A timeout does not settle an Ask.
+
 ### Thread wait continuation and latest messages (#74)
 
 `wait --conditions-json JSON [--settlement-cursor CURSOR] [--timeout-ms N]` accepts
