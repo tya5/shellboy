@@ -55,7 +55,7 @@ struct StdinMessage<'a> {
 }
 
 struct Transfer<'a> {
-    data_dir: &'a Path,
+    endpoint: &'a ipc::ReadEndpoint,
     instance: &'a str,
     draft_id: &'a str,
 }
@@ -77,18 +77,17 @@ fn invalid_reply() -> ApiError {
 
 impl Transfer<'_> {
     async fn call(&self, action: DraftImageAction) -> Result<DraftImageResult, ApiError> {
-        let reply = ipc::call_selected(
-            self.data_dir,
-            self.instance,
-            Command::DraftImage(DraftImageArgs {
-                instance_id: self.instance.into(),
-                draft_id: self.draft_id.into(),
-                action,
-            }),
-            None,
-            None,
-        )
-        .await?;
+        let reply = self
+            .endpoint
+            .call_selected(
+                Command::DraftImage(DraftImageArgs {
+                    instance_id: self.instance.into(),
+                    draft_id: self.draft_id.into(),
+                    action,
+                }),
+                None,
+            )
+            .await?;
         if !reply.ok {
             return Err(reply.error.unwrap_or_else(invalid_reply));
         }
@@ -202,13 +201,13 @@ impl Transfer<'_> {
 
 pub async fn send_with_attachments(
     options: MessageSendOptions,
-    data_dir: &Path,
+    client: &ipc::Client,
     origin: Option<&Origin>,
     operation_id: Option<String>,
 ) -> Result<Response<Value>, ApiError> {
     send_with_input(
         options,
-        data_dir,
+        client,
         origin,
         operation_id,
         &mut tokio::io::stdin(),
@@ -218,7 +217,7 @@ pub async fn send_with_attachments(
 
 async fn send_with_input(
     options: MessageSendOptions,
-    data_dir: &Path,
+    client: &ipc::Client,
     origin: Option<&Origin>,
     operation_id: Option<String>,
     stdin: &mut (impl AsyncRead + Unpin),
@@ -233,9 +232,8 @@ async fn send_with_input(
     if thread_id.as_deref().is_none_or(str::is_empty) {
         return Err(invalid("Attachment input requires --thread"));
     }
-    let endpoint = ipc::read_endpoint(data_dir).await?;
-    let selected =
-        |command| ipc::call_selected(data_dir, &endpoint.instance_id, command, None, None);
+    let endpoint = client.select().await?;
+    let selected = |command| endpoint.call_selected(command, None);
     let thread_id = resolve_id_arguments(
         ConversationIds {
             thread_id,
@@ -255,8 +253,8 @@ async fn send_with_input(
     let mut draft = DraftSnapshot::default();
     let draft_id = draft.draft_id.clone();
     let transfer = Transfer {
-        data_dir,
-        instance: &endpoint.instance_id,
+        endpoint: &endpoint,
+        instance: endpoint.instance_id(),
         draft_id: &draft_id,
     };
     let mut inline = Vec::new();
@@ -311,14 +309,7 @@ async fn send_with_input(
                 deliver: options.deliver.unwrap_or_default(),
             });
             command.validate()?;
-            return ipc::call_selected(
-                data_dir,
-                &endpoint.instance_id,
-                command,
-                operation_id,
-                None,
-            )
-            .await;
+            return endpoint.call_selected(command, operation_id).await;
         }
         input.attachments
     } else {
@@ -391,9 +382,7 @@ async fn send_with_input(
         deliver: options.deliver.unwrap_or_default(),
     }));
     let result = match command.validate() {
-        Ok(()) => {
-            ipc::call_selected(data_dir, &endpoint.instance_id, command, operation_id, None).await
-        }
+        Ok(()) => endpoint.call_selected(command, operation_id).await,
         Err(error) => Err(error),
     };
     // Only an explicit refusal or definite non-application permits release.
@@ -490,7 +479,7 @@ mod tests {
                 {"name":"payload.txt","media_type":"text/plain","data":STANDARD.encode(b"first\r\n")},
                 {"name":"broken.png","media_type":"image/png","data":STANDARD.encode(b"not PNG")},
             ]})).unwrap();
-            let refusal = send_with_input(options(true, vec![], "must not admit text alone"), &data, None, None, &mut batch.as_slice()).await.unwrap_err();
+            let refusal = send_with_input(options(true, vec![], "must not admit text alone"), &ipc::Client::published(data.clone()), None, None, &mut batch.as_slice()).await.unwrap_err();
             assert_eq!(refusal.code, ErrorCode::InvalidArgument, "{refusal:?}");
             let after = history().await.unwrap().result.unwrap();
             assert_eq!(before["items"], after["items"], "A refused batch added History");
@@ -499,18 +488,18 @@ mod tests {
                 {"name":filename,"media_type":"text/plain","data":STANDARD.encode(data)},
             ]})).unwrap();
             let batch = send("exact.txt", b"first\r\n");
-            let response = send_with_input(options(true, vec![], "read the file"), &data, None, None, &mut batch.as_slice()).await.unwrap();
+            let response = send_with_input(options(true, vec![], "read the file"), &ipc::Client::published(data.clone()), None, None, &mut batch.as_slice()).await.unwrap();
             assert!(response.ok, "{:?}", response.error);
             let first = response.result.unwrap()["message_id"].as_str().unwrap().to_owned();
             let file = root.path().join("local.gif");
             let image = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b";
             std::fs::write(&file, image).unwrap();
-            let response = send_with_input(options(false, vec![file.clone()], "inspect the image"), &data, None, None, &mut tokio::io::empty()).await.unwrap();
+            let response = send_with_input(options(false, vec![file.clone()], "inspect the image"), &ipc::Client::published(data.clone()), None, None, &mut tokio::io::empty()).await.unwrap();
             assert!(response.ok, "{:?}", response.error);
             let second = response.result.unwrap()["message_id"].as_str().unwrap().to_owned();
             let text_only = "plain JSON text\n  with exact whitespace";
             let envelope = serde_json::to_vec(&serde_json::json!({"text":text_only})).unwrap();
-            let response = send_with_input(options(true, vec![], ""), &data, None, None, &mut envelope.as_slice()).await.unwrap();
+            let response = send_with_input(options(true, vec![], ""), &ipc::Client::published(data.clone()), None, None, &mut envelope.as_slice()).await.unwrap();
             assert!(response.ok, "{:?}", response.error);
             let third = response.result.unwrap()["message_id"].as_str().unwrap().to_owned();
             let attachments = native(Command::AttachmentList(AttachmentListArgs {

@@ -12,11 +12,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use shellboy_protocol::event_reply::EventsWaitResult;
 use shellboy_protocol::history_reply::HistoryBody;
-use std::{
-    collections::HashMap,
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, io::Write, path::Path};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt},
     sync::mpsc,
@@ -116,7 +112,7 @@ fn text_of(value: &Value) -> Option<String> {
 struct Chat<'a, W: Write> {
     until: ResultMode,
     timeout: Option<Duration>,
-    data: PathBuf,
+    client: &'a ipc::Client,
     origin: Option<Origin>,
     human: bool,
     json: bool,
@@ -157,7 +153,9 @@ impl<W: Write> Chat<'_, W> {
     async fn call<T: DeserializeOwned>(&self, command: Command) -> Result<T, ChatError> {
         // The handshake mints each ID in the owner's current operation epoch,
         // so a long session keeps working after the epoch rolls (#450).
-        let response = ipc::call(&self.data, command, None, self.origin.clone())
+        let response = self
+            .client
+            .call(command, None, self.origin.clone())
             .await
             .map_err(ChatError::api)?;
         if !response.ok {
@@ -173,31 +171,32 @@ impl<W: Write> Chat<'_, W> {
         .map_err(|_| ChatError::new(6, "Owner returned an invalid typed result"))
     }
     async fn connect(&mut self) -> Result<(), ChatError> {
-        let response = ipc::call(
-            &self.data,
-            Command::ThreadList(ThreadListArgs {
-                count_only: false,
-                parent: None,
-                root: None,
-                include_descendant_count: false,
-                include_activity: false,
-                include_availability: false,
-                thread_ids: None,
-                state: None,
-                order: Some(Default::default()),
-                limit: Some(1),
-                cursor: None,
-                query: None,
-                awaiting: None,
-                archived: Default::default(),
-                tags: Vec::new(),
-                cwd: None,
-            }),
-            None,
-            self.origin.clone(),
-        )
-        .await
-        .map_err(ChatError::api)?;
+        let response = self
+            .client
+            .call(
+                Command::ThreadList(ThreadListArgs {
+                    count_only: false,
+                    parent: None,
+                    root: None,
+                    include_descendant_count: false,
+                    include_activity: false,
+                    include_availability: false,
+                    thread_ids: None,
+                    state: None,
+                    order: Some(Default::default()),
+                    limit: Some(1),
+                    cursor: None,
+                    query: None,
+                    awaiting: None,
+                    archived: Default::default(),
+                    tags: Vec::new(),
+                    cwd: None,
+                }),
+                None,
+                self.origin.clone(),
+            )
+            .await
+            .map_err(ChatError::api)?;
         if !response.ok {
             return Err(ChatError::api(response.error.unwrap_or_else(|| {
                 ApiError::new(ErrorCode::InvalidState, "Owner rejected connection probe")
@@ -748,7 +747,7 @@ async fn read_message<R: AsyncBufRead + Unpin, W: Write>(
 
 pub async fn run<R: AsyncBufRead + Unpin, W: Write>(
     options: ChatOptions,
-    data: &Path,
+    client: &ipc::Client,
     cwd: &Path,
     origin: Option<Origin>,
     mut input: R,
@@ -780,7 +779,7 @@ pub async fn run<R: AsyncBufRead + Unpin, W: Write>(
     let mut chat = Chat {
         until: options.until,
         timeout: options.timeout_ms.map(Duration::from_millis),
-        data: data.into(),
+        client,
         origin,
         human: env.stdin_is_tty,
         json: options.json,

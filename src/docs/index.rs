@@ -110,10 +110,10 @@ pub async fn execute(
     all: bool,
     dry_run: bool,
     config: Option<PathBuf>,
-    data: PathBuf,
+    client: crate::ipc::Client,
     cwd: &Path,
 ) -> Value {
-    match index(names, all, dry_run, config, data, cwd).await {
+    match index(names, all, dry_run, config, client, cwd).await {
         Ok(result) if result["partial_failure"] == true => {
             json!({"protocol_version":PROTOCOL_VERSION,"ok":false,"result":result,"error":{"code":"partial_failure","message":"Docs indexing failed for one or more steps; inspect the step results"}})
         }
@@ -126,7 +126,7 @@ async fn index(
     all: bool,
     dry_run: bool,
     config: Option<PathBuf>,
-    data: PathBuf,
+    client: crate::ipc::Client,
     cwd: &Path,
 ) -> Result<Value, ApiError> {
     if names.is_empty() != all {
@@ -135,7 +135,7 @@ async fn index(
             "Choose --source NAME or --all",
         ));
     }
-    let registry = super::owner_rows(&data, None, &names).await?;
+    let registry = super::owner_rows(&client, None, &names).await?;
     if registry.is_none() && !all {
         return Err(super::unavailable(names));
     }
@@ -155,11 +155,12 @@ async fn index(
         crate::rag::execute_with_text(
             RagOptions { db: None, command },
             config.clone(),
-            Some(data.clone()),
+            Some(client.data_dir().to_owned()),
             cwd,
             None,
         )
     };
+    let data = client.data_dir();
     let init = invoke(RagCommand::Init).await;
     if init["ok"] != true {
         return Ok(
@@ -173,7 +174,7 @@ async fn index(
         let root = if let Some(row) = row {
             row.path.clone()
         } else {
-            match export(&data) {
+            match export(data) {
                 Ok(value) => {
                     exported = value;
                     exported.0.clone()
@@ -230,7 +231,7 @@ mod tests {
             false,
             true,
             Some(root.path().join("config.toml")),
-            data.clone(),
+            crate::ipc::Client::published(data.clone()),
             root.path(),
         )
         .await;

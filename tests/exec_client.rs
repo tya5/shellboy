@@ -2130,7 +2130,7 @@ async fn chat_terminal_input_records_human_and_prints_progress_and_plain_end_mes
         let mut out: Vec<u8> = Vec::new();
         let result = shellboy::chat_client::run(
             chat_options(false),
-            &data,
+            &shellboy::ipc::Client::published(data.clone()),
             &cwd,
             None,
             tokio::io::BufReader::new(&b"hello\n"[..]),
@@ -2187,7 +2187,7 @@ async fn chat_ctrl_c_stops_the_run_then_second_ctrl_c_leaves() {
         let mut out: Vec<u8> = Vec::new();
         let result = shellboy::chat_client::run(
             chat_options(false),
-            &data,
+            &shellboy::ipc::Client::published(data.clone()),
             &cwd,
             None,
             tokio::io::BufReader::new(&b"long work\n"[..]),
@@ -2233,7 +2233,7 @@ async fn chat_ctrl_c_stops_the_run_then_second_ctrl_c_leaves() {
         let mut out: Vec<u8> = Vec::new();
         let result = shellboy::chat_client::run(
             chat_options(false),
-            &data,
+            &shellboy::ipc::Client::published(data.clone()),
             &cwd,
             None,
             tokio::io::BufReader::new(&b"more work\n"[..]),
@@ -2535,7 +2535,7 @@ async fn chat_ctrl_c_at_the_prompt_stops_a_run_left_live_by_a_timeout_then_secon
     let task = tokio::spawn(async move {
         shellboy::chat_client::run(
             options,
-            &data,
+            &shellboy::ipc::Client::published(data.clone()),
             &cwd,
             None,
             tokio::io::BufReader::new(reader),
@@ -2578,7 +2578,7 @@ async fn chat_second_ctrl_c_during_follow_leaves_without_further_stops() {
     let task = tokio::spawn(async move {
         shellboy::chat_client::run(
             chat_options(false),
-            &data,
+            &shellboy::ipc::Client::published(data.clone()),
             &cwd,
             None,
             tokio::io::BufReader::new(reader),
@@ -2624,7 +2624,7 @@ async fn run_chat_in_process(
         let mut out: Vec<u8> = Vec::new();
         let result = shellboy::chat_client::run(
             chat_options(false),
-            &data,
+            &shellboy::ipc::Client::published(data.clone()),
             &cwd,
             None,
             tokio::io::BufReader::new(input),

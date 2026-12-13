@@ -17,11 +17,11 @@ use serde_json::{Value, json};
 pub use sources::{Registration, SourceCommand};
 
 async fn owner_registry_call<T: serde::de::DeserializeOwned>(
-    data: &std::path::Path,
+    client: &crate::ipc::Client,
     command: crate::protocol::Command,
     origin: Option<crate::protocol::Origin>,
 ) -> Result<Option<T>, ApiError> {
-    match crate::ipc::call(data, command, None, origin).await {
+    match client.call(command, None, origin).await {
         Err(error) if error.code == ErrorCode::AppNotRunning => Ok(None),
         Err(error) => Err(error),
         Ok(response) => {
@@ -45,7 +45,7 @@ async fn owner_registry_call<T: serde::de::DeserializeOwned>(
 // Use one owner snapshot so multi-source reads preserve registry order and
 // never mix registrations from separate owner requests.
 async fn owner_rows(
-    data: &std::path::Path,
+    client: &crate::ipc::Client,
     origin: Option<crate::protocol::Origin>,
     names: &[String],
 ) -> Result<Option<Vec<Registration>>, ApiError> {
@@ -60,7 +60,7 @@ async fn owner_rows(
     if let Some(name) = custom.next() {
         if custom.all(|other| other == name) {
             return Ok(owner_registry_call::<DocsSourceGetResult>(
-                data,
+                client,
                 Command::DocsSourceGet(DocsSourceGetArgs { name: name.clone() }),
                 origin,
             )
@@ -71,7 +71,7 @@ async fn owner_rows(
         return Ok(Some(Vec::new()));
     }
     let rows = owner_registry_call::<DocsSourceListResult>(
-        data,
+        client,
         Command::DocsSourceList(DocsSourceListArgs {}),
         origin,
     )
@@ -98,13 +98,13 @@ fn unavailable(names: Vec<String>) -> ApiError {
 pub async fn read_from_owner(
     command: DocsRead,
     select_owner: impl FnOnce()
-        -> Result<(std::path::PathBuf, Option<crate::protocol::Origin>), ApiError>,
+        -> Result<(crate::ipc::Client, Option<crate::protocol::Origin>), ApiError>,
 ) -> Value {
     let result = async {
         if sources::bundled_only(&command) {
             return sources::browse(command, &[], None);
         }
-        let (data, origin) = select_owner()?;
+        let (client, origin) = select_owner()?;
         let (id, filters) = match &command {
             DocsRead::Get { id, sources, .. } => (Some(id.as_str()), sources),
             DocsRead::List {
@@ -120,12 +120,13 @@ pub async fn read_from_owner(
         {
             names.push(name.into());
         }
-        let rows = owner_rows(&data, origin, &names).await?;
+        let rows = owner_rows(&client, origin, &names).await?;
         if rows.is_none() && !names.is_empty() {
             names.retain(|name| name != "shellboy");
             return Err(unavailable(names));
         }
         let offline = rows.is_none();
+        let data = client.data_dir().to_owned();
         let mut result = crate::blocking_projection::work(move || {
             sources::browse(command, &rows.unwrap_or_default(), Some(&data))
         })

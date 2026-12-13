@@ -211,20 +211,12 @@ fn main() -> ExitCode {
             }
         }
     };
-    // Dispatch futures are driven on this thread by Runtime::block_on.
-    if cli.command.is_some() && (cli.data_dir.is_some() || cli.config.is_some()) {
-        ipc::use_published_endpoint(|| dispatch(cli, runtime, cwd))
-    } else {
-        dispatch(cli, runtime, cwd)
-    }
-}
-
-fn dispatch(cli: Cli, runtime: tokio::runtime::Runtime, cwd: std::path::PathBuf) -> ExitCode {
     let mut cli = cli;
     let selected_owner = || {
-        let data = owner_selection::resolve(cli.data_dir.as_deref(), cli.config.as_deref(), &cwd)?;
-        let caller = origin(&data);
-        Ok((data, caller))
+        let client =
+            owner_selection::resolve(cli.data_dir.as_deref(), cli.config.as_deref(), &cwd)?;
+        let caller = origin(client.data_dir());
+        Ok((client, caller))
     };
     match cli.command.take() {
         Some(CliCommand::Serve(options)) => {
@@ -261,11 +253,19 @@ fn dispatch(cli: Cli, runtime: tokio::runtime::Runtime, cwd: std::path::PathBuf)
             }
         }
         Some(CliCommand::Shutdown) => {
-            let (data, _) = match selected_owner() {
+            let (client, _) = match selected_owner() {
                 Ok(owner) => owner,
-                Err(error) => return print_error(error, cli.operation_id),
+                Err(_) => {
+                    return print_error(
+                        ApiError::new(
+                            ErrorCode::InvalidArgument,
+                            "Cannot resolve shutdown data directory",
+                        ),
+                        cli.operation_id,
+                    );
+                }
             };
-            match runtime.block_on(ipc::shutdown_owner(&data, cli.operation_id.clone())) {
+            match runtime.block_on(client.shutdown(cli.operation_id.clone())) {
                 Ok(response) => match serde_json::to_value(response) {
                     Ok(value) => standalone_response(value),
                     Err(_) => print_error(
@@ -277,23 +277,26 @@ fn dispatch(cli: Cli, runtime: tokio::runtime::Runtime, cwd: std::path::PathBuf)
             }
         }
         Some(CliCommand::Exec(options)) => {
-            let (data, caller) = match selected_owner() {
+            let (client, caller) = match selected_owner() {
                 Ok(owner) => owner,
                 Err(error) => return cli_argument_error(error, DiagnosticFamily::Exec),
             };
-            emit_exec(
-                runtime.block_on(shellboy::exec_client::execute(options, &data, &cwd, caller)),
-            )
+            emit_exec(runtime.block_on(shellboy::exec_client::execute(
+                options, &client, &cwd, caller,
+            )))
         }
         Some(CliCommand::Chat(mut options)) => {
-            let (data, origin) = match selected_owner() {
+            let (client, origin) = match selected_owner() {
                 Ok(owner) => owner,
-                Err(error) => return print_error(error, cli.operation_id),
+                Err(_) => {
+                    eprintln!("Cannot resolve owner data directory");
+                    return ExitCode::from(2);
+                }
             };
             let (signal, interrupts) = tokio::sync::mpsc::channel(4);
             let stdin_is_tty = std::io::stdin().is_terminal();
             if let Err(error) = runtime.block_on(shellboy::cli::resolve_conversation_ids(
-                &data,
+                &client,
                 origin.as_ref(),
                 &mut options.thread_id,
                 &mut options.create.parent_thread_id,
@@ -311,7 +314,7 @@ fn dispatch(cli: Cli, runtime: tokio::runtime::Runtime, cwd: std::path::PathBuf)
                 let mut stdout = std::io::stdout();
                 let result = shellboy::chat_client::run(
                     options,
-                    &data,
+                    &client,
                     &cwd,
                     origin,
                     tokio::io::BufReader::new(tokio::io::stdin()),
@@ -445,12 +448,12 @@ fn dispatch(cli: Cli, runtime: tokio::runtime::Runtime, cwd: std::path::PathBuf)
                     dry_run,
                 },
         }) => {
-            let (data, _) = match selected_owner() {
+            let (client, _) = match selected_owner() {
                 Ok(owner) => owner,
                 Err(error) => return print_error(error, cli.operation_id),
             };
             standalone_response(runtime.block_on(shellboy::docs::index(
-                sources, all, dry_run, cli.config, data, &cwd,
+                sources, all, dry_run, cli.config, client, &cwd,
             )))
         }
         Some(CliCommand::Docs {
@@ -465,8 +468,8 @@ fn dispatch(cli: Cli, runtime: tokio::runtime::Runtime, cwd: std::path::PathBuf)
             command: shellboy::cli::ThreadCommand::Export(options),
         }) => {
             match runtime.block_on(async {
-                let (data, caller) = selected_owner()?;
-                shellboy::thread_export::execute(options, &data, caller).await
+                let (client, caller) = selected_owner()?;
+                shellboy::thread_export::execute(options, &client, caller).await
             }) {
                 Ok(result) => standalone_response(
                     serde_json::json!({"protocol_version":shellboy::protocol::PROTOCOL_VERSION,"ok":true,"result":result}),
@@ -533,14 +536,14 @@ fn standalone_response(response: serde_json::Value) -> ExitCode {
     }
 }
 async fn stream_layer(
-    data_dir: &Path,
+    client: &ipc::Client,
     mut args: shellboy::protocol::LayerReadArgs,
     operation_id: Option<String>,
     origin: Option<Origin>,
 ) -> Result<Response<serde_json::Value>, ApiError> {
     use shellboy::protocol::{Command, LayerReadResult};
     use std::io::Write;
-    let endpoint = ipc::ReadEndpoint::select(data_dir).await?;
+    let endpoint = client.select().await?;
     let mut facts = None;
     loop {
         let reply = endpoint
@@ -604,7 +607,7 @@ async fn stream_layer(
 async fn run_owner(
     cli: Cli,
     cwd: &Path,
-    owner: Result<(std::path::PathBuf, Option<Origin>), ApiError>,
+    owner: Result<(ipc::Client, Option<Origin>), ApiError>,
 ) -> ExitCode {
     let layer_read = matches!(
         cli.command,
@@ -621,7 +624,7 @@ async fn run_owner(
         )
     );
     let result = async {
-        let (data_dir, caller_origin) = owner?;
+        let (client, caller_origin) = owner?;
         let result = async {
             if let Some(CliCommand::Message {
                 command: shellboy::cli::MessageCommand::Send(options),
@@ -630,7 +633,7 @@ async fn run_owner(
             {
                 return shellboy::cli::send_with_attachments(
                     options.clone(),
-                    &data_dir,
+                    &client,
                     caller_origin.as_ref(),
                     cli.operation_id.clone(),
                 )
@@ -642,7 +645,7 @@ async fn run_owner(
                 && let Some(thread_id) = options.thread_id
             {
                 use shellboy::protocol::{Command, ThreadGetArgs};
-                let endpoint = ipc::ReadEndpoint::select(&data_dir).await?;
+                let endpoint = client.select().await?;
                 let reply = endpoint
                     .call(
                         Command::ThreadGet(ThreadGetArgs {
@@ -687,7 +690,7 @@ async fn run_owner(
                 matches!(command, shellboy::protocol::Command::MessageReply(_));
             let resolved = shellboy::cli::resolve_id_arguments(command, |kind, prefix| {
                 shellboy::cli::resolve_owner_prefix(
-                    &data_dir,
+                    &client,
                     caller_origin.as_ref(),
                     kind,
                     prefix,
@@ -697,20 +700,25 @@ async fn run_owner(
             .await?;
             match resolved {
                 shellboy::protocol::Command::LayerRead(args) => {
-                    stream_layer(&data_dir, args, cli.operation_id.clone(), caller_origin).await
+                    stream_layer(&client, args, cli.operation_id.clone(), caller_origin).await
                 }
                 shellboy::protocol::Command::Wait(args) => {
-                    ipc::call_cli_wait(&data_dir, args, cli.operation_id.clone(), caller_origin)
+                    client
+                        .call_cli_wait(args, cli.operation_id.clone(), caller_origin)
                         .await
                 }
-                other => ipc::call(&data_dir, other, cli.operation_id.clone(), caller_origin).await,
+                other => {
+                    client
+                        .call(other, cli.operation_id.clone(), caller_origin)
+                        .await
+                }
             }
         }
         .await;
         if let Err(mut error) = result {
             if matches!(cli.command, Some(CliCommand::Status(_)))
                 && error.code == ErrorCode::AppNotRunning
-                && let Some(stage) = shellboy::app::startup_stage::read(&data_dir).await
+                && let Some(stage) = shellboy::app::startup_stage::read(client.data_dir()).await
             {
                 error.details = Some(serde_json::json!({"last_startup_stage": stage}));
             }

@@ -16,7 +16,7 @@ pub struct ExportOptions {
 
 pub async fn execute(
     options: ExportOptions,
-    data_dir: &Path,
+    client: &crate::ipc::Client,
     origin: Option<Origin>,
 ) -> Result<Value, ApiError> {
     let target = Command::ThreadGet(crate::protocol::ThreadGetArgs {
@@ -24,7 +24,7 @@ pub async fn execute(
         display: false,
     });
     let target = crate::cli::resolve_id_arguments(target, |kind, prefix| {
-        crate::cli::resolve_owner_prefix(data_dir, origin.as_ref(), kind, prefix, false)
+        crate::cli::resolve_owner_prefix(client, origin.as_ref(), kind, prefix, false)
     })
     .await?;
     let Command::ThreadGet(crate::protocol::ThreadGetArgs {
@@ -35,7 +35,7 @@ pub async fn execute(
         unreachable!()
     };
     let call = |command| async {
-        let response = crate::ipc::call(data_dir, command, None, origin.clone()).await?;
+        let response = client.call(command, None, origin.clone()).await?;
         if response.ok {
             response.result
         } else {
