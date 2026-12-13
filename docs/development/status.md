@@ -1,5 +1,10 @@
 # Development status
 
+## Selected Thread execution facts (#650)
+
+An opted-in `events.wait` for one selected Thread can now deliver its committed current Run/Turn identity and saved recovery state on the existing owner change cursor. This lets clients update Stop and recovery views without a shared detail refresh; exact `thread.get` remains the bounded baseline and repair path after initial load or a coverage gap. The image is scoped, bounded, and not retained for replay.
+
+
 ## Named Inbox request facts (#649)
 
 Successful human-addressed request transitions now publish bounded, typed facts keyed by message ID and exact recipient, including receipt and reply disposition. Opted-in Inbox readers can update from the shared change cursor rather than rereading pages on every Thread hint; scoped coverage loss still calls for a bounded page read. Core does not infer answers, send bodies, or revocations.
