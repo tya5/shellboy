@@ -206,6 +206,13 @@ pub struct Control {
     >,
     #[cfg(test)]
     events_wait_admission: std::sync::Mutex<Option<EventsWaitAdmission>>,
+    #[cfg(test)]
+    interrupt_settlement_barrier: std::sync::Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
     pub store: Store,
     pub attachments: Arc<crate::attachments::AttachmentService>,
     pub index: Arc<crate::index::IndexService>,
@@ -516,6 +523,8 @@ impl Control {
             received_reply_barrier: std::sync::Mutex::new(None),
             #[cfg(test)]
             events_wait_admission: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            interrupt_settlement_barrier: std::sync::Mutex::new(None),
             store,
             attachments,
             gc,

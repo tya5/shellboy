@@ -83,16 +83,22 @@ pub(in crate::control) struct SummaryScope {
     pub output: bool,
 }
 
-fn execution_scope(cursor: &Cursor) -> SummaryScope {
+fn page_scope(cursor: &Cursor) -> SummaryScope {
+    let mut filter = cursor.change_filter.clone();
+    filter.sort_unstable();
     SummaryScope {
         after: cursor.after,
         text: cursor.text,
-        filter: cursor.change_filter.clone(),
+        filter,
         output: cursor.include_output,
     }
 }
 
-pub(in crate::control) type SummaryAudience = HashMap<SummaryScope, Vec<u64>>;
+#[derive(Default)]
+pub(in crate::control) struct PageReaders<'a> {
+    pub summaries: Vec<u64>,
+    pub execution: HashMap<&'a str, Vec<u64>>,
+}
 pub(in crate::control) type KeyedSummaries = HashMap<String, (u64, Arc<ActiveThreadSummary>)>;
 
 pub(in crate::control) struct HistoryAudience(Vec<(u64, u64)>);
@@ -156,9 +162,13 @@ impl Wakes {
         subscription
     }
 
-    pub(in crate::control) fn summary_audience(&self, changed: &[&str]) -> SummaryAudience {
+    pub(in crate::control) fn page_audience<'a>(
+        &self,
+        changed: &[&str],
+        execution: &[&'a str],
+    ) -> HashMap<SummaryScope, PageReaders<'a>> {
         let index = self.0.lock().unwrap();
-        let mut audience = SummaryAudience::new();
+        let mut audience = HashMap::<_, PageReaders>::new();
         let mut seen = HashSet::new();
         for id in std::iter::once(Key::Changed(None))
             .chain(
@@ -177,17 +187,26 @@ impl Wakes {
             else {
                 continue;
             };
-            let mut filter = cursor.change_filter.clone();
-            filter.sort_unstable();
             audience
-                .entry(SummaryScope {
-                    after: cursor.after,
-                    text: cursor.text,
-                    filter,
-                    output: cursor.include_output,
-                })
+                .entry(page_scope(cursor))
                 .or_default()
+                .summaries
                 .push(id);
+        }
+        for &thread in execution {
+            if let Some(bucket) = index.by_key.get(&Key::Execution(thread.into())) {
+                for id in bucket.keys() {
+                    if let Some(cursor) = index.cursors.get(id) {
+                        audience
+                            .entry(page_scope(cursor))
+                            .or_default()
+                            .execution
+                            .entry(thread)
+                            .or_default()
+                            .push(*id);
+                    }
+                }
+            }
         }
         audience
     }
@@ -318,39 +337,15 @@ impl Wakes {
         }
     }
 
-    pub(in crate::control) fn execution_audience(
-        &self,
-        thread: &str,
-        qualifies: impl Fn(&SummaryScope) -> bool,
-    ) -> Vec<u64> {
-        let index = self.0.lock().unwrap();
-        index
-            .by_key
-            .get(&Key::Execution(thread.into()))
-            .into_iter()
-            .flat_map(|bucket| bucket.keys())
-            .copied()
-            .filter(|id| {
-                index
-                    .cursors
-                    .get(id)
-                    .is_some_and(|cursor| qualifies(&execution_scope(cursor)))
-            })
-            .collect()
-    }
-
     pub(in crate::control) fn offer_execution(
         &self,
-        readers: Vec<u64>,
+        readers: &[u64],
         seq: u64,
-        image: Arc<shellboy_protocol::event_reply::ThreadExecutionChange>,
-        qualifies: impl Fn(&SummaryScope) -> bool,
+        image: &Arc<shellboy_protocol::event_reply::ThreadExecutionChange>,
     ) {
         let mut index = self.0.lock().unwrap();
         for id in readers {
-            if let Some(cursor) = index.cursors.get_mut(&id)
-                && qualifies(&execution_scope(cursor))
-            {
+            if let Some(cursor) = index.cursors.get_mut(id) {
                 cursor.execution = Some((seq, image.clone()));
             }
         }
