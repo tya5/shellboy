@@ -19,6 +19,8 @@ pub(crate) enum Key {
     CallerInput(String),
     Foreground(String),
     Changed(Option<String>),
+    Execution(String),
+    ExecutionCoverage,
     Live(Option<String>),
     Reasoning(Option<String>),
     AttemptEnd(Option<String>),
@@ -55,6 +57,10 @@ struct Index {
     publications: HashMap<Key, usize>,
 }
 struct Cursor {
+    execution: Option<(
+        u64,
+        Arc<shellboy_protocol::event_reply::ThreadExecutionChange>,
+    )>,
     after: u64,
     text: bool,
     notify: Arc<Notify>,
@@ -303,6 +309,34 @@ impl Wakes {
         }
     }
 
+    pub(in crate::control) fn execution_audience(&self, key: &Key) -> Vec<u64> {
+        let index = self.0.lock().unwrap();
+        index
+            .by_key
+            .get(key)
+            .into_iter()
+            .flat_map(|bucket| bucket.keys())
+            .filter(|id| index.cursors.contains_key(id))
+            .copied()
+            .collect()
+    }
+
+    pub(in crate::control) fn offer_execution(
+        &self,
+        readers: Vec<u64>,
+        seq: u64,
+        image: Arc<shellboy_protocol::event_reply::ThreadExecutionChange>,
+    ) {
+        let mut index = self.0.lock().unwrap();
+        for id in readers {
+            if let Some(cursor) = index.cursors.get_mut(&id)
+                && cursor.after < seq
+            {
+                cursor.execution = Some((seq, image.clone()));
+            }
+        }
+    }
+
     pub(crate) fn publish(&self, keys: impl IntoIterator<Item = Key>) {
         self.publish_clock(keys, 0, 0);
     }
@@ -372,6 +406,7 @@ impl Subscription {
         index.cursors.insert(
             self.id,
             Cursor {
+                execution: None,
                 after,
                 text,
                 notify: self.notify.clone(),
@@ -392,6 +427,15 @@ impl Subscription {
             },
         );
     }
+    pub(in crate::control) fn execution_snapshot(
+        &self,
+        seq: u64,
+    ) -> Option<Arc<shellboy_protocol::event_reply::ThreadExecutionChange>> {
+        let index = self.wakes.0.lock().unwrap();
+        let (at, image) = index.cursors.get(&self.id)?.execution.as_ref()?;
+        (*at == seq).then(|| Arc::clone(image))
+    }
+
     pub(in crate::control) fn take_history(&self) -> Option<(u64, Arc<SelectedHistoryImage>)> {
         self.wakes
             .0

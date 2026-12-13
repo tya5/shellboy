@@ -11,6 +11,7 @@ impl<H: Host> Owner<'_, H> {
     pub async fn thread_header(&self, thread: &str) -> Result<ThreadDetails, H::Error> {
         let details: ThreadDetails = self
             .call(Command::ThreadGet(ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some(thread.to_owned()),
                 display: true,
             }))

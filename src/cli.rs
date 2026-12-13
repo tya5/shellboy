@@ -2824,6 +2824,7 @@ impl Cli {
                     thread_id: a.thread_id,
                 }),
                 ThreadCommand::Get(a) => C::ThreadGet(crate::protocol::ThreadGetArgs {
+                    include_execution: false,
                     thread_id: a.thread_id,
                     display: false,
                 }),
@@ -3065,6 +3066,7 @@ impl Cli {
             CliCommand::Events {
                 command: EventsCommand::Wait(a),
             } => C::EventsWait(wire::EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: a.change_cursor,
                 thread_ids: a.thread_ids,
                 timeout_ms: a.timeout_ms,

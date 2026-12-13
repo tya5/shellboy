@@ -475,6 +475,7 @@ async fn load_edit_request<H: Host>(
     let source = selected_message_source(owner, thread_id, node_id).await?;
     let thread: ThreadDetails = owner
         .call(Command::ThreadGet(ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread_id.into()),
             display: false,
         }))

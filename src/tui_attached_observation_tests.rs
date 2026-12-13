@@ -335,6 +335,7 @@ async fn slow_usage_trigger_and_scope_follow_existing_owner_request_workers_with
             ..Default::default()
         }),
         Command::ThreadGet(crate::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some("thread".into()),
             display: false,
         }),

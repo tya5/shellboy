@@ -46,6 +46,7 @@ async fn details(store: &Store, id: &str) -> ThreadDetails {
         execute(
             store,
             Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some(id.into()),
                 display: false,
             }),

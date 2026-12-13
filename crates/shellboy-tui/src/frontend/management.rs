@@ -689,6 +689,7 @@ fn follow_in<H: crate::host::Host>(
         "turn_id" => Ok(Command::TurnGet(TurnTarget { turn_id: id })),
         "thread_id" | "origin_thread_id" | "parent_thread_id" => Ok(Command::ThreadGet(
             shellboy_protocol::command_args::ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some(id),
                 display: false,
             },
@@ -1050,6 +1051,7 @@ mod tests {
         })));
         assert!(!work_status(&Command::ThreadGet(
             shellboy_protocol::command_args::ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some("thread".into()),
                 display: false,
             }

@@ -85,6 +85,7 @@ async fn marker_case(rollback: bool) {
                 .request(Request::new(
                     uuid::Uuid::new_v4().to_string(),
                     Command::EventsWait(EventsWaitArgs {
+                        execution_thread_id: None,
                         change_cursor: after,
                         thread_ids: vec![],
                         timeout_ms,

@@ -6057,6 +6057,7 @@ mod layout_cache_tests {
             ] {
                 let confirmation = Confirmation::<TestHost>::Operation {
                     command: Command::ThreadGet(shellboy_protocol::command_args::ThreadGetArgs {
+                        include_execution: false,
                         thread_id: Some("fixture".into()),
                         display: false,
                     }),
@@ -6228,6 +6229,7 @@ mod layout_cache_tests {
         fn configure(ui: &mut UiState<TestHost>) {
             ui.set_confirmation(Confirmation::Operation {
                 command: Command::ThreadGet(shellboy_protocol::command_args::ThreadGetArgs {
+                    include_execution: false,
                     thread_id: Some("fixture".into()),
                     display: false,
                 }),
@@ -6255,6 +6257,7 @@ mod layout_cache_tests {
         let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
         ui.set_confirmation(Confirmation::Operation {
             command: Command::ThreadGet(shellboy_protocol::command_args::ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some("fixture".into()),
                 display: false,
             }),
@@ -7855,6 +7858,7 @@ mod tool_refresh_tests {
     }
     fn details() -> ThreadDetails {
         ThreadDetails {
+            detail_revision: 0,
             display_coverage: None,
             instruction_sources: None,
             instruction_warnings: Vec::new(),

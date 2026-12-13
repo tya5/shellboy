@@ -35,7 +35,14 @@ fn operation_result_schemas(
         shellboy_protocol::thread_reply::ActiveThreadBaseline
     );
     result!("history.export", HistoryExportPage);
-    result!("thread.get", ThreadDetails);
+    #[derive(schemars::JsonSchema)]
+    #[serde(untagged)]
+    #[allow(dead_code)] // Schema-only union; dispatch returns the selected typed projection.
+    enum ThreadGetResult {
+        Details(Box<ThreadDetails>),
+        Execution(shellboy_protocol::event_reply::ThreadExecutionBaseline),
+    }
+    result!("thread.get", ThreadGetResult);
     result!("thread.size", ThreadSizeResult);
     result!("layer.add", LayerResult);
     result!("layer.list", Page<Value>);

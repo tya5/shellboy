@@ -284,6 +284,7 @@ async fn parked_waits_leave_ordinary_and_stop_admission_available() {
             wait()
         } else {
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: None,
                 thread_ids: Vec::new(),
                 timeout_ms: 60000,
@@ -367,6 +368,7 @@ async fn refused_wait_frame_survives_native_pipe_close() {
     let client = ClientOptions::new().open(&address).unwrap();
     server.connect().await.unwrap();
     let command = Command::EventsWait(EventsWaitArgs {
+        execution_thread_id: None,
         change_cursor: None,
         thread_ids: Vec::new(),
         timeout_ms: 60000,

@@ -100,6 +100,7 @@ impl Fixture {
 
 fn wait_command(after: Option<&str>, threads: &[&str], timeout_ms: u64, text: bool) -> Command {
     Command::EventsWait(EventsWaitArgs {
+        execution_thread_id: None,
         change_cursor: after.map(str::to_owned),
         thread_ids: threads.iter().map(|id| (*id).to_owned()).collect(),
         timeout_ms,
@@ -372,6 +373,7 @@ async fn deltas_arrive_in_order_with_offsets_then_the_attempt_ends_and_saved_out
                 wait_request(
                     &control,
                     Command::EventsWait(EventsWaitArgs {
+                        execution_thread_id: None,
                         change_cursor: after,
                         thread_ids: vec![t.clone()],
                         timeout_ms: 30_000,

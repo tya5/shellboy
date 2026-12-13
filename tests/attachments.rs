@@ -836,6 +836,7 @@ async fn attachment_reload_reports_updated_hash_without_sending_or_changing_sele
         request(
             &control,
             Command::ThreadGet(ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some(thread),
                 display: false,
             }),

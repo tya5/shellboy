@@ -16,6 +16,7 @@ async fn thread_get_projection(store: &Store, thread: &str) -> Projection {
         protocol_version: shellboy::protocol::PROTOCOL_VERSION,
         operation_id: format!("fixture:thread-get:{thread}"),
         command: Command::ThreadGet(ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread.to_owned()),
             display: true,
         }),

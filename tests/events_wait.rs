@@ -30,6 +30,7 @@ async fn raw(
                 uuid::Uuid::new_v4()
             ),
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: after.map(str::to_owned),
                 thread_ids: threads.iter().map(|id| (*id).to_owned()).collect(),
                 timeout_ms,
@@ -386,6 +387,7 @@ async fn confirmed_thread_prune_advances_the_clock_for_another_native_client() {
     };
     let watch = |after, timeout_ms| {
         Command::EventsWait(EventsWaitArgs {
+            execution_thread_id: None,
             change_cursor: after,
             thread_ids: vec![t.clone()],
             timeout_ms,

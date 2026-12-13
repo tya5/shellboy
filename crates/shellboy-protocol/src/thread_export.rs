@@ -87,6 +87,7 @@ where
     EmitFuture: Future<Output = Result<(), Sink>>,
 {
     let thread = call(Command::ThreadGet(ThreadGetArgs {
+        include_execution: false,
         thread_id: Some(thread_id.clone()),
         display: false,
     }))

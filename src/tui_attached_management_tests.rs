@@ -1234,6 +1234,7 @@ mod deletion_policy_tests {
         assert!(
             client
                 .call::<serde_json::Value>(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                    include_execution: false,
                     thread_id: Some(child),
                     display: false,
                 }))

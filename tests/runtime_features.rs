@@ -237,6 +237,7 @@ async fn thread_get_projection(
         request(
             control,
             Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some(thread.to_owned()),
                 display: true,
             }),
@@ -1210,6 +1211,7 @@ async fn stopping_recovery_cancels_an_inflight_manual_summary_without_adopting_i
     let details = request(
         &control,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread),
             display: false,
         }),
@@ -1888,6 +1890,7 @@ async fn shell_created_agents_waits_for_next_turn_and_survives_a_new_startup_cwd
     let details = request(
         &control,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread.clone()),
             display: false,
         }),
@@ -2060,6 +2063,7 @@ async fn actual_unicode_request_input_characters_are_saved_before_http_and_retai
     let details = request(
         &control,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(target.clone()),
             display: false,
         }),
@@ -2102,6 +2106,7 @@ async fn thread_get_reports_uncertain_context_for_a_large_saved_thread() {
     let details = request(
         &control,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(target),
             display: false,
         }),
@@ -2268,6 +2273,7 @@ async fn explicit_agents_changes_wait_for_new_turn_and_retry_keeps_snapshot() {
     let run = request(
         &control,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread.clone()),
             display: false,
         }),
@@ -2340,6 +2346,7 @@ async fn explicit_agents_changes_wait_for_new_turn_and_retry_keeps_snapshot() {
     let run = request(
         &control,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread.clone()),
             display: false,
         }),
@@ -2512,6 +2519,7 @@ async fn working_instruction_header_preserves_empty_and_original_snapshots() {
         let details = request(
             &control,
             Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some(thread.clone()),
                 display: false,
             }),
@@ -3643,6 +3651,7 @@ async fn prepare_report_from_thread(
     let details = request(
         control,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread.to_owned()),
             display: false,
         }),
@@ -4652,6 +4661,7 @@ async fn auto_compact_override_changed_in_flight_applies_at_next_boundary() {
     let details = request(
         &control,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread.clone()),
             display: false,
         }),

@@ -743,6 +743,7 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
     assert!(status.receipt_budget.full_result_admission_blocked);
     let observed: ThreadDetails = native
         .call(Command::ThreadGet(ThreadGetArgs {
+            include_execution: false,
             thread_id: Some("thread".into()),
             display: false,
         }))

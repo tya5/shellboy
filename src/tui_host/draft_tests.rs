@@ -58,6 +58,7 @@ async fn fresh_ui_restores_owner_draft_and_reading_anchor() {
         .unwrap();
         let details = serde_json::from_value(
             read(Command::ThreadGet(ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some(thread.into()),
                 display: false,
             }))

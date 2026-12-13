@@ -1756,7 +1756,7 @@ mod tests {
                 assert_eq!(result["status"], "satisfied");
             };
 
-            let events = |thread: &str, cursor: Option<&Value>| Command::EventsWait(crate::protocol::EventsWaitArgs {
+            let events = |thread: &str, cursor: Option<&Value>| Command::EventsWait(crate::protocol::EventsWaitArgs { execution_thread_id: None,
                 change_cursor: cursor.map(|value| value.as_str().unwrap().into()), thread_ids: vec![thread.into()],
                 include_text: true, include_reasoning_activity: false, include_output: false,
                     history_thread_ids: Vec::new(),
@@ -2024,7 +2024,7 @@ mod tests {
             let id = stopped["attempt_id"].as_str().unwrap().to_owned();
             let (cancelled, _) = invoke(pull(Some(id.clone())), None).await;
             assert_eq!(cancelled["kind"], "cancelled");
-            let refused = crate::ipc::call(&data, Command::ThreadGet(crate::protocol::ThreadGetArgs { thread_id: Some(quiet_thread.clone()), display: false }), None, Some(stopped_origin)).await.unwrap();
+            let refused = crate::ipc::call(&data, Command::ThreadGet(crate::protocol::ThreadGetArgs { include_execution: false, thread_id: Some(quiet_thread.clone()), display: false }), None, Some(stopped_origin)).await.unwrap();
             assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
             let stale = crate::ipc::call(&data, Command::AgentProcessIssue(cancelled_issue), None, None).await.unwrap();
             assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);

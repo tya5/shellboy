@@ -1905,6 +1905,7 @@ mod tests {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
                 Command::EventsWait(EventsWaitArgs {
+                    execution_thread_id: None,
                     change_cursor: after,
                     thread_ids: vec!["streaming".into()],
                     timeout_ms: 600_000,

@@ -680,6 +680,7 @@ async fn docs_registry_changes_invalidate_independent_clients() {
         shellboy::ipc::call(
             data_dir,
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: cursor,
                 thread_ids: vec![],
                 timeout_ms: 0,

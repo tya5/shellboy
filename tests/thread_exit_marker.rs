@@ -83,6 +83,7 @@ async fn thread_list_exposes_latest_stop_reason_and_new_run_clears_it() {
                     protocol_version: PROTOCOL_VERSION,
                     operation_id: "fixture:thread-get".into(),
                     command: Command::ThreadGet(ThreadGetArgs {
+                        include_execution: false,
                         thread_id: Some("crash".into()),
                         display: true,
                     }),

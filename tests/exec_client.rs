@@ -237,6 +237,7 @@ impl Fixture {
                 {
                     let result = EventsWaitResult {
                         named_request_changes: None,
+                        execution_change: None,
                         status: EventsWaitStatus::Timeout,
                         change_cursor: cursor,
                         changes: vec![],
@@ -262,6 +263,7 @@ impl Fixture {
                 {
                     let result = EventsWaitResult {
                         named_request_changes: None,
+                        execution_change: None,
                         status: EventsWaitStatus::ResyncRequired,
                         change_cursor: EventCursor {
                             v: 1,
@@ -2846,6 +2848,7 @@ async fn chat_and_exec_resolve_thread_and_parent_prefixes_before_targeting() {
                         fixture.owner.operation_epoch.current()
                     ),
                     Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                        include_execution: false,
                         thread_id: Some(selected.as_str().unwrap().into()),
                         display: false,
                     }),

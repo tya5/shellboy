@@ -290,6 +290,7 @@ impl<W: Write> Chat<'_, W> {
     async fn baseline(&mut self) -> Result<(), ChatError> {
         let result: EventsWaitResult = self
             .call(Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: None,
                 thread_ids: self.thread.clone().into_iter().collect(),
                 timeout_ms: 0,
@@ -313,6 +314,7 @@ impl<W: Write> Chat<'_, W> {
         loop {
             let result: EventsWaitResult = self
                 .call(Command::EventsWait(EventsWaitArgs {
+                    execution_thread_id: None,
                     change_cursor: Some(after),
                     thread_ids: self.thread.clone().into_iter().collect(),
                     timeout_ms,

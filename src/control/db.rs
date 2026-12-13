@@ -116,6 +116,7 @@ pub(crate) fn draft_send_fingerprint(
 #[derive(Debug, Clone, Default)]
 pub struct MutationResult {
     pub(super) named_requests: super::named_requests::Batch,
+    pub(super) execution_threads: Vec<String>,
     pub(super) wait_keys: Vec<super::wait::wakes::Key>,
     /// A committed lifecycle transition that rejects the requested action.
     pub(super) committed_error: Option<ApiError>,
@@ -690,6 +691,42 @@ impl Store {
                 .await
                 .map_err(StorageError::into_api_error)?;
             return MutationResult::value(page);
+        }
+        if let Command::ThreadGet(args) = &request.command
+            && args.include_execution
+        {
+            let id = target(args.thread_id.as_deref(), caller.as_ref())?;
+            let clock = self.change_clock.clone();
+            let instance_id = self.instance_id.clone();
+            let baseline = self
+                .database
+                .call_with_read_budget(
+                    "control.db.execute_kind.thread_execution",
+                    move |db, _budget| {
+                        let tx = db.transaction()?;
+                        let execution =
+                            super::thread_execution::project(&tx, &id)?.ok_or_else(|| {
+                                error(
+                                    ErrorCode::TargetUnavailable,
+                                    "Execution baseline unavailable",
+                                )
+                            })?;
+                        let change_cursor = EventCursor {
+                            v: 1,
+                            instance_id,
+                            seq: clock.head(),
+                        }
+                        .encode();
+                        tx.commit()?;
+                        Ok(shellboy_protocol::event_reply::ThreadExecutionBaseline {
+                            execution,
+                            change_cursor,
+                        })
+                    },
+                )
+                .await
+                .map_err(StorageError::into_api_error)?;
+            return MutationResult::value(baseline);
         }
         if execute_kind::Kind::of(&request.command).read_lane() {
             let mut store = self.clone();
@@ -1579,6 +1616,15 @@ impl Store {
         connection: &Connection,
         effects: &MutationResult,
     ) {
+        self.change_clock.record_execution_effects(
+            connection,
+            effects
+                .execution_threads
+                .iter()
+                .chain(&effects.deleted_threads)
+                .map(String::as_str),
+            &effects.wait_keys,
+        );
         self.change_clock.record_committed_named(
             effects.committed_keys(),
             |thread| committed_summary(connection, thread),
@@ -2847,6 +2893,14 @@ impl Store {
             // A successful resume can accept older inputs while the new receipt stays held.
             result.wait_keys.push(Key::CallerInput(id.clone()));
         }
+        if recovery_changed
+            || matches!(
+                accepted.assignment,
+                Assignment::NewRun | Assignment::NewTurn
+            )
+        {
+            result.execution_threads.push(id.clone());
+        }
         if matches!(
             accepted.assignment,
             Assignment::NewRun | Assignment::NewTurn
@@ -3176,7 +3230,7 @@ fn read_thread_details(
     id: &str,
     include_summarizing: bool,
 ) -> Result<ThreadDetails> {
-    let mut details=connection.query_row("SELECT title,cwd,profile_id,model_id,effort,parent_thread_id,agents_path,auto_compact_at,archived_at,auto_compact_target_percent,summary_max_chars,max_tokens,spill_override FROM thread WHERE id=?1 AND deleted_at IS NULL",[id],|row|Ok(ThreadDetails { display_coverage:None, instruction_warnings: Vec::new(), instruction_sources: None, archived_at: row.get(8)?, tags: Vec::new(), auto_compact_at: row.get::<_,Option<i64>>(7)?.map(|v|v as u64), effective_auto_compact_at: None, auto_compact_target_percent: row.get::<_,Option<i64>>(9)?.map(|v|v as u64), summary_max_chars:row.get::<_,Option<i64>>(10)?.map(|v|v as u64), effective_auto_compact_target_percent:None,effective_summary_max_chars:None,max_tokens:row.get::<_,Option<i64>>(11)?.map(|v|v as u64),spill:crate::storage::decode_spill_override(row.get_ref(12)?,12)?,effective_spill:false,effective_max_tokens:None,pending_replies: Default::default(), last_end_message: None, last_input: None,  last_compaction:None,summarizing:false,activity:None,agents_path: row.get(6)?,context_usage:None,thread_id:id.into(),title:row.get(0)?,cwd:row.get(1)?,connection:row.get(2)?,model:row.get(3)?,effort:row.get(4)?,parent_thread_id:row.get(5)?,run_id:None,turn_id:None,shells_count:0,recovery_reason:None,parent_change:None,context:None})).optional().map_err(sql_error)?.ok_or_else(||error(ErrorCode::ThreadNotFound,"Thread not found"))?;
+    let mut details=connection.query_row("SELECT title,cwd,profile_id,model_id,effort,parent_thread_id,agents_path,auto_compact_at,archived_at,auto_compact_target_percent,summary_max_chars,max_tokens,spill_override,detail_revision FROM thread WHERE id=?1 AND deleted_at IS NULL",[id],|row|Ok(ThreadDetails { detail_revision: row.get(13)?, display_coverage:None, instruction_warnings: Vec::new(), instruction_sources: None, archived_at: row.get(8)?, tags: Vec::new(), auto_compact_at: row.get::<_,Option<i64>>(7)?.map(|v|v as u64), effective_auto_compact_at: None, auto_compact_target_percent: row.get::<_,Option<i64>>(9)?.map(|v|v as u64), summary_max_chars:row.get::<_,Option<i64>>(10)?.map(|v|v as u64), effective_auto_compact_target_percent:None,effective_summary_max_chars:None,max_tokens:row.get::<_,Option<i64>>(11)?.map(|v|v as u64),spill:crate::storage::decode_spill_override(row.get_ref(12)?,12)?,effective_spill:false,effective_max_tokens:None,pending_replies: Default::default(), last_end_message: None, last_input: None,  last_compaction:None,summarizing:false,activity:None,agents_path: row.get(6)?,context_usage:None,thread_id:id.into(),title:row.get(0)?,cwd:row.get(1)?,connection:row.get(2)?,model:row.get(3)?,effort:row.get(4)?,parent_thread_id:row.get(5)?,run_id:None,turn_id:None,shells_count:0,recovery_reason:None,parent_change:None,context:None})).optional().map_err(sql_error)?.ok_or_else(||error(ErrorCode::ThreadNotFound,"Thread not found"))?;
     let files = crate::instructions::latest_global_metadata(connection, id).map_err(sql_error)?;
     if !files.is_empty() {
         details.instruction_sources =
@@ -3339,6 +3393,7 @@ pub(crate) fn recovery_rewind_tx(
     }
     super::state::stop_drained_run_tx(tx, run, thread, &mut result.wait_keys)
         .map_err(StorageError::into_api_error)?;
+    result.execution_threads.push(thread.to_owned());
     let terminal: (String, i64) = tx
         .query_row(
             "SELECT state,generation FROM turn WHERE id=?1 AND run_id=?2",
@@ -3929,6 +3984,7 @@ fn retry_run(
         result: serde_json::to_value(run_details(tx, id)?).unwrap(),
         changed_threads: vec![],
         summary_parents: vec![],
+        execution_threads: vec![details.thread_id.clone()],
         quiet_wake_threads: vec![details.thread_id],
         stop_runs: vec![],
         deleted_threads: vec![],
@@ -5415,6 +5471,7 @@ mod agents_reference_tests {
         store
             .execute(
                 req(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                    include_execution: false,
                     thread_id: Some(id.into()),
                     display: false,
                 })),

@@ -1558,6 +1558,7 @@ mod frame_delivery_tests {
         let cases = [
             Command::Status(Default::default()),
             Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some("t".into()),
                 display: false,
             }),

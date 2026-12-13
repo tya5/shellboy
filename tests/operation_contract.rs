@@ -173,6 +173,7 @@ async fn stopping_thread_remains_observable_when_context_metrics_are_temporarily
         .request(request(
             &owner.operation_epoch.current(),
             Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some(thread.clone()),
                 display: false,
             }),

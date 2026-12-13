@@ -74,6 +74,7 @@ async fn thread_ask_slash_opens_one_duty_and_send_opens_none() {
     };
     let owed = || async {
         let response = call(Command::ThreadGet(ThreadGetArgs {
+            include_execution: false,
             thread_id: Some("thread".into()),
             display: false,
         }))

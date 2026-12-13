@@ -108,6 +108,7 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
         .unwrap();
         let details: ThreadDetails = native
             .call(Command::ThreadGet(ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some("thread".into()),
                 display: false,
             }))

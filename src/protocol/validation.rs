@@ -724,6 +724,14 @@ impl ValidateArgument for EventsWaitArgs {
         for id in &self.thread_ids {
             nonempty(id, "thread_id")?;
         }
+        if let Some(id) = &self.execution_thread_id {
+            nonempty(id, "execution_thread_id")?;
+            if !self.thread_ids.contains(id) {
+                return Err(invalid(
+                    "Execution Thread must be included in the wait scope",
+                ));
+            }
+        }
         if self.history_thread_ids.len() > MAX_EVENT_THREAD_FILTER {
             return Err(invalid(format!(
                 "events.wait accepts at most {MAX_EVENT_THREAD_FILTER} History filters"

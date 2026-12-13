@@ -1192,6 +1192,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
         let baseline = request(
             &control,
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: None,
                 thread_ids: vec![],
                 timeout_ms: 0,
@@ -1223,6 +1224,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
         let observed = request(
             &control,
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: baseline["change_cursor"].as_str().map(str::to_owned),
                 thread_ids: vec!["unrelated-thread".into()],
                 timeout_ms: 0,
@@ -1252,6 +1254,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
         let after_no_op = request(
             &control,
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: Some(after_mark),
                 thread_ids: vec![],
                 timeout_ms: 0,
@@ -1278,6 +1281,7 @@ async fn restart_required_config_write_publishes_events_wait_mark() {
         let after_refusal = request(
             &control,
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: after_no_op["change_cursor"].as_str().map(str::to_owned),
                 thread_ids: vec![],
                 timeout_ms: 0,
@@ -1660,6 +1664,7 @@ async fn public_thread_get_resolves_live_connection_spill_with_raw_precedence() 
     let thread = created["thread_id"].as_str().unwrap().to_owned();
     let get_thread = || {
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread.clone()),
             display: false,
         })

@@ -653,6 +653,7 @@ async fn run_owner(
                 let reply = endpoint
                     .call(
                         Command::ThreadGet(ThreadGetArgs {
+                            include_execution: false,
                             thread_id: Some(thread_id.to_string()),
                             display: false,
                         }),

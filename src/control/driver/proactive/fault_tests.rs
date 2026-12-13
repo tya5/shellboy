@@ -3099,6 +3099,7 @@ async fn thread_get_summarizing(control: &Arc<Control>, thread: &str) -> Value {
     let details = request(
         control,
         Command::ThreadGet(crate::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread.into()),
             display: false,
         }),

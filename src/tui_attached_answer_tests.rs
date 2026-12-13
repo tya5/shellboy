@@ -173,6 +173,7 @@ async fn native_display_header_keeps_typed_title_omission_and_default_contract()
     );
     let ordinary: ThreadDetails = crate::tui_host::selected_owner(&control)
         .call(Command::ThreadGet(ThreadGetArgs {
+            include_execution: false,
             thread_id: Some("thread".into()),
             display: false,
         }))
