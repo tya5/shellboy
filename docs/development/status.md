@@ -1,5 +1,10 @@
 # Development status
 
+## Named page fence coverage in shared waits (#652)
+
+A single `events.wait` can now report whether a named page fence has been crossed, so a client can safely join its page baseline to the shared change stream without decoding opaque cursors or opening a second wait lane. The bounded comparison distinguishes named facts before and after the fence while preserving ordinary coverage for other consumers; it adds no replay or retained images.
+
+
 ## Selected Thread execution facts (#650)
 
 An opted-in `events.wait` for one selected Thread can now deliver its committed current Run/Turn identity and saved recovery state on the existing owner change cursor. This lets clients update Stop and recovery views without a shared detail refresh; exact `thread.get` remains the bounded baseline and repair path after initial load or a coverage gap. The image is scoped, bounded, and not retained for replay.
