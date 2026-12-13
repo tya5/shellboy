@@ -59,14 +59,25 @@ struct Cursor {
     notify: Arc<Notify>,
     summaries: Option<HashMap<u64, Arc<ThreadSummary>>>,
     history_threads: Vec<String>,
+    change_filter: Vec<String>,
+    include_output: bool,
     history: Option<(u64, Arc<SelectedHistoryImage>)>,
 }
 
 impl Cursor {
-    fn covers_history(&self, floor: u64, thread: &str) -> bool {
-        self.after >= floor
-            && self.history.is_none()
+    fn covers_history(
+        &self,
+        thread: &str,
+        in_page: &impl Fn(u64, bool, &[String], bool) -> bool,
+    ) -> bool {
+        self.history.is_none()
             && self.history_threads.iter().any(|id| id == thread)
+            && in_page(
+                self.after,
+                self.text,
+                &self.change_filter,
+                self.include_output,
+            )
     }
 }
 
@@ -185,25 +196,29 @@ impl Wakes {
         }
     }
 
-    pub(in crate::control) fn history_demanded(&self, floor: u64, thread: &str) -> bool {
+    pub(in crate::control) fn history_demanded(
+        &self,
+        thread: &str,
+        in_page: impl Fn(u64, bool, &[String], bool) -> bool,
+    ) -> bool {
         self.0
             .lock()
             .unwrap()
             .cursors
             .values()
-            .any(|cursor| cursor.covers_history(floor, thread))
+            .any(|cursor| cursor.covers_history(thread, &in_page))
     }
 
     pub(in crate::control) fn offer_history(
         &self,
-        floor: u64,
         admission: u64,
         thread: &str,
         seq: u64,
         image: Arc<SelectedHistoryImage>,
+        in_page: impl Fn(u64, bool, &[String], bool) -> bool,
     ) {
         for cursor in self.0.lock().unwrap().cursors.values_mut() {
-            if cursor.admission <= admission && cursor.covers_history(floor, thread) {
+            if cursor.admission <= admission && cursor.covers_history(thread, &in_page) {
                 cursor.history = Some((seq, image.clone()));
             }
         }
@@ -272,7 +287,7 @@ impl Subscription {
         after: u64,
         text: bool,
         accept_summaries: bool,
-        history_threads: Vec<String>,
+        args: &crate::protocol::EventsWaitArgs,
     ) {
         let mut index = self.wakes.0.lock().unwrap();
         index.next = index
@@ -288,7 +303,17 @@ impl Subscription {
                 text,
                 notify: self.notify.clone(),
                 summaries: accept_summaries.then(HashMap::new),
-                history_threads,
+                history_threads: if args.timeout_ms != 0 {
+                    args.history_thread_ids.clone()
+                } else {
+                    Vec::new()
+                },
+                change_filter: if args.timeout_ms != 0 && !args.history_thread_ids.is_empty() {
+                    args.thread_ids.clone()
+                } else {
+                    Vec::new()
+                },
+                include_output: args.include_output,
                 history: None,
             },
         );

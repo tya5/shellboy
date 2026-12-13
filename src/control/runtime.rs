@@ -1285,17 +1285,8 @@ impl Control {
             }
         }
         let subscription = self.waits.keyed.subscribe(keys);
-        self.change_clock.register_wait(
-            &subscription,
-            after.seq,
-            include_text,
-            args.timeout_ms != 0,
-            if args.timeout_ms != 0 {
-                args.history_thread_ids.clone()
-            } else {
-                Vec::new()
-            },
-        );
+        self.change_clock
+            .register_wait(&subscription, after.seq, include_text, &args);
         #[cfg(test)]
         {
             let mut probe = self.events_wait_admission.lock().unwrap();

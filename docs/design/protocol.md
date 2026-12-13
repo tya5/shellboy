@@ -1008,9 +1008,12 @@ paired with its database snapshot. The image uses the same item and excerpt
 projection for one row. Other reads keep their requested projection and do not
 return the fence. Only a qualified same-owner, same-scope tail may apply the
 image. An armed wait's coverage is checked against the selected Thread's last
-change and the delivered page, not against unrelated sequence advances. An
+change, not against unrelated sequence advances. The owner admits the key to
+the next deliverable page before loading or encoding its History body. An
 adopted live reply settles in the same clock cut as its append; for a wait that
 includes text, the delivered append page also covers that attempt disposition.
+Closing the producer stops new input; the terminal cut removes the published
+reasoning activity.
 Initial
 selection, reconnect, scope change, oversize and unproved continuity use the
 existing bounded read. The source and encoded row admission derive from the
