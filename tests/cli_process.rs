@@ -802,25 +802,34 @@ async fn cli_message_get_reports_exact_named_recipient_with_reply_state() {
     let response: Value = serde_json::from_slice(&output.stdout).unwrap();
     let result = &response["result"];
     assert_eq!(result["status"], "satisfied");
-    assert_eq!(
-        result["matched"],
-        json!([reply_condition(ignored), reply_condition(replied)])
-    );
-    let conditions = result["snapshot"]["conditions"].as_array().unwrap();
-    let dispositions: Vec<_> = conditions
+    let matched = result["matched"].as_array().unwrap();
+    assert_eq!(matched.len(), 2);
+    let matched_ids: std::collections::BTreeSet<_> = matched
         .iter()
-        .map(|condition| (&condition["message_id"], &condition["state"]))
+        .map(|condition| {
+            assert_eq!(condition["type"], "reply_received");
+            condition["message_id"].as_str().unwrap()
+        })
         .collect();
-    assert_eq!(
-        dispositions,
-        [
-            (&json!(pending), &json!("pending")),
-            (&json!(ignored), &json!("ignored")),
-            (&json!(replied), &json!("replied"))
-        ]
-    );
+    assert_eq!(matched_ids, [ignored.as_str(), replied.as_str()].into());
+
+    let mut by_id = std::collections::BTreeMap::new();
+    for condition in result["snapshot"]["conditions"].as_array().unwrap() {
+        let id = condition["message_id"].as_str().unwrap();
+        assert!(
+            by_id.insert(id, condition).is_none(),
+            "duplicate Ask ID {id}"
+        );
+    }
+    assert_eq!(by_id.len(), 3);
+    assert_eq!(by_id[pending.as_str()]["state"], "pending");
+    assert_eq!(by_id[ignored.as_str()]["state"], "ignored");
+    assert_eq!(by_id[replied.as_str()]["state"], "replied");
     assert!(reply["message_id"].is_string());
-    assert_eq!(conditions[2]["reply_node_id"], reply["message_id"]);
+    assert_eq!(
+        by_id[replied.as_str()]["reply_node_id"],
+        reply["message_id"]
+    );
 
     let directed = cli(
         &owner,
