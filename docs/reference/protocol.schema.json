@@ -6,6 +6,7 @@
     "events.thread_summary",
     "events.history_image",
     "events.thread_execution",
+    "events.named_request_fence",
     "history.window.placement",
     "id.resolve",
     "operation.cancel",
@@ -5386,6 +5387,16 @@
         "include_text": {
           "type": "boolean"
         },
+        "named_request_fence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NamedRequestFence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "named_request_recipient": {
           "type": [
             "string",
@@ -5464,6 +5475,22 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "named_request_fence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NamedRequestFenceResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "named_request_unit_cursor": {
+          "type": [
+            "string",
+            "null"
           ]
         },
         "output": {
@@ -10629,6 +10656,23 @@
       ],
       "type": "string"
     },
+    "NamedFenceCoverage": {
+      "enum": [
+        "covered",
+        "apply_unit",
+        "gap",
+        "not_reached"
+      ],
+      "type": "string"
+    },
+    "NamedFencePosition": {
+      "enum": [
+        "before",
+        "at",
+        "after"
+      ],
+      "type": "string"
+    },
     "NamedRecipient": {
       "properties": {
         "name": {
@@ -10688,6 +10732,39 @@
         "recipient",
         "message_id",
         "disposition"
+      ],
+      "type": "object"
+    },
+    "NamedRequestFence": {
+      "additionalProperties": false,
+      "properties": {
+        "page_cursor": {
+          "type": "string"
+        },
+        "unit_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "page_cursor"
+      ],
+      "type": "object"
+    },
+    "NamedRequestFenceResult": {
+      "properties": {
+        "coverage": {
+          "$ref": "#/definitions/NamedFenceCoverage"
+        },
+        "position": {
+          "$ref": "#/definitions/NamedFencePosition"
+        }
+      },
+      "required": [
+        "position",
+        "coverage"
       ],
       "type": "object"
     },
@@ -22958,6 +23035,22 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "named_request_fence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/NamedRequestFenceResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "named_request_unit_cursor": {
+          "type": [
+            "string",
+            "null"
           ]
         },
         "output": {
