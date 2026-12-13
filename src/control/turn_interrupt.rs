@@ -194,6 +194,14 @@ pub(super) async fn acknowledge(
     thread: &str,
     run: &str,
 ) -> Result<(), ApiError> {
+    #[cfg(test)]
+    {
+        let barrier = control.interrupt_settlement_barrier.lock().unwrap().take();
+        if let Some((ready, resume)) = barrier {
+            let _ = ready.send(());
+            let _ = resume.await;
+        }
+    }
     acknowledge_with_report(control, thread, run, None)
         .await
         .map(|_| ())

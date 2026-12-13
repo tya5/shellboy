@@ -476,12 +476,28 @@ impl ChangeClock {
             // If this unit overruns the clock horizon, these waiters will resync.
             let recovery =
                 recovery_thread.and_then(|thread| changes.iter().position(|id| *id == thread));
-            let audience = self.wakes.summary_audience(&changes);
+            let execution: Vec<_> = changes
+                .iter()
+                .copied()
+                .filter(|id| affected.contains(id))
+                .collect();
+            let mut audience = self.wakes.page_audience(&changes, &execution);
             let mut selected = std::collections::BTreeSet::new();
-            for scope in audience.keys() {
-                selected.extend(
-                    inner.proposed_summary_page(self.cap, scope, &changes, &seen, recovery),
-                );
+            let mut execution_audience = std::collections::HashSet::new();
+            for (scope, readers) in &mut audience {
+                let offsets =
+                    inner.proposed_summary_page(self.cap, scope, &changes, &seen, recovery);
+                if !readers.summaries.is_empty() {
+                    selected.extend(offsets.iter().copied());
+                }
+                readers.execution.retain(|thread, _| {
+                    let eligible = scope.after >= inner.execution_floor
+                        && offsets.iter().any(|&offset| changes[offset] == *thread);
+                    if eligible {
+                        execution_audience.insert(*thread);
+                    }
+                    eligible
+                });
             }
             let history = history_thread
                 .filter(|thread| changes.as_slice() == [*thread])
@@ -511,20 +527,6 @@ impl ChangeClock {
                                     == NamedCoverage::Unchanged
                         });
                     (!readers.is_empty()).then_some((name, readers))
-                })
-                .collect::<Vec<_>>();
-            let execution_audience = changes
-                .iter()
-                .enumerate()
-                .filter(|(_, thread)| affected.contains(thread))
-                .filter_map(|(offset, thread)| {
-                    let readers = self.wakes.execution_audience(thread, |scope| {
-                        scope.after >= inner.execution_floor
-                            && inner
-                                .proposed_summary_page(self.cap, scope, &changes, &seen, recovery)
-                                .contains(&offset)
-                    });
-                    (!readers.is_empty()).then_some((*thread, readers))
                 })
                 .collect::<Vec<_>>();
             (
@@ -559,17 +561,14 @@ impl ChangeClock {
             .collect();
         let execution_offers: HashMap<_, _> = execution_audience
             .into_iter()
-            .filter_map(|(thread, readers)| {
+            .filter_map(|thread| {
                 let (db, _) = execution.as_ref()?;
                 let execution = super::thread_execution::project(db, thread)
                     .ok()
                     .flatten()?;
                 Some((
                     thread,
-                    (
-                        readers,
-                        Arc::new(ThreadExecutionChange::Current { execution }),
-                    ),
+                    Arc::new(ThreadExecutionChange::Current { execution }),
                 ))
             })
             .collect();
@@ -621,18 +620,6 @@ impl ChangeClock {
                 keys.push(Key::Execution(id.into()));
             }
         }
-        for (thread, (readers, image)) in execution_offers {
-            if let Some(&(seq, _)) = inner.execution_marks.get(thread) {
-                self.wakes.offer_execution(readers, seq, image, |scope| {
-                    let (cutoff, _) =
-                        inner.page_cutoff(scope.after, &scope.filter, scope.output, None);
-                    !inner.cursor_expired(scope.after, scope.text)
-                        && !inner.splits_membership_fact(scope.after, cutoff, &scope.filter)
-                        && inner.execution_coverage(thread, scope.after, cutoff)
-                            == NamedCoverage::Eligible(seq)
-                });
-            }
-        }
         if inner.execution_floor > old_execution_floor {
             keys.push(Key::ExecutionCoverage);
         }
@@ -676,8 +663,25 @@ impl ChangeClock {
             .map(|(offset, row)| (row.summary.thread_id.clone(), (summary_base + offset, row)))
             .collect();
         for (scope, readers) in audience {
-            let selected = inner.summary_marks(&scope);
-            self.wakes.offer_summaries(&readers, &selected, &rows);
+            let cutoff = inner.admitted_page_cutoff(&scope);
+            if !readers.summaries.is_empty() {
+                let selected =
+                    cutoff.map_or_else(HashMap::new, |cutoff| inner.summary_marks(&scope, cutoff));
+                self.wakes
+                    .offer_summaries(&readers.summaries, &selected, &rows);
+            }
+            if let Some(cutoff) = cutoff {
+                for (thread, readers) in readers.execution {
+                    if let (Some(image), Some(&(seq, _))) = (
+                        execution_offers.get(thread),
+                        inner.execution_marks.get(thread),
+                    ) && inner.execution_coverage(thread, scope.after, cutoff)
+                        == NamedCoverage::Eligible(seq)
+                    {
+                        self.wakes.offer_execution(&readers, seq, image);
+                    }
+                }
+            }
         }
         let floor = if inner.floor != old_floor {
             inner.floor
@@ -1874,20 +1878,16 @@ impl Inner {
             })
     }
 
-    fn summary_marks<'a>(&'a self, scope: &'a SummaryScope) -> HashMap<&'a str, u64> {
-        let SummaryScope {
-            after,
-            text,
-            filter,
-            output,
-        } = scope;
-        if self.cursor_expired(*after, *text) {
-            return HashMap::new();
+    fn admitted_page_cutoff(&self, scope: &SummaryScope) -> Option<u64> {
+        if self.cursor_expired(scope.after, scope.text) {
+            return None;
         }
-        let (cutoff, _) = self.page_cutoff(*after, filter, *output, None);
-        if self.splits_membership_fact(*after, cutoff, filter) {
-            return HashMap::new();
-        }
+        let (cutoff, _) = self.page_cutoff(scope.after, &scope.filter, scope.output, None);
+        (!self.splits_membership_fact(scope.after, cutoff, &scope.filter)).then_some(cutoff)
+    }
+
+    fn summary_marks<'a>(&'a self, scope: &'a SummaryScope, cutoff: u64) -> HashMap<&'a str, u64> {
+        let SummaryScope { after, filter, .. } = scope;
         self.thread_marks(*after, cutoff, filter)
             .filter_map(|(seq, thread)| {
                 let relevant = self.active_before_notice.get(thread).unwrap_or(seq);

@@ -1790,35 +1790,17 @@ mod cancel_tests {
         let (_, held_original) = incoming(&mut requests).await;
         let queued = rpc(&control, send(&thread)).await;
         assert_eq!(queued["run_id"], running["run_id"]);
-        let before_interrupt = rpc(&control, baseline()).await;
-        let Command::EventsWait(args) = wait(
-            &before_interrupt["change_cursor"],
-            WATCHDOG.as_secs() * 2_000,
-        ) else {
-            unreachable!()
-        };
-        let (admitted, ready) = tokio::sync::oneshot::channel();
+        // Hold the producer before settlement, after the separate cancellation notices.
+        let (settling, reached) = tokio::sync::oneshot::channel();
         let (release, resume) = tokio::sync::oneshot::channel();
         assert!(
             control
-                .events_wait_admission
+                .interrupt_settlement_barrier
                 .lock()
                 .unwrap()
-                .replace(super::super::EventsWaitAdmission {
-                    args: args.clone(),
-                    admitted,
-                    resume: Some(resume)
-                })
+                .replace((settling, resume))
                 .is_none()
         );
-        let waiting = tokio::spawn({
-            let control = control.clone();
-            async move { rpc(&control, Command::EventsWait(args)).await }
-        });
-        watchdog("replacement witness armed", ready)
-            .await
-            .unwrap()
-            .unwrap();
         let requested = rpc(
             &control,
             Command::TurnInterrupt(crate::protocol::TurnTarget {
@@ -1827,6 +1809,25 @@ mod cancel_tests {
         )
         .await;
         assert_eq!(requested["requested"], true);
+        watchdog("driver reached interruption settlement", reached)
+            .await
+            .unwrap()
+            .unwrap();
+        let before_settlement = rpc(&control, baseline()).await;
+        assert_eq!(before_settlement["execution"], running);
+        let (ready, waiting) = subscribe(wait(
+            &before_settlement["change_cursor"],
+            WATCHDOG.as_secs() * 2_000,
+        ));
+        watchdog("replacement witness armed", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        release.send(()).unwrap();
+        let replacement = watchdog("first native settlement reply", waiting)
+            .await
+            .unwrap()
+            .unwrap();
         let (next_input, provider) = incoming(&mut requests).await;
         drop(held_original);
         let marker = next_input["input"]
@@ -1843,11 +1844,6 @@ mod cancel_tests {
             })
             .expect("replacement model request carries the interruption event");
         let change = marker.get("change").unwrap_or(&marker["payload"]["change"]);
-        release.send(()).unwrap();
-        let replacement = watchdog("native wait exposes the same-commit replacement", waiting)
-            .await
-            .unwrap()
-            .unwrap();
         let execution = &replacement["execution_change"]["execution"];
         assert_eq!(execution["run_id"], running["run_id"], "{replacement}");
         assert!(execution["turn_id"].is_string());
