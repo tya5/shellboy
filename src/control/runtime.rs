@@ -1166,7 +1166,7 @@ impl Control {
         let include_reasoning_activity = args.include_reasoning_activity;
         let include_output = args.include_output;
         struct Page {
-            named_request_changes: Option<shellboy_protocol::event_reply::NamedRequestChanges>,
+            named_request_changes: Option<Arc<shellboy_protocol::event_reply::NamedRequestChanges>>,
             history: Option<(
                 u64,
                 Arc<shellboy_protocol::history_reply::SelectedHistoryImage>,
@@ -1195,7 +1195,7 @@ impl Control {
             let [config_changed, index_changed, retention_changed] = page.marks;
             encode_result(
                 EventsWaitResult {
-                    named_request_changes: page.named_request_changes,
+                    named_request_changes: page.named_request_changes.map(Arc::unwrap_or_clone),
                     status: page.status,
                     change_cursor: cursor,
                     changes: page
@@ -1287,7 +1287,7 @@ impl Control {
         };
         let mut keys = vec![Key::Marks];
         if let Some(name) = &args.named_request_recipient {
-            keys.push(Key::NamedRequest(name.clone()));
+            keys.extend([Key::NamedRequest(name.clone()), Key::NamedCoverage]);
         }
         for thread in threads {
             keys.push(Key::Changed(thread.clone()));
@@ -1305,7 +1305,7 @@ impl Control {
         self.change_clock
             .register_wait(&subscription, after.seq, include_text, &args)?;
         #[cfg(test)]
-        {
+        let mut first_wake = {
             let probe = {
                 let mut registered = self.events_wait_admission.lock().unwrap();
                 if registered.as_ref().is_some_and(|probe| probe.args == args) {
@@ -1319,8 +1319,11 @@ impl Control {
                 if let Some(resume) = probe.resume {
                     let _ = resume.await;
                 }
+                probe.first_wake
+            } else {
+                None
             }
-        }
+        };
         loop {
             let notified = subscription.notify.notified();
             tokio::pin!(notified);
@@ -1402,8 +1405,14 @@ impl Control {
                 }
             }
             tokio::select! {
-                _ = &mut notified => {}
-                _ = async { match deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => {}
+                _ = &mut notified => {
+                    #[cfg(test)]
+                    if let Some(report) = first_wake.take() { let _ = report.send(true); }
+                }
+                _ = async { match deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => {
+                    #[cfg(test)]
+                    if let Some(report) = first_wake.take() { let _ = report.send(false); }
+                }
             }
         }
     }
@@ -1635,7 +1644,9 @@ impl Control {
 #[cfg(test)]
 mod cancel_tests {
     use super::*;
-    use crate::protocol::{ConfigChange, ConfigSetArgs, OperationTarget, WaitArgs, WaitCondition};
+    use crate::protocol::{
+        ConfigChange, ConfigSetArgs, MAX_EVENT_CHANGES, OperationTarget, WaitArgs, WaitCondition,
+    };
 
     #[tokio::test]
     async fn waiting_exact_summary_observes_first_child_without_refresh_and_resume_gets_hint() {
@@ -1808,6 +1819,221 @@ base_url="http://127.0.0.1:1"
             expected["active"] = json!(false);
             assert_eq!(image, &expected);
         }
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    }
+
+    fn named_wait_fixture_unit(
+        recipients: impl IntoIterator<Item = String>,
+    ) -> super::super::named_requests::Batch {
+        use super::super::named_requests::{Batch, Effect};
+        use shellboy_protocol::event_reply::NamedRequestDisposition;
+        let mut batch = Batch::default();
+        for (index, name) in recipients.into_iter().enumerate() {
+            batch.record(Effect::from_identity(
+                &format!("fixture-{index}"),
+                true,
+                Some(&name),
+                NamedRequestDisposition::Ignored,
+            ));
+        }
+        batch
+    }
+
+    fn named_wait_fixture_args(
+        recipient: Option<&str>,
+        cursor: Option<&Value>,
+        filtered: bool,
+    ) -> EventsWaitArgs {
+        EventsWaitArgs {
+            change_cursor: cursor.map(|page| page["change_cursor"].as_str().unwrap().into()),
+            named_request_recipient: recipient.map(str::to_owned),
+            thread_ids: if filtered {
+                vec!["unrelated-thread".into()]
+            } else {
+                vec![]
+            },
+            timeout_ms: 0,
+            include_text: false,
+            include_reasoning_activity: false,
+            include_output: false,
+            history_thread_ids: vec![],
+        }
+    }
+
+    fn assert_named_gap(page: &Value) {
+        assert_eq!(page["status"], "changed");
+        assert_eq!(page["named_request_changes"], json!({"gap":true}));
+    }
+
+    #[tokio::test]
+    async fn recipient_index_eviction_wakes_an_already_armed_named_wait_only() {
+        use super::super::model_fixture::{fixture, rpc};
+        let (_root, owner, control, _model, server) = fixture().await;
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let old = rpc(
+            &control,
+            Command::EventsWait(named_wait_fixture_args(None, None, true)),
+        )
+        .await;
+        let publish = |name: String| {
+            let batch = named_wait_fixture_unit([name]);
+            control
+                .change_clock
+                .record_committed_named([], |_| None, &db, &batch);
+        };
+        publish("evicted".into());
+        let covered = rpc(
+            &control,
+            Command::EventsWait(named_wait_fixture_args(None, None, true)),
+        )
+        .await;
+        let mut wait = named_wait_fixture_args(Some("watching"), Some(&old), true);
+        wait.timeout_ms = 30_000;
+        let (admitted, admission) = tokio::sync::oneshot::channel();
+        let (first_wake, wake) = tokio::sync::oneshot::channel();
+        assert!(
+            control
+                .events_wait_admission
+                .lock()
+                .unwrap()
+                .replace(super::super::EventsWaitAdmission {
+                    args: wait.clone(),
+                    admitted,
+                    resume: None,
+                    first_wake: Some(first_wake),
+                })
+                .is_none()
+        );
+        let pending = tokio::spawn({
+            let control = control.clone();
+            async move { rpc(&control, Command::EventsWait(wait)).await }
+        });
+        // On the current-thread runtime, the observer registers and reaches its
+        // quiet wait before this task resumes. The filtered Thread and exact
+        // recipient keys do not match any publication below.
+        admission.await.unwrap();
+        for n in 0..super::super::change_clock::MAX_CHANGE_THREADS {
+            publish(format!("recipient-{n}"));
+        }
+        assert!(
+            wake.await.unwrap(),
+            "the armed wait must wake by publication, not its deadline"
+        );
+        assert_named_gap(&pending.await.unwrap());
+        for (recipient, baseline) in [(None, &old), (Some("unrelated"), &covered)] {
+            let page = rpc(
+                &control,
+                Command::EventsWait(named_wait_fixture_args(recipient, Some(baseline), true)),
+            )
+            .await;
+            assert_eq!(page["status"], "timeout");
+            assert!(page.get("named_request_changes").is_none());
+        }
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn oversized_named_commits_report_gaps_without_partial_facts() {
+        use super::super::model_fixture::{fixture, rpc};
+        let (_root, owner, control, _model, server) = fixture().await;
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let baseline = rpc(
+            &control,
+            Command::EventsWait(named_wait_fixture_args(None, None, true)),
+        )
+        .await;
+        let mut wait = named_wait_fixture_args(Some("first"), Some(&baseline), true);
+        wait.timeout_ms = 30_000;
+        let admitted = control.observe_events_wait_admission(wait.clone());
+        let pending = tokio::spawn({
+            let control = control.clone();
+            async move { rpc(&control, Command::EventsWait(wait)).await }
+        });
+        admitted.await.unwrap();
+        let batch = named_wait_fixture_unit((0..=MAX_EVENT_CHANGES).map(|n| {
+            if n == MAX_EVENT_CHANGES {
+                "last"
+            } else {
+                "first"
+            }
+            .to_owned()
+        }));
+        control
+            .change_clock
+            .record_committed_named([], |_| None, &db, &batch);
+        assert_named_gap(&pending.await.unwrap());
+        assert_named_gap(
+            &rpc(
+                &control,
+                Command::EventsWait(named_wait_fixture_args(Some("last"), Some(&baseline), true)),
+            )
+            .await,
+        );
+        let unrelated = rpc(
+            &control,
+            Command::EventsWait(named_wait_fixture_args(
+                Some("unrelated"),
+                Some(&baseline),
+                true,
+            )),
+        )
+        .await;
+        assert_eq!(unrelated["status"], "timeout");
+        assert!(unrelated.get("named_request_changes").is_none());
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn advancing_native_page_reports_coalesced_named_loss_at_its_fence() {
+        use super::super::model_fixture::{fixture, rpc};
+        let (_root, owner, control, _model, server) = fixture().await;
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let baseline = rpc(
+            &control,
+            Command::EventsWait(named_wait_fixture_args(None, None, false)),
+        )
+        .await;
+        let batch = named_wait_fixture_unit(["reviewer".into()]);
+        control
+            .change_clock
+            .record_committed_named(["shared"], |_| None, &db, &batch);
+        for n in 0..MAX_EVENT_CHANGES {
+            control.change_clock.record(&format!("changed-{n}"));
+        }
+        for _ in 0..2 {
+            control
+                .change_clock
+                .record_committed_named(["shared"], |_| None, &db, &batch);
+        }
+        let page = rpc(
+            &control,
+            Command::EventsWait(named_wait_fixture_args(
+                Some("reviewer"),
+                Some(&baseline),
+                false,
+            )),
+        )
+        .await;
+        assert_eq!(page["more"], true);
+        assert_named_gap(&page);
+        let unrelated = rpc(
+            &control,
+            Command::EventsWait(named_wait_fixture_args(
+                Some("unrelated"),
+                Some(&baseline),
+                false,
+            )),
+        )
+        .await;
+        assert_eq!(unrelated["status"], "changed");
+        assert_eq!(unrelated["more"], true);
+        assert!(unrelated.get("named_request_changes").is_none());
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         server.abort();
@@ -2071,6 +2297,7 @@ base_url="http://127.0.0.1:1"
                         .lock()
                         .unwrap()
                         .replace(super::super::EventsWaitAdmission {
+                            first_wake: None,
                             args: args.clone(),
                             admitted,
                             resume: Some(resume),
@@ -2347,6 +2574,7 @@ base_url="http://127.0.0.1:1"
                 .lock()
                 .unwrap()
                 .replace(super::super::EventsWaitAdmission {
+                    first_wake: None,
                     args: wildcard.clone(),
                     admitted,
                     resume: Some(resume)

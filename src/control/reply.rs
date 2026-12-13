@@ -496,12 +496,12 @@ impl super::db::Store {
         }
         result
             .named_requests
-            .changed(
-                tx,
+            .record(super::named_requests::Effect::from_identity(
                 message,
+                named,
+                name.as_deref(),
                 shellboy_protocol::event_reply::NamedRequestDisposition::Ignored,
-            )
-            .map_err(sql)?;
+            ));
         tx.execute(
             "UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",
             params![thread, at],
@@ -760,16 +760,13 @@ impl super::db::Store {
                 "reply state changed",
             ));
         }
-        if saved["to_human"] == true {
-            result
-                .named_requests
-                .changed(
-                    tx,
-                    message_id,
-                    shellboy_protocol::event_reply::NamedRequestDisposition::Replied,
-                )
-                .map_err(sql)?;
-        }
+        result
+            .named_requests
+            .record(super::named_requests::Effect::from_saved(
+                message_id,
+                &saved,
+                shellboy_protocol::event_reply::NamedRequestDisposition::Replied,
+            ));
         if let Some(asker) = target {
             // The answer was just delivered to the asker's live Run (or a new one).
             reopen_awaiting_tx(tx, message_id, asker, at).map_err(sql)?;
@@ -1199,10 +1196,10 @@ pub(crate) fn deleted_threads_tx(
         budget = budget.saturating_sub(rows.len());
         for (message, sender, saved) in rows {
             if db.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','recipient_deleted','$.reply.at',?2),updated_at=?2 WHERE message_node_id=?1 AND ", open_reply!("")),params![message,at])? == 1 {
-                named_requests.changed(db, &message, shellboy_protocol::event_reply::NamedRequestDisposition::RecipientDeleted)?;
                 keys.push(Key::Reply(message.clone()));
                 let saved: Value = serde_json::from_str(&saved)
                     .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+                named_requests.record(super::named_requests::Effect::from_saved(&message, &saved, shellboy_protocol::event_reply::NamedRequestDisposition::RecipientDeleted));
                 if saved["to_human"] != true
                     && let Some(thread) = outcome_tx(db, &message, &sender, "recipient_deleted", at, committed)?
                 { wakes.insert(thread); }
@@ -1234,10 +1231,10 @@ pub(crate) fn deleted_recipient_receipt_tx(
     };
     let mut wake = None;
     if db.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','recipient_deleted','$.reply.at',?2),updated_at=?2 WHERE id=?1 AND ", open_reply!("")), params![receipt, at])? == 1 {
-        named_requests.changed(db, &message, shellboy_protocol::event_reply::NamedRequestDisposition::RecipientDeleted)?;
         keys.push(Key::Reply(message.clone()));
         let saved: Value = serde_json::from_str(&saved)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        named_requests.record(super::named_requests::Effect::from_saved(&message, &saved, shellboy_protocol::event_reply::NamedRequestDisposition::RecipientDeleted));
         if saved["to_human"] != true {
             // outcome_tx stores the sender event and delivery atomically with
             // this receipt transition; dispatch occurs only after this commits.
@@ -1259,16 +1256,16 @@ pub(crate) fn deleted_sender_receipt_tx(
     committed: &mut Vec<String>,
     named_requests: &mut super::named_requests::Batch,
 ) -> rusqlite::Result<()> {
-    let row: Option<(String,String,String,String)> = db.query_row(
-        concat!("SELECT r.message_node_id,r.target_thread_id,r.sender_json,r.path_admission FROM receipt r WHERE r.id=?1 AND ", open_reply!("r."), " AND json_extract(r.sender_json,'$.kind')='model' AND EXISTS(SELECT 1 FROM thread s WHERE s.id=json_extract(r.sender_json,'$.thread_id') AND s.deleted_at IS NOT NULL) AND EXISTS(SELECT 1 FROM thread t WHERE t.id=r.target_thread_id AND t.deleted_at IS NULL)"),
-        [receipt], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+    let row: Option<(String,String,String,String,Option<String>)> = db.query_row(
+        concat!("SELECT r.message_node_id,r.target_thread_id,r.sender_json,r.path_admission,CASE WHEN json_extract(r.result_json,'$.to_human')=1 AND json_type(r.result_json,'$.ask_name')='text' THEN json_extract(r.result_json,'$.ask_name') END FROM receipt r WHERE r.id=?1 AND ", open_reply!("r."), " AND json_extract(r.sender_json,'$.kind')='model' AND EXISTS(SELECT 1 FROM thread s WHERE s.id=json_extract(r.sender_json,'$.thread_id') AND s.deleted_at IS NOT NULL) AND EXISTS(SELECT 1 FROM thread t WHERE t.id=r.target_thread_id AND t.deleted_at IS NULL)"),
+        [receipt], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
     ).optional()?;
-    let Some((message, target, sender, admission)) = row else {
+    let Some((message, target, sender, admission, named_recipient)) = row else {
         return Ok(());
     };
     let actor = json!({"kind":"thread_deletion","thread_id":crate::protocol::sender::from_saved(Some(&sender)).thread_id});
     if db.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json(?2)),updated_at=?3 WHERE id=?1 AND ", open_reply!("")),params![receipt,json!({"state":"cancelled","at":at,"cancelled_by":actor,"cancel_reason":"sender_deleted"}).to_string(),at])? == 1 {
-        named_requests.changed(db, &message, shellboy_protocol::event_reply::NamedRequestDisposition::Cancelled)?;
+        named_requests.record(super::named_requests::Effect::from_identity(&message, true, named_recipient.as_deref(), shellboy_protocol::event_reply::NamedRequestDisposition::Cancelled));
         keys.push(Key::Reply(message.clone()));
         if admission == "admitted" { cancelled_notice_tx(db,&target,&message,at)?; }
         db.execute("UPDATE thread SET revision=revision+1 WHERE id=?1", [&target])?;

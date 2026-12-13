@@ -2834,16 +2834,13 @@ impl Store {
         bump_roots(tx)?;
         let accepted_thread = accepted.thread_id.clone();
         let mut result = MutationResult::value(&accepted)?;
-        if named {
-            result
-                .named_requests
-                .changed(
-                    tx,
-                    &message_id,
-                    shellboy_protocol::event_reply::NamedRequestDisposition::Pending,
-                )
-                .map_err(sql_error)?;
-        }
+        result
+            .named_requests
+            .record(super::named_requests::Effect::from_saved(
+                &message_id,
+                &saved_acceptance,
+                shellboy_protocol::event_reply::NamedRequestDisposition::Pending,
+            ));
         result.summary_parents.extend(summary_parent);
         use super::wait::wakes::Key;
         if state == "accepted" || recovery_changed {

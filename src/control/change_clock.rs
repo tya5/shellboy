@@ -457,14 +457,11 @@ impl ChangeClock {
                         .named_audience(name, |after, text, filter, output| {
                             let (cutoff, more) = inner.page_cutoff(after, filter, output, None);
                             !more
-                                && after >= inner.named_evicted_through
+                                && changes.len() < MAX_EVENT_CHANGES
                                 && !inner.cursor_expired(after, text)
                                 && !inner.splits_membership_fact(after, cutoff, filter)
-                                && inner
-                                    .named_by_recipient
-                                    .get(name)
-                                    .is_none_or(|(seq, _)| *seq <= after)
-                                && changes.len() < MAX_EVENT_CHANGES
+                                && inner.named_coverage(name, after, inner.seq)
+                                    == NamedCoverage::Unchanged
                         });
                     (!readers.is_empty()).then_some((name, readers))
                 })
@@ -559,15 +556,14 @@ impl ChangeClock {
                 inner.named_evicted_through = inner.named_evicted_through.max(at);
             }
             for (name, readers, page) in named_offers {
-                if let Some(&(at, previous)) = inner.named_by_recipient.get(name) {
+                if let Some(&(at, _)) = inner.named_by_recipient.get(name) {
                     self.wakes
                         .offer_named(readers, at, page, |after, text, filter, output| {
                             let (cutoff, _) = inner.page_cutoff(after, filter, output, None);
-                            at <= cutoff
-                                && previous <= after
-                                && after >= inner.named_evicted_through
-                                && !inner.cursor_expired(after, text)
+                            !inner.cursor_expired(after, text)
                                 && !inner.splits_membership_fact(after, cutoff, filter)
+                                && inner.named_coverage(name, after, cutoff)
+                                    == NamedCoverage::Eligible(at)
                         });
                 }
             }
@@ -585,11 +581,11 @@ impl ChangeClock {
         } else {
             0
         };
-        let named_eviction = (inner.named_evicted_through > old_named_eviction)
-            .then_some(inner.named_evicted_through);
+        if inner.named_evicted_through > old_named_eviction {
+            keys.push(Key::NamedCoverage);
+        }
         drop(inner);
-        self.wakes
-            .publish_clock_with_named_eviction(keys, floor, end_floor, named_eviction);
+        self.wakes.publish_clock(keys, floor, end_floor);
     }
 
     fn mark_thread(&self, inner: &mut Inner, thread: &str, preserves_active: bool) -> u64 {
@@ -1299,7 +1295,11 @@ impl ChangeClock {
         after: u64,
         args: &crate::protocol::EventsWaitArgs,
         subscription: &super::wait::wakes::Subscription,
-    ) -> (Option<Poll>, SummaryOffers, Option<NamedRequestChanges>) {
+    ) -> (
+        Option<Poll>,
+        SummaryOffers,
+        Option<Arc<NamedRequestChanges>>,
+    ) {
         let inner = self.lock();
         let poll = inner.poll(
             after,
@@ -1331,27 +1331,50 @@ impl ChangeClock {
             let Some(Poll::Ready { cursor, .. }) = &poll else {
                 return None;
             };
-            let gap = || NamedRequestChanges {
-                gap: true,
-                facts: vec![],
+            let gap = || {
+                Arc::new(NamedRequestChanges {
+                    gap: true,
+                    facts: vec![],
+                })
             };
-            if after < inner.named_evicted_through {
-                return Some(gap());
+            match inner.named_coverage(name, after, *cursor) {
+                NamedCoverage::Unchanged => None,
+                NamedCoverage::Eligible(seq) => {
+                    Some(subscription.named_snapshot(seq).unwrap_or_else(gap))
+                }
+                NamedCoverage::Gap => Some(gap()),
             }
-            let &(latest, previous) = inner.named_by_recipient.get(name)?;
-            if previous > after {
-                // Coalescing loses the lower edge: the predecessor is not proof
-                // that an earlier change lies beyond this page's fence.
-                return (*cursor > after).then(gap);
-            }
-            (after < latest && latest <= *cursor)
-                .then(|| subscription.named_snapshot(latest).unwrap_or_else(gap))
         });
         (poll, offers, named)
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NamedCoverage {
+    Unchanged,
+    Eligible(u64),
+    Gap,
+}
+
 impl Inner {
+    fn named_coverage(&self, name: &str, after: u64, cutoff: u64) -> NamedCoverage {
+        if after < self.named_evicted_through {
+            return NamedCoverage::Gap;
+        }
+        let Some(&(latest, previous)) = self.named_by_recipient.get(name) else {
+            return NamedCoverage::Unchanged;
+        };
+        // Coalescing loses the lower edge: the predecessor cannot prove an
+        // earlier change lies beyond this page's fence.
+        if previous > after && cutoff > after {
+            NamedCoverage::Gap
+        } else if after < latest && latest <= cutoff {
+            NamedCoverage::Eligible(latest)
+        } else {
+            NamedCoverage::Unchanged
+        }
+    }
+
     fn poll(
         &self,
         after: u64,
@@ -2211,135 +2234,6 @@ mod tests {
         };
         assert_eq!(output.len(), 1);
         assert_eq!(changes.len(), 1);
-    }
-
-    fn named_wait_at(
-        clock: &ChangeClock,
-        after: u64,
-        recipient: Option<&str>,
-    ) -> (Option<Poll>, Option<NamedRequestChanges>) {
-        let args: crate::protocol::EventsWaitArgs =
-            serde_json::from_value(serde_json::json!({"named_request_recipient":recipient}))
-                .unwrap();
-        let subscription = clock.wakes.subscribe([Key::Marks]);
-        clock
-            .register_wait(&subscription, after, false, &args)
-            .unwrap();
-        let (poll, _, named) = clock.poll_subscribed(after, &args, &subscription);
-        (poll, named)
-    }
-
-    fn named_receipts() -> rusqlite::Connection {
-        let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(
-            "CREATE TABLE receipt(message_node_id TEXT PRIMARY KEY, result_json TEXT);",
-        )
-        .unwrap();
-        db
-    }
-
-    fn named_change(
-        db: &rusqlite::Connection,
-        batch: &mut super::super::named_requests::Batch,
-        id: &str,
-        name: &str,
-    ) {
-        db.execute("INSERT INTO receipt VALUES (?1, json_object('to_human',1,'ask_name',?2,'reply',json_object('state','ignored')))", [id, name]).unwrap();
-        batch
-            .changed(
-                db,
-                id,
-                shellboy_protocol::event_reply::NamedRequestDisposition::Ignored,
-            )
-            .unwrap();
-    }
-
-    #[test]
-    fn scoped_gap_precedes_fence_that_could_cross_an_earlier_coalesced_change() {
-        let clock = ChangeClock::new(Wakes::default());
-        let db = named_receipts();
-        let baseline = clock.head();
-        for id in ["first", "second", "third"] {
-            let mut batch = super::super::named_requests::Batch::default();
-            named_change(&db, &mut batch, id, "reviewer");
-            clock.record_committed_named(["shared"], |_| None, &db, &batch);
-            if id == "first" {
-                for n in 0..MAX_EVENT_CHANGES {
-                    clock.record(&format!("changed-{n}"));
-                }
-            }
-        }
-        let (poll, named) = named_wait_at(&clock, baseline, Some("reviewer"));
-        assert!(matches!(poll, Some(Poll::Ready { more: true, .. })));
-        assert!(
-            matches!(named, Some(NamedRequestChanges { gap: true, facts }) if facts.is_empty())
-        );
-        let (poll, named) = named_wait_at(&clock, baseline, Some("unrelated"));
-        assert!(matches!(poll, Some(Poll::Ready { more: true, .. })));
-        assert!(named.is_none());
-    }
-
-    #[test]
-    fn named_index_pressure_only_loses_named_coverage_behind_eviction() {
-        let clock = ChangeClock::with_capacity(1);
-        let db = named_receipts();
-        let baseline = clock.head();
-        let mut first = super::super::named_requests::Batch::default();
-        named_change(&db, &mut first, "first", "alice");
-        clock.record_committed_named(["shared"], |_| None, &db, &first);
-        let covered = clock.head();
-        let mut next = super::super::named_requests::Batch::default();
-        named_change(&db, &mut next, "next", "bob");
-        clock.record_committed_named(["shared"], |_| None, &db, &next);
-
-        let (poll, named) = named_wait_at(&clock, baseline, Some("alice"));
-        assert!(matches!(poll, Some(Poll::Ready { .. })));
-        assert!(
-            matches!(named, Some(NamedRequestChanges { gap: true, facts }) if facts.is_empty())
-        );
-        for (after, recipient) in [(covered, Some("unrelated")), (baseline, None)] {
-            let (poll, named) = named_wait_at(&clock, after, recipient);
-            assert!(matches!(poll, Some(Poll::Ready { .. })));
-            assert!(named.is_none());
-        }
-    }
-
-    #[test]
-    fn oversized_named_unit_leaves_scoped_gaps_without_partial_facts() {
-        let clock = ChangeClock::new(Wakes::default());
-        let db = named_receipts();
-        let baseline = clock.head();
-        let mut batch = super::super::named_requests::Batch::default();
-        for n in 0..=MAX_EVENT_CHANGES {
-            let name = if n == MAX_EVENT_CHANGES {
-                "last"
-            } else {
-                "first"
-            };
-            named_change(&db, &mut batch, &format!("msg-{n}"), name);
-        }
-        let wait = |name: &str| {
-            let args: crate::protocol::EventsWaitArgs =
-                serde_json::from_value(serde_json::json!({"named_request_recipient":name}))
-                    .unwrap();
-            let subscription = clock.wakes.subscribe([Key::NamedRequest(name.into())]);
-            clock
-                .register_wait(&subscription, baseline, false, &args)
-                .unwrap();
-            (args, subscription)
-        };
-        let waiting = [wait("first"), wait("last")];
-        clock.record_committed_named(["shared"], |_| None, &db, &batch);
-        for (args, subscription) in waiting {
-            let (poll, _, named) = clock.poll_subscribed(baseline, &args, &subscription);
-            assert!(matches!(poll, Some(Poll::Ready { .. })));
-            assert!(
-                matches!(named, Some(NamedRequestChanges { gap: true, facts }) if facts.is_empty())
-            );
-        }
-        let (poll, named) = named_wait_at(&clock, baseline, Some("unrelated"));
-        assert!(matches!(poll, Some(Poll::Ready { .. })));
-        assert!(named.is_none());
     }
 
     #[test]

@@ -184,6 +184,7 @@ impl From<Origin> for IssuedOrigin {
 
 #[cfg(test)]
 struct EventsWaitAdmission {
+    first_wake: Option<tokio::sync::oneshot::Sender<bool>>,
     resume: Option<tokio::sync::oneshot::Receiver<()>>,
     args: EventsWaitArgs,
     admitted: tokio::sync::oneshot::Sender<()>,
@@ -572,7 +573,8 @@ impl Control {
                 .replace(EventsWaitAdmission {
                     args,
                     admitted,
-                    resume: None
+                    resume: None,
+                    first_wake: None,
                 })
                 .is_none()
         );
