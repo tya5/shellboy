@@ -48,15 +48,61 @@ pub(super) struct DelegatedToolResult {
     pub(super) output: String,
 }
 
+#[derive(Default)]
+enum AppendCut {
+    #[default]
+    None,
+    One(history::SelectedAppend),
+    Multiple,
+}
+
+struct AdoptionAppends<'a, 'db> {
+    tx: &'a rusqlite::Transaction<'db>,
+    current: &'a Snapshot,
+    cut: AppendCut,
+}
+
+impl AdoptionAppends<'_, '_> {
+    fn append(
+        &mut self,
+        node: &str,
+        kind: &str,
+        payload: &Value,
+    ) -> Result<(), crate::storage::StorageError> {
+        let append = history::append_node_with_cut(
+            self.tx,
+            &self.current.thread,
+            node,
+            Some(&self.current.turn),
+            kind,
+            payload,
+            &now(),
+        )?;
+        self.cut = match self.cut {
+            AppendCut::None => AppendCut::One(append),
+            _ => AppendCut::Multiple,
+        };
+        Ok(())
+    }
+
+    fn single(self) -> Option<history::SelectedAppend> {
+        match self.cut {
+            AppendCut::One(append) => Some(append),
+            _ => None,
+        }
+    }
+}
+
 fn save_delegated_tools(
-    tx: &rusqlite::Transaction<'_>,
     index: &crate::index::IndexService,
-    current: &Snapshot,
     attempt: &str,
     group: &str,
     output: &[Value],
     finish: &DelegatedFinish,
+    appends: &mut AdoptionAppends<'_, '_>,
 ) -> Result<(), crate::storage::StorageError> {
+    let tx = appends.tx;
+    let current = appends.current;
     let mut by_call = finish
         .tool_results
         .iter()
@@ -93,15 +139,7 @@ fn save_delegated_tools(
         if let Some(decision) = finish.tool_approvals.get(call) {
             payload["policy_decision"] = json!(decision);
         }
-        history::append_node(
-            tx,
-            &current.thread,
-            &node,
-            Some(&current.turn),
-            "tool_result",
-            &payload,
-            &now(),
-        )?;
+        appends.append(&node, "tool_result", &payload)?;
         tx.execute(
             "INSERT INTO tool_result(group_id,call_id,node_id,status) VALUES(?1,?2,?3,'completed')",
             params![group, call, node],
@@ -218,13 +256,14 @@ pub(super) async fn adopt_answer(
                 tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
             }
             save_partial_attempts(&tx,&current,&partial_attempts)?;
+            let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
             // Replay the exact non-binary suffix sent before this answer. It
             // must not outlive a failed, cancelled, or rejected attempt.
             for notice in &successful_attachments.sent_suffix {
-                history::append_node(&tx,&current.thread,&id(),Some(&current.turn),"event",notice,&now())?;
+                appends.append(&id(), "event", notice)?;
             }
             let payload = json!({"output":output,"reasoning_epoch":current.epoch,"group_id":group_id});
-            let append = history::append_node_with_cut(&tx,&current.thread,&node,Some(&current.turn),"assistant_response",&payload,&now())?;
+            appends.append(&node, "assistant_response", &payload)?;
             tx.execute("UPDATE node SET cwd=?2 WHERE id=?1",params![node,current.cwd.to_string_lossy()])?;
             if is_output_limited {
                 tx.execute("UPDATE node SET output_limit_attempt_id=?2 WHERE id=?1",params![node,attempt_id])?;
@@ -239,20 +278,16 @@ pub(super) async fn adopt_answer(
             for (ordinal,item)in output.iter().enumerate(){tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_id,item_type,phase,status,payload_json,node_id)VALUES(?1,?2,?3,?4,?5,'completed',?6,?7)",params![attempt_id,ordinal as i64,item.get("id").and_then(Value::as_str),item.get("type").and_then(Value::as_str).unwrap_or("unknown"),item.get("phase").and_then(Value::as_str),item.to_string(),node])?;}
             for receipt in &current.receipts{tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",params![receipt,now()])?;}
             for event in &current.events{crate::control::message_delivery::settle_notification_tx(&tx,event,&current.run,Some(&attempt_id))?;}
-            let single_append = successful_attachments.sent_suffix.is_empty()
-                && delegated.as_ref().is_none_or(|(finish, _, _)| {
-                    finish.tool_results.is_empty() && !(finish.session_started_fresh && finish.had_continuity)
-                });
             let completed = if let Some((finish, _, _)) = &delegated {
                 if let Some(group) = &group_id {
-                    save_delegated_tools(&tx, &index, &current, &attempt_id, group, &output, finish)?;
+                    save_delegated_tools(&index, &attempt_id, group, &output, finish, &mut appends)?;
                 } else if !finish.tool_results.is_empty() {
                     return Err(ApiError::new(ErrorCode::InvalidArgument, "Delegated tool results have no calls").into());
                 }
                 // Keep the saved answer at its reserved live row position.
                 if finish.session_started_fresh && finish.had_continuity {
                     let notice = json!({"kind":"agent_session_started_fresh"});
-                    history::append_node(&tx,&current.thread,&id(),Some(&current.turn),"event",&notice,&now())?;
+                    appends.append(&id(), "event", &notice)?;
                 }
                 crate::control::state::complete_answer_turn(&tx, &current.turn, &node)?
             } else if let Some(group)=&group_id{
@@ -263,8 +298,9 @@ pub(super) async fn adopt_answer(
                 crate::control::state::complete_answer_turn(&tx, &current.turn, &node)?
             };
             crate::attachments::mark_success_tx(&tx,&successful_attachments,&attempt_id).map_err(crate::storage::StorageError::from)?;
+            let append = appends.single();
             tx.commit()?;
-            super::publish_saved_tail(&reply_clock, db, &current.thread, &node, single_append.then_some(append), Some(
+            super::publish_saved_tail(&reply_clock, db, &current.thread, &node, append, Some(
                 crate::control::change_clock::SavedReplyEnd { attempt: &attempt_id, output_limit: end_limit }
             ));
             use crate::control::wait::wakes::Key;
