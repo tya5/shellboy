@@ -144,6 +144,9 @@ async fn admit_attempt_with_digest(
                 id(),
                 Some((position, notices)),
             );
+            reply_clock.record_committed([current.thread.as_str()], |id| {
+                super::db::committed_summary(db, id)
+            });
             Ok(true)
         })
         .await
@@ -155,7 +158,7 @@ async fn admit_attempt_with_digest(
     }
     if matches!(result, Ok(true)) {
         // A hidden observer may already have consumed the preparing snapshot.
-        control.changed(&snapshot.thread);
+        control.notify_thread_changed(&snapshot.thread, false);
     }
     result
 }
@@ -643,7 +646,12 @@ impl RequestCaller for ConversationCaller<'_, '_> {
     }
 
     fn attempt_changed(&self) {
-        self.control.changed(&self.snapshot.thread);
+        // Attempt projection can change without changing Run/Turn membership.
+        self.control
+            .change_clock
+            .record_active_preserving_notice(&self.snapshot.thread);
+        self.control
+            .notify_thread_changed(&self.snapshot.thread, false);
     }
 
     async fn observe<'a>(
@@ -826,7 +834,7 @@ async fn next_with_clients(
                 super::message_delivery::append_admitted_tx(&tx,&thread,revision as u64,&[],&now())?;
                 super::state::complete_idle_run(&tx, &run)?;
                 tx.commit()?;
-                clock.record_committed(committed.iter().map(String::as_str), |id| super::db::committed_summary(db, id));
+                clock.record_committed(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id));
                 keys.extend([super::wait::wakes::Key::Run(run), super::wait::wakes::Key::ThreadSettled(thread)]);
                 wait_wakes.publish(keys);
                 return Ok(Next::Done);
@@ -858,10 +866,10 @@ async fn next_with_clients(
         if instructions_fixed { snapshot.ensure_context_tx(&tx,&now())?; }
         snapshot.selection=history::selection_revision(&tx, &thread, history::ThreadScope::Any)?;
         snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
-        clock.record_committed(committed.iter().map(String::as_str), |id| super::db::committed_summary(db, id));
+        clock.record_committed(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id));
         wait_wakes.publish(keys);Ok(Next::Ready(Box::new(snapshot)))
     }).await.map_err(storage_error);
-    if result.is_ok() {
+    if matches!(result, Ok(Next::Done | Next::Ready(_))) {
         let wakes = std::mem::take(&mut *committed_wakes.lock().unwrap());
         for thread in wakes {
             control.notify_thread_changed(&thread, false);
@@ -869,7 +877,7 @@ async fn next_with_clients(
         }
         // The commit may have created a Turn and applied queued input: announce it now,
         // not at the later admit_attempt (compaction and the rate gate can delay that).
-        control.changed(&thread_id);
+        control.notify_thread_changed(&thread_id, false);
     }
     if let Err(error) = &result
         && !error.is_storage_failure()
@@ -890,6 +898,7 @@ async fn recover_preparation(
 ) -> Result<(), ApiError> {
     let target_thread = thread.clone();
     let target_run = run.clone();
+    let clock = control.change_clock.clone();
     let wait_wakes = control.waits.keyed.clone();
     let target = control.store.database.call(move |db| {
         let tx = db.transaction()?;
@@ -907,7 +916,10 @@ async fn recover_preparation(
         };
         let recovered = recover_turn_tx(&tx,&thread,&run,&turn,generation,&error)?;
         tx.commit()?;
-        if recovered { wait_wakes.publish(Key::recovery(thread, run, turn.clone())); }
+        if recovered {
+            clock.record_committed_recovery(&thread, |id| super::db::committed_summary(db, id));
+            wait_wakes.publish(Key::recovery(thread, run, turn.clone()));
+        }
         Ok(recovered.then_some(turn))
     }).await.map_err(storage_error)?;
     if let Some(turn) = target {
@@ -920,7 +932,7 @@ async fn recover_preparation(
                 turn_id: Some(turn),
                 execution_id: None,
             });
-        control.changed_with_recovery(&target_thread, true);
+        control.notify_committed_recovery(&target_thread);
     }
     // Keep the original typed failure as the one driver error. The recovery
     // reason is persisted above; the caller must not silently report success.
@@ -1076,12 +1088,18 @@ async fn recover_with_observation(
                 reply_clock.push_attempt_end(&snapshot.thread, attempt, shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted, None, agent_report.and_then(|report| report.reason));
             }
             reply_clock.retire_turn_reply(&snapshot.thread, &snapshot.turn);
+            reply_clock.record_committed_recovery(&snapshot.thread, |id| super::db::committed_summary(db, id));
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok(recovered)
         })
         .await
         .map_err(storage_error)?;
-    control.changed_with_recovery(&thread_id, recovered);
+    if recovered {
+        control.notify_committed_recovery(&thread_id);
+    } else {
+        // Local observers may be waiting for work to settle even when this report is stale.
+        control.notify_thread_changed(&thread_id, false);
+    }
 
     Ok(())
 }
@@ -1215,6 +1233,9 @@ async fn try_drain_and_stop(
             for (run, _) in &owned {
                 reply_clock.retire_run_reply(run);
             }
+            reply_clock.record_committed(owned.iter().map(|(_, thread)| thread.as_str()), |id| {
+                super::db::committed_summary(db, id)
+            });
             Ok(owned)
         })
         .await?;
@@ -1249,7 +1270,7 @@ async fn try_drain_and_stop(
         .call(move |db| {
             let tx = db.transaction()?;
             let mut keys = Vec::new();
-            super::state::stop_drained_runs_with_report(
+            let mut committed = super::state::stop_drained_runs_with_report(
                 &tx,
                 &owned,
                 stopping_for_shutdown,
@@ -1257,7 +1278,6 @@ async fn try_drain_and_stop(
                 report.as_ref(),
             )?;
             let mut wakes = Vec::new();
-            let mut committed = Vec::new();
             for (run, _) in &owned {
                 wakes.extend(super::reply::terminal_tx(
                     &tx,
@@ -1293,6 +1313,7 @@ fn publish_saved_tail(
     clock.record_with_history(
         [thread],
         |id| super::db::committed_summary(db, id),
+        None,
         Some(thread),
         saved_reply,
         || append?.image(db, thread, node),
@@ -1501,7 +1522,10 @@ async fn run_shell(
         ));
     }
     let mut release = release.expect("foreground call registered before running publication");
-    control.changed(&snapshot.thread);
+    control
+        .change_clock
+        .record_active_preserving_notice(&snapshot.thread);
+    control.notify_thread_changed(&snapshot.thread, false);
     let released = |reason| {
         Ok((
             json!({"status":"running","execution_id":execution,"reason":reason,"cancel_remaining_calls":true}),

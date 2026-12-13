@@ -998,6 +998,39 @@ no image proves membership of a filtered/sorted page or an unloaded row. Keep th
 last accepted same-scope display while requalifying. Numeric child totals remain
 hints; they would need a fence and budget for their own shape before being pushed.
 
+### Owner-wide Active membership (#646)
+
+`thread.active` takes empty args. `coverage: complete` returns canonical
+summary rows and an instance-qualified `change_cursor`, including an empty
+array for a proven empty set. `coverage: incomplete` returns neither a cursor
+nor a partial set. Archive is not an exclusion. A Thread is a member when its
+canonical activity is neither idle, stopped nor completed, or its pending
+named-human duty count is positive.
+
+The read takes one snapshot on the serialized owner writer, outside the change
+clock lock. The canonical saved-summary source owns eligibility. Discovery uses
+that same eligibility before the 200-member limit plus one overflow probe, then
+projects the admitted IDs as one bounded batch. Superseded failed Runs do not count toward that limit. Discovery
+gets one existing SQLite progress interval (1,024 steps) per possible result
+including the probe, capped at the existing bounded storage job budget
+(131,072 steps). Exhaustion, member overflow, or a row over the 4 KiB image bound
+returns incomplete. No membership table or additional index is stored.
+
+Resume the existing owner-wide `events.wait` from the fence. Each offered
+summary has a Core-computed `active` boolean in the same JSON row. Upsert by key
+when true and remove when false. A false row does not mean the Thread was
+deleted. An `active_unchanged: true` entry is a classified notice with no
+unseen membership-relevant mark for that key. A preserving notice that
+coalesces an unseen relevant mark carries only the proved `active` boolean,
+if available; otherwise it leaves a gap. A full summary is only attached to
+its own committed sequence.
+An unknown mark without an image, a missed offer, or a resync requires a new
+bounded baseline. Unrelated output and live text do not disqualify an armed
+summary offer. The clock selects each armed reader's next page from the keyed
+audience; its cap is per page. Offers share rows by key and are pruned against
+the delivered page. Final bulk shutdown repair invalidates coverage at commit.
+No old state is captured and no membership edge is replayed.
+
 ### Selected History after-images (#642 slice 1)
 
 The Studio follow-tail path uses the same ordered `events.wait` publication as

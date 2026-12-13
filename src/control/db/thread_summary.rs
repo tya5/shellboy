@@ -24,8 +24,34 @@ LEFT JOIN model_attempt a ON a.rowid=(SELECT rowid FROM model_attempt WHERE turn
 }
 pub(super) const CURRENT_STATE: &str = "COALESCE(u.state,latest.state,'idle')";
 
+// Activity refinements (model, retry, tools, owned shells) never change
+// membership. Both discovery and the saved projection use this expression.
+const NAMED_DUTIES: &str = "FROM receipt q INDEXED BY receipt_human_reply_pending
+    WHERE q.target_thread_id=t.id AND json_extract(q.result_json,'$.reply.state')='pending'
+      AND json_extract(q.result_json,'$.to_human')=1";
+
+fn active_expression() -> String {
+    format!(
+        "CASE WHEN latest.state IN ('stopping','failed') THEN 1
+        WHEN latest.state='live' AND u.state IS NOT 'stopped' THEN 1
+        ELSE EXISTS(SELECT 1 {NAMED_DUTIES}) END"
+    )
+}
+
+pub(super) fn active_ids(db: &Connection, limit: i64) -> rusqlite::Result<Vec<String>> {
+    let sql = format!(
+        "SELECT t.id FROM thread t {RUN_TURN_JOINS}
+        WHERE t.deleted_at IS NULL AND ({}) LIMIT ?1",
+        active_expression()
+    );
+    db.prepare_cached(&sql)?
+        .query_map([limit], |row| row.get(0))?
+        .collect()
+}
+
 fn columns_from(source: &str, title: &str, extra_columns: &str) -> String {
     let activity_joins = activity_joins();
+    let active = active_expression();
     let sample_limit = crate::protocol::MAX_HUMAN_REPLY_SUMMARY_DUTIES + 1;
     let limit = crate::protocol::MAX_HUMAN_REPLY_SUMMARY_DUTIES;
     let (revisit_pending, revisit_delivered) =
@@ -39,8 +65,8 @@ fn columns_from(source: &str, title: &str, extra_columns: &str) -> String {
     u.id,u.generation,t.archived_at,
     (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_reply_pending WHERE q.target_thread_id=t.id AND {open} LIMIT {sample_limit})),
     (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_other_reply_pending WHERE q.target_thread_id=t.id AND {open} AND COALESCE(json_extract(q.result_json,'$.to_human'),0)<>1 LIMIT {sample_limit})),
-    (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_human_reply_pending WHERE q.target_thread_id=t.id AND json_extract(q.result_json,'$.reply.state')='pending' AND json_extract(q.result_json,'$.to_human')=1 LIMIT {sample_limit})),
-    CASE WHEN (SELECT count(*) FROM (SELECT 1 FROM receipt q INDEXED BY receipt_human_reply_pending WHERE q.target_thread_id=t.id AND json_extract(q.result_json,'$.reply.state')='pending' AND json_extract(q.result_json,'$.to_human')=1 LIMIT {sample_limit}))<={limit} THEN (SELECT min(q.created_at) FROM (SELECT r.created_at FROM receipt r INDEXED BY receipt_human_reply_pending WHERE r.target_thread_id=t.id AND json_extract(r.result_json,'$.reply.state')='pending' AND json_extract(r.result_json,'$.to_human')=1 ORDER BY r.created_at LIMIT {sample_limit}) q) END, t.created_at,t.detail_revision{extra_columns}
+    (SELECT count(*) FROM (SELECT 1 {NAMED_DUTIES} LIMIT {sample_limit})),
+    CASE WHEN (SELECT count(*) FROM (SELECT 1 {NAMED_DUTIES} LIMIT {sample_limit}))<={limit} THEN (SELECT min(q.created_at) FROM (SELECT r.created_at FROM receipt r INDEXED BY receipt_human_reply_pending WHERE r.target_thread_id=t.id AND json_extract(r.result_json,'$.reply.state')='pending' AND json_extract(r.result_json,'$.to_human')=1 ORDER BY r.created_at LIMIT {sample_limit}) q) END, t.created_at,t.detail_revision,{active} AS active_membership{extra_columns}
 FROM {source} {activity_joins}
 "
     )
@@ -99,6 +125,7 @@ pub(crate) fn coarse_activity(raw: &RawActivity) -> shellboy_protocol::activity:
 #[derive(Clone)]
 pub(crate) struct RawSummary {
     detail_revision: u64,
+    pub(super) active: bool,
     pub(crate) thread_id: String,
     pub(crate) stored_title: String,
     pub(super) cwd: String,
@@ -285,6 +312,7 @@ pub(super) fn created_page_sql(
 pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<RawSummary> {
     Ok(RawSummary {
         detail_revision: row.get::<_, i64>(24)? as u64,
+        active: row.get(25)?,
         thread_id: row.get(0)?,
         stored_title: row.get(1)?,
         cwd: row.get(2)?,

@@ -1161,7 +1161,7 @@ impl Control {
         _disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
         // Shutdown and caller disconnect cancel this future in `runtime_observation`.
-        use super::change_clock::{Poll, ThreadChange};
+        use super::change_clock::{Poll, SummaryOffers, ThreadChange};
         let include_text = args.include_text;
         let include_reasoning_activity = args.include_reasoning_activity;
         let include_output = args.include_output;
@@ -1173,8 +1173,8 @@ impl Control {
             status: EventsWaitStatus,
             seq: u64,
             changes: Vec<ThreadChange>,
-            summaries:
-                std::collections::HashMap<u64, Arc<shellboy_protocol::thread_reply::ThreadSummary>>,
+            active_before_notice: std::collections::HashMap<u64, u64>,
+            summaries: SummaryOffers,
             more: bool,
             marks: [bool; 3],
             text: Vec<shellboy_protocol::event_reply::EventLiveText>,
@@ -1184,7 +1184,7 @@ impl Control {
             shell_placement_changes: Vec<shellboy_protocol::event_reply::EventShellPlacementChange>,
             output: Vec<shellboy_protocol::event_reply::EventOutput>,
         }
-        let result = |page: Page| {
+        let result = |page: Page, after: u64| {
             let cursor = EventCursor {
                 v: 1,
                 instance_id: self.store.instance_id.clone(),
@@ -1203,6 +1203,16 @@ impl Control {
                             thread_id: thread_id.clone(),
                             seq: *seq,
                             summary: page.summaries.get(seq).map(|row| (**row).clone()),
+                            active: page
+                                .active_before_notice
+                                .get(seq)
+                                .filter(|prior| **prior > after)
+                                .and_then(|prior| page.summaries.get(prior))
+                                .map(|row| row.active),
+                            active_unchanged: page
+                                .active_before_notice
+                                .get(seq)
+                                .is_some_and(|prior| *prior <= after),
                             history: page
                                 .history
                                 .as_ref()
@@ -1230,6 +1240,7 @@ impl Control {
             status,
             seq: head,
             changes: vec![],
+            active_before_notice: Default::default(),
             summaries: Default::default(),
             history: None,
             more: false,
@@ -1247,7 +1258,10 @@ impl Control {
                 include_text,
                 include_reasoning_activity,
             );
-            return result(snapshot(EventsWaitStatus::Baseline, head, text, activity));
+            return result(
+                snapshot(EventsWaitStatus::Baseline, head, text, activity),
+                head,
+            );
         };
         let after = EventCursor::decode(token)?;
         if after.instance_id != self.store.instance_id {
@@ -1256,12 +1270,10 @@ impl Control {
                 include_text,
                 include_reasoning_activity,
             );
-            return result(snapshot(
-                EventsWaitStatus::ResyncRequired,
+            return result(
+                snapshot(EventsWaitStatus::ResyncRequired, head, text, activity),
                 head,
-                text,
-                activity,
-            ));
+            );
         }
         let deadline = tokio::time::Instant::now()
             .checked_add(std::time::Duration::from_millis(args.timeout_ms));
@@ -1308,28 +1320,29 @@ impl Control {
             let notified = subscription.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            match self.change_clock.poll(
-                after.seq,
-                &args.thread_ids,
-                include_text,
-                include_reasoning_activity,
-                include_output,
-            ) {
+            let (poll, summaries) =
+                self.change_clock
+                    .poll_subscribed(after.seq, &args, &subscription);
+            match poll {
                 None => unreachable!("registered cursor cannot be ahead of this clock"),
                 Some(Poll::Resync {
                     head,
                     text,
                     reasoning_activity,
                 }) => {
-                    return result(snapshot(
-                        EventsWaitStatus::ResyncRequired,
+                    return result(
+                        snapshot(
+                            EventsWaitStatus::ResyncRequired,
+                            head,
+                            text,
+                            reasoning_activity,
+                        ),
                         head,
-                        text,
-                        reasoning_activity,
-                    ));
+                    );
                 }
                 Some(Poll::Ready {
                     changes,
+                    active_before_notice,
                     more,
                     cursor,
                     text,
@@ -1365,21 +1378,25 @@ impl Control {
                     };
                     if let Some(status) = status {
                         let changed = status == EventsWaitStatus::Changed;
-                        return result(Page {
-                            status,
-                            seq: cursor,
-                            changes: if changed { changes } else { vec![] },
-                            summaries: subscription.take_summaries(),
-                            history: subscription.take_history(),
-                            more: changed && more,
-                            marks: if changed { marks } else { [false; 3] },
-                            text,
-                            reasoning_activity,
-                            attempt_ends,
-                            recovery_transitions,
-                            shell_placement_changes,
-                            output,
-                        });
+                        return result(
+                            Page {
+                                status,
+                                seq: cursor,
+                                changes: if changed { changes } else { vec![] },
+                                active_before_notice,
+                                summaries,
+                                history: subscription.take_history(),
+                                more: changed && more,
+                                marks: if changed { marks } else { [false; 3] },
+                                text,
+                                reasoning_activity,
+                                attempt_ends,
+                                recovery_transitions,
+                                shell_placement_changes,
+                                output,
+                            },
+                            after.seq,
+                        );
                     }
                 }
             }
@@ -1563,7 +1580,8 @@ impl Control {
             Ok((stop,stdin=="closed",thread))
         }).await.map_err(storage_error)?;
         if spawned || stop {
-            self.changed(&thread);
+            self.change_clock.record_active_preserving_notice(&thread);
+            self.notify_thread_changed(&thread, false);
         }
         Ok((stop, eof))
     }
@@ -1690,7 +1708,9 @@ base_url="http://127.0.0.1:1"
         let page = result.unwrap();
         let image = &page["changes"][0]["summary"];
         assert_eq!(image["has_children"], true);
-        assert_eq!(image, &request(list()).await["items"][0]);
+        let mut expected = request(list()).await["items"][0].clone();
+        expected["active"] = json!(false);
+        assert_eq!(image, &expected);
         let resumed = request(Command::EventsWait(wait(0))).await;
         assert_eq!(resumed["changes"][0]["thread_id"], parent);
         assert!(resumed["changes"][0].get("summary").is_none());
@@ -1781,9 +1801,249 @@ base_url="http://127.0.0.1:1"
                 assert_eq!(next, previous, "{field}");
             }
             baseline = rpc(&control, list()).await;
-            assert_eq!(image, &baseline["items"][0]);
+            let mut expected = baseline["items"][0].clone();
+            expected["active"] = json!(false);
+            assert_eq!(image, &expected);
         }
         control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn armed_owner_wide_wait_delivers_real_active_admission_stop_and_duty_settlement() {
+        use super::super::model_fixture::{answer, fixture, incoming, rpc, start};
+        use crate::test_watchdog::watchdog;
+
+        let (_root, owner, control, mut requests, server) = fixture().await;
+        let baseline = || {
+            rpc(
+                &control,
+                Command::ThreadActive(crate::protocol::ThreadActiveArgs {}),
+            )
+        };
+        let arm = |position: Value, delivery_only: bool| {
+            let control = control.clone();
+            async move {
+                let args = EventsWaitArgs {
+                    change_cursor: Some(position["change_cursor"].as_str().unwrap().into()),
+                    timeout_ms: 30_000,
+                    ..serde_json::from_value(json!({})).unwrap()
+                };
+                let (admitted, ready) = tokio::sync::oneshot::channel();
+                let (release, resume) = tokio::sync::oneshot::channel();
+                assert!(
+                    control
+                        .events_wait_admission
+                        .lock()
+                        .unwrap()
+                        .replace(super::super::EventsWaitAdmission {
+                            args: args.clone(),
+                            admitted,
+                            resume: Some(resume),
+                        })
+                        .is_none()
+                );
+                let pending = tokio::spawn(async move {
+                    if delivery_only {
+                        control
+                            .runtime_events_wait(args, CancellationToken::new())
+                            .await
+                            .unwrap()
+                    } else {
+                        rpc(&control, Command::EventsWait(args)).await
+                    }
+                });
+                watchdog("owner-wide Active wait armed", ready)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                (release, pending)
+            }
+        };
+        let change = |page: Value, thread: &str| {
+            page["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["thread_id"] == thread)
+                .unwrap()
+                .clone()
+        };
+        let (release, enter) = arm(baseline().await, false).await;
+        let thread = start(&control).await;
+        let provider = incoming(&mut requests).await;
+        let running = baseline().await;
+        let details = rpc(
+            &control,
+            Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                thread_id: Some(thread.clone()),
+                display: false,
+            }),
+        )
+        .await;
+        let run = details["run_id"].as_str().unwrap().to_owned();
+        let turn = details["turn_id"].as_str().unwrap();
+        release.send(()).unwrap();
+        let entered = change(enter.await.unwrap(), &thread);
+        // Attempt observation follows admission but cannot retag the earlier
+        // full summary as an image of the later notice.
+        assert_eq!(entered["active"], true, "{entered}");
+        assert!(entered.get("summary").is_none(), "{entered}");
+
+        let (release, renamed) = arm(running, false).await;
+        let mut last_title = String::new();
+        for i in 0..=crate::protocol::MAX_EVENT_CHANGES {
+            last_title = format!("Committed title {i}");
+            rpc(
+                &control,
+                Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                    thread_id: Some(thread.clone()),
+                    title: Some(last_title.clone()),
+                    ..Default::default()
+                })),
+            )
+            .await;
+        }
+        release.send(()).unwrap();
+        let renamed = change(renamed.await.unwrap(), &thread);
+        assert_eq!(renamed["summary"]["title"], last_title, "{renamed}");
+
+        let (release, ask_wait) = arm(baseline().await, false).await;
+        let origin = control
+            .issue_execution_origin(&thread, &run, turn, "fixture-execution")
+            .await;
+        let ask_request = || {
+            crate::protocol::Request::new(
+                format!(
+                    "{}:{}",
+                    owner.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                Command::MessageAsk(crate::protocol::MessageAskArgs {
+                    answer_schema: None,
+                    to: Some("human".into()),
+                    human: false,
+                    sender_label: None,
+                    thread_id: None,
+                    text: "Please choose a draft".into(),
+                    deliver: crate::protocol::Deliver::Next,
+                }),
+            )
+        };
+        let accept_ask = |mut ask: crate::protocol::Request| {
+            ask.origin = Some(origin.clone());
+            let control = &control;
+            async move {
+                let asked = control.request(ask).await;
+                assert!(asked.ok, "{:?}", asked.error);
+                asked.result.unwrap()
+            }
+        };
+        let asked = accept_ask(ask_request()).await;
+        release.send(()).unwrap();
+        let added = change(ask_wait.await.unwrap(), &thread);
+        assert_eq!(added["summary"]["awaiting_named_count"], 1, "{added}");
+        assert_eq!(added["summary"]["active"], true);
+
+        let (release, ignored) = arm(baseline().await, false).await;
+        rpc(
+            &control,
+            Command::MessageIgnore(crate::protocol::MessageIgnoreArgs {
+                message_id: asked["message_id"].as_str().unwrap().into(),
+            }),
+        )
+        .await;
+        release.send(()).unwrap();
+        let member = change(ignored.await.unwrap(), &thread);
+        assert_eq!(member["summary"]["awaiting_named_count"], 0, "{member}");
+        assert_eq!(member["summary"]["active"], true);
+
+        let pending = accept_ask(ask_request()).await;
+        control.retire_execution_origin(&origin.token).await;
+        let message = pending["message_id"].as_str().unwrap();
+
+        let (release, stop) = arm(baseline().await, false).await;
+        rpc(
+            &control,
+            Command::RunStop(crate::protocol::RunStopTarget::exact(run.clone())),
+        )
+        .await;
+        drop(provider);
+        let ended = rpc(
+            &control,
+            Command::Wait(WaitArgs {
+                settlement_cursor: None,
+                conditions: vec![WaitCondition::RunEnded { run_id: run }],
+                timeout_ms: 30_000,
+            }),
+        )
+        .await;
+        assert_eq!(ended["status"], "satisfied", "{ended}");
+        release.send(()).unwrap();
+        let stopped = change(stop.await.unwrap(), &thread);
+        assert_eq!(stopped["summary"]["activity"], "stopped", "{stopped}");
+        assert_eq!(stopped["summary"]["awaiting_named_count"], 1, "{stopped}");
+        assert_eq!(stopped["summary"]["active"], true, "{stopped}");
+        let duty_only = baseline().await;
+        assert_eq!(duty_only["items"].as_array().unwrap().len(), 1);
+        assert_eq!(duty_only["items"][0]["activity"], "stopped");
+
+        // Ignore ends the duty and starts a Run to deliver its outcome.
+        // Observe that commit, then complete the notification Run through
+        // the provider and observe the final inactive image on an armed wait.
+        let (release, settled_duty) = arm(duty_only, false).await;
+        rpc(
+            &control,
+            Command::MessageIgnore(crate::protocol::MessageIgnoreArgs {
+                message_id: message.into(),
+            }),
+        )
+        .await;
+        let (_, outcome_reply) = incoming(&mut requests).await;
+        release.send(()).unwrap();
+        let member = change(settled_duty.await.unwrap(), &thread);
+        assert!(
+            member["active"] == true || member["summary"]["active"] == true,
+            "{member}"
+        );
+        let outcome = baseline().await;
+        assert_eq!(outcome["items"][0]["awaiting_named_count"], 0);
+        let details = rpc(
+            &control,
+            Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                thread_id: Some(thread.clone()),
+                display: false,
+            }),
+        )
+        .await;
+        let outcome_run = details["run_id"].as_str().unwrap().to_owned();
+        let (release, completion) = arm(outcome, false).await;
+        outcome_reply.send(answer()).unwrap();
+        let ended = rpc(
+            &control,
+            Command::Wait(WaitArgs {
+                settlement_cursor: None,
+                conditions: vec![WaitCondition::RunEnded {
+                    run_id: outcome_run,
+                }],
+                timeout_ms: 30_000,
+            }),
+        )
+        .await;
+        assert_eq!(ended["status"], "satisfied", "{ended}");
+        release.send(()).unwrap();
+        let complete = change(completion.await.unwrap(), &thread);
+        assert_eq!(complete["summary"]["activity"], "completed", "{complete}");
+        assert_eq!(complete["summary"]["active"], false, "{complete}");
+        // Hold the delivery itself, not a request-admission guard that
+        // the final repair waits to drain.
+        let (release, shutdown) = arm(baseline().await, true).await;
+        control.shutdown().await.unwrap();
+        release.send(()).unwrap();
+        let resync = shutdown.await.unwrap();
+        assert_eq!(resync["status"], "resync_required", "{resync}");
+        assert_eq!(resync["changes"], json!([]));
         owner.shutdown().await.unwrap();
         server.abort();
     }

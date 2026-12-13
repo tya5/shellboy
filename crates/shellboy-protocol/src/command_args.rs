@@ -16,6 +16,8 @@ macro_rules! args {
     };
 }
 
+args!(ThreadActiveArgs {});
+
 macro_rules! states {
     ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

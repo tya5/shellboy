@@ -30,6 +30,10 @@ fn operation_result_schemas(
     result!("status", StatusResult);
     result!("model.list", ModelListResult);
     result!("thread.list", ThreadListPage);
+    result!(
+        "thread.active",
+        shellboy_protocol::thread_reply::ActiveThreadBaseline
+    );
     result!("history.export", HistoryExportPage);
     result!("thread.get", ThreadDetails);
     result!("thread.size", ThreadSizeResult);

@@ -11,7 +11,11 @@ record!(EventChange {
     thread_id: String,
     seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    summary: Option<crate::thread_reply::ThreadSummary>,
+    active: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    active_unchanged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    summary: Option<crate::thread_reply::ActiveThreadSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     history: Option<crate::history_reply::SelectedHistoryImage>
 });

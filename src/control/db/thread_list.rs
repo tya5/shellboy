@@ -9,10 +9,10 @@ use crate::protocol::{
 use crate::shared::thread_filter::{matches_filter, title_text};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
-use shellboy_protocol::thread_reply::ThreadCompletion;
 use shellboy_protocol::thread_reply::ThreadListFilters;
 use shellboy_protocol::thread_reply::ThreadListPage;
 use shellboy_protocol::thread_reply::ThreadSummary;
+use shellboy_protocol::thread_reply::{ActiveThreadSummary, ThreadCompletion};
 use std::path::Path;
 
 fn list_scope(mode: ArchivedFilter) -> &'static str {
@@ -35,15 +35,50 @@ pub(super) fn is_summary_baseline(args: &ThreadListArgs) -> bool {
         && !args.include_availability
 }
 
-pub(super) fn event_summary(connection: &Connection, id: &str) -> Option<ThreadSummary> {
-    let args = ThreadListArgs {
-        thread_ids: Some(vec![id.to_owned()]),
-        ..Default::default()
+pub(super) fn event_summary(connection: &Connection, id: &str) -> Option<ActiveThreadSummary> {
+    active_images(connection, &[id.to_owned()]).ok()?.pop()
+}
+
+fn active_images(connection: &Connection, ids: &[String]) -> Result<Vec<ActiveThreadSummary>> {
+    let raw = thread_summary::read_ids_tx(connection, ids).map_err(StorageError::into_api_error)?;
+    let membership: Vec<_> = raw.iter().map(|row| row.active).collect();
+    let mut items = complete_summaries(connection, raw)?;
+    enrich_summaries(connection, &ThreadListArgs::default(), &mut items)?;
+    Ok(items
+        .into_iter()
+        .zip(membership)
+        .map(|(summary, active)| ActiveThreadSummary { summary, active })
+        .collect())
+}
+
+/// Discover against the canonical saved summary, then hydrate the admitted
+/// IDs in one bounded batch on the same serialized writer snapshot.
+pub(super) fn active_baseline(
+    connection: &Connection,
+    budget: &crate::storage::WriterReadBudget,
+) -> Result<Option<Vec<ActiveThreadSummary>>> {
+    let limit = MAX_LIST_LIMIT as usize;
+    let interval = crate::storage::PROGRESS_GRANULARITY;
+    let ticks = (limit as u64 + 1).min(crate::storage::BACKGROUND_STEP_BUDGET / interval);
+    let candidates = budget
+        .query(ticks, || {
+            thread_summary::active_ids(connection, i64::from(MAX_LIST_LIMIT) + 1)
+        })
+        .map_err(sql_error)?;
+    let Some(ids) = candidates.filter(|rows| rows.len() <= limit) else {
+        return Ok(None);
     };
-    let (raw, _) = thread_summary::read_exact_ids_tx(connection, &[id.to_owned()], false).ok()?;
-    let mut items = complete_summaries(connection, raw).ok()?;
-    enrich_summaries(connection, &args, &mut items).ok()?;
-    items.pop()
+    let items = active_images(connection, &ids)?;
+    for row in &items {
+        if serde_json::to_vec(row)
+            .map_err(|err| error(ErrorCode::IoFailed, err.to_string()))?
+            .len()
+            > crate::control::change_clock::MAX_SUMMARY_BYTES
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(items))
 }
 
 pub(crate) fn thread_list(

@@ -1268,6 +1268,30 @@ impl DbWorker {
         reply.receive().await
     }
 
+    /// A foreground writer job with one scoped discovery budget. The job's
+    /// existing progress callback remains the sole callback on the connection.
+    pub(crate) async fn call_with_read_budget<T, F>(
+        &self,
+        kind: &'static str,
+        operation: F,
+    ) -> Result<T, StorageError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection, &WriterReadBudget) -> Result<T, StorageError> + Send + 'static,
+    {
+        let budget = Arc::new(WriterReadBudget::default());
+        let progress = budget.clone();
+        let (mut command, reply) = make_job_with_progress(
+            move |connection| operation(connection, &budget),
+            move || progress.progress(),
+        );
+        if let Command::Run { kind: label, .. } = &mut command {
+            *label = kind;
+        }
+        self.admit(Lane::Foreground, command).await?;
+        reply.receive().await
+    }
+
     pub(crate) async fn call_with_requester<T, F>(
         &self,
         requester: Option<&'static str>,
@@ -1631,6 +1655,17 @@ where
     T: Send + 'static,
     F: FnOnce(&mut Connection) -> Result<T, StorageError> + Send + 'static,
 {
+    make_job_with_progress(operation, || false)
+}
+
+fn make_job_with_progress<T, F>(
+    operation: F,
+    mut progress: impl FnMut() -> bool + Send + 'static,
+) -> (Command, DbReply<T>)
+where
+    T: Send + 'static,
+    F: FnOnce(&mut Connection) -> Result<T, StorageError> + Send + 'static,
+{
     let (sender, receiver) = oneshot::channel();
     let job: Job = Box::new(move |connection: &mut Connection, _, slow_backtrace, _| {
         let installed = connection
@@ -1638,7 +1673,7 @@ where
                 PROGRESS_GRANULARITY as std::ffi::c_int,
                 Some(move || {
                     slow_backtrace.observe(Instant::now());
-                    false
+                    progress()
                 }),
             )
             .is_ok();
@@ -1665,6 +1700,48 @@ where
         },
         DbReply { receiver },
     )
+}
+
+#[derive(Default)]
+pub(crate) struct WriterReadBudget {
+    remaining: AtomicU64,
+    hit: AtomicBool,
+}
+
+impl WriterReadBudget {
+    fn progress(&self) -> bool {
+        let remaining = self.remaining.load(Ordering::Relaxed);
+        if remaining == 0 {
+            return false;
+        }
+        self.remaining.store(remaining - 1, Ordering::Relaxed);
+        if remaining == 1 {
+            self.hit.store(true, Ordering::Relaxed);
+        }
+        remaining == 1
+    }
+
+    /// None denotes only the interrupt issued by this scope's own budget.
+    pub(crate) fn query<T>(
+        &self,
+        ticks: u64,
+        read: impl FnOnce() -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<Option<T>> {
+        assert!(ticks > 0);
+        self.hit.store(false, Ordering::Relaxed);
+        self.remaining.store(ticks, Ordering::Relaxed);
+        let result = read();
+        self.remaining.store(0, Ordering::Relaxed);
+        let exhausted = self.hit.swap(false, Ordering::Relaxed);
+        match result {
+            Err(rusqlite::Error::SqliteFailure(code, _))
+                if exhausted && code.code == rusqlite::ErrorCode::OperationInterrupted =>
+            {
+                Ok(None)
+            }
+            other => other.map(Some),
+        }
+    }
 }
 
 /// Budget state shared by the progress handler and commit hook of one job.

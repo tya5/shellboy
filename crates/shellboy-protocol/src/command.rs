@@ -44,6 +44,8 @@ pub enum Command {
     ModelList(ModelListArgs),
     #[serde(rename = "thread.list")]
     ThreadList(ThreadListArgs),
+    #[serde(rename = "thread.active")]
+    ThreadActive(ThreadActiveArgs),
     #[serde(rename = "thread.get")]
     ThreadGet(ThreadGetArgs),
     #[serde(rename = "thread.size")]
@@ -299,6 +301,7 @@ impl Command {
             Self::AgentTurnAppend(_) => "agent.turn.append",
             Self::AgentTurnFinish(_) => "agent.turn.finish",
             Self::ThreadList(_) => "thread.list",
+            Self::ThreadActive(_) => "thread.active",
             Self::ThreadGet(_) => "thread.get",
             Self::ThreadSize(_) => "thread.size",
             Self::LayerAdd(_) => "layer.add",
@@ -452,6 +455,7 @@ impl Command {
             Self::Status(_)
             | Self::ModelList(_)
             | Self::ThreadList(_)
+            | Self::ThreadActive(_)
             | Self::ThreadGet(_)
             | Self::ThreadSize(_)
             | Self::ThreadBranches(_)

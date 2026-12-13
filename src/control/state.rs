@@ -406,7 +406,7 @@ pub(super) fn stop_drained_runs(
     stopping_for_shutdown: bool,
     keys: &mut Vec<super::wait::wakes::Key>,
 ) -> Result<(), StorageError> {
-    stop_drained_runs_with_report(tx, owned, stopping_for_shutdown, keys, None)
+    stop_drained_runs_with_report(tx, owned, stopping_for_shutdown, keys, None).map(drop)
 }
 
 pub(super) fn stop_drained_runs_with_report(
@@ -415,7 +415,7 @@ pub(super) fn stop_drained_runs_with_report(
     stopping_for_shutdown: bool,
     keys: &mut Vec<super::wait::wakes::Key>,
     report: Option<&CancelledAgentAttempt>,
-) -> Result<(), StorageError> {
+) -> Result<Vec<String>, StorageError> {
     stop_drained_runs_inner(tx, owned, stopping_for_shutdown, None, keys, report)
 }
 
@@ -435,6 +435,7 @@ pub(super) fn stop_drained_run_tx(
         keys,
         None,
     )
+    .map(drop)
 }
 
 fn stop_drained_runs_inner(
@@ -444,8 +445,9 @@ fn stop_drained_runs_inner(
     repair_thread: Option<&str>,
     keys: &mut Vec<super::wait::wakes::Key>,
     report: Option<&CancelledAgentAttempt>,
-) -> Result<(), StorageError> {
+) -> Result<Vec<String>, StorageError> {
     use super::wait::wakes::Key;
+    let mut changed = Vec::new();
     for (run, thread) in owned {
         // The same held input a send to this stopping Run would have produced.
         super::revisit::hand_off_tx(
@@ -460,7 +462,9 @@ fn stop_drained_runs_inner(
             &now(),
         )?;
         let mut statement = tx.prepare("UPDATE turn SET state='stopped',ended_at=?2 WHERE run_id=?1 AND state IN ('preparing','running','waiting','recovery_wait') RETURNING id")?;
+        let mut changed_state = false;
         for id in statement.query_map(params![run, now()], |row| row.get(0))? {
+            changed_state = true;
             keys.push(Key::Turn(id?));
         }
         if let Some(report) = report {
@@ -472,7 +476,11 @@ fn stop_drained_runs_inner(
             keys.extend(Key::shell_terminal(id?));
         }
         if tx.execute("UPDATE run SET state='stopped',stop_settlement_failure=NULL,ended_at=?2,stop_reason=COALESCE(stop_reason,?3) WHERE id=?1 AND state IN ('live','stopping')",params![run,now(),if stopping_for_shutdown {Some("app_shutdown")} else {None}])? != 0 {
+            changed_state = true;
             keys.extend([Key::Run(run.clone()), Key::ThreadSettled(thread.clone())]);
+        }
+        if changed_state {
+            changed.push(thread.clone());
         }
         if tx.execute("UPDATE receipt SET state='held',hold_reason='stopped',updated_at=?2 WHERE run_id=?1 AND state='accepted'",params![run,now()])? != 0 {
             keys.push(Key::CallerInput(thread.clone()));
@@ -483,7 +491,7 @@ fn stop_drained_runs_inner(
     } else {
         super::message_delivery::repair_terminal_tx(tx, &now())?;
     }
-    Ok(())
+    Ok(changed)
 }
 
 /// Startup has saved the interrupted context; no previous work is replayed.

@@ -225,6 +225,8 @@ pub(super) async fn observe_cancellable(
     )
     .await;
     let cleanup_caller = caller.clone();
+    let changed_thread = caller.as_ref().map(|origin| origin.thread_id.clone());
+    let clock = control.change_clock.clone();
     let changed = control
         .store
         .database
@@ -239,12 +241,15 @@ pub(super) async fn observe_cancellable(
                 }).unwrap_or(Ok(0))?
             } else { 0 };
             tx.commit()?;
+            if (removed > 0 || changed > 0) && let Some(thread) = &changed_thread {
+                clock.record_committed([thread.as_str()], |id| super::db::committed_summary(db, id));
+            }
             Ok(removed > 0 || changed > 0)
         })
         .await
         .map_err(crate::app::storage_error)?;
     if changed && let Some(origin) = caller {
-        control.changed(&origin.thread_id);
+        control.notify_thread_changed(&origin.thread_id, false);
     }
     result
 }
@@ -449,6 +454,7 @@ async fn observe_inner(
             let origin = origin.clone();
             let foreground = foreground.clone();
             let durable_id = operation_id.clone();
+            let clock = control.change_clock.clone();
             let changed = control.store.database.call(move |db| {
                 Ok(foreground.with_current(&origin.execution_id, || {
                     let tx = db.transaction()?;
@@ -461,11 +467,14 @@ async fn observe_inner(
                         tx.execute("UPDATE turn SET state='waiting' WHERE id=?1 AND generation=?2 AND state='running'",rusqlite::params![origin.turn_id,generation])?
                     } else { 0 };
                     tx.commit()?;
+                    if changed > 0 {
+                        clock.record_committed([origin.thread_id.as_str()], |id| super::db::committed_summary(db, id));
+                    }
                     Ok::<_,rusqlite::Error>(changed > 0)
                 }).unwrap_or(Ok(false))?)
             }).await.map_err(crate::app::storage_error)?;
             if changed {
-                control.changed(&thread);
+                control.notify_thread_changed(&thread, false);
             }
         }
         #[cfg(test)]

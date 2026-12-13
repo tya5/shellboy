@@ -1,5 +1,5 @@
 //! Owner-local, coalescing invalidations. The registry never stores predicate values.
-use shellboy_protocol::{history_reply::SelectedHistoryImage, thread_reply::ThreadSummary};
+use shellboy_protocol::{history_reply::SelectedHistoryImage, thread_reply::ActiveThreadSummary};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -54,15 +54,25 @@ struct Index {
 }
 struct Cursor {
     after: u64,
-    admission: u64,
     text: bool,
     notify: Arc<Notify>,
-    summaries: Option<HashMap<u64, Arc<ThreadSummary>>>,
+    summaries: Option<KeyedSummaries>,
     history_threads: Vec<String>,
     change_filter: Vec<String>,
     include_output: bool,
     history: Option<(u64, Arc<SelectedHistoryImage>)>,
 }
+
+#[derive(Eq, Hash, PartialEq)]
+pub(in crate::control) struct SummaryScope {
+    pub after: u64,
+    pub text: bool,
+    pub filter: Vec<String>,
+    pub output: bool,
+}
+
+pub(in crate::control) type SummaryAudience = HashMap<SummaryScope, Vec<u64>>;
+pub(in crate::control) type KeyedSummaries = HashMap<String, (u64, Arc<ActiveThreadSummary>)>;
 
 pub(in crate::control) struct HistoryAudience(Vec<(u64, u64)>);
 
@@ -125,63 +135,62 @@ impl Wakes {
         subscription
     }
 
-    pub(in crate::control) fn summary_page<'a>(
-        &self,
-        after: u64,
-        changes: impl Iterator<Item = &'a str>,
-        limit: usize,
-    ) -> (u64, Vec<(usize, &'a str)>) {
+    pub(in crate::control) fn summary_audience(&self, changed: &[&str]) -> SummaryAudience {
         let index = self.0.lock().unwrap();
-        let demanded = |key| {
-            index.by_key.get(&key).is_some_and(|subscribers| {
-                subscribers.keys().any(|id| {
-                    index.cursors.get(id).is_some_and(|cursor| {
-                        cursor.after == after
-                            && cursor.summaries.as_ref().is_some_and(HashMap::is_empty)
-                    })
+        let mut audience = SummaryAudience::new();
+        let mut seen = HashSet::new();
+        for id in std::iter::once(Key::Changed(None))
+            .chain(
+                changed
+                    .iter()
+                    .map(|key| Key::Changed(Some((*key).to_owned()))),
+            )
+            .filter_map(|key| index.by_key.get(&key))
+            .flat_map(|bucket| bucket.keys().copied())
+            .filter(|id| seen.insert(*id))
+        {
+            let Some(cursor) = index
+                .cursors
+                .get(&id)
+                .filter(|cursor| cursor.summaries.is_some())
+            else {
+                continue;
+            };
+            let mut filter = cursor.change_filter.clone();
+            filter.sort_unstable();
+            audience
+                .entry(SummaryScope {
+                    after: cursor.after,
+                    text: cursor.text,
+                    filter,
+                    output: cursor.include_output,
                 })
-            })
-        };
-        let all = demanded(Key::Changed(None));
-        let page = changes
-            .enumerate()
-            .filter(|(_, id)| all || demanded(Key::Changed(Some((*id).into()))))
-            .take(limit)
-            .collect();
-        (index.next, page)
+                .or_default()
+                .push(id);
+        }
+        audience
     }
 
-    /// One page of in-flight delivery per eligible wait, never replayed.
-    /// Called under the clock lock before the committed marks become readable.
+    /// Route shared images selected by the clock, never select a page here.
     pub(in crate::control) fn offer_summaries(
         &self,
-        after: u64,
-        admission: u64,
-        rows: Vec<(u64, Arc<ThreadSummary>)>,
+        audience: &[u64],
+        selected: &HashMap<&str, u64>,
+        rows: &KeyedSummaries,
     ) {
-        if rows.is_empty() {
-            return;
-        }
         let mut index = self.0.lock().unwrap();
-        let Index {
-            by_key, cursors, ..
-        } = &mut *index;
-        for (seq, row) in rows {
-            for id in [
-                Key::Changed(None),
-                Key::Changed(Some(row.thread_id.clone())),
-            ]
-            .iter()
-            .filter_map(|key| by_key.get(key))
-            .flat_map(|bucket| bucket.keys())
-            {
-                if let Some(cursor) = cursors.get_mut(id)
-                    && cursor.after == after
-                    && cursor.admission <= admission
-                    && let Some(slot) = &mut cursor.summaries
-                    && slot.len() < crate::protocol::MAX_EVENT_CHANGES
-                {
-                    slot.insert(seq, row.clone());
+        for id in audience {
+            let Some(slot) = index
+                .cursors
+                .get_mut(id)
+                .and_then(|cursor| cursor.summaries.as_mut())
+            else {
+                continue;
+            };
+            slot.retain(|key, (seq, _)| selected.get(key.as_str()) == Some(seq));
+            for (&key, seq) in selected {
+                if let Some((at, row)) = rows.get(key).filter(|(at, _)| at == seq) {
+                    slot.insert(key.to_owned(), (*at, row.clone()));
                 }
             }
         }
@@ -305,16 +314,10 @@ impl Subscription {
         args: &crate::protocol::EventsWaitArgs,
     ) {
         let mut index = self.wakes.0.lock().unwrap();
-        index.next = index
-            .next
-            .checked_add(1)
-            .expect("wait registration ID exhausted");
-        let admission = index.next;
         index.cursors.insert(
             self.id,
             Cursor {
                 after,
-                admission,
                 text,
                 notify: self.notify.clone(),
                 summaries: accept_summaries.then(HashMap::new),
@@ -323,7 +326,7 @@ impl Subscription {
                 } else {
                     Vec::new()
                 },
-                change_filter: if args.timeout_ms != 0 && !args.history_thread_ids.is_empty() {
+                change_filter: if args.timeout_ms != 0 {
                     args.thread_ids.clone()
                 } else {
                     Vec::new()
@@ -344,14 +347,15 @@ impl Subscription {
             .take()
     }
 
-    pub(in crate::control) fn take_summaries(&self) -> HashMap<u64, Arc<ThreadSummary>> {
+    pub(in crate::control) fn summary_snapshot(&self) -> HashMap<u64, Arc<ActiveThreadSummary>> {
         self.wakes
             .0
             .lock()
             .unwrap()
             .cursors
-            .get_mut(&self.id)
-            .and_then(|cursor| cursor.summaries.take())
+            .get(&self.id)
+            .and_then(|cursor| cursor.summaries.as_ref())
+            .map(|slot| slot.values().cloned().collect())
             .unwrap_or_default()
     }
 }
