@@ -31,7 +31,8 @@ impl ThreadOverrides {
     pub(crate) fn apply(self, db: &Connection, thread: &str) -> rusqlite::Result<()> {
         // Copy NULL itself, not the parent's currently resolved connection default.
         let changed = db.execute(
-            "UPDATE thread SET auto_compact_at=?2,auto_compact_target_percent=?3,summary_max_chars=?4,max_tokens=?5,spill_override=?6 WHERE id=?1 AND deleted_at IS NULL",
+            "UPDATE thread SET auto_compact_at=?2,auto_compact_target_percent=?3,summary_max_chars=?4,max_tokens=?5,spill_override=?6,
+             detail_revision=detail_revision+(auto_compact_at IS NOT ?2 OR auto_compact_target_percent IS NOT ?3 OR summary_max_chars IS NOT ?4 OR max_tokens IS NOT ?5 OR spill_override IS NOT ?6) WHERE id=?1 AND deleted_at IS NULL",
             params![thread,self.auto_compact_at,self.target_percent,self.summary_max_chars,self.max_tokens,self.spill.map(i64::from)],
         )?;
         if changed != 1 {
