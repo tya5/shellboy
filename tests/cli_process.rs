@@ -4,7 +4,7 @@ use std::process::Command;
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn explicit_owner_selection_refuses_conflicting_inherited_route_before_dispatch() {
+async fn explicit_owner_selection_overrides_inherited_route() {
     use shellboy::{app::Endpoint, protocol::Response};
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
@@ -23,60 +23,59 @@ async fn explicit_owner_selection_refuses_conflicting_inherited_route_before_dis
     )
     .await
     .unwrap();
-    let matching_config = root.path().join("first.toml");
-    let conflicting_config = root.path().join("second.toml");
-    std::fs::write(&matching_config, "data_dir = 'first'\n").unwrap();
-    std::fs::write(&conflicting_config, "data_dir = 'second'\n").unwrap();
+    let selected_config = root.path().join("second.toml");
+    std::fs::write(&selected_config, "data_dir = 'second'\n").unwrap();
+    let missing_config = root.path().join("missing.toml");
     let list = &["thread", "list"][..];
-    for (flag, selected, instance, expected, args) in [
+    for (data, config, stale, hide_endpoint, expected, args) in [
+        (None, None, false, true, "first", list),
+        (None, None, true, true, "stale", list),
         (
-            "--data-dir",
-            &first.loaded.data_dir,
-            Some("current"),
+            Some(&first.loaded.data_dir),
+            None,
+            true,
+            false,
             "first",
             list,
         ),
         (
-            "--data-dir",
-            &second.loaded.data_dir,
-            Some("current"),
-            "mismatch",
+            Some(&second.loaded.data_dir),
+            None,
+            false,
+            false,
+            "second",
             list,
         ),
-        ("--config", &matching_config, Some("current"), "first", list),
+        (None, Some(&selected_config), false, false, "second", list),
         (
-            "--config",
-            &conflicting_config,
-            Some("current"),
-            "mismatch",
+            Some(&first.loaded.data_dir),
+            Some(&selected_config),
+            false,
+            false,
+            "first",
             list,
         ),
         (
-            "--data-dir",
-            &first.loaded.data_dir,
-            Some("wrong-instance"),
-            "stale",
-            list,
-        ),
-        ("--data-dir", &second.loaded.data_dir, None, "second", list),
-        (
-            "--config",
-            &conflicting_config,
-            Some("current"),
-            "mismatch",
+            None,
+            Some(&selected_config),
+            false,
+            false,
+            "second",
             &["docs", "list"],
         ),
         (
-            "--config",
-            &conflicting_config,
-            Some("current"),
-            "mismatch",
-            &["docs", "index", "--all"],
+            None,
+            Some(&selected_config),
+            false,
+            false,
+            "second",
+            &["docs", "index", "--all", "--dry-run"],
         ),
         (
-            "--config",
-            &conflicting_config,
-            Some("current"),
+            None,
+            Some(&missing_config),
+            false,
+            false,
             "bundled",
             &["docs", "list", "--source", "shellboy"],
         ),
@@ -89,31 +88,31 @@ async fn explicit_owner_selection_refuses_conflicting_inherited_route_before_dis
             &std::fs::read(first.loaded.data_dir.join("endpoint.json")).unwrap(),
         )
         .unwrap();
-        std::fs::remove_file(first.loaded.data_dir.join("endpoint.json")).unwrap();
+        if hide_endpoint {
+            std::fs::remove_file(first.loaded.data_dir.join("endpoint.json")).unwrap();
+        }
         let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"));
+        if let Some(data) = data {
+            child.arg("--data-dir").arg(data);
+        }
+        if let Some(config) = config {
+            child.arg("--config").arg(config);
+        }
         child
-            .arg(flag)
-            .arg(selected)
             .args(args)
             .current_dir(root.path())
             .kill_on_drop(true)
-            .env_remove("SHELLBOY_DATA_DIR")
             .env_remove("SHELLBOY_ORIGIN_TOKEN")
-            .env_remove("SHELLBOY_SOCKET")
-            .env_remove("SHELLBOY_INSTANCE_ID");
-        if let Some(instance) = instance {
-            child
-                .env("SHELLBOY_DATA_DIR", &first.loaded.data_dir)
-                .env("SHELLBOY_SOCKET", &endpoint.address)
-                .env(
-                    "SHELLBOY_INSTANCE_ID",
-                    if instance == "current" {
-                        endpoint.instance_id.as_str()
-                    } else {
-                        instance
-                    },
-                );
-        }
+            .env("SHELLBOY_DATA_DIR", &first.loaded.data_dir)
+            .env("SHELLBOY_SOCKET", &endpoint.address)
+            .env(
+                "SHELLBOY_INSTANCE_ID",
+                if stale {
+                    "wrong-instance"
+                } else {
+                    &endpoint.instance_id
+                },
+            );
         let run = async {
             let output = child.output().await.unwrap();
             let (first_done, second_done) =
@@ -125,16 +124,22 @@ async fn explicit_owner_selection_refuses_conflicting_inherited_route_before_dis
         let observe =
             async |mut requests: tokio::sync::mpsc::Receiver<shellboy::ipc::Invocation>, owner| {
                 // Keep receiving until the listener and all connection tasks release their senders.
+                let mut received = false;
                 while let Some(request) = requests.recv().await {
-                    assert_eq!(owner, expected, "unexpected dispatch for {flag} {args:?}");
+                    assert_eq!(owner, expected, "unexpected dispatch for {args:?}");
+                    received = true;
+                    let result = if args[0] == "docs" {
+                        assert_eq!(request.request.command.name(), "docs.source.list");
+                        serde_json::json!({"items":[]})
+                    } else {
+                        serde_json::json!({"owner":owner})
+                    };
                     request
                         .reply
-                        .send(Response::success(
-                            request.request.operation_id,
-                            serde_json::json!({"owner":owner}),
-                        ))
+                        .send(Response::success(request.request.operation_id, result))
                         .unwrap();
                 }
+                assert_eq!(received, owner == expected, "fixture dispatch for {args:?}");
             };
         let (output, (), ()) =
             crate::test_watchdog::watchdog("owner selection fixture completes", async {
@@ -143,68 +148,18 @@ async fn explicit_owner_selection_refuses_conflicting_inherited_route_before_dis
             .await
             .expect("owner selection fixture did not complete");
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-        match expected {
-            "mismatch" => {
-                assert!(!output.status.success(), "{value}");
-                assert_eq!(value["error"]["code"], "invalid_argument");
-                let details = &value["error"]["details"];
-                assert_eq!(details["reason"], "owner_selection_mismatch");
-                assert_eq!(details["explicit_flag"], flag);
-                assert_eq!(
-                    details["explicit_data_dir"],
-                    second.loaded.data_dir.to_str().unwrap()
-                );
-                assert_eq!(
-                    details["inherited_data_dir"],
-                    first.loaded.data_dir.to_str().unwrap()
-                );
-                assert_eq!(details["inherited_instance_id"], endpoint.instance_id);
-                assert_eq!(details["request_may_have_been_applied"], false);
-                assert!(value.get("operation_id").is_none(), "{value}");
-            }
-            "bundled" => assert!(output.status.success(), "{value}"),
-            "stale" => {
-                assert!(!output.status.success(), "{value}");
-                assert_eq!(value["error"]["code"], "protocol_mismatch");
-            }
-            owner => {
-                assert!(output.status.success(), "{value}");
-                assert_eq!(value["result"]["owner"], owner);
+        if expected == "stale" {
+            assert!(!output.status.success(), "{value}");
+            assert_eq!(value["error"]["code"], "protocol_mismatch");
+        } else {
+            assert!(output.status.success(), "{value}");
+            if args[0] == "thread" {
+                assert_eq!(value["result"]["owner"], expected);
             }
         }
     }
     first.shutdown().await.unwrap();
     second.shutdown().await.unwrap();
-}
-
-#[test]
-fn explicit_owner_selection_refuses_inherited_instance_without_a_socket() {
-    let root = tempfile::tempdir().unwrap();
-    let explicit = root.path().join("disposable");
-    let inherited = root.path().join("inherited");
-    let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
-        .arg("--data-dir")
-        .arg(&explicit)
-        .args(["status"])
-        .env("SHELLBOY_DATA_DIR", &inherited)
-        .env_remove("SHELLBOY_SOCKET")
-        .env("SHELLBOY_INSTANCE_ID", "inherited-instance")
-        .output()
-        .unwrap();
-    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(!output.status.success(), "{value}");
-    assert_eq!(
-        value["error"]["details"]["reason"],
-        "owner_selection_mismatch"
-    );
-    assert_eq!(
-        value["error"]["details"]["explicit_data_dir"],
-        explicit.to_str().unwrap()
-    );
-    assert_eq!(
-        value["error"]["details"]["inherited_data_dir"],
-        inherited.to_str().unwrap()
-    );
 }
 
 #[test]
@@ -3361,7 +3316,10 @@ mod launch_inputs {
                 let endpoint_bytes = std::fs::read(&published).unwrap();
                 let endpoint: Value = serde_json::from_slice(&endpoint_bytes).unwrap();
                 std::fs::remove_file(&published).unwrap();
-                let routed = command(root, &data, &["layer", "read", "--thread", thread, "--id", "agents", "--expected-path", agents.to_str().unwrap()])
+                let routed = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+                    .current_dir(root)
+                    .args(["layer", "read", "--thread", thread, "--id", "agents", "--expected-path", agents.to_str().unwrap()])
+                    .env_remove("SHELLBOY_ORIGIN_TOKEN")
                     .env("SHELLBOY_DATA_DIR", &data)
                     .env("SHELLBOY_SOCKET", endpoint["address"].as_str().unwrap())
                     .env("SHELLBOY_INSTANCE_ID", endpoint["instance_id"].as_str().unwrap())

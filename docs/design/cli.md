@@ -4,11 +4,12 @@
 
 `Cli` はclone可能で、globalの `--data-dir PATH / --config PATH / --operation-id ID` をどのsubcommand階層でも受付する。無subcommandはTUI起動を表す。data-dir/configの基準パスと優先順位、接続CLIの設定非上書き、handshake後のoperation ID生成は起動/接続層が担当する。parserは設定やendpointへI/Oしない。`Cli::try_parse_from` を利用し、help/version表示は正常表示、操作のparse失敗は呼出し元がJSONのinvalid_argument/exit1へ変換する。Clapの自動exitは使用しない。
 
-An owner client refuses an explicit `--data-dir` (or a `data_dir` in an explicit
-`--config` when no `--data-dir` is given) that conflicts with inherited owner
-routing. It returns `invalid_argument` with `details.reason = owner_selection_mismatch`,
-both owner selections, and `request_may_have_been_applied = false`, before any
-request. A selected file is checked for intent, not adopted as live settings.
+Owner commands select `--data-dir` first, then the directory in an explicit
+`--config` (or the OS default if omitted). An explicit selection connects through
+that directory's published endpoint, without inheriting the socket or instance.
+With neither flag, inherited routing is the default. An explicit config selects
+a directory without adopting live settings. Cross-directory calls do not carry
+model Origin from the inherited owner.
 Docs indexing passes the qualified directory to the registry and local RAG steps; embedding configuration is separate. Bundled-only Docs reads skip owner selection. Standalone startup and offline commands do not use inherited owner routing.
 
 
