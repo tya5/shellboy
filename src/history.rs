@@ -21,9 +21,7 @@ pub(crate) fn is_legacy_admission_node(id: &str, kind: &str) -> bool {
 }
 
 mod window;
-pub(crate) use window::{
-    NODE_SQL as SELECTED_NODE_ORDINAL_SQL, SelectedTail, committed_attempt_bindings,
-};
+pub(crate) use window::{NODE_SQL as SELECTED_NODE_ORDINAL_SQL, committed_attempt_bindings};
 pub use window::{STATEMENTS_FOR_TESTS as WINDOW_STATEMENTS_FOR_TESTS, window};
 pub(crate) mod body_page;
 #[doc(hidden)]
@@ -185,23 +183,44 @@ pub fn append_node(
     payload: &Value,
     now: &str,
 ) -> Result<(), StorageError> {
-    let previous: Option<String> = tx.query_row(
-        "SELECT cursor_node_id FROM thread WHERE id=?1 AND deleted_at IS NULL",
+    append_node_with_cut(tx, thread_id, node_id, turn_id, kind, payload, now).map(|_| ())
+}
+
+pub(crate) struct SelectedAppend {
+    base_revision: u64,
+    ordinal: u64,
+    predecessor_node_id: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_node_with_cut(
+    tx: &Transaction<'_>,
+    thread_id: &str,
+    node_id: &str,
+    turn_id: Option<&str>,
+    kind: &str,
+    payload: &Value,
+    now: &str,
+) -> Result<SelectedAppend, StorageError> {
+    let (previous, revision): (Option<String>, i64) = tx.query_row(
+        "SELECT cursor_node_id,selection_revision FROM thread WHERE id=?1 AND deleted_at IS NULL",
         [thread_id],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let last: Option<String> = tx
-        .query_row(
-            "SELECT node_id FROM thread_path WHERE thread_id=?1 ORDER BY ordinal DESC LIMIT 1",
-            [thread_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if previous != last {
+    let tail: Option<(i64, String)> = tx.query_row(
+        "SELECT ordinal,node_id FROM thread_path WHERE thread_id=?1 ORDER BY ordinal DESC LIMIT 1",
+        [thread_id], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?;
+    if previous.as_ref() != tail.as_ref().map(|(_, node)| node) {
         return Err(StorageError::Schema(
             "Thread cursor does not match selected path".into(),
         ));
     }
+    let base_revision = u64::try_from(revision)
+        .map_err(|_| StorageError::Schema("Negative selection revision".into()))?;
+    let ordinal = tail
+        .map_or(Some(0), |(ordinal, _)| ordinal.checked_add(1))
+        .ok_or_else(|| StorageError::Schema("selected path ordinal overflow".into()))?;
     if let Some(turn_id) = turn_id {
         let valid: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM turn WHERE id=?1 AND thread_id=?2)",
@@ -224,21 +243,26 @@ pub fn append_node(
     if kind == "spill" {
         spill_tools::save(tx, node_id, payload)?;
     }
-    if let Some(previous) = previous {
+    if let Some(previous) = &previous {
         tx.execute(
             "INSERT INTO edge(src,dst) VALUES(?1,?2)",
             params![previous, node_id],
         )?;
     }
     tx.execute(
-        "INSERT INTO thread_path(thread_id,ordinal,node_id) SELECT ?1,COALESCE(MAX(ordinal)+1,0),?2 FROM thread_path WHERE thread_id=?1",
-        params![thread_id,node_id],
+        "INSERT INTO thread_path(thread_id,ordinal,node_id) VALUES(?1,?2,?3)",
+        params![thread_id, ordinal, node_id],
     )?;
     tx.execute(
         "UPDATE thread SET cursor_node_id=?2,selection_revision=selection_revision+1,revision=revision+1,updated_at=?3 WHERE id=?1",
         params![thread_id,node_id,now],
     )?;
-    bump_root_revision(tx)
+    bump_root_revision(tx)?;
+    Ok(SelectedAppend {
+        base_revision,
+        ordinal: ordinal as u64,
+        predecessor_node_id: previous,
+    })
 }
 
 /// Adopt an exact sequence with compare-and-swap; node payloads stay unchanged.
