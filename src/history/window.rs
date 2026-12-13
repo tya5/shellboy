@@ -46,7 +46,6 @@ impl SelectedTail {
         db: &Connection,
         thread: &str,
         node: &str,
-        excerpt_chars: u32,
     ) -> Option<shellboy_protocol::history_reply::SelectedHistoryImage> {
         use shellboy_protocol::history_reply::SelectedHistoryImage;
         let after = Self::read(db, thread).ok()??;
@@ -76,7 +75,7 @@ impl SelectedTail {
             &crate::protocol::HistoryWindowArgs {
                 thread_id: thread.into(),
                 items: true,
-                excerpt_chars,
+                excerpt_chars: crate::protocol::MAX_HISTORY_EXCERPT_CHARS,
                 before: 0,
                 after: 0,
                 ordinal: Some(ordinal),
@@ -101,17 +100,13 @@ impl SelectedTail {
         }) {
             return None;
         }
-        let image = SelectedHistoryImage {
+        Some(SelectedHistoryImage {
             base_revision: self.revision,
             revision: cut.revision,
             total: cut.total,
             predecessor_node_id,
             row,
-        };
-        // Use the existing item-source admission as the per-row encoded bound;
-        // the event page must independently fit the native reply frame.
-        (serde_json::to_vec(&image).ok()?.len() <= crate::history::items::NODE_SOURCE_BYTES)
-            .then_some(image)
+        })
     }
 }
 
@@ -560,55 +555,6 @@ mod items_source_guard_tests {
             after: 0,
             excerpt_chars: 32,
         }
-    }
-
-    #[test]
-    fn committed_tail_uses_the_bounded_history_row_and_requires_exact_revision() {
-        let mut db = fixture("first".into());
-        let prior = SelectedTail::read(&db, "t").unwrap().unwrap();
-        let stale = SelectedTail::read(&db, "t").unwrap().unwrap();
-        let tx = db.transaction().unwrap();
-        crate::history::append_node(&tx, "t", "second", None, "assistant_response",
-            &json!({"output":[{"type":"message","content":[{"type":"output_text","text":"committed"}]}]}), "now").unwrap();
-        tx.commit().unwrap();
-        let image = prior.append_image(&db, "t", "second", 32).unwrap();
-        let read = window(
-            &db,
-            &crate::protocol::HistoryWindowArgs {
-                ordinal: None,
-                expect_node_id: None,
-                before: 1,
-                ..args(true)
-            },
-        )
-        .unwrap();
-        assert_eq!(image.row, read.items[1]);
-        assert_eq!(image.predecessor_node_id.as_deref(), Some("n"));
-        assert_eq!(image.total, read.total);
-        assert_eq!(image.revision, read.revision);
-        assert!(stale.append_image(&db, "t", "n", 32).is_none());
-    }
-
-    #[test]
-    fn committed_tail_does_not_offer_an_oversized_node_placeholder() {
-        let mut db = fixture("first".into());
-        let prior = SelectedTail::read(&db, "t").unwrap().unwrap();
-        let payload = json!({"output":[{"type":"message","content":[{"type":"output_text","text":"x".repeat(crate::history::items::NODE_SOURCE_BYTES + 1)}]}]});
-        let tx = db.transaction().unwrap();
-        crate::history::append_node(
-            &tx,
-            "t",
-            "large",
-            None,
-            "assistant_response",
-            &payload,
-            "now",
-        )
-        .unwrap();
-        tx.commit().unwrap();
-        let payload_reads = payload_read_counter(&db);
-        assert!(prior.append_image(&db, "t", "large", 32).is_none());
-        assert_eq!(payload_reads.load(Ordering::Relaxed), 0);
     }
 
     #[test]

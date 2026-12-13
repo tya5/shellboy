@@ -1288,12 +1288,14 @@ fn publish_saved_tail(
     thread: &str,
     node: &str,
     tail: Option<history::SelectedTail>,
+    saved_reply: Option<super::change_clock::SavedReplyEnd<'_>>,
 ) {
     clock.record_with_history(
         [thread],
         |id| super::db::committed_summary(db, id),
         Some(thread),
-        || tail?.append_image(db, thread, node, crate::protocol::MAX_HISTORY_EXCERPT_CHARS),
+        saved_reply,
+        || tail?.append_image(db, thread, node),
     );
 }
 
@@ -1333,7 +1335,7 @@ async fn save_tool_result(
             tx.execute("UPDATE delivery SET state='processed' WHERE event_id=?1 AND recipient_id=?2",params![format!("shell-ended-{execution}"),snapshot.run])?;
         }
         tx.commit()?;
-        publish_saved_tail(&clock, db, &snapshot.thread, &node, tail);
+        publish_saved_tail(&clock, db, &snapshot.thread, &node, tail, None);
         Ok(())}).await.map_err(storage_error)?;
     // Shell collection can notify before this canonical result exists. Publish
     // its own committed history change even when the next HTTP sends no bytes.

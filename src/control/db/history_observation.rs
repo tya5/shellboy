@@ -220,18 +220,22 @@ impl Store {
             let thread = args.thread_id.clone();
             let terminal_key = args.terminal_reply_id.clone();
             let instance_id = self.instance_id.clone();
+            let history_baseline = args.items
+                && args.excerpt_chars == crate::protocol::MAX_HISTORY_EXCERPT_CHARS
+                && args.ordinal.is_none()
+                && args.node_id.is_none();
             let (pinned, placement, outcome, fence) = observer
                 .call_with_requester(requester, move |_| {
                     // The first SQL read pins the inspection WAL snapshot while the
                     // writer still owns the corresponding reply permit.
-                    let before = clock.head();
+                    let before = history_baseline.then(|| clock.head());
                     db.execute_batch("BEGIN")?;
                     db.query_row("SELECT 1 FROM app_meta LIMIT 1", [], |_| Ok(()))?;
-                    let fence = (clock.head() == before).then(|| {
+                    let fence = before.map(|seq| {
                         crate::protocol::EventCursor {
                             v: 1,
                             instance_id: instance_id.clone(),
-                            seq: before,
+                            seq,
                         }
                         .encode()
                     });
@@ -273,9 +277,7 @@ impl Store {
                             &|thread, run| foreground.as_ref().ok_or(())?(thread, run),
                             placement.read_sequence,
                         )?;
-                        if args.items {
-                            window.change_cursor = fence.take();
-                        }
+                        window.change_cursor = fence.take();
                         placement.outstanding_inputs = outstanding_inputs(db, &args)?;
                         if let Some(key) = &args.terminal_reply_id {
                             use shellboy_protocol::event_reply::EventAttemptOutcome;
