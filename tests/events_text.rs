@@ -739,6 +739,10 @@ async fn watching_text_keeps_change_hints_and_a_plain_poll_never_sees_text() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_entry_is_freed_when_the_attempt_is_stopped_or_interrupted() {
+    use crate::runtime_features::request;
+    use sha2::{Digest, Sha256};
+    use shellboy::protocol::{AttachmentAddArgs, AttachmentKind, ConversationObserveArgs, PaintedReply};
+
     bounded(
         "the_entry_is_freed_when_the_attempt_is_stopped_or_interrupted",
         async {
@@ -746,11 +750,30 @@ async fn the_entry_is_freed_when_the_attempt_is_stopped_or_interrupted() {
             let control = fixture.control.clone();
             for stop in [true, false] {
                 let t = thread(&control).await;
+                let file = fixture._root.path().join("first-inclusion.txt");
+                std::fs::write(&file, "fixture attachment").unwrap();
+                request(&control, Command::AttachmentAdd(AttachmentAddArgs {
+                    thread_id: Some(t.clone()), paths: vec![file.to_string_lossy().into_owned()], kind: AttachmentKind::File,
+                })).await;
                 send(&control, &t, "go").await;
                 let provider = fixture.next_request().await;
                 let mut at = cursor(&poll(&control, None, &[&t], 0).await);
                 provider.delta("held");
                 read_text(&control, &mut at, &t, 0, "held").await;
+                let live = poll(&control, None, &[&t], 0).await;
+                let live = entry(&live, &t).expect("published positioned reply");
+                let ordinal = live["position"]["ordinal"].as_u64().unwrap();
+                let reply_id = live["reply_id"].as_str().unwrap().to_owned();
+                let observe = |painted| Command::ConversationObserve(ConversationObserveArgs {
+                    display: None, thread_id: t.clone(), observe_node_ids: Vec::new(), ordinal: None,
+                    node_id: None, expect_node_id: None, before: 10, after: 0, painted,
+                });
+                let before = request(&control, observe(None)).await;
+                let painted = PaintedReply {
+                    instance_id: before["instance_id"].as_str().unwrap().to_owned(),
+                    thread_id: t.clone(), reply_id: reply_id.clone(), start: 0, end: 4,
+                    sha256: Sha256::digest("held").iter().map(|byte| format!("{byte:02x}")).collect(),
+                };
                 let (run, turn) = {
                     let thread = t.clone();
                     control
@@ -777,6 +800,11 @@ async fn the_entry_is_freed_when_the_attempt_is_stopped_or_interrupted() {
                     entry(&poll(&control, None, &[&t], 0).await, &t).is_none().then_some(())
                 }).await.unwrap();
                 assert_eq!(poll(&control, None, &[], 0).await["live_text"], json!([]));
+                let saved = request(&control, observe(Some(painted))).await;
+                assert_eq!(saved["painted"]["state"], "saved", "{saved}");
+                assert_eq!(saved["painted"]["window_matches"], true, "{saved}");
+                assert_eq!(saved["painted"]["ordinal"].as_u64().unwrap() + 1, ordinal, "failed first-inclusion notice is not saved");
+                assert_eq!(saved["window"]["items"].as_array().unwrap().iter().filter(|row| row["node_id"] == reply_id).count(), 1);
                 drop(provider);
             }
             fixture.close().await;
@@ -946,6 +974,62 @@ async fn selected_reply_id_survives_provider_output_limit_and_adoption() {
         fixture.close().await;
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn published_reply_settles_as_same_id_commentary_after_tool_call() {
+    use crate::runtime_features::request;
+    use sha2::{Digest, Sha256};
+    use shellboy::protocol::{ConversationObserveArgs, PaintedReply};
+
+    bounded("same live row survives tool-only completion", async {
+        let mut fixture = Fixture::new().await;
+        let control = fixture.control.clone();
+        let thread = thread(&control).await;
+        send(&control, &thread, "Use a tool").await;
+        let provider = fixture.next_request().await;
+        let mut at = cursor(&poll(&control, None, &[&thread], 0).await);
+        let text = "Keeping this commentary before the tool.";
+        provider.delta(text);
+        provider.reasoning("Not public commentary");
+        read_text(&control, &mut at, &thread, 0, text).await;
+        let observe = |painted| Command::ConversationObserve(ConversationObserveArgs {
+            display: None,
+            thread_id: thread.clone(),
+            observe_node_ids: Vec::new(),
+            ordinal: None,
+            node_id: None,
+            expect_node_id: None,
+            before: 3,
+            after: 0,
+            painted,
+        });
+        let live = request(&control, observe(None)).await;
+        let reply_id = live["live"]["reply_id"].as_str().unwrap().to_owned();
+        assert_eq!(live["live"]["text"], text);
+        let painted = PaintedReply {
+            instance_id: live["instance_id"].as_str().unwrap().to_owned(),
+            thread_id: thread.clone(),
+            reply_id: reply_id.clone(),
+            start: 0,
+            end: text.chars().count() as u64,
+            sha256: Sha256::digest(text).iter().map(|byte| format!("{byte:02x}")).collect(),
+        };
+        let mut response = answer("");
+        response["output"] = json!([{"type":"function_call","id":"tool-item","call_id":"tool-call","name":"shell","arguments":"{\"command\":\"echo commentary-tool\"}"}]);
+        provider.raw(sse(&json!({"type":"response.completed","response":response})));
+        drop(provider);
+        let next = fixture.next_request().await;
+        let saved = request(&control, observe(Some(painted))).await;
+        assert_eq!(saved["painted"]["state"], "saved", "{saved}");
+        assert_eq!(saved["painted"]["window_matches"], true, "{saved}");
+        let nodes = saved["window"]["items"].as_array().unwrap();
+        assert_eq!(nodes.iter().filter(|node| node["node_id"] == reply_id).count(), 1);
+        assert!(!saved.to_string().contains("Not public commentary"));
+        next.complete("Tool finished");
+        settled(&control, &thread).await;
+        fixture.close().await;
+    }).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

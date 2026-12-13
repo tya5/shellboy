@@ -133,9 +133,12 @@ pub(super) async fn admit_locked(
                 let at=state::now();
                 tx.execute("UPDATE turn SET interrupt_requested_at=?2,generation=generation+1 WHERE id=?1 AND interrupt_requested_at IS NULL",params![saved_turn,at])?;
                 tx.execute("UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",params![saved_thread,at])?;
+                let kept = reply_clock.keep_commentary(&tx, &saved_thread, None, Some(&run), Some(&saved_turn))?;
                 tx.commit()?;
-                reply_clock.retire_turn_reply(&saved_thread, &saved_turn);
-                reply_clock.record_committed([saved_thread.as_str()], |id| super::db::committed_summary(db, id));
+                if let Some(kept) = kept { reply_clock.publish_kept(db, kept); } else {
+                    reply_clock.retire_turn_reply(&saved_thread, &saved_turn);
+                    reply_clock.record_committed([saved_thread.as_str()], |id| super::db::committed_summary(db, id));
+                }
                 (at, true)
             };
             Ok(json!(crate::protocol::TurnInterruptResult {

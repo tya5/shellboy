@@ -181,7 +181,7 @@ pub(super) async fn adopt_answer(
             "raw_response":response.raw,
         })
     });
-    let output = response.output.clone();
+    let mut output = response.output.clone();
     let output_limit = response.output_limit.clone();
     let is_output_limited = output_limit.is_some();
     let end_limit = output_limit.clone();
@@ -232,7 +232,7 @@ pub(super) async fn adopt_answer(
                 if rejected { reply_clock.settle_reply(&current.thread, &attempt_id, EventAttemptOutcome::NotAdopted, end_limit); }
                 return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
             }
-            let Some(node) = reply_clock.reserved_reply(&current.thread, &attempt_id) else {
+            let Some((node, published_text)) = reply_clock.seal_reply(&current.thread, &attempt_id) else {
                 let rejected = reject_adoption(&tx, &current, &attempt_id)?;
                 tx.commit()?;
                 return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
@@ -254,6 +254,17 @@ pub(super) async fn adopt_answer(
             // A later settings edit may still permit History adoption, but not retarget that session.
             if let Some((finish, _, _)) = &delegated && let Some(session) = &finish.backend_session {
                 tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
+            }
+            if group_id.is_some() && !published_text.is_empty() {
+                let existing: String = output.iter()
+                    .filter(|item| item["type"] == "message" && item["role"] == "assistant")
+                    .flat_map(|item| item["content"].as_array().into_iter().flatten())
+                    .filter_map(crate::model::public_reply_part)
+                    .collect();
+                if !existing.starts_with(&published_text) {
+                    output.retain(|item| item["type"] != "message" || item["role"] != "assistant");
+                    output.insert(0, super::published_commentary(&published_text));
+                }
             }
             save_partial_attempts(&tx,&current,&partial_attempts)?;
             let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
@@ -301,7 +312,7 @@ pub(super) async fn adopt_answer(
             let append = appends.single();
             tx.commit()?;
             super::publish_saved_tail(&reply_clock, db, &current.thread, &node, append, Some(
-                crate::control::change_clock::SavedReplyEnd { attempt: &attempt_id, output_limit: end_limit }
+                crate::control::change_clock::SavedReplyEnd { attempt: &attempt_id, outcome: EventAttemptOutcome::Adopted, output_limit: end_limit }
             ), completed);
             use crate::control::wait::wakes::Key;
             if completed { wait_wakes.publish([Key::Turn(current.turn)]); }

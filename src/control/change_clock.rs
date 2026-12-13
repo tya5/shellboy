@@ -51,8 +51,16 @@ pub(super) struct SubscribedPage {
     pub execution: Option<Arc<ThreadExecutionChange>>,
 }
 
+pub(crate) struct KeptCommentary {
+    thread: String,
+    attempt: String,
+    node: String,
+    append: crate::history::SelectedAppend,
+}
+
 pub(super) struct SavedReplyEnd<'a> {
     pub attempt: &'a str,
+    pub outcome: EventAttemptOutcome,
     pub output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
 }
 
@@ -237,6 +245,9 @@ struct ReplyPermit {
     admitted_seq: u64,
     placement_seq: u64,
     placement: Option<(shellboy_protocol::history_reply::ReplyPosition, u64)>,
+    published_text: String,
+    text_closed: bool,
+    sealed: bool,
 }
 
 struct AttemptActivity {
@@ -668,7 +679,7 @@ impl ChangeClock {
                 &mut inner,
                 thread,
                 end.attempt,
-                EventAttemptOutcome::Adopted,
+                end.outcome,
                 end.output_limit,
                 None,
                 true,
@@ -954,6 +965,9 @@ impl ChangeClock {
                 admitted_seq: seq,
                 placement_seq: seq,
                 placement,
+                published_text: String::new(),
+                text_closed: false,
+                sealed: false,
             },
         );
         drop(inner);
@@ -963,6 +977,7 @@ impl ChangeClock {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn reserved_reply(&self, thread: &str, attempt: &str) -> Option<String> {
         let inner = self.lock();
         inner
@@ -970,6 +985,17 @@ impl ChangeClock {
             .get(thread)
             .filter(|permit| permit.attempt == attempt)
             .map(|permit| permit.id.clone())
+    }
+
+    /// Freeze admission and copy the exact published prefix for the writer.
+    pub(super) fn seal_reply(&self, thread: &str, attempt: &str) -> Option<(String, String)> {
+        let mut inner = self.lock();
+        let permit = inner
+            .replies
+            .get_mut(thread)
+            .filter(|permit| permit.attempt == attempt)?;
+        permit.sealed = true;
+        Some((permit.id.clone(), permit.published_text.clone()))
     }
 
     /// Called by the serialized writer immediately after a bulk repair commits.
@@ -1029,6 +1055,72 @@ impl ChangeClock {
             );
         }
         Ok(())
+    }
+
+    /// Part of the terminal writer unit. Exact identity is checked while
+    /// sealing intake; no clock lock crosses the database mutation.
+    pub(crate) fn keep_commentary(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        thread: &str,
+        attempt: Option<&str>,
+        run: Option<&str>,
+        turn: Option<&str>,
+    ) -> Result<Option<KeptCommentary>, crate::storage::StorageError> {
+        let (attempt, turn, node, text) = {
+            let mut inner = self.lock();
+            let Some(permit) = inner.replies.get_mut(thread).filter(|permit| {
+                attempt.is_none_or(|id| permit.attempt == id)
+                    && run.is_none_or(|id| permit.run == id)
+                    && turn.is_none_or(|id| permit.turn == id)
+            }) else {
+                return Ok(None);
+            };
+            permit.sealed = true;
+            if permit.published_text.is_empty() {
+                return Ok(None);
+            }
+            (
+                permit.attempt.clone(),
+                permit.turn.clone(),
+                permit.id.clone(),
+                permit.published_text.clone(),
+            )
+        };
+        let payload = serde_json::json!({"output":[super::driver::published_commentary(&text)],"attempt_id":attempt});
+        let append = crate::history::append_node_with_cut(
+            tx,
+            thread,
+            &node,
+            Some(&turn),
+            "assistant_response",
+            &payload,
+            &super::state::now(),
+        )?;
+        Ok(Some(KeptCommentary {
+            thread: thread.into(),
+            attempt,
+            node,
+            append,
+        }))
+    }
+
+    pub(crate) fn publish_kept(&self, db: &rusqlite::Connection, kept: KeptCommentary) {
+        self.record_with_history(
+            [kept.thread.as_str()],
+            |thread| super::db::committed_summary(db, thread),
+            None,
+            Some(SelectedPathMutation::saved(
+                &kept.thread,
+                HistoryMutation::rewritten(db, &kept.thread),
+            )),
+            Some(SavedReplyEnd {
+                attempt: &kept.attempt,
+                outcome: EventAttemptOutcome::NotAdopted,
+                output_limit: None,
+            }),
+            |display| kept.append.image(db, &kept.thread, &kept.node, display),
+        );
     }
 
     pub(super) fn selected_reply_facts(
@@ -1409,6 +1501,33 @@ impl ChangeClock {
         {
             return false;
         }
+        let text = if let Some(permit) = inner
+            .replies
+            .get_mut(thread)
+            .filter(|permit| token.is_some() && permit.attempt == attempt)
+        {
+            if permit.sealed || (!reasoning && permit.text_closed) {
+                return false;
+            }
+            if reasoning {
+                text
+            } else {
+                // Never publish a byte the reserved row cannot keep. Once
+                // capacity is exhausted, subsequent deltas cannot fill a gap.
+                let room = (MAX_ATTEMPT_TEXT_BYTES - DELTA_RECORD_BYTES)
+                    .saturating_sub(permit.published_text.len());
+                let end = text.floor_char_boundary(room.min(text.len()));
+                permit.text_closed = end != text.len();
+                if end == 0 {
+                    return false;
+                }
+                let text = &text[..end];
+                permit.published_text.push_str(text);
+                text
+            }
+        } else {
+            text
+        };
         // Both guarded and tokenless updates share the active-thread bound.
         if !inner.text.contains_key(thread) && inner.text.len() >= MAX_LIVE_TEXT_ATTEMPTS {
             return false;

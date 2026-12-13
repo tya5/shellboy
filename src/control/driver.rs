@@ -421,8 +421,21 @@ async fn drive_inner(
                         .call(move |db| {
                             let tx = db.transaction()?;
                             let rejected = reject_adoption(&tx, &current, &saved)?;
+                            let kept = if rejected {
+                                clock.keep_commentary(
+                                    &tx,
+                                    &current.thread,
+                                    Some(&saved),
+                                    Some(&current.run),
+                                    Some(&current.turn),
+                                )?
+                            } else {
+                                None
+                            };
                             tx.commit()?;
-                            if rejected {
+                            if let Some(kept) = kept {
+                                clock.publish_kept(db, kept);
+                            } else if rejected {
                                 clock.settle_reply(
                                     &current.thread,
                                     &saved,
@@ -1088,7 +1101,9 @@ async fn recover_with_observation(
                 let body = serde_json::from_str(&saved).map_err(|e| crate::storage::StorageError::Schema(e.to_string()))?;
                 save_received_failure(&tx, &snapshot.turn, &body)?;
             }
+            let kept = reply_clock.keep_commentary(&tx, &snapshot.thread, None, Some(&snapshot.run), Some(&snapshot.turn))?;
             tx.commit()?;
+            if let Some(kept) = kept { reply_clock.publish_kept(db, kept); }
             if let Some(attempt) = settled_delegated {
                 reply_clock.push_attempt_end(&snapshot.thread, attempt, shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted, None, agent_report.and_then(|report| report.reason));
             }
@@ -1227,14 +1242,25 @@ async fn try_drain_and_stop(
                 .prepare("SELECT id,thread_id FROM run WHERE id=?1")?
                 .query_map([run_id], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<_, _>>()?;
-            for (run, _) in &owned {
+            let mut commentary = Vec::new();
+            for (run, thread) in &owned {
                 super::state::admit_run_stop_tx(
                     &tx,
                     run,
                     super::state::RunStopAdmission::DriverDrain,
                 )?;
+                commentary.extend(reply_clock.keep_commentary(
+                    &tx,
+                    thread,
+                    None,
+                    Some(run),
+                    None,
+                )?);
             }
             tx.commit()?;
+            for kept in commentary {
+                reply_clock.publish_kept(db, kept);
+            }
             for (run, _) in &owned {
                 reply_clock.retire_run_reply(run);
             }
@@ -1310,6 +1336,10 @@ async fn try_drain_and_stop(
         control.kick_quiet(thread).await;
     }
     Ok(())
+}
+
+pub(super) fn published_commentary(text: &str) -> Value {
+    json!({"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":text}]})
 }
 
 fn publish_saved_tail(

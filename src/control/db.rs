@@ -1592,7 +1592,27 @@ impl Store {
             .map(|thread| self.change_clock.prepare_selected_path(&tx, thread))
             .transpose()
             .map_err(StorageError::into_api_error)?;
+        let mut commentary = Vec::new();
+        if let Ok(result) = &outcome {
+            for run in &result.stop_runs {
+                let thread: String = tx
+                    .query_row("SELECT thread_id FROM run WHERE id=?1", [run], |row| {
+                        row.get(0)
+                    })
+                    .map_err(sql_error)?;
+                if !result.deleted_threads.contains(&thread) {
+                    commentary.extend(
+                        self.change_clock
+                            .keep_commentary(&tx, &thread, None, Some(run), None)
+                            .map_err(StorageError::into_api_error)?,
+                    );
+                }
+            }
+        }
         tx.commit().map_err(sql_error)?;
+        for kept in commentary {
+            self.change_clock.publish_kept(connection, kept);
+        }
         if let Ok(result) = &mut outcome {
             self.change_clock.record_effects(
                 result.committed_keys(),
