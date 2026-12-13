@@ -1289,9 +1289,19 @@ impl Control {
             .register_wait(&subscription, after.seq, include_text, &args)?;
         #[cfg(test)]
         {
-            let mut probe = self.events_wait_admission.lock().unwrap();
-            if probe.as_ref().is_some_and(|probe| probe.args == args) {
-                let _ = probe.take().unwrap().admitted.send(());
+            let probe = {
+                let mut registered = self.events_wait_admission.lock().unwrap();
+                if registered.as_ref().is_some_and(|probe| probe.args == args) {
+                    registered.take()
+                } else {
+                    None
+                }
+            };
+            if let Some(probe) = probe {
+                let _ = probe.admitted.send(());
+                if let Some(resume) = probe.resume {
+                    let _ = resume.await;
+                }
             }
         }
         loop {
@@ -1745,17 +1755,30 @@ base_url="http://127.0.0.1:1"
             thread_ids: Vec::new(),
             ..wait.clone()
         };
-        let wildcard_admitted = control.observe_events_wait_admission(wildcard.clone());
-        let first_page = rpc(&control, Command::EventsWait(wildcard.clone()));
-        tokio::pin!(first_page);
-        watchdog("wildcard History wait is armed", async {
-            tokio::select! {
-                result = &mut first_page => panic!("wildcard wait returned before changes: {result}"),
-                result = wildcard_admitted => result.unwrap(),
-            }
-        }).await.unwrap();
-        // Leave the armed wildcard wait unpolled until the real append commits.
-        // Its page fills with older keys; the exact wait can still take the row.
+        let (admitted, wildcard_admitted) = tokio::sync::oneshot::channel();
+        let (release_page, resume) = tokio::sync::oneshot::channel();
+        assert!(
+            control
+                .events_wait_admission
+                .lock()
+                .unwrap()
+                .replace(super::super::EventsWaitAdmission {
+                    args: wildcard.clone(),
+                    admitted,
+                    resume: Some(resume)
+                })
+                .is_none()
+        );
+        let first_page = tokio::spawn({
+            let control = control.clone();
+            let wildcard = wildcard.clone();
+            async move { rpc(&control, Command::EventsWait(wildcard)).await }
+        });
+        watchdog("wildcard History wait is armed", wildcard_admitted)
+            .await
+            .unwrap()
+            .unwrap();
+        // Hold the wildcard drain until the older marks and real append are visible.
         for i in 0..crate::protocol::MAX_EVENT_CHANGES {
             control.change_clock.record(&format!("other-{i}"));
         }
@@ -1789,8 +1812,10 @@ base_url="http://127.0.0.1:1"
 
         assert_eq!(offered["attempt_ends"][0]["attempt_id"], attempt);
         assert!(offered["reasoning_activity"].as_array().unwrap().is_empty());
+        release_page.send(()).unwrap();
         let first_page = watchdog("wildcard History first page", first_page)
             .await
+            .unwrap()
             .unwrap();
         let changes = first_page["changes"].as_array().unwrap();
         assert_eq!(changes.len(), crate::protocol::MAX_EVENT_CHANGES);

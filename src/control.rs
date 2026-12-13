@@ -183,6 +183,7 @@ impl From<Origin> for IssuedOrigin {
 
 #[cfg(test)]
 struct EventsWaitAdmission {
+    resume: Option<tokio::sync::oneshot::Receiver<()>>,
     args: EventsWaitArgs,
     admitted: tokio::sync::oneshot::Sender<()>,
 }
@@ -567,7 +568,11 @@ impl Control {
             self.events_wait_admission
                 .lock()
                 .unwrap()
-                .replace(EventsWaitAdmission { args, admitted })
+                .replace(EventsWaitAdmission {
+                    args,
+                    admitted,
+                    resume: None
+                })
                 .is_none()
         );
         receiver
