@@ -2587,6 +2587,7 @@ base_url="http://127.0.0.1:1"
             });
             Command::EventsWait(args)
         };
+        let after_crossing = rpc(&control, create()).await;
         let joined = crate::test_watchdog::watchdog(
             "native join does not wait for another mutation",
             rpc(&control, join(&page, &between, Some(unit))),
@@ -2601,7 +2602,23 @@ base_url="http://127.0.0.1:1"
             joined.get("named_request_changes").is_none(),
             "join must not replay the held unit"
         );
-        let missed = rpc(&control, join(&page, &between, None)).await;
+        let advanced = baseline().await;
+        assert_ne!(joined["change_cursor"], page["change_cursor"]);
+        assert_eq!(joined["change_cursor"], advanced["change_cursor"]);
+        assert!(
+            joined["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|change| change["thread_id"] == after_crossing["thread_id"])
+        );
+        let mut unenrolled = wait(&between, "reviewer", 0);
+        unenrolled.named_request_recipient = None;
+        let unenrolled = rpc(&control, Command::EventsWait(unenrolled)).await;
+        assert_eq!(unenrolled["change_cursor"], joined["change_cursor"]);
+        assert!(unenrolled.get("named_request_changes").is_none());
+        assert!(unenrolled.get("named_request_unit_cursor").is_none());
+        let missed = rpc(&control, join(&unenrolled, &between, None)).await;
         assert_eq!(
             missed["named_request_fence"],
             json!({"position":"before", "coverage":"gap"})
@@ -2616,8 +2633,6 @@ base_url="http://127.0.0.1:1"
             forward["named_request_fence"],
             json!({"position":"after", "coverage":"not_reached"})
         );
-        rpc(&control, create()).await;
-        let advanced = baseline().await;
         let already_saved = rpc(&control, join(&advanced, &listed, Some(unit))).await;
         assert_eq!(
             already_saved["named_request_fence"],
@@ -2683,6 +2698,7 @@ base_url="http://127.0.0.1:1"
         let new = ask(None).await;
         let missed = rpc(&control, Command::EventsWait(wait(&page, "reviewer", 0))).await;
         assert_eq!(missed["named_request_changes"], json!({"gap":true}));
+        assert!(missed.get("named_request_unit_cursor").is_none());
         let repaired = baseline().await;
         assert_eq!(repaired["items"].as_array().unwrap().len(), 1);
         assert_eq!(repaired["items"][0]["message_id"], new["message_id"]);
