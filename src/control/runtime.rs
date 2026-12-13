@@ -1700,7 +1700,7 @@ base_url="http://127.0.0.1:1"
 
     #[tokio::test]
     async fn saved_detail_revision_tracks_settings_in_exact_summary_images() {
-        use super::super::shell_lifecycle_tests::{fixture_with_settings, rpc};
+        use super::super::model_fixture::{fixture_with_settings, rpc};
         use crate::protocol::{ThreadCreateArgs, ThreadListArgs};
 
         let (root, owner, control, _provider, server) =
