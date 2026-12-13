@@ -68,6 +68,7 @@ pub(super) fn history_step(
     // interrupt may arrive while writing the cursor, after its work finished.
     let mut keys = Vec::new();
     let mut committed = Vec::new();
+    let mut execution = crate::control::thread_execution::Effects::default();
     let mut named_requests = crate::control::named_requests::Batch::default();
     match progress.stage {
         Stage::Reset => clean_marks(&tx, job, &mut progress, &mut report, batch, candidate, keep)?,
@@ -78,7 +79,12 @@ pub(super) fn history_step(
             batch,
             candidate,
             keep,
-            (&mut keys, &mut committed, &mut named_requests),
+            (
+                &mut keys,
+                &mut committed,
+                &mut execution,
+                &mut named_requests,
+            ),
         )?,
         Stage::Instructions => {
             instructions_step(&tx, &mut progress, &mut report, batch, candidate, keep)?
@@ -108,12 +114,11 @@ pub(super) fn history_step(
     }
     tx.commit().map_err(sql_error)?;
     if let Some(clock) = clock {
-        clock.record_execution_effects(db, std::iter::empty(), &keys);
-        clock.record_committed_named(
-            committed.iter().map(String::as_str),
-            |id| crate::control::db::committed_summary(db, id),
+        clock.record_lifecycle_commit(
             db,
-            &named_requests,
+            committed.iter().map(String::as_str),
+            execution.iter(),
+            Some(&named_requests),
         );
     }
     wakes.publish(keys);
@@ -130,9 +135,10 @@ fn receipts_step(
     batch: usize,
     candidate: &std::sync::Mutex<Option<String>>,
     keep: Option<&str>,
-    (keys, committed, named_requests): (
+    (keys, committed, execution, named_requests): (
         &mut Vec<Key>,
         &mut Vec<String>,
+        &mut crate::control::thread_execution::Effects,
         &mut crate::control::named_requests::Batch,
     ),
 ) -> Result<()> {
@@ -156,7 +162,7 @@ fn receipts_step(
             id,
             &at,
             keys,
-            committed,
+            (committed, execution),
             named_requests,
         )
         .map_err(sql_error)?

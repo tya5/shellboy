@@ -1753,8 +1753,12 @@ mod cancel_tests {
         assert_eq!(recovering["turn_id"], running["turn_id"]);
         assert_eq!(recovering["recovering"], true);
         assert!(recovering["recovery_reason"].is_string(), "{recovery}");
-        // The same-cut read also fences the legacy recovery notification, which
-        // may be published immediately after the execution replacement.
+        assert!(
+            !recovery["recovery_transitions"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         let saved_recovery = rpc(&control, baseline()).await;
         assert_eq!(saved_recovery["execution"], *recovering);
         let (admitted, pending) = subscribe(wait(
@@ -1783,8 +1787,184 @@ mod cancel_tests {
             resumed["execution_change"]["execution"], running,
             "{resumed}"
         );
+        let (_, held_original) = incoming(&mut requests).await;
+        let queued = rpc(&control, send(&thread)).await;
+        assert_eq!(queued["run_id"], running["run_id"]);
+        let before_interrupt = rpc(&control, baseline()).await;
+        let Command::EventsWait(args) = wait(
+            &before_interrupt["change_cursor"],
+            WATCHDOG.as_secs() * 2_000,
+        ) else {
+            unreachable!()
+        };
+        let (admitted, ready) = tokio::sync::oneshot::channel();
+        let (release, resume) = tokio::sync::oneshot::channel();
+        assert!(
+            control
+                .events_wait_admission
+                .lock()
+                .unwrap()
+                .replace(super::super::EventsWaitAdmission {
+                    args: args.clone(),
+                    admitted,
+                    resume: Some(resume)
+                })
+                .is_none()
+        );
+        let waiting = tokio::spawn({
+            let control = control.clone();
+            async move { rpc(&control, Command::EventsWait(args)).await }
+        });
+        watchdog("replacement witness armed", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        let requested = rpc(
+            &control,
+            Command::TurnInterrupt(crate::protocol::TurnTarget {
+                turn_id: running["turn_id"].as_str().unwrap().into(),
+            }),
+        )
+        .await;
+        assert_eq!(requested["requested"], true);
+        let (next_input, provider) = incoming(&mut requests).await;
+        drop(held_original);
+        let marker = next_input["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|item| item["content"].as_array().into_iter().flatten())
+            .filter_map(|part| part["text"].as_str())
+            .filter_map(|text| text.strip_prefix("Shellboy event v1: "))
+            .filter_map(|body| serde_json::from_str::<Value>(body).ok())
+            .find(|event| {
+                event["kind"] == "turn_interrupted"
+                    || event["payload"]["kind"] == "turn_interrupted"
+            })
+            .expect("replacement model request carries the interruption event");
+        let change = marker.get("change").unwrap_or(&marker["payload"]["change"]);
+        release.send(()).unwrap();
+        let replacement = watchdog("native wait exposes the same-commit replacement", waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        let execution = &replacement["execution_change"]["execution"];
+        assert_eq!(execution["run_id"], running["run_id"], "{replacement}");
+        assert!(execution["turn_id"].is_string());
+        assert_ne!(execution["turn_id"], running["turn_id"]);
+        assert_eq!(execution["turn_id"], change["new_turn_id"]);
+        let replacement_saved = rpc(&control, baseline()).await;
+        assert_eq!(replacement_saved["execution"], *execution);
+
+        let (admitted, pending) = subscribe(wait(
+            &replacement_saved["change_cursor"],
+            WATCHDOG.as_secs() * 2_000,
+        ));
+        watchdog("oversize execution wait armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
+        provider.send(json!({"status":"failed", "error":{"code":"invalid_request_error", "message":"x".repeat(12 * 1024)}})).unwrap();
+        let lost = watchdog("oversize recovery is a scoped gap", pending)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            lost["execution_change"],
+            json!({"status":"gap", "thread_id":thread}),
+            "{lost}"
+        );
+        let unavailable = control
+            .request(Request::new(
+                format!(
+                    "{}:{}",
+                    control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                baseline(),
+            ))
+            .await;
+        assert_eq!(
+            unavailable.error.unwrap().code,
+            ErrorCode::TargetUnavailable
+        );
+
         control.shutdown().await.unwrap();
         owner.db.shutdown().await.unwrap();
+        serving.abort();
+    }
+
+    #[tokio::test]
+    async fn selected_execution_distinguishes_existing_idle_from_deleted() {
+        use crate::control::model_fixture::{fixture, rpc};
+        use crate::test_watchdog::{WATCHDOG, watchdog};
+        let (_root, owner, control, _requests, serving) = fixture().await;
+        let created = rpc(
+            &control,
+            Command::ThreadCreate(serde_json::from_value(json!({})).unwrap()),
+        )
+        .await;
+        let thread = created["thread_id"].as_str().unwrap();
+        let baseline = || {
+            Command::ThreadGet(
+                serde_json::from_value(json!({"thread_id": thread, "include_execution": true}))
+                    .unwrap(),
+            )
+        };
+        let idle = rpc(&control, baseline()).await;
+        assert_eq!(
+            idle["execution"],
+            json!({"thread_id": thread, "run_id": null, "turn_id": null, "recovering": false})
+        );
+        let args: EventsWaitArgs = serde_json::from_value(json!({
+            "thread_ids":[thread], "execution_thread_id":thread, "change_cursor":idle["change_cursor"], "timeout_ms":WATCHDOG.as_secs() * 2_000
+        })).unwrap();
+        let admitted = control.observe_events_wait_admission(args.clone());
+        let pending = tokio::spawn({
+            let control = control.clone();
+            async move { rpc(&control, Command::EventsWait(args)).await }
+        });
+        watchdog("idle Thread deletion wait armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
+        rpc(
+            &control,
+            Command::ThreadDelete(crate::protocol::ThreadDeleteArgs {
+                thread_id: thread.into(),
+                descendants: false,
+                preview_marker: None,
+            }),
+        )
+        .await;
+        let page = watchdog("deleted Thread yields a gap, not an idle image", pending)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            page["execution_change"],
+            json!({"status":"gap", "thread_id":thread})
+        );
+        assert!(
+            page["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|notice| notice["thread_id"] == thread)
+        );
+        let absent = control
+            .request(Request::new(
+                format!(
+                    "{}:{}",
+                    control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                baseline(),
+            ))
+            .await;
+        assert_eq!(absent.error.unwrap().code, ErrorCode::TargetUnavailable);
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
         serving.abort();
     }
 

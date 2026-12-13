@@ -310,8 +310,7 @@ pub(super) async fn acknowledge_with_report(
         }
         tx.execute("UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",params![thread,at])?;
         tx.commit()?;
-        clock.record_execution(db, &thread);
-        clock.record_committed([thread.as_str()], |id| super::db::committed_summary(db, id));
+        clock.record_lifecycle_commit(db, [thread.as_str()], [thread.as_str()], None);
         wait_wakes.publish(super::wait::wakes::Key::recovery(thread, run, turn));
         Ok(CancellationSettlement::Interrupted)
     }).await.map_err(storage_error)?;

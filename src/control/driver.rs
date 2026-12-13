@@ -791,6 +791,7 @@ async fn next_with_clients(
         let tx=db.transaction()?;
         let mut keys = Vec::new();
         let mut committed = Vec::new();
+        let mut execution = super::thread_execution::Effects::default();
         let status:Option<(String,Option<String>)>=tx.query_row("SELECT state,stop_reason FROM run WHERE thread_id=?1 AND id=?2",params![thread,run_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         match status.as_ref().map(|(state, reason)| (state.as_str(), reason.as_deref())) {
             Some(("stopping", Some(super::state::MODEL_REQUEST_CEILING_REACHED))) => return Ok(Next::Drain),
@@ -826,7 +827,7 @@ async fn next_with_clients(
             turn=super::revisit::release_tx(&tx,&thread,&run,&now())?;
             if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
             if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst)
-                && let Some(event)=super::reply::complete_tx(&tx,&thread,&run,&now(),&mut wakes.lock().unwrap(), &mut keys, &mut committed)? {
+                && let Some(event)=super::reply::complete_tx(&tx,&thread,&run,&now(),&mut wakes.lock().unwrap(), &mut keys, (&mut committed, &mut execution))? {
                 turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);
                 events.push(tx.query_row("SELECT id,json_object('event_id',id,'kind',kind,'payload',json(payload_ref_json)) FROM event WHERE id=?1",[event],|r|Ok((r.get(0)?,r.get(1)?)))?);
             }
@@ -835,8 +836,7 @@ async fn next_with_clients(
                 super::message_delivery::append_admitted_tx(&tx,&thread,revision as u64,&[],&now())?;
                 super::state::complete_idle_run(&tx, &run)?;
                 tx.commit()?;
-                clock.record_execution(db, &thread);
-                clock.record_committed(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id));
+                clock.record_lifecycle_commit(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), std::iter::once(thread.as_str()).chain(execution.iter()), None);
                 keys.extend([super::wait::wakes::Key::Run(run), super::wait::wakes::Key::ThreadSettled(thread)]);
                 wait_wakes.publish(keys);
                 return Ok(Next::Done);
@@ -868,8 +868,7 @@ async fn next_with_clients(
         if instructions_fixed { snapshot.ensure_context_tx(&tx,&now())?; }
         snapshot.selection=history::selection_revision(&tx, &thread, history::ThreadScope::Any)?;
         snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
-        if !had_turn { clock.record_execution(db, &thread); }
-        clock.record_committed(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id));
+        clock.record_lifecycle_commit(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()), None);
         wait_wakes.publish(keys);Ok(Next::Ready(Box::new(snapshot)))
     }).await.map_err(storage_error);
     if matches!(result, Ok(Next::Done | Next::Ready(_))) {
@@ -920,8 +919,7 @@ async fn recover_preparation(
         let recovered = recover_turn_tx(&tx,&thread,&run,&turn,generation,&error)?;
         tx.commit()?;
         if recovered {
-            clock.record_execution(db, &thread);
-            clock.record_committed_recovery(&thread, |id| super::db::committed_summary(db, id));
+            clock.record_committed_recovery(db, &thread);
             wait_wakes.publish(Key::recovery(thread, run, turn.clone()));
         }
         Ok(recovered.then_some(turn))
@@ -1092,8 +1090,7 @@ async fn recover_with_observation(
                 reply_clock.push_attempt_end(&snapshot.thread, attempt, shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted, None, agent_report.and_then(|report| report.reason));
             }
             reply_clock.retire_turn_reply(&snapshot.thread, &snapshot.turn);
-            reply_clock.record_execution(db, &snapshot.thread);
-            reply_clock.record_committed_recovery(&snapshot.thread, |id| super::db::committed_summary(db, id));
+            reply_clock.record_committed_recovery(db, &snapshot.thread);
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok(recovered)
         })
@@ -1283,6 +1280,7 @@ async fn try_drain_and_stop(
                 report.as_ref(),
             )?;
             let settled = committed.clone();
+            let mut execution = super::thread_execution::Effects::default();
             let mut wakes = Vec::new();
             for (run, _) in &owned {
                 wakes.extend(super::reply::terminal_tx(
@@ -1290,14 +1288,16 @@ async fn try_drain_and_stop(
                     run,
                     &now(),
                     &mut keys,
-                    &mut committed,
+                    (&mut committed, &mut execution),
                 )?);
             }
             tx.commit()?;
-            clock.record_execution_effects(db, settled.iter().map(String::as_str), &keys);
-            clock.record_committed(committed.iter().map(String::as_str), |id| {
-                super::db::committed_summary(db, id)
-            });
+            clock.record_lifecycle_commit(
+                db,
+                committed.iter().map(String::as_str),
+                settled.iter().map(String::as_str).chain(execution.iter()),
+                None,
+            );
             wait_wakes.publish(keys);
             Ok(wakes)
         })
@@ -1316,6 +1316,7 @@ fn publish_saved_tail(
     node: &str,
     append: Option<history::SelectedAppend>,
     saved_reply: Option<super::change_clock::SavedReplyEnd<'_>>,
+    execution_changed: bool,
 ) {
     clock.record_with_history(
         [thread],
@@ -1324,6 +1325,7 @@ fn publish_saved_tail(
         Some(thread),
         saved_reply,
         || append?.image(db, thread, node),
+        execution_changed.then_some((db, thread)),
     );
 }
 
@@ -1362,7 +1364,7 @@ async fn save_tool_result(
             tx.execute("UPDATE delivery SET state='processed' WHERE event_id=?1 AND recipient_id=?2",params![format!("shell-ended-{execution}"),snapshot.run])?;
         }
         tx.commit()?;
-        publish_saved_tail(&clock, db, &snapshot.thread, &node, Some(append), None);
+        publish_saved_tail(&clock, db, &snapshot.thread, &node, Some(append), None, false);
         Ok(())}).await.map_err(storage_error)?;
     // Shell collection can notify before this canonical result exists. Publish
     // its own committed history change even when the next HTTP sends no bytes.

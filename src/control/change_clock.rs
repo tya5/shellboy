@@ -368,9 +368,10 @@ impl ChangeClock {
         threads: impl IntoIterator<Item = &'a str>,
         project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
     ) {
-        self.record_with_history(threads, project, None, None, None, || None);
+        self.record_with_history(threads, project, None, None, None, || None, None);
     }
 
+    #[cfg(test)]
     pub(crate) fn record_committed_named<'a>(
         &self,
         threads: impl IntoIterator<Item = &'a str>,
@@ -386,17 +387,23 @@ impl ChangeClock {
             None,
             || None,
             Some((db, batch)),
+            None,
         );
     }
 
-    pub(super) fn record_committed_recovery(
-        &self,
-        thread: &str,
-        project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
-    ) {
-        self.record_with_history([thread], project, Some(thread), None, None, || None);
+    pub(super) fn record_committed_recovery(&self, db: &rusqlite::Connection, thread: &str) {
+        self.record_with_history(
+            [thread],
+            |id| super::db::committed_summary(db, id),
+            Some(thread),
+            None,
+            None,
+            || None,
+            Some((db, thread)),
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn record_with_history<'a>(
         &self,
         threads: impl IntoIterator<Item = &'a str>,
@@ -405,6 +412,7 @@ impl ChangeClock {
         history_thread: Option<&str>,
         saved_reply: Option<SavedReplyEnd<'_>>,
         project_history: impl FnOnce() -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
+        execution: Option<(&rusqlite::Connection, &'a str)>,
     ) {
         self.record_effects(
             threads,
@@ -414,6 +422,26 @@ impl ChangeClock {
             saved_reply,
             project_history,
             None,
+            execution.map(|(db, thread)| (db, vec![thread])),
+        );
+    }
+
+    pub(crate) fn record_lifecycle_commit<'a>(
+        &self,
+        db: &rusqlite::Connection,
+        threads: impl IntoIterator<Item = &'a str>,
+        execution: impl IntoIterator<Item = &'a str>,
+        named: Option<&super::named_requests::Batch>,
+    ) {
+        self.record_effects(
+            threads,
+            |id| super::db::committed_summary(db, id),
+            None,
+            None,
+            None,
+            || None,
+            named.map(|batch| (db, batch)),
+            Some((db, execution.into_iter().collect())),
         );
     }
 
@@ -427,14 +455,23 @@ impl ChangeClock {
         saved_reply: Option<SavedReplyEnd<'_>>,
         project_history: impl FnOnce() -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
         named: Option<(&rusqlite::Connection, &super::named_requests::Batch)>,
+        execution: Option<(&rusqlite::Connection, Vec<&'a str>)>,
     ) {
         let mut seen = std::collections::HashSet::new();
-        let changes: Vec<_> = threads.into_iter().filter(|id| seen.insert(*id)).collect();
+        let affected = execution
+            .as_ref()
+            .map(|(_, ids)| ids.as_slice())
+            .unwrap_or_default();
+        let changes: Vec<_> = threads
+            .into_iter()
+            .chain(affected.iter().copied())
+            .filter(|id| seen.insert(*id))
+            .collect();
         let named = named.filter(|(_, batch)| !batch.recipients().is_empty());
         if changes.is_empty() && named.is_none() {
             return;
         }
-        let (audience, selected, history, named_audience) = {
+        let (audience, selected, history, named_audience, execution_audience) = {
             let inner = self.lock();
             // If this unit overruns the clock horizon, these waiters will resync.
             let recovery =
@@ -476,7 +513,27 @@ impl ChangeClock {
                     (!readers.is_empty()).then_some((name, readers))
                 })
                 .collect::<Vec<_>>();
-            (audience, selected, history, named_audience)
+            let execution_audience = changes
+                .iter()
+                .enumerate()
+                .filter(|(_, thread)| affected.contains(thread))
+                .filter_map(|(offset, thread)| {
+                    let readers = self.wakes.execution_audience(thread, |scope| {
+                        scope.after >= inner.execution_floor
+                            && inner
+                                .proposed_summary_page(self.cap, scope, &changes, &seen, recovery)
+                                .contains(&offset)
+                    });
+                    (!readers.is_empty()).then_some((*thread, readers))
+                })
+                .collect::<Vec<_>>();
+            (
+                audience,
+                selected,
+                history,
+                named_audience,
+                execution_audience,
+            )
         };
         // No SQLite I/O under either lock. Recheck coverage before offering.
         let offered: Vec<_> = selected
@@ -500,8 +557,25 @@ impl ChangeClock {
                 Some((name, readers, Arc::new(batch.offer(db, name)?)))
             })
             .collect();
+        let execution_offers: HashMap<_, _> = execution_audience
+            .into_iter()
+            .filter_map(|(thread, readers)| {
+                let (db, _) = execution.as_ref()?;
+                let execution = super::thread_execution::project(db, thread)
+                    .ok()
+                    .flatten()?;
+                Some((
+                    thread,
+                    (
+                        readers,
+                        Arc::new(ThreadExecutionChange::Current { execution }),
+                    ),
+                ))
+            })
+            .collect();
         let mut inner = self.lock();
         let old_floor = inner.floor;
+        let old_execution_floor = inner.execution_floor;
         let old_named_eviction = inner.named_evicted_through;
         let mut keys = vec![Key::Changed(None)];
         let mut end_floor = 0;
@@ -542,6 +616,25 @@ impl ChangeClock {
                 self.mark_recovery(&mut inner, id, seq);
             }
             keys.push(Key::Changed(Some(id.into())));
+            if affected.contains(&id) {
+                inner.mark_execution(self.cap, id, seq);
+                keys.push(Key::Execution(id.into()));
+            }
+        }
+        for (thread, (readers, image)) in execution_offers {
+            if let Some(&(seq, _)) = inner.execution_marks.get(thread) {
+                self.wakes.offer_execution(readers, seq, image, |scope| {
+                    let (cutoff, _) =
+                        inner.page_cutoff(scope.after, &scope.filter, scope.output, None);
+                    !inner.cursor_expired(scope.after, scope.text)
+                        && !inner.splits_membership_fact(scope.after, cutoff, &scope.filter)
+                        && inner.execution_coverage(thread, scope.after, cutoff)
+                            == NamedCoverage::Eligible(seq)
+                });
+            }
+        }
+        if inner.execution_floor > old_execution_floor {
+            keys.push(Key::ExecutionCoverage);
         }
         if let Some((_, batch)) = named {
             inner.seq += 1;
@@ -596,64 +689,6 @@ impl ChangeClock {
         }
         drop(inner);
         self.wakes.publish_clock(keys, floor, end_floor);
-    }
-
-    pub(crate) fn record_execution_effects<'a>(
-        &self,
-        db: &rusqlite::Connection,
-        explicit: impl IntoIterator<Item = &'a str>,
-        keys: &'a [Key],
-    ) {
-        let mut seen = std::collections::HashSet::new();
-        for thread in explicit
-            .into_iter()
-            .chain(keys.iter().filter_map(|key| match key {
-                Key::Execution(thread) => Some(thread.as_str()),
-                _ => None,
-            }))
-        {
-            if seen.insert(thread) {
-                self.record_execution(db, thread);
-            }
-        }
-    }
-
-    /// Called before releasing the committed writer lane. The clock stores only marks;
-    /// the already armed exact audience can receive the image for this cut.
-    pub(super) fn record_execution(&self, db: &rusqlite::Connection, thread: &str) {
-        let key = Key::Execution(thread.into());
-        let readers = {
-            let _cut = self.lock();
-            self.wakes.execution_audience(&key)
-        };
-        let body = if readers.is_empty() {
-            None
-        } else {
-            super::thread_execution::project(db, thread)
-                .ok()
-                .flatten()
-                .map(|execution| Arc::new(ThreadExecutionChange::Current { execution }))
-        };
-        let mut inner = self.lock();
-        inner.seq += 1;
-        let seq = inner.seq;
-        let previous = inner.execution_marks.get(thread).map_or(0, |p| p.0);
-        inner.execution_marks.insert(thread.into(), (seq, previous));
-        inner.execution_order.remove(&previous);
-        inner.execution_order.insert(seq, thread.into());
-        let mut keys = vec![key];
-        if inner.execution_order.len() > self.cap
-            && let Some((evicted, id)) = inner.execution_order.pop_first()
-        {
-            inner.execution_marks.remove(&id);
-            inner.execution_floor = evicted;
-            keys.push(Key::ExecutionCoverage);
-        }
-        if let Some(body) = body {
-            self.wakes.offer_execution(readers, seq, body);
-        }
-        drop(inner);
-        self.wakes.publish(keys);
     }
 
     fn mark_thread(&self, inner: &mut Inner, thread: &str, preserves_active: bool) -> u64 {
@@ -1418,17 +1453,13 @@ impl ChangeClock {
                     thread_id: thread.clone(),
                 })
             };
-            if after < inner.execution_floor {
-                return Some(gap());
+            match inner.execution_coverage(thread, after, *cursor) {
+                NamedCoverage::Unchanged => None,
+                NamedCoverage::Eligible(seq) => {
+                    Some(subscription.execution_snapshot(seq).unwrap_or_else(gap))
+                }
+                NamedCoverage::Gap => Some(gap()),
             }
-            let (latest, previous) = *inner.execution_marks.get(thread)?;
-            if latest > *cursor && previous > after && *cursor > after {
-                return Some(gap());
-            }
-            if latest <= after || latest > *cursor {
-                return None;
-            }
-            Some(subscription.execution_snapshot(latest).unwrap_or_else(gap))
         });
         SubscribedPage {
             poll,
@@ -1447,6 +1478,39 @@ enum NamedCoverage {
 }
 
 impl Inner {
+    fn mark_execution(&mut self, cap: usize, thread: &str, seq: u64) {
+        let previous = self.execution_marks.get(thread).map_or(0, |p| p.0);
+        self.execution_marks.insert(thread.into(), (seq, previous));
+        self.execution_order.remove(&previous);
+        self.execution_order.insert(seq, thread.into());
+        if self.execution_order.len() > cap
+            && let Some((evicted, id)) = self.execution_order.pop_first()
+        {
+            self.execution_marks.remove(&id);
+            self.execution_floor = evicted;
+        }
+    }
+
+    fn execution_coverage(&self, thread: &str, after: u64, cutoff: u64) -> NamedCoverage {
+        if after < self.execution_floor {
+            return NamedCoverage::Gap;
+        }
+        match self.execution_marks.get(thread).copied() {
+            Some((latest, _)) if after < latest && latest <= cutoff => {
+                NamedCoverage::Eligible(latest)
+            }
+            Some((latest, previous))
+                if latest > cutoff && after < previous && previous <= cutoff =>
+            {
+                NamedCoverage::Eligible(previous)
+            }
+            Some((latest, previous)) if latest > cutoff && previous > cutoff && cutoff > after => {
+                NamedCoverage::Gap
+            }
+            _ => NamedCoverage::Unchanged,
+        }
+    }
+
     fn named_coverage(&self, name: &str, after: u64, cutoff: u64) -> NamedCoverage {
         if after < self.named_evicted_through {
             return NamedCoverage::Gap;

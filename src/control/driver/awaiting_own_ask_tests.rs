@@ -210,7 +210,7 @@ impl Fixture {
                     &old,
                     "sweep",
                     &mut Vec::new(),
-                    &mut Vec::new(),
+                    (&mut Vec::new(), &mut Default::default()),
                 )?;
                 let mut cursor = None;
                 loop {
@@ -281,7 +281,7 @@ impl Fixture {
                     &owned[0].0,
                     "stopped",
                     &mut keys,
-                    &mut Vec::new(),
+                    (&mut Vec::new(), &mut Default::default()),
                 )?;
                 tx.commit()?;
                 Ok(())

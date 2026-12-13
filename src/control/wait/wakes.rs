@@ -83,6 +83,15 @@ pub(in crate::control) struct SummaryScope {
     pub output: bool,
 }
 
+fn execution_scope(cursor: &Cursor) -> SummaryScope {
+    SummaryScope {
+        after: cursor.after,
+        text: cursor.text,
+        filter: cursor.change_filter.clone(),
+        output: cursor.include_output,
+    }
+}
+
 pub(in crate::control) type SummaryAudience = HashMap<SummaryScope, Vec<u64>>;
 pub(in crate::control) type KeyedSummaries = HashMap<String, (u64, Arc<ActiveThreadSummary>)>;
 
@@ -309,15 +318,24 @@ impl Wakes {
         }
     }
 
-    pub(in crate::control) fn execution_audience(&self, key: &Key) -> Vec<u64> {
+    pub(in crate::control) fn execution_audience(
+        &self,
+        thread: &str,
+        qualifies: impl Fn(&SummaryScope) -> bool,
+    ) -> Vec<u64> {
         let index = self.0.lock().unwrap();
         index
             .by_key
-            .get(key)
+            .get(&Key::Execution(thread.into()))
             .into_iter()
             .flat_map(|bucket| bucket.keys())
-            .filter(|id| index.cursors.contains_key(id))
             .copied()
+            .filter(|id| {
+                index
+                    .cursors
+                    .get(id)
+                    .is_some_and(|cursor| qualifies(&execution_scope(cursor)))
+            })
             .collect()
     }
 
@@ -326,11 +344,12 @@ impl Wakes {
         readers: Vec<u64>,
         seq: u64,
         image: Arc<shellboy_protocol::event_reply::ThreadExecutionChange>,
+        qualifies: impl Fn(&SummaryScope) -> bool,
     ) {
         let mut index = self.0.lock().unwrap();
         for id in readers {
             if let Some(cursor) = index.cursors.get_mut(&id)
-                && cursor.after < seq
+                && qualifies(&execution_scope(cursor))
             {
                 cursor.execution = Some((seq, image.clone()));
             }
