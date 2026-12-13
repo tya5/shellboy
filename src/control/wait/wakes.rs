@@ -27,7 +27,6 @@ pub(crate) enum Key {
     /// Owner-wide latest-change marks (config, index, retention).
     Marks,
     NamedRequest(String),
-    NamedRequestFloor,
 }
 
 impl Key {
