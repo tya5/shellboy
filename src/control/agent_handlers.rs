@@ -2098,6 +2098,7 @@ mod tests {
                 timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
                 include_text: true, include_reasoning_activity: false, include_output: false,
                     history_thread_ids: Vec::new(),
+                    execution_thread_id: None,
                     named_request_recipient: None,
             });
             let (baseline, _) = invoke(events(&competing_thread, None), None).await;

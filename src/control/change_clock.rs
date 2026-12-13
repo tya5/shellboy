@@ -22,8 +22,8 @@ use shellboy_protocol::event_reply::EventOutput;
 use shellboy_protocol::event_reply::EventReasoningActivity;
 use shellboy_protocol::event_reply::EventRecoveryTransition;
 use shellboy_protocol::event_reply::EventShellPlacementChange;
-use shellboy_protocol::event_reply::{EventTextDelta, NamedRequestChanges};
 use shellboy_protocol::event_reply::ThreadExecutionChange;
+use shellboy_protocol::event_reply::{EventTextDelta, NamedRequestChanges};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, Mutex},
@@ -41,6 +41,12 @@ pub(super) struct SavedReplyEnd<'a> {
 
 pub(super) type ThreadChange = (String, u64);
 pub(super) type SummaryOffers = HashMap<u64, Arc<ActiveThreadSummary>>;
+pub(super) struct SubscribedPage {
+    pub poll: Option<Poll>,
+    pub summaries: SummaryOffers,
+    pub named: Option<Arc<NamedRequestChanges>>,
+    pub execution: Option<Arc<ThreadExecutionChange>>,
+}
 // A hard count bound. Eviction advances the live cursor floor so clients resync
 // from saved history instead of guessing which attempt was discarded.
 const MAX_ATTEMPT_ENDS: usize = 256;
@@ -1357,12 +1363,7 @@ impl ChangeClock {
         after: u64,
         args: &crate::protocol::EventsWaitArgs,
         subscription: &super::wait::wakes::Subscription,
-    ) -> (
-        Option<Poll>,
-        SummaryOffers,
-        Option<Arc<NamedRequestChanges>>,
-        Option<Arc<ThreadExecutionChange>>,
-    ) {
+    ) -> SubscribedPage {
         let inner = self.lock();
         let poll = inner.poll(
             after,
@@ -1409,7 +1410,9 @@ impl ChangeClock {
             }
         });
         let execution = args.execution_thread_id.as_ref().and_then(|thread| {
-            let Some(Poll::Ready { cursor, .. }) = &poll else { return None; };
+            let Some(Poll::Ready { cursor, .. }) = &poll else {
+                return None;
+            };
             let gap = || {
                 Arc::new(ThreadExecutionChange::Gap {
                     thread_id: thread.clone(),
@@ -1427,7 +1430,12 @@ impl ChangeClock {
             }
             Some(subscription.execution_snapshot(latest).unwrap_or_else(gap))
         });
-        (poll, offers, named, execution)
+        SubscribedPage {
+            poll,
+            summaries: offers,
+            named,
+            execution,
+        }
     }
 }
 

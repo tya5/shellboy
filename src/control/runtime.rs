@@ -1331,9 +1331,14 @@ impl Control {
             let notified = subscription.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let (poll, summaries, named_request_changes, execution) =
-                self.change_clock
-                    .poll_subscribed(after.seq, &args, &subscription);
+            let super::change_clock::SubscribedPage {
+                poll,
+                summaries,
+                named: named_request_changes,
+                execution,
+            } = self
+                .change_clock
+                .poll_subscribed(after.seq, &args, &subscription);
             match poll {
                 None => unreachable!("registered cursor cannot be ahead of this clock"),
                 Some(Poll::Resync {
@@ -1678,20 +1683,16 @@ mod cancel_tests {
             "timeout_ms": timeout
         })).unwrap())
             };
-        let arm = |command: Command| {
+        let subscribe = |command: Command| {
+            let Command::EventsWait(args) = &command else {
+                unreachable!()
+            };
+            let admitted = control.observe_events_wait_admission(args.clone());
             let control = control.clone();
-            async move {
-                let Command::EventsWait(args) = &command else {
-                    unreachable!()
-                };
-                let admitted = control.observe_events_wait_admission(args.clone());
-                let pending = tokio::spawn(async move { rpc(&control, command).await });
-                watchdog("selected execution native wait armed", admitted)
-                    .await
-                    .unwrap()
-                    .unwrap();
-                pending
-            }
+            (
+                admitted,
+                tokio::spawn(async move { rpc(&control, command).await }),
+            )
         };
         let send = |thread: &str| {
             Command::MessageSend(
@@ -1707,7 +1708,12 @@ mod cancel_tests {
         let _held_other = incoming(&mut requests).await;
         let quiet = rpc(&control, wait(&idle["change_cursor"], 0)).await;
         assert!(quiet.get("execution_change").is_none(), "{quiet}");
-        let pending = arm(wait(&quiet["change_cursor"], WATCHDOG.as_secs() * 2_000)).await;
+        let (admitted, pending) =
+            subscribe(wait(&quiet["change_cursor"], WATCHDOG.as_secs() * 2_000));
+        watchdog("selected execution native wait armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
         let accepted = rpc(&control, send(&thread)).await;
         let started = watchdog(
             "selected execution image reached the native waiter",
@@ -1726,21 +1732,39 @@ mod cancel_tests {
             gap["execution_change"],
             json!({"status":"gap", "thread_id":thread})
         );
+        // Provider admission follows the committed attempt mark. Fence after that
+        // mark so the next native page witnesses the recovery mutation, not admission.
+        let (_, provider) = incoming(&mut requests).await;
         let repaired = rpc(&control, baseline()).await;
         assert_eq!(repaired["execution"], running);
-        let (_, provider) = incoming(&mut requests).await;
-        let pending = arm(wait(&repaired["change_cursor"], WATCHDOG.as_secs() * 2_000)).await;
+        let (admitted, pending) =
+            subscribe(wait(&repaired["change_cursor"], WATCHDOG.as_secs() * 2_000));
+        watchdog("selected execution native wait armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
         provider.send(json!({"status":"failed", "error":{"code":"invalid_request_error", "message":"synthetic recovery"}})).unwrap();
         let recovery = watchdog("selected execution exposes committed recovery", pending)
             .await
             .unwrap()
             .unwrap();
         let recovering = &recovery["execution_change"]["execution"];
-        assert_eq!(recovering["run_id"], running["run_id"]);
+        assert_eq!(recovering["run_id"], running["run_id"], "{recovery}");
         assert_eq!(recovering["turn_id"], running["turn_id"]);
         assert_eq!(recovering["recovering"], true);
-        assert_eq!(rpc(&control, baseline()).await["execution"], *recovering);
-        let pending = arm(wait(&recovery["change_cursor"], WATCHDOG.as_secs() * 2_000)).await;
+        assert!(recovering["recovery_reason"].is_string(), "{recovery}");
+        // The same-cut read also fences the legacy recovery notification, which
+        // may be published immediately after the execution replacement.
+        let saved_recovery = rpc(&control, baseline()).await;
+        assert_eq!(saved_recovery["execution"], *recovering);
+        let (admitted, pending) = subscribe(wait(
+            &saved_recovery["change_cursor"],
+            WATCHDOG.as_secs() * 2_000,
+        ));
+        watchdog("selected execution native wait armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
         rpc(
             &control,
             Command::RunRetry(
@@ -1755,7 +1779,10 @@ mod cancel_tests {
         .await
         .unwrap()
         .unwrap();
-        assert_eq!(resumed["execution_change"]["execution"], running);
+        assert_eq!(
+            resumed["execution_change"]["execution"], running,
+            "{resumed}"
+        );
         control.shutdown().await.unwrap();
         owner.db.shutdown().await.unwrap();
         serving.abort();
@@ -1978,6 +2005,8 @@ base_url="http://127.0.0.1:1"
         filtered: bool,
     ) -> EventsWaitArgs {
         EventsWaitArgs {
+            execution_thread_id: None,
+
             change_cursor: cursor.map(|page| page["change_cursor"].as_str().unwrap().into()),
             named_request_recipient: recipient.map(str::to_owned),
             thread_ids: if filtered {
@@ -2237,7 +2266,9 @@ base_url="http://127.0.0.1:1"
                 text: "Choose a direction".into(),
             }))
         };
+
         let wait = |page: &Value, name: &str, timeout_ms| EventsWaitArgs {
+            execution_thread_id: None,
             change_cursor: Some(page["change_cursor"].as_str().unwrap().into()),
             thread_ids: vec![],
             timeout_ms,
