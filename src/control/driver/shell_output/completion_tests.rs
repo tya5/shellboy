@@ -1,7 +1,7 @@
 use super::*;
 use crate::control::{
+    model_fixture::{answer, fixture, incoming, rpc, start, tool},
     output::ShellOutputReader,
-    shell_lifecycle_tests::{answer, fixture, incoming, rpc, start, tool},
 };
 use crate::protocol::{Command, ExecutionTarget};
 use rusqlite::OptionalExtension;

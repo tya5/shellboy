@@ -1,6 +1,6 @@
 //! Real pipe/DB boundaries distinguish process success from missing output.
 use super::*;
-use crate::control::shell_lifecycle_tests::{answer, fixture_with_settings, incoming, start, tool};
+use crate::control::model_fixture::{answer, fixture_with_settings, incoming, start, tool};
 use rusqlite::OptionalExtension;
 
 fn is_recorded_initial_stdin_failure(part: &str) -> bool {
