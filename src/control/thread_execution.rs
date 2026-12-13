@@ -41,3 +41,22 @@ pub(super) fn project(db: &Connection, thread: &str) -> rusqlite::Result<Option<
         (serde_json::to_vec(&image).ok()?.len() <= MAX_IMAGE_BYTES).then_some(image)
     }))
 }
+
+/// Identity changes saved by the transaction, separate from observer wake routing.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Effects(Vec<String>);
+
+impl Effects {
+    pub(crate) fn record(&mut self, thread: String) {
+        self.0.push(thread);
+    }
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+}
+
+impl From<String> for Effects {
+    fn from(thread: String) -> Self {
+        Self(vec![thread])
+    }
+}

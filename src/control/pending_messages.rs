@@ -20,7 +20,10 @@ pub(crate) fn cancel_tx(
     caller: Option<&Origin>,
     at: &str,
     keys: &mut Vec<super::wait::wakes::Key>,
-    named_requests: &mut super::named_requests::Batch,
+    (named_requests, execution): (
+        &mut super::named_requests::Batch,
+        &mut super::thread_execution::Effects,
+    ),
 ) -> Result<(MessageCancelResult, Vec<String>), StorageError> {
     use MessageCancelOutcome::*;
     let actor = caller
@@ -107,7 +110,7 @@ pub(crate) fn cancel_tx(
                 at,
                 &actor,
                 !to_human,
-                (&mut changed, keys),
+                (&mut changed, execution),
             )? {
                 named_requests.record(super::named_requests::Effect::from_identity(
                     message,
@@ -163,7 +166,7 @@ pub(crate) fn cancel_tx(
                 at,
                 &actor,
                 false,
-                (&mut changed, keys),
+                (&mut changed, execution),
             )?
         {
             // A reply that already won its receipt CAS keeps the question eligible for admission.
@@ -181,7 +184,7 @@ pub(crate) fn cancel_tx(
                 at,
                 &actor,
                 false,
-                (&mut changed, keys),
+                (&mut changed, execution),
             )?
         {
             named_requests.record(super::named_requests::Effect::from_identity(

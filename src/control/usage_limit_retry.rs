@@ -175,7 +175,7 @@ pub(super) async fn drive(
             let result = step(&tx, now())?;
             tx.commit()?;
             if let Step::Admitted(thread, keys) = &result {
-                clock.record_execution(db, thread);
+                clock.record_lifecycle_commit(db, [], [thread.as_str()], None);
                 wakes.publish(
                     keys.iter()
                         .cloned()

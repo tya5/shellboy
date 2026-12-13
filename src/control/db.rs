@@ -116,7 +116,7 @@ pub(crate) fn draft_send_fingerprint(
 #[derive(Debug, Clone, Default)]
 pub struct MutationResult {
     pub(super) named_requests: super::named_requests::Batch,
-    pub(super) execution_threads: Vec<String>,
+    pub(super) execution_threads: super::thread_execution::Effects,
     pub(super) wait_keys: Vec<super::wait::wakes::Key>,
     /// A committed lifecycle transition that rejects the requested action.
     pub(super) committed_error: Option<ApiError>,
@@ -1616,20 +1616,14 @@ impl Store {
         connection: &Connection,
         effects: &MutationResult,
     ) {
-        self.change_clock.record_execution_effects(
+        self.change_clock.record_lifecycle_commit(
             connection,
+            effects.committed_keys(),
             effects
                 .execution_threads
                 .iter()
-                .chain(&effects.deleted_threads)
-                .map(String::as_str),
-            &effects.wait_keys,
-        );
-        self.change_clock.record_committed_named(
-            effects.committed_keys(),
-            |thread| committed_summary(connection, thread),
-            connection,
-            &effects.named_requests,
+                .chain(effects.deleted_threads.iter().map(String::as_str)),
+            Some(&effects.named_requests),
         );
     }
 
@@ -2044,16 +2038,18 @@ impl Store {
             Command::MessageCancel(args) => {
                 let mut keys = Vec::new();
                 let mut named_requests = super::named_requests::Batch::default();
+                let mut execution_threads = super::thread_execution::Effects::default();
                 let (cancelled, changed) = super::pending_messages::cancel_tx(
                     tx,
                     args,
                     caller,
                     now,
                     &mut keys,
-                    &mut named_requests,
+                    (&mut named_requests, &mut execution_threads),
                 )
                 .map_err(StorageError::into_api_error)?;
                 let mut result = MutationResult::value(cancelled)?;
+                result.execution_threads = execution_threads;
                 result.wait_keys = keys;
                 result.named_requests = named_requests;
                 result.changed_threads = changed;
@@ -2899,7 +2895,7 @@ impl Store {
                 Assignment::NewRun | Assignment::NewTurn
             )
         {
-            result.execution_threads.push(id.clone());
+            result.execution_threads.record(id.clone());
         }
         if matches!(
             accepted.assignment,
@@ -3393,7 +3389,7 @@ pub(crate) fn recovery_rewind_tx(
     }
     super::state::stop_drained_run_tx(tx, run, thread, &mut result.wait_keys)
         .map_err(StorageError::into_api_error)?;
-    result.execution_threads.push(thread.to_owned());
+    result.execution_threads.record(thread.to_owned());
     let terminal: (String, i64) = tx
         .query_row(
             "SELECT state,generation FROM turn WHERE id=?1 AND run_id=?2",
@@ -3432,7 +3428,7 @@ pub(crate) fn recovery_rewind_tx(
         run,
         now,
         &mut result.wait_keys,
-        &mut result.changed_threads,
+        (&mut result.changed_threads, &mut result.execution_threads),
     )
     .map_err(sql_error)?;
     Ok(result)
@@ -3984,7 +3980,7 @@ fn retry_run(
         result: serde_json::to_value(run_details(tx, id)?).unwrap(),
         changed_threads: vec![],
         summary_parents: vec![],
-        execution_threads: vec![details.thread_id.clone()],
+        execution_threads: details.thread_id.clone().into(),
         quiet_wake_threads: vec![details.thread_id],
         stop_runs: vec![],
         deleted_threads: vec![],
@@ -4181,12 +4177,13 @@ pub(super) fn delete_targets_effects(
     let mut keys = Vec::new();
     let mut committed = Vec::new();
     let mut named_requests = super::named_requests::Batch::default();
+    let mut execution_threads = super::thread_execution::Effects::default();
     let reply_wakes = super::reply::deleted_threads_tx(
         tx,
         targets,
         now,
         &mut keys,
-        &mut committed,
+        (&mut committed, &mut execution_threads),
         &mut named_requests,
     )
     .map_err(sql_error)?;
@@ -4204,6 +4201,7 @@ pub(super) fn delete_targets_effects(
     // A receipt replay returns its saved value without repeating the effects.
     result.wait_keys = keys;
     result.named_requests = named_requests;
+    result.execution_threads = execution_threads;
     result.wait_keys.extend(
         targets
             .iter()
