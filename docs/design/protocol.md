@@ -933,8 +933,8 @@ The adopted [reply design](reply-expected-messages.md) adds `message.ask` (repla
 A named Inbox can opt in to committed request facts. On the first unfiltered
 awaiting page for an exact `to` name, `message.list` accepts
 `include_change_cursor: true`. The resulting `change_cursor` fences that
-committed page, not its continuation; the ordered rows add `thread_id` and
-`order_key` (the existing creation timestamp and receipt tie breaker).
+committed page, not its continuation. Named rows on every page include
+`thread_id` and `order_key` (the existing creation timestamp and receipt tie breaker).
 
 Pass that event cursor and the same exact `named_request_recipient` on
 `events.wait`. A `named_request_changes` offer contains at most 64 facts

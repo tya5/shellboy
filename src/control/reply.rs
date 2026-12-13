@@ -100,14 +100,12 @@ fn list_sql(index: &str, state: &str, predicate: &str) -> String {
 
 pub(super) const INBOX_COLUMNS: &str = "r.created_at,r.id,r.message_node_id,r.target_thread_id,json_extract(r.result_json,'$.ask_name'),r.sender_json,n.payload_json,json_extract(r.result_json,'$.reply'),json_extract(r.result_json,'$.answer_schema')";
 
-pub(super) fn inbox_row(
-    row: &rusqlite::Row<'_>,
-    include_order: bool,
-) -> rusqlite::Result<(String, String, Value)> {
+pub(super) fn inbox_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String, Value)> {
     let time: String = row.get(0)?;
     let id: String = row.get(1)?;
     let thread: String = row.get(3)?;
     let name: Option<String> = row.get(4)?;
+    let named = name.is_some();
     let sender = crate::protocol::sender::from_saved(Some(&row.get::<_, String>(5)?));
     let payload: Option<String> = row.get(6)?;
     let excerpt = payload
@@ -121,7 +119,7 @@ pub(super) fn inbox_row(
     {
         item["answer_schema"] = json!(schema);
     }
-    if include_order {
+    if named {
         item["thread_id"] = json!(thread);
         item["order_key"] = json!([time, id]);
     }
@@ -313,10 +311,7 @@ pub(super) fn list_asks(
         if let Some(value) = &value {
             params.push(value);
         }
-        stmt.query_map(params.as_slice(), |row| {
-            inbox_row(row, args.include_change_cursor)
-        })?
-        .collect()
+        stmt.query_map(params.as_slice(), inbox_row)?.collect()
     };
     let mut rows = read().map_err(|error| crate::app::storage_error(error.into()))?;
     let next_cursor = if rows.len() > args.limit as usize {

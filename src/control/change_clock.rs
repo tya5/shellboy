@@ -110,7 +110,6 @@ struct Inner {
     by_seq: BTreeMap<u64, String>,
     named_by_recipient: HashMap<String, (u64, u64)>,
     named_by_seq: BTreeMap<(u64, String), ()>,
-    named_floor: u64,
     // When the latest Thread notice preserves membership, remember the last relevant mark.
     active_before_notice: HashMap<String, u64>,
     /// Latest committed-output sequence per execution, with its Thread.
@@ -459,7 +458,6 @@ impl ChangeClock {
                             !more
                                 && !inner.cursor_expired(after, text)
                                 && !inner.splits_membership_fact(after, cutoff, filter)
-                                && after >= inner.named_floor
                                 && inner
                                     .named_by_recipient
                                     .get(name)
@@ -538,7 +536,6 @@ impl ChangeClock {
         if let Some((_, batch)) = named {
             inner.seq += 1;
             let seq = inner.seq;
-            let old_named_floor = inner.named_floor;
             for name in batch.recipients() {
                 let previous = inner
                     .named_by_recipient
@@ -556,10 +553,8 @@ impl ChangeClock {
                     break;
                 };
                 inner.named_by_recipient.remove(&name);
-                inner.named_floor = inner.named_floor.max(at);
-            }
-            if inner.named_floor != old_named_floor {
-                keys.push(Key::NamedRequestFloor);
+                // A discarded mark is licensed only by ordinary cursor expiry.
+                inner.floor = inner.floor.max(at);
             }
             for (name, readers, page) in named_offers {
                 if let Some(&(at, previous)) = inner.named_by_recipient.get(name) {
@@ -568,7 +563,6 @@ impl ChangeClock {
                             let (cutoff, _) = inner.page_cutoff(after, filter, output, None);
                             at <= cutoff
                                 && previous <= after
-                                && after >= inner.named_floor
                                 && !inner.cursor_expired(after, text)
                                 && !inner.splits_membership_fact(after, cutoff, filter)
                         });
@@ -1335,13 +1329,10 @@ impl ChangeClock {
                 gap: true,
                 facts: vec![],
             };
-            if after < inner.named_floor {
-                return Some(gap());
-            }
             let &(latest, previous) = inner.named_by_recipient.get(name)?;
             if previous > after {
                 // Do not cross an earlier mark while its coalesced successor is off-page.
-                return Some(gap());
+                return (previous <= *cursor || latest <= *cursor).then(gap);
             }
             (after < latest && latest <= *cursor)
                 .then(|| subscription.named_snapshot(latest).unwrap_or_else(gap))
@@ -2210,6 +2201,39 @@ mod tests {
         };
         assert_eq!(output.len(), 1);
         assert_eq!(changes.len(), 1);
+    }
+
+    #[test]
+    fn named_mark_eviction_uses_ordinary_cursor_expiry_not_an_inbox_gap() {
+        use crate::protocol::EventsWaitArgs;
+        use shellboy_protocol::event_reply::NamedRequestDisposition::Ignored;
+
+        let clock = ChangeClock::with_capacity(1);
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE receipt(message_node_id TEXT, result_json TEXT);")
+            .unwrap();
+        for name in ["alice", "bob"] {
+            db.execute("INSERT INTO receipt VALUES (?1, json_object('to_human',1,'ask_name',?1,'reply',json_object('state','ignored')))", [name]).unwrap();
+            let mut batch = super::super::named_requests::Batch::default();
+            batch.changed(&db, name, Ignored).unwrap();
+            clock.record_committed_named([], |_| None, &db, &batch);
+        }
+        let args: EventsWaitArgs =
+            serde_json::from_value(serde_json::json!({"named_request_recipient":"other"})).unwrap();
+        let subscription = clock
+            .wakes
+            .subscribe([Key::NamedRequest("other".into()), Key::Marks]);
+        clock.register_wait(&subscription, 1, false, &args).unwrap();
+        let (poll, _, named) = clock.poll_subscribed(1, &args, &subscription);
+        assert!(matches!(poll, Some(Poll::Ready { cursor: 2, .. })));
+        assert!(named.is_none());
+        let (poll, _, named) = clock.poll_subscribed(0, &args, &subscription);
+        assert!(matches!(poll, Some(Poll::Resync { .. })));
+        assert!(named.is_none());
+        assert!(matches!(
+            clock.poll(0, &[], false, false, false),
+            Some(Poll::Resync { .. })
+        ));
     }
 
     #[test]

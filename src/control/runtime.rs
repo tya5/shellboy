@@ -1287,7 +1287,7 @@ impl Control {
         };
         let mut keys = vec![Key::Marks];
         if let Some(name) = &args.named_request_recipient {
-            keys.extend([Key::NamedRequest(name.clone()), Key::NamedRequestFloor]);
+            keys.push(Key::NamedRequest(name.clone()));
         }
         for thread in threads {
             keys.push(Key::Changed(thread.clone()));
@@ -1813,36 +1813,49 @@ base_url="http://127.0.0.1:1"
         server.abort();
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn named_request_wait_delivers_saved_membership_and_repairs_unoffered_changes() {
-        use super::super::model_fixture::{fixture, rpc};
+        use super::super::model_fixture::{fixture, rpc, start, tool};
         use crate::protocol::{
-            Deliver, MessageAskArgs, MessageIgnoreArgs, MessageListArgs, Origin,
+            Deliver, MessageAskArgs, MessageCancelArgs, MessageIgnoreArgs, MessageListArgs,
+            MessageReplyArgs, Origin, ThreadDeleteArgs, TypedMessageReply,
         };
+        use tokio::io::{AsyncBufReadExt, BufReader};
 
-        let (_root, owner, control, _model, server) = fixture().await;
-        let thread = rpc(
-            &control,
-            Command::ThreadCreate(ThreadCreateArgs {
-                agents: None,
-                connection: None,
-                cwd: None,
-                model: None,
-                effort: None,
-                parent_thread_id: None,
-            }),
-        )
-        .await["thread_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let (_root, owner, control, mut model, server) = fixture().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let thread = start(&control).await;
+        let (_, response) = model.recv().await.unwrap();
+        // The real model shell reports its owner-issued origin. Keeping stdin
+        // open preserves the origin until the authenticated mutations finish.
+        response.send(tool(&format!(r#"bash -c 'exec 3>/dev/tcp/127.0.0.1/{port}; printf "%s\n" "$SHELLBOY_INSTANCE_ID" "$SHELLBOY_THREAD_ID" "$SHELLBOY_RUN_ID" "$SHELLBOY_TURN_ID" "$SHELLBOY_EXECUTION_ID" "$SHELLBOY_ORIGIN_TOKEN" >&3; exec 3>&-; cat'"#))).unwrap();
+        let mut shell = BufReader::new(listener.accept().await.unwrap().0).lines();
         let origin = Origin {
-            instance_id: control.store.instance_id.clone(),
-            thread_id: thread,
-            run_id: "fixture-run".into(),
-            turn_id: "fixture-turn".into(),
-            execution_id: "fixture-execution".into(),
-            token: "fixture".into(),
+            instance_id: shell.next_line().await.unwrap().unwrap(),
+            thread_id: shell.next_line().await.unwrap().unwrap(),
+            run_id: shell.next_line().await.unwrap().unwrap(),
+            turn_id: shell.next_line().await.unwrap().unwrap(),
+            execution_id: shell.next_line().await.unwrap().unwrap(),
+            token: shell.next_line().await.unwrap().unwrap(),
+        };
+        assert_eq!(origin.thread_id, thread);
+        let request_with_origin = |command: Command| {
+            let mut request = Request::new(
+                format!(
+                    "{}:{}",
+                    control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                command,
+            );
+            request.origin = Some(origin.clone());
+            async {
+                let response = control.request(request).await;
+                assert!(response.ok, "{:?}", response.error);
+                response.result.unwrap()
+            }
         };
         let baseline = || {
             rpc(
@@ -1858,25 +1871,16 @@ base_url="http://127.0.0.1:1"
                 }),
             )
         };
-        let ask = |name: &str| {
-            let args = MessageAskArgs {
-                answer_schema: None,
+        let ask = |schema: Option<Value>| {
+            request_with_origin(Command::MessageAsk(MessageAskArgs {
+                answer_schema: schema.map(|value| value.as_object().unwrap().clone()),
                 human: false,
                 sender_label: None,
                 thread_id: None,
-                to: Some(name.into()),
+                to: Some("reviewer".into()),
                 deliver: Deliver::Next,
                 text: "Choose a direction".into(),
-            };
-            let request = Request::new(
-                format!(
-                    "{}:{}",
-                    control.store.operation_epoch.current(),
-                    uuid::Uuid::new_v4()
-                ),
-                Command::MessageAsk(args),
-            );
-            control.store.execute(request, Some(origin.clone()))
+            }))
         };
         let wait = |page: &Value, name: &str, timeout_ms| EventsWaitArgs {
             change_cursor: Some(page["change_cursor"].as_str().unwrap().into()),
@@ -1899,7 +1903,7 @@ base_url="http://127.0.0.1:1"
         let empty = baseline().await;
         let (admitted, pending) = arm(wait(&empty, "reviewer", 30_000));
         admitted.await.unwrap();
-        let request = ask("reviewer").await.unwrap().result;
+        let request = ask(None).await;
         let message = request["message_id"].as_str().unwrap();
         let page = pending.await.unwrap();
         let listed = baseline().await;
@@ -1928,7 +1932,7 @@ base_url="http://127.0.0.1:1"
                 "recipient":"reviewer","message_id":message,"disposition":"ignored"
             }]})
         );
-        let new = ask("reviewer").await.unwrap().result;
+        let new = ask(None).await;
         let missed = rpc(&control, Command::EventsWait(wait(&page, "reviewer", 0))).await;
         assert_eq!(missed["named_request_changes"], json!({"gap":true}));
         let repaired = baseline().await;
@@ -1940,6 +1944,100 @@ base_url="http://127.0.0.1:1"
         )
         .await;
         assert!(quiet.get("named_request_changes").is_none());
+        let schema = json!({"type":"object","title":"Choice","properties":{"choice":{"type":"string","oneOf":[{"const":"review","title":"Review"}]}},"required":["choice"]});
+        let typed = ask(Some(schema)).await;
+        let cancelled = ask(None).await;
+        let deleted = ask(None).await;
+        let paged = |cursor: Option<String>| {
+            rpc(
+                &control,
+                Command::MessageList(MessageListArgs {
+                    reply_state: None,
+                    owed_by_thread_id: None,
+                    asked_by_thread_id: None,
+                    to: Some("reviewer".into()),
+                    limit: 1,
+                    include_change_cursor: cursor.is_none(),
+                    cursor,
+                }),
+            )
+        };
+        let first = paged(None).await;
+        let second = paged(Some(first["next_cursor"].as_str().unwrap().into())).await;
+        assert!(second.get("change_cursor").is_none());
+        let second_row = &second["items"][0];
+        let all = baseline().await;
+        assert_eq!(second_row, &all["items"][1]);
+        assert_eq!(second_row["thread_id"], thread);
+        assert!(second_row["order_key"].is_array());
+        let message_id = |saved: &Value| saved["message_id"].as_str().unwrap().to_owned();
+        let terminal = |page: &Value, message: &Value, disposition: &str| {
+            assert_eq!(
+                page["named_request_changes"],
+                json!({"gap":false,"facts":[{
+                    "recipient":"reviewer", "message_id":message["message_id"], "disposition":disposition
+                }]})
+            );
+        };
+        for (message, command) in [
+            (
+                &new,
+                Command::MessageReply(MessageReplyArgs::Text {
+                    message_id: message_id(&new),
+                    text: "Review it".into(),
+                    sender_label: None,
+                }),
+            ),
+            (
+                &typed,
+                Command::MessageReply(MessageReplyArgs::Typed(TypedMessageReply::Accept {
+                    message_id: message_id(&typed),
+                    answer: json!({"choice":"review"}).as_object().unwrap().clone(),
+                    sender_label: None,
+                })),
+            ),
+        ] {
+            let (admitted, pending) = arm(wait(&baseline().await, "reviewer", 30_000));
+            admitted.await.unwrap();
+            rpc(&control, command).await;
+            terminal(&pending.await.unwrap(), message, "replied");
+        }
+        let (admitted, pending) = arm(wait(&baseline().await, "reviewer", 30_000));
+        admitted.await.unwrap();
+        request_with_origin(Command::MessageCancel(MessageCancelArgs {
+            message_ids: vec![message_id(&cancelled)],
+        }))
+        .await;
+        terminal(&pending.await.unwrap(), &cancelled, "cancelled");
+
+        rpc(
+            &control,
+            Command::RunStop(crate::protocol::RunStopTarget::exact(origin.run_id.clone())),
+        )
+        .await;
+        let settled = WaitArgs {
+            conditions: vec![WaitCondition::RunEnded {
+                run_id: origin.run_id.clone(),
+            }],
+            timeout_ms: 30_000,
+            settlement_cursor: None,
+        };
+        assert_eq!(
+            rpc(&control, Command::Wait(settled)).await["status"],
+            "satisfied"
+        );
+        let (admitted, pending) = arm(wait(&baseline().await, "reviewer", 30_000));
+        admitted.await.unwrap();
+        rpc(
+            &control,
+            Command::ThreadDelete(ThreadDeleteArgs {
+                thread_id: thread,
+                descendants: false,
+                preview_marker: None,
+            }),
+        )
+        .await;
+        terminal(&pending.await.unwrap(), &deleted, "recipient_deleted");
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         server.abort();
