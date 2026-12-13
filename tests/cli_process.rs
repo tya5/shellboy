@@ -669,7 +669,10 @@ fn parser_errors_identify_known_arguments_without_echoing_rejected_values() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cli_message_get_reports_exact_named_recipient_with_reply_state() {
+    use serde_json::json;
     use shellboy::protocol::{Command, Deliver, MessageAskArgs, Origin, Request};
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
 
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
@@ -715,7 +718,9 @@ async fn cli_message_get_reports_exact_named_recipient_with_reply_state() {
         execution_id: "fixture-shell".into(),
         token: "synthetic".into(),
     };
-    for (to, name) in [(Some("bridge-bob"), "bridge-bob"), (None, "human")] {
+    let mut ids = Vec::new();
+    for to in [Some("bridge-bob"), None, Some("still-pending")] {
+        let name = to.unwrap_or("human");
         let accepted = control
             .store
             .execute(
@@ -745,7 +750,78 @@ async fn cli_message_get_reports_exact_named_recipient_with_reply_state() {
         assert_eq!(detail["message_id"], id);
         assert_eq!(detail["named_recipient"], name);
         assert_eq!(detail["reply"]["state"], "pending");
+        ids.push(id.to_owned());
     }
+    let [ref replied, ref ignored, ref pending] = ids[..] else {
+        unreachable!();
+    };
+    let reply = cli(
+        &owner,
+        &[
+            "message",
+            "reply",
+            "--message",
+            replied,
+            "--text",
+            "Synthetic answer",
+        ],
+    )
+    .await;
+    cli(&owner, &["message", "ignore", "--message", ignored]).await;
+
+    let reply_condition = |id: &str| json!({"type":"reply_received", "message_id":id});
+    let batch = json!([
+        reply_condition(pending),
+        reply_condition(ignored),
+        reply_condition(replied)
+    ]);
+    let mut wait = tokio::process::Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .arg("--data-dir")
+        .arg(&owner.loaded.data_dir)
+        .args(["wait", "--conditions-stdin", "--timeout-ms", "0"])
+        .env_remove("SHELLBOY_SOCKET")
+        .env_remove("SHELLBOY_INSTANCE")
+        .env_remove("SHELLBOY_ORIGIN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = wait.stdin.take().unwrap();
+    stdin
+        .write_all(&serde_json::to_vec(&batch).unwrap())
+        .await
+        .unwrap();
+    drop(stdin);
+    let output = wait.wait_with_output().await.unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result = &response["result"];
+    assert_eq!(result["status"], "satisfied");
+    assert_eq!(
+        result["matched"],
+        json!([reply_condition(ignored), reply_condition(replied)])
+    );
+    let conditions = result["snapshot"]["conditions"].as_array().unwrap();
+    let dispositions: Vec<_> = conditions
+        .iter()
+        .map(|condition| (&condition["message_id"], &condition["state"]))
+        .collect();
+    assert_eq!(
+        dispositions,
+        [
+            (&json!(pending), &json!("pending")),
+            (&json!(ignored), &json!("ignored")),
+            (&json!(replied), &json!("replied"))
+        ]
+    );
+    assert!(reply["message_id"].is_string());
+    assert_eq!(conditions[2]["reply_node_id"], reply["message_id"]);
+
     let directed = cli(
         &owner,
         &[
