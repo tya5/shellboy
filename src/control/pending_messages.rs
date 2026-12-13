@@ -107,7 +107,7 @@ pub(crate) fn cancel_tx(
                 at,
                 &actor,
                 !to_human,
-                &mut changed,
+                (&mut changed, &mut keys),
             )? {
                 named_requests.record(super::named_requests::Effect::from_identity(
                     message,
@@ -163,7 +163,7 @@ pub(crate) fn cancel_tx(
                 at,
                 &actor,
                 false,
-                &mut changed,
+                (&mut changed, &mut keys),
             )?
         {
             // A reply that already won its receipt CAS keeps the question eligible for admission.
@@ -174,7 +174,15 @@ pub(crate) fn cancel_tx(
         tx.execute("INSERT INTO draft(id,thread_id,revision,body_json,state,updated_at)VALUES(?1,?2,0,?3,'archived',?4)",params![archive,thread,archived,at])?;
         tx.execute("UPDATE receipt SET state='cancelled',hold_reason=?2,updated_at=?3,result_json=json_set(COALESCE(result_json,'{}'),'$.cancellation',json(?4)) WHERE id=?1",params![receipt,if caller.is_none(){"cancelled_by_human"}else{"cancelled_by_sender"},at,json!({"actor":actor,"at":at,"archive_draft_id":archive}).to_string()])?;
         if reply_cancelled_before_archive
-            || super::reply::cancel_reply_tx(tx, &thread, message, at, &actor, false, &mut changed)?
+            || super::reply::cancel_reply_tx(
+                tx,
+                &thread,
+                message,
+                at,
+                &actor,
+                false,
+                (&mut changed, &mut keys),
+            )?
         {
             named_requests.record(super::named_requests::Effect::from_identity(
                 message,

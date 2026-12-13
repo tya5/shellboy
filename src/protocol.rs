@@ -59,6 +59,7 @@ pub const PROTOCOL_CAPABILITIES: &[&str] = &[
     "events.reasoning_activity",
     "events.thread_summary",
     "events.history_image",
+    "events.thread_execution",
     "history.window.placement",
     "id.resolve",
     "operation.cancel",

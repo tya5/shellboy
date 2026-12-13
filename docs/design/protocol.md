@@ -1726,3 +1726,26 @@ and start again. This detects identity changes, not arbitrary changes beneath an
 unchanged identity; it is not an immutable snapshot. Page capacity comes from the existing `MAX_FRAME_BYTES` minus the encoded
 response envelope, including the returned offset and identity, with room for
 base64 expansion. There is no separate total file cap.
+
+### Selected Thread execution (#650)
+
+Capability `events.thread_execution` enables an exact opt-in for current Run,
+Turn and saved recovery state. Set `thread.get.include_execution` to receive
+`{ execution, change_cursor }` from the same owner writer
+cut. The image gives `thread_id`, current `run_id` (including a stopping Run),
+open `turn_id`, `recovering`, and the saved public `recovery_reason` when
+present. Ordinary `thread.get` instead returns `detail_revision` from the same
+read snapshot as the returned saved settings. The derived held receipt count
+is not execution state. Null IDs in a
+successful image mean absence; a missing, deleted or oversized image cannot
+establish an idle baseline.
+
+Continue on the same `events.wait` cursor with `execution_thread_id` included
+in the explicit `thread_ids` filter. `execution_change` is either `current`
+with a complete replacement `execution` or a scoped `gap` naming the exact
+Thread. A missing extension is not an idle image. Repair a gap, ordinary
+resync or owner change with one fresh exact opt-in `thread.get`. The owner
+retains bounded marks, not replayable bodies; image bytes are offered to the
+already armed reader from the committed writer cut. Limits: one selected
+Thread, 8 KiB encoded execution image, 16 KiB reserved in the existing event
+frame. Startup reconciles prior work before the new owner serves a baseline.

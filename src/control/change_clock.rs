@@ -23,6 +23,7 @@ use shellboy_protocol::event_reply::EventReasoningActivity;
 use shellboy_protocol::event_reply::EventRecoveryTransition;
 use shellboy_protocol::event_reply::EventShellPlacementChange;
 use shellboy_protocol::event_reply::{EventTextDelta, NamedRequestChanges};
+use shellboy_protocol::event_reply::ThreadExecutionChange;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, Mutex},
@@ -58,7 +59,7 @@ const BASE_EVENT_BYTES: usize = MAX_LIVE_TEXT_ATTEMPTS
     + MAX_EVENT_CHANGES * MAX_SUMMARY_BYTES
     + 1024 * 1024;
 const MAX_EVENT_HISTORY_BYTES: usize =
-    MAX_FRAME_BYTES - BASE_EVENT_BYTES - super::named_requests::MAX_NAMED_BYTES;
+    MAX_FRAME_BYTES - BASE_EVENT_BYTES - super::named_requests::MAX_NAMED_BYTES - 16 * 1024;
 
 struct Delta {
     seq: u64,
@@ -107,6 +108,9 @@ struct Inner {
     index_changed_seq: Option<u64>,
     retention_changed_seq: Option<u64>,
     by_thread: HashMap<String, u64>,
+    execution_marks: HashMap<String, (u64, u64)>,
+    execution_order: BTreeMap<u64, String>,
+    execution_floor: u64,
     by_seq: BTreeMap<u64, String>,
     named_by_recipient: HashMap<String, (u64, u64)>,
     named_by_seq: BTreeMap<(u64, String), ()>,
@@ -586,6 +590,64 @@ impl ChangeClock {
         }
         drop(inner);
         self.wakes.publish_clock(keys, floor, end_floor);
+    }
+
+    pub(crate) fn record_execution_effects<'a>(
+        &self,
+        db: &rusqlite::Connection,
+        explicit: impl IntoIterator<Item = &'a str>,
+        keys: &'a [Key],
+    ) {
+        let mut seen = std::collections::HashSet::new();
+        for thread in explicit
+            .into_iter()
+            .chain(keys.iter().filter_map(|key| match key {
+                Key::Execution(thread) => Some(thread.as_str()),
+                _ => None,
+            }))
+        {
+            if seen.insert(thread) {
+                self.record_execution(db, thread);
+            }
+        }
+    }
+
+    /// Called before releasing the committed writer lane. The clock stores only marks;
+    /// the already armed exact audience can receive the image for this cut.
+    pub(super) fn record_execution(&self, db: &rusqlite::Connection, thread: &str) {
+        let key = Key::Execution(thread.into());
+        let readers = {
+            let _cut = self.lock();
+            self.wakes.execution_audience(&key)
+        };
+        let body = if readers.is_empty() {
+            None
+        } else {
+            super::thread_execution::project(db, thread)
+                .ok()
+                .flatten()
+                .map(|execution| Arc::new(ThreadExecutionChange::Current { execution }))
+        };
+        let mut inner = self.lock();
+        inner.seq += 1;
+        let seq = inner.seq;
+        let previous = inner.execution_marks.get(thread).map_or(0, |p| p.0);
+        inner.execution_marks.insert(thread.into(), (seq, previous));
+        inner.execution_order.remove(&previous);
+        inner.execution_order.insert(seq, thread.into());
+        let mut keys = vec![key];
+        if inner.execution_order.len() > self.cap
+            && let Some((evicted, id)) = inner.execution_order.pop_first()
+        {
+            inner.execution_marks.remove(&id);
+            inner.execution_floor = evicted;
+            keys.push(Key::ExecutionCoverage);
+        }
+        if let Some(body) = body {
+            self.wakes.offer_execution(readers, seq, body);
+        }
+        drop(inner);
+        self.wakes.publish(keys);
     }
 
     fn mark_thread(&self, inner: &mut Inner, thread: &str, preserves_active: bool) -> u64 {
@@ -1299,6 +1361,7 @@ impl ChangeClock {
         Option<Poll>,
         SummaryOffers,
         Option<Arc<NamedRequestChanges>>,
+        Option<Arc<ThreadExecutionChange>>,
     ) {
         let inner = self.lock();
         let poll = inner.poll(
@@ -1345,7 +1408,26 @@ impl ChangeClock {
                 NamedCoverage::Gap => Some(gap()),
             }
         });
-        (poll, offers, named)
+        let execution = args.execution_thread_id.as_ref().and_then(|thread| {
+            let Some(Poll::Ready { cursor, .. }) = &poll else { return None; };
+            let gap = || {
+                Arc::new(ThreadExecutionChange::Gap {
+                    thread_id: thread.clone(),
+                })
+            };
+            if after < inner.execution_floor {
+                return Some(gap());
+            }
+            let (latest, previous) = *inner.execution_marks.get(thread)?;
+            if latest > *cursor && previous > after && *cursor > after {
+                return Some(gap());
+            }
+            if latest <= after || latest > *cursor {
+                return None;
+            }
+            Some(subscription.execution_snapshot(latest).unwrap_or_else(gap))
+        });
+        (poll, offers, named, execution)
     }
 }
 
@@ -2827,6 +2909,7 @@ mod tests {
         };
         let reply = serde_json::to_vec(&shellboy_protocol::event_reply::EventsWaitResult {
             named_request_changes: None,
+            execution_change: None,
             status: shellboy_protocol::event_reply::EventsWaitStatus::Changed,
             change_cursor: "c".repeat(MAX_OPAQUE_TOKEN_BYTES),
             changes: changes
@@ -2868,6 +2951,7 @@ mod tests {
             let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
             let command = |after| {
                 Command::EventsWait(EventsWaitArgs {
+                    execution_thread_id: None,
                     change_cursor: after,
                     thread_ids: vec![],
                     timeout_ms: 600_000,
@@ -2936,6 +3020,7 @@ mod tests {
         let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
         let command = |after: Option<String>| {
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: after,
                 thread_ids: vec![],
                 timeout_ms: 0,
@@ -2992,6 +3077,7 @@ mod tests {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
                 Command::EventsWait(EventsWaitArgs {
+                    execution_thread_id: None,
                     change_cursor: after,
                     thread_ids: vec!["t".into()],
                     timeout_ms: 0,
@@ -3035,6 +3121,7 @@ mod tests {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
                 Command::EventsWait(EventsWaitArgs {
+                    execution_thread_id: None,
                     change_cursor: after,
                     thread_ids: vec!["thread".into()],
                     timeout_ms: 3_600_000,
@@ -3077,6 +3164,7 @@ mod tests {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
                 Command::EventsWait(EventsWaitArgs {
+                    execution_thread_id: None,
                     change_cursor: after,
                     thread_ids: vec!["t".into()],
                     timeout_ms: 3_600_000,
@@ -3140,6 +3228,7 @@ mod tests {
             Request::new(
                 uuid::Uuid::new_v4().to_string(),
                 Command::EventsWait(EventsWaitArgs {
+                    execution_thread_id: None,
                     change_cursor: after,
                     thread_ids: vec![thread.to_owned()],
                     timeout_ms: 3_600_000,

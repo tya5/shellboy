@@ -610,7 +610,7 @@ async fn extra_instructions_missing_file_warns_without_blocking_the_run() {
         let warnings = json!([{"path": missing, "reason": "not_found", "hint": "Check the configured instruction file path."}]);
         let details = request(
             &control,
-            Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            Command::ThreadGet(shellboy::protocol::ThreadGetArgs { include_execution: false,
                 thread_id: Some(target.clone()),
                 display: false,
             }),
@@ -1370,6 +1370,7 @@ async fn backfill_and_wait_for_space(
         request(
             control,
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: cursor,
                 thread_ids: Vec::new(),
                 timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,

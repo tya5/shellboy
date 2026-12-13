@@ -618,6 +618,7 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
         ),
         OpKind::ThreadGet => (vec![thread()], |form, _cwd| {
             Ok(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                include_execution: false,
                 thread_id: form.thread_target()?.thread_id,
                 display: false,
             }))

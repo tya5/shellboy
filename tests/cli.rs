@@ -1647,6 +1647,7 @@ async fn shared_id_resolver_passes_full_ids_and_rejects_short_inputs_before_look
 
     let error = shellboy::cli::resolve_id_arguments(
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some("1234567".into()),
             display: false,
         }),

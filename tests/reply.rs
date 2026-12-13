@@ -544,6 +544,7 @@ async fn cancellation_releases_duty_and_lists_no_longer_awaiting() {
         let details = store
             .execute(
                 request(Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                    include_execution: false,
                     thread_id: Some("recipient".into()),
                     display: false,
                 })),
@@ -609,6 +610,7 @@ async fn cancellation_releases_duty_and_lists_no_longer_awaiting() {
         let details = store
             .execute(
                 request(Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                    include_execution: false,
                     thread_id: Some("recipient".into()),
                     display: false,
                 })),
@@ -691,6 +693,7 @@ async fn models_can_request_and_reply_across_threads() {
         let details = store
             .execute(
                 request(Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                    include_execution: false,
                     thread_id: Some(thread.into()),
                     display: false,
                 })),
@@ -1464,6 +1467,7 @@ async fn id_resolve_is_a_receipt_free_observation() {
     let direct_prefix = store
         .execute(
             request(Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some("recipien".into()),
                 display: false,
             })),

@@ -275,6 +275,7 @@ async fn agent_threads_start_without_an_http_model_and_can_clear_selection() {
             assert_eq!(refuse.error.unwrap().code, ErrorCode::InvalidArgument);
             let unchanged = control
                 .request(request(Command::ThreadGet(ThreadGetArgs {
+                    include_execution: false,
                     thread_id: Some(thread.clone()),
                     display: false,
                 })))
@@ -307,6 +308,7 @@ async fn agent_threads_start_without_an_http_model_and_can_clear_selection() {
             assert!(error.hint.is_some());
             let unchanged = control
                 .request(request(Command::ThreadGet(ThreadGetArgs {
+                    include_execution: false,
                     thread_id: Some(thread_id),
                     display: false,
                 })))
@@ -346,6 +348,7 @@ async fn agent_threads_start_without_an_http_model_and_can_clear_selection() {
         assert_eq!(cleared.result.unwrap()["model"], "");
         let saved = control
             .request(request(Command::ThreadGet(ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some(thread_id),
                 display: false,
             })))
@@ -693,7 +696,7 @@ language = 'ja'
     let reason = crate::test_watchdog::watchdog("tests/config_setup.rs: missing_key_recovery_has_setup_details_and_never_opens_an_http_connection", async {
         loop {
             let reply = control
-                .request(request(Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                .request(request(Command::ThreadGet(shellboy::protocol::ThreadGetArgs { include_execution: false,
                     thread_id: Some(thread.clone()), display: false, })))
                 .await;
             let value = reply.result.unwrap();

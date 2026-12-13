@@ -1835,7 +1835,7 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
             assert_eq!(detail["held_by"], json!({"kind":"foreground_shell","execution_id":execution}));
         }
         let events = |cursor, thread_id| Request::new("observe-placement",
-            Command::EventsWait(crate::protocol::EventsWaitArgs {
+            Command::EventsWait(crate::protocol::EventsWaitArgs { execution_thread_id: None,
                 change_cursor: cursor,
                 thread_ids: vec![thread_id],
                 timeout_ms: 0,
@@ -3213,6 +3213,7 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
         Request::new(
             format!("{}:{}", owner.operation_epoch.current(), id()),
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: cursor,
                 thread_ids: vec![thread.clone()],
                 timeout_ms: 0,

@@ -267,6 +267,7 @@ impl<C: FixtureClient> Host for TestHost<C> {
             ))),
             OpKind::ThreadGet => Ok(FormSubmission::Owner(Box::new(Command::ThreadGet(
                 shellboy_protocol::command_args::ThreadGetArgs {
+                    include_execution: false,
                     thread_id: Some(value("thread").into()),
                     display: true,
                 },

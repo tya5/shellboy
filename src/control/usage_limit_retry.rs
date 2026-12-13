@@ -163,6 +163,7 @@ pub(super) async fn drive(
     }
     let stop = owner.stop.clone();
     let wakes = owner.waits.keyed.clone();
+    let clock = owner.change_clock.clone();
     owner
         .store
         .database
@@ -174,6 +175,7 @@ pub(super) async fn drive(
             let result = step(&tx, now())?;
             tx.commit()?;
             if let Step::Admitted(thread, keys) = &result {
+                clock.record_execution(db, thread);
                 wakes.publish(
                     keys.iter()
                         .cloned()

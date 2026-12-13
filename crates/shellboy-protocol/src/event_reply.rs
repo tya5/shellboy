@@ -7,6 +7,27 @@ states!(EventsWaitStatus {
     Baseline => "baseline", Changed => "changed", Text => "text", Timeout => "timeout", ResyncRequired => "resync_required"
 });
 
+// Full execution state of one existing Thread, not a transition or an Active summary.
+record!(ThreadExecution {
+    thread_id: String,
+    run_id: Option<String>,
+    turn_id: Option<String>,
+    recovering: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")] recovery_reason: Option<String>
+});
+
+record!(ThreadExecutionBaseline {
+    execution: ThreadExecution,
+    change_cursor: String
+});
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ThreadExecutionChange {
+    Current { execution: ThreadExecution },
+    Gap { thread_id: String },
+}
+
 record!(EventChange {
     thread_id: String,
     seq: u64,
@@ -99,4 +120,4 @@ record!(NamedRequestChanges {
     facts: Vec<NamedRequestFact>
 });
 
-record!(EventsWaitResult { #[serde(default, skip_serializing_if="Option::is_none")] named_request_changes: Option<NamedRequestChanges>, status: EventsWaitStatus, change_cursor: String, changes: Vec<EventChange>, more: bool, config_changed: bool, index_changed: bool, retention_changed: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] recovery_transitions: Vec<EventRecoveryTransition>, #[serde(default, skip_serializing_if="Vec::is_empty")] shell_placement_changes: Vec<EventShellPlacementChange>, #[serde(default, skip_serializing_if="Option::is_none")] live_text: Option<Vec<EventLiveText>>, #[serde(default, skip_serializing_if="Option::is_none")] attempt_ends: Option<Vec<EventAttemptEnd>>, #[serde(default, skip_serializing_if="Option::is_none")] output: Option<Vec<EventOutput>>, #[serde(default)] reasoning_activity: Vec<EventReasoningActivity> });
+record!(EventsWaitResult { #[serde(default, skip_serializing_if="Option::is_none")] execution_change: Option<ThreadExecutionChange>, #[serde(default, skip_serializing_if="Option::is_none")] named_request_changes: Option<NamedRequestChanges>, status: EventsWaitStatus, change_cursor: String, changes: Vec<EventChange>, more: bool, config_changed: bool, index_changed: bool, retention_changed: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] recovery_transitions: Vec<EventRecoveryTransition>, #[serde(default, skip_serializing_if="Vec::is_empty")] shell_placement_changes: Vec<EventShellPlacementChange>, #[serde(default, skip_serializing_if="Option::is_none")] live_text: Option<Vec<EventLiveText>>, #[serde(default, skip_serializing_if="Option::is_none")] attempt_ends: Option<Vec<EventAttemptEnd>>, #[serde(default, skip_serializing_if="Option::is_none")] output: Option<Vec<EventOutput>>, #[serde(default)] reasoning_activity: Vec<EventReasoningActivity> });

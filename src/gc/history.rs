@@ -108,6 +108,7 @@ pub(super) fn history_step(
     }
     tx.commit().map_err(sql_error)?;
     if let Some(clock) = clock {
+        clock.record_execution_effects(db, std::iter::empty(), &keys);
         clock.record_committed_named(
             committed.iter().map(String::as_str),
             |id| crate::control::db::committed_summary(db, id),
@@ -586,6 +587,7 @@ mod tests {
             .unwrap();
         assert_eq!(baseline["items"][0]["has_children"], false);
         let wait_args = EventsWaitArgs {
+            execution_thread_id: None,
             change_cursor: Some(baseline["change_cursor"].as_str().unwrap().into()),
             thread_ids: vec!["parent".into()],
             timeout_ms: 30_000,
@@ -625,6 +627,7 @@ mod tests {
         assert_eq!(page["changes"][0]["summary"]["has_children"], true);
         let resumed = control
             .request(request(Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 timeout_ms: 0,
                 ..wait_args
             })))

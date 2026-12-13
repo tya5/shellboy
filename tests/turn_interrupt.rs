@@ -148,6 +148,7 @@ async fn wait_for_live_text(control: &Arc<Control>, thread: &str, expected: &str
             command(
                 control,
                 Command::EventsWait(EventsWaitArgs {
+                    execution_thread_id: None,
                     change_cursor: after,
                     thread_ids: vec![thread.into()],
                     timeout_ms: 1_000,

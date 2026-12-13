@@ -559,6 +559,7 @@ async fn thread_settings_inherit_agents_and_model_switch_never_restores_old_epoc
     let missing = store
         .execute(
             request(Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                include_execution: false,
                 thread_id: None,
                 display: false,
             })),
@@ -2994,6 +2995,7 @@ async fn fresh_observations_can_reuse_a_mutation_id_without_replacing_its_saved_
     let read = Request::new(
         original.operation_id.clone(),
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread.clone()),
             display: false,
         }),
@@ -3256,6 +3258,7 @@ async fn thread_get_omits_totals_and_usage_get_remains_exact_without_writes() {
     let own = execute(
         &store,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(parent.thread_id.clone()),
             display: false,
         }),
@@ -3429,6 +3432,7 @@ async fn get_thread(store: &Store, thread: &str) -> Value {
     execute(
         store,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(thread.into()),
             display: false,
         }),
@@ -3886,6 +3890,7 @@ async fn single_summary_settings_inherit_clear_and_reopen() {
     let result = execute(
         &reopened,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(child.thread_id),
             display: false,
         }),

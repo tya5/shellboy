@@ -20,6 +20,7 @@ pub async fn execute(
     origin: Option<Origin>,
 ) -> Result<Value, ApiError> {
     let target = Command::ThreadGet(crate::protocol::ThreadGetArgs {
+        include_execution: false,
         thread_id: Some(options.thread_id),
         display: false,
     });
@@ -28,6 +29,7 @@ pub async fn execute(
     })
     .await?;
     let Command::ThreadGet(crate::protocol::ThreadGetArgs {
+        include_execution: false,
         thread_id: Some(thread_id),
         ..
     }) = &target

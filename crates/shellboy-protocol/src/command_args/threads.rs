@@ -2,7 +2,8 @@ use super::*;
 
 args!(ThreadGetArgs {
     #[serde(default)] thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "is_false")] display: bool
+    #[serde(default, skip_serializing_if = "is_false")] display: bool,
+    #[serde(default, skip_serializing_if = "is_false")] include_execution: bool
 });
 args!(ThreadSizeArgs { thread_id: String });
 args!(ThreadSizeBytes {

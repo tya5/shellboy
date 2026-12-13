@@ -855,6 +855,7 @@ async fn stalled_permanent_error_body_is_not_retried() {
                     request(
                         &fixture.control,
                         Command::EventsWait(EventsWaitArgs {
+                            execution_thread_id: None,
                             change_cursor: None,
                             thread_ids: vec![fixture.accepted.thread_id.clone()],
                             timeout_ms: 0,
@@ -2374,6 +2375,7 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
         let events = |after: Option<String>| {
             let timeout_ms = if after.is_some() { 5_000 } else { 0 };
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: after,
                 thread_ids: vec![fixture.accepted.thread_id.clone()],
                 timeout_ms,

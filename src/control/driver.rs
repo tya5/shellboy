@@ -807,6 +807,7 @@ async fn next_with_clients(
             return Ok(if blocked {Next::Idle} else {Next::Recheck});
         }
         let mut turn:Option<String>=tx.query_row("SELECT id FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting')",[&run],|r|r.get(0)).optional()?;
+        let had_turn = turn.is_some();
         let recovering:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state='recovery_wait')",[&run],|r|r.get(0))?;
         if recovering{return Ok(Next::Done);}
         let attachment_count = super::attachment_delivery::apply_pending_tx(&tx,&thread,&now()).map_err(crate::storage::StorageError::from)?;
@@ -834,6 +835,7 @@ async fn next_with_clients(
                 super::message_delivery::append_admitted_tx(&tx,&thread,revision as u64,&[],&now())?;
                 super::state::complete_idle_run(&tx, &run)?;
                 tx.commit()?;
+                clock.record_execution(db, &thread);
                 clock.record_committed(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id));
                 keys.extend([super::wait::wakes::Key::Run(run), super::wait::wakes::Key::ThreadSettled(thread)]);
                 wait_wakes.publish(keys);
@@ -866,6 +868,7 @@ async fn next_with_clients(
         if instructions_fixed { snapshot.ensure_context_tx(&tx,&now())?; }
         snapshot.selection=history::selection_revision(&tx, &thread, history::ThreadScope::Any)?;
         snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
+        if !had_turn { clock.record_execution(db, &thread); }
         clock.record_committed(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id));
         wait_wakes.publish(keys);Ok(Next::Ready(Box::new(snapshot)))
     }).await.map_err(storage_error);
@@ -917,6 +920,7 @@ async fn recover_preparation(
         let recovered = recover_turn_tx(&tx,&thread,&run,&turn,generation,&error)?;
         tx.commit()?;
         if recovered {
+            clock.record_execution(db, &thread);
             clock.record_committed_recovery(&thread, |id| super::db::committed_summary(db, id));
             wait_wakes.publish(Key::recovery(thread, run, turn.clone()));
         }
@@ -1088,6 +1092,7 @@ async fn recover_with_observation(
                 reply_clock.push_attempt_end(&snapshot.thread, attempt, shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted, None, agent_report.and_then(|report| report.reason));
             }
             reply_clock.retire_turn_reply(&snapshot.thread, &snapshot.turn);
+            reply_clock.record_execution(db, &snapshot.thread);
             reply_clock.record_committed_recovery(&snapshot.thread, |id| super::db::committed_summary(db, id));
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok(recovered)
@@ -1277,6 +1282,7 @@ async fn try_drain_and_stop(
                 &mut keys,
                 report.as_ref(),
             )?;
+            let settled = committed.clone();
             let mut wakes = Vec::new();
             for (run, _) in &owned {
                 wakes.extend(super::reply::terminal_tx(
@@ -1288,6 +1294,7 @@ async fn try_drain_and_stop(
                 )?);
             }
             tx.commit()?;
+            clock.record_execution_effects(db, settled.iter().map(String::as_str), &keys);
             clock.record_committed(committed.iter().map(String::as_str), |id| {
                 super::db::committed_summary(db, id)
             });

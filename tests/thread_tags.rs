@@ -608,6 +608,7 @@ async fn thread_get_lists_tags_and_new_threads_do_not_inherit_them() {
     let details = run(
         &store,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(parent.clone()),
             display: false,
         }),
@@ -620,6 +621,7 @@ async fn thread_get_lists_tags_and_new_threads_do_not_inherit_them() {
     let child_details = run(
         &store,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(child),
             display: false,
         }),

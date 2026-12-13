@@ -384,7 +384,7 @@ pub(crate) fn cancel_reply_tx(
     at: &str,
     actor: &Value,
     admitted: bool,
-    committed: &mut Vec<String>,
+    (committed, keys): (&mut Vec<String>, &mut Vec<Key>),
 ) -> rusqlite::Result<bool> {
     let changed = db.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json(?2)),updated_at=?3 WHERE message_node_id=?1 AND ", open_reply!("")),params![message,json!({"state":"cancelled","at":at,"cancelled_by":actor,"cancel_reason":"sender"}).to_string(),at])?;
     if changed == 1 {
@@ -393,7 +393,7 @@ pub(crate) fn cancel_reply_tx(
             [message],
             |r| r.get(0),
         )?;
-        outcome_tx(db, message, &sender, "cancelled", at, committed)?;
+        outcome_tx(db, message, &sender, "cancelled", at, committed, keys)?;
     }
     if changed == 1 && admitted {
         // Leave the current selected path and inflight manifest intact. The
@@ -424,7 +424,7 @@ fn ignore_tx(
     };
     committed.push(recipient);
     keys.push(Key::Reply(message.to_owned()));
-    if let Some(thread) = outcome_tx(db, message, sender, "ignored", at, committed)? {
+    if let Some(thread) = outcome_tx(db, message, sender, "ignored", at, committed, keys)? {
         wakes.push(thread);
     }
     Ok(true)
@@ -1086,6 +1086,7 @@ fn outcome_tx(
     state: &str,
     at: &str,
     committed: &mut Vec<String>,
+    keys: &mut Vec<Key>,
 ) -> rusqlite::Result<Option<String>> {
     let sender = crate::protocol::sender::from_saved(Some(raw_sender));
     if sender.kind != shellboy_protocol::sender::SenderKind::Model {
@@ -1141,6 +1142,7 @@ fn outcome_tx(
                     None,
                     None,
                 )?;
+                keys.push(Key::Execution(thread.clone()));
                 committed.extend(parent);
                 Some(run)
             }
@@ -1201,7 +1203,7 @@ pub(crate) fn deleted_threads_tx(
                     .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                 named_requests.record(super::named_requests::Effect::from_saved(&message, &saved, shellboy_protocol::event_reply::NamedRequestDisposition::RecipientDeleted));
                 if saved["to_human"] != true
-                    && let Some(thread) = outcome_tx(db, &message, &sender, "recipient_deleted", at, committed)?
+                    && let Some(thread) = outcome_tx(db, &message, &sender, "recipient_deleted", at, committed, keys)?
                 { wakes.insert(thread); }
                 db.execute("UPDATE thread SET revision=revision+1 WHERE id=?1", [target])?;
             }
@@ -1238,7 +1240,7 @@ pub(crate) fn deleted_recipient_receipt_tx(
         if saved["to_human"] != true {
             // outcome_tx stores the sender event and delivery atomically with
             // this receipt transition; dispatch occurs only after this commits.
-            wake = outcome_tx(db, &message, &sender, "recipient_deleted", at, committed)?;
+            wake = outcome_tx(db, &message, &sender, "recipient_deleted", at, committed, keys)?;
         } else if admission == "admitted" {
             cancelled_notice_tx(db, &target, &message, at)?;
         }
@@ -1481,7 +1483,7 @@ mod tests {
                         "1",
                         &json!({"kind":"human"}),
                         true,
-                        &mut Vec::new()
+                        (&mut Vec::new(), &mut Vec::new())
                     )
                     .unwrap()
                 );
@@ -1521,7 +1523,7 @@ mod tests {
                         "2",
                         &json!({"kind":"human"}),
                         true,
-                        &mut Vec::new()
+                        (&mut Vec::new(), &mut Vec::new())
                     )
                     .unwrap()
                 );
@@ -1601,7 +1603,7 @@ mod tests {
                 "now",
                 &json!({"kind":"human"}),
                 false,
-                &mut Vec::new(),
+                (&mut Vec::new(), &mut Vec::new()),
             )
             .unwrap()
         );

@@ -374,6 +374,7 @@ async fn rooted_thread_list_pages_and_intersects_exact_ids_over_ipc() {
     let details = ipc::call(
         data,
         Command::ThreadGet(ThreadGetArgs {
+            include_execution: false,
             thread_id: Some("leaf".into()),
             display: false,
         }),

@@ -299,6 +299,7 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
     .unwrap();
     actions
         .send(UiAction::Manage(Command::ThreadGet(ThreadGetArgs {
+            include_execution: false,
             thread_id: Some("foreign".into()),
             display: false,
         })))
@@ -432,6 +433,7 @@ async fn public_owner_reads_finish_while_writer_is_blocked_and_leave_no_receipt(
     let observed = watchdog("public header and History with blocked writer", async {
         let header = read(
             Command::ThreadGet(ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some("t".into()),
                 display: true,
             }),

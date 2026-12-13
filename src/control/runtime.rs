@@ -1167,6 +1167,7 @@ impl Control {
         let include_output = args.include_output;
         struct Page {
             named_request_changes: Option<Arc<shellboy_protocol::event_reply::NamedRequestChanges>>,
+            execution: Option<Arc<shellboy_protocol::event_reply::ThreadExecutionChange>>,
             history: Option<(
                 u64,
                 Arc<shellboy_protocol::history_reply::SelectedHistoryImage>,
@@ -1196,6 +1197,7 @@ impl Control {
             encode_result(
                 EventsWaitResult {
                     named_request_changes: page.named_request_changes.map(Arc::unwrap_or_clone),
+                    execution_change: page.execution.map(Arc::unwrap_or_clone),
                     status: page.status,
                     change_cursor: cursor,
                     changes: page
@@ -1239,6 +1241,7 @@ impl Control {
         };
         // Baselines and resynchronisation carry no change entries, marks or output.
         let snapshot = |status, head, text, reasoning_activity| Page {
+            execution: None,
             status,
             named_request_changes: None,
             seq: head,
@@ -1301,6 +1304,9 @@ impl Control {
                 keys.push(Key::Reasoning(thread));
             }
         }
+        if let Some(thread) = &args.execution_thread_id {
+            keys.extend([Key::Execution(thread.clone()), Key::ExecutionCoverage]);
+        }
         let subscription = self.waits.keyed.subscribe(keys);
         self.change_clock
             .register_wait(&subscription, after.seq, include_text, &args)?;
@@ -1325,7 +1331,7 @@ impl Control {
             let notified = subscription.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let (poll, summaries, named_request_changes) =
+            let (poll, summaries, named_request_changes, execution) =
                 self.change_clock
                     .poll_subscribed(after.seq, &args, &subscription);
             match poll {
@@ -1361,6 +1367,7 @@ impl Control {
                 }) => {
                     let marks = [config_changed, index_changed, retention_changed];
                     let status = if named_request_changes.is_some()
+                        || execution.is_some()
                         || !changes.is_empty()
                         || marks.contains(&true)
                         || !output.is_empty()
@@ -1382,6 +1389,7 @@ impl Control {
                     if let Some(status) = status {
                         let changed = status == EventsWaitStatus::Changed;
                         return result(Page {
+                            execution,
                             status,
                             named_request_changes,
                             seq: cursor,
@@ -1640,6 +1648,120 @@ mod cancel_tests {
     };
 
     #[tokio::test]
+    async fn selected_execution_wait_replaces_the_saved_run_and_turn() {
+        use crate::control::model_fixture::{fixture, incoming, rpc};
+        use crate::test_watchdog::{WATCHDOG, watchdog};
+        let (_root, owner, control, mut requests, serving) = fixture().await;
+        let create = || Command::ThreadCreate(serde_json::from_value(json!({})).unwrap());
+        let thread = rpc(&control, create()).await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let baseline = || {
+            Command::ThreadGet(
+                serde_json::from_value(json!({
+                    "thread_id": thread, "include_execution": true
+                }))
+                .unwrap(),
+            )
+        };
+        let idle = rpc(&control, baseline()).await;
+        assert!(idle.get("detail_revision").is_none());
+        assert_eq!(
+            idle["execution"],
+            json!({"thread_id": thread, "run_id": null, "turn_id": null, "recovering": false})
+        );
+        let wait =
+            |cursor: &Value, timeout| {
+                Command::EventsWait(serde_json::from_value(json!({
+            "thread_ids": [thread], "execution_thread_id": thread, "change_cursor": cursor,
+            "timeout_ms": timeout
+        })).unwrap())
+            };
+        let arm = |command: Command| {
+            let control = control.clone();
+            async move {
+                let Command::EventsWait(args) = &command else {
+                    unreachable!()
+                };
+                let admitted = control.observe_events_wait_admission(args.clone());
+                let pending = tokio::spawn(async move { rpc(&control, command).await });
+                watchdog("selected execution native wait armed", admitted)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                pending
+            }
+        };
+        let send = |thread: &str| {
+            Command::MessageSend(
+                serde_json::from_value(json!({"thread_id": thread, "text": "execution fixture"}))
+                    .unwrap(),
+            )
+        };
+        let other = rpc(&control, create()).await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        rpc(&control, send(&other)).await;
+        let _held_other = incoming(&mut requests).await;
+        let quiet = rpc(&control, wait(&idle["change_cursor"], 0)).await;
+        assert!(quiet.get("execution_change").is_none(), "{quiet}");
+        let pending = arm(wait(&quiet["change_cursor"], WATCHDOG.as_secs() * 2_000)).await;
+        let accepted = rpc(&control, send(&thread)).await;
+        let started = watchdog(
+            "selected execution image reached the native waiter",
+            pending,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let running = json!({"thread_id": thread, "run_id": accepted["run_id"], "turn_id": accepted["turn_id"], "recovering": false});
+        assert_eq!(
+            started["execution_change"],
+            json!({"status": "current", "execution": running})
+        );
+        let gap = rpc(&control, wait(&quiet["change_cursor"], 0)).await;
+        assert_eq!(
+            gap["execution_change"],
+            json!({"status":"gap", "thread_id":thread})
+        );
+        let repaired = rpc(&control, baseline()).await;
+        assert_eq!(repaired["execution"], running);
+        let (_, provider) = incoming(&mut requests).await;
+        let pending = arm(wait(&repaired["change_cursor"], WATCHDOG.as_secs() * 2_000)).await;
+        provider.send(json!({"status":"failed", "error":{"code":"invalid_request_error", "message":"synthetic recovery"}})).unwrap();
+        let recovery = watchdog("selected execution exposes committed recovery", pending)
+            .await
+            .unwrap()
+            .unwrap();
+        let recovering = &recovery["execution_change"]["execution"];
+        assert_eq!(recovering["run_id"], running["run_id"]);
+        assert_eq!(recovering["turn_id"], running["turn_id"]);
+        assert_eq!(recovering["recovering"], true);
+        assert_eq!(rpc(&control, baseline()).await["execution"], *recovering);
+        let pending = arm(wait(&recovery["change_cursor"], WATCHDOG.as_secs() * 2_000)).await;
+        rpc(
+            &control,
+            Command::RunRetry(
+                serde_json::from_value(json!({"run_id":accepted["run_id"]})).unwrap(),
+            ),
+        )
+        .await;
+        let resumed = watchdog(
+            "selected execution exposes committed recovery exit",
+            pending,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(resumed["execution_change"]["execution"], running);
+        control.shutdown().await.unwrap();
+        owner.db.shutdown().await.unwrap();
+        serving.abort();
+    }
+
+    #[tokio::test]
     async fn waiting_exact_summary_observes_first_child_without_refresh_and_resume_gets_hint() {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
@@ -1695,6 +1817,7 @@ base_url="http://127.0.0.1:1"
         let baseline = request(list()).await;
         assert_eq!(baseline["items"][0]["has_children"], false);
         let wait = |timeout_ms| EventsWaitArgs {
+            execution_thread_id: None,
             change_cursor: Some(baseline["change_cursor"].as_str().unwrap().to_owned()),
             thread_ids: vec![parent.clone()],
             timeout_ms,
@@ -1770,6 +1893,7 @@ base_url="http://127.0.0.1:1"
             let mut args = json!({"thread_id": thread});
             args[field] = value;
             let wait = EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: Some(baseline["change_cursor"].as_str().unwrap().into()),
                 thread_ids: vec![thread.clone()],
                 timeout_ms: 30_000,
@@ -1804,6 +1928,19 @@ base_url="http://127.0.0.1:1"
                 assert!(next > previous, "{field}");
             } else {
                 assert_eq!(next, previous, "{field}");
+            }
+            let detail = rpc(
+                &control,
+                Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                    thread_id: Some(thread.clone()),
+                    display: false,
+                    include_execution: false,
+                }),
+            )
+            .await;
+            assert_eq!(detail["detail_revision"], next, "{field}");
+            if field == "max_tokens" {
+                assert_eq!(detail["max_tokens"], 4096);
             }
             baseline = rpc(&control, list()).await;
             let mut expected = baseline["items"][0].clone();
@@ -2319,6 +2456,7 @@ base_url="http://127.0.0.1:1"
             let control = control.clone();
             async move {
                 let args = EventsWaitArgs {
+                    execution_thread_id: None,
                     change_cursor: Some(position["change_cursor"].as_str().unwrap().into()),
                     timeout_ms: 30_000,
                     ..serde_json::from_value(json!({})).unwrap()
@@ -2370,6 +2508,7 @@ base_url="http://127.0.0.1:1"
         let details = rpc(
             &control,
             Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some(thread.clone()),
                 display: false,
             }),
@@ -2505,6 +2644,7 @@ base_url="http://127.0.0.1:1"
         let details = rpc(
             &control,
             Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                include_execution: false,
                 thread_id: Some(thread.clone()),
                 display: false,
             }),
@@ -2561,6 +2701,7 @@ base_url="http://127.0.0.1:1"
         let baseline = rpc(&control, window(crate::protocol::MAX_HISTORY_EXCERPT_CHARS)).await;
         let reply_id = baseline["placement"]["live"]["reply_id"].as_str().unwrap();
         let wait = EventsWaitArgs {
+            execution_thread_id: None,
             change_cursor: Some(baseline["change_cursor"].as_str().unwrap().into()),
             thread_ids: vec![thread.clone()],
             timeout_ms: 30_000,
@@ -2573,6 +2714,7 @@ base_url="http://127.0.0.1:1"
         let live = rpc(
             &control,
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: None,
                 ..wait.clone()
             }),
@@ -2596,6 +2738,7 @@ base_url="http://127.0.0.1:1"
         .await
         .unwrap();
         let wildcard = EventsWaitArgs {
+            execution_thread_id: None,
             thread_ids: Vec::new(),
             ..wait.clone()
         };
@@ -2668,6 +2811,7 @@ base_url="http://127.0.0.1:1"
         let later = rpc(
             &control,
             Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
                 change_cursor: Some(first_page["change_cursor"].as_str().unwrap().into()),
                 ..wildcard
             }),

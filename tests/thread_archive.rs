@@ -387,6 +387,7 @@ async fn archived_threads_stay_readable_countable_and_can_receive_messages() {
     let details = run(
         &store,
         Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+            include_execution: false,
             thread_id: Some(child.clone()),
             display: false,
         }),

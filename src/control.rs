@@ -1,6 +1,7 @@
 //! Independent operation admission and per-Thread drivers on one async runtime.
 mod agent_handlers;
 mod change_clock;
+mod thread_execution;
 pub(crate) use change_clock::{ChangeClock, Mark as ChangeMark};
 mod compact;
 mod config_ops;
@@ -361,6 +362,7 @@ async fn maintenance_loop(
                         let mut batch =
                             reply::terminal_batch_tx(&tx, after, &chrono::Utc::now().to_rfc3339())?;
                         tx.commit()?;
+                        clock.record_execution_effects(db, std::iter::empty(), &batch.keys);
                         clock.record_committed(batch.committed.iter().map(String::as_str), |id| {
                             db::committed_summary(db, id)
                         });
