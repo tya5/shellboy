@@ -1,5 +1,5 @@
 //! Transaction-local, bounded descriptions of actual named receipt writes.
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use shellboy_protocol::event_reply::{
     NamedRequestChanges, NamedRequestDisposition, NamedRequestFact,
 };
@@ -9,6 +9,40 @@ pub(super) const MAX_NAMED_BYTES: usize = 16 * 1024;
 const MAX_PENDING_BYTES: usize = 4 * 1024;
 const MAX_FACTS: usize = 64;
 
+pub(crate) struct Effect {
+    recipient: String,
+    message_id: String,
+    disposition: NamedRequestDisposition,
+}
+
+impl Effect {
+    pub(crate) fn from_saved(
+        message: &str,
+        saved: &serde_json::Value,
+        disposition: NamedRequestDisposition,
+    ) -> Option<Self> {
+        Self::from_identity(
+            message,
+            saved["to_human"] == true,
+            saved["ask_name"].as_str(),
+            disposition,
+        )
+    }
+
+    pub(crate) fn from_identity(
+        message: &str,
+        human: bool,
+        name: Option<&str>,
+        disposition: NamedRequestDisposition,
+    ) -> Option<Self> {
+        Some(Self {
+            recipient: name.filter(|_| human)?.into(),
+            message_id: message.into(),
+            disposition,
+        })
+    }
+}
+
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Batch {
     facts: Vec<NamedRequestFact>,
@@ -17,35 +51,28 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
-    pub(crate) fn changed(
-        &mut self,
-        db: &Connection,
-        message: &str,
-        disposition: NamedRequestDisposition,
-    ) -> rusqlite::Result<()> {
-        let recipient: Option<String> = db.query_row(
-            "SELECT json_extract(result_json,'$.ask_name') FROM receipt WHERE message_node_id=?1 AND json_extract(result_json,'$.to_human')=1 AND json_type(result_json,'$.ask_name')='text' AND json_extract(result_json,'$.reply.state')=?2",
-            params![message, disposition.as_str()],
-            |row| row.get(0),
-        ).optional()?;
-        if let Some(recipient) = recipient {
-            self.recipients.insert(recipient.clone());
-            // The writer visits its already-bounded affected receipts. Keep their
-            // keys even when this committed unit cannot offer any fact bodies.
-            if self.facts.len() == MAX_FACTS {
-                self.overflow = true;
-                self.facts.clear();
-            }
-            if !self.overflow {
-                self.facts.push(NamedRequestFact {
-                    recipient,
-                    message_id: message.to_owned(),
-                    disposition,
-                    row: None,
-                });
-            }
+    pub(crate) fn record(&mut self, effect: Option<Effect>) {
+        let Some(Effect {
+            recipient,
+            message_id,
+            disposition,
+        }) = effect
+        else {
+            return;
+        };
+        self.recipients.insert(recipient.clone());
+        if self.facts.len() == MAX_FACTS {
+            self.overflow = true;
+            self.facts.clear();
         }
-        Ok(())
+        if !self.overflow {
+            self.facts.push(NamedRequestFact {
+                recipient,
+                message_id,
+                disposition,
+                row: None,
+            });
+        }
     }
 
     pub(super) fn recipients(&self) -> &BTreeSet<String> {
