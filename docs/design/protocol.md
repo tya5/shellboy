@@ -945,8 +945,11 @@ state. No answer or cancellation actor is included. An absent extension is
 not a membership change. A `gap: true` extension (without facts), or an
 expired event cursor, requires one new fenced first page and retires the old
 continuation. A reader can subscribe after a page but cannot recover missed
-fact bodies from the clock: it repairs instead. Quiet timeouts do not
-invalidate the named Inbox.
+fact bodies from the clock: it repairs instead. If recipient-index eviction
+puts a named Inbox behind its coverage watermark, only this named observation
+reports a gap; the ordinary event cursor stays valid. A missing recipient at
+or above the watermark has no missed mark. Quiet timeouts do not invalidate
+the named Inbox.
 
 Reply eligibility, authority, body creation, delivery, and terminal-state CAS
 commit atomically. Operation replay returns the saved result, not a second

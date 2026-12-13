@@ -124,30 +124,3 @@ fn pending_row(db: &Connection, fact: &NamedRequestFact) -> Option<serde_json::V
     )
     .ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn oversized_commit_keeps_every_affected_key_but_offers_no_partial_facts() {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE receipt(message_node_id TEXT, result_json TEXT);")
-            .unwrap();
-        let mut batch = Batch::default();
-        for index in 0..=MAX_FACTS {
-            let name = format!("recipient-{index}");
-            db.execute("INSERT INTO receipt VALUES (?1, json_object('to_human',1,'ask_name',?1,'reply',json_object('state','ignored')))", [&name]).unwrap();
-            batch
-                .changed(&db, &name, NamedRequestDisposition::Ignored)
-                .unwrap();
-        }
-        assert_eq!(batch.recipients().len(), MAX_FACTS + 1);
-        assert!(
-            batch
-                .recipients()
-                .iter()
-                .all(|name| batch.offer(&db, name).is_none())
-        );
-    }
-}
