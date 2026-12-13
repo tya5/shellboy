@@ -34,6 +34,7 @@ fn list(ui: &mut UiState<shellboy::tui_terminal::Native>, ids: &[&str]) {
             .iter()
             .enumerate()
             .map(|(position, id)| ThreadSummary {
+                detail_revision: 0,
                 has_children: false,
                 title_fallback: None,
                 descendants: None,
@@ -224,6 +225,7 @@ fn background_success_updates_the_list_and_invalidates_old_pages_without_switchi
         generation: old,
         requested_cursor: None,
         threads: vec![ThreadSummary {
+            detail_revision: 0,
             has_children: false,
             title_fallback: None,
             descendants: None,

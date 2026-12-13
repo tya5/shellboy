@@ -3524,6 +3524,7 @@ mod stream_tests {
     fn thread_time_projection_preserves_raw_identity() {
         let rows = vec![
             ThreadSummary {
+                detail_revision: 0,
                 has_children: false,
                 title_fallback: None,
                 descendants: None,
@@ -3557,6 +3558,7 @@ mod stream_tests {
                 excerpt_complete: true,
             },
             ThreadSummary {
+                detail_revision: 0,
                 has_children: false,
                 title_fallback: None,
                 descendants: None,

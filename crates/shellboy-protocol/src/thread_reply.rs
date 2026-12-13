@@ -73,6 +73,7 @@ record!(ThreadDescendants {
     cycle: bool,
 });
 record!(ThreadSummary {
+    detail_revision: u64,
     has_children: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     title_fallback: Option<ThreadTitleFallback>,

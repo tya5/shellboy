@@ -19465,6 +19465,11 @@
             }
           ]
         },
+        "detail_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "excerpt": {
           "type": "string"
         },
@@ -19546,6 +19551,7 @@
         }
       },
       "required": [
+        "detail_revision",
         "has_children",
         "awaiting_replies",
         "awaiting_replies_count_exact",
