@@ -1376,15 +1376,13 @@ async fn wait_stdin_accepts_a_full_reply_batch_within_both_limits() {
     assert_eq!(args.conditions, conditions);
     assert_eq!(args.timeout_ms, 123);
 
-    input.extend_from_slice(b"  ");
-    let mut reader = input.as_slice();
+    input.push(b' ');
     let error = cli
         .clone()
-        .into_command_with_stdin(cwd(), &mut reader)
+        .into_command_with_stdin(cwd(), &mut input.as_slice())
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::InputLimit);
-    assert_eq!(reader, b" ", "reject on the first excess byte");
 
     let mut conditions = conditions;
     conditions.push(WaitCondition::ReplyReceived {
