@@ -73,8 +73,7 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
         crate::test_watchdog::WATCHDOG,
         |update| {
             let ready = matches!(&update,
-                UiUpdate::Thread { generation: observed, details, .. }
-                | UiUpdate::CurrentView { generation: observed, details, .. }
+                UiUpdate::SelectedHeader { generation: observed, details, .. }
                 if *observed == generation && details.thread_id == "thread");
             ui.apply(update);
             for action in ui.take_deferred_actions() {
@@ -124,7 +123,7 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
             crate::test_watchdog::WATCHDOG,
             |update| {
                 let found = matches!(&update,
-                    UiUpdate::CurrentView {generation: observed_generation, details: observed,..}
+                    UiUpdate::SelectedHeader {generation: observed_generation, details: observed,..}
                     if *observed_generation == generation
                     && observed.thread_id == details.thread_id
                     && observed.title == details.title
@@ -219,11 +218,11 @@ async fn unsaved_agents_round_trip_adopts_origin_draft_and_next_send_uses_same_t
         let thread = match &selected {
             UiUpdate::AgentsSelected {
                 draft_id,
-                result: Ok(details),
+                result: Ok(thread),
                 ..
             } => {
                 assert_eq!(draft_id, &origin);
-                details.thread_id.clone()
+                thread.clone()
             }
             other => panic!("{other:?}"),
         };
@@ -245,10 +244,17 @@ async fn unsaved_agents_round_trip_adopts_origin_draft_and_next_send_uses_same_t
             }
         }
         assert_eq!(ui.view().thread_id.as_deref(), Some(thread.as_str()));
-        assert_eq!(
-            ui.view().agents_path,
-            root.path().join("role.md").to_str().unwrap()
-        );
+        crate::test_watchdog::receive_until(
+            "saved agents header",
+            &incoming,
+            crate::test_watchdog::WATCHDOG,
+            |update| {
+                ui.apply(update);
+                (ui.view().agents_path == root.path().join("role.md").to_str().unwrap())
+                    .then_some(())
+            },
+        )
+        .await;
         assert_eq!(ui.view().draft.text, "kept while reference is selected");
         let send = ui.event(Event::Key(KeyEvent::new(
             KeyCode::Enter,

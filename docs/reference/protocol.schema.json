@@ -4173,6 +4173,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "display": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SelectedDisplayArgs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "expect_node_id": {
           "type": [
             "string",
@@ -5128,6 +5138,17 @@
             }
           ]
         },
+        "history_coverage_lost": {
+          "type": "boolean"
+        },
+        "history_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "seq": {
           "format": "uint64",
           "minimum": 0,
@@ -5371,6 +5392,9 @@
             "string",
             "null"
           ]
+        },
+        "history_display": {
+          "type": "boolean"
         },
         "history_thread_ids": {
           "items": {
@@ -16820,12 +16844,58 @@
       "title": "SearchMatch",
       "type": "object"
     },
+    "SelectedDisplayArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "anchor_offset": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SelectedDisplayCoverage": {
+      "enum": [
+        "complete",
+        "frame_limited"
+      ],
+      "type": "string"
+    },
+    "SelectedHistoryDisplay": {
+      "properties": {
+        "projection": {
+          "$ref": "#/definitions/HistoryDisplayPage"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "projection"
+      ],
+      "type": "object"
+    },
     "SelectedHistoryImage": {
       "properties": {
         "base_revision": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "display": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SelectedHistoryDisplay"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "predecessor_node_id": {
           "type": [
@@ -22461,6 +22531,25 @@
     "conversation.observe": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "display": {
+          "items": {
+            "$ref": "#/definitions/SelectedHistoryDisplay"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "display_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SelectedDisplayCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "instance_id": {
           "type": "string"
         },
@@ -22488,6 +22577,12 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "tail_node_id": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "window": {
           "$ref": "#/definitions/HistoryWindow"

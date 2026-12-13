@@ -341,10 +341,25 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn selected_reply_recovers_through_native_dispatch_without_another_provider_event() {
+    selected_reply_handoff(false, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attached_scrolled_history_keeps_its_anchor_on_a_covered_append() {
+    selected_reply_handoff(true, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attached_missed_history_offer_recovers_with_one_baseline() {
+    selected_reply_handoff(false, true).await;
+}
+
+async fn selected_reply_handoff(scrolled: bool, miss_offer: bool) {
     use crate::{
         ipc::{Invocation, LocalServer},
         protocol::{
-            ApiError, Command, Deliver, ErrorCode, MessageSendArgs, Response, ThreadCreateArgs,
+            ApiError, Command, Deliver, ErrorCode, MessageSendArgs, Request, Response,
+            ThreadCreateArgs, ThreadSetArgs, WaitArgs, WaitCondition,
         },
         test_streaming_provider::{provider, sse},
         tui_attached_fixture::fixture_at,
@@ -360,9 +375,45 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
     let server = LocalServer::bind(&owner, rpc).await.unwrap();
     let (dispatch, requests) = tokio::sync::mpsc::channel(16);
     let serving = tokio::spawn(control.clone().serve(requests));
+    let observed_reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reads = observed_reads.clone();
+    let observed_previews = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let previews = observed_previews.clone();
+    let (armed, mut admissions) = tokio::sync::mpsc::unbounded_channel();
+    let probe = control.clone();
+    let settled_owner = control.clone();
+    let (release_wait, blocked_wait) = tokio::sync::oneshot::channel();
+    let (wait_blocked, mut blocked_cursor) = tokio::sync::mpsc::unbounded_channel();
     let relay = tokio::spawn(async move {
         let mut refused = false;
+        let mut hold_recovered_wait = false;
+        let mut blocked_wait = Some(blocked_wait);
         while let Some(invocation) = calls.recv().await {
+            match &invocation.request.command {
+                Command::ConversationObserve(args) if args.display.is_none() => {
+                    previews.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                Command::ConversationObserve(_) | Command::HistoryRead(_) => {
+                    reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                _ => {}
+            }
+            if hold_recovered_wait
+                && let Command::EventsWait(args) = &invocation.request.command
+                && args.history_display
+                && args.timeout_ms > 0
+                && let Some(blocked_wait) = blocked_wait.take()
+            {
+                wait_blocked.send(args.change_cursor.clone()).unwrap();
+                blocked_wait.await.unwrap();
+            }
+            let admission = match &invocation.request.command {
+                Command::EventsWait(args) if args.history_display && args.timeout_ms > 0 => Some((
+                    args.change_cursor.clone(),
+                    probe.observe_events_wait_admission(args.clone()),
+                )),
+                _ => None,
+            };
             if !refused
                 && matches!(&invocation.request.command,
                 Command::ConversationObserve(args) if args.painted.is_some())
@@ -372,8 +423,20 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
                     invocation.request.operation_id,
                     ApiError::new(ErrorCode::InvalidState, "fixture observation refused"),
                 ));
-            } else if dispatch.send(invocation).await.is_err() {
-                break;
+            } else {
+                hold_recovered_wait |= miss_offer
+                    && refused
+                    && matches!(
+                        &invocation.request.command,
+                        Command::ConversationObserve(args) if args.painted.is_some() && args.display.is_some()
+                    );
+                if dispatch.send(invocation).await.is_err() {
+                    break;
+                }
+            }
+            if let Some((cursor, admission)) = admission {
+                admission.await.unwrap();
+                let _ = armed.send(cursor);
             }
         }
     });
@@ -449,18 +512,23 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
         provider.delta(text);
         let mut reply = None;
         let mut failed = false;
-        loop {
+        let recovered_fence = loop {
             let update = next_on_blocking_worker(&mut incoming, &deadline).await;
             let first = match &update {
-                UiUpdate::CurrentView { reply: Some(cut), .. } if cut.requested.is_none() =>
+                UiUpdate::SelectedPreview { cut, .. }
+                | UiUpdate::CurrentView { reply: Some(cut), .. } if cut.requested.is_none() =>
                     cut.successor.as_ref().map(|(stamp, _)| stamp.reply_id.clone()),
                 _ => None,
             };
             let refusal = matches!(&update, UiUpdate::LoadFailed { message, .. }
                 if message.contains("fixture observation refused"));
-            let recovered = matches!(&update, UiUpdate::CurrentView { reply: Some(cut), .. }
-                if cut.requested.as_ref().is_some_and(|stamp| Some(&stamp.reply_id) == reply.as_ref())
-                && matches!(cut.disposition, Some(shellboy_protocol::history_reply::ReplyDisposition::Live)));
+            let recovered = match &update {
+                UiUpdate::CurrentView { reply: Some(cut), .. }
+                    if cut.requested.as_ref().is_some_and(|stamp| Some(&stamp.reply_id) == reply.as_ref())
+                    && matches!(cut.disposition, Some(shellboy_protocol::history_reply::ReplyDisposition::Live)) =>
+                        cut.history_fence.as_ref().map(|(cursor, _)| cursor.clone()),
+                _ => None,
+            };
             ui.apply(update);
             if first.is_some() || reply.is_some() {
                 let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
@@ -483,26 +551,128 @@ async fn selected_reply_recovers_through_native_dispatch_without_another_provide
                 send.try_send(UiAction::RefreshTools { thread_id: thread.clone(), generation,
                     revision: 1, view_revision: 0, anchor: None, nodes: vec![] }).unwrap();
             }
-            if failed && recovered {
+            if failed && let Some(fence) = recovered {
                 assert!(!pending(), "accepted recovery must cover the failed demand");
-                break;
+                break fence;
             }
+        };
+        if miss_offer {
+            assert_eq!(blocked_cursor.recv().await.unwrap().as_ref(), Some(&recovered_fence));
+        } else {
+            while admissions.recv().await.unwrap().as_ref() != Some(&recovered_fence) {}
+        }
+        let anchor = scrolled.then(|| shellboy_protocol::draft::ViewAnchor {
+            node_id: Some(ui.view().nodes().iter().find(|node| Some(&node.node_id) != reply.as_ref()).expect("saved input").node_id.clone()),
+            char_offset: 0,
+        });
+        if let Some(anchor) = &anchor {
+            let viewport = &mut ui.view_mut().navigation;
+            viewport.select_reading();
+            viewport.anchor = anchor.clone();
+        }
+        let retained = ui.view().nodes().iter().filter(|node| Some(&node.node_id) != reply.as_ref())
+            .map(|node| node.node_id.clone()).collect::<Vec<_>>();
+        let before = observed_reads.load(std::sync::atomic::Ordering::Relaxed);
+        let before_preview = observed_previews.load(std::sync::atomic::Ordering::Relaxed);
+        let (header_arrived, mut held_header) = tokio::sync::oneshot::channel();
+        let (release_header, header_release) = tokio::sync::oneshot::channel();
+        if miss_offer {
+            assert!(settled_owner.header_barrier.lock().unwrap().replace((thread.clone(), header_arrived, header_release)).is_none());
         }
         provider.raw(sse(&json!({"type":"response.completed","response":{
             "id":"native-reply", "status":"completed", "output":[{"type":"message", "role":"assistant",
                 "status":"completed", "content":[{"type":"output_text","text":text}]}]
         }})));
         drop(provider);
-        loop {
+        if miss_offer {
+            let wait = settled_owner.request(Request::new(settled_owner.store.operation_epoch.mint(), Command::Wait(WaitArgs {
+                conditions: vec![WaitCondition::ThreadSettled { thread_ids: vec![thread.clone()], states: vec!["completed".into()] }],
+                timeout_ms: 30_000,
+                settlement_cursor: None,
+            }))).await;
+            assert!(wait.ok, "{wait:?}");
+            assert_eq!(wait.result.unwrap()["matched"].as_array().unwrap().len(), 1);
+            release_wait.send(()).unwrap();
+            (&mut held_header).await.unwrap();
+        }
+        let mut settled = false;
+        let mut shown = false;
+        let mut release_header = Some(release_header);
+        while !settled || !shown {
             let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-            let saved = matches!(&update, UiUpdate::CurrentView { reply: Some(cut), .. }
-                if cut.requested.as_ref().is_some_and(|stamp| Some(&stamp.reply_id) == reply.as_ref())
-                && matches!(cut.disposition, Some(shellboy_protocol::history_reply::ReplyDisposition::Saved { window_matches: true, .. })));
+            if let UiUpdate::Activity { thread_id, snapshot, .. } = &update
+                && thread_id == &thread
+                && snapshot.phase == shellboy_protocol::activity::ActivityPhase::Completed
+            {
+                settled = true;
+            }
             ui.apply(update);
+            let saved = !selected.upgrade().unwrap().lock().unwrap().painted()
+                && ui.view().nodes().iter().any(|node| {
+                    Some(&node.node_id) == reply.as_ref() && node.text == text
+                });
             let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
             let visible = frame.buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
-            assert_eq!(visible.matches(text).count(), 1);
-            if saved { break; }
+            if let Some(anchor) = &anchor {
+                assert_eq!(&ui.view().navigation.anchor, anchor);
+                if ui.view().navigation.unseen() {
+                    assert_eq!(ui.view().nodes().iter().map(|node| node.node_id.clone()).collect::<Vec<_>>(), retained);
+                    assert!(!saved);
+                    shown = true;
+                }
+            } else {
+                assert_eq!(visible.matches(text).count(), 1);
+                shown |= saved;
+                if miss_offer && shown && let Some(release) = release_header.take() {
+                    release.send(()).unwrap();
+                }
+            }
+        }
+        let selected_cursor = loop {
+            let cursor = admissions.recv().await.unwrap().unwrap();
+            if cursor != recovered_fence { break cursor; }
+        };
+        let other = settled_owner.fixture_live_text("independent");
+        assert!(other.record(0, "unrelated live answer", false));
+        let published = crate::ipc::call(&data_dir, Command::EventsWait(
+            crate::protocol::EventsWaitArgs { execution_thread_id: None,
+                change_cursor: Some(selected_cursor.clone()),
+                thread_ids: vec!["independent".into()],
+                timeout_ms: 0,
+                include_text: true,
+                include_reasoning_activity: false,
+                include_output: false,
+                history_display: false,
+                named_request_recipient: None,
+                named_request_fence: None,
+                history_thread_ids: vec![],
+            }
+        ), None, None).await.unwrap();
+        assert!(published.ok, "{:?}", published.error);
+        let page: shellboy_protocol::event_reply::EventsWaitResult =
+            serde_json::from_value(published.result.unwrap()).unwrap();
+        assert!(page.live_text.unwrap().iter().any(|live| live.thread_id == "independent"
+            && live.deltas.iter().any(|delta| delta.text == "unrelated live answer")));
+        let changed = crate::ipc::call(&data_dir, Command::ThreadSet(Box::new(ThreadSetArgs {
+            thread_id: Some(thread.clone()), title: Some("Independent metadata".into()), ..Default::default()
+        })), None, None).await.unwrap();
+        assert!(changed.ok, "{:?}", changed.error);
+        while admissions.recv().await.unwrap().as_ref() == Some(&selected_cursor) {}
+        loop {
+            let update = next_on_blocking_worker(&mut incoming, &deadline).await;
+            let pending = matches!(&update, UiUpdate::SelectedPending { thread_id, .. } if thread_id == &thread);
+            ui.apply(update);
+            if pending { break; }
+        }
+        let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+        let visible = frame.buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert_eq!(visible.matches(text).count(), usize::from(!scrolled));
+        assert!(!visible.contains("unrelated live answer"));
+        assert_eq!(observed_reads.load(std::sync::atomic::Ordering::Relaxed), before + usize::from(miss_offer),
+            "only a missed append may trigger a new selected History baseline");
+        if !miss_offer {
+            assert_eq!(observed_previews.load(std::sync::atomic::Ordering::Relaxed), before_preview,
+                "a covered saved reply needs no preview read either");
         }
     }).await.unwrap();
     send.try_send(UiAction::Quit).unwrap();
@@ -1158,9 +1328,15 @@ async fn detail_current_execution_and_availability_follow_saved_source_identity(
     use crate::{app::DataOwner, control::Control};
     use serde_json::json;
     let root = tempfile::tempdir().unwrap();
-    let owner = DataOwner::start(None, Some(root.path().join("data")), root.path().into())
-        .await
-        .unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "[ui]\nlanguage=\"en\"\n").unwrap();
+    let owner = DataOwner::start(
+        Some(config),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
     let control = Control::new(&owner, root.path().into());
     let (rpc, requests) = tokio::sync::mpsc::channel(16);
     let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();

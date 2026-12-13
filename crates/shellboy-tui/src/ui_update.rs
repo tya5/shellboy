@@ -73,6 +73,7 @@ pub struct SelectedReplyDemand {
     covered: u64,
     painted: AppliedReply,
     pub(crate) viewport: ReplyViewport,
+    pub(crate) history_fence: Option<(String, u64)>,
 }
 
 impl SelectedReplyDemand {
@@ -84,8 +85,16 @@ impl SelectedReplyDemand {
         (self.requested, self.painted.clone(), self.viewport.clone())
     }
 
+    pub fn painted(&self) -> bool {
+        self.painted.is_some()
+    }
+
     pub fn pending(&self) -> bool {
         self.requested != self.covered
+    }
+
+    pub(crate) fn replace_painted(&mut self, painted: AppliedReply) {
+        self.painted = painted;
     }
 
     pub(crate) fn cover(&mut self, ticket: u64, painted: AppliedReply) {
@@ -98,12 +107,24 @@ pub type SelectedReplyScope = std::sync::Weak<std::sync::Mutex<SelectedReplyDema
 
 #[derive(Clone, Debug)]
 pub struct ReplyCut {
+    pub history_fence: Option<(String, Option<String>)>,
     pub requested: AppliedReply,
     pub ticket: Option<u64>,
     pub viewport: ReplyViewport,
     pub applied: Option<ReplyApplyReceipt>,
     pub disposition: Option<shellboy_protocol::history_reply::ReplyDisposition>,
     pub successor: Option<(shellboy_protocol::command_args::PaintedReply, UiNode)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SavedHistoryAppend {
+    pub base_revision: u64,
+    pub revision: u64,
+    pub total: u64,
+    pub predecessor: Option<String>,
+    pub node: UiNode,
+    pub adopted: bool,
+    pub applied: Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Option<u64>>>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -156,11 +177,15 @@ pub enum UiUpdate<E, F> {
         execution_id: String,
         result: Result<LiveOutputPreview, String>,
     },
+    SavedHistoryAppend {
+        thread_id: String,
+        generation: u64,
+        append: Box<SavedHistoryAppend>,
+    },
     CurrentView {
         reply: Option<Box<ReplyCut>>,
         generation: u64,
-        details: ThreadDetails,
-        context_usage: ContextUsage,
+        thread_id: String,
         history: Box<UiUpdate<E, F>>,
         received: Option<Box<UiUpdate<E, F>>>,
         tool_facts: Option<ToolObservation>,
@@ -209,7 +234,7 @@ pub enum UiUpdate<E, F> {
         request_id: String,
         draft_id: String,
         generation: u64,
-        result: Result<ThreadDetails, E>,
+        result: Result<String, E>,
     },
     ThreadDeletion {
         request_id: u64,
@@ -233,7 +258,7 @@ pub enum UiUpdate<E, F> {
         submission: CommandSubmission,
         result: Result<(), E>,
     },
-    DraftIndexPause {
+    IndexPause {
         pause: Option<PauseReason>,
     },
     Activity {
@@ -331,11 +356,6 @@ pub enum UiUpdate<E, F> {
         watch_page: Option<WatchPageInfo>,
         notice: Option<String>,
     },
-    Thread {
-        generation: u64,
-        details: ThreadDetails,
-        draft: Option<DraftSnapshot>,
-    },
     OwnerDisconnected(E),
     StorageFailed {
         thread_id: String,
@@ -381,6 +401,27 @@ pub enum UiUpdate<E, F> {
         thread_id: String,
         generation: u64,
         view_revision: Option<u64>,
+    },
+    SelectedPreview {
+        thread_id: String,
+        generation: u64,
+        cut: Box<ReplyCut>,
+    },
+    SelectedDraft {
+        thread_id: String,
+        generation: u64,
+        draft: Option<Box<DraftSnapshot>>,
+    },
+    SelectedHeader {
+        generation: u64,
+        details: Box<ThreadDetails>,
+        usage: ContextUsage,
+    },
+    SelectedPending {
+        thread_id: String,
+        generation: u64,
+        read_revision: u64,
+        pending: PendingMessages,
     },
     HistoryWindow {
         thread_id: String,
@@ -557,9 +598,14 @@ impl<E, F> UiUpdate<E, F> {
             | Self::Receipt { .. }
             | Self::ExactSubmission { .. }
             | Self::CurrentView { .. }
+            | Self::SavedHistoryAppend { .. }
             | Self::ToolPreview { .. }
             | Self::ToolFacts { .. }
             | Self::HistoryWindow { .. }
+            | Self::SelectedPending { .. }
+            | Self::SelectedHeader { .. }
+            | Self::SelectedDraft { .. }
+            | Self::SelectedPreview { .. }
             | Self::History { .. }
             | Self::IncompleteResponses { .. }
             | Self::ViewState { .. }
@@ -594,7 +640,7 @@ impl<E, F> UiUpdate<E, F> {
             | Self::CommandOutcome { .. }
             | Self::TypedReplyOutcome { .. }
             | Self::TypedQuestionPage { .. }
-            | Self::DraftIndexPause { .. }
+            | Self::IndexPause { .. }
             | Self::Activity { .. }
             | Self::ActivityUnavailable { .. }
             | Self::ModelReceive { .. }
@@ -609,7 +655,6 @@ impl<E, F> UiUpdate<E, F> {
             | Self::ThreadListFailed { .. }
             | Self::ThreadsArchived { .. }
             | Self::Threads { .. }
-            | Self::Thread { .. }
             | Self::OwnerDisconnected(_)
             | Self::StorageFailed { .. }
             | Self::DraftSaveFailed { .. }

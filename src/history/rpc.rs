@@ -159,6 +159,63 @@ pub(crate) fn finish(command: &str, operation: &str, result: Value) -> Result<Va
     Ok(response.result.expect("success response owns its result"))
 }
 
+/// Admit a contiguous whole-row cut against the actual RPC envelope. For a
+/// tail read keep the newest suffix; an explicit anchor must remain visible.
+pub(crate) fn fit_conversation_display(
+    operation: &str,
+    reply: &mut shellboy_protocol::history_reply::ConversationObservation,
+    rows: Vec<(
+        shellboy_protocol::history_reply::HistorySnippet,
+        shellboy_protocol::history_reply::SelectedHistoryDisplay,
+    )>,
+    anchor: Option<usize>,
+) -> Result<(), ApiError> {
+    use shellboy_protocol::history_reply::SelectedDisplayCoverage;
+    // Charge the complete response with empty wire arrays, then add whole rows.
+    reply.display = Some(Vec::new());
+    let mut prefix = vec![0];
+    for (row, display) in &rows {
+        // A new row adds one element to each of the two arrays.
+        prefix.push(
+            prefix.last().unwrap()
+                + message_budget::encoded_len(row)?
+                + message_budget::encoded_len(display)?
+                + 2,
+        );
+    }
+    let envelope = |reply: &shellboy_protocol::history_reply::ConversationObservation| {
+        message_budget::encoded_len(&Response::success(operation, reply))
+    };
+    let limit = crate::protocol::MAX_FRAME_BYTES;
+    let count = rows.len();
+    reply.display_coverage = Some(SelectedDisplayCoverage::Complete);
+    let size = |start: usize, end: usize| (prefix[end] - prefix[start]).saturating_sub(2);
+    let (start, end) = if envelope(reply)? + size(0, count) <= limit {
+        (0, count)
+    } else {
+        reply.display_coverage = Some(SelectedDisplayCoverage::FrameLimited);
+        let room = limit
+            .checked_sub(envelope(reply)?)
+            .ok_or_else(super::window::frame_limit)?;
+        (0..count)
+            .rev()
+            .flat_map(|end| {
+                let end = end + 1;
+                (0..end).map(move |start| (start, end))
+            })
+            .filter(|&(start, end)| {
+                anchor.map_or(end == count, |anchor| start <= anchor && anchor < end)
+                    && size(start, end) <= room
+            })
+            .max_by_key(|&(start, end)| (end - start, end))
+            .ok_or_else(super::window::frame_limit)?
+    };
+    let (items, displays) = rows.into_iter().skip(start).take(end - start).unzip();
+    reply.window.items = items;
+    reply.display = Some(displays);
+    Ok(())
+}
+
 /// Also used on the final envelope, including replayed results.
 pub(crate) fn fit_response(
     command: &str,
@@ -176,6 +233,91 @@ pub(crate) fn fit_response(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn conversation_display_admits_largest_encoded_tail() {
+        use shellboy_protocol::history_display::{HistoryDisplayPage, HistoryDisplayRange};
+        use shellboy_protocol::history_reply::{
+            ConversationObservation, SelectedDisplayCoverage, SelectedHistoryDisplay,
+        };
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now')", []).unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        for ordinal in 0..50 {
+            super::super::append_node(
+                &tx,
+                "t",
+                &format!("n{ordinal}"),
+                None,
+                "assistant_response",
+                &json!({"text":"fixture"}),
+                "2026-11-01T00:00:00Z",
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        let args = serde_json::from_value(
+            json!({"thread_id":"t","before":49,"after":0,"excerpt_chars":0}),
+        )
+        .unwrap();
+        let mut window = super::super::window(&db, &args).unwrap();
+        window.change_cursor = Some("same-cut-fence".into());
+        let display = SelectedHistoryDisplay {
+            text: "\u{1}".repeat(64 * 1024),
+            projection: HistoryDisplayPage {
+                outline: None,
+                extent: HistoryDisplayRange {
+                    start: 0,
+                    end: 65536,
+                },
+                page: HistoryDisplayRange {
+                    start: 0,
+                    end: 65536,
+                },
+                total_chars: 65536,
+                reasoning: vec![],
+                output_limited: false,
+                received_recovery_wait: false,
+            },
+        };
+        let mut observed = ConversationObservation {
+            display: None,
+            display_coverage: None,
+            tail_node_id: Some("n49".into()),
+            instance_id: "test-owner".into(),
+            read_sequence: 1,
+            window,
+            live: None,
+            painted: None,
+        };
+        let rows = observed.window.items.clone();
+        assert_eq!(rows.len(), 50);
+        let paired = std::mem::take(&mut observed.window.items)
+            .into_iter()
+            .map(|row| (row, display.clone()))
+            .collect();
+        fit_conversation_display("frame-test", &mut observed, paired, None).unwrap();
+        assert_eq!(
+            observed.display_coverage,
+            Some(SelectedDisplayCoverage::FrameLimited)
+        );
+        let start = 50 - observed.window.items.len();
+        assert!(start > 0 && start < 50);
+        assert_eq!(observed.window.items, rows[start..]);
+        assert_eq!(
+            observed.window.change_cursor.as_deref(),
+            Some("same-cut-fence")
+        );
+        assert_eq!(observed.window.total, 50);
+        let size = |cut: &ConversationObservation| {
+            message_budget::encoded_len(&Response::success("frame-test", cut)).unwrap()
+        };
+        assert!(size(&observed) <= crate::protocol::MAX_FRAME_BYTES);
+        observed.window.items.insert(0, rows[start - 1].clone());
+        observed.display.as_mut().unwrap().insert(0, display);
+        assert!(size(&observed) > crate::protocol::MAX_FRAME_BYTES);
+    }
 
     #[test]
     fn history_frame_preserves_full_cwd_and_continuation() {

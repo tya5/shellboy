@@ -275,7 +275,7 @@ pub(super) struct ClientPageCursor {
 }
 
 /// A client-local continuation for the page before `first` at `revision`.
-pub(super) fn before_cursor<H: Host>(
+pub(crate) fn before_cursor<H: Host>(
     thread: &str,
     first: u64,
     revision: u64,

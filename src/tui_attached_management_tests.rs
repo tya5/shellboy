@@ -1692,7 +1692,7 @@ mod queue_recovery {
                 let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
                 for update in std::iter::once(first).chain(incoming.try_iter()) {
                     match update {
-                        UiUpdate::Thread {
+                        UiUpdate::SelectedDraft {
                             generation: 7,
                             draft,
                             ..

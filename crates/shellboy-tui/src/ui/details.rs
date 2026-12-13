@@ -2590,10 +2590,10 @@ mod tests {
         let changed = || {
             serde_json::from_value(serde_json::json!({"thread_id":"anonymous","title":"changed","summarizing":false,"cwd":"/synthetic","connection":"fixture","model":"fixture","agents_path":"","shells_count":0})).unwrap()
         };
-        ui.apply(UiUpdate::Thread {
+        ui.apply(UiUpdate::SelectedHeader {
             generation,
-            details: changed(),
-            draft: None,
+            details: Box::new(changed()),
+            usage: Default::default(),
         });
         assert!(
             !ui.take_deferred_actions_at(base + Duration::from_millis(499))
@@ -2612,10 +2612,10 @@ mod tests {
             .draw(|frame| super::super::draw(frame, &mut ui))
             .unwrap();
         assert!(screen(&terminal).contains("exited"));
-        ui.apply(UiUpdate::Thread {
+        ui.apply(UiUpdate::SelectedHeader {
             generation,
-            details: changed(),
-            draft: None,
+            details: Box::new(changed()),
+            usage: Default::default(),
         });
         let third = request(&mut ui, base + Duration::from_millis(1000));
         ui.apply(UiUpdate::DetailLinks {

@@ -29,7 +29,11 @@ args!(HistoryWindowArgs { thread_id: String,
     #[serde(default = "window_side")] after: u32,
     #[serde(default = "history_excerpt_chars")] excerpt_chars: u32
 });
+args!(SelectedDisplayArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")] anchor_offset: Option<u64>
+});
 args!(ConversationObserveArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")] display: Option<SelectedDisplayArgs>,
     thread_id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] observe_node_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] ordinal: Option<u64>,

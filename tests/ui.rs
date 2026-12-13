@@ -3796,10 +3796,10 @@ fn saved_thread_recovery_status_shows_message_without_serialized_error_fields() 
             "recovery_reason":reason
         }))
         .unwrap();
-        ui.apply(UiUpdate::Thread {
+        ui.apply(UiUpdate::SelectedHeader {
             generation: ui.view().generation,
-            details,
-            draft: None,
+            details: Box::new(details),
+            usage: Default::default(),
         });
         assert_eq!(ui.view().status, format!("Recovery pending: {expected}"));
         assert_eq!(ui.view().run_id.as_deref(), Some("saved-run"));

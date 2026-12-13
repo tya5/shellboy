@@ -877,6 +877,7 @@ mod layer_read_tests {
                     include_output: false,
                     history_thread_ids: Vec::new(),
                     execution_thread_id: None,
+                    history_display: false,
                     named_request_recipient: None,
                     named_request_fence: None,
                 }),

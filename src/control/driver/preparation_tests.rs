@@ -1843,6 +1843,7 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
                 include_reasoning_activity: false,
                 include_output: false,
                     history_thread_ids: Vec::new(),
+                    history_display: false,
                     named_request_recipient: None,
                     named_request_fence: None,
             }));
@@ -3222,6 +3223,7 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                history_display: false,
                 named_request_recipient: None,
                 named_request_fence: None,
             }),
@@ -3284,6 +3286,7 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
         .request(Request::new(
             format!("{}:{}", owner.operation_epoch.current(), id()),
             Command::ConversationObserve(crate::protocol::ConversationObserveArgs {
+                display: None,
                 thread_id: thread.clone(),
                 ordinal: None,
                 node_id: None,
@@ -3762,6 +3765,7 @@ async fn selected_reply_adoption_cut(limited: bool, large: bool) {
     let observe = |node_id: Option<String>, painted: &[u8]| {
         control.store.observe_conversation(
             crate::protocol::ConversationObserveArgs {
+                display: None,
                 thread_id: snapshot.thread.clone(),
                 observe_node_ids: Vec::new(),
                 ordinal: None,
@@ -4007,6 +4011,7 @@ async fn selected_reply_replacement_fences_late_adoption() {
         .unwrap();
     let admission = control.store.admit_conversation(
         crate::protocol::ConversationObserveArgs {
+            display: None,
             thread_id: snapshot.thread.clone(),
             observe_node_ids: Vec::new(),
             ordinal: None,

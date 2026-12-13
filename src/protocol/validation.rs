@@ -737,6 +737,9 @@ impl ValidateArgument for EventsWaitArgs {
                 "events.wait accepts at most {MAX_EVENT_THREAD_FILTER} History filters"
             )));
         }
+        if self.history_display && self.history_thread_ids.is_empty() {
+            return Err(invalid("History display requires a selected History scope"));
+        }
         for id in &self.history_thread_ids {
             nonempty(id, "history_thread_ids")?;
             if !self.thread_ids.is_empty() && !self.thread_ids.contains(id) {

@@ -15,9 +15,7 @@ pub struct Selection {
     pub generations: HashMap<String, u64>,
     pub active_thread: Option<String>,
     pub active_draft: Option<String>,
-    pub progress_running: bool,
     pub progress_epoch: u64,
-    pub pause_notification_epoch: u64,
     pub cancel: CancellationToken,
     pub tool_scope: Option<ToolObservation>,
     refresh_not_before: Option<tokio::time::Instant>,
@@ -58,15 +56,6 @@ impl Selection {
         self.active_thread.as_deref() != Some(thread)
             || self.refresh_not_before.is_none_or(|due| now >= due)
     }
-    pub fn periodic_refresh_thread(
-        &self,
-        refreshing: &std::collections::HashSet<String>,
-    ) -> Option<String> {
-        self.active_thread
-            .as_ref()
-            .filter(|thread| self.progress_running && !refreshing.contains(*thread))
-            .cloned()
-    }
     pub fn refresh_started(&mut self, thread: &str, now: tokio::time::Instant) {
         if self.active_thread.as_deref() == Some(thread) {
             self.refresh_not_before = Some(now + std::time::Duration::from_millis(500));
@@ -92,9 +81,6 @@ impl Selection {
     }
     fn refresh(&mut self) {
         self.progress_epoch = self.progress_epoch.wrapping_add(1);
-        // A new activity epoch needs a fresh projection before periodic polling.
-        // The selection or saved change already requests its own observation.
-        self.progress_running = false;
     }
     fn replace_token(&mut self) {
         self.tool_scope = None;
@@ -107,7 +93,6 @@ impl Selection {
         self.replace_token();
         self.active_draft = Some(draft);
         self.active_thread = None;
-        self.progress_running = false;
     }
     pub fn select_thread(&mut self, thread: String, generation: u64) {
         self.refresh();
@@ -131,9 +116,6 @@ impl Selection {
         if self.active_thread.as_deref() == Some(thread) {
             self.refresh();
         }
-    }
-    pub fn note_pause_notification(&mut self) {
-        self.pause_notification_epoch = self.pause_notification_epoch.wrapping_add(1);
     }
     pub fn accepts(&self, thread: &str, generation: u64, epoch: u64) -> bool {
         self.active_thread.as_deref() == Some(thread)

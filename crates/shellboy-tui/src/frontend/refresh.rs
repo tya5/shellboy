@@ -1,4 +1,4 @@
-//! The selected current view from the native owner: header, one window
+//! The selected current view from the native owner: one window
 //! observation with its display extents and queue, and the bounded pinned
 //! tool nodes' facts from the same observation.
 use super::*;
@@ -16,7 +16,6 @@ pub(super) struct Query {
     pub ids: Vec<String>,
     pub generation: Option<u64>,
     pub visible: bool,
-    pub epoch: u64,
     pub render_width: u16,
     pub tool_scope: Option<ToolObservation>,
     pub known: Vec<KnownSubmission>,
@@ -26,14 +25,11 @@ pub(super) struct Query {
 /// Pinned tool nodes outside the window share its observation, at most 128.
 const TOOL_SCOPE_NODES: usize = 128;
 
-struct Current<F> {
-    details: ThreadDetails,
+struct Current {
     page: Page,
     reply: ReplyCut,
     before_cursor: Option<String>,
     received: Option<received::Prepared>,
-    activity: ActivityProjection<F>,
-    context_usage: ContextUsage,
     tool_scope: Option<ToolObservation>,
 }
 
@@ -57,9 +53,8 @@ async fn read_current<H: Host>(
     render_width: u16,
     known: &[KnownSubmission],
     mut tool_scope: Option<ToolObservation>,
-    stop: CancellationToken,
     (painted, viewport): (Option<PaintedReply>, ReplyViewport),
-) -> Result<Current<H::ContentFilterFacts>, H::Error> {
+) -> Result<Current, H::Error> {
     let language = H::language(config);
     if tool_scope
         .as_ref()
@@ -70,7 +65,6 @@ async fn read_current<H: Host>(
             "Visible tool source scope exceeds its node bound",
         ));
     }
-    let details = owner.thread_header(thread).await?;
     let pinned = tool_scope
         .as_ref()
         .map(|scope| {
@@ -90,6 +84,7 @@ async fn read_current<H: Host>(
         .conversation(
             history_reader::window_args(thread, window_anchor, before, after, pinned),
             painted.clone(),
+            anchor.map(|anchor| anchor.char_offset as u64),
         )
         .await?;
     let successor = match cut.live {
@@ -101,6 +96,13 @@ async fn read_current<H: Host>(
         _ => None,
     };
     let reply = ReplyCut {
+        history_fence: Some((
+            cut.window
+                .change_cursor
+                .clone()
+                .ok_or_else(crate::selected_history::invalid_response::<H>)?,
+            cut.tail_node_id,
+        )),
         requested: painted,
         applied: None,
         ticket: None,
@@ -108,20 +110,11 @@ async fn read_current<H: Host>(
         disposition: cut.painted,
         successor,
     };
-    let window = owner
-        .hydrate_window(
-            cut.window,
-            None,
-            |items| 0..items.len(),
-            |source| match anchor.filter(|anchor| anchor.node_id.as_ref() == Some(&source.node_id))
-            {
-                Some(anchor) => shellboy_protocol::command_args::HistoryDisplayPosition::Absolute {
-                    offset: anchor.char_offset as u64,
-                },
-                None => shellboy_protocol::command_args::HistoryDisplayPosition::Tail,
-            },
-        )
-        .await?;
+    let window = crate::selected_history::SelectedWindow::from_display(
+        cut.window,
+        cut.display.unwrap_or_default(),
+    )
+    .ok_or_else(crate::selected_history::invalid_response::<H>)?;
     let page =
         history_reader::project_page(language, owner, render_width, known, thread, window, |_| {
             None
@@ -130,7 +123,6 @@ async fn read_current<H: Host>(
     let before_cursor =
         history_reader::before_cursor::<H>(thread, page.info.first, page.info.revision)?;
     let read_revision = page.info.read_revision;
-    let context_usage = reported_context_usage(details.context_usage.as_ref());
     if let Some(scope) = &mut tool_scope {
         let tools = page.observation.tools.clone();
         let sources = page.observation.pinned_sources.clone();
@@ -148,18 +140,199 @@ async fn read_current<H: Host>(
         scope.nodes = nodes;
     }
     let received = Some(received::read_native(owner, &page, render_width, language).await?);
-    let activity =
-        H::project_activity(*owner, config, thread, details.activity.clone(), stop).await?;
     Ok(Current {
-        details: crate::display_header::project(details, language),
         page,
         reply,
         before_cursor,
         received,
-        activity,
-        context_usage,
         tool_scope,
     })
+}
+
+pub(super) enum HistoryPage {
+    Accepted {
+        cursor: String,
+        more: bool,
+        revision: u64,
+    },
+    Recover,
+}
+
+pub(super) struct SelectedPage {
+    pub history: HistoryPage,
+    pub preview_changed: bool,
+    pub facts_changed: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn apply_event_page<H: Host>(
+    updates: &impl UpdateTarget<H::Error, H::ContentFilterFacts>,
+    thread: &str,
+    generation: u64,
+    language: shellboy_protocol::startup::UiLanguage,
+    width: u16,
+    page: shellboy_protocol::event_reply::EventsWaitResult,
+    mut revision: u64,
+    stop: CancellationToken,
+) -> SelectedPage {
+    use shellboy_protocol::event_reply::{EventAttemptOutcome, EventsWaitStatus};
+    let ends = page.attempt_ends.unwrap_or_default();
+    let resync = page.status == EventsWaitStatus::ResyncRequired || page.retention_changed;
+    let mut gap = resync;
+    let facts_changed = resync
+        || page.config_changed
+        || page.changes.iter().any(|change| change.thread_id == thread)
+        || ends.iter().any(|end| end.thread_id == thread);
+    let mut covered_reply = None;
+    if !gap {
+        for change in page
+            .changes
+            .into_iter()
+            .filter(|change| change.thread_id == thread)
+        {
+            if change.history_coverage_lost {
+                gap = true;
+                break;
+            }
+            let Some(next) = change.history_revision else {
+                continue;
+            };
+            if next <= revision {
+                continue;
+            }
+            let Some(image) = change.history.filter(|image| image.revision == next) else {
+                gap = true;
+                break;
+            };
+            let adopted = ends.iter().find(|end| {
+                end.thread_id == thread
+                    && end.seq <= change.seq
+                    && end.outcome == EventAttemptOutcome::Adopted
+                    && end.reply_id.as_ref() == Some(&image.row.node_id)
+            });
+            match apply_append::<H>(
+                updates,
+                thread,
+                generation,
+                language,
+                width,
+                image,
+                adopted.is_some(),
+                stop.clone(),
+            )
+            .await
+            {
+                Some((id, accepted_revision)) => {
+                    revision = accepted_revision;
+                    if let Some(end) = adopted {
+                        covered_reply = Some((id, end.attempt_id.as_str()));
+                    }
+                }
+                None => {
+                    gap = true;
+                    break;
+                }
+            }
+        }
+    }
+    let mut changed = resync
+        || ends.iter().any(|end| {
+            end.thread_id == thread
+                && !covered_reply.as_ref().is_some_and(|(id, attempt)| {
+                    end.reply_id.as_ref() == Some(id) && end.attempt_id == *attempt
+                })
+        });
+    for live in page
+        .live_text
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|live| live.thread_id == thread)
+    {
+        if !covered_reply.as_ref().is_some_and(|(id, attempt)| {
+            live.reply_id.as_ref() == Some(id) && live.attempt_id == *attempt
+        }) {
+            changed |= live.gap || live.deltas.iter().any(|delta| !delta.reasoning);
+        }
+        if let Some(age) = live.receive_age_ms
+            && let Some(observed_at) =
+                std::time::Instant::now().checked_sub(Duration::from_millis(age))
+        {
+            update(
+                updates,
+                UiUpdate::ModelReceive {
+                    thread_id: thread.into(),
+                    generation,
+                    attempt_id: live.attempt_id,
+                    observed_at,
+                },
+            )
+            .await;
+        }
+    }
+    SelectedPage {
+        history: if gap {
+            HistoryPage::Recover
+        } else {
+            HistoryPage::Accepted {
+                cursor: page.change_cursor,
+                more: page.more,
+                revision,
+            }
+        },
+        preview_changed: changed,
+        facts_changed,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn apply_append<H: Host>(
+    updates: &impl UpdateTarget<H::Error, H::ContentFilterFacts>,
+    thread: &str,
+    generation: u64,
+    language: shellboy_protocol::startup::UiLanguage,
+    width: u16,
+    image: shellboy_protocol::history_reply::SelectedHistoryImage,
+    adopted: bool,
+    stop: CancellationToken,
+) -> Option<(String, u64)> {
+    let ordinal = image.total.checked_sub(1)?;
+    if image.row.selection.thread_id != thread || image.row.selection.ordinal != ordinal {
+        return None;
+    }
+    let selected = crate::selected_history::SelectedNode::from_display(image.row, image.display?)?;
+    let id = selected.source.node_id.clone();
+    let mut node = H::projection_work(move || {
+        selected
+            .display
+            .into_ui_node(selected.source.node_id, width, language)
+    })
+    .await
+    .ok()?;
+    streams::seal_nodes::<H>(std::slice::from_mut(&mut node))
+        .await
+        .ok()?;
+    let (applied, receipt) = tokio::sync::oneshot::channel();
+    update(
+        updates,
+        UiUpdate::SavedHistoryAppend {
+            thread_id: thread.into(),
+            generation,
+            append: Box::new(crate::ui_update::SavedHistoryAppend {
+                base_revision: image.base_revision,
+                revision: image.revision,
+                total: image.total,
+                predecessor: image.predecessor_node_id,
+                node,
+                adopted,
+                applied: Arc::new(std::sync::Mutex::new(Some(applied))),
+            }),
+        },
+    )
+    .await;
+    tokio::select! {
+        _ = stop.cancelled() => None,
+        result = receipt => result.ok()?.map(|revision| (id, revision)),
+    }
 }
 
 fn project_reply(
@@ -198,13 +371,171 @@ fn project_reply(
     Some((stamp, node))
 }
 
+pub(super) async fn read_preview<H: Host>(
+    owner: crate::selected_history::Owner<'_, H>,
+    thread: &str,
+    instance: &str,
+    width: u16,
+    (ticket, requested, viewport): (u64, AppliedReply, ReplyViewport),
+) -> Result<ReplyCut, H::Error> {
+    let observed: shellboy_protocol::history_reply::ConversationObservation = owner
+        .call(Command::ConversationObserve(
+            shellboy_protocol::command_args::ConversationObserveArgs {
+                thread_id: thread.into(),
+                display: None,
+                observe_node_ids: Vec::new(),
+                ordinal: None,
+                node_id: None,
+                expect_node_id: None,
+                before: 0,
+                after: 0,
+                painted: requested.clone(),
+            },
+        ))
+        .await?;
+    if observed.instance_id != instance || observed.window.thread_id != thread {
+        return Err(crate::selected_history::invalid_response::<H>());
+    }
+    let successor = match observed.live {
+        Some(live) if !live.text.is_empty() => {
+            let thread = thread.to_owned();
+            H::projection_work(move || project_reply(observed.instance_id, thread, live, width))
+                .await?
+        }
+        _ => None,
+    };
+    Ok(ReplyCut {
+        history_fence: None,
+        requested,
+        ticket: Some(ticket),
+        viewport,
+        applied: None,
+        disposition: observed.painted,
+        successor,
+    })
+}
+
+pub(super) async fn read_pending<H: Host>(
+    owner: crate::selected_history::Owner<'_, H>,
+    thread: &str,
+    known: &[KnownSubmission],
+) -> Result<(u64, crate::queue_model::PendingMessages), H::Error> {
+    let window = owner
+        .window(history_reader::window_args(
+            thread,
+            Anchor::Tail,
+            0,
+            0,
+            Vec::new(),
+        ))
+        .await?;
+    let observation = window
+        .observation
+        .ok_or_else(crate::selected_history::invalid_response::<H>)?;
+    let pending = H::read_pending_queue(owner, thread, &observation.pending, known).await?;
+    Ok((observation.read_sequence, pending))
+}
+
+pub(super) struct FactQuery {
+    pub data_dir: std::path::PathBuf,
+    pub instance_id: String,
+    pub thread: String,
+    pub generation: u64,
+    pub epoch: u64,
+    pub known: Vec<KnownSubmission>,
+    pub ids: Vec<String>,
+}
+
+pub(super) async fn facts<H: Host>(
+    query: FactQuery,
+    config: Arc<H::Config>,
+    updates: impl UpdateTarget<H::Error, H::ContentFilterFacts> + Send + 'static,
+    sender: mpsc::Sender<BackgroundResult<H::Error, H::ContentFilterFacts>>,
+    stop: CancellationToken,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+) {
+    let FactQuery {
+        data_dir,
+        instance_id,
+        thread,
+        generation,
+        epoch,
+        known,
+        ids,
+    } = query;
+    let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance_id);
+    let receipts = H::read_receipt_states(owner, &ids);
+    let visible = async {
+        let activity = async {
+            let header = owner.thread_header(&thread).await?;
+            let usage = reported_context_usage(header.context_usage.as_ref());
+            let activity = header.activity.clone();
+            let details = owner
+                .project_thread_header(header, H::language(&config))
+                .await?;
+            update(
+                &updates,
+                UiUpdate::SelectedHeader {
+                    generation,
+                    details: Box::new(details),
+                    usage,
+                },
+            )
+            .await;
+            H::project_activity(owner, &config, &thread, activity, stop.clone()).await
+        };
+        let (activity, queue) = tokio::join!(activity, read_pending::<H>(owner, &thread, &known));
+        let mut settled = Vec::new();
+        match queue {
+            Ok((read_revision, pending)) => {
+                settled.extend(
+                    pending
+                        .submitted
+                        .iter()
+                        .map(|entry| entry.operation_id.clone()),
+                );
+                update(
+                    &updates,
+                    UiUpdate::SelectedPending {
+                        thread_id: thread.clone(),
+                        generation,
+                        read_revision,
+                        pending,
+                    },
+                )
+                .await;
+            }
+            Err(error) => status(&updates, Some(thread.clone()), error).await,
+        }
+        let _ = sender
+            .send(BackgroundResult::Progress {
+                thread_id: thread.clone(),
+                generation,
+                epoch,
+                result: Box::new(activity),
+            })
+            .await;
+        settled
+    };
+    let (receipts, settled_submissions) = tokio::join!(receipts, async {
+        tokio::select! { biased; _ = stop.cancelled() => Vec::new(), settled = visible => settled }
+    });
+    let _ = sender
+        .send(BackgroundResult::SelectedFactsRead {
+            thread_id: thread,
+            generation,
+            receipts,
+            settled_submissions,
+        })
+        .await;
+}
+
 pub(super) async fn run<H: Host<Error: Clone>>(
     query: Query,
     config: Arc<H::Config>,
     updates: impl UpdateTarget<H::Error, H::ContentFilterFacts> + Send + 'static,
     sender: mpsc::Sender<BackgroundResult<H::Error, H::ContentFilterFacts>>,
     stop: CancellationToken,
-    progress_slots: Arc<Semaphore>,
     permit: tokio::sync::OwnedSemaphorePermit,
 ) {
     let Query {
@@ -214,7 +545,6 @@ pub(super) async fn run<H: Host<Error: Clone>>(
         ids,
         generation,
         visible,
-        epoch,
         render_width,
         tool_scope,
         known,
@@ -230,21 +560,11 @@ pub(super) async fn run<H: Host<Error: Clone>>(
         }
         let generation=generation.expect("visible generation checked above");
         let tool_revision=tool_scope.as_ref().map(|scope|scope.revision);
-        let Ok(_progress_permit)=progress_slots.acquire_owned().await else {
-            let error=H::error(ErrorCode::InvalidState,"Current-view progress admission is closed");
-            if let Some(revision)=tool_revision {
-                update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
-            }
-            let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,initial_pause_epoch:None,result:Box::new(Err(error))}).await;
-            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts}).await;
-            return;
-        };
         let (serial, scope) = ticket.map_or((None, (None, ReplyViewport::default())), |(serial, painted, viewport)| (Some(serial), (painted, viewport)));
-        let current = read_current::<H>(&config, &owner, &thread, render_width, &known, tool_scope, stop.clone(), scope).await;
-        drop(_progress_permit);
+        let current = read_current::<H>(&config, &owner, &thread, render_width, &known, tool_scope, scope).await;
         let mut settled_submissions = Vec::new();
         let result: Result<_, H::Error>=async {
-            let Current {details, page, mut reply, before_cursor, received, activity, context_usage, mut tool_scope} = current?;
+            let Current {page, mut reply, before_cursor, received, mut tool_scope} = current?;
             let Page {mut nodes, info, ..} = page;
             let page_len=nodes.len();
             if let Some(scope)=&mut tool_scope {nodes.append(&mut scope.nodes);}
@@ -262,7 +582,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                 reply.applied = Some(Arc::new(std::sync::Mutex::new(Some(applied))));
             }
             update(&updates,UiUpdate::CurrentView {
-                reply:Some(Box::new(reply)),generation,details,context_usage,
+                reply:Some(Box::new(reply)),generation,thread_id:thread.clone(),
                 history:Box::new(UiUpdate::History {
                     thread_id:thread.clone(),generation,nodes,pending:info.pending,
                     read_revision:info.read_revision,before_cursor,append:false,
@@ -270,21 +590,18 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                 }),
                 received,tool_facts:tool_scope,
             }).await;
-            Ok((activity, serial.is_some().then_some(received_apply)))
+            Ok(serial.is_some().then_some(received_apply))
         }.await;
-        let (progress, received_apply) = match result {
-            Ok((activity, received_apply)) => (Ok(activity), received_apply),
+        let received_apply = match result {
+            Ok(received_apply) => received_apply,
             Err(error) => {
                 if let Some(revision)=tool_revision {
                     update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
                 }
                 load_failed::<H>(&updates,thread.clone(),generation,error.clone()).await;
-                (Err(error), None)
+                None
             }
         };
-        // Activity is owner evidence, not an acknowledgement of the reply cut.
-        // Keep the refresh slot held until apply without withholding activity.
-        let _=sender.send(BackgroundResult::Progress {thread_id:thread.clone(),epoch,generation,initial_pause_epoch:None,result:Box::new(progress)}).await;
         if let Some(received_apply) = received_apply { let _ = received_apply.await; }
         let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts}).await;
     }=>{}}
@@ -318,7 +635,6 @@ mod tests {
             80,
             &[],
             Some(scope),
-            CancellationToken::new(),
             (None, ReplyViewport::default()),
         )
         .await

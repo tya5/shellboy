@@ -353,11 +353,11 @@ fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_r
     });
     let saved = DraftSnapshot::default();
     let saved_id = saved.draft_id.clone();
-    let details = serde_json::from_value(serde_json::json!({"agents_path":"/AGENTS.md","thread_id":"a","title":"saved","summarizing":false,"cwd":fixture_cwd(),"connection":"fixture","model":"fixture","shells_count":0})).unwrap();
-    ui.apply(UiUpdate::Thread {
+    let details: shellboy_protocol::thread_reply::ThreadDetails = serde_json::from_value(serde_json::json!({"agents_path":"/AGENTS.md","thread_id":"a","title":"saved","summarizing":false,"cwd":fixture_cwd(),"connection":"fixture","model":"fixture","shells_count":0})).unwrap();
+    ui.apply(UiUpdate::SelectedDraft {
         generation: ui.view().generation,
-        details,
-        draft: Some(saved),
+        thread_id: details.thread_id,
+        draft: Some(Box::new(saved)),
     });
     assert_ne!(placeholder, saved_id);
     assert_eq!(ui.view().draft.draft_id, saved_id);
@@ -465,11 +465,11 @@ fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_r
     let actions = ui.select_thread("a".into());
     assert!(actions.iter().any(|action| matches!(action, UiAction::SelectThread { thread_id, known_view: None, .. } if thread_id == "a")), "eviction requires a fresh owner load");
     assert!(ui.management.is_none(), "the old report never reopens");
-    let details = serde_json::from_value(serde_json::json!({"agents_path":"/AGENTS.md","thread_id":"a","title":"saved","summarizing":false,"cwd":fixture_cwd(),"connection":"fixture","model":"fixture","shells_count":0})).unwrap();
-    ui.apply(UiUpdate::Thread {
+    let details: shellboy_protocol::thread_reply::ThreadDetails = serde_json::from_value(serde_json::json!({"agents_path":"/AGENTS.md","thread_id":"a","title":"saved","summarizing":false,"cwd":fixture_cwd(),"connection":"fixture","model":"fixture","shells_count":0})).unwrap();
+    ui.apply(UiUpdate::SelectedDraft {
         generation: ui.view().generation,
-        details,
-        draft: Some(draft),
+        thread_id: details.thread_id,
+        draft: Some(Box::new(draft)),
     });
     assert_eq!(ui.view().draft.draft_id, saved_id);
     assert_eq!(ui.view().draft.text, saved_text);

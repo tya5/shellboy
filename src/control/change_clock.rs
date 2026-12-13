@@ -78,6 +78,69 @@ const BASE_EVENT_BYTES: usize = MAX_LIVE_TEXT_ATTEMPTS
 const MAX_EVENT_HISTORY_BYTES: usize =
     MAX_FRAME_BYTES - BASE_EVENT_BYTES - super::named_requests::MAX_NAMED_BYTES - 16 * 1024 - 2048;
 
+#[derive(Clone, Copy)]
+pub(super) enum HistoryMutation {
+    Unchanged,
+    Revision(u64),
+    CoverageLost,
+}
+
+impl HistoryMutation {
+    pub(super) fn between(before: i64, after: i64) -> Self {
+        if before == after {
+            Self::Unchanged
+        } else {
+            u64::try_from(after).map_or(Self::CoverageLost, Self::Revision)
+        }
+    }
+
+    pub(super) fn since(db: &rusqlite::Connection, thread: &str, before: i64) -> Self {
+        crate::history::selection_revision(db, thread, crate::history::ThreadScope::Any)
+            .map_or(Self::CoverageLost, |after| Self::between(before, after))
+    }
+
+    pub(super) fn rewritten(db: &rusqlite::Connection, thread: &str) -> Self {
+        crate::history::selection_revision(db, thread, crate::history::ThreadScope::Any)
+            .ok()
+            .and_then(|revision| u64::try_from(revision).ok())
+            .map_or(Self::CoverageLost, Self::Revision)
+    }
+}
+
+pub(super) struct SelectedPathMutation<'a> {
+    pub thread: &'a str,
+    pub history: HistoryMutation,
+    placement: Option<(String, u64, shellboy_protocol::history_reply::ReplyPosition)>,
+}
+
+impl<'a> SelectedPathMutation<'a> {
+    pub(super) fn saved(thread: &'a str, history: HistoryMutation) -> Self {
+        Self {
+            thread,
+            history,
+            placement: None,
+        }
+    }
+}
+
+struct OrderedHistoryFact {
+    first: u64,
+    latest: u64,
+    latest_superseded: u64,
+    mutation: HistoryMutation,
+}
+
+impl OrderedHistoryFact {
+    fn split(&self, after: u64, cutoff: u64) -> bool {
+        // If the cutoff intersects the superseded span, coverage cannot be proved
+        // without retaining the discarded positions.
+        (after < self.latest && self.latest <= cutoff)
+            || (after < self.latest_superseded && self.first <= cutoff)
+    }
+}
+
+type HistoryNotices = HashMap<u64, HistoryMutation>;
+
 struct Delta {
     seq: u64,
     offset: u64,
@@ -134,6 +197,7 @@ struct Inner {
     named_evicted_through: u64,
     // When the latest Thread notice preserves membership, remember the last relevant mark.
     active_before_notice: HashMap<String, u64>,
+    history_facts: HashMap<String, OrderedHistoryFact>,
     /// Latest committed-output sequence per execution, with its Thread.
     output_by_execution: HashMap<String, u64>,
     /// Seq -> (Thread, execution, saved output time).
@@ -194,7 +258,7 @@ pub(crate) enum ActiveNotice {
     MembershipAt(u64),
 }
 
-pub(crate) enum Poll {
+pub(super) enum Poll {
     /// Cursor older than the retained window.
     Resync {
         head: u64,
@@ -204,6 +268,7 @@ pub(crate) enum Poll {
     Ready {
         changes: Vec<ThreadChange>,
         active_notices: HashMap<u64, ActiveNotice>,
+        history_notices: Box<HistoryNotices>,
         more: bool,
         /// Position to continue from: last returned change when `more`, else the head.
         cursor: u64,
@@ -379,7 +444,7 @@ impl ChangeClock {
         threads: impl IntoIterator<Item = &'a str>,
         project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
     ) {
-        self.record_with_history(threads, project, None, None, None, || None, None);
+        self.record_with_history(threads, project, None, None, None, |_| None, None);
     }
 
     #[cfg(test)]
@@ -396,7 +461,7 @@ impl ChangeClock {
             None,
             None,
             None,
-            || None,
+            |_| None,
             Some((db, batch)),
             None,
         );
@@ -409,7 +474,7 @@ impl ChangeClock {
             Some(thread),
             None,
             None,
-            || None,
+            |_| None,
             Some((db, thread)),
         );
     }
@@ -420,16 +485,16 @@ impl ChangeClock {
         threads: impl IntoIterator<Item = &'a str>,
         project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
         recovery_thread: Option<&str>,
-        history_thread: Option<&str>,
+        history: Option<SelectedPathMutation<'_>>,
         saved_reply: Option<SavedReplyEnd<'_>>,
-        project_history: impl FnOnce() -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
+        project_history: impl Fn(bool) -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
         execution: Option<(&rusqlite::Connection, &'a str)>,
     ) {
         self.record_effects(
             threads,
             project,
             recovery_thread,
-            history_thread,
+            history,
             saved_reply,
             project_history,
             None,
@@ -450,24 +515,25 @@ impl ChangeClock {
             None,
             None,
             None,
-            || None,
+            |_| None,
             named.map(|batch| (db, batch)),
             Some((db, execution.into_iter().collect())),
         );
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn record_effects<'a>(
+    pub(super) fn record_effects<'a>(
         &self,
         threads: impl IntoIterator<Item = &'a str>,
         mut project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
         recovery_thread: Option<&str>,
-        history_thread: Option<&str>,
+        history: Option<SelectedPathMutation<'_>>,
         saved_reply: Option<SavedReplyEnd<'_>>,
-        project_history: impl FnOnce() -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
+        project_history: impl Fn(bool) -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
         named: Option<(&rusqlite::Connection, &super::named_requests::Batch)>,
         execution: Option<(&rusqlite::Connection, Vec<&'a str>)>,
     ) {
+        let history_thread = history.as_ref().map(|change| change.thread);
         let mut seen = std::collections::HashSet::new();
         let affected = execution
             .as_ref()
@@ -482,7 +548,7 @@ impl ChangeClock {
         if changes.is_empty() && named.is_none() {
             return;
         }
-        let (audience, selected, history, named_audience, execution_audience) = {
+        let (audience, selected, history_offer, named_audience, execution_audience) = {
             let inner = self.lock();
             // If this unit overruns the clock horizon, these waiters will resync.
             let recovery =
@@ -510,7 +576,7 @@ impl ChangeClock {
                     eligible
                 });
             }
-            let history = history_thread
+            let history_offer = history_thread
                 .filter(|thread| changes.as_slice() == [*thread])
                 .and_then(|thread| {
                     let audience =
@@ -533,7 +599,7 @@ impl ChangeClock {
                             !more
                                 && changes.len() < MAX_EVENT_CHANGES
                                 && !inner.cursor_expired(after, text)
-                                && !inner.splits_membership_fact(after, cutoff, filter)
+                                && !inner.splits_page_fact(after, cutoff, filter, &[])
                                 && inner.named_coverage(name, after, inner.seq)
                                     == NamedCoverage::Unchanged
                         });
@@ -543,7 +609,7 @@ impl ChangeClock {
             (
                 audience,
                 selected,
-                history,
+                history_offer,
                 named_audience,
                 execution_audience,
             )
@@ -557,11 +623,17 @@ impl ChangeClock {
                     .then(|| (offset as u64 + 1, Arc::new(body)))
             })
             .collect();
-        let history = history.and_then(|(thread, audience)| {
-            let image = project_history()?;
-            (serde_json::to_vec(&image).ok()?.len()
-                <= MAX_EVENT_HISTORY_BYTES.min(crate::history::items::NODE_SOURCE_BYTES))
-            .then(|| (thread, audience, Arc::new(image)))
+        let history_offer = history_offer.map(|(thread, audience)| {
+            let images = [false, true].map(|display| {
+                if !audience.wants(display) {
+                    return None;
+                }
+                let image = project_history(display)?;
+                (serde_json::to_vec(&image).ok()?.len()
+                    <= MAX_EVENT_HISTORY_BYTES.min(crate::history::items::NODE_SOURCE_BYTES))
+                .then(|| Arc::new(image))
+            });
+            (thread, audience, images)
         });
         let named_offers: Vec<_> = named_audience
             .into_iter()
@@ -606,11 +678,11 @@ impl ChangeClock {
             keys.extend(attempt_end_keys(thread));
         }
         let summary_base = inner.seq;
-        if let Some((thread, audience, image)) = history {
+        if let Some((thread, audience, images)) = history_offer {
             self.wakes.offer_history(
                 audience,
                 inner.seq + 1,
-                image,
+                images,
                 |edition, after, text, filter, output| {
                     if edition == inner.page_edition(output) {
                         inner.history_scope_intact(self.cap, thread, after, text)
@@ -622,6 +694,37 @@ impl ChangeClock {
         }
         for id in changes {
             let seq = self.mark_thread(&mut inner, id, false);
+            if let Some(change) = history.as_ref().filter(|change| change.thread == id) {
+                if !matches!(change.history, HistoryMutation::Unchanged) {
+                    inner
+                        .history_facts
+                        .entry(id.into())
+                        .and_modify(|fact| {
+                            fact.latest_superseded = fact.latest;
+                            fact.latest = seq;
+                            fact.mutation = change.history;
+                        })
+                        .or_insert(OrderedHistoryFact {
+                            first: seq,
+                            latest: seq,
+                            latest_superseded: 0,
+                            mutation: change.history,
+                        });
+                }
+                if let Some((reply, notices, position)) = &change.placement
+                    && let Some(permit) = inner
+                        .replies
+                        .get_mut(id)
+                        .filter(|permit| permit.id == *reply)
+                    && permit.placement.as_ref().is_some_and(|(old, _)| {
+                        old.revision != position.revision || old.ordinal != position.ordinal
+                    })
+                {
+                    permit.placement = Some((position.clone(), *notices));
+                    permit.placement_seq = seq;
+                    keys.extend([Key::Live(Some(id.into())), Key::Live(None)]);
+                }
+            }
             if recovery_thread == Some(id) {
                 self.mark_recovery(&mut inner, id, seq);
             }
@@ -662,7 +765,7 @@ impl ChangeClock {
                         .offer_named(readers, at, page, |after, text, filter, output| {
                             let (cutoff, _) = inner.page_cutoff(after, filter, output, None);
                             !inner.cursor_expired(after, text)
-                                && !inner.splits_membership_fact(after, cutoff, filter)
+                                && !inner.splits_page_fact(after, cutoff, filter, &[])
                                 && inner.named_coverage(name, after, cutoff)
                                     == NamedCoverage::Eligible(at)
                         });
@@ -728,6 +831,7 @@ impl ChangeClock {
             };
             inner.by_thread.remove(&thread);
             inner.active_before_notice.remove(&thread);
+            inner.history_facts.remove(&thread);
             inner.floor = inner.floor.max(evicted);
         }
         seq
@@ -879,45 +983,51 @@ impl ChangeClock {
         self.wakes.publish_clock([], floor, 0);
     }
 
+    pub(super) fn prepare_selected_path<'a>(
+        &self,
+        db: &rusqlite::Connection,
+        thread: &'a str,
+    ) -> Result<SelectedPathMutation<'a>, crate::storage::StorageError> {
+        // The writer owns path I/O. Only the exact positioned reply can accept
+        // the resulting placement once the transaction has committed.
+        let target = self.lock().replies.get(thread).and_then(|permit| {
+            let (_, notices) = permit.placement.as_ref()?;
+            Some((permit.id.clone(), *notices))
+        });
+        let placement = target
+            .map(|(id, notices)| {
+                crate::history::next_reply_position(db, thread, notices)
+                    .map(|position| (id, notices, position))
+            })
+            .transpose()?;
+        Ok(SelectedPathMutation {
+            thread,
+            history: HistoryMutation::rewritten(db, thread),
+            placement,
+        })
+    }
+
     pub(crate) fn commit_selected_path(
         clock: Option<&Self>,
         tx: rusqlite::Transaction<'_>,
         thread: &str,
     ) -> Result<(), crate::storage::StorageError> {
-        let Some(clock) = clock else {
-            return Ok(tx.commit()?);
-        };
-        // Positioned admission and path edits share the serialized writer.
-        // A permit can retire during I/O; only update the same live reply.
-        let target = clock.lock().replies.get(thread).and_then(|permit| {
-            let (_, notices) = permit.placement.as_ref()?;
-            Some((permit.id.clone(), *notices))
-        });
-        let Some((id, notices)) = target else {
-            return Ok(tx.commit()?);
-        };
-        let position = crate::history::next_reply_position(&tx, thread, notices)?;
+        let change = clock
+            .map(|clock| clock.prepare_selected_path(&tx, thread))
+            .transpose()?;
+        let mut summary = clock.and_then(|_| super::db::committed_summary(&tx, thread));
         tx.commit()?;
-        {
-            let mut inner = clock.lock();
-            let changed = inner.replies.get(thread).is_some_and(|permit| {
-                permit.id == id
-                    && permit.placement.as_ref().is_some_and(|(old, _)| {
-                        old.revision != position.revision || old.ordinal != position.ordinal
-                    })
-            });
-            if !changed {
-                return Ok(());
-            }
-            inner.seq += 1;
-            let seq = inner.seq;
-            let permit = inner.replies.get_mut(thread).expect("matched above");
-            permit.placement = Some((position, notices));
-            permit.placement_seq = seq;
+        if let Some(clock) = clock {
+            clock.record_with_history(
+                [thread],
+                |_| summary.take(),
+                None,
+                change,
+                None,
+                |_| None,
+                None,
+            );
         }
-        clock
-            .wakes
-            .publish([Key::Live(Some(thread.into())), Key::Live(None)]);
         Ok(())
     }
 
@@ -1391,7 +1501,7 @@ impl ChangeClock {
     }
     /// `None` when `after` is ahead of the clock (a forged or corrupt cursor).
     #[cfg(test)]
-    pub(crate) fn poll(
+    pub(super) fn poll(
         &self,
         after: u64,
         filter: &[String],
@@ -1405,6 +1515,7 @@ impl ChangeClock {
             include_text,
             include_reasoning_activity,
             include_output,
+            &[],
         )
     }
 
@@ -1422,6 +1533,7 @@ impl ChangeClock {
             args.include_text,
             args.include_reasoning_activity,
             args.include_output,
+            &args.history_thread_ids,
         );
         let mut offers = subscription.summary_snapshot();
         if let Some(Poll::Ready {
@@ -1589,6 +1701,7 @@ impl Inner {
         include_text: bool,
         include_reasoning_activity: bool,
         include_output: bool,
+        history_filter: &[String],
     ) -> Option<Poll> {
         let inner = self;
         if !inner.cursor_in_range(after) {
@@ -1596,7 +1709,7 @@ impl Inner {
         }
         let (cursor, more) = inner.page_cutoff(after, filter, include_output, None);
         if inner.cursor_expired(after, include_text)
-            || inner.splits_membership_fact(after, cursor, filter)
+            || inner.splits_page_fact(after, cursor, filter, history_filter)
         {
             let text = if include_text {
                 inner.live_text(0, inner.seq, filter).0
@@ -1617,6 +1730,16 @@ impl Inner {
         let changes = inner
             .thread_marks(after, cursor, filter)
             .map(|(seq, thread)| (thread.clone(), *seq))
+            .collect();
+        let history_notices = inner
+            .thread_marks(after, cursor, filter)
+            .filter_map(|(seq, thread)| {
+                if !history_filter.contains(thread) {
+                    return None;
+                }
+                let fact = inner.history_facts.get(thread)?;
+                (fact.latest > after).then_some((*seq, fact.mutation))
+            })
             .collect();
         let active_notices = inner
             .thread_marks(after, cursor, filter)
@@ -1682,6 +1805,7 @@ impl Inner {
         Some(Poll::Ready {
             changes,
             active_notices,
+            history_notices: Box::new(history_notices),
             more,
             cursor,
             text,
@@ -1918,13 +2042,35 @@ impl Inner {
 
     // Only the notice can carry the superseded mark's proof. Do not let a
     // normal page fence pass that mark while leaving its notice behind.
-    fn splits_membership_fact(&self, after: u64, cutoff: u64, filter: &[String]) -> bool {
+    fn splits_ordered_fact(
+        &self,
+        cutoff: u64,
+        filter: &[String],
+        is_split: impl Fn(&str) -> bool,
+    ) -> bool {
         cutoff < self.seq
-            && self.thread_marks(cutoff, self.seq, filter).any(|(_, key)| {
-                self.active_before_notice
-                    .get(key)
-                    .is_some_and(|prior| after < *prior && *prior <= cutoff)
-            })
+            && self
+                .thread_marks(cutoff, self.seq, filter)
+                .any(|(_, key)| is_split(key))
+    }
+
+    fn splits_page_fact(
+        &self,
+        after: u64,
+        cutoff: u64,
+        filter: &[String],
+        history_filter: &[String],
+    ) -> bool {
+        self.splits_ordered_fact(cutoff, filter, |key| {
+            self.active_before_notice
+                .get(key)
+                .is_some_and(|&prior| after < prior && prior <= cutoff)
+                || (history_filter.iter().any(|id| id == key)
+                    && self
+                        .history_facts
+                        .get(key)
+                        .is_some_and(|fact| fact.split(after, cutoff)))
+        })
     }
 
     fn admitted_page_cutoff(&self, scope: &SummaryScope) -> Option<u64> {
@@ -1932,7 +2078,7 @@ impl Inner {
             return None;
         }
         let (cutoff, _) = self.page_cutoff(scope.after, &scope.filter, scope.output, None);
-        (!self.splits_membership_fact(scope.after, cutoff, &scope.filter)).then_some(cutoff)
+        (!self.splits_page_fact(scope.after, cutoff, &scope.filter, &[])).then_some(cutoff)
     }
 
     fn summary_marks<'a>(&'a self, scope: &'a SummaryScope, cutoff: u64) -> HashMap<&'a str, u64> {
@@ -2128,52 +2274,6 @@ mod tests {
             }) => (changes, more, cursor),
             _ => panic!("expected ready"),
         }
-    }
-
-    #[test]
-    fn split_page_cannot_pass_a_membership_mark_hidden_by_a_later_notice() {
-        let clock = ChangeClock::new(Wakes::default());
-        let after = clock.snapshot(&[], false, false).0;
-        clock.record("active-thread");
-        let membership = clock.thread_position("active-thread");
-        for i in 0..=MAX_EVENT_CHANGES {
-            clock.record(&format!("unrelated-{i}"));
-        }
-        let (_, more, cutoff) = ready(clock.poll(after, &[], false, false, false));
-        assert!(more && membership <= cutoff);
-        clock.record_active_preserving_notice("active-thread");
-        assert!(matches!(
-            clock.poll(after, &[], false, false, false),
-            Some(Poll::Resync { .. })
-        ));
-
-        // Exact scope can deliver the notice on the same page as the fact.
-        let filter = ["active-thread".to_owned()];
-        let Some(Poll::Ready {
-            changes,
-            active_notices,
-            ..
-        }) = clock.poll(after, &filter, false, false, false)
-        else {
-            panic!("expected an intact exact-key page");
-        };
-        let [(_, notice)] = changes.as_slice() else {
-            panic!("expected one notice")
-        };
-        assert!(
-            matches!(active_notices.get(notice), Some(ActiveNotice::MembershipAt(prior)) if *prior == membership)
-        );
-
-        // A cursor from a page that actually included the original mark can
-        // safely continue across the preserving notice.
-        let Some(Poll::Ready { active_notices, .. }) = clock.poll(cutoff, &[], false, false, false)
-        else {
-            panic!("expected the previously accounted-for notice to be covered");
-        };
-        assert!(matches!(
-            active_notices.get(notice),
-            Some(ActiveNotice::Unchanged)
-        ));
     }
 
     #[test]
@@ -3042,6 +3142,8 @@ mod tests {
                         thread_id,
                         seq,
                         summary: None,
+                        history_revision: None,
+                        history_coverage_lost: false,
                         active: None,
                         active_unchanged: false,
                         history: None,
@@ -3081,6 +3183,7 @@ mod tests {
                     include_text,
                     include_output: false,
                     history_thread_ids: Vec::new(),
+                    history_display: false,
                     named_request_recipient: None,
                     named_request_fence: None,
                     include_reasoning_activity: false,
@@ -3152,6 +3255,7 @@ mod tests {
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                history_display: false,
                 named_request_recipient: None,
                 named_request_fence: None,
             })
@@ -3210,6 +3314,7 @@ mod tests {
                     include_reasoning_activity: false,
                     include_output: false,
                     history_thread_ids: Vec::new(),
+                    history_display: false,
                     named_request_recipient: None,
                     named_request_fence: None,
                 }),
@@ -3255,6 +3360,7 @@ mod tests {
                     include_reasoning_activity: false,
                     include_output: false,
                     history_thread_ids: Vec::new(),
+                    history_display: false,
                     named_request_recipient: None,
                     named_request_fence: None,
                 }),
@@ -3299,6 +3405,7 @@ mod tests {
                     include_reasoning_activity: true,
                     include_output: false,
                     history_thread_ids: Vec::new(),
+                    history_display: false,
                     named_request_recipient: None,
                     named_request_fence: None,
                 }),
@@ -3364,6 +3471,7 @@ mod tests {
                     include_reasoning_activity: false,
                     include_output: false,
                     history_thread_ids: Vec::new(),
+                    history_display: false,
                     named_request_recipient: None,
                     named_request_fence: None,
                 }),

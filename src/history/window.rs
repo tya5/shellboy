@@ -15,10 +15,11 @@ pub fn window(
 
 impl super::SelectedAppend {
     pub(crate) fn image(
-        self,
+        &self,
         db: &Connection,
         thread: &str,
         node: &str,
+        display: bool,
     ) -> Option<shellboy_protocol::history_reply::SelectedHistoryImage> {
         use shellboy_protocol::history_reply::SelectedHistoryImage;
         let revision = self.base_revision.checked_add(1)?;
@@ -27,8 +28,12 @@ impl super::SelectedAppend {
             db,
             &crate::protocol::HistoryWindowArgs {
                 thread_id: thread.into(),
-                items: true,
-                excerpt_chars: crate::protocol::MAX_HISTORY_EXCERPT_CHARS,
+                items: !display,
+                excerpt_chars: if display {
+                    0
+                } else {
+                    crate::protocol::MAX_HISTORY_EXCERPT_CHARS
+                },
                 before: 0,
                 after: 0,
                 ordinal: None,
@@ -44,22 +49,34 @@ impl super::SelectedAppend {
         )
         .ok()?;
         let row = cut.items.pop().filter(|row| row.node_id == node)?;
-        // A display placeholder is not enough to apply a count delta or retire a live row.
-        let items = row.item_projection.as_ref()?.items.as_ref()?;
-        if items.iter().any(|item| {
-            matches!(
-                item,
-                shellboy_protocol::history_reply::HistoryItem::Unavailable { .. }
+        let display = if display {
+            Some(
+                super::display_source::selected_extent(
+                    db,
+                    &row,
+                    crate::protocol::HistoryDisplayPosition::Tail,
+                )
+                .ok()??,
             )
-        }) {
-            return None;
-        }
+        } else {
+            let items = row.item_projection.as_ref()?.items.as_ref()?;
+            if items.iter().any(|item| {
+                matches!(
+                    item,
+                    shellboy_protocol::history_reply::HistoryItem::Unavailable { .. }
+                )
+            }) {
+                return None;
+            }
+            None
+        };
         Some(SelectedHistoryImage {
             base_revision: self.base_revision,
             revision,
             total,
-            predecessor_node_id: self.predecessor_node_id,
+            predecessor_node_id: self.predecessor_node_id.clone(),
             row,
+            display,
         })
     }
 }

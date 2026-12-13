@@ -62,6 +62,7 @@ pub struct ThreadView<H: Host> {
     pub status: String,
     pub pending: BTreeMap<u64, PendingSend>,
     pub pending_messages: PendingMessages,
+    pub(super) pending_read_revision: u64,
     pub delivery_read_revision: u64,
     pub(super) tool_refresh: Option<u64>,
     pub(super) tool_refresh_dirty: bool,
@@ -81,6 +82,34 @@ pub struct ThreadView<H: Host> {
     pub navigation: Navigation,
     pub(super) composer: composer::Composer,
 }
+fn painted_extent_matches(
+    painted: &shellboy_protocol::command_args::PaintedReply,
+    node: &UiNode,
+) -> bool {
+    use sha2::{Digest, Sha256};
+    let Some(from) = painted.start.checked_sub(node.base_char_offset as u64) else {
+        return false;
+    };
+    let Some(to) = painted.end.checked_sub(node.base_char_offset as u64) else {
+        return false;
+    };
+    let count = node.text.chars().count() as u64;
+    if from >= to || to > count {
+        return false;
+    }
+    let byte = |offset| {
+        node.text
+            .char_indices()
+            .nth(offset as usize)
+            .map_or(node.text.len(), |(i, _)| i)
+    };
+    Sha256::digest(&node.text.as_bytes()[byte(from)..byte(to)])
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>()
+        == painted.sha256
+}
+
 impl<H: Host> ThreadView<H> {
     pub(super) fn draft_attachment_retention(&self) -> UiAction<H::ClientOperation> {
         // The next composer's deletions cannot release a pending/restoreable
@@ -416,6 +445,7 @@ impl<H: Host> ThreadView<H> {
             pending: BTreeMap::new(),
             pending_messages: PendingMessages::default(),
             delivery_read_revision: 0,
+            pending_read_revision: 0,
             tool_refresh: None,
             tool_refresh_dirty: false,
             tool_observation_scope: None,
@@ -731,6 +761,98 @@ impl<H: Host> ThreadView<H> {
         }
     }
 
+    pub(super) fn install_pending(
+        &mut self,
+        read_revision: u64,
+        pending: crate::queue_model::PendingMessages,
+    ) {
+        if read_revision >= self.pending_read_revision {
+            self.pending_read_revision = read_revision;
+            self.pending_messages = pending;
+            self.reconcile_saved_inputs();
+        }
+    }
+
+    pub(super) fn install_history_fence(&mut self, fence: String, tail: Option<String>) {
+        self.saved_tail = Some((self.selection_revision, self.total_nodes, tail));
+        self.reply_demand
+            .lock()
+            .expect("reply demand mutex")
+            .history_fence = Some((fence, self.selection_revision));
+    }
+
+    pub(super) fn apply_saved_append(
+        &mut self,
+        append: &mut crate::ui_update::SavedHistoryAppend,
+    ) -> bool {
+        let Some((revision, total, tail)) = &self.saved_tail else {
+            return false;
+        };
+        let id = append.node.node_id.clone();
+        if *revision != append.base_revision
+            || revision.checked_add(1) != Some(append.revision)
+            || total.checked_add(1) != Some(append.total)
+            || tail != &append.predecessor
+            || self.selection_revision != *revision
+            || self.total_nodes != *total
+            || self.navigation.is_rebasing()
+            || self
+                .nodes
+                .iter()
+                .any(|old| old.node_id == id && !self.provisional_nodes.contains(&id))
+        {
+            return false;
+        }
+        let follow = self.navigation.follow();
+        if let Some(painted) = &self.painted_reply {
+            if painted.reply_id == id {
+                if !append.adopted || !painted_extent_matches(painted, &append.node) {
+                    return false;
+                }
+                if !follow && self.navigation.anchor.node_id.as_ref() == Some(&id) {
+                    return false;
+                }
+                self.clear_painted_reply();
+                self.reply_demand
+                    .lock()
+                    .expect("reply demand mutex")
+                    .replace_painted(None);
+            } else if append.adopted {
+                return false;
+            }
+        }
+        if follow {
+            self.nodes.push(std::mem::take(&mut append.node));
+            let saved = self
+                .nodes
+                .iter()
+                .filter(|node| !self.provisional_nodes.contains(&node.node_id))
+                .count();
+            if saved > 50 {
+                let index = self
+                    .nodes
+                    .iter()
+                    .position(|node| !self.provisional_nodes.contains(&node.node_id))
+                    .expect("saved row");
+                self.nodes.remove(index);
+                self.first_ordinal += 1;
+            }
+            self.before_cursor = crate::frontend::history_reader::before_cursor::<H>(
+                self.thread_id.as_deref().expect("accepted selected Thread"),
+                self.first_ordinal,
+                append.revision,
+            )
+            .unwrap_or_else(|_| panic!("History continuation fields are serializable"));
+            self.mark_source_changed();
+        } else {
+            self.navigation.set_unseen(true);
+        }
+        self.selection_revision = append.revision;
+        self.total_nodes = append.total;
+        self.saved_tail = Some((append.revision, append.total, Some(id)));
+        true
+    }
+
     fn observe_saved_tail(&mut self, nodes: &[UiNode], first: u64, revision: u64, total: u64) {
         // Tail identity comes from the accepted saved page, never from the
         // rendered list (which may contain pinned audit and live rows).
@@ -812,26 +934,18 @@ impl<H: Host> ThreadView<H> {
         }
     }
 
-    pub(super) fn on_thread(&mut self, details: ThreadDetails, draft: Option<DraftSnapshot>) {
-        self.draft_restore_pending = false;
-        self.agents_path = details.agents_path;
-        self.cwd = PathBuf::from(details.cwd);
-        self.connection = Some(details.connection);
-        self.model = Some(details.model);
-        self.effort = details.effort;
+    pub(super) fn on_header(&mut self, details: &ThreadDetails) {
+        self.agents_path.clone_from(&details.agents_path);
+        self.cwd = PathBuf::from(&details.cwd);
+        self.connection = Some(details.connection.clone());
+        self.model = Some(details.model.clone());
+        self.effort.clone_from(&details.effort);
         self.auto_compact_at = details.auto_compact_at;
-        self.title = details.title;
-        self.run_id = details.run_id;
-        self.turn_id = details.turn_id;
-        self.state = if details.recovery_reason.is_some() {
-            crate::ui::i18n::local!(self.language, "復旧待ち", "Waiting for recovery").into()
-        } else if self.run_id.is_some() {
-            crate::ui::i18n::local!(self.language, "処理中", "Running").into()
-        } else {
-            crate::ui::i18n::local!(self.language, "待機中", "Idle").into()
-        };
-        if let Some(reason) = details.recovery_reason {
-            self.status = match H::stored_recovery_message(&reason) {
+        self.title.clone_from(&details.title);
+        self.run_id.clone_from(&details.run_id);
+        self.turn_id.clone_from(&details.turn_id);
+        if let Some(reason) = &details.recovery_reason {
+            self.status = match H::stored_recovery_message(reason) {
                 Some(message) => match self.language {
                     shellboy_protocol::startup::UiLanguage::Ja => {
                         format!("復旧待ち: {message}")
@@ -848,6 +962,9 @@ impl<H: Host> ThreadView<H> {
                 .into(),
             };
         }
+    }
+    pub(super) fn restore_selected_draft(&mut self, draft: Option<DraftSnapshot>) {
+        self.draft_restore_pending = false;
         // Only install the saved draft into an untouched placeholder.
         if let Some(draft) = draft.filter(valid_draft::<H>)
             && self.draft.revision == 0
@@ -2298,16 +2415,17 @@ mod completion_notice_tests {
             false,
             true,
         );
-        let text = crate::ui::chrome::footer_lines(&view, 100, "", palette, vec![], None, None)
-            .into_iter()
-            .map(|line| {
-                line.spans
-                    .into_iter()
-                    .map(|span| span.content.into_owned())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text =
+            crate::ui::chrome::footer_lines(&view, 100, "", palette, vec![], None, (None, None))
+                .into_iter()
+                .map(|line| {
+                    line.spans
+                        .into_iter()
+                        .map(|span| span.content.into_owned())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
         assert!(text.contains("Loading history"), "{text}");
     }
     #[test]
@@ -3129,6 +3247,45 @@ mod retention_regressions {
         view.thread_id = Some("thread".into());
         view
     }
+    #[test]
+    fn saved_append_preserves_the_scrolled_range_and_rejects_a_bad_predecessor() {
+        let mut view = view();
+        view.on_history(vec![node("older", "retained", 1)], None, false, 0, 9, 2);
+        view.navigation.select_reading();
+        view.navigation.anchor = ViewAnchor {
+            node_id: Some("older".into()),
+            char_offset: 3,
+        };
+        view.install_history_fence("fence".into(), Some("tail".into()));
+        let (applied, _receipt) = tokio::sync::oneshot::channel();
+        let mut append = crate::ui_update::SavedHistoryAppend {
+            base_revision: 9,
+            revision: 10,
+            total: 3,
+            predecessor: Some("wrong".into()),
+            node: node("new", "answer", 2),
+            adopted: true,
+            applied: std::sync::Arc::new(std::sync::Mutex::new(Some(applied))),
+        };
+        assert!(!view.apply_saved_append(&mut append));
+        assert_eq!(view.selection_revision, 9);
+        assert!(!view.navigation.unseen());
+        append.predecessor = Some("tail".into());
+        assert!(view.apply_saved_append(&mut append));
+        assert_eq!(view.selection_revision, 10);
+        assert_eq!(view.total_nodes, 3);
+        assert_eq!(
+            view.nodes
+                .iter()
+                .map(|node| node.node_id.as_str())
+                .collect::<Vec<_>>(),
+            ["older"]
+        );
+        assert_eq!(view.navigation.anchor.node_id.as_deref(), Some("older"));
+        assert_eq!(view.navigation.anchor.char_offset, 3);
+        assert!(view.navigation.unseen());
+    }
+
     #[test]
     fn backward_window_intent_is_independent_of_initial_tail_hydration_order() {
         let window = |range: std::ops::Range<u64>| {

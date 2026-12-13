@@ -55,6 +55,14 @@ impl Store {
                     // The writer orders the stamp, live membership and saved window
                     // against admission, replacement and settlement.
                     let read_sequence = next_read_sequence();
+                    let fence = args.display.as_ref().map(|_| {
+                        crate::protocol::EventCursor {
+                            v: 1,
+                            instance_id: instance_id.clone(),
+                            seq: clock.head(),
+                        }
+                        .encode()
+                    });
                     let live = clock.observe_reply(&args.thread_id);
                     let anchor_is_painted = args.painted.as_ref().is_some_and(|painted| {
                         args.node_id.as_ref() == Some(&painted.reply_id)
@@ -121,7 +129,7 @@ impl Store {
                             terminal_reply_id: None,
                             thread_id: args.thread_id,
                             ordinal,
-                            node_id,
+                            node_id: node_id.clone(),
                             expect_node_id: args.expect_node_id,
                             before,
                             after,
@@ -131,6 +139,10 @@ impl Store {
                             excerpt_chars: 0,
                         },
                     )?;
+                    let anchor_index = window.items.iter().position(|row| {
+                        node_id.as_ref() == Some(&row.node_id)
+                            || ordinal == Some(row.selection.ordinal)
+                    });
                     window.observation = Some(observe(
                         &tx,
                         &window,
@@ -138,9 +150,56 @@ impl Store {
                         &foreground,
                         read_sequence,
                     )?);
+                    let display_rows = args
+                        .display
+                        .map(|display| {
+                            std::mem::take(&mut window.items)
+                                .into_iter()
+                                .map(|row| {
+                                    use crate::protocol::HistoryDisplayPosition;
+                                    let position = display
+                                        .anchor_offset
+                                        .filter(|_| {
+                                            node_id.as_ref() == Some(&row.node_id)
+                                                || (anchor_is_painted
+                                                    && ordinal == Some(row.selection.ordinal))
+                                        })
+                                        .map_or(HistoryDisplayPosition::Tail, |offset| {
+                                            HistoryDisplayPosition::Absolute { offset }
+                                        });
+                                    let body = history::display_source::selected_display(
+                                        &tx, &row, position,
+                                    )?;
+                                    Ok((row, body))
+                                })
+                                .collect::<Result<Vec<_>>>()
+                        })
+                        .transpose()?;
+                    let tail_node_id = if fence.is_some() && window.total > 0 {
+                        Some(
+                            tx.query_row(
+                                "SELECT node_id FROM thread_path WHERE thread_id=?1 AND ordinal=?2",
+                                rusqlite::params![
+                                    window.thread_id,
+                                    i64::try_from(window.total - 1).map_err(|_| error(
+                                        ErrorCode::InvalidState,
+                                        "Selected History ordinal out of range"
+                                    ))?
+                                ],
+                                |row| row.get(0),
+                            )
+                            .map_err(sql_error)?,
+                        )
+                    } else {
+                        None
+                    };
+                    window.change_cursor = fence;
                     tx.commit().map_err(sql_error)?;
                     Ok::<_, ApiError>((
                         ConversationObservation {
+                            tail_node_id,
+                            display: None,
+                            display_coverage: None,
                             instance_id,
                             read_sequence,
                             window,
@@ -148,6 +207,8 @@ impl Store {
                             painted,
                         },
                         proof,
+                        anchor_index,
+                        display_rows,
                     ))
                 })())
             })
@@ -155,7 +216,7 @@ impl Store {
             .map_err(StorageError::into_api_error)?;
         let operation = operation.to_owned();
         Ok(async move {
-            let (mut reply, proof) = cut
+            let (mut reply, proof, anchor_index, display_rows) = cut
                 .receive()
                 .await
                 .map_err(StorageError::into_api_error)??;
@@ -163,6 +224,9 @@ impl Store {
                 (&mut reply.painted, proof)
             {
                 *window_matches = matches_painted_reply(&json, &painted);
+            }
+            if let Some(rows) = display_rows {
+                history::rpc::fit_conversation_display(&operation, &mut reply, rows, anchor_index)?;
             }
             let value = serde_json::to_value(reply).map_err(|_| {
                 error(

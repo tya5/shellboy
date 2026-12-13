@@ -298,6 +298,7 @@ impl<W: Write> Chat<'_, W> {
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                history_display: false,
                 named_request_recipient: None,
                 named_request_fence: None,
             }))
@@ -323,6 +324,7 @@ impl<W: Write> Chat<'_, W> {
                     include_reasoning_activity: false,
                     include_output: false,
                     history_thread_ids: Vec::new(),
+                    history_display: false,
                     named_request_recipient: None,
                     named_request_fence: None,
                 }))

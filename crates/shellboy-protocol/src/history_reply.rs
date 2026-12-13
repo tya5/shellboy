@@ -30,6 +30,12 @@ record!(SelectedHistoryImage {
     #[serde(skip_serializing_if = "Option::is_none")]
     predecessor_node_id: Option<String>,
     row: HistorySnippet,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display: Option<SelectedHistoryDisplay>,
+});
+record!(SelectedHistoryDisplay {
+    text: String,
+    projection: HistoryDisplayPage,
 });
 record!(HistoryWindowResult {
     #[serde(flatten)] window: HistoryWindow,
@@ -68,7 +74,13 @@ record!(LiveReplyPlacement {
     reply_id: String,
     position: ReplyPosition
 });
+states!(SelectedDisplayCoverage {
+    Complete => "complete", FrameLimited => "frame_limited"
+});
 record!(ConversationObservation {
+    #[serde(default, skip_serializing_if = "Option::is_none")] tail_node_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] display: Option<Vec<SelectedHistoryDisplay>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] display_coverage: Option<SelectedDisplayCoverage>,
     instance_id: String,
     read_sequence: u64,
     window: HistoryWindow,
