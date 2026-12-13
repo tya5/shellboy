@@ -33,7 +33,7 @@ use crate::{
 };
 use shellboy_protocol::history_reply::HistoryWindow;
 use shellboy_protocol::sender::MessageSender;
-use shellboy_protocol::thread_reply::{ThreadDetails, ThreadSummary};
+use shellboy_protocol::thread_reply::{ActiveThreadSummary, ThreadDetails};
 
 pub(super) enum ReplyIntent<'a> {
     None,
@@ -140,9 +140,6 @@ impl MutationResult {
             .chain(&self.quiet_wake_threads)
             .chain(&self.summary_parents)
             .map(String::as_str)
-    }
-    pub(super) fn record_hints(&self, clock: &super::ChangeClock) {
-        clock.record_committed(self.committed_keys(), |_| None);
     }
     pub(super) fn value(result: impl Serialize) -> Result<Self> {
         Ok(Self {
@@ -628,6 +625,40 @@ impl Store {
                 .file_work(move || Ok(crate::attachments::observe_page(&page.items)))
                 .await?;
             return MutationResult::value(crate::protocol::Page { items, next_cursor });
+        }
+        if matches!(request.command, Command::ThreadActive(_)) {
+            use shellboy_protocol::thread_reply::ActiveThreadBaseline;
+            let clock = self.change_clock.clone();
+            let instance_id = self.instance_id.clone();
+            // The serialized writer lane cannot read between a writer's SQL
+            // commit and publication of its corresponding change keys.
+            let baseline = self
+                .database
+                .call_with_read_budget(
+                    "control.db.execute_kind.thread_active",
+                    move |db, budget| {
+                        let tx = db.transaction()?;
+                        let seq = clock.head();
+                        let items = thread_list::active_baseline(&tx, budget)
+                            .map_err(StorageError::from)?;
+                        tx.commit()?;
+                        Ok(match items {
+                            Some(items) => ActiveThreadBaseline::Complete {
+                                items,
+                                change_cursor: EventCursor {
+                                    v: 1,
+                                    instance_id,
+                                    seq,
+                                }
+                                .encode(),
+                            },
+                            None => ActiveThreadBaseline::Incomplete,
+                        })
+                    },
+                )
+                .await
+                .map_err(StorageError::into_api_error)?;
+            return MutationResult::value(baseline);
         }
         if execute_kind::Kind::of(&request.command).read_lane() {
             let mut store = self.clone();
@@ -1763,6 +1794,7 @@ impl Store {
                 let thread = target(args.thread_id.as_deref(), caller)?;
                 MutationResult::value(super::schedule::list(tx, &thread, false)?)
             }
+            Command::ThreadActive(_) => unreachable!("handled in the fenced writer read"),
             Command::ThreadList(args) => {
                 // Pin the SQLite snapshot between two observations of the same clock.
                 // The clock is never held during SQLite I/O. Newer committed images
@@ -4079,7 +4111,10 @@ pub(super) fn delete_targets_effects(
     Ok(result)
 }
 
-pub(crate) fn committed_summary(connection: &Connection, thread: &str) -> Option<ThreadSummary> {
+pub(crate) fn committed_summary(
+    connection: &Connection,
+    thread: &str,
+) -> Option<ActiveThreadSummary> {
     thread_list::event_summary(connection, thread)
 }
 

@@ -648,18 +648,17 @@ impl Control {
         self.events.subscribe()
     }
     fn changed(&self, thread_id: &str) {
-        self.changed_with_recovery(thread_id, false);
+        self.change_clock.record_change(thread_id, false);
+        self.notify_thread_changed(thread_id, false);
     }
-    fn changed_with_recovery(&self, thread_id: &str, recovery: bool) {
-        if recovery && self.store.config.recovery.auto_retry_usage_limit {
+    fn notify_committed_recovery(&self, thread_id: &str) {
+        if self.store.config.recovery.auto_retry_usage_limit {
             self.store
                 .database
                 .signals()
                 .mark(crate::maintenance::Work::UsageLimitRetry);
         }
-        // Record before waking so a woken long-poll always finds the entry.
-        self.change_clock.record_change(thread_id, recovery);
-        self.notify_thread_changed(thread_id, recovery);
+        self.notify_thread_changed(thread_id, true);
     }
     fn notify_thread_changed(&self, thread_id: &str, recovery: bool) {
         self.publish_event(EngineEvent::Changed {
@@ -1655,7 +1654,7 @@ impl Control {
             }
             self.store.database.signals().run_ended(run_id);
         }
-        self.changed(&thread);
+        self.notify_thread_changed(&thread, false);
     }
 
     async fn record_stop_settlement_failure(&self, run_id: &str, error: StorageError) {
@@ -1760,7 +1759,7 @@ impl Control {
         // A stop may have found this slot after drive already chose its exit.
         // Retire first: later stop handlers then own the absent-driver path.
         if driver::stop_without_driver(self, &slot.run_id).await {
-            self.changed(&thread_id);
+            self.notify_thread_changed(&thread_id, false);
         }
         // A finished Run can release receipts (submitted-draft copies) and
         // the raw output of its shells to retention.
@@ -1919,12 +1918,13 @@ impl Control {
         }
         // Owner releases the lock only after this and DbWorker::shutdown.
         let preserve_usage_waits = self.store.config.recovery.auto_retry_usage_limit;
+        let clock = self.change_clock.clone();
         self.store
             .database
             .call(move |db| {
                 let tx = db.transaction()?;
                 state::finish_drained_shutdown(&tx, preserve_usage_waits)?;
-                tx.commit()?;
+                clock.commit_coverage_loss(tx)?;
                 Ok(())
             })
             .await

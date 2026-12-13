@@ -88,7 +88,9 @@ impl Control {
         }
         let result = outcome?;
         if result["requested"] == true || result["already_requested"] == true {
-            self.changed(&thread);
+            if result["requested"] == true {
+                self.notify_thread_changed(&thread, false);
+            }
             self.kick_quiet(thread).await;
         }
         if let Some(reason @ ("already_finished" | "run_stopping")) = result["state"].as_str() {
@@ -133,6 +135,7 @@ pub(super) async fn admit_locked(
                 tx.execute("UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",params![saved_thread,at])?;
                 tx.commit()?;
                 reply_clock.retire_turn_reply(&saved_thread, &saved_turn);
+                reply_clock.record_committed([saved_thread.as_str()], |id| super::db::committed_summary(db, id));
                 (at, true)
             };
             Ok(json!(crate::protocol::TurnInterruptResult {
@@ -213,6 +216,7 @@ pub(super) async fn acknowledge_with_report(
     let thread = thread.to_owned();
     let run = run.to_owned();
     let wait_wakes = control.waits.keyed.clone();
+    let clock = control.change_clock.clone();
     let changed=control.store.database.call(move|db|{
         let tx=db.transaction()?;
         if report.is_some() && tx.query_row("SELECT EXISTS(SELECT 1 FROM run WHERE id=?1 AND thread_id=?2 AND state='stopping')", params![run,thread], |row| row.get::<_,bool>(0))? {
@@ -306,11 +310,12 @@ pub(super) async fn acknowledge_with_report(
         }
         tx.execute("UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",params![thread,at])?;
         tx.commit()?;
+        clock.record_committed([thread.as_str()], |id| super::db::committed_summary(db, id));
         wait_wakes.publish(super::wait::wakes::Key::recovery(thread, run, turn));
         Ok(CancellationSettlement::Interrupted)
     }).await.map_err(storage_error)?;
     if changed == CancellationSettlement::Interrupted {
-        control.changed(&target_thread);
+        control.notify_thread_changed(&target_thread, false);
     }
     Ok(changed)
 }

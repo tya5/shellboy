@@ -660,7 +660,10 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                             let tx = db.transaction()?;
                             state::admit_run_stop_tx(&tx, &run, RunStopAdmission::ModelRequestCeilingReached)?;
                             tx.commit()?;
-                            if let Some(clock) = &reply_clock { clock.retire_run_reply(&run); }
+                            if let Some(clock) = &reply_clock {
+                                clock.retire_run_reply(&run);
+                                clock.record_committed([reply_thread.as_str()], |id| crate::control::db::committed_summary(db, id));
+                            }
                             return Ok(Admission::RunCeilingReached);
                         }
                         Some((Some(_), _, true)) => {

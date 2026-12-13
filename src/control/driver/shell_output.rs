@@ -196,7 +196,10 @@ pub(in crate::control) async fn install_shell(
                 .signals()
                 .mark(crate::maintenance::Work::Schedule);
         }
-        collector.changed(current.thread());
+        collector
+            .change_clock
+            .record_active_preserving_notice(current.thread());
+        collector.notify_thread_changed(current.thread(), false);
     });
     // The collector owns the process before any further fallible DB write. A
     // failed running-state save cannot strand an unobserved OS execution.
@@ -222,7 +225,10 @@ pub(in crate::control) async fn install_shell(
             .keyed
             .publish([Key::Foreground(execution.into())]);
     }
-    control.changed(&thread);
+    control
+        .change_clock
+        .record_active_preserving_notice(&thread);
+    control.notify_thread_changed(&thread, false);
     Ok((done_receive, release))
 }
 
@@ -423,7 +429,7 @@ async fn save_completion(
         }
         let mut effects = service.map(|service| service.finish(&store,&tx,&execution,None)).transpose()?.flatten();
         tx.commit()?;
-        if let Some(effects) = &effects { effects.record_hints(&store.change_clock); }
+        if let Some(effects) = &effects { store.publish_committed_effects(db, effects); }
         wakes.publish(Key::shell_terminal(execution).into_iter().chain(effects.iter_mut().flat_map(|effects| std::mem::take(&mut effects.wait_keys))));
         Ok(effects)}).await.map_err(storage_error)?;
     control.apply_effects(effects).await;

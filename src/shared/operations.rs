@@ -3103,6 +3103,7 @@ impl OperationId {
             | Command::ConversationObserve(_)
             | Command::HistoryReceived(_)
             | Command::HistoryExport(_)
+            | Command::ThreadActive(_)
             | Command::ThreadImport(_) => return None,
             Command::Status(_) => Self::Status,
             Command::ModelList(_) => Self::ModelList,

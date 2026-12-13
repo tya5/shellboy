@@ -24,6 +24,197 @@
       "title": "Accepted",
       "type": "object"
     },
+    "ActiveThreadSummary": {
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "activity": {
+          "$ref": "#/definitions/ActivityPhase"
+        },
+        "activity_detail": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadActivity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "archived_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "awaiting_named_count": {
+          "description": "Pending replies for the selected name (human by default): exact through 16; 17 with exact=false means 17 or more.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "awaiting_named_count_exact": {
+          "type": "boolean"
+        },
+        "awaiting_named_oldest_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "awaiting_replies": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "awaiting_replies_count_exact": {
+          "type": "boolean"
+        },
+        "awaiting_reply": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "awaiting_thread_count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "awaiting_thread_count_exact": {
+          "type": "boolean"
+        },
+        "awaiting_thread_replies": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "created_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "descendants": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadDescendants"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "excerpt": {
+          "type": "string"
+        },
+        "excerpt_complete": {
+          "description": "False if the excerpt scan ended before reaching older selected history.",
+          "type": "boolean"
+        },
+        "has_children": {
+          "type": "boolean"
+        },
+        "last_end_message": {
+          "default": null
+        },
+        "last_input": {
+          "default": null
+        },
+        "latest_completion": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadCompletion"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latest_run_stop_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent_thread_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revisit": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RevisitSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "title_fallback": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ThreadTitleFallback"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title_truncated": {
+          "type": "boolean"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "detail_revision",
+        "has_children",
+        "awaiting_replies",
+        "awaiting_replies_count_exact",
+        "awaiting_thread_count_exact",
+        "awaiting_named_count_exact",
+        "awaiting_named_count",
+        "awaiting_thread_count",
+        "activity",
+        "thread_id",
+        "title",
+        "cwd",
+        "state",
+        "updated_at",
+        "excerpt",
+        "active"
+      ],
+      "type": "object"
+    },
     "ActivityCounts": {
       "properties": {
         "awaiting_you": {
@@ -1353,6 +1544,22 @@
             },
             "command": {
               "const": "thread.list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/ThreadActiveArgs"
+            },
+            "command": {
+              "const": "thread.active",
               "type": "string"
             }
           },
@@ -4900,6 +5107,15 @@
     },
     "EventChange": {
       "properties": {
+        "active": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "active_unchanged": {
+          "type": "boolean"
+        },
         "history": {
           "anyOf": [
             {
@@ -4918,7 +5134,7 @@
         "summary": {
           "anyOf": [
             {
-              "$ref": "#/definitions/ThreadSummary"
+              "$ref": "#/definitions/ActiveThreadSummary"
             },
             {
               "type": "null"
@@ -12519,6 +12735,35 @@
           "additionalProperties": false,
           "properties": {
             "args": {
+              "$ref": "#/definitions/ThreadActiveArgs"
+            },
+            "command": {
+              "const": "thread.active",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
               "$ref": "#/definitions/ThreadGetArgs"
             },
             "command": {
@@ -18060,6 +18305,10 @@
         "stream_error_code"
       ],
       "type": "string"
+    },
+    "ThreadActiveArgs": {
+      "additionalProperties": false,
+      "type": "object"
     },
     "ThreadActivity": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -24282,6 +24531,47 @@
       ],
       "title": "StorageStatus",
       "type": "object"
+    },
+    "thread.active": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "properties": {
+            "change_cursor": {
+              "type": "string"
+            },
+            "coverage": {
+              "const": "complete",
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "$ref": "#/definitions/ActiveThreadSummary"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "coverage",
+            "items",
+            "change_cursor"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "coverage": {
+              "const": "incomplete",
+              "type": "string"
+            }
+          },
+          "required": [
+            "coverage"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "ActiveThreadBaseline"
     },
     "thread.archive": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

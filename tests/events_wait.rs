@@ -1339,3 +1339,75 @@ async fn ignored_reply_marks_stopping_sender_without_a_driver_wake() {
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn active_baseline_fences_running_and_completed_membership() {
+    let (_root, owner, control, mut receive, server) = fixture().await;
+    let t = thread(&control).await;
+    let read = || async {
+        command(
+            &control,
+            Command::ThreadActive(shellboy::protocol::ThreadActiveArgs {}),
+        )
+        .await
+        .unwrap()
+    };
+    let empty = read().await;
+    assert_eq!(empty["coverage"], "complete");
+    assert_eq!(empty["items"], json!([]));
+    send(&control, &t, "start work").await;
+    let request = incoming(&control, &mut receive).await;
+    let active = read().await;
+    assert_eq!(active["coverage"], "complete");
+    assert_eq!(active["items"].as_array().unwrap().len(), 1);
+    assert_eq!(active["items"][0]["thread_id"], t);
+    assert_eq!(active["items"][0]["active"], true);
+    let missed = ev(&control, Some(&cursor(&empty)), &[], 0).await;
+    assert_eq!(ids(&missed).as_slice(), std::slice::from_ref(&t));
+    assert!(missed["changes"][0].get("summary").is_none());
+    request.reply.send((200, answer("finished"))).unwrap();
+    settled(&control, &t).await;
+    let resumed = ev(&control, Some(&cursor(&active)), &[], 0).await;
+    assert_eq!(resumed["status"], "changed");
+    assert_eq!(ids(&resumed).as_slice(), std::slice::from_ref(&t));
+    let completed_change = &resumed["changes"][0];
+    assert!(completed_change.get("summary").is_none(), "{resumed}");
+    assert!(completed_change.get("active").is_none(), "{resumed}");
+    assert_ne!(completed_change["active_unchanged"], true, "{resumed}");
+    let complete = read().await;
+    assert_eq!(complete["coverage"], "complete");
+    assert_eq!(complete["items"], json!([]));
+    assert_ne!(cursor(&complete), cursor(&active));
+    close(control, owner, server).await;
+}
+
+#[tokio::test]
+async fn active_baseline_ignores_superseded_failures_and_refuses_member_overflow() {
+    let root = tempfile::tempdir().unwrap();
+    let owner = owner(root.path(), "http://127.0.0.1:1").await;
+    let control = Control::new(&owner, root.path().into());
+    owner.db.call(|db| {
+        db.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<201)
+            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) SELECT 'historical-'||i,'/','','p','m','3' FROM n;
+            INSERT INTO run(id,thread_id,state,created_at) SELECT 'failed-'||id,id,'failed','1' FROM thread;
+            INSERT INTO run(id,thread_id,state,created_at) SELECT 'complete-'||id,id,'completed','2' FROM thread;")?;
+        Ok(())
+    }).await.unwrap();
+    let read = || {
+        command(
+            &control,
+            Command::ThreadActive(shellboy::protocol::ThreadActiveArgs {}),
+        )
+    };
+    let empty = read().await.unwrap();
+    assert_eq!(empty["coverage"], "complete");
+    assert_eq!(empty["items"], json!([]));
+    assert!(empty["change_cursor"].is_string());
+    owner.db.call(|db| {
+        db.execute_batch("INSERT INTO run(id,thread_id,state,created_at) SELECT 'active-'||id,id,'live','3' FROM thread;")?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(read().await.unwrap(), json!({"coverage":"incomplete"}));
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}

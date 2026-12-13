@@ -30,7 +30,8 @@ use std::{
 
 pub(crate) const MAX_CHANGE_THREADS: usize = 4096;
 pub(super) const MAX_SUMMARY_BYTES: usize = 4 * 1024;
-use shellboy_protocol::thread_reply::ThreadSummary;
+use super::wait::wakes::{KeyedSummaries, SummaryScope};
+use shellboy_protocol::thread_reply::ActiveThreadSummary;
 
 pub(super) struct SavedReplyEnd<'a> {
     pub attempt: &'a str,
@@ -38,6 +39,7 @@ pub(super) struct SavedReplyEnd<'a> {
 }
 
 pub(super) type ThreadChange = (String, u64);
+pub(super) type SummaryOffers = HashMap<u64, Arc<ActiveThreadSummary>>;
 // A hard count bound. Eviction advances the live cursor floor so clients resync
 // from saved history instead of guessing which attempt was discarded.
 const MAX_ATTEMPT_ENDS: usize = 256;
@@ -105,6 +107,8 @@ struct Inner {
     retention_changed_seq: Option<u64>,
     by_thread: HashMap<String, u64>,
     by_seq: BTreeMap<u64, String>,
+    // When the latest Thread notice preserves membership, remember the last relevant mark.
+    active_before_notice: HashMap<String, u64>,
     /// Latest committed-output sequence per execution, with its Thread.
     output_by_execution: HashMap<String, u64>,
     /// Seq -> (Thread, execution, saved output time).
@@ -169,6 +173,7 @@ pub(crate) enum Poll {
     },
     Ready {
         changes: Vec<ThreadChange>,
+        active_before_notice: HashMap<u64, u64>,
         more: bool,
         /// Position to continue from: last returned change when `more`, else the head.
         cursor: u64,
@@ -329,25 +334,37 @@ impl ChangeClock {
         self.record_change(thread_id, false);
     }
     pub(super) fn record_change(&self, thread_id: &str, recovery: bool) {
-        self.record_thread_change(thread_id, recovery, None);
+        self.record_thread_change(thread_id, recovery, None, false);
     }
     pub(super) fn record_shell_placement(&self, thread_id: &str, execution_id: &str) {
-        self.record_thread_change(thread_id, false, Some(execution_id));
+        self.record_thread_change(thread_id, false, Some(execution_id), true);
+    }
+    pub(super) fn record_active_preserving_notice(&self, thread: &str) {
+        self.record_thread_change(thread, false, None, true);
     }
     /// Project only demanded rows while the DB writer still owns the committed cut.
     /// The clock keeps only ordered keys; the wake registry offers bodies once.
     pub(crate) fn record_committed<'a>(
         &self,
         threads: impl IntoIterator<Item = &'a str>,
-        project: impl FnMut(&str) -> Option<ThreadSummary>,
+        project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
     ) {
-        self.record_with_history(threads, project, None, None, || None);
+        self.record_with_history(threads, project, None, None, None, || None);
+    }
+
+    pub(super) fn record_committed_recovery(
+        &self,
+        thread: &str,
+        project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
+    ) {
+        self.record_with_history([thread], project, Some(thread), None, None, || None);
     }
 
     pub(super) fn record_with_history<'a>(
         &self,
         threads: impl IntoIterator<Item = &'a str>,
-        mut project: impl FnMut(&str) -> Option<ThreadSummary>,
+        mut project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
+        recovery_thread: Option<&str>,
         history_thread: Option<&str>,
         saved_reply: Option<SavedReplyEnd<'_>>,
         project_history: impl FnOnce() -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
@@ -357,18 +374,18 @@ impl ChangeClock {
         if changes.is_empty() {
             return;
         }
-        let (before, admission, selected, history) = {
+        let (audience, selected, history) = {
             let inner = self.lock();
             // If this unit overruns the clock horizon, these waiters will resync.
-            let (admission, selected) = self.wakes.summary_page(
-                inner.seq,
-                changes.iter().copied().take(if changes.len() > self.cap {
-                    0
-                } else {
-                    changes.len()
-                }),
-                MAX_EVENT_CHANGES,
-            );
+            let recovery =
+                recovery_thread.and_then(|thread| changes.iter().position(|id| *id == thread));
+            let audience = self.wakes.summary_audience(&changes);
+            let mut selected = std::collections::BTreeSet::new();
+            for scope in audience.keys() {
+                selected.extend(
+                    inner.proposed_summary_page(self.cap, scope, &changes, &seen, recovery),
+                );
+            }
             let history = history_thread
                 .filter(|thread| changes.as_slice() == [*thread])
                 .and_then(|thread| {
@@ -381,15 +398,15 @@ impl ChangeClock {
                             });
                     (!audience.is_empty()).then_some((thread, audience))
                 });
-            (inner.seq, admission, selected, history)
+            (audience, selected, history)
         };
         // No SQLite I/O under either lock. Recheck coverage before offering.
         let offered: Vec<_> = selected
             .into_iter()
-            .filter_map(|(offset, id)| {
-                let body = project(id)?;
+            .filter_map(|offset| {
+                let body = project(changes[offset])?;
                 (serde_json::to_vec(&body).ok()?.len() <= MAX_SUMMARY_BYTES)
-                    .then(|| (before + offset as u64 + 1, Arc::new(body)))
+                    .then(|| (offset as u64 + 1, Arc::new(body)))
             })
             .collect();
         let history = history.and_then(|(thread, audience)| {
@@ -399,7 +416,6 @@ impl ChangeClock {
             .then(|| (thread, audience, Arc::new(image)))
         });
         let mut inner = self.lock();
-        let after = inner.seq;
         let old_floor = inner.floor;
         let mut keys = vec![Key::Changed(None)];
         let mut end_floor = 0;
@@ -435,19 +451,19 @@ impl ChangeClock {
             );
         }
         for id in changes {
-            self.mark_thread(&mut inner, id);
+            let seq = self.mark_thread(&mut inner, id, false);
+            if recovery_thread == Some(id) {
+                self.mark_recovery(&mut inner, id, seq);
+            }
             keys.push(Key::Changed(Some(id.into())));
         }
-        // Summary qualification is independent of History's scoped coverage.
-        if before == after {
-            self.wakes.offer_summaries(
-                after,
-                admission,
-                offered
-                    .into_iter()
-                    .map(|(seq, row)| (seq + (summary_base - after), row))
-                    .collect(),
-            );
+        let rows: KeyedSummaries = offered
+            .into_iter()
+            .map(|(offset, row)| (row.summary.thread_id.clone(), (summary_base + offset, row)))
+            .collect();
+        for (scope, readers) in audience {
+            let selected = inner.summary_marks(&scope);
+            self.wakes.offer_summaries(&readers, &selected, &rows);
         }
         let floor = if inner.floor != old_floor {
             inner.floor
@@ -458,10 +474,19 @@ impl ChangeClock {
         self.wakes.publish_clock(keys, floor, end_floor);
     }
 
-    fn mark_thread(&self, inner: &mut Inner, thread: &str) -> u64 {
+    fn mark_thread(&self, inner: &mut Inner, thread: &str, preserves_active: bool) -> u64 {
         inner.seq += 1;
         let seq = inner.seq;
-        if let Some(old) = inner.by_thread.insert(thread.to_owned(), seq) {
+        let previous = inner.by_thread.insert(thread.to_owned(), seq);
+        if preserves_active {
+            inner
+                .active_before_notice
+                .entry(thread.to_owned())
+                .or_insert(previous.unwrap_or_default());
+        } else {
+            inner.active_before_notice.remove(thread);
+        }
+        if let Some(old) = previous {
             inner.by_seq.remove(&old);
         }
         inner.by_seq.insert(seq, thread.to_owned());
@@ -470,6 +495,7 @@ impl ChangeClock {
                 break;
             };
             inner.by_thread.remove(&thread);
+            inner.active_before_notice.remove(&thread);
             inner.floor = inner.floor.max(evicted);
         }
         seq
@@ -490,12 +516,7 @@ impl ChangeClock {
             ));
         }
         if !inner.cursor_expired(after, text) {
-            subscription.cursor(
-                after,
-                text,
-                args.timeout_ms != 0 && inner.seq == after,
-                args,
-            );
+            subscription.cursor(after, text, args.timeout_ms != 0, args);
         }
         Ok(())
     }
@@ -504,20 +525,30 @@ impl ChangeClock {
         self.lock().seq
     }
 
-    fn record_thread_change(&self, thread_id: &str, recovery: bool, execution_id: Option<&str>) {
+    fn mark_recovery(&self, inner: &mut Inner, thread_id: &str, seq: u64) {
+        inner.recovery.push_back(EventRecoveryTransition {
+            thread_id: thread_id.into(),
+            seq,
+        });
+        if inner.recovery.len() > self.cap
+            && let Some(evicted) = inner.recovery.pop_front()
+        {
+            inner.floor = inner.floor.max(evicted.seq);
+        }
+    }
+
+    fn record_thread_change(
+        &self,
+        thread_id: &str,
+        recovery: bool,
+        execution_id: Option<&str>,
+        preserves_active: bool,
+    ) {
         let mut inner = self.lock();
         let old_floor = inner.floor;
-        let seq = self.mark_thread(&mut inner, thread_id);
+        let seq = self.mark_thread(&mut inner, thread_id, preserves_active);
         if recovery {
-            inner.recovery.push_back(EventRecoveryTransition {
-                thread_id: thread_id.into(),
-                seq,
-            });
-            if inner.recovery.len() > self.cap
-                && let Some(evicted) = inner.recovery.pop_front()
-            {
-                inner.floor = inner.floor.max(evicted.seq);
-            }
+            self.mark_recovery(&mut inner, thread_id, seq);
         }
         if let Some(execution_id) = execution_id {
             inner.shell_placement.push_back(EventShellPlacementChange {
@@ -603,6 +634,23 @@ impl ChangeClock {
             .get(thread)
             .filter(|permit| permit.attempt == attempt)
             .map(|permit| permit.id.clone())
+    }
+
+    /// A bulk writer that cannot name a bounded exact key set invalidates the
+    /// existing page fence atomically with the commit.
+    pub(super) fn commit_coverage_loss(
+        &self,
+        tx: rusqlite::Transaction<'_>,
+    ) -> rusqlite::Result<()> {
+        let floor = {
+            let mut inner = self.lock();
+            tx.commit()?;
+            inner.seq += 1;
+            inner.floor = inner.seq;
+            inner.floor
+        };
+        self.wakes.publish_clock([], floor, 0);
+        Ok(())
     }
 
     pub(crate) fn commit_selected_path(
@@ -1111,6 +1159,7 @@ impl ChangeClock {
         (inner.seq, text, activity)
     }
     /// `None` when `after` is ahead of the clock (a forged or corrupt cursor).
+    #[cfg(test)]
     pub(crate) fn poll(
         &self,
         after: u64,
@@ -1119,7 +1168,59 @@ impl ChangeClock {
         include_reasoning_activity: bool,
         include_output: bool,
     ) -> Option<Poll> {
+        self.lock().poll(
+            after,
+            filter,
+            include_text,
+            include_reasoning_activity,
+            include_output,
+        )
+    }
+
+    pub(super) fn poll_subscribed(
+        &self,
+        after: u64,
+        args: &crate::protocol::EventsWaitArgs,
+        subscription: &super::wait::wakes::Subscription,
+    ) -> (Option<Poll>, SummaryOffers) {
         let inner = self.lock();
+        let poll = inner.poll(
+            after,
+            &args.thread_ids,
+            args.include_text,
+            args.include_reasoning_activity,
+            args.include_output,
+        );
+        let mut offers = subscription.summary_snapshot();
+        if let Some(Poll::Ready {
+            changes,
+            active_before_notice,
+            ..
+        }) = &poll
+        {
+            let admitted: std::collections::HashSet<_> = changes
+                .iter()
+                .map(|(_, seq)| *active_before_notice.get(seq).unwrap_or(seq))
+                .filter(|seq| *seq > after)
+                .collect();
+            offers.retain(|seq, _| admitted.contains(seq));
+        } else {
+            offers.clear();
+        }
+        (poll, offers)
+    }
+}
+
+impl Inner {
+    fn poll(
+        &self,
+        after: u64,
+        filter: &[String],
+        include_text: bool,
+        include_reasoning_activity: bool,
+        include_output: bool,
+    ) -> Option<Poll> {
+        let inner = self;
         if !inner.cursor_in_range(after) {
             return None;
         }
@@ -1144,6 +1245,15 @@ impl ChangeClock {
         let changes = inner
             .thread_marks(after, cursor, filter)
             .map(|(seq, thread)| (thread.clone(), *seq))
+            .collect();
+        let active_before_notice = inner
+            .thread_marks(after, cursor, filter)
+            .filter_map(|(seq, thread)| {
+                inner
+                    .active_before_notice
+                    .get(thread)
+                    .map(|previous| (*seq, *previous))
+            })
             .collect();
         let recovery_transitions = inner
             .recovery_marks(after, cursor, filter)
@@ -1193,6 +1303,7 @@ impl ChangeClock {
         };
         Some(Poll::Ready {
             changes,
+            active_before_notice,
             more,
             cursor,
             text,
@@ -1364,6 +1475,88 @@ impl Inner {
         })
     }
 
+    // Preview the page without exposing speculative marks or holding the
+    // clock during SQL. Requalify against the real marks before publication.
+    fn proposed_summary_page(
+        &self,
+        cap: usize,
+        scope: &SummaryScope,
+        changed: &[&str],
+        changed_keys: &std::collections::HashSet<&str>,
+        recovery: Option<usize>,
+    ) -> Vec<usize> {
+        let SummaryScope {
+            after,
+            text,
+            filter,
+            output,
+        } = scope;
+        let (after, text, output) = (*after, *text, *output);
+        if self.cursor_expired(after, text) || changed.len() > cap {
+            return Vec::new();
+        }
+        let old = self
+            .by_seq
+            .iter()
+            .filter(|(_, key)| !changed_keys.contains(key.as_str()));
+        let new = changed
+            .iter()
+            .filter(|key| !self.by_thread.contains_key(**key))
+            .count();
+        let evict = (self.by_thread.len() + new).saturating_sub(cap);
+        let floor = old.clone().take(evict).last().map_or(0, |(seq, _)| *seq);
+        if after < floor
+            || (recovery.is_some()
+                && self.recovery.len() >= cap
+                && self.recovery.front().is_some_and(|event| after < event.seq))
+        {
+            return Vec::new();
+        }
+        let proposed = || {
+            changed
+                .iter()
+                .enumerate()
+                .filter(|(_, key)| matches_thread(filter, key))
+                .map(|(offset, _)| (offset, self.seq + offset as u64 + 1))
+        };
+        let (cutoff, _) = self.page_cutoff_with(
+            after,
+            filter,
+            output,
+            self.seq + changed.len() as u64,
+            old.skip(evict)
+                .filter(|(seq, key)| **seq > after && matches_thread(filter, key))
+                .map(|(seq, _)| *seq)
+                .chain(proposed().map(|(_, seq)| seq)),
+            recovery
+                .filter(|offset| matches_thread(filter, changed[*offset]))
+                .map(|offset| self.seq + offset as u64 + 1),
+        );
+        proposed()
+            .take_while(|(_, seq)| *seq <= cutoff)
+            .map(|(offset, _)| offset)
+            .collect()
+    }
+
+    fn summary_marks<'a>(&'a self, scope: &'a SummaryScope) -> HashMap<&'a str, u64> {
+        let SummaryScope {
+            after,
+            text,
+            filter,
+            output,
+        } = scope;
+        if self.cursor_expired(*after, *text) {
+            return HashMap::new();
+        }
+        let (cutoff, _) = self.page_cutoff(*after, filter, *output, None);
+        self.thread_marks(*after, cutoff, filter)
+            .filter_map(|(seq, thread)| {
+                let relevant = self.active_before_notice.get(thread).unwrap_or(seq);
+                (*relevant > *after).then_some((thread.as_str(), *relevant))
+            })
+            .collect()
+    }
+
     fn page_cutoff(
         &self,
         after: u64,
@@ -1371,22 +1564,37 @@ impl Inner {
         output: bool,
         append: Option<u64>,
     ) -> (u64, bool) {
-        let mut cutoff = append.unwrap_or(self.seq);
-        let mut more = false;
-        let upto = cutoff;
-        limit_page(
-            &mut cutoff,
-            &mut more,
-            self.thread_marks(after, upto, filter)
+        let head = append.unwrap_or(self.seq);
+        self.page_cutoff_with(
+            after,
+            filter,
+            output,
+            head,
+            self.thread_marks(after, head, filter)
                 .map(|(seq, _)| *seq)
                 .chain(append),
-        );
+            None,
+        )
+    }
+
+    fn page_cutoff_with(
+        &self,
+        after: u64,
+        filter: &[String],
+        output: bool,
+        mut cutoff: u64,
+        thread_marks: impl Iterator<Item = u64>,
+        recovery: Option<u64>,
+    ) -> (u64, bool) {
+        let mut more = false;
+        limit_page(&mut cutoff, &mut more, thread_marks);
         let upto = cutoff;
         limit_page(
             &mut cutoff,
             &mut more,
             self.recovery_marks(after, upto, filter)
-                .map(|event| event.seq),
+                .map(|event| event.seq)
+                .chain(recovery.filter(|seq| *seq <= upto)),
         );
         if output {
             let upto = cutoff;
@@ -2396,6 +2604,8 @@ mod tests {
                         thread_id,
                         seq,
                         summary: None,
+                        active: None,
+                        active_unchanged: false,
                         history: None,
                     },
                 )

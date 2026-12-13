@@ -40,7 +40,7 @@ impl CommandPolicy for Command {
                 }
             }
             Self::ModelList(_) => CommandRoute::Runtime,
-            Self::ThreadList(_) => CommandRoute::Database,
+            Self::ThreadList(_) | Self::ThreadActive(_) => CommandRoute::Database,
             Self::ThreadGet(_) => CommandRoute::Database,
             Self::ThreadSize(_) => CommandRoute::Runtime,
             Self::LayerAdd(_) => CommandRoute::Runtime,
@@ -243,6 +243,7 @@ impl CommandPolicy for Command {
             Self::DraftImage(_) => false,
             Self::OwnerShutdown(_)
             | Self::ThreadList(_)
+            | Self::ThreadActive(_)
             | Self::ThreadGet(_)
             | Self::ThreadBranches(_)
             | Self::ArtifactList(_)
@@ -355,6 +356,7 @@ impl CommandPolicy for Command {
             | Self::Status(_)
             | Self::ModelList(_)
             | Self::ThreadList(_)
+            | Self::ThreadActive(_)
             | Self::ThreadGet(_)
             | Self::ThreadBranches(_)
             | Self::ArtifactList(_)
@@ -506,6 +508,7 @@ impl CommandPolicy for Command {
             | Self::Status(_)
             | Self::ModelList(_)
             | Self::ThreadList(_)
+            | Self::ThreadActive(_)
             | Self::ThreadGet(_)
             | Self::ThreadBranches(_)
             | Self::ArtifactList(_)

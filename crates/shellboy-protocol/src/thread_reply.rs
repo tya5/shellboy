@@ -83,6 +83,22 @@ record!(ThreadSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")] activity_detail: Option<ThreadActivity>,
     #[serde(default, skip_serializing_if = "Option::is_none")] latest_completion: Option<ThreadCompletion>, #[serde(default)] awaiting_reply: u64, #[serde(default)] awaiting_thread_replies: u64, awaiting_replies: u64, awaiting_replies_count_exact: bool, awaiting_thread_count_exact: bool, awaiting_named_count_exact: bool, #[schemars(description = "Pending replies for the selected name (human by default): exact through 16; 17 with exact=false means 17 or more.")] awaiting_named_count: u64, #[serde(default, skip_serializing_if = "Option::is_none")] awaiting_named_oldest_at: Option<String>, awaiting_thread_count: u64, #[serde(default)] last_end_message: Option<Value>, #[serde(default)] last_input: Option<Value>, activity: ActivityPhase, thread_id: String, title: String, cwd: String, #[serde(default, skip_serializing_if = "Option::is_none")] parent_thread_id: Option<String>, state: String, latest_run_stop_reason: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] revisit: Option<RevisitSummary>, updated_at: String, created_at: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] archived_at: Option<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] tags: Vec<String>, excerpt: String, #[serde(default = "default_true", skip_serializing_if = "is_true")] #[schemars(description = "False if the excerpt scan ended before reaching older selected history.")] excerpt_complete: bool });
 
+record!(ActiveThreadSummary {
+    #[serde(flatten)]
+    summary: ThreadSummary,
+    active: bool,
+});
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "coverage", rename_all = "snake_case")]
+pub enum ActiveThreadBaseline {
+    Complete {
+        items: Vec<ActiveThreadSummary>,
+        change_cursor: String,
+    },
+    Incomplete,
+}
+
 // The selected Thread's latest Run, its latest Turn and that Turn's latest
 // attempt, as one owner projection (the history.window activity IDs come from
 // the same read). Counts stop at 128; `capped` means "128 or more".

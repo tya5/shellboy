@@ -1242,6 +1242,7 @@ impl Validate for Command {
             }
             Self::ModelList(a) => a.validate(),
             Self::ThreadList(a) => a.validate(),
+            Self::ThreadActive(_) => Ok(()),
             Self::LayerRead(a) => {
                 optional_nonempty(a.thread_id.as_deref(), "thread_id")?;
                 let project = crate::instructions::ProjectLayer::select(
