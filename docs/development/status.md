@@ -1,5 +1,10 @@
 # Development status
 
+## Named Inbox request facts (#649)
+
+Successful human-addressed request transitions now publish bounded, typed facts keyed by message ID and exact recipient, including receipt and reply disposition. Opted-in Inbox readers can update from the shared change cursor rather than rereading pages on every Thread hint; scoped coverage loss still calls for a bounded page read. Core does not infer answers, send bodies, or revocations.
+
+
 ## Fenced Active membership updates (#646)
 
 Core can provide a fenced owner-wide Active baseline and publish committed membership transitions with bounded Thread summaries on the existing change stream. Clients can maintain Active membership without restarting a full walk for each change; if coalescing or a gap makes continuity uncertain, they resync from a bounded baseline.
