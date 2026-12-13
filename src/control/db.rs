@@ -2145,7 +2145,7 @@ impl Store {
         }
         let excluded_turn: Option<String> = tx.query_row("SELECT id FROM turn WHERE thread_id=?1 AND state IN ('preparing','running','waiting','recovery_wait') ORDER BY created_at DESC,rowid DESC LIMIT 1", [thread], |r|r.get(0)).optional().map_err(sql_error)?;
         tx.execute(
-            "UPDATE thread SET agents_path=?2 WHERE id=?1",
+            "UPDATE thread SET agents_path=?2,detail_revision=detail_revision+(agents_path IS NOT ?2) WHERE id=?1",
             params![thread, path],
         )
         .map_err(sql_error)?;
@@ -2321,7 +2321,7 @@ impl Store {
         if let Some(value) = &args.auto_compact_target_percent {
             let value = crate::protocol::validation::parse_target_percent(value)?;
             tx.execute(
-                "UPDATE thread SET auto_compact_target_percent=?2 WHERE id=?1",
+                "UPDATE thread SET auto_compact_target_percent=?2,detail_revision=detail_revision+(auto_compact_target_percent IS NOT ?2) WHERE id=?1",
                 params![id, value],
             )
             .map_err(sql_error)?;
@@ -2329,7 +2329,7 @@ impl Store {
         if let Some(value) = &args.summary_max_chars {
             let value = crate::protocol::validation::parse_summary_chars(value)?;
             tx.execute(
-                "UPDATE thread SET summary_max_chars=?2 WHERE id=?1",
+                "UPDATE thread SET summary_max_chars=?2,detail_revision=detail_revision+(summary_max_chars IS NOT ?2) WHERE id=?1",
                 params![id, value],
             )
             .map_err(sql_error)?;
@@ -2340,7 +2340,7 @@ impl Store {
         if let Some(value) = &args.max_tokens {
             let value = crate::protocol::validation::parse_max_tokens(value)?;
             tx.execute(
-                "UPDATE thread SET max_tokens=?2 WHERE id=?1",
+                "UPDATE thread SET max_tokens=?2,detail_revision=detail_revision+(max_tokens IS NOT ?2) WHERE id=?1",
                 params![id, value],
             )
             .map_err(sql_error)?;
@@ -2358,7 +2358,7 @@ impl Store {
                 }
             };
             tx.execute(
-                "UPDATE thread SET spill_override=?2 WHERE id=?1",
+                "UPDATE thread SET spill_override=?2,detail_revision=detail_revision+(spill_override IS NOT ?2) WHERE id=?1",
                 params![id, override_value],
             )
             .map_err(sql_error)?;
@@ -2366,7 +2366,7 @@ impl Store {
         if let Some(value) = &args.auto_compact_at {
             let value = crate::protocol::validation::parse_auto_compact_at(value)?;
             tx.execute(
-                "UPDATE thread SET auto_compact_at=?2 WHERE id=?1",
+                "UPDATE thread SET auto_compact_at=?2,detail_revision=detail_revision+(auto_compact_at IS NOT ?2) WHERE id=?1",
                 params![id, value],
             )
             .map_err(sql_error)?;
@@ -2465,7 +2465,7 @@ impl Store {
             crate::compaction::a_state::scope_tx(tx, &id, profile, model)
                 .map_err(StorageError::into_api_error)?;
         }
-        tx.execute("UPDATE thread SET cwd=?2,profile_id=?3,backend_session=CASE WHEN profile_id<>?3 THEN NULL ELSE backend_session END,model_id=?4,effort=?5,revision=revision+1,profile_revision=profile_revision+1,reasoning_epoch=reasoning_epoch+?6,updated_at=?7,title=COALESCE(?8,title) WHERE id=?1",params![id,cwd.to_string_lossy(),profile,model,effort,i64::from(changed),now,title]).map_err(sql_error)?;
+        tx.execute("UPDATE thread SET cwd=?2,profile_id=?3,backend_session=CASE WHEN profile_id<>?3 THEN NULL ELSE backend_session END,model_id=?4,effort=?5,detail_revision=detail_revision+(profile_id IS NOT ?3 OR model_id IS NOT ?4 OR effort IS NOT ?5),revision=revision+1,profile_revision=profile_revision+1,reasoning_epoch=reasoning_epoch+?6,updated_at=?7,title=COALESCE(?8,title) WHERE id=?1",params![id,cwd.to_string_lossy(),profile,model,effort,i64::from(changed),now,title]).map_err(sql_error)?;
         if let Some(path) = &args.agents {
             self.set_agents_tx(tx, &id, path, caller, now)?;
         }
