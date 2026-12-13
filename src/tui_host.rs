@@ -1071,7 +1071,6 @@ fn activity_projection(
         tool_calls: projection.tool_calls,
         cancelled_calls: projection.cancelled_calls,
         counts_capped: projection.counts_capped,
-        poll_running: projection.poll_running,
     }
 }
 

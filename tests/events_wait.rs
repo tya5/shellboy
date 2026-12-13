@@ -38,6 +38,7 @@ async fn raw(
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                history_display: false,
                 named_request_recipient: None,
                 named_request_fence: None,
             }),
@@ -70,6 +71,17 @@ fn ids(value: &Value) -> Vec<String> {
         .map(|c| c["thread_id"].as_str().unwrap().to_owned())
         .collect()
 }
+async fn selected_history_window(control: &Arc<Control>, thread: &str) -> Value {
+    command(
+        control,
+        Command::HistoryWindow(
+            serde_json::from_value(json!({"thread_id": thread, "before": 50, "after": 0})).unwrap(),
+        ),
+    )
+    .await
+    .unwrap()
+}
+
 async fn baseline(control: &Arc<Control>) -> String {
     cursor(&ev(control, None, &[], 0).await)
 }
@@ -396,6 +408,7 @@ async fn confirmed_thread_prune_advances_the_clock_for_another_native_client() {
             include_reasoning_activity: false,
             include_output: false,
             history_thread_ids: Vec::new(),
+            history_display: false,
             named_request_recipient: None,
             named_request_fence: None,
         })
@@ -539,6 +552,36 @@ async fn thread_create_set_fork_rewind_and_delete_advance_the_clock() {
     .await
     .unwrap();
     let branch = rewound["branch_thread_id"].as_str().unwrap().to_owned();
+    let scoped = |after: String| {
+        Command::EventsWait(EventsWaitArgs {
+            execution_thread_id: None,
+            change_cursor: Some(after),
+            thread_ids: vec![t.clone()],
+            timeout_ms: 0,
+            include_text: false,
+            include_reasoning_activity: false,
+            include_output: false,
+            history_thread_ids: vec![t.clone()],
+            history_display: true,
+            named_request_recipient: None,
+            named_request_fence: None,
+        })
+    };
+    let page = command(&control, scoped(at.clone())).await.unwrap();
+    let window = selected_history_window(&control, &t).await;
+    assert_eq!(page["changes"][0]["history_revision"], window["revision"]);
+    assert!(page["changes"][0]["history_revision"].is_u64());
+    assert!(page["changes"][0].get("history").is_none());
+    let resumed = command(&control, scoped(cursor(&page))).await.unwrap();
+    assert!(
+        resumed["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|change| change.get("history_revision").is_none()
+                && change.get("history_coverage_lost").is_none())
+    );
+
     let seen = advanced(&control, &at, &t).await;
     // Both the rewound Thread and the preserved branch are announced.
     let mut all = ids(&seen);
@@ -745,7 +788,55 @@ async fn adopted_compaction_advances_the_clock() {
         .reply
         .send((200, answer("## goal\nSummarized")))
         .unwrap();
-    until_saved(&control, &at, &t, "SELECT count(*) FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.kind='summary'").await;
+
+    let wait = |after: String, timeout_ms| {
+        Command::EventsWait(EventsWaitArgs {
+            execution_thread_id: None,
+            change_cursor: Some(after),
+            thread_ids: vec![t.clone()],
+            timeout_ms,
+            include_text: false,
+            include_reasoning_activity: false,
+            include_output: false,
+            history_thread_ids: vec![t.clone()],
+            history_display: true,
+            named_request_recipient: None,
+            named_request_fence: None,
+        })
+    };
+    let mut cursor_before = at;
+    let page = loop {
+        let page = command(&control, wait(cursor_before, 30_000))
+            .await
+            .unwrap();
+        assert_eq!(
+            page["status"], "changed",
+            "compaction rewrite never published"
+        );
+        if page["changes"][0]["history_revision"].is_u64() {
+            break page;
+        }
+        cursor_before = cursor(&page);
+    };
+    let window = selected_history_window(&control, &t).await;
+    assert_eq!(page["changes"][0]["history_revision"], window["revision"]);
+    assert!(page["changes"][0].get("history").is_none());
+    assert!(
+        window["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "summary")
+    );
+    let resumed = command(&control, wait(cursor(&page), 0)).await.unwrap();
+    assert!(
+        resumed["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|change| change.get("history_revision").is_none()
+                && change.get("history_coverage_lost").is_none())
+    );
     close(control, owner, server).await;
 }
 

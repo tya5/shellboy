@@ -52,6 +52,28 @@ impl DisplayExtent {
         text: &str,
         more: bool,
     ) -> Result<(), InvalidExtent> {
+        if text.len() > PAGE_BYTES {
+            return Err(InvalidExtent);
+        }
+        self.push_extent(kind, page, text, more)
+    }
+
+    pub(crate) fn push_complete(
+        &mut self,
+        kind: &str,
+        page: &HistoryDisplayPage,
+        text: &str,
+    ) -> Result<(), InvalidExtent> {
+        self.push_extent(kind, page, text, false)
+    }
+
+    fn push_extent(
+        &mut self,
+        kind: &str,
+        page: &HistoryDisplayPage,
+        text: &str,
+        more: bool,
+    ) -> Result<(), InvalidExtent> {
         if self.kind != kind
             || self.range != page.extent
             || self.total_chars != page.total_chars
@@ -63,7 +85,6 @@ impl DisplayExtent {
             || page.page.end > self.range.end
             || more != (page.page.end < self.range.end)
             || (more && text.is_empty())
-            || text.len() > PAGE_BYTES
             || self.text.len() + text.len() > MAX_BODY_BYTES as usize
         {
             return Err(InvalidExtent);

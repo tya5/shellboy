@@ -1,3 +1,5 @@
+use crate::tui_terminal::Native;
+
 use crate::tui_attached_fixture::{finish_bridge, fixture, fixture_at, run_attached_fixture};
 use crate::{protocol::ApiError, shared::content_filter::ContentFilterFacts};
 use shellboy_tui::management_state::ManagementContext;
@@ -18,6 +20,8 @@ async fn normal_refresh_retires_only_the_observed_submission() {
             fixture_at("en", &format!("http://{}/v1", model.local_addr().unwrap())).await;
         control.start().await.unwrap();
         let data_dir = owner.loaded.data_dir.clone();
+        let mut ui =
+            shellboy_tui::ui::UiState::<Native>::new(&control.store.config, root.path().into());
         let gate = Arc::new(Mutex::new(None::<Vec<Invocation>>));
         let (rpc, mut receive) = mpsc::channel::<Invocation>(16);
         let server = LocalServer::bind(&owner, rpc).await.unwrap();
@@ -64,53 +68,81 @@ async fn normal_refresh_retires_only_the_observed_submission() {
             owner,
             server,
         ));
-        sender
-            .try_send(UiAction::SelectThread {
-                thread_id: "thread".into(),
-                generation: 7,
-                view_revision: 0,
-                known_view: None,
-                reply_scope: Default::default(),
-            })
-            .unwrap();
+        let mut selected_scope = None;
+        for action in ui.select_thread("thread".into()) {
+            if let UiAction::SelectThread {
+                generation: selected,
+                reply_scope,
+                ..
+            } = &action
+            {
+                selected_scope = Some((*selected, reply_scope.clone()));
+            }
+            sender.try_send(action).unwrap();
+        }
+        let (generation, reply_scope) = selected_scope.unwrap();
 
         async fn await_refresh(
             incoming: &mut mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+            ui: &mut shellboy_tui::ui::UiState<Native>,
+            generation: u64,
             operation: Option<&str>,
-        ) -> (u64, Vec<shellboy_tui::queue_model::SubmittedMessage>) {
+        ) -> (
+            Option<u64>,
+            Vec<shellboy_tui::queue_model::SubmittedMessage>,
+        ) {
             while let Some(update) = incoming.recv().await {
-                if let UiUpdate::CurrentView {
-                    generation: 7,
-                    history,
-                    ..
-                } = update
-                {
-                    let UiUpdate::History {
-                        pending,
-                        selection_revision,
+                let selected = match &update {
+                    UiUpdate::CurrentView {
+                        generation: selected,
+                        history,
                         ..
-                    } = *history
-                    else {
-                        panic!("expected selected History");
-                    };
-                    if operation.is_none_or(|id| {
-                        pending.submitted.iter().any(|item| item.operation_id == id)
-                    }) {
-                        return (selection_revision, pending.submitted);
+                    } if *selected == generation => {
+                        let UiUpdate::History {
+                            pending,
+                            selection_revision,
+                            ..
+                        } = history.as_ref()
+                        else {
+                            panic!("expected selected History");
+                        };
+                        operation
+                            .is_none_or(|id| {
+                                pending.submitted.iter().any(|item| item.operation_id == id)
+                            })
+                            .then(|| (Some(*selection_revision), pending.submitted.clone()))
                     }
+                    UiUpdate::SelectedPending {
+                        generation: selected,
+                        pending,
+                        ..
+                    } if *selected == generation
+                        && operation.is_some_and(|id| {
+                            pending.submitted.iter().any(|item| item.operation_id == id)
+                        }) =>
+                    {
+                        Some((None, pending.submitted.clone()))
+                    }
+                    _ => None,
+                };
+                ui.apply(update);
+                if let Some(selected) = selected {
+                    return selected;
                 }
             }
             panic!("bridge exited before projecting {operation:?}");
         }
-        let (selection_revision, initial) = await_refresh(&mut incoming, None).await;
+        let (selection_revision, initial) =
+            await_refresh(&mut incoming, &mut ui, generation, None).await;
         assert!(initial.is_empty());
+        let selection_revision = selection_revision.expect("initial selected History revision");
         let send = |draft: &str, revision, selection_revision| {
             sender
                 .try_send(UiAction::Send {
-                    generation: 7,
+                    generation,
                     selection_revision,
                     snapshot: None,
-                    reply_scope: Default::default(),
+                    reply_scope: reply_scope.clone(),
                     draft_id: draft.into(),
                     revision,
                     thread_id: Some("thread".into()),
@@ -184,7 +216,8 @@ async fn normal_refresh_retires_only_the_observed_submission() {
                 // first real UI update proves which record retired.
                 second_request = Some(second);
             }
-            let (_, submitted) = await_refresh(&mut incoming, Some(&operation)).await;
+            let (_, submitted) =
+                await_refresh(&mut incoming, &mut ui, generation, Some(&operation)).await;
             assert_eq!(
                 submitted,
                 vec![shellboy_tui::queue_model::SubmittedMessage {
@@ -418,7 +451,7 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
             loop {
                 let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
                 for update in std::iter::once(first).chain(incoming.try_iter()) {
-                    if let UiUpdate::Thread {
+                    if let UiUpdate::SelectedHeader {
                         details,
                         generation: reply,
                         ..
@@ -1262,10 +1295,7 @@ mod current_view {
         ));
         select(&send, 1);
         let history = |observed: Update| {
-            let UiUpdate::CurrentView {
-                details, history, ..
-            } = observed
-            else {
+            let UiUpdate::CurrentView { history, .. } = observed else {
                 unreachable!()
             };
             let UiUpdate::History {
@@ -1277,11 +1307,10 @@ mod current_view {
             else {
                 panic!("selected history")
             };
-            (details, nodes, pending, read_revision)
+            (nodes, pending, read_revision)
         };
-        let (before, nodes, pending, before_sequence) =
+        let (nodes, pending, before_sequence) =
             history(refresh(&send, &incoming, 1, 7, vec![]).await);
-        assert_eq!(before.title, "saved pending title");
         assert!(nodes.is_empty());
         assert_eq!(pending.items[0].message_id, "saved pending title");
         database.call(|db| {
@@ -1290,9 +1319,8 @@ mod current_view {
             tx.execute("UPDATE receipt SET state='applied',path_admission='admitted' WHERE message_node_id='saved pending title'",[])?;
             tx.commit()?;Ok(())
         }).await.unwrap();
-        let (after, nodes, pending, after_sequence) =
+        let (nodes, pending, after_sequence) =
             history(refresh(&send, &incoming, 1, 8, vec![]).await);
-        assert_eq!(after.title, "saved pending title");
         assert!(
             nodes
                 .iter()
@@ -1310,44 +1338,8 @@ mod current_view {
     use shellboy_tui::ui_update::ReceiptStatus;
     use tokio_util::sync::CancellationToken;
 
-    async fn activity(
-        incoming: &mpsc::Receiver<Update>,
-        generation: u64,
-    ) -> shellboy_tui::activity_model::ActivitySnapshot<ContentFilterFacts> {
-        activity_matching(incoming, generation, |_| true).await
-    }
-
-    async fn activity_matching(
-        incoming: &mpsc::Receiver<Update>,
-        generation: u64,
-        matches: impl Fn(&shellboy_tui::activity_model::ActivitySnapshot<ContentFilterFacts>) -> bool,
-    ) -> shellboy_tui::activity_model::ActivitySnapshot<ContentFilterFacts> {
-        crate::test_watchdog::watchdog("attached selected activity", async {
-            let deadline = crate::test_watchdog::deadline::Deadline::new("attached UI update");
-            loop {
-                let first = tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
-                for update in std::iter::once(first).chain(incoming.try_iter()) {
-                    match update {
-                        UiUpdate::Activity {
-                            generation: seen,
-                            snapshot,
-                            ..
-                        } if seen == generation && matches(&snapshot) => return snapshot,
-                        UiUpdate::LoadFailed {
-                            generation: seen,
-                            message,
-                            ..
-                        } if seen == generation => panic!("{message}"),
-                        _ => {}
-                    }
-                }
-            }
-        })
-        .await
-        .unwrap()
-    }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn current_page_queue_paused_facts_and_activity_share_one_observation() {
+    async fn current_page_pairs_queue_and_paused_facts_while_activity_arrives_independently() {
         let root = tempfile::tempdir().unwrap();
         let (owner, control, server) = served(&root).await;
         owner.db.call(|db| {
@@ -1369,7 +1361,6 @@ mod current_view {
         }).await.unwrap();
         use shellboy_protocol::input_source::InputSource;
         use shellboy_tui::{
-            context_bar::ContextUsage,
             presentation::{BlockKind, NodePresentation, ToolPresentation},
             selection::ToolObservation,
         };
@@ -1410,26 +1401,43 @@ mod current_view {
             server,
         ));
         select(&send, 1);
-        let UiUpdate::CurrentView {
-            details,
-            context_usage,
-            history,
-            tool_facts: scope,
-            ..
-        } = refresh(&send, &incoming, 1, scope.revision, scope.nodes).await
-        else {
-            unreachable!()
-        };
-        assert_eq!(details.title, "before");
-        assert_eq!(details.model, "m");
-        assert_eq!(
-            context_usage,
-            ContextUsage {
-                input_tokens: Some(140),
-                cached_tokens: Some(120),
-                output_tokens: Some(20)
-            }
-        );
+        send.try_send(UiAction::RefreshTools {
+            thread_id: "t".into(),
+            generation: 1,
+            revision: scope.revision,
+            view_revision: scope.view_revision,
+            anchor: None,
+            nodes: scope.nodes,
+        })
+        .unwrap();
+        let mut completed = false;
+        let mut current = None;
+        let (history, scope) = crate::test_watchdog::receive_until(
+            "selected History and independent activity",
+            &incoming,
+            crate::test_watchdog::WATCHDOG,
+            |update| {
+                match update {
+                    UiUpdate::CurrentView {
+                        generation: 1,
+                        history,
+                        tool_facts: Some(scope),
+                        ..
+                    } if scope.revision == 7 => current = Some((history, scope)),
+                    UiUpdate::Activity {
+                        generation: 1,
+                        snapshot,
+                        ..
+                    } => {
+                        completed |=
+                            snapshot.phase == shellboy_protocol::activity::ActivityPhase::Completed;
+                    }
+                    _ => {}
+                }
+                if completed { current.take() } else { None }
+            },
+        )
+        .await;
         let UiUpdate::History {
             nodes,
             pending,
@@ -1453,7 +1461,6 @@ mod current_view {
             InputSource::Unknown,
             "explicit CLI label does not confer human-band authority"
         );
-        let scope = scope.unwrap();
         assert_eq!((scope.revision, scope.view_revision), (7, 3));
         assert_eq!(scope.nodes[0].presentation.read_revision, read_revision);
         assert_eq!(
@@ -1465,16 +1472,12 @@ mod current_view {
                 .as_deref(),
             Some("g")
         );
-        assert_eq!(
-            activity(&incoming, 1).await.phase,
-            shellboy_protocol::activity::ActivityPhase::Completed
-        );
         send.try_send(UiAction::Quit).unwrap();
         finish_bridge(bridge, &incoming).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn selected_snapshot_reflects_persisted_index_pause_and_clear() {
+    async fn attached_footer_receives_persisted_index_pause_and_clear() {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
         std::fs::write(&config, "[connections.fixture]\nbase_url='http://127.0.0.1:9/v1'\n[embedding]\nconnection='fixture'\nmodel='synthetic'\n").unwrap();
@@ -1498,9 +1501,33 @@ mod current_view {
             Ok(())
         }).await.unwrap();
         let control = Control::new(&owner, root.path().into());
-        let (rpc, dispatcher) = tokio::sync::mpsc::channel(16);
+        let (rpc, mut calls) = tokio::sync::mpsc::channel::<crate::ipc::Invocation>(16);
         let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+        let (dispatch, dispatcher) = tokio::sync::mpsc::channel(16);
         let dispatcher = tokio::spawn(control.clone().serve(dispatcher));
+        let counters = std::sync::Arc::new([
+            std::sync::atomic::AtomicUsize::new(0),
+            std::sync::atomic::AtomicUsize::new(0),
+        ]);
+        let observed = counters.clone();
+        let relay = tokio::spawn(async move {
+            use crate::protocol::Command;
+            use std::sync::atomic::Ordering::Relaxed;
+            while let Some(invocation) = calls.recv().await {
+                match &invocation.request.command {
+                    Command::IndexStatus(_) => {
+                        observed[0].fetch_add(1, Relaxed);
+                    }
+                    Command::ConversationObserve(_) | Command::HistoryRead(_) => {
+                        observed[1].fetch_add(1, Relaxed);
+                    }
+                    _ => {}
+                }
+                if dispatch.send(invocation).await.is_err() {
+                    break;
+                }
+            }
+        });
         control.start().await.unwrap();
         let native = selected_owner(&control);
         let cancelled = CancellationToken::new();
@@ -1527,14 +1554,14 @@ mod current_view {
             .unwrap()
             .unwrap();
         let initial = crate::test_watchdog::watchdog(
-            "initial activity saved pause",
+            "initial activity while writer is held",
             Native::read_activity(native, &control.store.config, "t", CancellationToken::new()),
         )
         .await;
         drop(release);
         pending.receive().await.unwrap();
         let paused = Some(crate::index::PauseReason::Transport);
-        assert_eq!(initial.unwrap().unwrap().snapshot.index_pause, paused);
+        initial.unwrap().unwrap();
 
         let retry = crate::protocol::Request::new(
             owner.operation_epoch.mint(),
@@ -1550,15 +1577,44 @@ mod current_view {
             owner,
             server,
         ));
+        async fn index_pause(
+            incoming: &mpsc::Receiver<Update>,
+            expected: Option<crate::index::PauseReason>,
+        ) {
+            crate::test_watchdog::receive_until(
+                "attached index footer state",
+                incoming,
+                crate::test_watchdog::WATCHDOG,
+                |update| match update {
+                    UiUpdate::IndexPause { pause } if pause == expected => Some(()),
+                    _ => None,
+                },
+            )
+            .await;
+        }
+        use std::sync::atomic::Ordering::Relaxed;
+        index_pause(&incoming, paused).await;
+        assert_eq!(counters[0].load(Relaxed), 1);
         select(&send, 1);
-        assert_eq!(activity(&incoming, 1).await.index_pause, paused);
+        refresh(&send, &incoming, 1, 1, vec![]).await;
+        assert_eq!(
+            counters[0].load(Relaxed),
+            1,
+            "selected refresh is not an index mark"
+        );
+        let history = counters[1].load(Relaxed);
         let cleared = control.request(retry).await;
         assert!(cleared.ok, "{cleared:?}");
-        // The owner's index change must refresh the same selection, without
-        // forcing a new selection or an unrelated tool refresh.
-        activity_matching(&incoming, 1, |snapshot| snapshot.index_pause.is_none()).await;
+        index_pause(&incoming, None).await;
+        assert_eq!(counters[0].load(Relaxed), 2);
+        assert_eq!(
+            counters[1].load(Relaxed),
+            history,
+            "index clear must not reopen selected History"
+        );
         send.try_send(UiAction::Quit).unwrap();
         finish_bridge(bridge, &incoming).await;
+        relay.await.unwrap();
         dispatcher.await.unwrap();
     }
 

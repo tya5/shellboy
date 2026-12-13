@@ -317,8 +317,13 @@ pub(super) async fn acknowledge_with_report(
             ));
         }
         tx.execute("UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",params![thread,at])?;
+        let mutation = super::change_clock::HistoryMutation::rewritten(&tx, &thread);
         tx.commit()?;
-        clock.record_lifecycle_commit(db, [thread.as_str()], [thread.as_str()], None);
+        clock.record_effects(
+            [thread.as_str()], |id| super::db::committed_summary(db, id), None,
+            Some(super::change_clock::SelectedPathMutation::saved(&thread, mutation)),
+            None, |_| None, None, Some((db, vec![thread.as_str()])),
+        );
         wait_wakes.publish(super::wait::wakes::Key::recovery(thread, run, turn));
         Ok(CancellationSettlement::Interrupted)
     }).await.map_err(storage_error)?;
@@ -590,7 +595,44 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(interrupt["requested"], true);
+        use crate::control::model_fixture::rpc;
+        let wait = |after| {
+            Command::EventsWait(crate::protocol::EventsWaitArgs {
+                execution_thread_id: None,
+                change_cursor: after,
+                thread_ids: vec![thread.clone()],
+                timeout_ms: 0,
+                include_text: false,
+                include_reasoning_activity: false,
+                include_output: false,
+                history_thread_ids: vec![thread.clone()],
+                history_display: true,
+                named_request_recipient: None,
+                named_request_fence: None,
+            })
+        };
+        let before = rpc(&control, wait(None)).await;
         acknowledge(&control, &thread, &run).await.unwrap();
+        let page = rpc(
+            &control,
+            wait(Some(before["change_cursor"].as_str().unwrap().into())),
+        )
+        .await;
+        let window = rpc(
+            &control,
+            Command::HistoryWindow(
+                serde_json::from_value(json!({
+                    "thread_id": thread, "before": 50, "after": 0
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        let notice = &page["changes"][0];
+        assert_eq!(notice["thread_id"], thread);
+        assert!(notice["history_revision"].is_u64());
+        assert_eq!(notice["history_revision"], window["revision"]);
+        assert!(notice.get("history").is_none());
         let (held_state, question_selected, reply_state, reply_admission, reply_run, reply_turn, reply_selected, audit) = owner.db.call({
             let thread = thread.clone();
             let held_id = held_id.clone();

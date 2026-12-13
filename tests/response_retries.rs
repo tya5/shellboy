@@ -863,6 +863,7 @@ async fn stalled_permanent_error_body_is_not_retried() {
                             include_reasoning_activity: false,
                             include_output: false,
                             history_thread_ids: Vec::new(),
+                            history_display: false,
                             named_request_recipient: None,
                             named_request_fence: None,
                         }),
@@ -2384,6 +2385,7 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                history_display: false,
                 named_request_recipient: None,
                 named_request_fence: None,
             })

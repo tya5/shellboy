@@ -129,6 +129,7 @@ use std::{
 
 use crate::history_node::UiNode;
 
+#[cfg(test)]
 use crate::context_bar::ContextUsage;
 use crate::management_state::ManagementContext;
 use crate::selection::ToolObservation;
@@ -434,6 +435,7 @@ impl<H: Host> Confirmation<H> {
     }
 }
 pub struct UiState<H: Host> {
+    index_pause: Option<shellboy_protocol::states::PauseReason>,
     popup_epoch: u64,
     popup_paint: Option<(overlay::Overlay, u64, popup::PaintBounds)>,
     aux_popup_paint: std::cell::Cell<Option<popup::PaintBounds>>,
@@ -610,6 +612,7 @@ impl<H: Host> UiState<H> {
         let mut management = management::ManagementPopup::default();
         management.set_language(H::language(config));
         Self {
+            index_pause: None,
             popup_epoch: 0,
             popup_paint: None,
             aux_popup_paint: Default::default(),
@@ -981,21 +984,13 @@ impl<H: Host> UiState<H> {
         if let UiUpdate::CurrentView {
             reply,
             generation,
-            details,
-            context_usage,
+            thread_id,
             history,
             received,
             tool_facts,
         } = update
         {
-            self.apply_current_view(
-                generation,
-                (details, context_usage),
-                *history,
-                received,
-                tool_facts,
-                reply,
-            );
+            self.apply_current_view(generation, thread_id, *history, received, tool_facts, reply);
             return;
         }
         if let UiUpdate::DetailSourcesChanged {
@@ -1124,13 +1119,12 @@ impl<H: Host> UiState<H> {
     fn apply_current_view(
         &mut self,
         generation: u64,
-        (details, context_usage): (ThreadDetails, ContextUsage),
+        thread: String,
         mut history: UiUpdate<H::Error, H::ContentFilterFacts>,
         received: Option<Box<UiUpdate<H::Error, H::ContentFilterFacts>>>,
         tool_facts: Option<ToolObservation>,
         reply: Option<Box<crate::ui_update::ReplyCut>>,
     ) {
-        let thread = details.thread_id.clone();
         let UiUpdate::History {
             thread_id,
             generation: child_generation,
@@ -1222,17 +1216,6 @@ impl<H: Host> UiState<H> {
         }
         // Children have all been checked before any mutation. Retain paid stream
         // bindings before the canonical page and trim once after the whole frame.
-        self.apply_inner(UiUpdate::Thread {
-            generation,
-            details,
-            draft: None,
-        });
-        if let Some(view) = self.view_for(&thread, generation)
-            && view.context_usage != context_usage
-        {
-            view.context_usage = context_usage;
-            self.dirty = true;
-        }
         if displaced {
             let UiUpdate::History {
                 nodes,
@@ -1265,8 +1248,7 @@ impl<H: Host> UiState<H> {
                 false,
             );
             view.delivery_read_revision = read_revision;
-            view.pending_messages = pending;
-            view.reconcile_saved_inputs();
+            view.install_pending(read_revision, pending);
             self.dirty = true;
         } else {
             self.apply_inner(history);
@@ -1283,8 +1265,12 @@ impl<H: Host> UiState<H> {
             let applied = cut.applied.take();
             let view = self.active_view_mut();
             let ticket = cut.ticket;
+            let history_fence = cut.history_fence.take();
             view.finish_reply_cut(*cut);
             view.publish_reply_viewport();
+            if let Some((fence, tail)) = history_fence {
+                view.install_history_fence(fence, tail);
+            }
             if let Some(ticket) = ticket {
                 view.reply_demand
                     .lock()
@@ -1306,6 +1292,55 @@ impl<H: Host> UiState<H> {
     }
     fn apply_inner(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
         let language = H::language(&self.config);
+        if let UiUpdate::SelectedPreview {
+            thread_id,
+            generation,
+            cut,
+        } = update
+        {
+            // A preview can confirm settlement, but only accepted History can
+            // replace the painted reply with its saved row.
+            if !matches!(
+                cut.disposition,
+                Some(shellboy_protocol::history_reply::ReplyDisposition::Saved { .. })
+            ) && self.view().matches(&thread_id, generation)
+                && self.view().reply_viewport() == cut.viewport
+            {
+                let view = self.active_view_mut();
+                if view.prepare_reply_cut(&cut, &mut [], 0) {
+                    let ticket = cut.ticket;
+                    view.finish_reply_cut(*cut);
+                    view.publish_reply_viewport();
+                    if let Some(ticket) = ticket {
+                        view.reply_demand
+                            .lock()
+                            .expect("reply demand mutex")
+                            .cover(ticket, view.painted_reply.clone());
+                    }
+                    self.dirty = true;
+                }
+            }
+            return;
+        }
+        if let UiUpdate::SelectedPending {
+            thread_id,
+            generation,
+            read_revision,
+            pending,
+        } = update
+        {
+            if self
+                .view_for(&thread_id, generation)
+                .is_some_and(|view| view.pending_read_revision <= read_revision)
+            {
+                self.bind_saved_history(&thread_id, generation, &pending);
+                if let Some(view) = self.view_for(&thread_id, generation) {
+                    view.install_pending(read_revision, pending);
+                    self.dirty = true;
+                }
+            }
+            return;
+        }
         if let UiUpdate::ProgramStatus(snapshot) = update {
             if !H::program_status_enabled(&self.config) {
                 return;
@@ -1636,6 +1671,47 @@ impl<H: Host> UiState<H> {
             UiUpdate::ProgramStatus(_) => {
                 unreachable!("handled before view updates")
             }
+            UiUpdate::SavedHistoryAppend {
+                thread_id,
+                generation,
+                append,
+            } => {
+                let mut append = *append;
+                let reply = append.applied.lock().expect("append receipt mutex").take();
+                let accepted = self.view().matches(&thread_id, generation)
+                    && self.active_view_mut().apply_saved_append(&mut append);
+                self.dirty |= accepted;
+                if let Some(reply) = reply {
+                    let _ = reply.send(accepted.then(|| self.view().selection_revision));
+                }
+            }
+            UiUpdate::SelectedDraft {
+                thread_id,
+                generation,
+                draft,
+            } => {
+                if let Some(view) = self.view_for(&thread_id, generation) {
+                    view.restore_selected_draft(draft.map(|draft| *draft));
+                    self.dirty = true;
+                }
+            }
+            UiUpdate::SelectedHeader {
+                generation,
+                details,
+                usage,
+            } => {
+                if let Some(view) = self.view_for(&details.thread_id, generation) {
+                    view.on_header(&details);
+                    view.context_usage = usage;
+                    self.dirty = true;
+                    if let Some(details) = &mut self.details {
+                        details.invalidate_sources();
+                    }
+                }
+            }
+            UiUpdate::SelectedPreview { .. } | UiUpdate::SelectedPending { .. } => {
+                unreachable!("handled before view updates")
+            }
             UiUpdate::CurrentView { .. } => unreachable!("handled as atomic current view"),
             UiUpdate::RecoveryBell => unreachable!("handled before selected-view updates"),
             UiUpdate::ScopedManagement { .. } => {
@@ -1824,23 +1900,9 @@ impl<H: Host> UiState<H> {
                     next_cursor,
                 );
             }
-            UiUpdate::DraftIndexPause { pause } => {
-                let view = self.active_view_mut();
-                if view.thread_id.is_none() {
-                    if let Some(snapshot) = view.activity.snapshot.as_mut() {
-                        let changed = snapshot.index_pause != pause;
-                        snapshot.index_pause = pause;
-                        self.dirty |= changed;
-                    } else if pause.is_some() {
-                        view.activity.snapshot = Some(crate::activity_model::ActivitySnapshot::<
-                            H::ContentFilterFacts,
-                        > {
-                            index_pause: pause,
-                            ..Default::default()
-                        });
-                        self.dirty = true;
-                    }
-                }
+            UiUpdate::IndexPause { pause } => {
+                self.dirty |= self.index_pause != pause;
+                self.index_pause = pause;
             }
             UiUpdate::Initialize { cwd } => {
                 if cwd.is_absolute() {
@@ -1986,10 +2048,8 @@ impl<H: Host> UiState<H> {
                     return;
                 }
                 match result {
-                    Ok(details) => {
-                        let thread = details.thread_id.clone();
+                    Ok(thread) => {
                         view.thread_id = Some(thread.clone());
-                        view.on_thread(details, None);
                         let key = key.clone();
                         if self.active == key {
                             let actions = self.select_thread(thread);
@@ -2007,20 +2067,6 @@ impl<H: Host> UiState<H> {
                         view.status =
                             command_diagnostics::agents_failure(language, H::error_message(&error))
                     }
-                }
-            }
-            UiUpdate::Thread {
-                generation,
-                details,
-                draft,
-            } => {
-                let selected = self.view().matches(&details.thread_id, generation);
-                let Some(view) = self.view_for(&details.thread_id, generation) else {
-                    return;
-                };
-                view.on_thread(details, draft);
-                if selected && let Some(details) = &mut self.details {
-                    details.invalidate_sources();
                 }
             }
             UiUpdate::History {
@@ -2053,8 +2099,7 @@ impl<H: Host> UiState<H> {
                     return;
                 }
                 view.delivery_read_revision = read_revision;
-                view.pending_messages = pending;
-                view.reconcile_saved_inputs();
+                view.install_pending(read_revision, pending);
             }
             UiUpdate::ReceivedList { title, fields } => {
                 self.management
@@ -2292,8 +2337,7 @@ impl<H: Host> UiState<H> {
                 }) {
                     if read_revision >= view.delivery_read_revision {
                         view.delivery_read_revision = read_revision;
-                        view.pending_messages = pending;
-                        view.reconcile_saved_inputs();
+                        view.install_pending(read_revision, pending);
                     }
                     view.received_window_revision = Some(view_revision);
                     let refresh_tail = view.on_history_window(
@@ -2338,6 +2382,7 @@ impl<H: Host> UiState<H> {
                 }
             }
             UiUpdate::OwnerDisconnected(error) => {
+                self.index_pause = None;
                 let text = format!(
                     "{:?}: {}. /reconnect | /quit",
                     H::error_code(&error),
@@ -5545,7 +5590,7 @@ fn draw_status<H: Host>(frame: &mut Frame<'_>, area: Rect, state: &UiState<H>) {
         state.palette,
         spans,
         notice,
-        context,
+        (context, state.index_pause),
     );
     frame.render_widget(Paragraph::new(lines), area);
 }
@@ -6934,7 +6979,6 @@ mod layout_cache_tests {
             attachment_check_limited: false,
             automatic_retry: None,
             automatic_compaction: None,
-            index_pause: None,
             recovery: None,
             run_id: Some("run".into()),
             turn_id: Some("turn".into()),
@@ -7905,8 +7949,7 @@ mod tool_refresh_tests {
         UiUpdate::CurrentView {
             reply: None,
             generation: ui.view().generation,
-            details: details(),
-            context_usage: Default::default(),
+            thread_id: "t".into(),
             history: Box::new(UiUpdate::History {
                 thread_id: "t".into(),
                 generation: ui.view().generation,
@@ -7947,6 +7990,7 @@ mod tool_refresh_tests {
             (stamp, reply_node(id, text))
         });
         *reply = Some(Box::new(crate::ui_update::ReplyCut {
+            history_fence: None,
             requested,
             ticket: None,
             viewport: ui.view().reply_viewport(),
@@ -8524,9 +8568,7 @@ mod tool_refresh_tests {
         };
         let tail = |ui: &UiState<TestHost>, revision, total| {
             let mut update = frame(ui, revision, None);
-            if let UiUpdate::CurrentView {
-                history, details, ..
-            } = &mut update
+            if let UiUpdate::CurrentView { history, .. } = &mut update
                 && let UiUpdate::History {
                     nodes,
                     total_nodes,
@@ -8535,7 +8577,6 @@ mod tool_refresh_tests {
                     ..
                 } = history.as_mut()
             {
-                details.turn_id = Some("turn".into());
                 *first_ordinal = 0;
                 *selection_revision = total;
                 *total_nodes = total;
@@ -8546,6 +8587,7 @@ mod tool_refresh_tests {
             }
             update
         };
+        ui.view_mut().turn_id = Some("turn".into());
         ui.apply(tail(&ui, 1, 1));
         assert!(
             ui.view().operation_notice.is_none(),
@@ -8642,7 +8684,6 @@ mod tool_refresh_tests {
         let anchor = ui.view().navigation.anchor.clone();
         let original = ui.view().nodes()[0].clone();
         ui.apply(frame(&ui, 10, Some(observed.clone())));
-        assert_eq!(ui.view().title, "paired header");
         assert_eq!(ui.view().nodes()[0].text, original.text);
         assert_eq!(ui.view().nodes()[0].base_char_offset, 500);
         assert_eq!(
@@ -8669,16 +8710,14 @@ mod tool_refresh_tests {
     #[test]
     fn context_usage_changes_only_with_an_adopted_snapshot_and_never_on_the_clock() {
         let mut ui = paused();
-        let with = |ui: &UiState<TestHost>, input| {
-            let mut update = frame(ui, 10, None);
-            if let UiUpdate::CurrentView { context_usage, .. } = &mut update {
-                *context_usage = ContextUsage {
-                    input_tokens: Some(input),
-                    cached_tokens: Some(1),
-                    output_tokens: Some(2),
-                };
-            }
-            update
+        let with = |ui: &UiState<TestHost>, input| UiUpdate::SelectedHeader {
+            generation: ui.view().generation,
+            details: Box::new(details()),
+            usage: ContextUsage {
+                input_tokens: Some(input),
+                cached_tokens: Some(1),
+                output_tokens: Some(2),
+            },
         };
         ui.apply(with(&ui, 100));
         assert_eq!(ui.view().context_usage.input_tokens, Some(100));
@@ -8702,32 +8741,23 @@ mod tool_refresh_tests {
         assert_eq!(ui.view().context_usage.input_tokens, Some(150));
     }
     #[test]
-    fn stale_initial_context_waits_for_a_new_adoptable_observation() {
+    fn history_does_not_write_usage_and_stale_header_cannot_replace_it() {
         let mut ui = paused();
-        ui.view_mut().delivery_read_revision = 2;
         let usage = ContextUsage {
             input_tokens: Some(159534),
-            cached_tokens: Some(103424),
-            output_tokens: None,
+            ..Default::default()
         };
-        let snapshot = |ui: &UiState<TestHost>, revision| {
-            let mut update = frame(ui, revision, None);
-            if let UiUpdate::CurrentView { context_usage, .. } = &mut update {
-                *context_usage = usage;
-            }
-            update
+        let header = |generation, usage| UiUpdate::SelectedHeader {
+            generation,
+            details: Box::new(details()),
+            usage,
         };
-        // A startup tick's older snapshot may arrive after the initial page.
-        ui.apply(snapshot(&ui, 1));
-        assert_eq!(ui.view().context_usage, ContextUsage::default());
-        assert_eq!(ui.view().delivery_read_revision, 2);
-        // Repainting alone cannot make stale saved usage authoritative.
-        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(180, 40)).unwrap();
-        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-        assert_eq!(ui.view().context_usage, ContextUsage::default());
-        ui.apply(snapshot(&ui, 3));
-        assert_eq!(ui.view().context_usage, usage);
+        let generation = ui.view().generation;
+        ui.apply(header(generation, usage));
+        ui.apply(frame(&ui, 3, None));
         assert_eq!(ui.view().delivery_read_revision, 3);
+        ui.apply(header(generation.wrapping_sub(1), ContextUsage::default()));
+        assert_eq!(ui.view().context_usage, usage);
     }
     #[test]
     fn paired_history_preserves_shrink_and_stale_diagnostics_with_one_retention_pass() {
@@ -8761,7 +8791,7 @@ mod tool_refresh_tests {
         assert_eq!(records[1].0.read_revision, 9);
     }
     #[test]
-    fn paired_history_keeps_saved_sender_projection_with_header_update() {
+    fn saved_sender_projection_survives_independent_header_update() {
         let mut ui = paused();
         let mut user = UiNode {
             node_id: "saved-user".into(),
@@ -8781,7 +8811,14 @@ mod tool_refresh_tests {
         {
             *nodes = vec![user];
         }
+        let title = ui.view().title.clone();
         ui.apply(update);
+        assert_eq!(ui.view().title, title);
+        ui.apply(UiUpdate::SelectedHeader {
+            generation: ui.view().generation,
+            details: Box::new(details()),
+            usage: Default::default(),
+        });
         assert_eq!(ui.view().title, "paired header");
         let saved = &ui.view().nodes()[0];
         assert_eq!(

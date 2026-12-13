@@ -1180,6 +1180,7 @@ impl Control {
             seq: u64,
             changes: Vec<ThreadChange>,
             active_notices: std::collections::HashMap<u64, ActiveNotice>,
+            history_notices: std::collections::HashMap<u64, super::change_clock::HistoryMutation>,
             summaries: SummaryOffers,
             more: bool,
             marks: [bool; 3],
@@ -1225,6 +1226,16 @@ impl Control {
                             thread_id: thread_id.clone(),
                             seq: *seq,
                             summary: page.summaries.get(seq).map(|row| (**row).clone()),
+                            history_revision: match page.history_notices.get(seq) {
+                                Some(super::change_clock::HistoryMutation::Revision(revision)) => {
+                                    Some(*revision)
+                                }
+                                _ => None,
+                            },
+                            history_coverage_lost: matches!(
+                                page.history_notices.get(seq),
+                                Some(super::change_clock::HistoryMutation::CoverageLost)
+                            ),
                             active: match page.active_notices.get(seq) {
                                 Some(ActiveNotice::MembershipAt(prior)) => {
                                     page.summaries.get(prior).map(|row| row.active)
@@ -1267,6 +1278,7 @@ impl Control {
             seq: head,
             changes: vec![],
             active_notices: Default::default(),
+            history_notices: Default::default(),
             summaries: Default::default(),
             history: None,
             more: false,
@@ -1411,6 +1423,7 @@ impl Control {
                 Some(Poll::Ready {
                     changes,
                     active_notices,
+                    history_notices,
                     more,
                     cursor,
                     text,
@@ -1458,6 +1471,7 @@ impl Control {
                             seq: cursor,
                             changes: if changed { changes } else { vec![] },
                             active_notices,
+                            history_notices: *history_notices,
                             summaries,
                             history: subscription.take_history(),
                             more: changed && more,
@@ -2086,6 +2100,7 @@ base_url="http://127.0.0.1:1"
             include_reasoning_activity: false,
             include_output: false,
             history_thread_ids: Vec::new(),
+            history_display: false,
             named_request_recipient: None,
             named_request_fence: None,
         };
@@ -2163,6 +2178,7 @@ base_url="http://127.0.0.1:1"
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                history_display: false,
                 named_request_recipient: None,
                 named_request_fence: None,
             };
@@ -2244,6 +2260,7 @@ base_url="http://127.0.0.1:1"
             execution_thread_id: None,
 
             change_cursor: cursor.map(|page| page["change_cursor"].as_str().unwrap().into()),
+            history_display: false,
             named_request_recipient: recipient.map(str::to_owned),
             named_request_fence: None,
             thread_ids: if filtered {
@@ -2513,6 +2530,7 @@ base_url="http://127.0.0.1:1"
             include_reasoning_activity: false,
             include_output: false,
             history_thread_ids: vec![],
+            history_display: false,
             named_request_recipient: Some(name.into()),
             named_request_fence: None,
         };
@@ -3079,6 +3097,131 @@ base_url="http://127.0.0.1:1"
     }
 
     #[tokio::test]
+    async fn active_membership_notice_cannot_be_split_by_a_placement_page() {
+        use super::super::model_fixture::{fixture, rpc};
+
+        let (_root, owner, control, _requests, server) = fixture().await;
+        let create = || Command::ThreadCreate(serde_json::from_value(json!({})).unwrap());
+        let other = rpc(&control, create()).await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let wait = |after: Option<String>| {
+            Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
+                change_cursor: after,
+                timeout_ms: 0,
+                thread_ids: Vec::new(),
+                include_text: false,
+                include_reasoning_activity: false,
+                include_output: false,
+                history_thread_ids: Vec::new(),
+                history_display: false,
+                named_request_recipient: None,
+                named_request_fence: None,
+            })
+        };
+        let baseline = rpc(&control, wait(None)).await;
+        let thread = rpc(&control, create()).await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let clock = &control.change_clock;
+        for placement in 0..=crate::protocol::MAX_EVENT_CHANGES {
+            clock.record_shell_placement(&other, &format!("placement-{placement}"));
+        }
+        clock.record_active_preserving_notice(&thread);
+        let page = rpc(
+            &control,
+            wait(Some(baseline["change_cursor"].as_str().unwrap().into())),
+        )
+        .await;
+        assert_eq!(page["status"], "resync_required");
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn scoped_history_fence_reports_loss_before_crossing_a_placement_page() {
+        use super::super::change_clock::{HistoryMutation, SelectedPathMutation};
+        use super::super::model_fixture::{fixture, rpc};
+
+        let (_root, owner, control, _requests, server) = fixture().await;
+        let thread = rpc(
+            &control,
+            Command::ThreadCreate(serde_json::from_value(json!({})).unwrap()),
+        )
+        .await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let wait = |after: Option<String>, scoped: bool| {
+            Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: None,
+                change_cursor: after,
+                thread_ids: vec![thread.clone()],
+                timeout_ms: 0,
+                include_text: false,
+                include_reasoning_activity: false,
+                include_output: false,
+                history_thread_ids: if scoped {
+                    vec![thread.clone()]
+                } else {
+                    Vec::new()
+                },
+                history_display: scoped,
+                named_request_recipient: None,
+                named_request_fence: None,
+            })
+        };
+        let cursor = |page: &Value| page["change_cursor"].as_str().unwrap().to_owned();
+        let before = cursor(&rpc(&control, wait(None, true)).await);
+        let clock = &control.change_clock;
+        let publish_lost = || {
+            clock.record_with_history(
+                [thread.as_str()],
+                |_| None,
+                None,
+                Some(SelectedPathMutation::saved(
+                    &thread,
+                    HistoryMutation::CoverageLost,
+                )),
+                None,
+                |_| None,
+                None,
+            )
+        };
+        publish_lost();
+        for placement in 0..=crate::protocol::MAX_EVENT_CHANGES {
+            clock.record_shell_placement(&thread, &format!("placement-{placement}"));
+        }
+        // The later History fact coalesces its earlier notice across the cutoff.
+        publish_lost();
+        let ordinary = rpc(&control, wait(Some(before.clone()), false)).await;
+        assert_eq!(ordinary["status"], "changed");
+        assert_eq!(ordinary["more"], true);
+        let loss = rpc(&control, wait(Some(before), true)).await;
+        assert_eq!(loss["status"], "resync_required");
+
+        publish_lost();
+        let loss = rpc(&control, wait(Some(cursor(&loss)), true)).await;
+        assert_eq!(loss["changes"][0]["history_coverage_lost"], true);
+        assert!(loss["changes"][0].get("history_revision").is_none());
+        clock.record(&thread);
+        let metadata = rpc(&control, wait(Some(cursor(&loss)), true)).await;
+        assert_eq!(metadata["changes"][0]["thread_id"], thread);
+        assert!(
+            metadata["changes"][0]
+                .get("history_coverage_lost")
+                .is_none()
+        );
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn saved_history_wait_delivers_real_adoption_and_never_replays_its_row() {
         use super::super::model_fixture::{answer, fixture, incoming, rpc, start};
         use crate::test_watchdog::watchdog;
@@ -3106,6 +3249,7 @@ base_url="http://127.0.0.1:1"
             include_reasoning_activity: true,
             include_output: false,
             history_thread_ids: vec![thread.clone()],
+            history_display: false,
             named_request_recipient: None,
             named_request_fence: None,
         };
@@ -3135,6 +3279,19 @@ base_url="http://127.0.0.1:1"
         })
         .await
         .unwrap();
+        let display_wait = EventsWaitArgs {
+            history_display: true,
+            ..wait.clone()
+        };
+        let admitted = control.observe_events_wait_admission(display_wait.clone());
+        let display_pending = tokio::spawn({
+            let control = control.clone();
+            async move { rpc(&control, Command::EventsWait(display_wait)).await }
+        });
+        watchdog("public display History wait is armed", admitted)
+            .await
+            .unwrap()
+            .unwrap();
         let wildcard = EventsWaitArgs {
             execution_thread_id: None,
             thread_ids: Vec::new(),
@@ -3176,6 +3333,30 @@ base_url="http://127.0.0.1:1"
             .unwrap()
             .unwrap();
         let image = &offered["changes"][0]["history"];
+        assert!(image.get("display").is_none());
+        let display_page = watchdog("public display History append", display_pending)
+            .await
+            .unwrap()
+            .unwrap();
+        let display_image = &display_page["changes"][0]["history"];
+        let display_read = rpc(
+            &control,
+            Command::HistoryRead(
+                serde_json::from_value(json!({
+                    "node_id": reply_id, "display": { "position": { "kind": "tail" } }
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        assert_eq!(display_image["row"]["node_id"], reply_id);
+        assert_eq!(display_image["row"]["excerpt"], "");
+        assert!(display_image["row"].get("items").is_none());
+        assert_eq!(display_image["display"]["text"], display_read["text"]);
+        assert_eq!(
+            display_image["display"]["projection"],
+            display_read["display"]
+        );
         let readback = rpc(&control, window(crate::protocol::MAX_HISTORY_EXCERPT_CHARS)).await;
         assert_eq!(
             image["base_revision"], baseline["revision"],

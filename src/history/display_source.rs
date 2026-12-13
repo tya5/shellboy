@@ -193,13 +193,66 @@ pub(super) fn read_page(
     display: &HistoryDisplayRead,
     continuation: Option<(usize, u64)>,
 ) -> Result<(String, HistoryDisplayPage, usize, usize), ApiError> {
+    project_page(
+        db,
+        &args.node_id,
+        kind,
+        display,
+        continuation,
+        (args.limit_bytes as usize).min(MAX_ANCHORED_BODY_BYTES),
+    )
+}
+
+pub(crate) fn selected_extent(
+    db: &Connection,
+    row: &shellboy_protocol::history_reply::HistorySnippet,
+    position: HistoryDisplayPosition,
+) -> Result<Option<shellboy_protocol::history_reply::SelectedHistoryDisplay>, ApiError> {
+    let available: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM node WHERE id=?1 AND payload_bytes BETWEEN 1 AND ?2 AND deleted_reason IS NULL AND payload_json IS NOT NULL)",
+        rusqlite::params![row.node_id, super::items::NODE_SOURCE_BYTES as i64],
+        |r| r.get(0),
+    ).map_err(super::sql_error)?;
+    if !available {
+        return Ok(None);
+    }
+    selected_display(db, row, position).map(Some)
+}
+
+pub(crate) fn selected_display(
+    db: &Connection,
+    row: &shellboy_protocol::history_reply::HistorySnippet,
+    position: HistoryDisplayPosition,
+) -> Result<shellboy_protocol::history_reply::SelectedHistoryDisplay, ApiError> {
+    let (text, projection, _, _) = project_page(
+        db,
+        &row.node_id,
+        &row.kind,
+        &HistoryDisplayRead {
+            selection: None,
+            position,
+        },
+        None,
+        MAX_BODY_BYTES as usize,
+    )?;
+    Ok(shellboy_protocol::history_reply::SelectedHistoryDisplay { text, projection })
+}
+
+fn project_page(
+    db: &Connection,
+    node_id: &str,
+    kind: &str,
+    display: &HistoryDisplayRead,
+    continuation: Option<(usize, u64)>,
+    limit: usize,
+) -> Result<(String, HistoryDisplayPage, usize, usize), ApiError> {
     let expired = || ApiError::new(ErrorCode::CursorExpired, "Display source selection changed");
     if let Some(selection) = &display.selection {
         let selected: bool = db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM thread t JOIN thread_path p ON p.thread_id=t.id
                  WHERE t.id=?1 AND p.node_id=?2 AND t.deleted_at IS NULL)",
-                rusqlite::params![selection.thread_id, args.node_id],
+                rusqlite::params![selection.thread_id, node_id],
                 |row| row.get(0),
             )
             .map_err(super::sql_error)?;
@@ -211,7 +264,7 @@ pub(super) fn read_page(
         "SELECT n.payload_json,n.deleted_reason,n.output_limit_attempt_id IS NOT NULL,
          CASE WHEN n.kind='incomplete_response' THEN EXISTS(SELECT 1 FROM turn u WHERE u.id=n.turn_id AND u.state='recovery_wait') ELSE 0 END
          FROM node n WHERE n.id=?1",
-        [&args.node_id],
+        [&node_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     ).map_err(super::sql_error)?;
     let (decoded, source, mut reasoning) = decode(kind, payload.as_deref(), reason.as_deref());
@@ -234,7 +287,6 @@ pub(super) fn read_page(
         Some((start, mark)) if mark == extent.end as u64 && extent.contains(&start) => start,
         _ => return Err(expired()),
     };
-    let limit = (args.limit_bytes as usize).min(MAX_ANCHORED_BODY_BYTES);
     let (text, _) = super::body_page::projected(&source[..extent.end], start, limit)?;
     let end = start + text.len();
     let char_at = |byte| source[..byte].chars().count() as u64;
@@ -256,7 +308,7 @@ pub(super) fn read_page(
     };
     let outline = continuation.is_none().then(|| {
         crate::display_outline::display_outline(
-            &args.node_id,
+            node_id,
             kind,
             &decoded,
             &source[extent.clone()],

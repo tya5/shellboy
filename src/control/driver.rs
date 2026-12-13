@@ -811,6 +811,7 @@ async fn next_with_clients(
         let had_turn = turn.is_some();
         let recovering:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state='recovery_wait')",[&run],|r|r.get(0))?;
         if recovering{return Ok(Next::Done);}
+        let before_selection = history::selection_revision(&tx, &thread, history::ThreadScope::Live)?;
         let attachment_count = super::attachment_delivery::apply_pending_tx(&tx,&thread,&now()).map_err(crate::storage::StorageError::from)?;
         let attachment_blocked=super::attachment_delivery::has_pending_tx(&tx,&thread).map_err(crate::storage::StorageError::from)?;
         // A foreign shell group can still be running. Do not let a later human
@@ -835,8 +836,9 @@ async fn next_with_clients(
                 let revision = history::selection_revision(&tx, &thread, history::ThreadScope::Live)?;
                 super::message_delivery::append_admitted_tx(&tx,&thread,revision as u64,&[],&now())?;
                 super::state::complete_idle_run(&tx, &run)?;
+                let history_mutation = super::change_clock::HistoryMutation::since(&tx, &thread, before_selection);
                 tx.commit()?;
-                clock.record_lifecycle_commit(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), std::iter::once(thread.as_str()).chain(execution.iter()), None);
+                clock.record_effects(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id), None, Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), None, |_| None, None, Some((db, std::iter::once(thread.as_str()).chain(execution.iter()).collect())));
                 keys.extend([super::wait::wakes::Key::Run(run), super::wait::wakes::Key::ThreadSettled(thread)]);
                 wait_wakes.publish(keys);
                 return Ok(Next::Done);
@@ -867,8 +869,9 @@ async fn next_with_clients(
         let instructions_fixed:bool=tx.query_row("SELECT instruction_snapshot_id IS NOT NULL FROM turn WHERE id=?1",[&turn],|r|r.get(0))?;
         if instructions_fixed { snapshot.ensure_context_tx(&tx,&now())?; }
         snapshot.selection=history::selection_revision(&tx, &thread, history::ThreadScope::Any)?;
+        let history_mutation = super::change_clock::HistoryMutation::between(before_selection, snapshot.selection);
         snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
-        clock.record_lifecycle_commit(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()), None);
+        clock.record_effects(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id), None, Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), None, |_| None, None, Some((db, (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()).collect())));
         wait_wakes.publish(keys);Ok(Next::Ready(Box::new(snapshot)))
     }).await.map_err(storage_error);
     if matches!(result, Ok(Next::Done | Next::Ready(_))) {
@@ -1322,9 +1325,12 @@ fn publish_saved_tail(
         [thread],
         |id| super::db::committed_summary(db, id),
         None,
-        Some(thread),
+        Some(super::change_clock::SelectedPathMutation::saved(
+            thread,
+            super::change_clock::HistoryMutation::rewritten(db, thread),
+        )),
         saved_reply,
-        || append?.image(db, thread, node),
+        |display| append.as_ref()?.image(db, thread, node, display),
         execution_changed.then_some((db, thread)),
     );
 }

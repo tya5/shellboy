@@ -4,18 +4,6 @@ use crate::selection::Selection;
 use crate::selection::ToolObservation;
 use crate::ui_update::UiUpdate;
 
-pub(super) async fn handle_initial_activity<E: std::fmt::Display, F>(
-    selection: &mut Selection,
-    updates: &impl UpdateTarget<E, F>,
-    (thread, generation, epoch, pause_epoch): (String, u64, u64, u64),
-    result: Result<ActivityProjection<F>, E>,
-) {
-    // The saved-event handler already scheduled a refresh for this mark.
-    // Its read can have started before this obsolete initial result arrives.
-    if selection.pause_notification_epoch == pause_epoch {
-        publish_activity(selection, updates, thread, generation, epoch, result).await;
-    }
-}
 pub(super) async fn publish_activity<E: std::fmt::Display, F>(
     selection: &mut Selection,
     updates: &impl UpdateTarget<E, F>,
@@ -29,7 +17,6 @@ pub(super) async fn publish_activity<E: std::fmt::Display, F>(
     }
     match result {
         Ok(projection) => {
-            selection.progress_running = projection.poll_running;
             update(
                 updates,
                 UiUpdate::Progress {
@@ -54,7 +41,6 @@ pub(super) async fn publish_activity<E: std::fmt::Display, F>(
             .await;
         }
         Err(error) => {
-            selection.progress_running = false;
             update(
                 updates,
                 UiUpdate::ActivityUnavailable {
@@ -116,46 +102,6 @@ mod refresh_scope_tests {
         }
     }
     #[tokio::test]
-    async fn initial_activity_handler_rejects_results_from_an_old_selection_or_pause() {
-        let mut selected = Selection::default();
-        selected.select_thread("a".into(), 1);
-        let old_epoch = selected.progress_epoch;
-        let pause_epoch = selected.pause_notification_epoch;
-        selected.select_thread("b".into(), 2);
-        let epoch = selected.progress_epoch;
-        let (updates, incoming) = std::sync::mpsc::sync_channel::<UiUpdate<&'static str, ()>>(4);
-        let error = || Err("synthetic read failure");
-        handle_initial_activity(
-            &mut selected,
-            &updates,
-            ("a".into(), 1, old_epoch, pause_epoch),
-            error(),
-        )
-        .await;
-        assert!(incoming.try_recv().is_err());
-        selected.note_pause_notification();
-        handle_initial_activity(
-            &mut selected,
-            &updates,
-            ("b".into(), 2, epoch, pause_epoch),
-            error(),
-        )
-        .await;
-        assert!(incoming.try_recv().is_err());
-        let current_pause = selected.pause_notification_epoch;
-        handle_initial_activity(
-            &mut selected,
-            &updates,
-            ("b".into(), 2, epoch, current_pause),
-            error(),
-        )
-        .await;
-        assert!(
-            matches!(incoming.try_recv().unwrap(), UiUpdate::ActivityUnavailable {thread_id, generation:2, ..} if thread_id == "b")
-        );
-    }
-
-    #[tokio::test]
     async fn nonterminal_activity_read_failure_publishes_unavailable_and_status() {
         let mut selected = Selection::default();
         selected.select_thread("t".into(), 7);
@@ -188,7 +134,6 @@ mod refresh_scope_tests {
             }
             update => panic!("expected scoped status after observation loss, got {update:?}"),
         }
-        assert!(!selected.progress_running);
     }
 
     #[test]

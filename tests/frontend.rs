@@ -76,41 +76,31 @@ async fn frontend_first_send_is_saved_and_later_draft_survives_shutdown() {
     })
     .await;
 
-    // The canonical header/path can arrive together. Do not consume the
-    // header and then wait for a second copy of that same atomic observation.
-    let mut header_seen = false;
-    next_update(&mut updates_receive, |update| match update {
-        UiUpdate::CurrentView {
-            details, history, ..
-        } if details.thread_id == thread && details.title == "saved message" => {
-            let UiUpdate::History { nodes, .. } = *history else {
-                panic!("paired canonical history")
-            };
-            // A pending receipt can already supply the automatic title while
-            // the saved selected path is still empty. Wait for actual adoption.
-            header_seen = true;
-            nodes
-                .iter()
-                .any(|node| node.role == "user" && node.text.contains("saved message"))
-                .then_some(())
+    let (mut header, mut adopted) = (false, false);
+    next_update(&mut updates_receive, |update| {
+        match update {
+            UiUpdate::SelectedHeader { details, .. } if details.thread_id == thread => {
+                header |= details.title == "saved message"
+            }
+            UiUpdate::CurrentView {
+                thread_id, history, ..
+            } if thread_id == thread => {
+                if let UiUpdate::History { nodes, .. } = *history {
+                    adopted |= nodes
+                        .iter()
+                        .any(|node| node.role == "user" && node.text.contains("saved message"));
+                }
+            }
+            UiUpdate::History {
+                thread_id, nodes, ..
+            } if thread_id == thread => {
+                adopted |= nodes
+                    .iter()
+                    .any(|node| node.role == "user" && node.text.contains("saved message"))
+            }
+            _ => {}
         }
-        UiUpdate::Thread {
-            details,
-            draft: None,
-            ..
-        } if details.thread_id == thread && details.title == "saved message" => {
-            header_seen = true;
-            None
-        }
-        UiUpdate::History { nodes, .. }
-            if nodes
-                .iter()
-                .any(|node| node.role == "user" && node.text.contains("saved message"))
-                && header_seen =>
-        {
-            Some(())
-        }
-        _ => None,
+        (header && adopted).then_some(())
     })
     .await;
     // Stop only after the immutable user node has entered the selected path.

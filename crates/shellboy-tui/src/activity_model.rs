@@ -317,7 +317,6 @@ pub struct ActivitySnapshot<F> {
     pub automatic_retry: Option<AutomaticRetrySnapshot>,
     pub automatic_compaction: Option<AutomaticCompactionSnapshot>,
     /// Persisted index pause, read on the existing snapshot cadence.
-    pub index_pause: Option<shellboy_protocol::states::PauseReason>,
     pub recovery: Option<RecoverySnapshot<F>>,
     pub run_id: Option<String>,
     pub turn_id: Option<String>,
@@ -335,5 +334,4 @@ pub struct Projection<F> {
     pub tool_calls: u64,
     pub cancelled_calls: u64,
     pub counts_capped: bool,
-    pub poll_running: bool,
 }

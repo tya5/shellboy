@@ -70,7 +70,7 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
         loop {
             let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
             for update in std::iter::once(first).chain(incoming.try_iter()) {
-                let selected = matches!(&update, UiUpdate::CurrentView { details, .. } if details.thread_id == "thread");
+                let selected = matches!(&update, UiUpdate::CurrentView { thread_id, .. } if thread_id == "thread");
                 ui.apply(update);
                 if selected && ui.view().nodes().iter().any(|node| node.node_id == "persisted-answer") {
                     return;

@@ -222,7 +222,7 @@ enum UnknownCompose {
 type ActivityProjection<F> = crate::activity_model::Projection<F>;
 
 enum BackgroundResult<E, F> {
-    DraftIndexPause(Result<Option<shellboy_protocol::states::PauseReason>, E>),
+    IndexPause(Result<Option<shellboy_protocol::states::PauseReason>, E>),
     ProgramStatus {
         epoch: u64,
         result: Result<crate::program_status::Snapshot, E>,
@@ -260,11 +260,16 @@ enum BackgroundResult<E, F> {
         settled_submissions: Vec<String>,
         receipts: Result<Vec<(String, ReceiptStatus)>, E>,
     },
+    SelectedFactsRead {
+        thread_id: String,
+        generation: u64,
+        settled_submissions: Vec<String>,
+        receipts: Result<Vec<(String, ReceiptStatus)>, E>,
+    },
     Progress {
         thread_id: String,
         epoch: u64,
         generation: u64,
-        initial_pause_epoch: Option<u64>,
         result: Box<Result<ActivityProjection<F>, E>>,
     },
     SendStarted {
@@ -680,8 +685,18 @@ where
         None,
         false,
     )));
+    enum SelectedHistory<Wait, Apply> {
+        AwaitingBaseline,
+        Waiting { revision: u64, wait: Wait },
+        Applying(Apply),
+        Recovering,
+    }
     let mut preview_scope = None;
-    let mut preview_events = None;
+    let mut preview_baseline = None;
+    let mut selected_history = SelectedHistory::AwaitingBaseline;
+    let mut selected_preview_dirty = false;
+    let mut selected_facts_dirty = false;
+    let mut selected_facts_inflight = None;
     let mut tick = tokio::time::interval(Duration::from_millis(500));
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut status_session = ProgramStatusSession {
@@ -694,8 +709,9 @@ where
     let mut status_inflight = false;
     let mut status_epoch = 0u64;
     let mut status_selected: Option<String> = None;
-    let mut draft_pause_dirty = true;
-    let mut draft_pause_running = false;
+    // The first owner event page is a baseline and schedules the initial read.
+    let mut index_pause_dirty = false;
+    let mut index_pause_running = false;
     let mut initialize = Some(UiUpdate::Initialize { cwd });
     let mut draft_failure = None;
     let mut compose_unknown = HashMap::<String, UnknownCompose>::new();
@@ -707,11 +723,7 @@ where
                 status(&updates, None, error).await;
             }
         }
-        if selection.active_thread.is_none()
-            && draft_pause_dirty
-            && !draft_pause_running
-            && !updates.backpressured()
-        {
+        if index_pause_dirty && !index_pause_running && !updates.backpressured() {
             let data_dir = event_directory.clone();
             let instance = event_instance.clone();
             let sender = background_tx.clone();
@@ -721,10 +733,10 @@ where
                     .call(Command::IndexStatus(Default::default()))
                     .await
                     .map(|status: shellboy_protocol::index_reply::IndexStatus| status.pause_kind);
-                let _ = sender.send(BackgroundResult::DraftIndexPause(result)).await;
+                let _ = sender.send(BackgroundResult::IndexPause(result)).await;
             }) {
-                draft_pause_dirty = false;
-                draft_pause_running = true;
+                index_pause_dirty = false;
+                index_pause_running = true;
             }
         }
         // Submission work carries its own generation in the send/receipt record.
@@ -786,7 +798,6 @@ where
                     ids,
                     generation,
                     visible,
-                    epoch: selection.progress_epoch,
                     render_width,
                     known,
                     tool_scope,
@@ -796,7 +807,6 @@ where
                 updates.worker(),
                 background_tx.clone(),
                 read_cancel.clone(),
-                progress_slots.clone(),
                 permit,
             ));
         }
@@ -855,17 +865,101 @@ where
                     .get(thread)
                     .map(|generation| (thread.clone(), *generation))
             });
+        let baseline = reply_scope.upgrade().and_then(|scope| {
+            scope
+                .lock()
+                .expect("reply demand mutex")
+                .history_fence
+                .clone()
+        });
         if preview_scope != selected_preview {
+            selected_preview_dirty = false;
+            selected_facts_dirty = selected_preview.is_some();
+        }
+        if preview_scope != selected_preview || preview_baseline != baseline {
             preview_scope = selected_preview;
-            preview_events = preview_scope.as_ref().map(|(thread, _)| {
-                Box::pin(crate::selected_events::wait_scoped::<H>(
-                    event_directory,
-                    event_instance,
-                    None,
-                    false,
-                    Some(thread.clone()),
-                ))
-            });
+            preview_baseline = baseline.clone();
+            selected_history = match preview_scope.as_ref().zip(baseline) {
+                Some(((thread, _), (after, revision))) => SelectedHistory::Waiting {
+                    revision,
+                    wait: Box::pin(crate::selected_events::wait_scoped::<H>(
+                        event_directory,
+                        event_instance,
+                        Some(after),
+                        false,
+                        Some(thread.clone()),
+                    )),
+                },
+                None => SelectedHistory::AwaitingBaseline,
+            };
+        }
+        if !updates.backpressured()
+            && let Some((thread, generation)) = &preview_scope
+        {
+            if selected_preview_dirty
+                && read_slots.available_permits() > 0
+                && let Some(scope) = reply_scope.upgrade()
+            {
+                let ticket = {
+                    let mut scope = scope.lock().expect("reply demand mutex");
+                    scope.wake();
+                    scope.ticket()
+                };
+                let thread = thread.clone();
+                let generation = *generation;
+                let data_dir = event_directory.clone();
+                let instance = event_instance.clone();
+                let sender = updates.worker();
+                let width = render_width;
+                selected_preview_dirty = !spawn_read(
+                    &mut read_workers,
+                    &read_slots,
+                    &selection.cancel,
+                    async move {
+                        let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance);
+                        match refresh::read_preview::<H>(owner, &thread, &instance, width, ticket)
+                            .await
+                        {
+                            Ok(cut) => {
+                                update(
+                                    &sender,
+                                    UiUpdate::SelectedPreview {
+                                        thread_id: thread,
+                                        generation,
+                                        cut: Box::new(cut),
+                                    },
+                                )
+                                .await
+                            }
+                            Err(error) => status(&sender, Some(thread), error).await,
+                        }
+                    },
+                );
+            }
+            if selected_facts_dirty
+                && selected_facts_inflight.is_none()
+                && let Ok(permit) = read_slots.clone().try_acquire_owned()
+            {
+                selected_facts_dirty = false;
+                selected_facts_inflight = Some(*generation);
+                let query = refresh::FactQuery {
+                    data_dir: event_directory.clone(),
+                    instance_id: event_instance.clone(),
+                    thread: thread.clone(),
+                    generation: *generation,
+                    epoch: selection.progress_epoch,
+                    known: known_submissions.get(thread).cloned().unwrap_or_default(),
+                    ids: crate::queue_model::next_ids(&mut pending, thread),
+                };
+                read_workers.spawn(refresh::facts::<H>(
+                    query,
+                    config.clone(),
+                    updates.worker(),
+                    background_tx.clone(),
+                    selection.cancel.clone(),
+                    permit,
+                ));
+            }
         }
         actions.enable_cancel(control_tasks.is_empty());
         let refresh_deadline = selection.refresh_deadline(&dirty_threads, &refreshing);
@@ -997,7 +1091,7 @@ where
                                 if saved_events.is_none() {
                                     saved_events = Some(Box::pin(crate::selected_events::wait::<H>(event_directory, event_instance, None, false)));
                                     preview_scope = None;
-                                    preview_events = None;
+                                    selected_history = SelectedHistory::AwaitingBaseline;
                                 }
                                 compose_disconnected.store(false, Ordering::Release);
                                 status(&updates, None, i18n::local!(language, "再接続しました。未確認の操作は再送していません", "Reconnected. Unconfirmed writes were not replayed")).await;
@@ -1169,7 +1263,7 @@ where
                         spawn_work(&mut workers,permit,async move {
                             let result=(crate::selected_history::Owner::<H>::new(&data_dir, &instance)).call::<ThreadDetails>(Command::ThreadCreate(args)).await;
                             command_outcome(&sender,submission,&result).await;
-                            update(&sender,UiUpdate::AgentsSelected {request_id,draft_id,generation,result}).await;
+                            update(&sender,UiUpdate::AgentsSelected {request_id,draft_id,generation,result:result.map(|details| details.thread_id)}).await;
                         });
                     }
                     UiAction::Command(Command::ThreadSet(args)) => {
@@ -1177,11 +1271,6 @@ where
                             .thread_id
                             .clone()
                             .or_else(|| selection.active_thread.clone());
-                        let generation = target
-                            .as_ref()
-                            .and_then(|thread| selection.generations.get(thread))
-                            .copied()
-                            .unwrap_or(0);
                         let Ok(permit) = command_slots.clone().try_acquire_owned() else {
                             command_outcome::<(), _, _>(
                                 &updates,
@@ -1214,15 +1303,6 @@ where
                                 Ok(details) => {
                                     let thread = details.thread_id.clone();
                                     let message = ui_diagnostics::settings_changed(language, &details.connection, &details.model);
-                                    update(
-                                        &sender,
-                                        UiUpdate::Thread {
-                                            generation,
-                                            details,
-                                            draft: None,
-                                        },
-                                    )
-                                    .await;
                                     status(&sender, Some(thread), message).await;
                                 }
                                 Err(error) => {
@@ -1853,7 +1933,6 @@ where
                         selection.activate_draft(draft_id);
                         reply_scope = Default::default();
                         live_wake = false;
-                        draft_pause_dirty = true;
                     }
                     UiAction::SelectThread {
                         thread_id,
@@ -1869,21 +1948,15 @@ where
                         dirty_threads.insert(thread_id.clone());
                         let data_dir = event_directory.clone();
                         let instance = event_instance.clone();
-                        let activity_config = config.clone();
                         let sender = updates.worker();
                         let target = thread_id.clone();
                         let known = known_submissions.get(&thread_id).cloned().unwrap_or_default();
-                        let results = background_tx.clone();
-                        let progress_slots = progress_slots.clone();
-                        let epoch = selection.progress_epoch;
-                        let pause_notification_epoch = selection.pause_notification_epoch;
-                        let stop = selection.cancel.clone();
                         if !spawn_read(
                             &mut read_workers,
                             &read_slots,
                             &selection.cancel,
                             async move {
-                                match select_thread(
+                                if let Err(error) = select_thread(
                                     crate::selected_history::Owner::<H>::new(&data_dir, &instance),
                                     language,
                                     &sender,
@@ -1896,22 +1969,7 @@ where
                                 )
                                 .await
                                 {
-                                    Err(error) => load_failed::<H>(&sender, target, generation, error).await,
-                                    Ok(()) => {
-                                        if let Ok(_permit) = progress_slots.acquire_owned().await {
-                                            let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance);
-                                            let result = H::read_activity(owner, &activity_config, &target, stop).await;
-                                            let _ = results
-                                                .send(BackgroundResult::Progress {
-                                                    thread_id: target,
-                                                    epoch,
-                                                    generation,
-                                                    initial_pause_epoch: Some(pause_notification_epoch),
-                                                    result: Box::new(result),
-                                                })
-                                                .await;
-                                        }
-                                    }
+                                    load_failed::<H>(&sender, target, generation, error).await;
                                 }
                             },
                         ) {
@@ -2642,10 +2700,10 @@ where
                 }
             },
             result=background_rx.recv(),if !receipt_batch.active() && updates.main_ready()=> match result {
-                Some(BackgroundResult::DraftIndexPause(result)) => {
-                    draft_pause_running = false;
-                    if selection.active_thread.is_none() && !draft_pause_dirty && let Ok(pause) = result {
-                        update(&updates, UiUpdate::DraftIndexPause { pause }).await;
+                Some(BackgroundResult::IndexPause(result)) => {
+                    index_pause_running = false;
+                    if !index_pause_dirty && let Ok(pause) = result {
+                        update(&updates, UiUpdate::IndexPause { pause }).await;
                     }
                 }
                 Some(BackgroundResult::ProgramStatus { epoch, result }) => {
@@ -2678,9 +2736,8 @@ where
                             pending.retain(|_, value| !ids.contains(&value.thread));
                             if selection.active_thread.as_ref().is_some_and(|thread| ids.contains(thread)) {
                                 selection.activate_draft(uuid::Uuid::new_v4().to_string());
-                                preview_events = None;
+                                selected_history = SelectedHistory::AwaitingBaseline;
                                 preview_scope = None;
-                                draft_pause_dirty = true;
                                 reply_scope = Default::default();
                                 live_wake = false;
                             }
@@ -2708,6 +2765,23 @@ where
                         update(&updates, UiUpdate::DraftSourceSaved { draft_id, source }).await;
                     }
                     update(&updates, UiUpdate::DraftViewSaved { thread_id, draft_id, revision, cursor, anchor, follow, anchor_refusal }).await;
+                }
+                Some(BackgroundResult::SelectedFactsRead { thread_id, generation, settled_submissions, receipts }) => {
+                    debug_assert_eq!(selected_facts_inflight.take(), Some(generation));
+                    crate::queue_model::retire_submissions(&mut known_submissions, &settled_submissions);
+                    match receipts {
+                        Ok(receipts) => {
+                            receipt_batch = receipt_delivery::Batch::new(receipts);
+                            if crate::queue_model::continue_scan(&mut pending, &thread_id) {
+                                if preview_scope.as_ref() == Some(&(thread_id.clone(), generation)) {
+                                    selected_facts_dirty = true;
+                                } else {
+                                    dirty_threads.insert(thread_id);
+                                }
+                            }
+                        }
+                        Err(error) => status(&updates, Some(thread_id), error).await,
+                    }
                 }
                 Some(BackgroundResult::Refreshed {
                     thread_id,
@@ -2754,13 +2828,8 @@ where
                     result,
                     epoch,
                     generation,
-                    initial_pause_epoch,
                 }) => {
-                    if let Some(pause_epoch) = initial_pause_epoch {
-                        selection::handle_initial_activity(&mut selection, &updates, (thread_id, generation, epoch, pause_epoch), *result).await;
-                    } else {
-                        selection::publish_activity(&mut selection, &updates, thread_id, generation, epoch, *result).await;
-                    }
+                    selection::publish_activity(&mut selection, &updates, thread_id, generation, epoch, *result).await;
                 }
                 Some(BackgroundResult::SendStarted { thread, submission }) => {
                     if !actions.is_closing() {
@@ -3017,22 +3086,27 @@ where
                 match event {
                     Ok(page) => {
                         let resync = saved_events::schedule_reload(&page, &mut browser);
+                        // Until History supplies a scoped cursor, saved notices
+                        // still invalidate the selected facts they describe.
+                        if matches!(selected_history, SelectedHistory::AwaitingBaseline)
+                            && let Some(thread) = selection.active_thread.as_ref()
+                            && (resync || page.config_changed || page.changes.iter().any(|change| &change.thread_id == thread))
+                        {
+                            let thread = thread.clone();
+                            selection.changed(&thread);
+                            selected_facts_dirty = true;
+                        }
                         if resync {
                             status_dirty |= status_enabled;
                             descendants.resync();
                             live_output.resync();
                             for receipt in pending.values_mut() { receipt.repeat = true; }
-                            dirty_threads.extend(pending.values().map(|value| value.thread.clone()));
-                            if let Some(thread) = &selection.active_thread {
-                                dirty_threads.insert(thread.clone());
-                            }
+                            dirty_threads.extend(pending.values()
+                                .filter(|value| selection.active_thread.as_ref() != Some(&value.thread))
+                                .map(|value| value.thread.clone()));
                         }
                         if resync || page.index_changed {
-                            draft_pause_dirty = true;
-                            selection.note_pause_notification();
-                            if let Some(thread) = selection.active_thread.clone() {
-                                dirty_threads.insert(thread);
-                            }
+                            index_pause_dirty = true;
                         }
                         if management.wants_refresh(&page, resync) {
                             // The shown F8 result is read again with the command that made it.
@@ -3065,10 +3139,9 @@ where
                             status_dirty |= status_enabled;
                             browser.changed(&thread_id);
                             descendants.changed(&thread_id);
-                            selection.changed(&thread_id);
                             crate::queue_model::changed(&mut pending, &thread_id);
-                            if selection.active_thread.as_deref() == Some(&thread_id)
-                                || pending.values().any(|receipt| receipt.thread == thread_id) {
+                            if selection.active_thread.as_deref() != Some(&thread_id)
+                                && pending.values().any(|receipt| receipt.thread == thread_id) {
                                 dirty_threads.insert(thread_id);
                             }
                         }
@@ -3077,50 +3150,73 @@ where
                     Err(error) => {
                         saved_events = None;
                         preview_scope = None;
-                        preview_events = None;
+                        selected_history = SelectedHistory::AwaitingBaseline;
                         compose_disconnected.store(true, Ordering::Release);
                         update(&updates, UiUpdate::OwnerDisconnected(error)).await;
                     }
                 }
             },
-            event = async { preview_events.as_mut().expect("guarded live wait").await }, if preview_events.is_some() => {
-                let (thread, generation) = preview_scope.as_ref().expect("guarded selected Thread");
+            event = async {
+                match &mut selected_history {
+                    SelectedHistory::Waiting { revision, wait } => Ok((*revision, wait.await)),
+                    SelectedHistory::Applying(apply) => Err(apply.await),
+                    _ => unreachable!("guarded selected History work"),
+                }
+            }, if matches!(selected_history, SelectedHistory::Waiting { .. } | SelectedHistory::Applying(_)) => {
                 match event {
-                    Ok(page) => {
-                        let ends = page.attempt_ends.unwrap_or_default();
-                        let mut changed = page.status == shellboy_protocol::event_reply::EventsWaitStatus::ResyncRequired
-                            || ends.iter().any(|end| &end.thread_id == thread);
-                        for live in page.live_text.unwrap_or_default().into_iter().filter(|live| &live.thread_id == thread) {
-                            changed |= live.gap || live.deltas.iter().any(|delta| !delta.reasoning);
-                            if let Some(age) = live.receive_age_ms
-                                && let Some(observed_at) = std::time::Instant::now().checked_sub(Duration::from_millis(age)) {
-                                update(&updates, UiUpdate::ModelReceive {
-                                    thread_id: thread.clone(), generation: *generation,
-                                    attempt_id: live.attempt_id, observed_at,
-                                }).await;
+                    Ok((revision, event)) => {
+                        let (thread, generation) = preview_scope.as_ref().expect("guarded selected Thread");
+                        match event {
+                            Ok(page) => {
+                                let thread = thread.clone();
+                                let generation = *generation;
+                                let stop = selection.cancel.clone();
+                                let sender = updates.worker();
+                                let width = render_width;
+                                selected_history = SelectedHistory::Applying(Box::pin(async move {
+                                    refresh::apply_event_page::<H>(&sender, &thread, generation, language, width, page, revision, stop).await
+                                }));
+                            }
+                            Err(error) if H::error_code(&error) == ErrorCode::CursorExpired => {
+                                selected_history = SelectedHistory::Recovering;
+                                selection.changed(thread);
+                                selected_facts_dirty = true;
+                                selected_preview_dirty = true;
+                                dirty_threads.insert(thread.clone());
+                            }
+                            Err(error) => {
+                                selected_history = SelectedHistory::Recovering;
+                                status(&updates, Some(thread.clone()), error).await;
                             }
                         }
-                        if changed {
-                            if let Some(scope) = reply_scope.upgrade() {
-                                scope.lock().expect("reply demand mutex").wake();
-                            }
-                            live_wake = true;
-                            dirty_threads.insert(thread.clone());
-                        }
-                        preview_events = Some(Box::pin(crate::selected_events::wait_scoped::<H>(event_directory, event_instance, Some(page.change_cursor), page.more, Some(thread.clone()))));
                     }
-                    Err(error) => {
-                        preview_events = None;
-                        status(&updates, Some(thread.clone()), error).await;
+                    Err(event) => {
+                        let (thread, _) = preview_scope.as_ref().expect("guarded selected Thread");
+                        selected_preview_dirty |= event.preview_changed;
+                        if event.facts_changed {
+                            selection.changed(thread);
+                            selected_facts_dirty = true;
+                        }
+                        selected_history = match event.history {
+                            refresh::HistoryPage::Recover => {
+                                if let Some(scope) = reply_scope.upgrade() {
+                                    scope.lock().expect("reply demand mutex").wake();
+                                }
+                                live_wake = true;
+                                dirty_threads.insert(thread.clone());
+                                SelectedHistory::Recovering
+                            }
+                            refresh::HistoryPage::Accepted { cursor, more, revision } => {
+                                SelectedHistory::Waiting {
+                                    revision,
+                                    wait: Box::pin(crate::selected_events::wait_scoped::<H>(event_directory, event_instance, Some(cursor), more, Some(thread.clone()))),
+                                }
+                            }
+                        };
                     }
                 }
             },
-            _=tick.tick(),if selection.progress_running || (status_enabled && status_dirty)=> {
-                status_ready = true;
-                if let Some(thread)=selection.periodic_refresh_thread(&refreshing) {
-                    dirty_threads.insert(thread);
-                }
-            },
+            _=tick.tick(),if status_enabled && status_dirty=> { status_ready = true; },
             _=read_workers.join_next(),if !read_workers.is_empty()=> {},
             _=workers.join_next(),if !workers.is_empty()=> {
                 // The slot a stale shown result waited for is free again.
@@ -3134,7 +3230,7 @@ where
         }
     }
     drop(saved_events);
-    drop(preview_events);
+    drop(selected_history);
     read_cancel.cancel();
     drop(live_output);
     drop(browser);
@@ -3434,7 +3530,6 @@ async fn select_thread<H: Host>(
     render_width: u16,
     known: Vec<crate::queue_model::KnownSubmission>,
 ) -> Result<(), H::Error> {
-    let header = owner.thread_header(thread).await?;
     let state: shellboy_protocol::draft::DraftState = owner
         .call(Command::DraftGet(
             shellboy_protocol::command_args::DraftGetArgs {
@@ -3445,13 +3540,12 @@ async fn select_thread<H: Host>(
         .await?;
     let draft = state.draft;
     let view = state.view.map(|view| (view.anchor, view.follow_tail));
-    let details = owner.project_thread_header(header, language).await?;
     update(
         updates,
-        UiUpdate::Thread {
+        UiUpdate::SelectedDraft {
+            thread_id: thread.into(),
             generation,
-            details,
-            draft,
+            draft: draft.map(Box::new),
         },
     )
     .await;

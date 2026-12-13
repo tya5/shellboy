@@ -6,7 +6,7 @@ use shellboy_tui::{ui::UiState, ui_action::UiAction, ui_update::UiUpdate};
 
 #[tokio::test]
 async fn fresh_ui_restores_owner_draft_and_reading_anchor() {
-    use crate::protocol::{DraftGetArgs, DraftSaveArgs, DraftState, ThreadGetArgs};
+    use crate::protocol::{DraftGetArgs, DraftSaveArgs, DraftState};
     let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
     owner
         .db
@@ -56,22 +56,10 @@ async fn fresh_ui_restores_owner_draft_and_reading_anchor() {
             .unwrap(),
         )
         .unwrap();
-        let details = serde_json::from_value(
-            read(Command::ThreadGet(ThreadGetArgs {
-                include_execution: false,
-                thread_id: Some(thread.into()),
-                display: false,
-            }))
-            .await
-            .unwrap()
-            .result
-            .unwrap(),
-        )
-        .unwrap();
-        ui.apply(UiUpdate::Thread {
+        ui.apply(UiUpdate::SelectedDraft {
             generation: *generation,
-            details,
-            draft: state.draft,
+            thread_id: thread.into(),
+            draft: state.draft.map(Box::new),
         });
         if let Some(view) = state.view {
             ui.apply(UiUpdate::ViewState {

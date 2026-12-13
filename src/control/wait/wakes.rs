@@ -66,6 +66,7 @@ struct Cursor {
     notify: Arc<Notify>,
     summaries: Option<KeyedSummaries>,
     history_threads: Vec<String>,
+    history_display: bool,
     change_filter: Vec<String>,
     include_output: bool,
     history: Option<(u64, Arc<SelectedHistoryImage>)>,
@@ -101,9 +102,13 @@ pub(in crate::control) struct PageReaders<'a> {
 }
 pub(in crate::control) type KeyedSummaries = HashMap<String, (u64, Arc<ActiveThreadSummary>)>;
 
-pub(in crate::control) struct HistoryAudience(Vec<(u64, u64)>);
+pub(in crate::control) struct HistoryAudience(Vec<(u64, u64, bool)>);
 
 impl HistoryAudience {
+    pub(in crate::control) fn wants(&self, display: bool) -> bool {
+        self.0.iter().any(|&(_, _, profile)| profile == display)
+    }
+
     pub(in crate::control) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -258,7 +263,7 @@ impl Wakes {
                         &cursor.change_filter,
                         cursor.include_output,
                     )
-                    .map(|edition| (id, edition))
+                    .map(|edition| (id, edition, cursor.history_display))
                 })
                 .collect(),
         )
@@ -268,11 +273,14 @@ impl Wakes {
         &self,
         audience: HistoryAudience,
         seq: u64,
-        image: Arc<SelectedHistoryImage>,
+        images: [Option<Arc<SelectedHistoryImage>>; 2],
         qualifies: impl Fn(u64, u64, bool, &[String], bool) -> bool,
     ) {
         let mut index = self.0.lock().unwrap();
-        for (id, edition) in audience.0 {
+        for (id, edition, display) in audience.0 {
+            let Some(image) = &images[usize::from(display)] else {
+                continue;
+            };
             if let Some(cursor) = index.cursors.get_mut(&id)
                 && cursor.history.is_none()
                 && qualifies(
@@ -430,6 +438,7 @@ impl Subscription {
                 } else {
                     Vec::new()
                 },
+                history_display: args.history_display,
                 change_filter: if args.timeout_ms != 0 {
                     args.thread_ids.clone()
                 } else {

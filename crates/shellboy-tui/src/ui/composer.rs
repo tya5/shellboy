@@ -1091,12 +1091,11 @@ mod contract_tests {
         let (request_id, draft_id, generation) =
             (request_id.clone(), draft_id.clone(), *generation);
         ui.insert("newer draft text", false);
-        let details:ThreadDetails=serde_json::from_value(serde_json::json!({"agents_path":"/role.md","thread_id":"created","summarizing":false,"title":"","cwd":"/","connection":"fixture","model":"fixture","shells_count":0})).unwrap();
         ui.apply(UiUpdate::AgentsSelected {
             request_id: request_id.clone(),
             draft_id: draft_id.clone(),
             generation: generation + 1,
-            result: Ok(details.clone()),
+            result: Ok("created".into()),
         });
         assert!(ui.view().thread_id.is_none());
         assert_eq!(ui.view().draft.text, "newer draft text");
@@ -1104,17 +1103,16 @@ mod contract_tests {
             request_id: request_id.clone(),
             draft_id: draft_id.clone(),
             generation,
-            result: Ok(details.clone()),
+            result: Ok("created".into()),
         });
         assert_eq!(ui.view().thread_id.as_deref(), Some("created"));
-        assert_eq!(ui.view().agents_path, "/role.md");
         assert_eq!(ui.view().draft.text, "newer draft text");
         ui.take_deferred_actions();
         ui.apply(UiUpdate::AgentsSelected {
             request_id,
             draft_id,
             generation,
-            result: Ok(details),
+            result: Ok("created".into()),
         });
         assert!(
             ui.take_deferred_actions().is_empty(),

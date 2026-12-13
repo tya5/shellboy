@@ -190,7 +190,16 @@ struct EventsWaitAdmission {
     admitted: tokio::sync::oneshot::Sender<()>,
 }
 
+#[cfg(test)]
+type HeaderBarrier = (
+    String,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
 pub struct Control {
+    #[cfg(test)]
+    pub(crate) header_barrier: std::sync::Mutex<Option<HeaderBarrier>>,
     #[cfg(all(test, unix))]
     file_read_probe: std::sync::Mutex<Option<file_transfer::ReaderProbe>>,
     #[cfg(test)]
@@ -518,6 +527,8 @@ impl Control {
             #[cfg(test)]
             memory_samples: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
+            header_barrier: std::sync::Mutex::new(None),
+            #[cfg(test)]
             automatic_fault: std::sync::Mutex::new(None),
             #[cfg(test)]
             received_reply_barrier: std::sync::Mutex::new(None),
@@ -717,9 +728,30 @@ impl Control {
                         return;
                     }
                 };
+                #[cfg(test)]
+                let header_barrier = if let Command::ThreadGet(args) = &invocation.request.command
+                    && args.display
+                {
+                    let mut barrier = control.header_barrier.lock().unwrap();
+                    if barrier
+                        .as_ref()
+                        .is_some_and(|(thread, _, _)| args.thread_id.as_ref() == Some(thread))
+                    {
+                        barrier.take()
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 let (reply, effects) = control
                     .evaluate(invocation.request, invocation.disconnected)
                     .await;
+                #[cfg(test)]
+                if let Some((_, arrived, release)) = header_barrier {
+                    let _ = arrived.send(());
+                    let _ = release.await;
+                }
                 let shutdown = effects
                     .as_ref()
                     .is_some_and(|effects| effects.owner_shutdown);

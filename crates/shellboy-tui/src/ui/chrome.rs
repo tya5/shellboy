@@ -191,7 +191,10 @@ pub(super) fn footer_lines<H: crate::host::Host>(
     palette: super::theme::Palette,
     mut activity_spans: Vec<ratatui::text::Span<'static>>,
     notice: Option<(&str, bool)>,
-    context: Option<ContextBar>,
+    (context, index_pause): (
+        Option<ContextBar>,
+        Option<shellboy_protocol::states::PauseReason>,
+    ),
 ) -> Vec<ratatui::text::Line<'static>> {
     use ratatui::{
         style::Style,
@@ -199,7 +202,7 @@ pub(super) fn footer_lines<H: crate::host::Host>(
     };
     let phase = view.footer_phase();
     let mut facts = Vec::new();
-    if let Some(reason) = view.activity.snapshot.as_ref().and_then(|s| s.index_pause) {
+    if let Some(reason) = index_pause {
         use shellboy_protocol::{startup::UiLanguage, states::PauseReason};
         let reason = match (view.language, reason) {
             (UiLanguage::Ja, PauseReason::Transport) => "通信失敗",
@@ -474,29 +477,17 @@ mod tests {
     use crate::ui::test_host::{Facts, TestHost};
 
     #[test]
-    fn draft_pause_update_displays_and_clears_saved_fact() {
-        use crate::ui::UiState;
+    fn index_pause_survives_selection_and_clears_independently() {
         use shellboy_protocol::states::PauseReason;
-        let mut ui =
-            UiState::<TestHost>::new(&Facts::default(), std::path::PathBuf::from("/synthetic"));
-        assert!(ui.view().activity.snapshot.is_none());
-        ui.apply(UiUpdate::DraftIndexPause {
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/synthetic"));
+        ui.apply(UiUpdate::IndexPause {
             pause: Some(PauseReason::Transport),
         });
-        assert_eq!(
-            ui.view().activity.snapshot.as_ref().unwrap().index_pause,
-            Some(PauseReason::Transport)
-        );
-        ui.apply(UiUpdate::DraftIndexPause { pause: None });
-        assert_eq!(
-            ui.view().activity.snapshot.as_ref().unwrap().index_pause,
-            None
-        );
         let _ = ui.select_thread("selected".into());
-        ui.apply(UiUpdate::DraftIndexPause {
-            pause: Some(PauseReason::Transport),
-        });
+        assert_eq!(ui.index_pause, Some(PauseReason::Transport));
         assert!(ui.view().activity.snapshot.is_none());
+        ui.apply(UiUpdate::IndexPause { pause: None });
+        assert_eq!(ui.index_pause, None);
     }
 
     #[test]
@@ -537,7 +528,6 @@ mod tests {
                         turn_in_progress: true,
                         run_id: Some("synthetic-run".into()),
                         automatic_compaction: Some(auto.clone()),
-                        index_pause: Some(PauseReason::Transport),
                         ..Default::default()
                     };
                 ui.view_mut().activity.accept(1, snapshot);
@@ -556,7 +546,15 @@ mod tests {
                         },
                         auto_at: 200_000,
                     });
-                    let rows = footer_lines(ui.view(), width, "", palette, activity, None, context);
+                    let rows = footer_lines(
+                        ui.view(),
+                        width,
+                        "",
+                        palette,
+                        activity,
+                        None,
+                        (context, Some(PauseReason::Transport)),
+                    );
                     let text = rows[0]
                         .spans
                         .iter()
@@ -579,7 +577,7 @@ mod tests {
                         ..Default::default()
                     },
                 );
-                let rows = footer_lines(ui.view(), 120, "", palette, vec![], None, None);
+                let rows = footer_lines(ui.view(), 120, "", palette, vec![], None, (None, None));
                 let text = rows[0]
                     .spans
                     .iter()
@@ -592,11 +590,18 @@ mod tests {
                 ui.view_mut().activity.accept(
                     3,
                     crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
-                        index_pause: Some(PauseReason::Transport),
                         ..Default::default()
                     },
                 );
-                let rows = footer_lines(ui.view(), 120, "", palette, vec![], None, None);
+                let rows = footer_lines(
+                    ui.view(),
+                    120,
+                    "",
+                    palette,
+                    vec![],
+                    None,
+                    (None, Some(PauseReason::Transport)),
+                );
                 let text = rows[0]
                     .spans
                     .iter()
@@ -626,13 +631,12 @@ mod tests {
                     language,
                     ..Default::default()
                 };
-                let mut ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
+                let ui = UiState::<TestHost>::new(&config, PathBuf::from("/synthetic"));
                 let palette = super::super::theme::Palette::from_capabilities(
                     shellboy_protocol::startup::PaletteMode::Dark,
                     false,
                     true,
                 );
-                let mut epoch = 0;
                 for width in [80, 120] {
                     for (reason, ja, en) in [
                         (PauseReason::Transport, "通信失敗", "transport failure"),
@@ -650,17 +654,15 @@ mod tests {
                         (PauseReason::Capacity, "容量制限", "capacity limit"),
                         (PauseReason::Other, "理由不明", "unknown reason"),
                     ] {
-                        epoch += 1;
-                        ui.view_mut().activity.accept(
-                            epoch,
-                            crate::activity_model::ActivitySnapshot::<
-                                crate::ui::test_host::FilterFacts,
-                            > {
-                                index_pause: Some(reason),
-                                ..Default::default()
-                            },
+                        let rows = footer_lines(
+                            ui.view(),
+                            width,
+                            "",
+                            palette,
+                            vec![],
+                            None,
+                            (None, Some(reason)),
                         );
-                        let rows = footer_lines(ui.view(), width, "", palette, vec![], None, None);
                         let text = rows[0]
                             .spans
                             .iter()
@@ -676,14 +678,8 @@ mod tests {
                         );
                         assert!(text.width() <= usize::from(width));
                     }
-                    epoch += 1;
-                    ui.view_mut().activity.accept(
-                        epoch,
-                        crate::activity_model::ActivitySnapshot::<
-                            crate::ui::test_host::FilterFacts,
-                        >::default(),
-                    );
-                    let rows = footer_lines(ui.view(), width, "", palette, vec![], None, None);
+                    let rows =
+                        footer_lines(ui.view(), width, "", palette, vec![], None, (None, None));
                     assert!(!rows[0].spans.iter().any(|s| s.content.contains("⌕")));
                 }
             }
@@ -1305,7 +1301,7 @@ mod tests {
                 palette,
                 vec![Span::raw("✓")],
                 None,
-                None,
+                (None, None),
             );
             let text = rows
                 .iter()
@@ -1321,7 +1317,7 @@ mod tests {
                 palette,
                 vec![],
                 Some(("saved operation failed", true)),
-                None,
+                (None, None),
             );
             assert_eq!(
                 rows[1].style,
@@ -1491,7 +1487,7 @@ mod context_bar_tests {
             false,
             true,
         );
-        let line = footer_lines(&view, 80, "", rich, vec![], None, Some(hot));
+        let line = footer_lines(&view, 80, "", rich, vec![], None, (Some(hot), None));
         let span = line[0].spans.last().unwrap();
         assert_eq!(span.style.fg, Some(crate::ui::theme::ATTENTION));
         assert!(!span.content.contains('!'));
@@ -1500,7 +1496,7 @@ mod context_bar_tests {
             true,
             false,
         );
-        let line = footer_lines(&view, 80, "", plain, vec![], None, Some(hot));
+        let line = footer_lines(&view, 80, "", plain, vec![], None, (Some(hot), None));
         let span = line[0].spans.last().unwrap();
         assert!(span.content.starts_with('!'));
         assert_ne!(span.style.fg, Some(Color::LightRed));
@@ -1550,7 +1546,7 @@ mod terminal_time_tests {
                 ),
                 vec![],
                 None,
-                None,
+                (None, None),
             );
             let text = lines
                 .iter()
@@ -1599,7 +1595,7 @@ mod context_wait_footer_tests {
                 ..Default::default()
             },
         );
-        let text = footer_lines(&view, 140, "", palette, vec![], None, None)
+        let text = footer_lines(&view, 140, "", palette, vec![], None, (None, None))
             .iter()
             .flat_map(|l| &l.spans)
             .map(|s| s.content.as_ref())
@@ -1613,7 +1609,7 @@ mod context_wait_footer_tests {
                 ..Default::default()
             },
         );
-        let text = footer_lines(&view, 140, "", palette, vec![], None, None)
+        let text = footer_lines(&view, 140, "", palette, vec![], None, (None, None))
             .iter()
             .flat_map(|l| &l.spans)
             .map(|s| s.content.as_ref())

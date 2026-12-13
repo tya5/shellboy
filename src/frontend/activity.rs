@@ -328,7 +328,7 @@ pub(crate) async fn read_cancellable(
 }
 
 /// Project an owner activity already read with its header, joining the Run's
-/// running shells (`shell.list`) and the index pause (`index.status`).
+/// running shells (`shell.list`).
 pub(crate) async fn project_native(
     ui: &crate::config::Ui,
     owner: &crate::tui_host::SelectedOwner<'_>,
@@ -336,7 +336,6 @@ pub(crate) async fn project_native(
     activity: Option<ThreadActivity>,
     stop: tokio_util::sync::CancellationToken,
 ) -> Result<Projection, ApiError> {
-    use crate::protocol::{Command, IndexStatus};
     let live_work = match &activity {
         Some(activity) if has_live_work(activity) => Some(
             crate::tui_live_work::read(
@@ -350,7 +349,6 @@ pub(crate) async fn project_native(
         ),
         _ => None,
     };
-    let index: IndexStatus = owner.call(Command::IndexStatus(Default::default())).await?;
     if stop.is_cancelled() {
         return Err(ApiError::new(
             crate::protocol::ErrorCode::InvalidState,
@@ -358,12 +356,7 @@ pub(crate) async fn project_native(
         ));
     }
     let language = ui.language;
-    crate::blocking_projection::work(move || {
-        let mut projection = prepare_in(activity, live_work, language);
-        projection.snapshot.index_pause = index.pause_kind;
-        projection
-    })
-    .await
+    crate::blocking_projection::work(move || prepare_in(activity, live_work, language)).await
 }
 
 #[cfg(test)]

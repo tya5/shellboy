@@ -1760,11 +1760,13 @@ mod tests {
                 change_cursor: cursor.map(|value| value.as_str().unwrap().into()), thread_ids: vec![thread.into()],
                 include_text: true, include_reasoning_activity: false, include_output: false,
                     history_thread_ids: Vec::new(),
+                    history_display: false,
                     named_request_recipient: None,
                     named_request_fence: None,
                 timeout_ms: 0,
             });
             let observe = |thread: &str, ordinal| Command::ConversationObserve(crate::protocol::ConversationObserveArgs {
+                display: None,
                 thread_id: thread.into(), ordinal, node_id: None, expect_node_id: None,
                 before: 8, after: 0, observe_node_ids: Vec::new(), painted: None,
             });
@@ -2100,6 +2102,7 @@ mod tests {
                 include_text: true, include_reasoning_activity: false, include_output: false,
                     history_thread_ids: Vec::new(),
                     execution_thread_id: None,
+                    history_display: false,
                     named_request_recipient: None,
                     named_request_fence: None,
             });

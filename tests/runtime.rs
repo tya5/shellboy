@@ -1526,6 +1526,7 @@ async fn binary_shell_output_survives_natural_exit() {
                 include_output: true,
                 history_thread_ids: Vec::new(),
                 execution_thread_id: None,
+                history_display: false,
                 named_request_recipient: None,
                 named_request_fence: None,
             }),

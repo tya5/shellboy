@@ -1583,18 +1583,34 @@ impl Store {
             },
         };
         tx.execute("UPDATE operation_receipt SET state=?2,result_ref_json=?3,reserved_bytes=0 WHERE operation_id=?1",params![operation_id,if saved.error.is_none(){"completed"}else{"failed"},serde_json::to_string(&saved).unwrap()]).map_err(sql_error)?;
-        if let Some(thread) = outcome
+        let selected_path = outcome
             .as_ref()
             .ok()
-            .and_then(|result| result.revised_reply_thread.as_deref())
-        {
-            super::ChangeClock::commit_selected_path(Some(&self.change_clock), tx, thread)
-                .map_err(StorageError::into_api_error)?;
-        } else {
-            tx.commit().map_err(sql_error)?;
-        }
+            .and_then(|result| result.revised_reply_thread.clone());
+        let selected_path = selected_path
+            .as_deref()
+            .map(|thread| self.change_clock.prepare_selected_path(&tx, thread))
+            .transpose()
+            .map_err(StorageError::into_api_error)?;
+        tx.commit().map_err(sql_error)?;
         if let Ok(result) = &mut outcome {
-            self.publish_committed_effects(connection, result);
+            self.change_clock.record_effects(
+                result.committed_keys(),
+                |thread| committed_summary(connection, thread),
+                None,
+                selected_path,
+                None,
+                |_| None,
+                Some((connection, &result.named_requests)),
+                Some((
+                    connection,
+                    result
+                        .execution_threads
+                        .iter()
+                        .chain(result.deleted_threads.iter().map(String::as_str))
+                        .collect(),
+                )),
+            );
             for run in &result.stop_runs {
                 self.change_clock.retire_run_reply(run);
             }
@@ -1994,6 +2010,7 @@ impl Store {
                     .map_err(sql_error)?;
                 result.result["title"] = json!(thread_display_title(tx, &id, &stored)?);
                 if !args.dry_run {
+                    result.revised_reply_thread = Some(id.clone());
                     if !result.changed_threads.contains(&id) {
                         result.changed_threads.push(id);
                     }

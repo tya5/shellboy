@@ -108,6 +108,7 @@ fn wait_command(after: Option<&str>, threads: &[&str], timeout_ms: u64, text: bo
         include_reasoning_activity: false,
         include_output: false,
         history_thread_ids: Vec::new(),
+        history_display: false,
         named_request_recipient: None,
         named_request_fence: None,
     })
@@ -382,6 +383,7 @@ async fn deltas_arrive_in_order_with_offsets_then_the_attempt_ends_and_saved_out
                         include_reasoning_activity: true,
                         include_output: false,
                         history_thread_ids: Vec::new(),
+                        history_display: false,
                         named_request_recipient: None,
                         named_request_fence: None,
                     }),
@@ -892,6 +894,7 @@ async fn selected_reply_id_survives_provider_output_limit_and_adoption() {
         let attempt = read_text(&control, &mut at, &thread, 0, text).await;
         let observe = |painted| {
             Command::ConversationObserve(ConversationObserveArgs {
+                display: None,
                 thread_id: thread.clone(),
                 observe_node_ids: Vec::new(),
                 ordinal: None,

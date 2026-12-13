@@ -38,7 +38,6 @@ struct Fixture {
     current_view_trace: std::collections::VecDeque<Value>,
     last_screen: String,
     held_initial_views: Option<Vec<UiUpdate<ApiError, ContentFilterFacts>>>,
-    held_view_title: Option<&'static str>,
     held_detail_hints: Option<Vec<UiUpdate<ApiError, ContentFilterFacts>>>,
     load_failures: usize,
     held_load_failures: Option<Vec<UiUpdate<ApiError, ContentFilterFacts>>>,
@@ -162,7 +161,6 @@ impl Fixture {
             current_view_trace: std::collections::VecDeque::new(),
             last_screen: String::new(),
             held_initial_views: hold.then(Vec::new),
-            held_view_title: None,
             held_detail_hints: None,
             load_failures: 0,
             held_load_failures: None,
@@ -248,17 +246,9 @@ impl Fixture {
             }
         }
 
-        if let UiUpdate::CurrentView { details, .. } = &update
+        if matches!(update, UiUpdate::CurrentView { .. })
             && let Some(held) = &mut self.held_initial_views
         {
-            // Discard obsolete setup cuts without applying them or keeping the
-            // in-flight slot held; delay only the committed baseline under test.
-            if self
-                .held_view_title
-                .is_some_and(|title| details.title != title)
-            {
-                return;
-            }
             assert!(
                 held.len() < 512,
                 "initial-view hold exceeds fixture capacity"
@@ -279,8 +269,7 @@ impl Fixture {
         match &update {
             UiUpdate::CurrentView {
                 generation,
-                details,
-                context_usage,
+                thread_id,
                 history,
                 ..
             } => {
@@ -291,7 +280,7 @@ impl Fixture {
                 } = history.as_ref()
                 {
                     self.view_sequences.push(*read_revision);
-                    self.current_view_trace.push_back(json!({"thread":details.thread_id,"title":details.title,"generation":generation,"read_revision":read_revision,"selection_revision":selection_revision,"input_tokens":context_usage.input_tokens,"cached_tokens":context_usage.cached_tokens,"output_tokens":context_usage.output_tokens,"ui_generation_before":self.ui.view().generation,"ui_read_revision_before":self.ui.view().delivery_read_revision,"ui_selection_revision_before":self.ui.view().selection_revision}));
+                    self.current_view_trace.push_back(json!({"thread":thread_id,"generation":generation,"read_revision":read_revision,"selection_revision":selection_revision,"ui_generation_before":self.ui.view().generation,"ui_read_revision_before":self.ui.view().delivery_read_revision,"ui_selection_revision_before":self.ui.view().selection_revision}));
                     while self.current_view_trace.len() > 8 {
                         self.current_view_trace.pop_front();
                     }
@@ -1567,8 +1556,6 @@ fn initial_browser_readiness_waits_for_current_view_in_either_delivery_order() {
 async fn initial_browser_excerpt_does_not_complete_a_delayed_selected_view() {
     const BASELINE: &str = "DELAYED_SELECTED_BASELINE";
     let mut fixture = Fixture::with_initial_view_hold("http://127.0.0.1:9/v1", true).await;
-    fixture.held_view_title = Some(BASELINE);
-    fixture.held_initial_views.as_mut().unwrap().clear();
     for action in fixture.ui.event(crossterm::event::Event::Key(
         crossterm::event::KeyEvent::new(
             crossterm::event::KeyCode::Char('t'),
@@ -1582,30 +1569,13 @@ async fn initial_browser_excerpt_does_not_complete_a_delayed_selected_view() {
             fixture.browser_selected_ready
         })
         .await;
-    // Idle activity can stop startup polling before any CurrentView is read.
-    // A committed Changed event guarantees the observation whose delivery we hold.
     fixture
-        .cli(&["thread", "set", "--thread", "reactive", "--title", BASELINE])
-        .await;
-    fixture
-        .observed_until(
-            "committed selected baseline is held while browser adopts it",
-            |fixture, _| {
-                fixture
-                    .ui
-                    .threads()
-                    .iter()
-                    .any(|row| row.thread_id == "reactive" && row.title == BASELINE)
-                    && fixture.held_initial_views.as_ref().is_some_and(|held| {
-                        held.iter().any(|update| {
-                            matches!(update,
-                                UiUpdate::CurrentView { details, .. }
-                                    if details.thread_id == "reactive" && details.title == BASELINE
-                            )
-                        })
-                    })
-            },
-        )
+        .observed_until("initial selected History is held", |fixture, _| {
+            fixture
+                .held_initial_views
+                .as_ref()
+                .is_some_and(|held| !held.is_empty())
+        })
         .await;
     assert_eq!(fixture.ui.view().title, "BASE_TITLE");
     assert!(fixture.view_sequences.is_empty());
@@ -1617,6 +1587,9 @@ async fn initial_browser_excerpt_does_not_complete_a_delayed_selected_view() {
     for update in fixture.held_initial_views.take().unwrap() {
         fixture.accept_update(update);
     }
+    fixture
+        .cli(&["thread", "set", "--thread", "reactive", "--title", BASELINE])
+        .await;
     fixture
         .observed_until("both baseline consumers have adopted", |fixture, _| {
             initial_selected_browser_ready(&fixture.view_sequences, fixture.browser_selected_ready)
@@ -2480,24 +2453,36 @@ async fn unrelated_owner_changed_does_not_block_a_reviewed_deletion() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn status_bar_shows_saved_context_usage_for_a_long_thread_through_the_real_owner() {
     let mut fixture = Fixture::build("http://127.0.0.1:9/v1", true, true).await;
-    // Header/history can precede CurrentView. Completed activity stops polling,
-    // so force that order and use a real Changed event, not a lucky startup tick.
-    let initial = fixture
-        .until("initial completed activity", |ui, _| {
-            ui.view().state == shellboy_protocol::activity::ActivityPhase::Completed.label()
+    // First accept a baseline so the selected wait has a History fence. Then
+    // hold replacement snapshots: a committed notice must update usage alone.
+    fixture
+        .observed_until("initial usage while History is held", |fixture, screen| {
+            screen.contains("^159K")
+                && screen.contains("Cache 65%")
+                && fixture
+                    .held_initial_views
+                    .as_ref()
+                    .is_some_and(|held| !held.is_empty())
         })
         .await;
-    assert!(
-        initial.contains("^-"),
-        "no context is adopted before CurrentView: {initial}"
-    );
-    assert!(
-        fixture.current_view_trace.is_empty(),
-        "initial snapshots are held"
-    );
     for update in fixture.held_initial_views.take().unwrap() {
         fixture.accept_update(update);
     }
+    fixture.held_initial_views = Some(Vec::new());
+    let baseline_snapshots = fixture.current_view_trace.clone();
+    fixture
+        .control
+        .store
+        .database
+        .call(|db| {
+            db.execute(
+                "UPDATE model_attempt SET usage_json = ?1 WHERE id = 'la033-01'",
+                [r#"{"input_tokens":180000,"input_tokens_details":{"cached_tokens":90000}}"#],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     fixture
         .cli(&[
             "thread",
@@ -2509,40 +2494,16 @@ async fn status_bar_shows_saved_context_usage_for_a_long_thread_through_the_real
         ])
         .await;
     let screen = fixture
-        .observed_until(
-            "saved context usage on the status bar",
-            |fixture, screen| {
-                fixture.ui.view().title == "CONTEXT_USAGE_READY"
-                    && saved_context_status_ready(fixture.current_view_trace.back(), screen)
+        .until(
+            "saved context usage without a History snapshot",
+            |ui, screen| {
+                ui.view().title == "CONTEXT_USAGE_READY"
+                    && screen.contains("^180K")
+                    && screen.contains("Cache 50%")
             },
         )
         .await;
     assert!(!screen.contains("^-"), "{screen}");
-    assert!(screen.contains("Cache 65%"), "{screen}");
+    assert_eq!(fixture.current_view_trace, baseline_snapshots);
     fixture.finish().await;
-}
-
-fn saved_context_status_ready(snapshot: Option<&Value>, screen: &str) -> bool {
-    snapshot.is_some_and(|snapshot| {
-        snapshot["thread"] == "reactive"
-            && snapshot["title"] == "CONTEXT_USAGE_READY"
-            && snapshot["input_tokens"] == 159534
-            && snapshot["cached_tokens"] == 103424
-    }) && screen.contains("^159K")
-        && screen.contains("Cache 65%")
-}
-
-#[test]
-fn saved_context_wait_requires_matching_snapshot_and_footer() {
-    let screen = "^159K/200K v- Cache 65%";
-    let snapshot = json!({"thread":"reactive","title":"CONTEXT_USAGE_READY","input_tokens":159534,"cached_tokens":103424});
-    assert!(!saved_context_status_ready(None, screen));
-    assert!(!saved_context_status_ready(Some(&snapshot), "^-"));
-    let mut old = snapshot.clone();
-    old["title"] = json!("BASE_TITLE");
-    assert!(!saved_context_status_ready(Some(&old), screen));
-    old = snapshot.clone();
-    old["input_tokens"] = Value::Null;
-    assert!(!saved_context_status_ready(Some(&old), screen));
-    assert!(saved_context_status_ready(Some(&snapshot), screen));
 }

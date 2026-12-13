@@ -268,7 +268,7 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
         let mut saw_history = false;
         while let Some(update) = incoming.recv().await {
             match update {
-                UiUpdate::Thread {
+                UiUpdate::SelectedHeader {
                     generation,
                     details,
                     ..
@@ -353,9 +353,12 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
     watchdog("viewer refresh after foreign inspection", async {
         while let Some(update) = incoming.recv().await {
             match update {
-                UiUpdate::CurrentView { generation, details, history, .. } => {
+                UiUpdate::SelectedHeader {
+                    generation,
+                    details,
+                    ..
+                } => {
                     assert_eq!((details.thread_id.as_str(), generation), ("viewer", 17));
-                    assert!(matches!(*history, UiUpdate::History { thread_id, generation: 17, .. } if thread_id == "viewer"));
                     if details.title == "viewer changed after inspection" {
                         return;
                     }

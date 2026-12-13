@@ -62,10 +62,14 @@ impl<'a, H: Host> Owner<'a, H> {
         &self,
         args: HistoryWindowArgs,
         painted: Option<PaintedReply>,
+        anchor_offset: Option<u64>,
     ) -> Result<ConversationObservation, H::Error> {
         let thread = args.thread_id;
         let observed: ConversationObservation = self
             .call(Command::ConversationObserve(ConversationObserveArgs {
+                display: Some(shellboy_protocol::command_args::SelectedDisplayArgs {
+                    anchor_offset,
+                }),
                 thread_id: thread.clone(),
                 observe_node_ids: args.observe_node_ids,
                 ordinal: args.ordinal,
@@ -272,6 +276,59 @@ impl<'a, H: Host> Owner<'a, H> {
             args.cursor = body.next_cursor;
         }
         Err(invalid_response::<H>())
+    }
+}
+
+impl SelectedNode {
+    pub(crate) fn from_display(
+        source: HistorySnippet,
+        display: shellboy_protocol::history_reply::SelectedHistoryDisplay,
+    ) -> Option<Self> {
+        let mut page = display.projection;
+        let outline = page.outline.take()?;
+        validate_outline(&page.extent, &outline).ok()?;
+        let mut extent = DisplayExtent::new(
+            source.kind.clone(),
+            source.provenance.source_revision,
+            &page,
+            outline,
+        );
+        extent
+            .push_complete(&source.kind, &page, &display.text)
+            .ok()?;
+        Some(Self {
+            source,
+            display: extent,
+        })
+    }
+}
+
+impl SelectedWindow {
+    pub(crate) fn from_display(
+        mut window: HistoryWindow,
+        display: Vec<shellboy_protocol::history_reply::SelectedHistoryDisplay>,
+    ) -> Option<Self> {
+        if window.items.len() != display.len() {
+            return None;
+        }
+        let mut nodes = Vec::with_capacity(display.len());
+        for (source, display) in window.items.drain(..).zip(display) {
+            if source.selection.thread_id != window.thread_id
+                || source.selection.ordinal >= window.total
+                || nodes.last().is_some_and(|node: &SelectedNode| {
+                    node.source.selection.ordinal.checked_add(1) != Some(source.selection.ordinal)
+                })
+            {
+                return None;
+            }
+            nodes.push(SelectedNode::from_display(source, display)?);
+        }
+        Some(Self {
+            revision: window.revision,
+            total: window.total,
+            observation: window.observation?,
+            nodes,
+        })
     }
 }
 

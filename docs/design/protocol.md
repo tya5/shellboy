@@ -1107,6 +1107,26 @@ append. A changed key without a complete offer does not remove a node; it
 requires requalifying the affected selected window. A newer unproved change
 cannot preserve an older offer across coalescing.
 
+A scoped wait may set `history_display: true` to request the selected display
+profile instead of the excerpt-and-items profile. It carries the same row
+identity and placement plus one complete bounded `history.read(display)` extent.
+The owner projects and admits each demanded profile once; a subscriber receives
+only its own profile. The default excerpt-and-items image is unchanged.
+
+For requested History keys, `changes[].history_revision` is the selected-path
+revision published with the keyed change, including path rewrites without a live
+reply. An unchanged revision is not a History gap. An advanced revision without
+a qualifying image, or `history_coverage_lost: true` when the committed revision
+could not be proved, requires one new selected baseline. If the ordered page
+would pass a requested History fact before its keyed notice, it reports
+`resync_required` instead. Resuming from an accepted fence does not repeat
+that loss. Preview, activity and pending facts remain independent.
+A display-enabled `conversation.observe` admits whole rows against the encoded
+response limit. `display_coverage: "frame_limited"` denotes a shorter contiguous
+cut (the largest fitting suffix for a tail read), with the same selected path
+revision, total, tail identity and change fence. `"complete"` covers the complete
+requested range, not the entire conversation.
+
 An unanchored tail window (`ordinal` and `node_id` omitted) with `items: true`,
 `include_placement: true`, and `excerpt_chars: 4096` returns a `change_cursor`
 paired with its database snapshot. The image uses the same item and excerpt
@@ -1331,7 +1351,15 @@ returns the exact operation ID and selected `{node_id, ordinal}` or a null
 position (not consumed on this selected path). It includes no bodies outside
 the slice. A longer list receives `input_limit`. The ordinary limits for History paging, typed bodies and
 `include_observation` still apply. Without opt-in the field is omitted;
-`conversation.observe` keeps its existing contract and limit.
+`conversation.observe` keeps its existing contract and 50-row limit. Its
+optional `display` request returns the display extent for each row in order
+(the anchored row uses `display.anchor_offset` when present; other rows use
+end-relative positioning). These are the same typed extents used by
+`history.read(display)`. The observation includes the selected tail identity
+and `window.change_cursor` from the observation cut even when the viewport is
+off-tail. Only an accepted cut starts the scoped wait. A matching display
+append and terminal disposition can update that cut without another read;
+a lost offer or failed continuity check requires another bounded observation.
 
 With the placement opt-in, `terminal_reply_id` requests the disposition of one
 exact reply key. `placement.terminal` reports `saved` with the current selected
