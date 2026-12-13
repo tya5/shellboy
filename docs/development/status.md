@@ -1,5 +1,10 @@
 # Development status
 
+## Fenced Active membership updates (#646)
+
+Core can provide a fenced owner-wide Active baseline and publish committed membership transitions with bounded Thread summaries on the existing change stream. Clients can maintain Active membership without restarting a full walk for each change; if coalescing or a gap makes continuity uncertain, they resync from a bounded baseline.
+
+
 ## Thread detail revision in summary images (#647)
 
 Thread summary after-images now carry a monotonic detail revision, advanced transactionally when saved settings or overrides actually change. Clients can compare the revision to decide when to reread Thread details; unchanged settings do not advance it, while derived fields continue to follow their own facts.
