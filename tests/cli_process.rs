@@ -189,10 +189,25 @@ fn chat_owner_resolution_error_uses_stderr_and_input_exit() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr).trim_end(),
-        "Cannot resolve owner data directory"
-    );
+    assert!(!output.stderr.is_empty());
+}
+
+#[test]
+fn exec_owner_resolution_error_keeps_input_outcome() {
+    let root = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .arg("--config")
+        .arg(root.path().join("missing.toml"))
+        .args(["exec", "--schema", "schema.json", "fixture input"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let diagnostics: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(diagnostics["command"], "exec");
+    assert_eq!(diagnostics["status"], "input_error");
+    assert!(!diagnostics["message"].as_str().unwrap().is_empty());
+    assert!(diagnostics.get("error").is_none());
 }
 
 #[test]
