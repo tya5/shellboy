@@ -708,9 +708,22 @@ pub async fn call_requiring_capability(
     .map(|(_, response)| response)
 }
 
+tokio::task_local! {
+    static USE_PUBLISHED_ENDPOINT: ();
+}
+
+/// Scope a CLI dispatch to endpoint metadata in its explicitly selected directory.
+#[doc(hidden)]
+pub fn use_published_endpoint<R>(dispatch: impl FnOnce() -> R) -> R {
+    USE_PUBLISHED_ENDPOINT.sync_scope((), dispatch)
+}
+
 fn environment_endpoint(data_dir: &Path) -> Result<Option<Endpoint>, ApiError> {
     #[cfg(unix)]
     {
+        if USE_PUBLISHED_ENDPOINT.try_get().is_ok() {
+            return Ok(None);
+        }
         if std::env::var_os("SHELLBOY_DATA_DIR")
             .as_deref()
             .map(Path::new)

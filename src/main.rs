@@ -211,6 +211,15 @@ fn main() -> ExitCode {
             }
         }
     };
+    // Dispatch futures are driven on this thread by Runtime::block_on.
+    if cli.command.is_some() && (cli.data_dir.is_some() || cli.config.is_some()) {
+        ipc::use_published_endpoint(|| dispatch(cli, runtime, cwd))
+    } else {
+        dispatch(cli, runtime, cwd)
+    }
+}
+
+fn dispatch(cli: Cli, runtime: tokio::runtime::Runtime, cwd: std::path::PathBuf) -> ExitCode {
     let mut cli = cli;
     let selected_owner = || {
         let data = owner_selection::resolve(cli.data_dir.as_deref(), cli.config.as_deref(), &cwd)?;
