@@ -1966,9 +1966,16 @@ pub struct ExecutionOptions {
     after_help = "Wait for a saved target:\n  shellboy wait --conditions-json '[{\"type\":\"shell_ended\",\"execution_id\":\"WORK_EXECUTION_ID\"}]' --timeout-ms 30000\n  shellboy wait --conditions-json '[{\"type\":\"turn_completed\",\"turn_id\":\"CHILD_TURN_ID\"}]' --timeout-ms 30000\n  shellboy wait --conditions-json '[{\"type\":\"reply_received\",\"message_id\":\"MESSAGE_ID\"}]' --timeout-ms 30000\n\nThread conditions: {\"type\":\"thread_settled\",\"thread_ids\":[\"A\",\"B\"],\"states\":[\"completed\",\"recovery_wait\",\"failed\",\"stopped\"]}. Reply condition: {\"type\":\"reply_received\",\"message_id\":\"MESSAGE_ID\"}. Use result.settlement_cursor with --settlement-cursor and unchanged conditions only for thread_settled. For shell_output, after satisfaction run shell read --execution ID --cursor CURSOR, then use the new read cursor inside the next shell_output condition (not --settlement-cursor).\n\nConditions use any semantics. timeout leaves the target running; satisfied means inspect target state, not guaranteed success. recovery_wait means inspect Run/Turn and choose recovery explicitly. Guide: shellboy docs get --id shellboy/delegation"
 )]
 pub struct WaitOptions {
-    /// JSON array of typed thread_settled/turn_completed/run_ended/shell_ended/shell_output/reply_received conditions.
+    /// JSON array of typed wait conditions.
     #[arg(long)]
-    pub conditions_json: String,
+    pub conditions_json: Option<String>,
+    /// Read the JSON condition array to EOF from stdin (at most 4,096 conditions and 1 MiB).
+    #[arg(
+        long,
+        required_unless_present = "conditions_json",
+        conflicts_with = "conditions_json"
+    )]
+    pub conditions_stdin: bool,
     /// Continue saved Thread transitions from a previous wait cursor.
     #[arg(long)]
     pub settlement_cursor: Option<String>,
@@ -3045,9 +3052,12 @@ impl Cli {
                 command: TurnCommand::Interrupt(a),
             } => C::TurnInterrupt(wire::TurnTarget { turn_id: a.turn_id }),
             CliCommand::Wait(a) => C::Wait(wire::WaitArgs {
-                conditions: serde_json::from_str(&a.conditions_json).map_err(|_| {
-                    invalid("conditions-json must be an array of typed wait conditions")
-                })?,
+                conditions: match a.conditions_json {
+                    Some(json) => serde_json::from_str(&json).map_err(|_| {
+                        invalid("conditions-json must be an array of typed wait conditions")
+                    })?,
+                    None => read_wait_conditions(stdin).await?,
+                },
                 timeout_ms: a.timeout_ms,
                 settlement_cursor: a.settlement_cursor,
             }),
@@ -3408,6 +3418,39 @@ async fn read_text<R: AsyncRead + Unpin>(
         _ => Err(invalid("specify exactly one of --text and --text-stdin")),
     }
 }
+async fn read_wait_conditions<R: AsyncRead + Unpin>(
+    reader: &mut R,
+) -> Result<Vec<wire::WaitCondition>, ApiError> {
+    const MAX_BYTES: usize = 1024 * 1024;
+    const MAX_CONDITIONS: usize = 4096;
+    let mut bytes = Vec::new();
+    reader
+        .take((MAX_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                ErrorCode::IoFailed,
+                "cannot read wait conditions from stdin",
+            )
+        })?;
+    if bytes.len() > MAX_BYTES {
+        return Err(ApiError::new(
+            ErrorCode::InputLimit,
+            "stdin wait conditions exceed 1 MiB",
+        ));
+    }
+    let conditions: Vec<_> = serde_json::from_slice(&bytes)
+        .map_err(|_| invalid("stdin must contain a JSON array of typed wait conditions"))?;
+    if conditions.len() > MAX_CONDITIONS {
+        return Err(ApiError::new(
+            ErrorCode::InputLimit,
+            "stdin accepts at most 4,096 wait conditions",
+        ));
+    }
+    Ok(conditions)
+}
+
 fn parse_typed_json(
     bytes: &[u8],
     limit: usize,

@@ -1348,6 +1348,90 @@ async fn status_memory_is_typed_read_only_and_excludes_activity_filters() {
 }
 
 #[tokio::test]
+async fn wait_stdin_accepts_a_full_reply_batch_within_both_limits() {
+    use shellboy::protocol::WaitCondition;
+    let cli = Cli::try_parse_from([
+        "shellboy",
+        "wait",
+        "--conditions-stdin",
+        "--timeout-ms",
+        "123",
+    ])
+    .unwrap();
+    let conditions: Vec<_> = (0..4096)
+        .map(|i| WaitCondition::ReplyReceived {
+            message_id: format!("ask-{i:04}"),
+        })
+        .collect();
+    let mut input = serde_json::to_vec(&conditions).unwrap();
+    input.resize(1024 * 1024, b' ');
+    let Some(Command::Wait(args)) = cli
+        .clone()
+        .into_command_with_stdin(cwd(), &mut input.as_slice())
+        .await
+        .unwrap()
+    else {
+        panic!("expected wait request");
+    };
+    assert_eq!(args.conditions, conditions);
+    assert_eq!(args.timeout_ms, 123);
+
+    input.extend_from_slice(b"  ");
+    let mut reader = input.as_slice();
+    let error = cli
+        .clone()
+        .into_command_with_stdin(cwd(), &mut reader)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InputLimit);
+    assert_eq!(reader, b" ", "reject on the first excess byte");
+
+    let mut conditions = conditions;
+    conditions.push(WaitCondition::ReplyReceived {
+        message_id: "one-too-many".into(),
+    });
+    let error = cli
+        .into_command_with_stdin(
+            cwd(),
+            &mut serde_json::to_vec(&conditions).unwrap().as_slice(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InputLimit);
+}
+
+#[tokio::test]
+async fn wait_requires_exactly_one_input_source_and_a_single_valid_condition_array() {
+    assert!(Cli::try_parse_from(["shellboy", "wait"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "shellboy",
+            "wait",
+            "--conditions-json",
+            "[]",
+            "--conditions-stdin"
+        ])
+        .is_err()
+    );
+    let cli = Cli::try_parse_from(["shellboy", "wait", "--conditions-stdin"]).unwrap();
+    for mut input in [
+        b"".as_slice(),
+        b"[]",
+        b"{}",
+        b"[] []",
+        br#"[{"type":"not_a_condition"}]"#,
+        b"\xff",
+    ] {
+        let error = cli
+            .clone()
+            .into_command_with_stdin(cwd(), &mut input)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+    }
+}
+
+#[tokio::test]
 async fn thread_wait_after_cursor_maps_to_the_shared_contract_and_bounds_targets() {
     let command=convert(&["wait","--conditions-json",r#"[{"type":"thread_settled","thread_ids":["child-a","child-b"],"states":["completed","recovery_wait","failed","stopped"]}]"#,"--settlement-cursor","cursor","--timeout-ms","0"]).await;
     let Command::Wait(args) = command else {
