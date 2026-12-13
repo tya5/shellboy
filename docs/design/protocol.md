@@ -1023,7 +1023,9 @@ deleted. An `active_unchanged: true` entry is a classified notice with no
 unseen membership-relevant mark for that key. A preserving notice that
 coalesces an unseen relevant mark carries only the proved `active` boolean,
 if available; otherwise it leaves a gap. A full summary is only attached to
-its own committed sequence.
+its own committed sequence. If a page boundary would pass a superseded
+membership mark before its preserving notice can be delivered, the clock
+returns resync rather than advancing an apparently covered page.
 An unknown mark without an image, a missed offer, or a resync requires a new
 bounded baseline. Unrelated output and live text do not disqualify an armed
 summary offer. The clock selects each armed reader's next page from the keyed

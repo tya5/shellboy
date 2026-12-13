@@ -1924,7 +1924,8 @@ impl Control {
             .call(move |db| {
                 let tx = db.transaction()?;
                 state::finish_drained_shutdown(&tx, preserve_usage_waits)?;
-                clock.commit_coverage_loss(tx)?;
+                tx.commit()?;
+                clock.invalidate_coverage();
                 Ok(())
             })
             .await
