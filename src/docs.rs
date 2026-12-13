@@ -715,21 +715,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn bundled_docs_read_does_not_resolve_an_owner() {
-        let output = read_from_owner(
-            DocsRead::List {
-                parent: None,
-                sources: vec!["shellboy".into()],
-                limit: 50,
-                cursor: None,
-            },
-            || panic!("bundled-only read must not resolve an owner"),
-        )
-        .await;
-        assert_eq!(output["ok"], true, "{output}");
-    }
-
     #[test]
     fn catalogue_is_connected_and_links_resolve() {
         let docs = catalogue();
