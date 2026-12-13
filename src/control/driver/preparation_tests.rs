@@ -1843,6 +1843,7 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
                 include_reasoning_activity: false,
                 include_output: false,
                     history_thread_ids: Vec::new(),
+                    named_request_recipient: None,
             }));
         let cursor = control.request(events(None, snapshot.thread.clone())).await.result.unwrap()["change_cursor"].as_str().unwrap().to_owned();
         let accepted = if wire {
@@ -3219,6 +3220,7 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                named_request_recipient: None,
             }),
         )
     };

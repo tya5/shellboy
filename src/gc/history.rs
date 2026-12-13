@@ -68,6 +68,7 @@ pub(super) fn history_step(
     // interrupt may arrive while writing the cursor, after its work finished.
     let mut keys = Vec::new();
     let mut committed = Vec::new();
+    let mut named_requests = crate::control::named_requests::Batch::default();
     match progress.stage {
         Stage::Reset => clean_marks(&tx, job, &mut progress, &mut report, batch, candidate, keep)?,
         Stage::Receipts => receipts_step(
@@ -77,7 +78,7 @@ pub(super) fn history_step(
             batch,
             candidate,
             keep,
-            (&mut keys, &mut committed),
+            (&mut keys, &mut committed, &mut named_requests),
         )?,
         Stage::Instructions => {
             instructions_step(&tx, &mut progress, &mut report, batch, candidate, keep)?
@@ -107,9 +108,12 @@ pub(super) fn history_step(
     }
     tx.commit().map_err(sql_error)?;
     if let Some(clock) = clock {
-        clock.record_committed(committed.iter().map(String::as_str), |id| {
-            crate::control::db::committed_summary(db, id)
-        });
+        clock.record_committed_named(
+            committed.iter().map(String::as_str),
+            |id| crate::control::db::committed_summary(db, id),
+            db,
+            &named_requests,
+        );
     }
     wakes.publish(keys);
     Ok(report)
@@ -125,7 +129,11 @@ fn receipts_step(
     batch: usize,
     candidate: &std::sync::Mutex<Option<String>>,
     keep: Option<&str>,
-    (keys, committed): (&mut Vec<Key>, &mut Vec<String>),
+    (keys, committed, named_requests): (
+        &mut Vec<Key>,
+        &mut Vec<String>,
+        &mut crate::control::named_requests::Batch,
+    ),
 ) -> Result<()> {
     let rows=tx.prepare("SELECT rowid,id,octet_length(sender_json)+COALESCE(octet_length(result_json),0) FROM receipt WHERE rowid>?1 AND rowid<=?2 ORDER BY rowid LIMIT ?3").map_err(sql_error)?
         .query_map(params![progress.last_rowid,progress.receipt_horizon,batch as i64],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))) .map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
@@ -142,9 +150,15 @@ fn receipts_step(
         *candidate.lock().expect("history candidate") = Some(id.clone());
         // Persist recipient-deleted outcome before any payload/receipt sweep.
         // The reply state guard makes restart/replay idempotent.
-        if let Some(thread) =
-            crate::control::reply::deleted_recipient_receipt_tx(tx, id, &at, keys, committed)
-                .map_err(sql_error)?
+        if let Some(thread) = crate::control::reply::deleted_recipient_receipt_tx(
+            tx,
+            id,
+            &at,
+            keys,
+            committed,
+            named_requests,
+        )
+        .map_err(sql_error)?
         {
             wake_threads.insert(thread);
         }
@@ -153,8 +167,15 @@ fn receipts_step(
             progress.last_rowid = *rowid;
             continue;
         }
-        crate::control::reply::deleted_sender_receipt_tx(tx, id, &at, keys, committed)
-            .map_err(sql_error)?;
+        crate::control::reply::deleted_sender_receipt_tx(
+            tx,
+            id,
+            &at,
+            keys,
+            committed,
+            named_requests,
+        )
+        .map_err(sql_error)?;
         if let Some(message) = tx
             .query_row(&sql, [id], |r| r.get::<_, Option<String>>(0))
             .optional()
@@ -572,6 +593,7 @@ mod tests {
             include_reasoning_activity: false,
             include_output: false,
             history_thread_ids: Vec::new(),
+            named_request_recipient: None,
         };
         let admitted = control.observe_events_wait_admission(wait_args.clone());
         let mut wait = tokio::spawn({

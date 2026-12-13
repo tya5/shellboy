@@ -26,6 +26,8 @@ pub(crate) enum Key {
     Output(Option<String>),
     /// Owner-wide latest-change marks (config, index, retention).
     Marks,
+    NamedRequest(String),
+    NamedRequestFloor,
 }
 
 impl Key {
@@ -61,6 +63,10 @@ struct Cursor {
     change_filter: Vec<String>,
     include_output: bool,
     history: Option<(u64, Arc<SelectedHistoryImage>)>,
+    named_request: Option<(
+        u64,
+        Arc<shellboy_protocol::event_reply::NamedRequestChanges>,
+    )>,
 }
 
 #[derive(Eq, Hash, PartialEq)]
@@ -248,6 +254,55 @@ impl Wakes {
         }
     }
 
+    pub(in crate::control) fn named_audience(
+        &self,
+        name: &str,
+        qualify: impl Fn(u64, bool, &[String], bool) -> bool,
+    ) -> Vec<u64> {
+        let index = self.0.lock().unwrap();
+        index
+            .by_key
+            .get(&Key::NamedRequest(name.to_owned()))
+            .into_iter()
+            .flat_map(|bucket| bucket.keys())
+            .copied()
+            .filter(|id| {
+                index.cursors.get(id).is_some_and(|cursor| {
+                    cursor.named_request.is_none()
+                        && qualify(
+                            cursor.after,
+                            cursor.text,
+                            &cursor.change_filter,
+                            cursor.include_output,
+                        )
+                })
+            })
+            .collect()
+    }
+
+    pub(in crate::control) fn offer_named(
+        &self,
+        audience: Vec<u64>,
+        seq: u64,
+        page: Arc<shellboy_protocol::event_reply::NamedRequestChanges>,
+        qualify: impl Fn(u64, bool, &[String], bool) -> bool,
+    ) {
+        let mut index = self.0.lock().unwrap();
+        for id in audience {
+            if let Some(cursor) = index.cursors.get_mut(&id)
+                && cursor.named_request.is_none()
+                && qualify(
+                    cursor.after,
+                    cursor.text,
+                    &cursor.change_filter,
+                    cursor.include_output,
+                )
+            {
+                cursor.named_request = Some((seq, page.clone()));
+            }
+        }
+    }
+
     pub(crate) fn publish(&self, keys: impl IntoIterator<Item = Key>) {
         self.publish_clock(keys, 0, 0);
     }
@@ -333,6 +388,7 @@ impl Subscription {
                 },
                 include_output: args.include_output,
                 history: None,
+                named_request: None,
             },
         );
     }
@@ -345,6 +401,22 @@ impl Subscription {
             .get_mut(&self.id)?
             .history
             .take()
+    }
+
+    pub(in crate::control) fn named_snapshot(
+        &self,
+        seq: u64,
+    ) -> Option<shellboy_protocol::event_reply::NamedRequestChanges> {
+        self.wakes
+            .0
+            .lock()
+            .unwrap()
+            .cursors
+            .get(&self.id)?
+            .named_request
+            .as_ref()
+            .filter(|(at, _)| *at == seq)
+            .map(|(_, page)| (**page).clone())
     }
 
     pub(in crate::control) fn summary_snapshot(&self) -> HashMap<u64, Arc<ActiveThreadSummary>> {

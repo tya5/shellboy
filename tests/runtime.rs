@@ -414,6 +414,7 @@ async fn cold_history_keeps_the_identity_of_a_replied_cross_thread_ask() {
     let duties = command(
         &control,
         Command::MessageList(MessageListArgs {
+            include_change_cursor: false,
             reply_state: None,
             owed_by_thread_id: Some(recipient.into()),
             asked_by_thread_id: Some(sender.thread_id.clone()),
@@ -1524,6 +1525,7 @@ async fn binary_shell_output_survives_natural_exit() {
                 include_reasoning_activity: false,
                 include_output: true,
                 history_thread_ids: Vec::new(),
+                named_request_recipient: None,
             }),
         )
     };

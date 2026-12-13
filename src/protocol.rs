@@ -651,7 +651,13 @@ record!(MessageListFilters {
     #[serde(skip_serializing_if = "Option::is_none")] asked_by_thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] to_omitted: bool,
 });
-pub type MessageListPage = RecordPage<Value, MessageListFilters>;
+record!(MessageListPage {
+    items: Vec<Value>,
+    limit: u32,
+    filters: MessageListFilters,
+    #[serde(default, skip_serializing_if = "Option::is_none")] next_cursor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] change_cursor: Option<String>
+});
 record!(NamedRecipient {
     name: String,
     pending: PendingReplyCount

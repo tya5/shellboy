@@ -291,6 +291,7 @@ async fn parked_waits_leave_ordinary_and_stop_admission_available() {
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                named_request_recipient: None,
             })
         };
         clients.push(fixture.connect_command(number, command).await);
@@ -373,6 +374,7 @@ async fn refused_wait_frame_survives_native_pipe_close() {
         include_reasoning_activity: false,
         include_output: false,
         history_thread_ids: Vec::new(),
+        named_request_recipient: None,
     });
     let work = WorkAdmission::new();
     let refusals = work.refused.clone();

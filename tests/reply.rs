@@ -145,6 +145,7 @@ async fn named_ask_leaves_only_its_recipient_list_after_reply() {
     let duty = store
         .execute(
             request(Command::MessageList(MessageListArgs {
+                include_change_cursor: true,
                 reply_state: None,
                 to: Some(exact),
                 owed_by_thread_id: None,
@@ -158,6 +159,7 @@ async fn named_ask_leaves_only_its_recipient_list_after_reply() {
         .unwrap()
         .result;
     assert_eq!(duty["items"][0]["message_id"], ask_id);
+    assert!(duty["change_cursor"].is_string());
     let answer = store
         .execute(
             request(Command::MessageReply(MessageReplyArgs::Text {
@@ -739,6 +741,7 @@ async fn models_can_request_and_reply_across_threads() {
         let page = store
             .execute(
                 request(Command::MessageList(MessageListArgs {
+                    include_change_cursor: false,
                     reply_state: None,
                     owed_by_thread_id: owed_by.map(str::to_owned),
                     asked_by_thread_id: asked_by.map(str::to_owned),
@@ -783,6 +786,7 @@ async fn models_can_request_and_reply_across_threads() {
         }
     }
     let mut asked = MessageListArgs {
+        include_change_cursor: false,
         reply_state: None,
         owed_by_thread_id: None,
         asked_by_thread_id: Some("sender".into()),
@@ -1632,6 +1636,7 @@ async fn received_asks_select_reply_state_and_match_message_get() {
         .unwrap();
     let list = |inbox: &str, state, limit, cursor| {
         request(Command::MessageList(MessageListArgs {
+            include_change_cursor: false,
             reply_state: Some(state),
             owed_by_thread_id: None,
             asked_by_thread_id: None,
