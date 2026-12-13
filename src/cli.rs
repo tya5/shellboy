@@ -2440,24 +2440,24 @@ fn id_at_path_mut<'a>(
 
 /// Resolve a prefix using the same capability preflight for every online CLI client.
 pub async fn resolve_owner_prefix(
-    data: &Path,
+    client: &crate::ipc::Client,
     origin: Option<&wire::Origin>,
     kind: wire::IdKind,
     prefix: String,
     include_pending_duties: bool,
 ) -> Result<String, ApiError> {
-    let response = crate::ipc::call_requiring_capability(
-        data,
-        wire::Command::IdResolve(wire::IdResolveArgs {
-            kind,
-            prefix,
-            include_pending_duties,
-        }),
-        None,
-        origin.cloned(),
-        "id.resolve",
-    )
-    .await?;
+    let response = client
+        .call_requiring_capability(
+            wire::Command::IdResolve(wire::IdResolveArgs {
+                kind,
+                prefix,
+                include_pending_duties,
+            }),
+            None,
+            origin.cloned(),
+            "id.resolve",
+        )
+        .await?;
     resolved_owner_id(response)
 }
 
@@ -2483,7 +2483,7 @@ struct ConversationIds {
 }
 
 pub async fn resolve_conversation_ids(
-    data: &Path,
+    client: &crate::ipc::Client,
     origin: Option<&wire::Origin>,
     thread_id: &mut Option<String>,
     parent_thread_id: &mut Option<String>,
@@ -2493,7 +2493,7 @@ pub async fn resolve_conversation_ids(
             thread_id: thread_id.clone(),
             parent_thread_id: parent_thread_id.clone(),
         },
-        |kind, prefix| resolve_owner_prefix(data, origin, kind, prefix, false),
+        |kind, prefix| resolve_owner_prefix(client, origin, kind, prefix, false),
     )
     .await?;
     *thread_id = resolved.thread_id;

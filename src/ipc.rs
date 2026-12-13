@@ -458,6 +458,59 @@ pub async fn call(
         .map(|(_, response)| response)
 }
 
+/// A directory and the route selected for one client operation. Published
+/// metadata is read lazily so commands keep their own error and timeout policy.
+pub struct Client {
+    data: std::path::PathBuf,
+    route: Result<Option<Endpoint>, ApiError>,
+    published: tokio::sync::OnceCell<Endpoint>,
+}
+
+impl Client {
+    pub fn published(data: std::path::PathBuf) -> Self {
+        Self {
+            data,
+            route: Ok(None),
+            published: Default::default(),
+        }
+    }
+
+    pub fn inherited(data: std::path::PathBuf) -> Self {
+        Self {
+            route: environment_endpoint(&data),
+            ..Self::published(data)
+        }
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data
+    }
+
+    async fn endpoint(&self) -> Result<Endpoint, ApiError> {
+        match self.route.as_ref().map_err(Clone::clone)? {
+            Some(endpoint) => Ok(endpoint.clone()),
+            None => self
+                .published
+                .get_or_try_init(|| read_endpoint(&self.data))
+                .await
+                .cloned(),
+        }
+    }
+
+    pub async fn select(&self) -> Result<ReadEndpoint, ApiError> {
+        self.endpoint().await.map(ReadEndpoint)
+    }
+
+    pub async fn call(
+        &self,
+        command: Command,
+        operation_id: Option<String>,
+        origin: Option<Origin>,
+    ) -> Result<Response<Value>, ApiError> {
+        connect(self.endpoint().await?, command, operation_id, origin).await
+    }
+}
+
 /// Select the owner endpoint once for a sequence of read requests. Each
 /// connection validates the selected instance before sending its request.
 pub struct ReadEndpoint(Endpoint);
@@ -477,6 +530,21 @@ impl ReadEndpoint {
         origin: Option<Origin>,
     ) -> Result<Response<Value>, ApiError> {
         connect(self.0.clone(), command, operation_id, origin).await
+    }
+
+    pub(crate) fn instance_id(&self) -> &str {
+        &self.0.instance_id
+    }
+
+    pub(crate) async fn call_selected(
+        &self,
+        command: Command,
+        operation_id: Option<String>,
+    ) -> Result<Response<Value>, ApiError> {
+        let required = matches!(command, Command::IdResolve(_)).then_some("id.resolve");
+        connect_with_capability(self.0.clone(), command, operation_id, None, required, None)
+            .await
+            .map(|(_, response)| response)
     }
 
     async fn relay_call(&self, mut request: Request) -> Response<Value> {
@@ -579,28 +647,27 @@ pub async fn call_selected(
         .map(|(_, response)| response)
 }
 
-/// The CLI retries only a definite wait admission refusal, on the same owner.
-pub async fn call_cli_wait(
-    data_dir: &Path,
-    args: crate::protocol::WaitArgs,
-    operation_id: Option<String>,
-    origin: Option<Origin>,
-) -> Result<Response<Value>, ApiError> {
-    let endpoint = match environment_endpoint(data_dir)? {
-        Some(endpoint) => endpoint,
-        None => read_endpoint(data_dir).await?,
-    };
-    // Without a caller ID the first handshake mints one in the owner's current
-    // operation epoch; definite admission refusals reuse that ID.
-    retry_cli_wait(args, operation_id, |args, operation| {
-        connect(
-            endpoint.clone(),
-            Command::Wait(args),
-            operation,
-            origin.clone(),
-        )
-    })
-    .await
+impl Client {
+    /// The CLI retries only a definite wait admission refusal, on the same owner.
+    pub async fn call_cli_wait(
+        &self,
+        args: crate::protocol::WaitArgs,
+        operation_id: Option<String>,
+        origin: Option<Origin>,
+    ) -> Result<Response<Value>, ApiError> {
+        let endpoint = self.endpoint().await?;
+        // Without a caller ID the first handshake mints one in the owner's current
+        // operation epoch; definite admission refusals reuse that ID.
+        retry_cli_wait(args, operation_id, |args, operation| {
+            connect(
+                endpoint.clone(),
+                Command::Wait(args),
+                operation,
+                origin.clone(),
+            )
+        })
+        .await
+    }
 }
 
 async fn retry_cli_wait<F, Fut>(
@@ -667,63 +734,46 @@ where
     }
 }
 
-/// One request whose ID the handshake mints in the owner's current operation
-/// epoch; `announce` receives that ID before the request is sent.
-pub async fn call_announcing(
-    data_dir: &Path,
-    command: Command,
-    origin: Option<Origin>,
-    announce: &mut (dyn FnMut(&str) + Send),
-) -> Result<Response<Value>, ApiError> {
-    let endpoint = match environment_endpoint(data_dir)? {
-        Some(endpoint) => endpoint,
-        None => read_endpoint(data_dir).await?,
-    };
-    connect_with_capability(endpoint, command, None, origin, None, Some(announce))
+impl Client {
+    /// One request whose ID the handshake mints in the owner's current operation
+    /// epoch; `announce` receives that ID before the request is sent.
+    pub async fn call_announcing(
+        &self,
+        command: Command,
+        origin: Option<Origin>,
+        announce: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<Response<Value>, ApiError> {
+        let endpoint = self.endpoint().await?;
+        connect_with_capability(endpoint, command, None, origin, None, Some(announce))
+            .await
+            .map(|(_, response)| response)
+    }
+
+    /// Send a command only when the owner advertised the required capability in Welcome.
+    pub async fn call_requiring_capability(
+        &self,
+        command: Command,
+        operation_id: Option<String>,
+        origin: Option<Origin>,
+        capability: &str,
+    ) -> Result<Response<Value>, ApiError> {
+        let endpoint = self.endpoint().await?;
+        connect_with_capability(
+            endpoint,
+            command,
+            operation_id,
+            origin,
+            Some(capability),
+            None,
+        )
         .await
         .map(|(_, response)| response)
-}
-
-/// Send a command only when the owner advertised the required capability in Welcome.
-pub async fn call_requiring_capability(
-    data_dir: &Path,
-    command: Command,
-    operation_id: Option<String>,
-    origin: Option<Origin>,
-    capability: &str,
-) -> Result<Response<Value>, ApiError> {
-    let endpoint = match environment_endpoint(data_dir)? {
-        Some(endpoint) => endpoint,
-        None => read_endpoint(data_dir).await?,
-    };
-    connect_with_capability(
-        endpoint,
-        command,
-        operation_id,
-        origin,
-        Some(capability),
-        None,
-    )
-    .await
-    .map(|(_, response)| response)
-}
-
-tokio::task_local! {
-    static USE_PUBLISHED_ENDPOINT: ();
-}
-
-/// Scope a CLI dispatch to endpoint metadata in its explicitly selected directory.
-#[doc(hidden)]
-pub fn use_published_endpoint<R>(dispatch: impl FnOnce() -> R) -> R {
-    USE_PUBLISHED_ENDPOINT.sync_scope((), dispatch)
+    }
 }
 
 fn environment_endpoint(data_dir: &Path) -> Result<Option<Endpoint>, ApiError> {
     #[cfg(unix)]
     {
-        if USE_PUBLISHED_ENDPOINT.try_get().is_ok() {
-            return Ok(None);
-        }
         if std::env::var_os("SHELLBOY_DATA_DIR")
             .as_deref()
             .map(Path::new)
@@ -1110,11 +1160,22 @@ pub async fn shutdown_owner(
     data_dir: &Path,
     operation_id: Option<String>,
 ) -> Result<Response<Value>, ApiError> {
-    let endpoint = read_endpoint(data_dir).await?;
-    let command = Command::OwnerShutdown(crate::protocol::OwnerShutdownArgs {
-        instance_id: endpoint.instance_id.clone(),
-    });
-    connect(endpoint, command, operation_id, None).await
+    Client::published(data_dir.to_owned())
+        .shutdown(operation_id)
+        .await
+}
+
+impl Client {
+    pub async fn shutdown(
+        &self,
+        operation_id: Option<String>,
+    ) -> Result<Response<Value>, ApiError> {
+        let endpoint = self.endpoint().await?;
+        let command = Command::OwnerShutdown(crate::protocol::OwnerShutdownArgs {
+            instance_id: endpoint.instance_id.clone(),
+        });
+        connect(endpoint, command, operation_id, None).await
+    }
 }
 
 #[cfg(test)]

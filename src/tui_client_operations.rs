@@ -69,9 +69,10 @@ pub(super) async fn execute(
     }
     let data = absolute(&context.data_dir, &context.cwd);
     match operation {
-        ClientOperation::Docs(command) => {
-            Ok(crate::docs::read_from_owner(command, || Ok((data, None))).await)
-        }
+        ClientOperation::Docs(command) => Ok(crate::docs::read_from_owner(command, || {
+            Ok((crate::ipc::Client::inherited(data), None))
+        })
+        .await),
         ClientOperation::Config(command) => Ok(envelope(
             crate::config_setup::execute(command, context.config_path, Some(data), &context.cwd)
                 .await,
@@ -95,7 +96,13 @@ pub(super) async fn execute(
             // A UI action is not a model's authenticated shell origin. Exec keeps
             // its own per-step operation IDs.
             Ok(exec_response(
-                crate::exec_client::execute(options, &data, &context.cwd, None).await,
+                crate::exec_client::execute(
+                    options,
+                    &crate::ipc::Client::inherited(data),
+                    &context.cwd,
+                    None,
+                )
+                .await,
             ))
         }
     }

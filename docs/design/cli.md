@@ -9,7 +9,7 @@ Owner commands select `--data-dir` first, then the directory in an explicit
 that directory's published endpoint, without inheriting the socket or instance.
 With neither flag, inherited routing is the default. An explicit config selects
 a directory without adopting live settings. Cross-directory calls do not carry
-model Origin from the inherited owner.
+model Origin from the inherited owner. The resolver hands the client the directory and route together; the first endpoint selection also applies to follow-up requests and cancellation.
 Docs indexing passes the qualified directory to the registry and local RAG steps; embedding configuration is separate. Bundled-only Docs reads skip owner selection. Standalone startup and offline commands do not use inherited owner routing.
 
 

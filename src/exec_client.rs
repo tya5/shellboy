@@ -133,13 +133,13 @@ impl Failure {
         }
     }
 }
-struct Session {
-    data: PathBuf,
+struct Session<'a> {
+    client: &'a ipc::Client,
     origin: Option<Origin>,
     deadline: Instant,
     progress: Progress,
 }
-impl Session {
+impl Session<'_> {
     fn finish(&self, result: Option<String>, code: u8, status: &str, extra: Value) -> Outcome {
         let mut diagnostics = serde_json::to_value(&self.progress).expect("progress JSON");
         let fields = diagnostics.as_object_mut().expect("progress object");
@@ -158,8 +158,7 @@ impl Session {
         self.progress.stage = "connect";
         let response = timeout_at(
             self.deadline,
-            ipc::call(
-                &self.data,
+            self.client.call(
                 Command::ThreadList(ThreadListArgs {
                     count_only: false,
                     parent: None,
@@ -263,7 +262,7 @@ impl Session {
                 progress.create_operation_id = Some(operation.to_owned());
             }
         };
-        let response=timeout_at(self.deadline,ipc::call_announcing(&self.data,command,self.origin.clone(),&mut announce)).await
+        let response=timeout_at(self.deadline,self.client.call_announcing(command,self.origin.clone(),&mut announce)).await
             .map_err(|_|Failure::new(5,"timeout","Client deadline expired; inspect the reported IDs before resending; no target was stopped"))?.map_err(|error|if end_message_read {Failure::end_message_read(error)}else{Failure::api(error)})?;
         if !response.ok {
             let error = response.error.unwrap_or_else(|| {
@@ -868,7 +867,7 @@ fn contract(text: &str, schema: &Schema, mode: ResultMode) -> String {
 /// This client never starts an owner and never issues run stop/retry.
 pub async fn execute(
     options: ExecOptions,
-    data: &Path,
+    client: &ipc::Client,
     cwd: &Path,
     origin: Option<Origin>,
 ) -> Outcome {
@@ -883,7 +882,7 @@ pub async fn execute(
         };
     }
     let mut session = Session {
-        data: data.into(),
+        client,
         origin,
         deadline: Instant::now() + Duration::from_millis(options.timeout_ms),
         progress: Progress {
@@ -894,7 +893,7 @@ pub async fn execute(
     let result: Result<Outcome,Failure>=async {
         session.progress.stage = "resolve_ids";
         timeout_at(session.deadline, crate::cli::resolve_conversation_ids(
-            &session.data, session.origin.as_ref(), &mut session.progress.thread_id, &mut create.parent_thread_id,
+            session.client, session.origin.as_ref(), &mut session.progress.thread_id, &mut create.parent_thread_id,
         )).await.map_err(|_| Failure::new(5, "timeout", "Client execution deadline expired; no target was stopped"))?.map_err(Failure::api)?;
         session.connect().await?;
         session.verify_end_message_support().await?;
@@ -940,7 +939,7 @@ mod diagnostic_id_tests {
     #[tokio::test]
     async fn a_stage_that_never_reaches_the_handshake_reports_no_stale_ids() {
         let mut session = Session {
-            data: PathBuf::new(),
+            client: &ipc::Client::published(PathBuf::new()),
             origin: None,
             deadline: Instant::now(),
             progress: Progress {

@@ -2130,7 +2130,7 @@ async fn docs_index_exports_to_a_stable_generic_rag_source() {
             false,
             false,
             Some(root.join("config.toml")),
-            data.clone(),
+            shellboy::ipc::Client::published(data.clone()),
             root,
         )
     };

@@ -33,6 +33,14 @@ async fn explicit_owner_selection_overrides_inherited_route() {
         (
             Some(&first.loaded.data_dir),
             None,
+            false,
+            true,
+            "no published endpoint",
+            list,
+        ),
+        (
+            Some(&first.loaded.data_dir),
+            None,
             true,
             false,
             "first",
@@ -148,18 +156,43 @@ async fn explicit_owner_selection_overrides_inherited_route() {
             .await
             .expect("owner selection fixture did not complete");
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-        if expected == "stale" {
-            assert!(!output.status.success(), "{value}");
-            assert_eq!(value["error"]["code"], "protocol_mismatch");
-        } else {
-            assert!(output.status.success(), "{value}");
-            if args[0] == "thread" {
-                assert_eq!(value["result"]["owner"], expected);
+        match expected {
+            "stale" | "no published endpoint" => {
+                assert!(!output.status.success(), "{value}");
+                let code = if expected == "stale" {
+                    "protocol_mismatch"
+                } else {
+                    "app_not_running"
+                };
+                assert_eq!(value["error"]["code"], code);
+            }
+            _ => {
+                assert!(output.status.success(), "{value}");
+                if args[0] == "thread" {
+                    assert_eq!(value["result"]["owner"], expected);
+                }
             }
         }
     }
     first.shutdown().await.unwrap();
     second.shutdown().await.unwrap();
+}
+
+#[test]
+fn chat_owner_resolution_error_uses_stderr_and_input_exit() {
+    let root = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_shellboy"))
+        .arg("--config")
+        .arg(root.path().join("missing.toml"))
+        .arg("chat")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).trim_end(),
+        "Cannot resolve owner data directory"
+    );
 }
 
 #[test]
