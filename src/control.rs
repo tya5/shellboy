@@ -2486,6 +2486,8 @@ mod failure_tests {
 #[cfg(test)]
 mod ipc_admission_tests;
 
+#[cfg(test)]
+mod model_fixture;
 #[cfg(all(test, unix))]
 mod shell_lifecycle_tests;
 

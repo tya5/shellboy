@@ -1,6 +1,4 @@
-use super::shell_lifecycle_tests::{
-    answer, fixture, fixture_with_settings, incoming, rpc, start, tool,
-};
+use super::model_fixture::{answer, fixture, fixture_with_settings, incoming, rpc, start, tool};
 use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

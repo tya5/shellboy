@@ -1700,7 +1700,7 @@ base_url="http://127.0.0.1:1"
 
     #[tokio::test]
     async fn saved_history_wait_delivers_real_adoption_and_never_replays_its_row() {
-        use super::super::shell_lifecycle_tests::{answer, fixture, incoming, rpc, start};
+        use super::super::model_fixture::{answer, fixture, incoming, rpc, start};
         use crate::test_watchdog::watchdog;
 
         let (_root, owner, control, mut requests, server) = fixture().await;

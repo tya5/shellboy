@@ -2091,7 +2091,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn skipped_occurrences_each_reach_the_model_only_when_notify_is_set() {
-        use super::super::shell_lifecycle_tests::{answer, fixture, incoming, rpc};
+        use super::super::model_fixture::{answer, fixture, incoming, rpc};
         use crate::{
             app::DataOwner,
             protocol::{ScheduleAddArgs, ScheduleSetArgs, ThreadCreateArgs, ThreadTarget},
