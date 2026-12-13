@@ -1166,6 +1166,7 @@ impl Control {
         let include_reasoning_activity = args.include_reasoning_activity;
         let include_output = args.include_output;
         struct Page {
+            named_request_changes: Option<shellboy_protocol::event_reply::NamedRequestChanges>,
             history: Option<(
                 u64,
                 Arc<shellboy_protocol::history_reply::SelectedHistoryImage>,
@@ -1194,6 +1195,7 @@ impl Control {
             let [config_changed, index_changed, retention_changed] = page.marks;
             encode_result(
                 EventsWaitResult {
+                    named_request_changes: page.named_request_changes,
                     status: page.status,
                     change_cursor: cursor,
                     changes: page
@@ -1238,6 +1240,7 @@ impl Control {
         // Baselines and resynchronisation carry no change entries, marks or output.
         let snapshot = |status, head, text, reasoning_activity| Page {
             status,
+            named_request_changes: None,
             seq: head,
             changes: vec![],
             active_notices: Default::default(),
@@ -1283,6 +1286,9 @@ impl Control {
             args.thread_ids.iter().cloned().map(Some).collect()
         };
         let mut keys = vec![Key::Marks];
+        if let Some(name) = &args.named_request_recipient {
+            keys.extend([Key::NamedRequest(name.clone()), Key::NamedRequestFloor]);
+        }
         for thread in threads {
             keys.push(Key::Changed(thread.clone()));
             if include_text {
@@ -1319,7 +1325,7 @@ impl Control {
             let notified = subscription.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let (poll, summaries) =
+            let (poll, summaries, named_request_changes) =
                 self.change_clock
                     .poll_subscribed(after.seq, &args, &subscription);
             match poll {
@@ -1354,7 +1360,8 @@ impl Control {
                     attempt_ends,
                 }) => {
                     let marks = [config_changed, index_changed, retention_changed];
-                    let status = if !changes.is_empty()
+                    let status = if named_request_changes.is_some()
+                        || !changes.is_empty()
                         || marks.contains(&true)
                         || !output.is_empty()
                         || !recovery_transitions.is_empty()
@@ -1376,6 +1383,7 @@ impl Control {
                         let changed = status == EventsWaitStatus::Changed;
                         return result(Page {
                             status,
+                            named_request_changes,
                             seq: cursor,
                             changes: if changed { changes } else { vec![] },
                             active_notices,
@@ -1692,6 +1700,7 @@ base_url="http://127.0.0.1:1"
             include_reasoning_activity: false,
             include_output: false,
             history_thread_ids: Vec::new(),
+            named_request_recipient: None,
         };
         // Poll the production wait handler before submitting the mutation.
         let (result, _) = tokio::join!(biased;
@@ -1766,6 +1775,7 @@ base_url="http://127.0.0.1:1"
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                named_request_recipient: None,
             };
             let admitted = control.observe_events_wait_admission(wait.clone());
             let pending = tokio::spawn({
@@ -1798,6 +1808,138 @@ base_url="http://127.0.0.1:1"
             expected["active"] = json!(false);
             assert_eq!(image, &expected);
         }
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn named_request_wait_delivers_saved_membership_and_repairs_unoffered_changes() {
+        use super::super::model_fixture::{fixture, rpc};
+        use crate::protocol::{
+            Deliver, MessageAskArgs, MessageIgnoreArgs, MessageListArgs, Origin,
+        };
+
+        let (_root, owner, control, _model, server) = fixture().await;
+        let thread = rpc(
+            &control,
+            Command::ThreadCreate(ThreadCreateArgs {
+                agents: None,
+                connection: None,
+                cwd: None,
+                model: None,
+                effort: None,
+                parent_thread_id: None,
+            }),
+        )
+        .await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let origin = Origin {
+            instance_id: control.store.instance_id.clone(),
+            thread_id: thread,
+            run_id: "fixture-run".into(),
+            turn_id: "fixture-turn".into(),
+            execution_id: "fixture-execution".into(),
+            token: "fixture".into(),
+        };
+        let baseline = || {
+            rpc(
+                &control,
+                Command::MessageList(MessageListArgs {
+                    reply_state: None,
+                    owed_by_thread_id: None,
+                    asked_by_thread_id: None,
+                    to: Some("reviewer".into()),
+                    limit: 16,
+                    cursor: None,
+                    include_change_cursor: true,
+                }),
+            )
+        };
+        let ask = |name: &str| {
+            let args = MessageAskArgs {
+                answer_schema: None,
+                human: false,
+                sender_label: None,
+                thread_id: None,
+                to: Some(name.into()),
+                deliver: Deliver::Next,
+                text: "Choose a direction".into(),
+            };
+            let request = Request::new(
+                format!(
+                    "{}:{}",
+                    control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                Command::MessageAsk(args),
+            );
+            control.store.execute(request, Some(origin.clone()))
+        };
+        let wait = |page: &Value, name: &str, timeout_ms| EventsWaitArgs {
+            change_cursor: Some(page["change_cursor"].as_str().unwrap().into()),
+            thread_ids: vec![],
+            timeout_ms,
+            include_text: false,
+            include_reasoning_activity: false,
+            include_output: false,
+            history_thread_ids: vec![],
+            named_request_recipient: Some(name.into()),
+        };
+        let arm = |args: EventsWaitArgs| {
+            let admitted = control.observe_events_wait_admission(args.clone());
+            let pending = tokio::spawn({
+                let control = control.clone();
+                async move { rpc(&control, Command::EventsWait(args)).await }
+            });
+            (admitted, pending)
+        };
+        let empty = baseline().await;
+        let (admitted, pending) = arm(wait(&empty, "reviewer", 30_000));
+        admitted.await.unwrap();
+        let request = ask("reviewer").await.unwrap().result;
+        let message = request["message_id"].as_str().unwrap();
+        let page = pending.await.unwrap();
+        let listed = baseline().await;
+        assert_eq!(
+            page["named_request_changes"],
+            json!({"gap":false,"facts":[{
+                "recipient":"reviewer","message_id":message,"disposition":"pending","row":listed["items"][0]
+            }]})
+        );
+        let unrelated = rpc(&control, Command::EventsWait(wait(&empty, "other", 0))).await;
+        assert!(unrelated.get("named_request_changes").is_none());
+
+        let (admitted, pending) = arm(wait(&listed, "reviewer", 30_000));
+        admitted.await.unwrap();
+        rpc(
+            &control,
+            Command::MessageIgnore(MessageIgnoreArgs {
+                message_id: message.into(),
+            }),
+        )
+        .await;
+        let page = pending.await.unwrap();
+        assert_eq!(
+            page["named_request_changes"],
+            json!({"gap":false,"facts":[{
+                "recipient":"reviewer","message_id":message,"disposition":"ignored"
+            }]})
+        );
+        let new = ask("reviewer").await.unwrap().result;
+        let missed = rpc(&control, Command::EventsWait(wait(&page, "reviewer", 0))).await;
+        assert_eq!(missed["named_request_changes"], json!({"gap":true}));
+        let repaired = baseline().await;
+        assert_eq!(repaired["items"].as_array().unwrap().len(), 1);
+        assert_eq!(repaired["items"][0]["message_id"], new["message_id"]);
+        let quiet = rpc(
+            &control,
+            Command::EventsWait(wait(&repaired, "reviewer", 0)),
+        )
+        .await;
+        assert!(quiet.get("named_request_changes").is_none());
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         server.abort();
@@ -2068,6 +2210,7 @@ base_url="http://127.0.0.1:1"
             include_reasoning_activity: true,
             include_output: false,
             history_thread_ids: vec![thread.clone()],
+            named_request_recipient: None,
         };
         let live = rpc(
             &control,

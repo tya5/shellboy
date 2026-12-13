@@ -94,8 +94,38 @@ fn count_sql(index: &str, predicate: &str) -> String {
 
 fn list_sql(index: &str, state: &str, predicate: &str) -> String {
     format!(
-        "SELECT r.created_at,r.id,r.message_node_id,r.target_thread_id,json_extract(r.result_json,'$.ask_name'),r.sender_json,n.payload_json,json_extract(r.result_json,'$.reply'),json_extract(r.result_json,'$.answer_schema') FROM receipt r INDEXED BY {index} LEFT JOIN node n ON n.id=r.message_node_id WHERE {state} AND {predicate} AND (r.created_at,r.id)>(?2,?3) ORDER BY r.created_at,r.id LIMIT ?4",
+        "SELECT {INBOX_COLUMNS} FROM receipt r INDEXED BY {index} LEFT JOIN node n ON n.id=r.message_node_id WHERE {state} AND {predicate} AND (r.created_at,r.id)>(?2,?3) ORDER BY r.created_at,r.id LIMIT ?4",
     )
+}
+
+pub(super) const INBOX_COLUMNS: &str = "r.created_at,r.id,r.message_node_id,r.target_thread_id,json_extract(r.result_json,'$.ask_name'),r.sender_json,n.payload_json,json_extract(r.result_json,'$.reply'),json_extract(r.result_json,'$.answer_schema')";
+
+pub(super) fn inbox_row(
+    row: &rusqlite::Row<'_>,
+    include_order: bool,
+) -> rusqlite::Result<(String, String, Value)> {
+    let time: String = row.get(0)?;
+    let id: String = row.get(1)?;
+    let thread: String = row.get(3)?;
+    let name: Option<String> = row.get(4)?;
+    let sender = crate::protocol::sender::from_saved(Some(&row.get::<_, String>(5)?));
+    let payload: Option<String> = row.get(6)?;
+    let excerpt = payload
+        .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+        .map(|v| crate::history::conversation_excerpt(&v, 512))
+        .unwrap_or_default();
+    let mut item = json!({"message_id":row.get::<_,String>(2)?,"created_at":time,"asked_by":model_thread_identity(&sender),"sender":sender,"recipient":match name {Some(name)=>json!({"kind":"name","name":name}),None=>json!({"kind":"thread","thread_id":thread})},"reply":row.get::<_,Option<String>>(7)?.and_then(|v|serde_json::from_str::<Value>(&v).ok()),"excerpt":crate::plain_text::sanitize_plain(excerpt.lines().next().unwrap_or(""),0).0});
+    if let Some(schema) = row
+        .get::<_, Option<String>>(8)?
+        .and_then(|v| serde_json::from_str::<serde_json::Map<String, Value>>(&v).ok())
+    {
+        item["answer_schema"] = json!(schema);
+    }
+    if include_order {
+        item["thread_id"] = json!(thread);
+        item["order_key"] = json!([time, id]);
+    }
+    Ok((time, id, item))
 }
 
 /// Open duties this Thread owes that wait on its own ask, on the owed-direction index.
@@ -209,7 +239,7 @@ pub(super) fn list_asks(
     args: &crate::protocol::MessageListArgs,
 ) -> Result<crate::protocol::MessageListPage, crate::protocol::ApiError> {
     use crate::protocol::{
-        ApiError, ErrorCode, MessageListFilters, MessageListReplyState, PageCursor, RecordPage,
+        ApiError, ErrorCode, MessageListFilters, MessageListPage, MessageListReplyState, PageCursor,
     };
     let reply_state = args.reply_state.unwrap_or(MessageListReplyState::Awaiting);
     let owed_by = args.owed_by_thread_id.as_deref();
@@ -284,17 +314,9 @@ pub(super) fn list_asks(
             params.push(value);
         }
         stmt.query_map(params.as_slice(), |row| {
-            let time: String = row.get(0)?;
-            let id: String = row.get(1)?;
-            let thread: String = row.get(3)?;
-            let name: Option<String> = row.get(4)?;
-            let sender = crate::protocol::sender::from_saved(Some(&row.get::<_,String>(5)?));
-            let payload: Option<String> = row.get(6)?;
-            let excerpt = payload.and_then(|v|serde_json::from_str::<Value>(&v).ok()).map(|v|crate::history::conversation_excerpt(&v,512)).unwrap_or_default();
-            let mut item = json!({"message_id":row.get::<_,String>(2)?,"created_at":time,"asked_by":model_thread_identity(&sender),"sender":sender,"recipient":match name {Some(name)=>json!({"kind":"name","name":name}),None=>json!({"kind":"thread","thread_id":thread})},"reply":row.get::<_,Option<String>>(7)?.and_then(|v|serde_json::from_str::<Value>(&v).ok()),"excerpt":crate::plain_text::sanitize_plain(excerpt.lines().next().unwrap_or(""),0).0});
-            if let Some(schema) = row.get::<_,Option<String>>(8)?.and_then(|v| serde_json::from_str::<serde_json::Map<String, Value>>(&v).ok()) { item["answer_schema"] = json!(schema); }
-            Ok((time,id,item))
-        })?.collect()
+            inbox_row(row, args.include_change_cursor)
+        })?
+        .collect()
     };
     let mut rows = read().map_err(|error| crate::app::storage_error(error.into()))?;
     let next_cursor = if rows.len() > args.limit as usize {
@@ -315,17 +337,18 @@ pub(super) fn list_asks(
     } else {
         None
     };
-    Ok(RecordPage::new(
-        args.limit,
-        MessageListFilters {
+    Ok(MessageListPage {
+        limit: args.limit,
+        filters: MessageListFilters {
             reply_state: args.reply_state,
             owed_by_thread_id: args.owed_by_thread_id.clone(),
             asked_by_thread_id: args.asked_by_thread_id.clone(),
             to_omitted: args.to.is_some(),
         },
-        rows.into_iter().map(|(_, _, item)| item).collect(),
+        items: rows.into_iter().map(|(_, _, item)| item).collect(),
         next_cursor,
-    ))
+        change_cursor: None,
+    })
 }
 
 pub(crate) fn pending_duty_ids(
@@ -476,6 +499,14 @@ impl super::db::Store {
                 "reply state changed",
             ));
         }
+        result
+            .named_requests
+            .changed(
+                tx,
+                message,
+                shellboy_protocol::event_reply::NamedRequestDisposition::Ignored,
+            )
+            .map_err(sql)?;
         tx.execute(
             "UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",
             params![thread, at],
@@ -642,8 +673,16 @@ impl super::db::Store {
                 .map_err(sql)?;
             let mut keys = Vec::new();
             let mut changed_threads = Vec::new();
-            deleted_sender_receipt_tx(tx, &receipt, at, &mut keys, &mut changed_threads)
-                .map_err(sql)?;
+            let mut named_requests = super::named_requests::Batch::default();
+            deleted_sender_receipt_tx(
+                tx,
+                &receipt,
+                at,
+                &mut keys,
+                &mut changed_threads,
+                &mut named_requests,
+            )
+            .map_err(sql)?;
             tx.execute(
                 "UPDATE app_meta SET value=CAST(value AS INTEGER)+1 WHERE key='root_revision'",
                 [],
@@ -652,6 +691,7 @@ impl super::db::Store {
             return Ok(super::db::MutationResult {
                 wait_keys: keys,
                 changed_threads,
+                named_requests,
                 committed_error: Some(
                     ApiError::new(ErrorCode::InvalidState, "reply sender Thread was deleted")
                         .details(json!({"reason":"sender_deleted","reply_state":"cancelled"})),
@@ -724,6 +764,16 @@ impl super::db::Store {
                 ErrorCode::InvalidState,
                 "reply state changed",
             ));
+        }
+        if saved["to_human"] == true {
+            result
+                .named_requests
+                .changed(
+                    tx,
+                    message_id,
+                    shellboy_protocol::event_reply::NamedRequestDisposition::Replied,
+                )
+                .map_err(sql)?;
         }
         if let Some(asker) = target {
             // The answer was just delivered to the asker's live Run (or a new one).
@@ -1133,6 +1183,7 @@ pub(crate) fn deleted_threads_tx(
     at: &str,
     keys: &mut Vec<Key>,
     committed: &mut Vec<String>,
+    named_requests: &mut super::named_requests::Batch,
 ) -> rusqlite::Result<Vec<String>> {
     let mut wakes = std::collections::BTreeSet::new();
     let mut budget = crate::protocol::MAX_SYNC_DELETION_REPLY_DUTIES as usize;
@@ -1153,6 +1204,7 @@ pub(crate) fn deleted_threads_tx(
         budget = budget.saturating_sub(rows.len());
         for (message, sender, saved) in rows {
             if db.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','recipient_deleted','$.reply.at',?2),updated_at=?2 WHERE message_node_id=?1 AND ", open_reply!("")),params![message,at])? == 1 {
+                named_requests.changed(db, &message, shellboy_protocol::event_reply::NamedRequestDisposition::RecipientDeleted)?;
                 keys.push(Key::Reply(message.clone()));
                 let saved: Value = serde_json::from_str(&saved)
                     .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
@@ -1175,6 +1227,7 @@ pub(crate) fn deleted_recipient_receipt_tx(
     at: &str,
     keys: &mut Vec<Key>,
     committed: &mut Vec<String>,
+    named_requests: &mut super::named_requests::Batch,
 ) -> rusqlite::Result<Option<String>> {
     let row: Option<(String, String, String, String, String)> = db.query_row(
         concat!("SELECT r.message_node_id,r.sender_json,r.target_thread_id,COALESCE(r.result_json,'{}'),r.path_admission FROM receipt r JOIN thread t ON t.id=r.target_thread_id WHERE r.id=?1 AND ", open_reply!("r."), " AND t.deleted_at IS NOT NULL"),
@@ -1186,6 +1239,7 @@ pub(crate) fn deleted_recipient_receipt_tx(
     };
     let mut wake = None;
     if db.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','recipient_deleted','$.reply.at',?2),updated_at=?2 WHERE id=?1 AND ", open_reply!("")), params![receipt, at])? == 1 {
+        named_requests.changed(db, &message, shellboy_protocol::event_reply::NamedRequestDisposition::RecipientDeleted)?;
         keys.push(Key::Reply(message.clone()));
         let saved: Value = serde_json::from_str(&saved)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
@@ -1208,6 +1262,7 @@ pub(crate) fn deleted_sender_receipt_tx(
     at: &str,
     keys: &mut Vec<Key>,
     committed: &mut Vec<String>,
+    named_requests: &mut super::named_requests::Batch,
 ) -> rusqlite::Result<()> {
     let row: Option<(String,String,String,String)> = db.query_row(
         concat!("SELECT r.message_node_id,r.target_thread_id,r.sender_json,r.path_admission FROM receipt r WHERE r.id=?1 AND ", open_reply!("r."), " AND json_extract(r.sender_json,'$.kind')='model' AND EXISTS(SELECT 1 FROM thread s WHERE s.id=json_extract(r.sender_json,'$.thread_id') AND s.deleted_at IS NOT NULL) AND EXISTS(SELECT 1 FROM thread t WHERE t.id=r.target_thread_id AND t.deleted_at IS NULL)"),
@@ -1218,6 +1273,7 @@ pub(crate) fn deleted_sender_receipt_tx(
     };
     let actor = json!({"kind":"thread_deletion","thread_id":crate::protocol::sender::from_saved(Some(&sender)).thread_id});
     if db.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json(?2)),updated_at=?3 WHERE id=?1 AND ", open_reply!("")),params![receipt,json!({"state":"cancelled","at":at,"cancelled_by":actor,"cancel_reason":"sender_deleted"}).to_string(),at])? == 1 {
+        named_requests.changed(db, &message, shellboy_protocol::event_reply::NamedRequestDisposition::Cancelled)?;
         keys.push(Key::Reply(message.clone()));
         if admission == "admitted" { cancelled_notice_tx(db,&target,&message,at)?; }
         db.execute("UPDATE thread SET revision=revision+1 WHERE id=?1", [&target])?;
@@ -1524,16 +1580,25 @@ mod tests {
             "now",
             &mut Vec::new(),
             &mut Vec::new(),
+            &mut Default::default(),
         )
         .unwrap();
-        deleted_recipient_receipt_tx(&tx, "gc-question", "now", &mut Vec::new(), &mut Vec::new())
-            .unwrap();
+        deleted_recipient_receipt_tx(
+            &tx,
+            "gc-question",
+            "now",
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut Default::default(),
+        )
+        .unwrap();
         deleted_sender_receipt_tx(
             &tx,
             "sender-question",
             "now",
             &mut Vec::new(),
             &mut Vec::new(),
+            &mut Default::default(),
         )
         .unwrap();
         assert!(

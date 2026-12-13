@@ -20,6 +20,7 @@ pub(crate) fn cancel_tx(
     caller: Option<&Origin>,
     at: &str,
     keys: &mut Vec<super::wait::wakes::Key>,
+    named_requests: &mut super::named_requests::Batch,
 ) -> Result<(MessageCancelResult, Vec<String>), StorageError> {
     use MessageCancelOutcome::*;
     let actor = caller
@@ -107,6 +108,13 @@ pub(crate) fn cancel_tx(
                 !to_human,
                 &mut changed,
             )? {
+                if to_human {
+                    named_requests.changed(
+                        tx,
+                        message,
+                        shellboy_protocol::event_reply::NamedRequestDisposition::Cancelled,
+                    )?;
+                }
                 keys.push(super::wait::wakes::Key::Reply(message.clone()));
                 item.outcome = ReplyCancelled;
                 if !changed.contains(&thread) {
@@ -168,6 +176,13 @@ pub(crate) fn cancel_tx(
         if reply_cancelled_before_archive
             || super::reply::cancel_reply_tx(tx, &thread, message, at, &actor, false, &mut changed)?
         {
+            if to_human {
+                named_requests.changed(
+                    tx,
+                    message,
+                    shellboy_protocol::event_reply::NamedRequestDisposition::Cancelled,
+                )?;
+            }
             keys.push(super::wait::wakes::Key::Reply(message.clone()));
         }
         if state == "accepted" {

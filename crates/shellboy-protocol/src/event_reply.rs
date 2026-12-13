@@ -80,4 +80,23 @@ record!(EventAttemptEnd {
     #[serde(default, skip_serializing_if = "Option::is_none")] output_limit: Option<AttemptOutputLimit>,
     seq: u64
 });
-record!(EventsWaitResult { status: EventsWaitStatus, change_cursor: String, changes: Vec<EventChange>, more: bool, config_changed: bool, index_changed: bool, retention_changed: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] recovery_transitions: Vec<EventRecoveryTransition>, #[serde(default, skip_serializing_if="Vec::is_empty")] shell_placement_changes: Vec<EventShellPlacementChange>, #[serde(default, skip_serializing_if="Option::is_none")] live_text: Option<Vec<EventLiveText>>, #[serde(default, skip_serializing_if="Option::is_none")] attempt_ends: Option<Vec<EventAttemptEnd>>, #[serde(default, skip_serializing_if="Option::is_none")] output: Option<Vec<EventOutput>>, #[serde(default)] reasoning_activity: Vec<EventReasoningActivity> });
+states!(NamedRequestDisposition {
+    Pending => "pending", Replied => "replied", Ignored => "ignored",
+    Cancelled => "cancelled", RecipientDeleted => "recipient_deleted"
+});
+
+record!(NamedRequestFact {
+    recipient: String,
+    message_id: String,
+    disposition: NamedRequestDisposition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    row: Option<serde_json::Value>
+});
+
+record!(NamedRequestChanges {
+    gap: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    facts: Vec<NamedRequestFact>
+});
+
+record!(EventsWaitResult { #[serde(default, skip_serializing_if="Option::is_none")] named_request_changes: Option<NamedRequestChanges>, status: EventsWaitStatus, change_cursor: String, changes: Vec<EventChange>, more: bool, config_changed: bool, index_changed: bool, retention_changed: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] recovery_transitions: Vec<EventRecoveryTransition>, #[serde(default, skip_serializing_if="Vec::is_empty")] shell_placement_changes: Vec<EventShellPlacementChange>, #[serde(default, skip_serializing_if="Option::is_none")] live_text: Option<Vec<EventLiveText>>, #[serde(default, skip_serializing_if="Option::is_none")] attempt_ends: Option<Vec<EventAttemptEnd>>, #[serde(default, skip_serializing_if="Option::is_none")] output: Option<Vec<EventOutput>>, #[serde(default)] reasoning_activity: Vec<EventReasoningActivity> });

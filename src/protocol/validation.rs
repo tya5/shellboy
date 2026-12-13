@@ -737,6 +737,9 @@ impl ValidateArgument for EventsWaitArgs {
                 ));
             }
         }
+        if let Some(name) = &self.named_request_recipient {
+            validate_recipient_name(name)?;
+        }
         Ok(())
     }
 }
@@ -1488,6 +1491,18 @@ impl Validate for Command {
                 if a.owed_by_thread_id.is_some() && a.to.is_some() {
                     return Err(invalid(
                         "owed_by_thread_id selects unnamed duties and cannot be combined with to",
+                    ));
+                }
+                if a.include_change_cursor
+                    && (a.to.is_none()
+                        || a.asked_by_thread_id.is_some()
+                        || a.owed_by_thread_id.is_some()
+                        || a.cursor.is_some()
+                        || a.reply_state
+                            .is_some_and(|state| state != MessageListReplyState::Awaiting))
+                {
+                    return Err(invalid(
+                        "a change cursor requires the first page of a named awaiting Inbox",
                     ));
                 }
                 if let Some(name) = a.to.as_deref() {

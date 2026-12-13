@@ -236,6 +236,7 @@ impl Fixture {
                     && swallow.load(std::sync::atomic::Ordering::SeqCst)
                 {
                     let result = EventsWaitResult {
+                        named_request_changes: None,
                         status: EventsWaitStatus::Timeout,
                         change_cursor: cursor,
                         changes: vec![],
@@ -260,6 +261,7 @@ impl Fixture {
                     && resync.swap(false, std::sync::atomic::Ordering::SeqCst)
                 {
                     let result = EventsWaitResult {
+                        named_request_changes: None,
                         status: EventsWaitStatus::ResyncRequired,
                         change_cursor: EventCursor {
                             v: 1,

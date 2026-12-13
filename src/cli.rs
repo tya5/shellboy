@@ -2933,6 +2933,7 @@ impl Cli {
                     C::MessageRecipients(wire::MessageRecipientsArgs { limit, cursor })
                 }
                 MessageCommand::List(a) => C::MessageList(wire::MessageListArgs {
+                    include_change_cursor: false,
                     reply_state: a.reply_state,
                     owed_by_thread_id: a.owed_by_thread_id,
                     asked_by_thread_id: a.asked_by_thread_id,
@@ -3071,6 +3072,7 @@ impl Cli {
                 include_reasoning_activity: a.reasoning_activity,
                 include_output: a.output,
                 history_thread_ids: Vec::new(),
+                named_request_recipient: None,
             }),
             CliCommand::File {
                 command: FileCommand::Read(options),

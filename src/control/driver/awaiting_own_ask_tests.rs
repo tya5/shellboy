@@ -329,6 +329,7 @@ async fn ask_back_keeps_duty_open_and_the_answering_run_owes_it_once() {
         let listed = f
             .execute(
                 Command::MessageList(MessageListArgs {
+                    include_change_cursor: false,
                     reply_state: None,
                     owed_by_thread_id: Some("worker".into()),
                     asked_by_thread_id: None,
@@ -417,6 +418,7 @@ async fn ask_back_keeps_duty_open_and_the_answering_run_owes_it_once() {
         let ignored = f
             .execute(
                 Command::MessageList(MessageListArgs {
+                    include_change_cursor: false,
                     reply_state: Some(crate::protocol::MessageListReplyState::Ignored),
                     owed_by_thread_id: Some("worker".into()),
                     asked_by_thread_id: None,

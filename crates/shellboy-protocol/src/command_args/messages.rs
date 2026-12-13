@@ -6,7 +6,7 @@ args!(MessageRecipientsArgs {
     #[serde(default = "list_limit")] limit: u32,
     #[serde(default)] cursor: Option<String>,
 });
-args!(MessageListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] reply_state: Option<MessageListReplyState>, #[serde(default)] owed_by_thread_id: Option<String>, #[serde(default)] asked_by_thread_id: Option<String>, #[serde(default)] to: Option<String>, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
+args!(MessageListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] reply_state: Option<MessageListReplyState>, #[serde(default)] owed_by_thread_id: Option<String>, #[serde(default)] asked_by_thread_id: Option<String>, #[serde(default)] to: Option<String>, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_change_cursor: bool });
 args!(MessageAskArgs {
     #[serde(default, skip_serializing_if = "is_false")] human: bool,
     /// Self-asserted sender name; at most 64 Unicode characters, without controls or line separators.
@@ -83,7 +83,7 @@ args!(MessageTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_thread_id: Option<String>,
 });
-args!(EventsWaitArgs { #[serde(default, skip_serializing_if="Option::is_none")] change_cursor: Option<String>, #[serde(default, skip_serializing_if="Vec::is_empty")] thread_ids: Vec<String>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_text: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_reasoning_activity: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_output: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] history_thread_ids: Vec<String> });
+args!(EventsWaitArgs { #[serde(default, skip_serializing_if="Option::is_none")] change_cursor: Option<String>, #[serde(default, skip_serializing_if="Vec::is_empty")] thread_ids: Vec<String>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_text: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_reasoning_activity: bool, #[serde(default, skip_serializing_if="std::ops::Not::not")] include_output: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] history_thread_ids: Vec<String>, #[serde(default, skip_serializing_if="Option::is_none")] named_request_recipient: Option<String> });
 args!(WaitArgs { conditions: Vec<WaitCondition>, #[serde(default = "timeout_ms")] timeout_ms: u64, #[serde(default, skip_serializing_if="Option::is_none")] settlement_cursor: Option<String> });
 
 /// Message delivery timing; `Complete` is Revisit.

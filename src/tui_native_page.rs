@@ -38,6 +38,7 @@ async fn human_duties(
 ) -> Result<Vec<ReplyTarget>, ApiError> {
     let page: crate::protocol::RecordPage<Value, Value> = owner
         .call(Command::MessageList(MessageListArgs {
+            include_change_cursor: false,
             reply_state: None,
             owed_by_thread_id: None,
             asked_by_thread_id: Some(thread.to_owned()),

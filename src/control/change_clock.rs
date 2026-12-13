@@ -22,7 +22,7 @@ use shellboy_protocol::event_reply::EventOutput;
 use shellboy_protocol::event_reply::EventReasoningActivity;
 use shellboy_protocol::event_reply::EventRecoveryTransition;
 use shellboy_protocol::event_reply::EventShellPlacementChange;
-use shellboy_protocol::event_reply::EventTextDelta;
+use shellboy_protocol::event_reply::{EventTextDelta, NamedRequestChanges};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, Mutex},
@@ -57,7 +57,8 @@ const BASE_EVENT_BYTES: usize = MAX_LIVE_TEXT_ATTEMPTS
     * JSON_WORST_EXPANSION
     + MAX_EVENT_CHANGES * MAX_SUMMARY_BYTES
     + 1024 * 1024;
-const MAX_EVENT_HISTORY_BYTES: usize = MAX_FRAME_BYTES - BASE_EVENT_BYTES;
+const MAX_EVENT_HISTORY_BYTES: usize =
+    MAX_FRAME_BYTES - BASE_EVENT_BYTES - super::named_requests::MAX_NAMED_BYTES;
 
 struct Delta {
     seq: u64,
@@ -107,6 +108,9 @@ struct Inner {
     retention_changed_seq: Option<u64>,
     by_thread: HashMap<String, u64>,
     by_seq: BTreeMap<u64, String>,
+    named_by_recipient: HashMap<String, (u64, u64)>,
+    named_by_seq: BTreeMap<(u64, String), ()>,
+    named_floor: u64,
     // When the latest Thread notice preserves membership, remember the last relevant mark.
     active_before_notice: HashMap<String, u64>,
     /// Latest committed-output sequence per execution, with its Thread.
@@ -357,6 +361,24 @@ impl ChangeClock {
         self.record_with_history(threads, project, None, None, None, || None);
     }
 
+    pub(crate) fn record_committed_named<'a>(
+        &self,
+        threads: impl IntoIterator<Item = &'a str>,
+        project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
+        db: &rusqlite::Connection,
+        batch: &super::named_requests::Batch,
+    ) {
+        self.record_effects(
+            threads,
+            project,
+            None,
+            None,
+            None,
+            || None,
+            Some((db, batch)),
+        );
+    }
+
     pub(super) fn record_committed_recovery(
         &self,
         thread: &str,
@@ -368,18 +390,41 @@ impl ChangeClock {
     pub(super) fn record_with_history<'a>(
         &self,
         threads: impl IntoIterator<Item = &'a str>,
-        mut project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
+        project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
         recovery_thread: Option<&str>,
         history_thread: Option<&str>,
         saved_reply: Option<SavedReplyEnd<'_>>,
         project_history: impl FnOnce() -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
     ) {
+        self.record_effects(
+            threads,
+            project,
+            recovery_thread,
+            history_thread,
+            saved_reply,
+            project_history,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_effects<'a>(
+        &self,
+        threads: impl IntoIterator<Item = &'a str>,
+        mut project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
+        recovery_thread: Option<&str>,
+        history_thread: Option<&str>,
+        saved_reply: Option<SavedReplyEnd<'_>>,
+        project_history: impl FnOnce() -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
+        named: Option<(&rusqlite::Connection, &super::named_requests::Batch)>,
+    ) {
         let mut seen = std::collections::HashSet::new();
         let changes: Vec<_> = threads.into_iter().filter(|id| seen.insert(*id)).collect();
-        if changes.is_empty() {
+        let named = named.filter(|(_, batch)| !batch.recipients().is_empty());
+        if changes.is_empty() && named.is_none() {
             return;
         }
-        let (audience, selected, history) = {
+        let (audience, selected, history, named_audience) = {
             let inner = self.lock();
             // If this unit overruns the clock horizon, these waiters will resync.
             let recovery =
@@ -403,7 +448,28 @@ impl ChangeClock {
                             });
                     (!audience.is_empty()).then_some((thread, audience))
                 });
-            (audience, selected, history)
+            let named_audience = named
+                .into_iter()
+                .flat_map(|(_, batch)| batch.recipients())
+                .filter_map(|name| {
+                    let readers = self
+                        .wakes
+                        .named_audience(name, |after, text, filter, output| {
+                            let (cutoff, more) = inner.page_cutoff(after, filter, output, None);
+                            !more
+                                && !inner.cursor_expired(after, text)
+                                && !inner.splits_membership_fact(after, cutoff, filter)
+                                && after >= inner.named_floor
+                                && inner
+                                    .named_by_recipient
+                                    .get(name)
+                                    .is_none_or(|(seq, _)| *seq <= after)
+                                && changes.len() < MAX_EVENT_CHANGES
+                        });
+                    (!readers.is_empty()).then_some((name, readers))
+                })
+                .collect::<Vec<_>>();
+            (audience, selected, history, named_audience)
         };
         // No SQLite I/O under either lock. Recheck coverage before offering.
         let offered: Vec<_> = selected
@@ -420,6 +486,13 @@ impl ChangeClock {
                 <= MAX_EVENT_HISTORY_BYTES.min(crate::history::items::NODE_SOURCE_BYTES))
             .then(|| (thread, audience, Arc::new(image)))
         });
+        let named_offers: Vec<_> = named_audience
+            .into_iter()
+            .filter_map(|(name, readers)| {
+                let (db, batch) = named?;
+                Some((name, readers, Arc::new(batch.offer(db, name)?)))
+            })
+            .collect();
         let mut inner = self.lock();
         let old_floor = inner.floor;
         let mut keys = vec![Key::Changed(None)];
@@ -461,6 +534,46 @@ impl ChangeClock {
                 self.mark_recovery(&mut inner, id, seq);
             }
             keys.push(Key::Changed(Some(id.into())));
+        }
+        if let Some((_, batch)) = named {
+            inner.seq += 1;
+            let seq = inner.seq;
+            let old_named_floor = inner.named_floor;
+            for name in batch.recipients() {
+                let previous = inner
+                    .named_by_recipient
+                    .get(name)
+                    .map_or(0, |(seq, _)| *seq);
+                inner
+                    .named_by_recipient
+                    .insert(name.clone(), (seq, previous));
+                inner.named_by_seq.remove(&(previous, name.clone()));
+                inner.named_by_seq.insert((seq, name.clone()), ());
+                keys.push(Key::NamedRequest(name.clone()));
+            }
+            while inner.named_by_recipient.len() > self.cap {
+                let Some(((at, name), ())) = inner.named_by_seq.pop_first() else {
+                    break;
+                };
+                inner.named_by_recipient.remove(&name);
+                inner.named_floor = inner.named_floor.max(at);
+            }
+            if inner.named_floor != old_named_floor {
+                keys.push(Key::NamedRequestFloor);
+            }
+            for (name, readers, page) in named_offers {
+                if let Some(&(at, previous)) = inner.named_by_recipient.get(name) {
+                    self.wakes
+                        .offer_named(readers, at, page, |after, text, filter, output| {
+                            let (cutoff, _) = inner.page_cutoff(after, filter, output, None);
+                            at <= cutoff
+                                && previous <= after
+                                && after >= inner.named_floor
+                                && !inner.cursor_expired(after, text)
+                                && !inner.splits_membership_fact(after, cutoff, filter)
+                        });
+                }
+            }
         }
         let rows: KeyedSummaries = offered
             .into_iter()
@@ -1186,7 +1299,7 @@ impl ChangeClock {
         after: u64,
         args: &crate::protocol::EventsWaitArgs,
         subscription: &super::wait::wakes::Subscription,
-    ) -> (Option<Poll>, SummaryOffers) {
+    ) -> (Option<Poll>, SummaryOffers, Option<NamedRequestChanges>) {
         let inner = self.lock();
         let poll = inner.poll(
             after,
@@ -1214,7 +1327,26 @@ impl ChangeClock {
         } else {
             offers.clear();
         }
-        (poll, offers)
+        let named = args.named_request_recipient.as_ref().and_then(|name| {
+            let Some(Poll::Ready { cursor, .. }) = &poll else {
+                return None;
+            };
+            let gap = || NamedRequestChanges {
+                gap: true,
+                facts: vec![],
+            };
+            if after < inner.named_floor {
+                return Some(gap());
+            }
+            let &(latest, previous) = inner.named_by_recipient.get(name)?;
+            if previous > after {
+                // Do not cross an earlier mark while its coalesced successor is off-page.
+                return Some(gap());
+            }
+            (after < latest && latest <= *cursor)
+                .then(|| subscription.named_snapshot(latest).unwrap_or_else(gap))
+        });
+        (poll, offers, named)
     }
 }
 
@@ -2670,6 +2802,7 @@ mod tests {
             panic!("expected ready")
         };
         let reply = serde_json::to_vec(&shellboy_protocol::event_reply::EventsWaitResult {
+            named_request_changes: None,
             status: shellboy_protocol::event_reply::EventsWaitStatus::Changed,
             change_cursor: "c".repeat(MAX_OPAQUE_TOKEN_BYTES),
             changes: changes
@@ -2717,6 +2850,7 @@ mod tests {
                     include_text,
                     include_output: false,
                     history_thread_ids: Vec::new(),
+                    named_request_recipient: None,
                     include_reasoning_activity: false,
                 })
             };
@@ -2785,6 +2919,7 @@ mod tests {
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                named_request_recipient: None,
             })
         };
         let changed = control.changed.notified();
@@ -2840,6 +2975,7 @@ mod tests {
                     include_reasoning_activity: false,
                     include_output: false,
                     history_thread_ids: Vec::new(),
+                    named_request_recipient: None,
                 }),
             )
         };
@@ -2882,6 +3018,7 @@ mod tests {
                     include_reasoning_activity: false,
                     include_output: false,
                     history_thread_ids: Vec::new(),
+                    named_request_recipient: None,
                 }),
             )
         };
@@ -2923,6 +3060,7 @@ mod tests {
                     include_reasoning_activity: true,
                     include_output: false,
                     history_thread_ids: Vec::new(),
+                    named_request_recipient: None,
                 }),
             )
         };
@@ -2985,6 +3123,7 @@ mod tests {
                     include_reasoning_activity: false,
                     include_output: false,
                     history_thread_ids: Vec::new(),
+                    named_request_recipient: None,
                 }),
             )
         };

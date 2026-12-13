@@ -115,6 +115,7 @@ pub(crate) fn draft_send_fingerprint(
 
 #[derive(Debug, Clone, Default)]
 pub struct MutationResult {
+    pub(super) named_requests: super::named_requests::Batch,
     pub(super) wait_keys: Vec<super::wait::wakes::Key>,
     /// A committed lifecycle transition that rejects the requested action.
     pub(super) committed_error: Option<ApiError>,
@@ -659,6 +660,36 @@ impl Store {
                 .await
                 .map_err(StorageError::into_api_error)?;
             return MutationResult::value(baseline);
+        }
+        if let Command::MessageList(args) = &request.command
+            && args.include_change_cursor
+        {
+            let args = args.clone();
+            let clock = self.change_clock.clone();
+            let instance_id = self.instance_id.clone();
+            // Use the serialized writer lane, like ThreadActive: an inspection
+            // connection could read between SQL commit and clock publication.
+            let page = self
+                .database
+                .call_with_read_budget("control.db.message_list.fenced", move |db, _budget| {
+                    let tx = db.transaction()?;
+                    let seq = clock.head();
+                    let mut page =
+                        super::reply::list_asks(&tx, &args).map_err(StorageError::from)?;
+                    tx.commit()?;
+                    page.change_cursor = Some(
+                        EventCursor {
+                            v: 1,
+                            instance_id,
+                            seq,
+                        }
+                        .encode(),
+                    );
+                    Ok(page)
+                })
+                .await
+                .map_err(StorageError::into_api_error)?;
+            return MutationResult::value(page);
         }
         if execute_kind::Kind::of(&request.command).read_lane() {
             let mut store = self.clone();
@@ -1548,10 +1579,12 @@ impl Store {
         connection: &Connection,
         effects: &MutationResult,
     ) {
-        self.change_clock
-            .record_committed(effects.committed_keys(), |thread| {
-                committed_summary(connection, thread)
-            });
+        self.change_clock.record_committed_named(
+            effects.committed_keys(),
+            |thread| committed_summary(connection, thread),
+            connection,
+            &effects.named_requests,
+        );
     }
 
     fn dispatch(
@@ -1964,11 +1997,19 @@ impl Store {
             }
             Command::MessageCancel(args) => {
                 let mut keys = Vec::new();
-                let (cancelled, changed) =
-                    super::pending_messages::cancel_tx(tx, args, caller, now, &mut keys)
-                        .map_err(StorageError::into_api_error)?;
+                let mut named_requests = super::named_requests::Batch::default();
+                let (cancelled, changed) = super::pending_messages::cancel_tx(
+                    tx,
+                    args,
+                    caller,
+                    now,
+                    &mut keys,
+                    &mut named_requests,
+                )
+                .map_err(StorageError::into_api_error)?;
                 let mut result = MutationResult::value(cancelled)?;
                 result.wait_keys = keys;
+                result.named_requests = named_requests;
                 result.changed_threads = changed;
                 result.quiet_wake_threads =
                     super::reply::cancellation_wakes_tx(tx, &args.message_ids)
@@ -2793,6 +2834,16 @@ impl Store {
         bump_roots(tx)?;
         let accepted_thread = accepted.thread_id.clone();
         let mut result = MutationResult::value(&accepted)?;
+        if named {
+            result
+                .named_requests
+                .changed(
+                    tx,
+                    &message_id,
+                    shellboy_protocol::event_reply::NamedRequestDisposition::Pending,
+                )
+                .map_err(sql_error)?;
+        }
         result.summary_parents.extend(summary_parent);
         use super::wait::wakes::Key;
         if state == "accepted" || recovery_changed {
@@ -3885,6 +3936,7 @@ fn retry_run(
         stop_runs: vec![],
         deleted_threads: vec![],
         compact_threads: vec![],
+        named_requests: Default::default(),
     })
 }
 
@@ -4075,8 +4127,16 @@ pub(super) fn delete_targets_effects(
     }
     let mut keys = Vec::new();
     let mut committed = Vec::new();
-    let reply_wakes = super::reply::deleted_threads_tx(tx, targets, now, &mut keys, &mut committed)
-        .map_err(sql_error)?;
+    let mut named_requests = super::named_requests::Batch::default();
+    let reply_wakes = super::reply::deleted_threads_tx(
+        tx,
+        targets,
+        now,
+        &mut keys,
+        &mut committed,
+        &mut named_requests,
+    )
+    .map_err(sql_error)?;
     bump_roots(tx)?;
     let revision: i64 = tx
         .query_row(
@@ -4090,6 +4150,7 @@ pub(super) fn delete_targets_effects(
     // The caller publishes these existing notifications only after commit.
     // A receipt replay returns its saved value without repeating the effects.
     result.wait_keys = keys;
+    result.named_requests = named_requests;
     result.wait_keys.extend(
         targets
             .iter()
