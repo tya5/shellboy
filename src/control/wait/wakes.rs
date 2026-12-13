@@ -200,9 +200,8 @@ impl Wakes {
         admission: u64,
         thread: &str,
         seq: u64,
-        image: SelectedHistoryImage,
+        image: Arc<SelectedHistoryImage>,
     ) {
-        let image = Arc::new(image);
         for cursor in self.0.lock().unwrap().cursors.values_mut() {
             if cursor.admission <= admission && cursor.covers_history(floor, thread) {
                 cursor.history = Some((seq, image.clone()));
