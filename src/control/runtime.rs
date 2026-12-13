@@ -1754,7 +1754,10 @@ base_url="http://127.0.0.1:1"
             .unwrap();
         let image = &offered["changes"][0]["history"];
         let readback = rpc(&control, window(crate::protocol::MAX_HISTORY_EXCERPT_CHARS)).await;
-        assert_eq!(image["base_revision"], baseline["revision"]);
+        assert_eq!(
+            image["base_revision"], baseline["revision"],
+            "wait: {offered}, readback: {readback}"
+        );
         assert_eq!(
             image["predecessor_node_id"],
             baseline["items"][0]["node_id"]

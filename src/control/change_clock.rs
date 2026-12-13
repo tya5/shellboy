@@ -374,8 +374,7 @@ impl ChangeClock {
                 .filter(|thread| changes.contains(thread));
             (inner.seq, admission, selected, history)
         };
-        // No SQLite I/O under either lock. A concurrent mark invalidates the
-        // handoff, not the committed hint publication.
+        // No SQLite I/O under either lock. Recheck coverage before offering.
         let offered: Vec<_> = selected
             .into_iter()
             .filter_map(|(offset, id)| {
@@ -388,7 +387,7 @@ impl ChangeClock {
             let image = project_history()?;
             (serde_json::to_vec(&image).ok()?.len()
                 <= MAX_EVENT_HISTORY_BYTES.min(crate::history::items::NODE_SOURCE_BYTES))
-            .then_some((thread, image))
+            .then(|| (thread, Arc::new(image)))
         });
         let mut inner = self.lock();
         let after = inner.seq;
@@ -920,6 +919,16 @@ impl ChangeClock {
             return;
         }
         inner.reasoning_activity.remove(thread);
+        if inner
+            .replies
+            .get(thread)
+            .is_some_and(|reply| reply.attempt == attempt && reply.placement.is_some())
+        {
+            // Closing the producer revokes intake, not the positioned reply.
+            // Its terminal cut publishes the change; waking here can expose
+            // the still-live preview before the saved append is readable.
+            return;
+        }
         if !inner
             .replies
             .get(thread)
