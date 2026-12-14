@@ -107,13 +107,7 @@ async fn add_human_attachment(
             },
             Some(accepted.thread_id.clone()),
             "late instruction with attachment".into(),
-            vec![PlannedAttachment {
-                path,
-                kind: AttachmentKind::File,
-                observed_bytes: Some(12),
-                content_hash: None,
-                managed_id: None,
-            }],
+            vec![PlannedAttachment::observe_file(path, AttachmentKind::File, 1024, true).unwrap()],
             None,
         )
         .await

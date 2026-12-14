@@ -493,7 +493,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 94,
         sql: include_str!("../../migrations/next_attachment_source_hash.sql"),
-        foreign_keys: None,
+        foreign_keys: Some(Impact::IndexOnly),
     },
 ];
 

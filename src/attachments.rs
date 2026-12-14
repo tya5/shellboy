@@ -938,6 +938,11 @@ impl AttachmentService {
                             OmissionReason::AttachmentChanged => {
                                 "Content changed since it was attached. Read the current text file through the shell, or use shellboy attach PATH --kind KIND to send it as a new attachment."
                             }
+                            OmissionReason::AttachmentUnavailable
+                                if manifest.error.as_deref() == Some(UNSUPPORTED_FORMAT_ERROR) =>
+                            {
+                                "Unsupported attachment format; the file was not sent. Convert it to a supported text, image, or PDF format, then use shellboy attach PATH --kind KIND to send it as a new attachment."
+                            }
                             _ => {
                                 "The attached file could not be read. Read the current text file through the shell, or use shellboy attach PATH --kind KIND to send it as a new attachment."
                             }
@@ -1451,6 +1456,11 @@ fn observe_attachment(
 ) -> Result<ReadEvidence, ApiError> {
     let (file, size) = open_attachment(path, limit)?;
     let (mut bytes, observation) = read_attachment(file, size)?;
+    if observation.mime == "application/octet-stream" {
+        return Err(
+            ApiError::new(ErrorCode::InvalidArgument, UNSUPPORTED_FORMAT_ERROR).hint(ATTACH_HELP),
+        );
+    }
     if let Some(encoded) = cached_encoding(cache, path, &observation.hash, force) {
         return Ok(ReadEvidence::Cached(encoded));
     }
@@ -1484,11 +1494,6 @@ fn read_attachment(mut file: File, reserved: u64) -> Result<(Vec<u8>, Observatio
     }
     let hash = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     let mime = mime_type(&bytes);
-    if mime == "application/octet-stream" {
-        return Err(
-            ApiError::new(ErrorCode::InvalidArgument, UNSUPPORTED_FORMAT_ERROR).hint(ATTACH_HELP),
-        );
-    }
     let observation = Observation {
         hash,
         raw_size: bytes.len() as u64,
