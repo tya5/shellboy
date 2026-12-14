@@ -9,7 +9,6 @@ struct SelectionRow {
     state: String,
     reason: Option<String>,
     managed: Option<String>,
-    managed_state: Option<String>,
     source_node_id: Option<String>,
     payload: Option<String>,
 }
@@ -23,9 +22,8 @@ impl SelectionRow {
             state: row.get(4)?,
             reason: row.get(5)?,
             managed: row.get(6)?,
-            managed_state: row.get(7)?,
-            source_node_id: row.get(8)?,
-            payload: row.get(9)?,
+            source_node_id: row.get(7)?,
+            payload: row.get(8)?,
         })
     }
 }
@@ -37,6 +35,7 @@ pub(super) fn snapshot_selection_tx(
     tx: &Transaction<'_>,
     thread: &str,
     expected_revision: Option<i64>,
+    cancel: &CancellationToken,
 ) -> Result<SelectionSnapshot, StorageError> {
     let revision =
         crate::history::selection_revision(tx, thread, crate::history::ThreadScope::Live)
@@ -51,7 +50,7 @@ pub(super) fn snapshot_selection_tx(
         return Err(StorageError::from(stale()));
     }
     let mut statement = tx.prepare(
-        "SELECT a.id,a.absolute_path,a.input_kind,s.protected,s.state,s.reason,m.id,m.state,a.source_node_id,n.payload_json
+        "SELECT a.id,a.absolute_path,a.input_kind,s.protected,s.state,s.reason,m.id,a.source_node_id,n.payload_json
          FROM attachment_selection s
          JOIN attachment_ref a ON a.id=s.attachment_id
          LEFT JOIN managed_file m ON m.absolute_path=a.absolute_path
@@ -65,7 +64,8 @@ pub(super) fn snapshot_selection_tx(
     )?;
     let mut selected = Vec::new();
     let mut detached_count = 0;
-    for row in statement.query_map([&thread], SelectionRow::from_row)? {
+    for row in statement.query_map([thread], SelectionRow::from_row)? {
+        if cancel.is_cancelled() { return Err(cancelled().into()); }
         let SelectionRow {
             id,
             path,
@@ -74,7 +74,6 @@ pub(super) fn snapshot_selection_tx(
             state,
             reason,
             managed,
-            managed_state,
             source_node_id,
             payload,
         } = row?;
@@ -102,22 +101,17 @@ pub(super) fn snapshot_selection_tx(
             serde_json::from_str(payload.as_deref().unwrap_or("null")).map_err(|e| {
                 StorageError::InvalidInput(format!("Invalid attachment source payload: {e}"))
             })?;
-        let positions: Vec<_> = payload
-            .get("content")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .filter(|(_, v)| {
-                v.get("type").and_then(Value::as_str) == Some("attachment_ref")
-                    && v.get("attachment_id").and_then(Value::as_str) == Some(id.as_str())
-            })
-            .collect();
-        if positions.len() != 1 {
-            return Err(StorageError::InvalidInput(format!(
-                "Attachment {id} must have exactly one ordered source reference"
-            )));
+        let mut position = None;
+        for (index, part) in payload.get("content").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            if cancel.is_cancelled() { return Err(cancelled().into()); }
+            if part.get("type").and_then(Value::as_str) == Some("attachment_ref")
+                && part.get("attachment_id").and_then(Value::as_str) == Some(id.as_str())
+                && position.replace((index, part)).is_some()
+            {
+                return Err(StorageError::InvalidInput(format!("Attachment {id} must have exactly one ordered source reference")));
+            }
         }
+        let (source_element_index, part) = position.ok_or_else(|| StorageError::InvalidInput(format!("Attachment {id} must have exactly one ordered source reference")))?;
         if !in_path && !detached {
             let pending_human:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM receipt r JOIN node n ON n.id=r.message_node_id WHERE r.target_thread_id=?1 AND r.message_node_id=?2 AND r.state IN ('accepted','held') AND n.kind='user')",params![thread,source_node_id],|r|r.get(0))?;
             if pending_human {
@@ -127,7 +121,6 @@ pub(super) fn snapshot_selection_tx(
                 "Attachment {id} source is outside the selected path"
             )));
         }
-        let (source_element_index, part) = positions[0];
         let (attach_hash, unreadable_at_attach) = match part.get("content_hash") {
             Some(Value::String(hash)) => (Some(hash.clone()), false),
             Some(Value::Null) => (None, true),
@@ -139,11 +132,6 @@ pub(super) fn snapshot_selection_tx(
             }
         };
         let active = state == "active";
-        if active && managed.is_some() && managed_state.as_deref() != Some("ready") {
-            return Err(StorageError::InvalidInput(
-                "Managed attachment is not ready; retry after preparation or remove it".into(),
-            ));
-        }
         selected.push(Selected {
             id,
             managed_id: managed,
@@ -167,13 +155,13 @@ pub(super) fn snapshot_selection_tx(
     Ok(SelectionSnapshot { revision, selected })
 }
 
-pub(super) fn pin_selection_tx(
+pub(super) fn pin_managed_tx(
     tx: &Transaction<'_>,
     thread: &str,
     instance: &str,
     revision: i64,
     pins: &str,
-    managed: &[String],
+    managed: &str,
 ) -> Result<(), StorageError> {
     if crate::history::selection_revision(tx, thread, crate::history::ThreadScope::Live)
         .optional()?
@@ -181,12 +169,13 @@ pub(super) fn pin_selection_tx(
     {
         return Err(stale().into());
     }
-    for (ordinal, managed) in managed.iter().enumerate() {
-        if tx.execute(
-            "INSERT INTO runtime_pin(id,instance_id,resource_kind,resource_id,generation,created_at)
-             SELECT ?1,?2,'managed_file',id,?4,?5 FROM managed_file WHERE id=?3 AND state='ready'",
-            params![crate::runtime_pin::pin_id(pins, ordinal),instance,managed,revision,now()],
-        )? != 1 { return Err(stale().into()); }
+    if tx.execute(
+        "INSERT INTO runtime_pin(id,instance_id,resource_kind,resource_id,generation,created_at)
+         SELECT ?1,?2,'managed_file',id,?4,?5 FROM managed_file WHERE id=?3 AND state='ready'",
+        params![crate::runtime_pin::pin_id(pins, 0),instance,managed,revision,now()],
+    )? != 1 {
+        return Err(ApiError::new(ErrorCode::InvalidState,
+            "Managed attachment is not ready; retry after preparation or remove it").into());
     }
     Ok(())
 }

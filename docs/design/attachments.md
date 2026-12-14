@@ -6,7 +6,7 @@
 
 `plan_add` はThread cwdに対して相対パスを解決し、現在の保護対象と追加分の送信可能rawサイズをworkerで確認する。同一パスを複数追加した場合も別要素として合計する。単一上限超過や読取り不能は後の準備で通知して会話継続するため、その実体を合計要求へ含めない。追加保護分だけで要求上限を超える場合は不採用。Controlは `add_tx` をoperation receiptのtransaction内で使い、planのselection revisionを再検査する。`list_tx` と `remove_tx` も同じ共通操作へ接続する。removeは選択をexcludedへ変えるだけで外部ファイルを削除しない。`AttachmentService::add` は最終source payloadに宣言済みのIDを登録する補助APIで、本文へ後付けしない。単体transactionを行い、CLI重複受付保証はControlのreceipt層が担う。最終本文のINSERTと登録の順序は[添付provenanceのM12境界](attachment-provenance.md)に従う。
 
-`prepare(thread, cancel, force_reload)` は選択とrevisionをDBでsnapshot化する。managed画像には同じtransactionでruntime pinを張り、ready以外へpinを追加しない。pinは `PinLease` のID接頭辞を持ち、leaseはsnapshot前に作る。leaseの最後のcloneがDropすると生存登録を外してmaintenanceを起こし、maintenanceが生存leaseを持たないpinを削除する。clipboard保存の呼出し側が去った場合も、writer完了でleaseが終わった後に同じpassが `creating` のままの行を `failed` にする（#450、[GC](gc.md#runtime-pin-release-and-crash-temporaries-450)）。読取りは有限workerの枠を得てから開始し、timeoutは枠待ちを含む。開始済みOS I/Oがtimeout/取消し後も残る場合、実closureがpermitとpinを持ち続ける。timeoutで見かけ上worker数を増やしたり、late結果を送信へ採用したりしない。
+`prepare(thread, cancel, force_reload)` は選択とrevisionをDBでsnapshot化する。Managed files are pinned once per distinct path immediately before file work, in a separate writer transaction that checks the selection revision and the managed row’s ready state. The inspection snapshot does not pin files.leaseの最後のcloneがDropすると生存登録を外してmaintenanceを起こし、maintenanceが生存leaseを持たないpinを削除する。clipboard保存の呼出し側が去った場合も、writer完了でleaseが終わった後に同じpassが `creating` のままの行を `failed` にする（#450、[GC](gc.md#runtime-pin-release-and-crash-temporaries-450)）。読取りは有限workerの枠を得てから開始し、timeoutは枠待ちを含む。開始済みOS I/Oがtimeout/取消し後も残る場合、実closureがpermitとpinを持ち続ける。timeoutで見かけ上worker数を増やしたり、late結果を送信へ採用したりしない。
 
 準備はまず有効選択のファイルを開き、本文を読まずに raw サイズを確認する。保護対象と古い順の除外をこの時点で決め、採用した参照の合計だけを予約する。読込み時に再度開き、予約を超えて成長したファイルは unavailable とする。形式不一致など本文でしか判定できない結果では、同じ要求内で除外を取り消さない。raw 予算とは別に Base64 と JSON の表現分が必要になる。
 
@@ -178,7 +178,7 @@ a spill-style text part at the source slot, never the new file contents.
 Restoring the original bytes makes the original attachment eligible again.
 A new attachment ID captures a new hash; successful requests never change it.
 
-The inspection lane projects the selection and source slots from a read-only snapshot, without send or attempt history. The foreground writer only qualifies the selection revision and pins ready managed files.
+The cancellable inspection lane projects the selection and source slots without send or attempt history. At the file-work boundary the writer qualifies the selection revision and pins one ready managed resource at a time. At registration the worker charges the byte count from the same read that computes the attachment hash.
 Successful adoption acknowledges any detached compaction exclusion notices in
 the corresponding selection rows. Those bounded notices still retry on failed
 requests. File observation and encoding stay on the bounded file workers.

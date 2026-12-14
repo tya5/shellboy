@@ -171,20 +171,23 @@ impl PlannedAttachment {
     pub(crate) fn observe_file(
         path: PathBuf,
         kind: AttachmentKind,
-        observed_bytes: Option<u64>,
         limit: u64,
-    ) -> Self {
-        let content_hash = open_attachment(&path, limit)
+        explicit_add: bool,
+    ) -> Result<Self, ApiError> {
+        let observation = match open_attachment(&path, limit)
             .and_then(|(file, size)| read_attachment(file, size))
-            .ok()
-            .map(|(_, observation)| observation.hash);
-        Self {
+        {
+            Ok((_, observation)) => Some(observation),
+            Err(error) if explicit_add && error.code == ErrorCode::InputLimit => return Err(error),
+            Err(_) => None,
+        };
+        Ok(Self {
             path,
             kind,
-            observed_bytes,
-            content_hash,
+            observed_bytes: observation.as_ref().map(|value| value.raw_size),
+            content_hash: observation.map(|value| value.hash),
             managed_id: None,
-        }
+        })
     }
 
     pub fn source_element(&self, attachment_id: &str) -> Value {
@@ -316,7 +319,7 @@ pub struct PreparedAttachments {
     pub(crate) sent_suffix: Vec<Value>,
     pub excluded_ids: Vec<String>,
     pub manifest: Vec<AttachmentManifest>,
-    _pins: Arc<Option<PinLease>>,
+    _pins: Vec<PinLease>,
     _resources: Vec<Arc<Encoded>>,
 }
 impl std::fmt::Debug for PreparedAttachments {
@@ -522,19 +525,11 @@ impl AttachmentService {
                     if path.as_os_str().is_empty() {
                         return Err(io_error("Attachment path is empty"));
                     }
-                    let bytes = std::fs::metadata(&path)
-                        .ok()
-                        .filter(|m| m.is_file())
-                        .map(|m| m.len());
-                    if explicit_add && let Some(actual) = bytes {
-                        check_attachment_file_size(actual, file_limit)?;
-                    }
+                    let planned = PlannedAttachment::observe_file(path, file.kind, file_limit, explicit_add)?;
                     total = total
-                        .checked_add(bytes.filter(|bytes| *bytes <= file_limit).unwrap_or(0))
+                        .checked_add(planned.observed_bytes.unwrap_or(0))
                         .ok_or_else(|| io_error("Attachment byte count overflow"))?;
-                    result.push(PlannedAttachment::observe_file(
-                        path, file.kind, bytes, file_limit,
-                    ));
+                    result.push(planned);
                 }
                 if total > limit {
                     return Err(ApiError::new(
@@ -607,58 +602,35 @@ impl AttachmentService {
             return Err(cancelled());
         }
         let thread = thread_id.to_owned();
-        let path = self.database.path().to_owned();
-        let inspected_thread = thread.clone();
-        let snapshot = crate::control::db::inspection_work_until(
-            Some(&cancel),
-            #[cfg(test)]
-            None,
-            move || {
-                let mut db = crate::control::db::open_inspection(&path)?;
-                let tx = db.transaction().map_err(sql_error)?;
-                snapshot_selection_tx(&tx, &inspected_thread, expected_revision)
-                    .map_err(storage_error)
-            },
-        )
-        .await??;
-        let revision = snapshot.revision;
-        let managed: Vec<_> = snapshot
-            .selected
-            .iter()
-            .filter(|slot| slot.active)
-            .filter_map(|slot| slot.managed_id.clone())
-            .collect();
-        let pins = if managed.is_empty() {
-            None
-        } else {
-            // Hold the lease across writer admission and file observation.
-            let pins = PinLease::new(&self.database);
-            let (prefix, insert) = (pins.prefix().to_owned(), pins.clone());
-            let instance = self.instance_id.clone();
-            self.database
-                .call(move |db| {
-                    let _insert = insert;
-                    let tx = db.transaction()?;
-                    selection::pin_selection_tx(
-                        &tx, &thread, &instance, revision, &prefix, &managed,
-                    )?;
-                    tx.commit()?;
-                    Ok(())
-                })
-                .await
-                .map_err(storage_error)?;
-            Some(pins)
-        };
-        let pins = Arc::new(pins);
-        self.prepare_snapshot(
-            thread_id,
-            cancel,
-            force_reload,
-            snapshot,
-            pins,
-            observe_attachment,
-        )
-        .await
+        let projection = cancel.clone();
+        let snapshot = crate::control::db::read_only_with_cancel(
+            &self.database,
+            "AttachmentSelection",
+            Some(cancel.clone()),
+            move |tx| snapshot_selection_tx(tx, &thread, expected_revision, &projection),
+        ).await;
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        self.prepare_snapshot(thread_id, cancel, force_reload, snapshot?, observe_attachment).await
+    }
+
+    async fn pin_for_observation(
+        &self, thread: &str, revision: i64, managed: String, cancel: &CancellationToken,
+    ) -> Result<PinLease, ApiError> {
+        let lease = PinLease::new(&self.database);
+        let insert = lease.clone();
+        let thread = thread.to_owned();
+        let instance = self.instance_id.clone();
+        let cancel = cancel.clone();
+        self.database.call(move |db| {
+            if cancel.is_cancelled() { return Err(cancelled().into()); }
+            let tx = db.transaction()?;
+            selection::pin_managed_tx(&tx, &thread, &instance, revision, insert.prefix(), &managed)?;
+            tx.commit()?;
+            Ok(())
+        }).await.map_err(storage_error)?;
+        Ok(lease)
     }
 
     async fn prepare_snapshot(
@@ -667,7 +639,6 @@ impl AttachmentService {
         cancel: CancellationToken,
         force_reload: bool,
         snapshot: selection::SelectionSnapshot,
-        pins: Arc<Option<PinLease>>,
         observe: impl Fn(&Path, u64, bool, &Mutex<Cache>) -> Result<ReadEvidence, ApiError>
         + Clone
         + Send
@@ -694,6 +665,7 @@ impl AttachmentService {
             });
             groups[group].1.push(index);
         }
+        let mut pins = Vec::new();
         let mut observed = BTreeMap::new();
         let mut kept = BTreeMap::<&Path, (ReadEvidence, usize)>::new();
         let mut past = BTreeMap::<usize, (&Path, u64)>::new();
@@ -703,12 +675,19 @@ impl AttachmentService {
         for (path, slots) in groups {
             let read_path = path.to_owned();
             let cache = self.cache.clone();
-            let pin = pins.clone();
             let observe = observe.clone();
+            if cancel.is_cancelled() { return Err(cancelled()); }
             let candidates: Vec<_> = slots.iter().map(|&i| selected[i].clone()).collect();
             let evidence = if Instant::now() >= deadline {
                 Err("File preparation timed out before observation".into())
             } else {
+                let pin = if let Some(managed) = candidates[0].managed_id.clone() {
+                    let lease = self.pin_for_observation(thread_id, revision, managed, &cancel).await?;
+                    pins.push(lease.clone());
+                    Some(lease)
+                } else {
+                    None
+                };
                 self.workers
                     .execute(deadline, cancel.clone(), move || {
                         let _pin = pin;
@@ -2238,7 +2217,6 @@ mod preparation_tests {
                     CancellationToken::new(),
                     false,
                     selected,
-                    Arc::new(None),
                     move |path, limit, force, cache| {
                         logged.lock().unwrap().push(path.to_owned());
                         if path == slow_path {
@@ -2307,7 +2285,6 @@ mod preparation_tests {
                 CancellationToken::new(),
                 false,
                 snapshot(&[&path]),
-                Arc::new(None),
                 observe_attachment,
             ),
         )

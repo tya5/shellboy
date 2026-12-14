@@ -957,7 +957,7 @@ impl Control {
                 let deadline=tokio::time::Instant::now()+std::time::Duration::from_millis(control.store.config.io.file_prepare_timeout_ms);
                 let files=control.attachments.workers.execute(deadline,control.stop.child_token(),move||{
                     let mut planned=Vec::new();let mut total=0u64;
-                    for file in files{let path=if file.path.is_absolute(){file.path}else{cwd.join(file.path)};if path.to_str().is_none(){return Err(ApiError::new(ErrorCode::InvalidArgument,"Attachment path must be Unicode"));}let observed_bytes=std::fs::metadata(&path).ok().filter(|m|m.is_file()).map(|m|m.len());total=total.saturating_add(observed_bytes.filter(|bytes|*bytes<=file_limit).unwrap_or(0));planned.push(crate::attachments::PlannedAttachment::observe_file(path,file.kind,observed_bytes,file_limit));}
+                    for file in files{let path=if file.path.is_absolute(){file.path}else{cwd.join(file.path)};if path.to_str().is_none(){return Err(ApiError::new(ErrorCode::InvalidArgument,"Attachment path must be Unicode"));}let file=crate::attachments::PlannedAttachment::observe_file(path,file.kind,file_limit,false)?;total=total.saturating_add(file.observed_bytes.unwrap_or(0));planned.push(file);}
                     if total>request_limit{return Err(ApiError::new(ErrorCode::InputLimit,"Edited draft protected attachments exceed the request limit"));}Ok(planned)
                 }).await?;
                 if control.stop.is_cancelled(){return Err(ApiError::new(ErrorCode::InvalidState,"Edit cancelled by shutdown; draft retained"));}
@@ -1167,9 +1167,9 @@ impl Control {
                 for file in files {
                     let path=if file.path.is_absolute(){file.path}else{cwd.join(file.path)};
                     if path.to_str().is_none(){return Err(ApiError::new(ErrorCode::InvalidArgument,"Attachment path must be valid Unicode"));}
-                    let observed_bytes=std::fs::metadata(&path).ok().filter(|m|m.is_file()).map(|m|m.len());
-                    total=total.saturating_add(observed_bytes.filter(|v|*v<=file_limit).unwrap_or(0));
-                    planned.push(crate::attachments::PlannedAttachment::observe_file(path,file.kind,observed_bytes,file_limit));
+                    let file=crate::attachments::PlannedAttachment::observe_file(path,file.kind,file_limit,false)?;
+                    total=total.saturating_add(file.observed_bytes.unwrap_or(0));
+                    planned.push(file);
                 }
                 if total>request_limit{return Err(ApiError::new(ErrorCode::InputLimit,"Protected draft attachments exceed the request raw-byte limit; reduce or split them"));}
                 Ok(planned)

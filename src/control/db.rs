@@ -7366,7 +7366,7 @@ async fn inspection_work<T: Send + 'static>(
     .await
 }
 
-pub(crate) async fn inspection_work_until<T: Send + 'static>(
+async fn inspection_work_until<T: Send + 'static>(
     class: InspectionClass,
     cancel: Option<&tokio_util::sync::CancellationToken>,
     #[cfg(test)] mut queued: Option<tokio::sync::oneshot::Sender<()>>,
@@ -7431,7 +7431,7 @@ impl InspectionClass {
     }
 }
 
-pub(crate) fn open_inspection(path: &std::path::Path) -> Result<rusqlite::Connection> {
+fn open_inspection(path: &std::path::Path) -> Result<rusqlite::Connection> {
     let db =
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(sql_error)?;
