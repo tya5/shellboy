@@ -489,6 +489,7 @@ pub(crate) enum Execution<T> {
         outcome: Box<RequestOutcome>,
         context: T,
         failure_decision: Option<FailureDecision>,
+        rejected_input: Option<serde_json::Value>,
     },
     AdaptationSuggested {
         attempt: String,
@@ -773,15 +774,14 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 outcome: Box::new(outcome),
                 context,
                 failure_decision: None,
+                rejected_input: None,
             });
         };
-        let stop_retry = caller.replacement_only()
-            || (scope.kind == AttemptKind::Conversation
-                && crate::model::dialect::request_rejection::classify(
-                    scope.connection.api,
-                    &failure.error,
-                )
-                .is_some());
+        use crate::model::dialect::request_rejection::{Rejection, classify};
+        let rejection = (scope.kind == AttemptKind::Conversation)
+            .then(|| classify(scope.connection.api, &failure.error))
+            .flatten();
+        let stop_retry = caller.replacement_only() || rejection.is_some();
         let (policy, delay) = if stop_retry {
             (RetryPolicy::Ineligible, None)
         } else {
@@ -886,6 +886,9 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 outcome: Box::new(outcome),
                 context,
                 failure_decision: Some(decision),
+                rejected_input: (!caller.replacement_only()
+                    && rejection == Some(Rejection::Content))
+                .then_some(payload),
             });
         };
         budget.usage_limit_retry_fact = failure

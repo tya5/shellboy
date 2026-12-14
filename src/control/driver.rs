@@ -349,7 +349,6 @@ async fn drive_inner(
             instruction: instructions.body(),
             output_limit: None,
             context_tail: None,
-            candidates: None,
             replacement: None,
             replacement_input: None,
             context_start_gate: turn_binding.start_gate.clone(),
@@ -372,17 +371,32 @@ async fn drive_inner(
             &mut partial_attempts,
         )
         .await;
+        use replacement::ReplacementExecution;
+        let mut replacement_result = ReplacementExecution::NotAdmitted;
         if let Ok(Execution::Finished {
             attempt,
             outcome,
             context,
+            rejected_input: Some(input),
             ..
         }) = &result
             && let Err(failure) = outcome.as_ref()
-            && model::dialect::request_rejection::classify(connection.api, &failure.error)
-                == Some(model::dialect::request_rejection::Rejection::Content)
-            && let Some(candidates) = caller.candidates.take()
             && !turn_binding.cancel.is_cancelled()
+            && context.manifest.iter().any(|entry| entry.state == "ready")
+            && let Some(cut) = replacement::Cut::for_request(&caller.snapshot, &rate_client, input)
+            && let Some(baseline) = replacement::Baseline::read(
+                &control,
+                &caller.snapshot.thread,
+                turn_binding.cancel.clone(),
+            )
+            .await?
+            && let Some(candidates) = baseline.candidates(
+                &cut,
+                input,
+                context,
+                &caller.snapshot,
+                caller.context_tail.as_ref().is_some_and(Option::is_some),
+            )
         {
             caller.replacement_input = Some(context.clone());
             caller.replacement = Some(replacement::Replacement::new(
@@ -405,18 +419,25 @@ async fn drive_inner(
                 &mut partial_attempts,
             )
             .await;
-            if matches!(
-                replaced,
-                Ok(Execution::Finished { .. } | Execution::RunCeilingReached)
-            ) {
-                result = replaced;
-            } else if let Err(error) = replaced
-                && error.code != ErrorCode::OperationConflict
-            {
-                return Err(error);
-            }
+            replacement_result = match replaced {
+                Ok(finished @ Execution::Finished { .. }) => {
+                    ReplacementExecution::Finished(finished)
+                }
+                Ok(Execution::RunCeilingReached) => continue,
+                Ok(_) => ReplacementExecution::NotAdmitted,
+                Err(error) if error.code == ErrorCode::OperationConflict => {
+                    ReplacementExecution::NotAdmitted
+                }
+                Err(error) => return Err(error),
+            };
         }
-        let replacement_sent = caller.replacement.is_some();
+        let replacement_finished = match replacement_result {
+            ReplacementExecution::Finished(finished) => {
+                result = Ok(finished);
+                true
+            }
+            ReplacementExecution::NotAdmitted => false,
+        };
         let output_limit = caller.output_limit;
         let snapshot = caller.snapshot;
         let mut request_boundary = caller.boundary;
@@ -426,6 +447,7 @@ async fn drive_inner(
                 outcome,
                 context,
                 failure_decision,
+                ..
             }) => (attempt, *outcome, Some(context), false, failure_decision),
             Ok(Execution::AdaptationSuggested {
                 attempt,
@@ -562,7 +584,7 @@ async fn drive_inner(
                     &attempt,
                     &failure.error,
                 );
-                if replacement_sent {
+                if replacement_finished {
                     recover_with_observation(
                         &control,
                         &snapshot,
@@ -634,7 +656,6 @@ struct ConversationCaller<'a, 'b> {
     instruction: Option<&'a crate::instructions::CapturedHead>,
     output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     context_tail: Option<Option<Value>>,
-    candidates: Option<replacement::Candidates>,
     replacement: Option<replacement::Replacement>,
     replacement_input: Option<Arc<crate::attachments::PreparedAttachments>>,
     context_start_gate: Arc<Mutex<bool>>,
@@ -724,7 +745,6 @@ impl RequestCaller for ConversationCaller<'_, '_> {
             self.client,
             self.context_tail.as_ref().and_then(Option::as_ref),
             self.replacement.as_ref().zip(replacement_input.as_deref()),
-            &mut self.candidates,
         )
         .await
     }

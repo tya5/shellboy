@@ -2418,6 +2418,7 @@ enum RejectedSuffix {
     ChatUnknown400,
     NoSuccess,
     ReplacementFails,
+    SelectionConflict,
     ResponsesPolicy,
     ResponsesFiltered,
     MessagesPolicy,
@@ -2573,6 +2574,30 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
             "fixture did not replay successful reasoning: {wire}"
         );
     }
+    if matches!(case, RejectedSuffix::SelectionConflict) {
+        let listed = request(
+            &control,
+            Command::AttachmentList(AttachmentListArgs {
+                thread_id: Some(thread.into()),
+                attachment_ids: None,
+                limit: DEFAULT_LIST_LIMIT,
+                cursor: None,
+            }),
+        )
+        .await;
+        let attachment_id = listed["items"][0]["attachment_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        request(
+            &control,
+            Command::AttachmentRemove(AttachmentRemoveArgs {
+                thread_id: Some(thread.into()),
+                attachment_id,
+            }),
+        )
+        .await;
+    }
     rejected.reply.send(case.rejection()).unwrap();
     let replacement = matches!(
         case,
@@ -2675,6 +2700,37 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
         },
         "{turn}"
     );
+    if matches!(case, RejectedSuffix::SelectionConflict) {
+        assert!(
+            turn["context"]["recovery_reason"]
+                .to_string()
+                .contains("fixture input was too large"),
+            "{turn}"
+        );
+        let history = request(
+            &control,
+            Command::HistoryWindow(HistoryWindowArgs {
+                thread_id: thread.into(),
+                include_placement: false,
+                outstanding_operation_ids: vec![],
+                terminal_reply_id: None,
+                include_observation: false,
+                observe_node_ids: vec![],
+                items: true,
+                node_id: None,
+                ordinal: None,
+                expect_node_id: None,
+                before: 20,
+                after: 0,
+                excerpt_chars: 256,
+            }),
+        )
+        .await;
+        assert!(
+            !history.to_string().contains("fixture input was too large"),
+            "unadmitted omission: {history}"
+        );
+    }
     if success {
         let repeat = matches!(case, RejectedSuffix::ResponsesImage);
         if repeat {
@@ -2753,6 +2809,7 @@ async fn request_replacement_handles_only_documented_content_errors() {
         RejectedSuffix::ChatUnknown400,
         RejectedSuffix::NoSuccess,
         RejectedSuffix::ReplacementFails,
+        RejectedSuffix::SelectionConflict,
     ] {
         rejected_suffix_witness(case).await;
     }
