@@ -882,7 +882,19 @@ fn decode_frame_checked(
                 && value.get("output").is_none()
                 && value.get("role").is_none()
                 && value.get("item").is_some();
-            let mut items = convert_source(value, epoch, kept, stamp.imported);
+            // A failed attempt's published commentary is visible History, not
+            // adopted provider input. An import cannot mint that classification.
+            let unadopted = stamp.kind == "assistant_response"
+                && !stamp.imported
+                && value
+                    .get("unadopted_attempt_id")
+                    .and_then(Value::as_str)
+                    .is_some();
+            let mut items = if unadopted {
+                Vec::new()
+            } else {
+                convert_source(value, epoch, kept, stamp.imported)
+            };
             if native_shell && let [item] = items.as_mut_slice() {
                 shell_result::project(item);
             }

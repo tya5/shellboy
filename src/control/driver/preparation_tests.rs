@@ -4095,7 +4095,7 @@ async fn selected_reply_replacement_fences_late_adoption() {
 }
 
 #[tokio::test]
-async fn selected_reply_stop_retires_without_successor_or_provider_outcome() {
+async fn selected_reply_stop_saves_the_painted_reply_without_a_live_successor() {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
     let snapshot = ready(&control, &accepted).await;
     let prepared = Arc::new(
@@ -4130,7 +4130,7 @@ async fn selected_reply_stop_retires_without_successor_or_provider_outcome() {
     assert!(producer.record(0, "live", false));
     let observe = || {
         control.store.observe_conversation(
-        serde_json::from_value(json!({"thread_id":snapshot.thread,"before":0,"after":0,"painted":{
+        serde_json::from_value(json!({"thread_id":snapshot.thread,"display":{},"before":0,"after":0,"painted":{
             "instance_id":control.store.instance_id,"thread_id":snapshot.thread,"reply_id":reply_id,
             "start":0,"end":4,"sha256":crate::digest::sha256_hex(b"live")
         }})).unwrap(), control.message_holds(), "reply-stop-witness", false)
@@ -4151,7 +4151,9 @@ async fn selected_reply_stop_retires_without_successor_or_provider_outcome() {
     drop(producer);
     let after = observe().await.unwrap().result;
     assert!(after.get("live").is_none());
-    assert_eq!(after["painted"]["state"], "not_kept");
+    assert_eq!(after["painted"]["state"], "saved");
+    assert_eq!(after["painted"]["window_matches"], true);
+    assert_eq!(after["tail_node_id"], reply_id);
     drop(snapshot);
     close(control, owner).await;
 }

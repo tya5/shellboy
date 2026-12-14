@@ -1087,7 +1087,7 @@ impl ChangeClock {
                 permit.published_text.clone(),
             )
         };
-        let payload = serde_json::json!({"output":[super::driver::published_commentary(&text)],"attempt_id":attempt});
+        let payload = serde_json::json!({"output":[super::driver::published_commentary(&text)],"unadopted_attempt_id":attempt});
         let append = crate::history::append_node_with_cut(
             tx,
             thread,

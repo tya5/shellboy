@@ -595,7 +595,9 @@ async fn a_slow_reader_gets_an_explicit_gap_and_the_retained_tail() {
             let slow = cursor(&poll(&control, None, &[&t], 0).await);
             let piece = "あ".repeat(341); // 1023 bytes, 341 characters.
             let mut tracking = slow.clone();
-            let pieces = 100u64;
+            // Keep the published body below the saved-reply cap while the
+            // delta records and their overhead exceed the live-event ring.
+            let pieces = 63u64;
             for _ in 0..pieces {
                 provider.delta(&piece);
             }
@@ -996,7 +998,7 @@ async fn published_reply_settles_as_same_id_commentary_after_tool_call() {
         provider.reasoning("Not public commentary");
         read_text(&control, &mut at, &thread, 0, text).await;
         let observe = |painted| Command::ConversationObserve(ConversationObserveArgs {
-            display: None,
+            display: Some(shellboy::protocol::SelectedDisplayArgs { anchor_offset: None }),
             thread_id: thread.clone(),
             observe_node_ids: Vec::new(),
             ordinal: None,
@@ -1028,8 +1030,29 @@ async fn published_reply_settles_as_same_id_commentary_after_tool_call() {
         let nodes = saved["window"]["items"].as_array().unwrap();
         assert_eq!(nodes.iter().filter(|node| node["node_id"] == reply_id).count(), 1);
         assert!(!saved.to_string().contains("Not public commentary"));
-        next.complete("Tool finished");
+        // The one-item live rule resets at the next attempt, not at the Turn.
+        let mut after_tool = cursor(&poll(&control, None, &[&thread], 0).await);
+        let final_text = "Tool finished";
+        next.delta(final_text);
+        read_text(&control, &mut after_tool, &thread, 0, final_text).await;
+        let live_after_tool = request(&control, observe(None)).await;
+        let next_id = live_after_tool["live"]["reply_id"].as_str().unwrap();
+        assert_ne!(next_id, reply_id);
+        assert_eq!(live_after_tool["live"]["text"], final_text);
+        let next_painted = PaintedReply {
+            instance_id: live_after_tool["instance_id"].as_str().unwrap().to_owned(),
+            thread_id: thread.clone(),
+            reply_id: next_id.to_owned(),
+            start: 0,
+            end: final_text.chars().count() as u64,
+            sha256: Sha256::digest(final_text).iter().map(|byte| format!("{byte:02x}")).collect(),
+        };
+        next.complete(final_text);
         settled(&control, &thread).await;
+        let committed = request(&control, observe(Some(next_painted))).await;
+        assert_eq!(committed["painted"]["state"], "saved");
+        assert_eq!(committed["painted"]["window_matches"], true);
+        assert_eq!(committed["tail_node_id"], next_id);
         fixture.close().await;
     }).await;
 }
