@@ -589,7 +589,7 @@ impl AttachmentService {
         cancel: CancellationToken,
         force_reload: bool,
     ) -> Result<PreparedAttachments, ApiError> {
-        self.prepare_selected(thread_id, cancel, force_reload, None)
+        self.prepare_selected(thread_id, cancel, force_reload, None, &[])
             .await
     }
     pub(crate) async fn prepare_at_revision(
@@ -599,15 +599,33 @@ impl AttachmentService {
         force_reload: bool,
         expected_revision: i64,
     ) -> Result<PreparedAttachments, ApiError> {
-        self.prepare_selected(thread_id, cancel, force_reload, Some(expected_revision))
+        self.prepare_selected(
+            thread_id,
+            cancel,
+            force_reload,
+            Some(expected_revision),
+            &[],
+        )
+        .await
+    }
+    pub(crate) async fn prepare_rejected_at_revision(
+        &self,
+        thread_id: &str,
+        cancel: CancellationToken,
+        expected_revision: i64,
+        rejected: &[(String, Value)],
+    ) -> Result<PreparedAttachments, ApiError> {
+        self.prepare_selected(thread_id, cancel, false, Some(expected_revision), rejected)
             .await
     }
+
     async fn prepare_selected(
         &self,
         thread_id: &str,
         cancel: CancellationToken,
         force_reload: bool,
         expected_revision: Option<i64>,
+        rejected: &[(String, Value)],
     ) -> Result<PreparedAttachments, ApiError> {
         if cancel.is_cancelled() {
             return Err(cancelled());
@@ -629,6 +647,7 @@ impl AttachmentService {
             cancel,
             force_reload,
             snapshot?,
+            rejected,
             observe_attachment,
         )
         .await
@@ -674,6 +693,7 @@ impl AttachmentService {
         cancel: CancellationToken,
         force_reload: bool,
         snapshot: selection::SelectionSnapshot,
+        rejected: &[(String, Value)],
         observe: impl Fn(&Path, u64, bool, &Mutex<Cache>) -> Result<ReadEvidence, ApiError>
         + Clone
         + Send
@@ -866,6 +886,31 @@ impl AttachmentService {
                 changed: false,
                 error: None,
             };
+            let saved = s
+                .reason
+                .as_deref()
+                .and_then(|reason| reason.strip_prefix("provider_rejection:"))
+                .map(serde_json::from_str::<Value>)
+                .transpose()
+                .map_err(|_| io_error("Invalid saved provider rejection placeholder"))?;
+            if let Some(fact) = rejected
+                .iter()
+                .find_map(|(id, fact)| (id == &s.id).then_some(fact))
+                .or(saved.as_ref())
+            {
+                manifest.state = "excluded".into();
+                manifest.first_inclusion = false;
+                manifest.api_content_count = 1;
+                result.placements.push(PreparedPlacement {
+                    attachment_id: s.id,
+                    source_node_id: s.source_node_id,
+                    source_element_index: s.source_element_index,
+                    content: vec![crate::omitted_content::render(fact)],
+                    detached: s.detached,
+                });
+                result.manifest.push(manifest);
+                continue;
+            }
             if !s.active || excluded_set.contains(s.id.as_str()) {
                 manifest.state = "excluded".into();
                 let reason = if excluded_set.contains(s.id.as_str()) {
@@ -963,14 +1008,6 @@ impl AttachmentService {
                         .notices
                         .push(part["text"].as_str().expect("text placeholder").to_owned());
                     content.push(part);
-                } else if let Some(fact) = s
-                    .reason
-                    .as_deref()
-                    .and_then(|reason| reason.strip_prefix("provider_rejection:"))
-                {
-                    let fact: Value = serde_json::from_str(fact)
-                        .map_err(|_| io_error("Invalid saved provider rejection placeholder"))?;
-                    content.push(crate::omitted_content::render(&fact));
                 } else if manifest.state == "excluded" {
                     content.push(json!({"type":"input_text","text":format!("Attachment excluded from sending: {}", s.path.display())}));
                 } else {
@@ -2269,6 +2306,7 @@ mod preparation_tests {
                     CancellationToken::new(),
                     false,
                     selected,
+                    &[],
                     move |path, limit, force, cache| {
                         logged.lock().unwrap().push(path.to_owned());
                         if path == slow_path {
@@ -2337,6 +2375,7 @@ mod preparation_tests {
                 CancellationToken::new(),
                 false,
                 snapshot(&[&path]),
+                &[],
                 observe_attachment,
             ),
         )

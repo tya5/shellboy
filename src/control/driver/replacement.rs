@@ -62,7 +62,10 @@ impl Cut {
     }
 }
 
-pub(super) struct Baseline(Cut);
+pub(super) struct Baseline {
+    cut: Cut,
+    output_nodes: std::collections::HashSet<String>,
+}
 impl Baseline {
     pub(super) async fn read(control: &Control, thread: &str) -> Result<Option<Self>, ApiError> {
         let thread = thread.to_owned();
@@ -70,17 +73,18 @@ impl Baseline {
             .store
             .database
             .call(move |db| {
-                let raw: Option<Option<String>> = db.query_row(
-                "SELECT json_extract(input_manifest_json,'$.request_cut') FROM model_attempt
+                let raw: Option<(Option<String>, String)> = db.query_row(
+                "SELECT json_extract(input_manifest_json,'$.request_cut'), id FROM model_attempt
                  WHERE thread_id=?1 AND kind='conversation' AND state='completed'
                  AND json_extract(input_manifest_json,'$.adoption.outcome')='adopted'
-                 ORDER BY started_at DESC,rowid DESC LIMIT 1", [&thread], |r| r.get(0),
+                 ORDER BY started_at DESC,rowid DESC LIMIT 1", [&thread], |r| Ok((r.get(0)?, r.get(1)?)),
             ).optional()?;
                 Ok(match raw {
-                    Some(Some(cut)) => {
-                        Some(Self(serde_json::from_str(&cut).map_err(|e| {
-                            crate::storage::StorageError::Schema(e.to_string())
-                        })?))
+                    Some((Some(cut), attempt)) => {
+                        let cut = serde_json::from_str(&cut).map_err(|e| crate::storage::StorageError::Schema(e.to_string()))?;
+                        let mut query = db.prepare("SELECT DISTINCT node_id FROM output_item WHERE attempt_id=?1 AND node_id IS NOT NULL")?;
+                        let output_nodes = query.query_map([attempt], |row| row.get(0))?.collect::<Result<_, _>>()?;
+                        Some(Self { cut, output_nodes })
                     }
                     _ => None,
                 })
@@ -94,9 +98,11 @@ impl Baseline {
         cut: &Cut,
         request: &Value,
         prepared: &PreparedAttachments,
+        snapshot: &Snapshot,
+        has_tail: bool,
     ) -> Option<Candidates> {
         let input = request["input"].as_array()?;
-        let previous = &self.0;
+        let previous = &self.cut;
         let prefix = previous.input_items;
         if cut.parameters != previous.parameters
             || hash(&input.get(..prefix)?) != previous.input_hash
@@ -120,9 +126,25 @@ impl Baseline {
         if replacements.is_empty() {
             return None;
         }
-        // Everything other than known attachment payloads is already text or
-        // textual tool protocol metadata. Do not project opaque replay items.
+        let replay = snapshot.input.as_ref()?;
+        let replay_start = input.len().checked_sub(
+            replay.items().count() + prepared.sent_suffix.len() + usize::from(has_tail),
+        )?;
+        let omitted_replay = replay
+            .sourced_items()
+            .enumerate()
+            .filter_map(|(offset, (node, _, item))| {
+                let index = replay_start + offset;
+                (index >= prefix
+                    && self.output_nodes.contains(node)
+                    && (item["type"] == "reasoning" || crate::model::opaque::is_opaque(item)))
+                .then_some(index)
+            })
+            .collect::<Vec<_>>();
         for (index, item) in input.iter().enumerate().skip(prefix) {
+            if omitted_replay.binary_search(&index).is_ok() {
+                continue;
+            }
             if let Some(parts) = item["content"].as_array() {
                 for (part, data) in parts.iter().enumerate() {
                     let text = matches!(
@@ -147,6 +169,8 @@ impl Baseline {
         }
         Some(Candidates {
             original: cut.clone(),
+            previous: previous.clone(),
+            omitted_replay,
             slots: replacements
                 .into_iter()
                 .map(|(_, _, id, fact)| (id, fact))
@@ -158,6 +182,8 @@ impl Baseline {
 #[derive(Clone)]
 pub(super) struct Candidates {
     original: Cut,
+    previous: Cut,
+    omitted_replay: Vec<usize>,
     slots: Vec<(String, Value)>,
 }
 
@@ -176,7 +202,9 @@ impl Replacement {
         for (_, fact) in &mut candidates.slots {
             fact["provider_error"] = json!(error.message);
         }
-        let notice = json!({"role":"developer","content":[{"type":"input_text","text":format!("Provider rejected the new request content: {}", error.message)}]});
+        let notice = json!({"role":"user","content":[crate::omitted_content::render(&json!({
+            "reason":"provider_request_rejection", "provider_error": error.message,
+        }))]});
         Self {
             candidates,
             notice,
@@ -184,27 +212,30 @@ impl Replacement {
         }
     }
 
-    pub(super) fn apply(&self, cut: &Cut, prepared: &mut PreparedAttachments) -> bool {
-        if cut != &self.candidates.original {
+    pub(super) fn slots(&self, cut: &Cut) -> Option<&[(String, Value)]> {
+        (cut == &self.candidates.original).then_some(&self.candidates.slots)
+    }
+
+    pub(super) fn project_successor(&self, request: &mut Value, tags: &mut Vec<ItemTag>) -> bool {
+        let Some(input) = request["input"].as_array_mut() else {
+            return false;
+        };
+        let prior = &self.candidates.previous;
+        if !input
+            .get(..prior.input_items)
+            .is_some_and(|prefix| hash(&prefix) == prior.input_hash)
+        {
             return false;
         }
-        for (id, fact) in &self.candidates.slots {
-            let Some(slot) = prepared
-                .placements
-                .iter_mut()
-                .find(|slot| slot.attachment_id == *id)
-            else {
+        for &index in self.candidates.omitted_replay.iter().rev() {
+            let Some(item) = input.get(index) else {
                 return false;
             };
-            slot.content = vec![crate::omitted_content::render(fact)];
-            let Some(manifest) = prepared
-                .manifest
-                .iter_mut()
-                .find(|entry| entry.attachment_id == *id)
-            else {
+            if item["type"] != "reasoning" && !crate::model::opaque::is_opaque(item) {
                 return false;
-            };
-            manifest.state = "excluded".into();
+            }
+            input.remove(index);
+            tags.remove(index);
         }
         true
     }

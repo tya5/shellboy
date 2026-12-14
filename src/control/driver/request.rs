@@ -88,14 +88,23 @@ pub(super) async fn prepare_attempt(
     let mut cut = replacement::Cut::for_request(snapshot, client, &request);
     *candidates = None;
     if let Some(replacement) = replacement {
-        if !cut
-            .as_ref()
-            .is_some_and(|cut| replacement.apply(cut, &mut prepared))
-        {
+        let Some(slots) = cut.as_ref().and_then(|cut| replacement.slots(cut)) else {
             return Ok(None);
-        }
+        };
+        prepared = control
+            .attachments
+            .prepare_rejected_at_revision(
+                &snapshot.thread,
+                slot.stop.clone(),
+                snapshot.selection,
+                slots,
+            )
+            .await?;
         (request, tags) = prepare_request(snapshot, instruction_body, &mut prepared, tail)?;
         model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
+        if !replacement.project_successor(&mut request, &mut tags) {
+            return Ok(None);
+        }
         replacement.insert_notice(
             &mut request,
             &mut tags,
@@ -106,7 +115,7 @@ pub(super) async fn prepare_attempt(
         && let Some(cut) = &cut
         && let Some(baseline) = replacement::Baseline::read(control, &snapshot.thread).await?
     {
-        *candidates = baseline.candidates(cut, &request, &prepared);
+        *candidates = baseline.candidates(cut, &request, &prepared, snapshot, tail.is_some());
     }
     // Count the actual serialized input, including system/developer instructions
     // and attachment projections. This is a Unicode scalar count, not UTF-8
