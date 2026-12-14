@@ -376,8 +376,13 @@ pub(super) async fn stream_observer<'a>(
         ) && let Some(delta) = event.get("delta").and_then(Value::as_str)
         {
             let stream_char_offset = stream_chars;
-            stream_chars += delta.chars().count();
-            live_text.record(stream_char_offset as u64, delta, reasoning);
+            if live_text.record_item(
+                stream_char_offset as u64,
+                delta,
+                (!reasoning).then(|| model::PublicItem::delta(&event)),
+            ) {
+                stream_chars += delta.chars().count();
+            }
         }
     })
 }

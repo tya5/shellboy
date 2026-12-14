@@ -166,12 +166,18 @@ async fn persist_outcome(
                 None => None,
             };
             tx.commit()?;
-            if let Some((clock, thread)) = terminal {
-                if let Some(kept) = kept {
-                    clock.publish_kept(db, kept);
-                } else {
-                    clock.retire_reply(&thread, &id);
-                }
+            if let (Some((clock, thread)), Some(kept)) = (terminal.as_ref(), kept) {
+                clock.publish_terminal(
+                    db,
+                    [thread.as_str()],
+                    None,
+                    None,
+                    vec![],
+                    None,
+                    &[kept],
+                    None,
+                    None,
+                );
             }
             Ok(usage)
         })
@@ -672,10 +678,12 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                             tx.rollback()?;
                             let tx = db.transaction()?;
                             state::admit_run_stop_tx(&tx, &run, RunStopAdmission::ModelRequestCeilingReached)?;
+                            let kept: Vec<_> = if let Some(clock) = &reply_clock {
+                                clock.keep_commentary(&tx, &reply_thread, None, Some(&run), None)?.into_iter().collect()
+                            } else { Vec::new() };
                             tx.commit()?;
                             if let Some(clock) = &reply_clock {
-                                clock.retire_run_reply(&run);
-                                clock.record_committed([reply_thread.as_str()], |id| crate::control::db::committed_summary(db, id));
+                                clock.publish_terminal(db, [reply_thread.as_str()], None, None, vec![], None, &kept, None, None);
                             }
                             return Ok(Admission::RunCeilingReached);
                         }

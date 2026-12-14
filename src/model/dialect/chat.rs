@@ -176,20 +176,32 @@ pub(super) struct Chat {
     id: Option<String>,
     content: Vec<Value>,
     calls: BTreeMap<u64, Call>,
+    order: Vec<OutputBoundary>,
+    active_segment: Option<usize>,
     pub(super) finish: Option<String>,
     pub(super) usage: Option<Value>,
     pub(super) usage_chunks_without_choices: u64,
 }
+enum OutputBoundary {
+    Text(usize),
+    Tool(u64),
+}
+
 impl Chat {
-    fn body(&mut self, kind: &str, field: &str, text: &str) {
-        if let Some(last) = self.content.last_mut()
-            && last["type"] == kind
-            && let Some(Value::String(body)) = last.get_mut(field)
+    fn body(&mut self, kind: &str, field: &str, text: &str) -> usize {
+        if let Some(segment) = self.active_segment
+            && self.content[segment]["type"] == kind
+            && let Some(Value::String(body)) = self.content[segment].get_mut(field)
         {
             body.push_str(text);
-            return;
+            return segment;
         }
-        self.content.push(json!({"type":kind,field:text}));
+        let segment = self.content.len();
+        self.content
+            .push(json!({"type":kind,field:text,"chat_segment":segment}));
+        self.order.push(OutputBoundary::Text(segment));
+        self.active_segment = Some(segment);
+        segment
     }
     pub(super) fn item(&mut self, value: &Value) -> Result<Vec<Value>, ModelError> {
         if let Some(value) = value.get("usage").filter(|v| !v.is_null()) {
@@ -244,16 +256,18 @@ impl Chat {
                 return Err(protocol("Chat output after finish_reason"));
             }
             if let Some(text) = delta["content"].as_str() {
-                self.body("output_text", "text", text);
+                let segment = self.body("output_text", "text", text);
                 if !text.is_empty() {
-                    events.push(json!({"type":"response.output_text.delta","delta":text}));
+                    events.push(json!({"type":"response.output_text.delta","delta":text,"chat_segment":segment}));
                 }
             } else if delta.get("content").is_some_and(|v| !v.is_null()) {
                 return Err(protocol("Unsupported Chat content delta"));
             }
             if let Some(refusal) = delta["refusal"].as_str() {
-                self.body("refusal", "refusal", refusal);
-                events.push(json!({"type":"response.refusal.delta","delta":refusal}));
+                let segment = self.body("refusal", "refusal", refusal);
+                events.push(
+                    json!({"type":"response.refusal.delta","delta":refusal,"chat_segment":segment}),
+                );
             }
             if let Some(calls) = delta.get("tool_calls").filter(|v| !v.is_null()) {
                 for call in calls
@@ -264,6 +278,10 @@ impl Chat {
                         .as_u64()
                         .filter(|i| *i < 1024)
                         .ok_or_else(|| protocol("Invalid Chat tool index"))?;
+                    self.active_segment = None;
+                    if !self.calls.contains_key(&index) {
+                        self.order.push(OutputBoundary::Tool(index));
+                    }
                     if call
                         .get("type")
                         .and_then(Value::as_str)
@@ -364,14 +382,18 @@ impl Chat {
         let complete = matches!(reason, "stop" | "tool_calls");
         let status = if complete { "completed" } else { "incomplete" };
         let mut output = Vec::new();
-        if !self.content.is_empty()
-            || (self.calls.is_empty() && self.usage_chunks_without_choices > 0)
-        {
-            output.push(
-                json!({"type":"message","role":"assistant","status":status,"content":self.content,"chat_completions":facts}),
-            );
+        if self.order.is_empty() && self.usage_chunks_without_choices > 0 {
+            output.push(json!({"type":"message","role":"assistant","status":status,"content":[],"chat_completions":facts}));
         }
-        for (index, call) in &self.calls {
+        for boundary in &self.order {
+            let index = match boundary {
+                OutputBoundary::Text(segment) => {
+                    output.push(json!({"type":"message","role":"assistant","status":status,"content":[self.content[*segment]],"chat_completions":facts}));
+                    continue;
+                }
+                OutputBoundary::Tool(index) => index,
+            };
+            let call = &self.calls[index];
             if call.name.is_empty() {
                 return Err(protocol("Incomplete Chat tool identity"));
             }

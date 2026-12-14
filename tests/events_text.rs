@@ -1033,7 +1033,8 @@ async fn published_reply_settles_as_same_id_commentary_after_tool_call() {
         // The one-item live rule resets at the next attempt, not at the Turn.
         let mut after_tool = cursor(&poll(&control, None, &[&thread], 0).await);
         let final_text = "Tool finished";
-        next.delta(final_text);
+        next.raw(sse(&json!({"type":"response.output_text.delta","item_id":"answer-item","delta":final_text})));
+        next.raw(sse(&json!({"type":"response.output_text.delta","item_id":"later-item","delta":"Later public item"})));
         read_text(&control, &mut after_tool, &thread, 0, final_text).await;
         let live_after_tool = request(&control, observe(None)).await;
         let next_id = live_after_tool["live"]["reply_id"].as_str().unwrap();
@@ -1047,12 +1048,33 @@ async fn published_reply_settles_as_same_id_commentary_after_tool_call() {
             end: final_text.chars().count() as u64,
             sha256: Sha256::digest(final_text).iter().map(|byte| format!("{byte:02x}")).collect(),
         };
-        next.complete(final_text);
+        let extended = format!("{final_text} successfully");
+        let mut result = answer(&extended);
+        result["output"][0]["id"] = json!("answer-item");
+        let mut later = answer("Later public item")["output"][0].clone();
+        later["id"] = json!("later-item");
+        result["output"].as_array_mut().unwrap().push(later);
+        next.raw(sse(&json!({"type":"response.completed","response":result})));
+        drop(next);
         settled(&control, &thread).await;
         let committed = request(&control, observe(Some(next_painted))).await;
         assert_eq!(committed["painted"]["state"], "saved");
         assert_eq!(committed["painted"]["window_matches"], true);
-        assert_eq!(committed["tail_node_id"], next_id);
+        let items = committed["window"]["items"].as_array().unwrap();
+        let position = items.iter().position(|node| node["node_id"] == next_id).unwrap();
+        let later_id = items[position + 1]["node_id"].as_str().unwrap();
+        assert_eq!(later_id, committed["tail_node_id"]);
+        for (id, text) in [(next_id, extended.as_str()), (later_id, "Later public item")] {
+            let painted = PaintedReply {
+                instance_id: live_after_tool["instance_id"].as_str().unwrap().to_owned(),
+                thread_id: thread.clone(), reply_id: id.to_owned(), start: 0,
+                end: text.chars().count() as u64,
+                sha256: Sha256::digest(text).iter().map(|byte| format!("{byte:02x}")).collect(),
+            };
+            let evidence = request(&control, observe(Some(painted))).await;
+            assert_eq!(evidence["painted"]["state"], "saved");
+            assert_eq!(evidence["painted"]["window_matches"], true, "{evidence}");
+        }
         fixture.close().await;
     }).await;
 }

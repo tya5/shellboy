@@ -434,12 +434,15 @@ async fn drive_inner(
                             };
                             tx.commit()?;
                             if let Some(kept) = kept {
-                                clock.publish_kept(db, kept);
-                            } else if rejected {
-                                clock.settle_reply(
-                                    &current.thread,
-                                    &saved,
-                                    shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted,
+                                clock.publish_terminal(
+                                    db,
+                                    [current.thread.as_str()],
+                                    None,
+                                    None,
+                                    vec![],
+                                    None,
+                                    &[kept],
+                                    None,
                                     end_limit,
                                 );
                             }
@@ -1103,12 +1106,9 @@ async fn recover_with_observation(
             }
             let kept = reply_clock.keep_commentary(&tx, &snapshot.thread, None, Some(&snapshot.run), Some(&snapshot.turn))?;
             tx.commit()?;
-            if let Some(kept) = kept { reply_clock.publish_kept(db, kept); }
-            if let Some(attempt) = settled_delegated {
-                reply_clock.push_attempt_end(&snapshot.thread, attempt, shellboy_protocol::event_reply::EventAttemptOutcome::NotAdopted, None, agent_report.and_then(|report| report.reason));
-            }
-            reply_clock.retire_turn_reply(&snapshot.thread, &snapshot.turn);
-            reply_clock.record_committed_recovery(db, &snapshot.thread);
+            let kept: Vec<_> = kept.into_iter().collect();
+            reply_clock.publish_terminal(db, [snapshot.thread.as_str()], None, None, vec![snapshot.thread.as_str()], Some(&snapshot.thread), &kept,
+                settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None);
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok(recovered)
         })
@@ -1258,15 +1258,17 @@ async fn try_drain_and_stop(
                 )?);
             }
             tx.commit()?;
-            for kept in commentary {
-                reply_clock.publish_kept(db, kept);
-            }
-            for (run, _) in &owned {
-                reply_clock.retire_run_reply(run);
-            }
-            reply_clock.record_committed(owned.iter().map(|(_, thread)| thread.as_str()), |id| {
-                super::db::committed_summary(db, id)
-            });
+            reply_clock.publish_terminal(
+                db,
+                owned.iter().map(|(_, thread)| thread.as_str()),
+                None,
+                None,
+                vec![],
+                None,
+                &commentary,
+                None,
+                None,
+            );
             Ok(owned)
         })
         .await?;

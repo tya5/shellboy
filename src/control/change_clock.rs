@@ -51,11 +51,46 @@ pub(super) struct SubscribedPage {
     pub execution: Option<Arc<ThreadExecutionChange>>,
 }
 
-pub(crate) struct KeptCommentary {
+pub(crate) struct ReplySettlement<'a> {
+    clock: &'a ChangeClock,
     thread: String,
     attempt: String,
-    node: String,
-    append: crate::history::SelectedAppend,
+    turn: String,
+    pub(super) node: String,
+    pub(super) text: String,
+    pub(super) item: Option<crate::model::PublicItem>,
+}
+
+impl Drop for ReplySettlement<'_> {
+    fn drop(&mut self) {
+        // A published settlement consumed this permit. If the writer exited
+        // without publishing, release the seal on this exact permit only.
+        if let Some(permit) = self
+            .clock
+            .lock()
+            .replies
+            .get_mut(&self.thread)
+            .filter(|permit| permit.attempt == self.attempt && permit.id == self.node)
+        {
+            permit.sealed = false;
+        }
+    }
+}
+
+pub(crate) struct KeptCommentary<'a> {
+    settlement: ReplySettlement<'a>,
+    append: Option<crate::history::SelectedAppend>,
+}
+
+struct TerminalEffects<'a> {
+    db: &'a rusqlite::Connection,
+    kept: &'a [KeptCommentary<'a>],
+    revisions: &'a [(&'a str, HistoryMutation)],
+    delegated: Option<(
+        &'a str,
+        Option<shellboy_protocol::agent::AgentFailureReason>,
+    )>,
+    output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
 }
 
 pub(super) struct SavedReplyEnd<'a> {
@@ -115,9 +150,9 @@ impl HistoryMutation {
     }
 }
 
-pub(super) struct SelectedPathMutation<'a> {
+pub(crate) struct SelectedPathMutation<'a> {
     pub thread: &'a str,
-    pub history: HistoryMutation,
+    history: HistoryMutation,
     placement: Option<(String, u64, shellboy_protocol::history_reply::ReplyPosition)>,
 }
 
@@ -246,6 +281,7 @@ struct ReplyPermit {
     placement_seq: u64,
     placement: Option<(shellboy_protocol::history_reply::ReplyPosition, u64)>,
     published_text: String,
+    public_item: Option<crate::model::PublicItem>,
     text_closed: bool,
     sealed: bool,
 }
@@ -343,13 +379,26 @@ impl LiveTextGuard<'_> {
         }
     }
     pub(crate) fn record(&self, offset: u64, text: &str, reasoning: bool) -> bool {
-        self.clock.record_admitted_text(
-            self.thread,
-            self.attempt,
-            &self.token,
+        self.record_item(
             offset,
             text,
-            reasoning,
+            (!reasoning).then_some(crate::model::PublicItem::Delegated),
+        )
+    }
+
+    pub(crate) fn record_item(
+        &self,
+        offset: u64,
+        text: &str,
+        item: Option<crate::model::PublicItem>,
+    ) -> bool {
+        self.clock.record_text_inner(
+            self.thread,
+            self.attempt,
+            Some(&self.token),
+            offset,
+            text,
+            item,
         )
     }
 }
@@ -536,7 +585,7 @@ impl ChangeClock {
     pub(super) fn record_effects<'a>(
         &self,
         threads: impl IntoIterator<Item = &'a str>,
-        mut project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
+        project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
         recovery_thread: Option<&str>,
         history: Option<SelectedPathMutation<'_>>,
         saved_reply: Option<SavedReplyEnd<'_>>,
@@ -544,7 +593,40 @@ impl ChangeClock {
         named: Option<(&rusqlite::Connection, &super::named_requests::Batch)>,
         execution: Option<(&rusqlite::Connection, Vec<&'a str>)>,
     ) {
-        let history_thread = history.as_ref().map(|change| change.thread);
+        self.record_effects_inner(
+            threads,
+            project,
+            recovery_thread,
+            history,
+            saved_reply,
+            project_history,
+            named,
+            execution,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_effects_inner<'a>(
+        &self,
+        threads: impl IntoIterator<Item = &'a str>,
+        mut project: impl FnMut(&str) -> Option<ActiveThreadSummary>,
+        recovery_thread: Option<&str>,
+        history: Option<SelectedPathMutation<'_>>,
+        saved_reply: Option<SavedReplyEnd<'_>>,
+        project_history: impl Fn(bool) -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
+        named: Option<(&rusqlite::Connection, &super::named_requests::Batch)>,
+        execution: Option<(&rusqlite::Connection, Vec<&'a str>)>,
+        terminal: Option<TerminalEffects<'_>>,
+    ) {
+        let kept_image = terminal.as_ref().and_then(|cut| match cut.kept {
+            [kept] if kept.append.is_some() => Some((cut.db, kept)),
+            _ => None,
+        });
+        let history_thread = history
+            .as_ref()
+            .map(|change| change.thread)
+            .or_else(|| kept_image.map(|(_, kept)| kept.settlement.thread.as_str()));
         let mut seen = std::collections::HashSet::new();
         let affected = execution
             .as_ref()
@@ -639,7 +721,13 @@ impl ChangeClock {
                 if !audience.wants(display) {
                     return None;
                 }
-                let image = project_history(display)?;
+                let image = if let Some((db, kept)) = kept_image {
+                    kept.append
+                        .as_ref()?
+                        .image(db, thread, &kept.settlement.node, display)?
+                } else {
+                    project_history(display)?
+                };
                 (serde_json::to_vec(&image).ok()?.len()
                     <= MAX_EVENT_HISTORY_BYTES.min(crate::history::items::NODE_SOURCE_BYTES))
                 .then(|| Arc::new(image))
@@ -688,6 +776,46 @@ impl ChangeClock {
             end_floor = floor;
             keys.extend(attempt_end_keys(thread));
         }
+        if let Some(cut) = terminal.as_ref() {
+            for kept in cut.kept {
+                let reply = &kept.settlement;
+                let reason = cut
+                    .delegated
+                    .filter(|(id, _)| *id == reply.attempt)
+                    .and_then(|(_, reason)| reason);
+                if let Some(floor) = Self::finish_reply_locked(
+                    &mut inner,
+                    &reply.thread,
+                    &reply.attempt,
+                    EventAttemptOutcome::NotAdopted,
+                    cut.output_limit.clone(),
+                    reason,
+                    reason.is_none(),
+                ) {
+                    end_floor = end_floor.max(floor);
+                    keys.extend(attempt_end_keys(&reply.thread));
+                }
+            }
+            if let Some((attempt, reason)) = cut.delegated
+                && let Some(thread) = recovery_thread
+                && !cut
+                    .kept
+                    .iter()
+                    .any(|kept| kept.settlement.attempt == attempt)
+                && let Some(floor) = Self::finish_reply_locked(
+                    &mut inner,
+                    thread,
+                    attempt,
+                    EventAttemptOutcome::NotAdopted,
+                    None,
+                    reason,
+                    false,
+                )
+            {
+                end_floor = end_floor.max(floor);
+                keys.extend(attempt_end_keys(thread));
+            }
+        }
         let summary_base = inner.seq;
         if let Some((thread, audience, images)) = history_offer {
             self.wakes.offer_history(
@@ -705,36 +833,47 @@ impl ChangeClock {
         }
         for id in changes {
             let seq = self.mark_thread(&mut inner, id, false);
-            if let Some(change) = history.as_ref().filter(|change| change.thread == id) {
-                if !matches!(change.history, HistoryMutation::Unchanged) {
-                    inner
-                        .history_facts
-                        .entry(id.into())
-                        .and_modify(|fact| {
-                            fact.latest_superseded = fact.latest;
-                            fact.latest = seq;
-                            fact.mutation = change.history;
-                        })
-                        .or_insert(OrderedHistoryFact {
-                            first: seq,
-                            latest: seq,
-                            latest_superseded: 0,
-                            mutation: change.history,
-                        });
-                }
-                if let Some((reply, notices, position)) = &change.placement
-                    && let Some(permit) = inner
-                        .replies
-                        .get_mut(id)
-                        .filter(|permit| permit.id == *reply)
-                    && permit.placement.as_ref().is_some_and(|(old, _)| {
-                        old.revision != position.revision || old.ordinal != position.ordinal
+            let change = history.as_ref().filter(|change| change.thread == id);
+            let mutation = terminal
+                .as_ref()
+                .and_then(|cut| {
+                    cut.revisions
+                        .iter()
+                        .find(|(thread, _)| *thread == id)
+                        .map(|(_, mutation)| *mutation)
+                })
+                .or_else(|| change.map(|change| change.history));
+            if let Some(mutation) =
+                mutation.filter(|mutation| !matches!(mutation, HistoryMutation::Unchanged))
+            {
+                inner
+                    .history_facts
+                    .entry(id.into())
+                    .and_modify(|fact| {
+                        fact.latest_superseded = fact.latest;
+                        fact.latest = seq;
+                        fact.mutation = mutation;
                     })
-                {
-                    permit.placement = Some((position.clone(), *notices));
-                    permit.placement_seq = seq;
-                    keys.extend([Key::Live(Some(id.into())), Key::Live(None)]);
-                }
+                    .or_insert(OrderedHistoryFact {
+                        first: seq,
+                        latest: seq,
+                        latest_superseded: 0,
+                        mutation,
+                    });
+            }
+            if let Some(change) = change
+                && let Some((reply, notices, position)) = &change.placement
+                && let Some(permit) = inner
+                    .replies
+                    .get_mut(id)
+                    .filter(|permit| permit.id == *reply)
+                && permit.placement.as_ref().is_some_and(|(old, _)| {
+                    old.revision != position.revision || old.ordinal != position.ordinal
+                })
+            {
+                permit.placement = Some((position.clone(), *notices));
+                permit.placement_seq = seq;
+                keys.extend([Key::Live(Some(id.into())), Key::Live(None)]);
             }
             if recovery_thread == Some(id) {
                 self.mark_recovery(&mut inner, id, seq);
@@ -966,6 +1105,7 @@ impl ChangeClock {
                 placement_seq: seq,
                 placement,
                 published_text: String::new(),
+                public_item: None,
                 text_closed: false,
                 sealed: false,
             },
@@ -988,14 +1128,30 @@ impl ChangeClock {
     }
 
     /// Freeze admission and copy the exact published prefix for the writer.
-    pub(super) fn seal_reply(&self, thread: &str, attempt: &str) -> Option<(String, String)> {
+    pub(super) fn seal_reply(
+        &self,
+        thread: &str,
+        attempt: Option<&str>,
+        run: Option<&str>,
+        turn: Option<&str>,
+    ) -> Option<ReplySettlement<'_>> {
         let mut inner = self.lock();
-        let permit = inner
-            .replies
-            .get_mut(thread)
-            .filter(|permit| permit.attempt == attempt)?;
+        let permit = inner.replies.get_mut(thread).filter(|permit| {
+            !permit.sealed
+                && attempt.is_none_or(|id| permit.attempt == id)
+                && run.is_none_or(|id| permit.run == id)
+                && turn.is_none_or(|id| permit.turn == id)
+        })?;
         permit.sealed = true;
-        Some((permit.id.clone(), permit.published_text.clone()))
+        Some(ReplySettlement {
+            clock: self,
+            thread: thread.into(),
+            attempt: permit.attempt.clone(),
+            turn: permit.turn.clone(),
+            node: permit.id.clone(),
+            text: permit.published_text.clone(),
+            item: permit.public_item.clone(),
+        })
     }
 
     /// Called by the serialized writer immediately after a bulk repair commits.
@@ -1066,61 +1222,64 @@ impl ChangeClock {
         attempt: Option<&str>,
         run: Option<&str>,
         turn: Option<&str>,
-    ) -> Result<Option<KeptCommentary>, crate::storage::StorageError> {
-        let (attempt, turn, node, text) = {
-            let mut inner = self.lock();
-            let Some(permit) = inner.replies.get_mut(thread).filter(|permit| {
-                attempt.is_none_or(|id| permit.attempt == id)
-                    && run.is_none_or(|id| permit.run == id)
-                    && turn.is_none_or(|id| permit.turn == id)
-            }) else {
-                return Ok(None);
-            };
-            permit.sealed = true;
-            if permit.published_text.is_empty() {
-                return Ok(None);
-            }
-            (
-                permit.attempt.clone(),
-                permit.turn.clone(),
-                permit.id.clone(),
-                permit.published_text.clone(),
-            )
+    ) -> Result<Option<KeptCommentary<'_>>, crate::storage::StorageError> {
+        let Some(settlement) = self.seal_reply(thread, attempt, run, turn) else {
+            return Ok(None);
         };
-        let payload = serde_json::json!({"output":[super::driver::published_commentary(&text)],"unadopted_attempt_id":attempt});
-        let append = crate::history::append_node_with_cut(
-            tx,
-            thread,
-            &node,
-            Some(&turn),
-            "assistant_response",
-            &payload,
-            &super::state::now(),
-        )?;
-        Ok(Some(KeptCommentary {
-            thread: thread.into(),
-            attempt,
-            node,
-            append,
-        }))
+        let append = if settlement.text.is_empty() {
+            None
+        } else {
+            let payload = serde_json::json!({"output":[super::driver::published_commentary(&settlement.text)],"unadopted_attempt_id":settlement.attempt});
+            Some(crate::history::append_node_with_cut(
+                tx,
+                thread,
+                &settlement.node,
+                Some(&settlement.turn),
+                "assistant_response",
+                &payload,
+                &super::state::now(),
+            )?)
+        };
+        Ok(Some(KeptCommentary { settlement, append }))
     }
 
-    pub(crate) fn publish_kept(&self, db: &rusqlite::Connection, kept: KeptCommentary) {
-        self.record_with_history(
-            [kept.thread.as_str()],
-            |thread| super::db::committed_summary(db, thread),
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn publish_terminal<'a>(
+        &self,
+        db: &rusqlite::Connection,
+        threads: impl IntoIterator<Item = &'a str>,
+        history: Option<SelectedPathMutation<'_>>,
+        named: Option<&super::named_requests::Batch>,
+        execution: Vec<&'a str>,
+        recovery: Option<&str>,
+        kept: &[KeptCommentary<'_>],
+        delegated: Option<(&str, Option<shellboy_protocol::agent::AgentFailureReason>)>,
+        output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
+    ) {
+        let revisions: Vec<_> = kept
+            .iter()
+            .filter(|kept| kept.append.is_some())
+            .map(|kept| {
+                let thread = kept.settlement.thread.as_str();
+                (thread, HistoryMutation::rewritten(db, thread))
+            })
+            .collect();
+        self.record_effects_inner(
+            threads,
+            |id| super::db::committed_summary(db, id),
+            recovery,
+            history,
             None,
-            Some(SelectedPathMutation::saved(
-                &kept.thread,
-                HistoryMutation::rewritten(db, &kept.thread),
-            )),
-            Some(SavedReplyEnd {
-                attempt: &kept.attempt,
-                outcome: EventAttemptOutcome::NotAdopted,
-                output_limit: None,
+            |_| None,
+            named.map(|batch| (db, batch)),
+            Some((db, execution)),
+            Some(TerminalEffects {
+                db,
+                kept,
+                revisions: &revisions,
+                delegated,
+                output_limit,
             }),
-            |display| kept.append.image(db, &kept.thread, &kept.node, display),
-            None,
         );
     }
 
@@ -1184,14 +1343,7 @@ impl ChangeClock {
         Some(reply)
     }
 
-    pub(crate) fn retire_reply(&self, thread: &str, attempt: &str) {
-        self.retire_replies(|id, permit| id == thread && permit.attempt == attempt);
-    }
-
-    pub(crate) fn retire_run_reply(&self, run: &str) {
-        self.retire_replies(|_, permit| permit.run == run);
-    }
-
+    #[cfg(test)]
     pub(super) fn retire_turn_reply(&self, thread: &str, turn: &str) {
         self.retire_replies(|id, permit| id == thread && permit.turn == turn);
     }
@@ -1287,6 +1439,7 @@ impl ChangeClock {
         self.wakes
             .publish([Key::Reasoning(Some(thread.into())), Key::Reasoning(None)]);
     }
+    #[cfg(test)]
     pub(super) fn settle_reply(
         &self,
         thread: &str,
@@ -1308,6 +1461,7 @@ impl ChangeClock {
         self.push_attempt_end(thread, attempt, outcome, output_limit, None);
     }
 
+    #[cfg(test)]
     pub(super) fn push_attempt_end(
         &self,
         thread: &str,
@@ -1456,17 +1610,6 @@ impl ChangeClock {
         self.admit_live(thread, attempt, &guard.token, &guard.alive, None, None);
         guard
     }
-    pub(crate) fn record_admitted_text(
-        &self,
-        thread: &str,
-        attempt: &str,
-        token: &str,
-        offset: u64,
-        text: &str,
-        reasoning: bool,
-    ) -> bool {
-        self.record_text_inner(thread, attempt, Some(token), offset, text, reasoning)
-    }
     #[cfg(test)]
     pub(crate) fn record_text(
         &self,
@@ -1477,7 +1620,14 @@ impl ChangeClock {
         reasoning: bool,
     ) {
         // Legacy buffer-size tests inject unqualified text; production never does.
-        self.record_text_inner(thread, attempt, None, offset, text, reasoning);
+        self.record_text_inner(
+            thread,
+            attempt,
+            None,
+            offset,
+            text,
+            (!reasoning).then_some(crate::model::PublicItem::Delegated),
+        );
     }
     /// `offset` counts the Unicode scalar values already streamed by this attempt.
     fn record_text_inner(
@@ -1487,8 +1637,9 @@ impl ChangeClock {
         token: Option<&str>,
         offset: u64,
         text: &str,
-        reasoning: bool,
+        item: Option<crate::model::PublicItem>,
     ) -> bool {
+        let reasoning = item.is_none();
         if text.is_empty() {
             return false;
         }
@@ -1513,6 +1664,14 @@ impl ChangeClock {
             if reasoning {
                 text
             } else {
+                if permit
+                    .public_item
+                    .as_ref()
+                    .zip(item.as_ref())
+                    .is_some_and(|(leading, item)| leading != item)
+                {
+                    return false;
+                }
                 // Never publish a byte the reserved row cannot keep. Once
                 // capacity is exhausted, subsequent deltas cannot fill a gap.
                 let room = (MAX_ATTEMPT_TEXT_BYTES - DELTA_RECORD_BYTES)
@@ -1523,6 +1682,7 @@ impl ChangeClock {
                     return false;
                 }
                 let text = &text[..end];
+                permit.public_item = item;
                 permit.published_text.push_str(text);
                 text
             }

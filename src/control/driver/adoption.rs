@@ -48,6 +48,49 @@ pub(super) struct DelegatedToolResult {
     pub(super) output: String,
 }
 
+fn reconcile_published_item(
+    output: &mut Vec<Value>,
+    key: &model::PublicItem,
+    published: &str,
+) -> usize {
+    let matched = output.iter().enumerate().find_map(|(position, item)| {
+        if item["type"] != "message" || item["role"] != "assistant" {
+            return None;
+        }
+        let part = item["content"].as_array()?.iter().position(|part| {
+            model::public_reply_part(part).is_some() && key.matches(position, item, part)
+        })?;
+        Some((position, part))
+    });
+    if let Some((position, part)) = matched {
+        let part = &mut output[position]["content"][part];
+        if !model::public_reply_part(part).is_some_and(|text| text.starts_with(published)) {
+            let field = if part["type"] == "refusal" {
+                "refusal"
+            } else {
+                "text"
+            };
+            part[field] = json!(published);
+        }
+        position
+    } else {
+        // A terminal response may omit the published provider item entirely.
+        output.insert(0, super::published_commentary(published));
+        0
+    }
+}
+
+fn strip_item_provenance(output: &mut [Value]) {
+    for item in output {
+        if let Some(parts) = item["content"].as_array_mut() {
+            for part in parts.iter_mut().filter_map(Value::as_object_mut) {
+                part.remove("messages_block_index");
+                part.remove("chat_segment");
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 enum AppendCut {
     #[default]
@@ -228,15 +271,20 @@ pub(super) async fn adopt_answer(
             let live:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn u JOIN run r ON r.id=u.run_id WHERE u.id=?1 AND u.generation=?2 AND r.state='live' AND u.state='running')",params![current.turn,current.generation],|r|r.get(0))?;
             if !live {
                 let rejected = reject_adoption(&tx,&current,&attempt_id)?;
+                let kept = if rejected {
+                    reply_clock.keep_commentary(&tx, &current.thread, Some(&attempt_id), Some(&current.run), Some(&current.turn))?
+                } else { None };
                 tx.commit()?;
-                if rejected { reply_clock.settle_reply(&current.thread, &attempt_id, EventAttemptOutcome::NotAdopted, end_limit); }
+                if let Some(kept) = kept { reply_clock.publish_terminal(db, [current.thread.as_str()], None, None, vec![], None, &[kept], None, end_limit); }
                 return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
             }
-            let Some((node, published_text)) = reply_clock.seal_reply(&current.thread, &attempt_id) else {
+            let Some(settlement) = reply_clock.seal_reply(&current.thread, Some(&attempt_id), Some(&current.run), Some(&current.turn)) else {
                 let rejected = reject_adoption(&tx, &current, &attempt_id)?;
                 tx.commit()?;
                 return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
             };
+            let node = settlement.node.clone();
+            let published_text = &settlement.text;
             if let Some((finish, digest, raw)) = &delegated {
                 let changed = tx.execute(
                     "UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.agent_finish',json_object('operation',?5,'digest',?6)) WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND kind='conversation' AND state='inflight'",
@@ -255,38 +303,43 @@ pub(super) async fn adopt_answer(
             if let Some((finish, _, _)) = &delegated && let Some(session) = &finish.backend_session {
                 tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
             }
-            if group_id.is_some() && !published_text.is_empty() {
-                let existing: String = output.iter()
-                    .filter(|item| item["type"] == "message" && item["role"] == "assistant")
-                    .flat_map(|item| item["content"].as_array().into_iter().flatten())
-                    .filter_map(crate::model::public_reply_part)
-                    .collect();
-                if !existing.starts_with(&published_text) {
-                    output.retain(|item| item["type"] != "message" || item["role"] != "assistant");
-                    output.insert(0, super::published_commentary(&published_text));
-                }
-            }
+            let leading = settlement.item.as_ref().map(|item| reconcile_published_item(&mut output, item, published_text));
+            strip_item_provenance(&mut output);
             save_partial_attempts(&tx,&current,&partial_attempts)?;
             let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
-            // Replay the exact non-binary suffix sent before this answer. It
-            // must not outlive a failed, cancelled, or rejected attempt.
+            // The sent context suffix becomes selected only after successful adoption.
             for notice in &successful_attachments.sent_suffix {
                 appends.append(&id(), "event", notice)?;
             }
-            let payload = json!({"output":output,"reasoning_epoch":current.epoch,"group_id":group_id});
-            appends.append(&node, "assistant_response", &payload)?;
-            tx.execute("UPDATE node SET cwd=?2 WHERE id=?1",params![node,current.cwd.to_string_lossy()])?;
-            if is_output_limited {
-                tx.execute("UPDATE node SET output_limit_attempt_id=?2 WHERE id=?1",params![node,attempt_id])?;
+            let starts: Vec<_> = std::iter::once(0).chain(leading.into_iter().flat_map(|leading| {
+                output.iter().enumerate().skip(leading + 1).filter_map(|(i, item)| {
+                    item["content"].as_array().is_some_and(|parts| parts.iter().any(|part| model::public_reply_part(part).is_some())).then_some(i)
+                })
+            })).collect();
+            let mut nodes = Vec::with_capacity(starts.len());
+            for (index, start) in starts.iter().copied().enumerate() {
+                let node = if index == 0 { node.clone() } else { id() };
+                let items = &output[start..starts.get(index + 1).copied().unwrap_or(output.len())];
+                let group = group_id.as_ref().filter(|_| items.iter().any(|item| item["type"] == "function_call"));
+                let payload = json!({"output":items,"reasoning_epoch":current.epoch,"group_id":group});
+                appends.append(&node, "assistant_response", &payload)?;
+                tx.execute("UPDATE node SET cwd=?2 WHERE id=?1",params![node,current.cwd.to_string_lossy()])?;
+                for (ordinal,item) in (start..).zip(items) {
+                    tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_id,item_type,phase,status,payload_json,node_id)VALUES(?1,?2,?3,?4,?5,'completed',?6,?7)",params![attempt_id,ordinal as i64,item.get("id").and_then(Value::as_str),item.get("type").and_then(Value::as_str).unwrap_or("unknown"),item.get("phase").and_then(Value::as_str),item.to_string(),node])?;
+                }
+                nodes.push(node);
             }
-            index.authorize_new_tx(&tx,std::slice::from_ref(&node)).map_err(crate::storage::StorageError::from)?;
+            let answer_node = nodes.last().expect("at least the reserved row");
+            if is_output_limited {
+                tx.execute("UPDATE node SET output_limit_attempt_id=?2 WHERE id=?1",params![answer_node,attempt_id])?;
+            }
+            index.authorize_new_tx(&tx,&nodes).map_err(crate::storage::StorageError::from)?;
             // Same commit/root-revision boundary as the selected answer. This
             // received source remains outside thread_path and model replay.
             if let Some(body) = &stream_observation {
                 let body = body.to_string();
                 tx.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json,payload_bytes)VALUES(?1,?2,'model_stream_observation',?3,?4,?5)",params![id(),current.turn,now(),body,body.len() as i64])?;
             }
-            for (ordinal,item)in output.iter().enumerate(){tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_id,item_type,phase,status,payload_json,node_id)VALUES(?1,?2,?3,?4,?5,'completed',?6,?7)",params![attempt_id,ordinal as i64,item.get("id").and_then(Value::as_str),item.get("type").and_then(Value::as_str).unwrap_or("unknown"),item.get("phase").and_then(Value::as_str),item.to_string(),node])?;}
             for receipt in &current.receipts{tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",params![receipt,now()])?;}
             for event in &current.events{crate::control::message_delivery::settle_notification_tx(&tx,event,&current.run,Some(&attempt_id))?;}
             let completed = if let Some((finish, _, _)) = &delegated {
@@ -300,13 +353,13 @@ pub(super) async fn adopt_answer(
                     let notice = json!({"kind":"agent_session_started_fresh"});
                     appends.append(&id(), "event", &notice)?;
                 }
-                crate::control::state::complete_answer_turn(&tx, &current.turn, &node)?
+                crate::control::state::complete_answer_turn(&tx, &current.turn, answer_node)?
             } else if let Some(group)=&group_id{
                 tx.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)VALUES(?1,?2,?3,'running',?4)",params![group,attempt_id,current.turn,now()])?;
                 for (ordinal,item)in output.iter().filter(|v|v.get("type").and_then(Value::as_str)==Some("function_call")).enumerate(){tx.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)VALUES(?1,?2,?3,'shell',?4,'pending')",params![group,item["call_id"].as_str().unwrap_or(""),ordinal as i64,item["arguments"].as_str().unwrap_or("{}")])?;}
                 false
             }else{
-                crate::control::state::complete_answer_turn(&tx, &current.turn, &node)?
+                crate::control::state::complete_answer_turn(&tx, &current.turn, answer_node)?
             };
             crate::attachments::mark_success_tx(&tx,&successful_attachments,&attempt_id).map_err(crate::storage::StorageError::from)?;
             let append = appends.single();
