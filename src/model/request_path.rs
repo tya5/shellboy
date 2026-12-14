@@ -155,23 +155,22 @@ async fn persist_outcome(
                 (Some(rate), http),
                 None,
             )?;
-            if let Some((clock, thread)) = &reply {
-                clock.commit_terminal_attempt(tx, thread, &id)?;
-            } else {
-                tx.commit()?;
-            }
             let can_adopt = state == "completed"
                 || state == "incomplete"
                     && body.pointer("/error/kind").and_then(Value::as_str) == Some("output_limit");
-            let terminal = reply.filter(|_| !can_adopt);
+            let terminal = reply.as_ref().filter(|_| !can_adopt);
             let kept = match &terminal {
                 Some((clock, thread)) => {
                     clock.keep_commentary(&tx, thread, Some(&id), None, None)?
                 }
                 None => None,
             };
-            tx.commit()?;
-            if let (Some((clock, thread)), Some(kept)) = (terminal.as_ref(), kept) {
+            if let Some((clock, thread)) = &reply {
+                clock.commit_terminal_attempt(tx, thread, &id)?;
+            } else {
+                tx.commit()?;
+            }
+            if let (Some((clock, thread)), Some(kept)) = (terminal, kept) {
                 clock.publish_terminal(
                     db,
                     [thread.as_str()],
