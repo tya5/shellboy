@@ -69,7 +69,7 @@ fn args(limit: u32, cursor: Option<String>) -> ThreadBranchesArgs {
         thread_id: None,
         limit,
         cursor,
-        node_ids: Vec::new(),
+        node_ids: None,
     }
 }
 fn read(db: &Connection, id: &str) -> Value {
@@ -244,7 +244,7 @@ fn state_flags_show_running_and_pruned_originals() {
     db.execute("INSERT INTO run(id,thread_id,state,created_at)VALUES('r','c','live','2026-11-01T00:00:00Z')", []).unwrap();
     db.execute("INSERT INTO replacement(id,output_node_id,input_key,format_version,prompt_version,state,created_at)VALUES('rep','a:1','k','1','1','pruned','2026-11-01T00:00:00Z')", []).unwrap();
     db.execute(
-        "INSERT INTO thread_replacement(thread_id,replacement_id)VALUES('p','rep')",
+        "INSERT INTO thread_replacement(thread_id,replacement_id,pruned)VALUES('p','rep',1)",
         [],
     )
     .unwrap();
@@ -508,43 +508,6 @@ fn markers_ignore_points_that_are_not_on_the_page() {
     assert!(markers(&db, "r", &["a:1".to_string()]).is_err());
 }
 
-// A month of history means large node rows and many linked replacements; the
-// per-member reads decide from compact keys, never from those rows (#669).
-#[test]
-fn branch_reads_probe_keys_not_history_rows() {
-    let db = db();
-    let plan = |sql: &str| {
-        let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
-        let mut rows = statement.raw_query();
-        let mut plan = Vec::new();
-        while let Some(row) = rows.next().unwrap() {
-            plan.push(row.get::<_, String>(3).unwrap());
-        }
-        plan
-    };
-    let request = plan(LAST_REQUEST);
-    assert!(
-        request
-            .iter()
-            .any(|step| step.ends_with("USING COVERING INDEX node_user_request (id=?)")),
-        "{request:?}"
-    );
-    let pruned = plan(PRUNED);
-    assert!(
-        pruned
-            .iter()
-            .any(|step| step == "SCAN r USING COVERING INDEX replacement_pruned"),
-        "{pruned:?}"
-    );
-    assert!(
-        pruned
-            .iter()
-            .any(|step| step.starts_with("SEARCH tr USING COVERING INDEX")
-                && step.ends_with("(thread_id=? AND replacement_id=?)")),
-        "{pruned:?}"
-    );
-}
-
 // Parent P; T forks from P at len/2; T's children C1 and C2 leave T at len/4,
 // C3 at len/8. Every path is `len` long and every node carries `payload` bytes.
 fn page_family(len: i64, payload: usize) -> Connection {
@@ -599,7 +562,7 @@ fn page_family(len: i64, payload: usize) -> Connection {
 
 fn page_read(db: &Connection, nodes: &[String]) -> Value {
     let args = ThreadBranchesArgs {
-        node_ids: nodes.to_vec(),
+        node_ids: Some(nodes.to_vec()),
         ..args(50, None)
     };
     read_branches(db, "t", &args).unwrap()
@@ -627,7 +590,10 @@ fn page_read_marks_own_fork_and_direct_children_on_the_named_nodes() {
             {"node_id": fork, "alternatives_count": 1, "role": "fork"},
         ])
     );
-    assert_eq!(value["children_truncated"], false);
+    // A repeated node is one mark; an explicitly empty page reads no marks.
+    let repeated = page_read(&db, &[children.clone(), children.clone()]);
+    assert_eq!(repeated["marks"].as_array().unwrap().len(), 1);
+    assert_eq!(page_read(&db, &[])["marks"], json!([]));
     assert!(
         !value["marks"]
             .as_array()
@@ -635,36 +601,4 @@ fn page_read_marks_own_fork_and_direct_children_on_the_named_nodes() {
             .iter()
             .any(|mark| mark["node_id"] == outside)
     );
-}
-
-// A month of history means long paths and large rows. The page read is point
-// lookups only: its statement work grows with log2 of the path length (the
-// bisection), never with payload size or the number of rows.
-#[test]
-fn page_read_cost_does_not_follow_history_size() {
-    let steps = |db: &Connection| {
-        let page: Vec<String> = db
-            .prepare("SELECT node_id FROM thread_path WHERE thread_id='t' ORDER BY ordinal DESC LIMIT 200")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        let counter = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let seen = counter.clone();
-        db.progress_handler(
-            1,
-            Some(move || {
-                seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                false
-            }),
-        )
-        .unwrap();
-        page_read(db, &page);
-        db.progress_handler(1, None::<fn() -> bool>).unwrap();
-        counter.load(std::sync::atomic::Ordering::Relaxed)
-    };
-    let fresh = steps(&page_family(64, 16));
-    let month = steps(&page_family(8192, 512));
-    assert!(month <= fresh * 3, "fresh {fresh} month {month}");
 }

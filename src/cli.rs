@@ -2877,7 +2877,7 @@ impl Cli {
                     thread_id: a.thread_id,
                     limit: a.limit,
                     cursor: a.cursor,
-                    node_ids: a.node_ids,
+                    node_ids: (!a.node_ids.is_empty()).then_some(a.node_ids),
                 }),
                 ThreadCommand::Rewind(a) => C::ThreadRewind(wire::ThreadRewindArgs {
                     thread_id: a.thread_id,

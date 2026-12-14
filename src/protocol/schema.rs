@@ -50,10 +50,14 @@ fn operation_result_schemas(
     result!("layer.read", LayerReadResult);
     result!("layer.update", LayerResult);
     result!("layer.remove", LayerResult);
-    result!(
-        "thread.branches",
-        crate::history::branches::BranchListResult
-    );
+    #[derive(schemars::JsonSchema)]
+    #[serde(untagged)]
+    #[allow(dead_code)] // Schema-only union: `node_ids` selects the page marks form.
+    enum ThreadBranchesResult {
+        Family(Box<crate::history::branches::BranchListResult>),
+        PageMarks(crate::history::branches::PageMarks),
+    }
+    result!("thread.branches", ThreadBranchesResult);
     result!("usage.get", UsageGetResult);
     result!("compact.list", CompactListResult);
     result!("shell.list", ShellListResult);

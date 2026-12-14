@@ -402,14 +402,16 @@ impl ValidateArgument for ThreadBranchesArgs {
         if self.limit == 0 || self.limit > MAX_LIST_LIMIT {
             return Err(invalid("branch limit must be in 1..=200"));
         }
-        if self.node_ids.len() > crate::history::branches::PAGE_NODES {
-            return Err(invalid("branch node_ids must name at most 200 nodes"));
-        }
-        if !self.node_ids.is_empty() && self.cursor.is_some() {
-            return Err(invalid("branch node_ids read has no cursor"));
-        }
-        for node in &self.node_ids {
-            nonempty(node, "node_ids")?;
+        if let Some(nodes) = &self.node_ids {
+            if nodes.len() > crate::history::branches::PAGE_NODES {
+                return Err(invalid("branch node_ids must name at most 200 nodes"));
+            }
+            if self.cursor.is_some() {
+                return Err(invalid("branch node_ids read has no cursor"));
+            }
+            for node in nodes {
+                nonempty(node, "node_ids")?;
+            }
         }
         Ok(())
     }
