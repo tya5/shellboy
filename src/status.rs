@@ -643,16 +643,15 @@ fn encode_cursor(cursor: &Cursor) -> String {
 
 mod keys;
 
-/// The caller supplies an already-open read transaction. No DB/filesystem/API
-/// mutations, process liveness inspection, or other store observations occur.
-pub fn snapshot(
-    db: &Connection,
-    args: &StatusArgs,
-    instance: &str,
-    operation_epoch: &str,
-) -> Result<StatusSnapshot> {
-    let scope = check_scope(db, args)?;
-    let cursor = decode_cursor(args, instance, &scope.filter)?;
+/// Each source and saved state is one stream seeking its own index in page
+/// order; the page merges only these bounded prefixes.
+struct Candidates {
+    pages: Vec<String>,
+    watermarks: Vec<String>,
+    invalid: Vec<String>,
+}
+
+fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -> Candidates {
     let kinds = [
         WorkKind::Attempt,
         WorkKind::Message,
@@ -764,7 +763,7 @@ pub fn snapshot(
             } else {
                 String::new()
             };
-            let seek = match cursor.as_ref().map(|c| kind.cmp(&c.kind)) {
+            let seek = match cursor.map(|c| kind.cmp(&c.kind)) {
                 Some(std::cmp::Ordering::Less) => format!(" AND {activity}<:after"),
                 Some(std::cmp::Ordering::Greater) => format!(" AND {activity}<=:after"),
                 Some(std::cmp::Ordering::Equal) => {
@@ -786,6 +785,28 @@ pub fn snapshot(
             }
         }
     }
+    Candidates {
+        pages,
+        watermarks,
+        invalid,
+    }
+}
+
+/// The caller supplies an already-open read transaction. No DB/filesystem/API
+/// mutations, process liveness inspection, or other store observations occur.
+pub fn snapshot(
+    db: &Connection,
+    args: &StatusArgs,
+    instance: &str,
+    operation_epoch: &str,
+) -> Result<StatusSnapshot> {
+    let scope = check_scope(db, args)?;
+    let cursor = decode_cursor(args, instance, &scope.filter)?;
+    let Candidates {
+        pages,
+        watermarks,
+        invalid,
+    } = candidates(args, &scope, cursor.as_ref());
     let pages = if pages.is_empty() {
         "SELECT NULL kind,NULL id,NULL rid,NULL activity WHERE 0".into()
     } else {
@@ -1005,6 +1026,92 @@ pub fn snapshot(
 #[cfg(test)]
 mod response_node_tests {
     use super::*;
+
+    // The candidate bound: each stream reads its index in page order and stops
+    // at the page limit, so no stream sorts the saved history of a state.
+    #[test]
+    fn every_candidate_stream_seeks_its_index_in_page_order() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','2026-11-24T00:00:00Z');").unwrap();
+        let position = PagePosition {
+            activity: vec![0x80; 12],
+            kind: WorkKind::Run,
+            id: "r".into(),
+            watermark: vec![0x80; 12],
+        };
+        let filters = [
+            StatusArgs::default(),
+            StatusArgs {
+                all: true,
+                ..Default::default()
+            },
+            StatusArgs {
+                state: vec!["completed".into(), "exited".into(), "applied".into()],
+                ..Default::default()
+            },
+            StatusArgs {
+                ended_after: Some("2026-11-24T00:00:00Z".into()),
+                ..Default::default()
+            },
+            StatusArgs {
+                thread_id: Some("t".into()),
+                since: Some("2026-11-23T00:00:00Z".into()),
+                ..Default::default()
+            },
+        ];
+        for args in &filters {
+            let scope = check_scope(&db, args).unwrap();
+            for cursor in [None, Some(&position)] {
+                let streams = candidates(args, &scope, cursor);
+                assert!(!streams.pages.is_empty());
+                for stream in streams.pages.iter().chain(&streams.watermarks) {
+                    let mut plan = db.prepare(&format!("EXPLAIN QUERY PLAN {stream}")).unwrap();
+                    let mut rows = plan.raw_query();
+                    let mut plan = Vec::new();
+                    while let Some(row) = rows.next().unwrap() {
+                        plan.push(row.get::<_, String>(3).unwrap());
+                    }
+                    assert!(
+                        !plan
+                            .iter()
+                            .any(|step| step.starts_with("USE TEMP B-TREE FOR ORDER BY")),
+                        "{plan:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Unfiltered pages walk one stream per saved state; a state missing here
+    // would silently drop its rows from `--all` and from the default page.
+    #[test]
+    fn status_streams_cover_every_saved_state() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        for (kind, table) in [
+            (WorkKind::Attempt, "model_attempt"),
+            (WorkKind::Message, "receipt"),
+            (WorkKind::Run, "run"),
+            (WorkKind::Shell, "shell_execution"),
+            (WorkKind::Turn, "turn"),
+        ] {
+            let schema: String = db
+                .query_row(
+                    "SELECT sql FROM sqlite_schema WHERE type='table' AND name=?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let check = "CHECK(state IN (";
+            let start = schema.find(check).expect("state CHECK") + check.len();
+            let saved = schema[start..][..schema[start..].find(')').unwrap()]
+                .split(',')
+                .map(|state| state.trim().trim_matches('\''))
+                .collect::<Vec<_>>();
+            assert_eq!(kind.states(), saved.as_slice(), "{table}");
+        }
+    }
 
     #[test]
     fn activity_counts_are_independent_of_the_work_page_and_disclose_caps() {
