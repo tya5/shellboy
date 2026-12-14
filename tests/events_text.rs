@@ -1158,6 +1158,7 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
             wait.include_reasoning_activity = true;
             let page = request(&control, Command::EventsWait(wait)).await;
             assert_ne!(page["status"], "timeout", "missing ordered provider signal");
+            assert!(page["attempt_ends"].as_array().is_none_or(Vec::is_empty));
             at = cursor(&page);
             if let Some(live) = entry(&page, &thread) {
                 assert_eq!(live["gap"], false);
@@ -1174,7 +1175,6 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
                     })
                 })
             {
-                assert!(page["attempt_ends"].as_array().is_none_or(Vec::is_empty));
                 break;
             }
         }
@@ -1188,6 +1188,7 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
         let start = end - 64;
         let tail = &painted_prefix[start..end];
         let live = request(&control, observe(None, None)).await;
+        assert_eq!(live["live"]["end"], end);
         let reply_id = live["live"]["reply_id"].as_str().unwrap().to_owned();
         let painted = PaintedReply {
             instance_id: live["instance_id"].as_str().unwrap().to_owned(),
@@ -1204,6 +1205,7 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
         settled(&control, &thread).await;
         let committed = request(&control, observe(Some(painted), Some(start as u64))).await;
         assert_eq!(committed["painted"]["state"], "saved");
+        assert_eq!(committed["painted"]["window_matches"], true);
         let rows = committed["window"]["items"].as_array().unwrap();
         let index = rows
             .iter()
