@@ -109,6 +109,56 @@ fn row_text<'a>(row: &'a rusqlite::Row<'_>, column: usize) -> rusqlite::Result<&
     })
 }
 
+// Projected assistant rows are History display only. Rebuild this node's
+// replay envelope from its canonical ledger items, in provider ordinal order.
+fn replay_body<'a>(
+    db: &Connection,
+    stamp: &Stamp,
+    body: Option<&'a str>,
+    budget: &AssemblyBudget,
+) -> Result<Option<std::borrow::Cow<'a, str>>, StorageError> {
+    let Some(body) = body else {
+        return Ok(None);
+    };
+    if stamp.kind != "assistant_response" || stamp.imported {
+        return Ok(Some(body.into()));
+    }
+    #[derive(serde::Deserialize)]
+    struct Projection<'a> {
+        #[serde(default)]
+        canonical_output: bool,
+        reasoning_epoch: Option<i64>,
+        group_id: Option<&'a str>,
+    }
+    let saved: Projection<'_> =
+        serde_json::from_str(body).map_err(|err| StorageError::Schema(err.to_string()))?;
+    if !saved.canonical_output {
+        return Ok(Some(body.into()));
+    }
+    let mut replay = format!(
+        "{{\"reasoning_epoch\":{},\"group_id\":{},\"output\":[",
+        serde_json::json!(saved.reasoning_epoch),
+        serde_json::json!(saved.group_id)
+    );
+    let mut items = db.prepare_cached(
+        "SELECT payload_json FROM output_item WHERE node_id=?1 ORDER BY attempt_id,ordinal",
+    )?;
+    let mut items = items.query([&stamp.id])?;
+    let mut comma = false;
+    while let Some(item) = items.next()? {
+        let value = row_text(item, 0)?;
+        budget.check(replay.len().saturating_add(value.len()).saturating_add(3))?;
+        if comma {
+            replay.push(',');
+        }
+        replay.push_str(value);
+        comma = true;
+    }
+    replay.push_str("]}");
+    budget.check(replay.len())?;
+    Ok(Some(replay.into()))
+}
+
 #[derive(Default)]
 struct Ledger {
     live: AtomicUsize,
@@ -645,10 +695,11 @@ impl ReplayCache {
                 state.parsed_nodes += u64::from(!stamp.tombstone);
                 let kept = body.is_some()
                     && crate::history::keeps_reasoning(db, thread, context.epoch, id)?;
+                let body = replay_body(db, stamp, body, &work)?;
                 let frame = decode_frame(
                     offset,
                     stamp.clone(),
-                    body,
+                    body.as_deref(),
                     context.epoch,
                     kept,
                     &self.ledger,
@@ -1018,7 +1069,8 @@ fn load_uncached_mode(
             Some(row_text(row, 3)?)
         };
         let kept = body.is_some() && crate::history::keeps_reasoning(db, thread, epoch, &stamp.id)?;
-        match decode_frame_checked(frames.len(), stamp, body, epoch, kept, &ledger) {
+        let body = replay_body(db, &stamp, body, &AssemblyBudget(MAX_RESPONSE_BYTES))?;
+        match decode_frame_checked(frames.len(), stamp, body.as_deref(), epoch, kept, &ledger) {
             Ok(frame) => frames.push(Arc::new(frame)),
             Err(FrameError::Tool(_)) if inspect => decode_fault = true,
             Err(error) => return Err(error.into()),

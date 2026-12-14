@@ -1081,6 +1081,89 @@ async fn published_reply_settles_as_same_id_commentary_after_tool_call() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn incompatible_terminal_part_is_displayed_after_painted_text_and_replayed_once() {
+    use crate::runtime_features::request;
+    use shellboy::protocol::{ConversationObserveArgs, SelectedDisplayArgs};
+
+    bounded("incompatible terminal part display and replay", async {
+        let mut fixture = Fixture::new().await;
+        let control = fixture.control.clone();
+        let thread = thread(&control).await;
+        send(&control, &thread, "first").await;
+        let provider = fixture.next_request().await;
+        let mut at = cursor(&poll(&control, None, &[&thread], 0).await);
+        let observe = || {
+            Command::ConversationObserve(ConversationObserveArgs {
+                display: Some(SelectedDisplayArgs {
+                    anchor_offset: None,
+                }),
+                thread_id: thread.clone(),
+                observe_node_ids: Vec::new(),
+                ordinal: None,
+                node_id: None,
+                expect_node_id: None,
+                before: 5,
+                after: 0,
+                painted: None,
+            })
+        };
+        provider.delta("Painted preview");
+        read_text(&control, &mut at, &thread, 0, "Painted preview").await;
+        let live = request(&control, observe()).await;
+        let reply_id = live["live"]["reply_id"].as_str().unwrap();
+        let mut terminal = answer("Corrected terminal");
+        terminal["output"][0]["id"] = json!("fixture-message");
+        terminal["output"][0]["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"output_text","text":"second terminal part"}));
+        let mut later = answer("Later provider item")["output"][0].clone();
+        later["id"] = json!("later-item");
+        terminal["output"].as_array_mut().unwrap().push(later);
+        provider.raw(sse(
+            &json!({"type":"response.completed","response":terminal}),
+        ));
+        drop(provider);
+        settled(&control, &thread).await;
+        let saved = request(&control, observe()).await;
+        let rows = saved["window"]["items"].as_array().unwrap();
+        let slot = rows
+            .iter()
+            .position(|row| row["node_id"] == reply_id)
+            .unwrap();
+        let display = saved["display"].as_array().unwrap();
+        assert_eq!(display[slot]["text"], "Painted preview");
+        let incompatible = display[slot + 1]["text"].as_str().unwrap();
+        assert!(
+            incompatible.starts_with("Corrected terminal")
+                && incompatible.ends_with("second terminal part")
+        );
+        assert_eq!(display[slot + 2]["text"], "Later provider item");
+
+        send(&control, &thread, "second").await;
+        let next = fixture.next_request().await;
+        let assistant: Vec<_> = next.body["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["role"] == "assistant")
+            .map(|item| &item["content"])
+            .collect();
+        assert_eq!(
+            assistant,
+            vec![
+                &terminal["output"][0]["content"],
+                &terminal["output"][1]["content"]
+            ]
+        );
+        next.complete("done");
+        settled(&control, &thread).await;
+        fixture.close().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unqualified_responses_text_waits_for_terminal_history() {
     bounded("unqualified Responses text stays out of the live row", async {
         let mut fixture = Fixture::new().await;

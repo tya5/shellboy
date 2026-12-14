@@ -436,6 +436,7 @@ fn answer_fields_for(node: &UiNode, language: UiLanguage) -> Vec<PresentationFie
         .filter_map(|field| {
             if (field.key == "/group_id" && field.value == "null")
                 || (field.key == "/reasoning_epoch" && field.value == "0")
+                || (field.key == "/canonical_output" && field.value == "true")
                 || (matches!(
                     field.key.as_str(),
                     "/items" | "/output" | "/response/output"
@@ -3384,7 +3385,7 @@ mod tests {
     }
     #[test]
     fn known_answer_details_hide_redundant_structure_but_keep_full_copy_unknowns_and_source() {
-        let payload = serde_json::json!({"group_id":null,"reasoning_epoch":0,"future":null,"output":[{
+        let payload = serde_json::json!({"group_id":null,"reasoning_epoch":0,"canonical_output":true,"future":null,"output":[{
             "type":"message","role":"assistant","status":"completed",
             "content":[{"type":"output_text","text":"完全な本文 e\u{301} 🦀"}]}]});
         let raw = crate::ui::test_host::payload_text(&payload);
@@ -3406,6 +3407,7 @@ mod tests {
             f.key.as_str(),
             "/group_id"
                 | "/reasoning_epoch"
+                | "/canonical_output"
                 | "/output"
                 | "/output/0/content"
                 | "/output/0/type"

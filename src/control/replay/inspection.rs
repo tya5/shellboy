@@ -125,7 +125,7 @@ pub(super) fn validate(
         }
         // Associate the selected call anchor with this attempt, not another
         // attempt in the same Turn. Do not fetch missing result bodies.
-        let associated: bool = db.query_row("SELECT (SELECT node_id FROM output_item WHERE attempt_id=(SELECT attempt_id FROM tool_group WHERE id=?1) ORDER BY ordinal LIMIT 1) IS ?2", rusqlite::params![id,group.anchor], |r| r.get(0))?;
+        let associated: bool = db.query_row("SELECT (SELECT node_id FROM output_item WHERE attempt_id=(SELECT attempt_id FROM tool_group WHERE id=?1) AND item_type='function_call' ORDER BY ordinal LIMIT 1) IS ?2", rusqlite::params![id,group.anchor], |r| r.get(0))?;
         if !associated {
             return Err(invalid("metadata_unresolved"));
         }

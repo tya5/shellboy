@@ -250,7 +250,7 @@ frontendはChangedを受けた可視Threadについて、既存の有限read wor
 
 ### 回答の通常詳細と保存構造（X3実画面追補）
 
-既知assistant messageのfield一覧は回答の状態・本文・参照を中心にする。実schemaでmessage/assistantと確認できたitemだけについて、単一items/contentの件数、既知のrole/type、top-level group_id:nullとreasoning_epoch:0を通常一覧から除く。複数回答/本文は元の番号を残し、意味ある0、非既定世代、未知field/null、既知schemaでないitemは保持する。UI内の一覧投影だけで、保存payloadとPresentationFieldのkey/value、本文原文O、完全値copy、source対象は変更しない。Vは要点と保持中の内部項目の切替で、省いた既定値も元のfield値で確認/copyできる。O/HistoryReadはcanonical textでありpayload JSON全体ではない。既存metadata上限と省略表示を維持し、未取得の全payload構造への到達を新たに保証しない。本文を表示ラベルから再構成したり、未知配列の構造を推測して畳んだりしない。
+既知assistant messageのfield一覧は回答の状態・本文・参照を中心にする。実schemaでmessage/assistantと確認できたitemだけについて、単一items/contentの件数、既知のrole/type、top-level group_id:null・reasoning_epoch:0・canonical_output:trueを通常一覧から除く。複数回答/本文は元の番号を残し、意味ある0、非既定世代、未知field/null、既知schemaでないitemは保持する。UI内の一覧投影だけで、保存payloadとPresentationFieldのkey/value、本文原文O、完全値copy、source対象は変更しない。Vは要点と保持中の内部項目の切替で、省いた既定値も元のfield値で確認/copyできる。O/HistoryReadはcanonical textでありpayload JSON全体ではない。既存metadata上限と省略表示を維持し、未取得の全payload構造への到達を新たに保証しない。本文を表示ラベルから再構成したり、未知配列の構造を推測して畳んだりしない。
 
 
 実端末追補: 初回の詳細回帰はlegacy items形式だけを使い、実保存のoutput配列へ通常投影が適用されないことを見逃した。canonical output、既知response/output、legacy items/itemをそれぞれ実際の配列件数とmessage/assistant型で確認する。異なるcollectionが併存する曖昧なschemaは元の項目一覧へ戻す。実DB→frontend→F6/Enter/Vを通る回帰を追加し、単体投影だけを実画面成立の根拠としない。
