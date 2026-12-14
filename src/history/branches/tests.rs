@@ -506,3 +506,40 @@ fn markers_ignore_points_that_are_not_on_the_page() {
     assert!(markers(&db, "r", &["u:2".to_string()]).unwrap().is_empty());
     assert!(markers(&db, "r", &["a:1".to_string()]).is_err());
 }
+
+// A month of history means large node rows and many linked replacements; the
+// per-member reads decide from compact keys, never from those rows (#669).
+#[test]
+fn branch_reads_probe_keys_not_history_rows() {
+    let db = db();
+    let plan = |sql: &str| {
+        let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let mut rows = statement.raw_query();
+        let mut plan = Vec::new();
+        while let Some(row) = rows.next().unwrap() {
+            plan.push(row.get::<_, String>(3).unwrap());
+        }
+        plan
+    };
+    let request = plan(LAST_REQUEST);
+    assert!(
+        request
+            .iter()
+            .any(|step| step.ends_with("USING COVERING INDEX node_user_request (id=?)")),
+        "{request:?}"
+    );
+    let pruned = plan(PRUNED);
+    assert!(
+        pruned
+            .iter()
+            .any(|step| step == "SCAN r USING COVERING INDEX replacement_pruned"),
+        "{pruned:?}"
+    );
+    assert!(
+        pruned
+            .iter()
+            .any(|step| step.starts_with("SEARCH tr USING COVERING INDEX")
+                && step.ends_with("(thread_id=? AND replacement_id=?)")),
+        "{pruned:?}"
+    );
+}
