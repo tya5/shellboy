@@ -29,7 +29,6 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
-    time::SystemTime,
 };
 use success::mark_success_rows_tx;
 pub use success::mark_success_tx;
@@ -312,11 +311,6 @@ impl std::fmt::Debug for PreparedAttachments {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Signature {
-    bytes: u64,
-    modified: Option<SystemTime>,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct Observation {
     hash: String,
     raw_size: u64,
@@ -333,7 +327,6 @@ impl Encoded {
     }
 }
 struct CacheEntry {
-    signature: Signature,
     content: Arc<Encoded>,
     touched: u64,
 }
@@ -527,9 +520,7 @@ impl AttachmentService {
                         observed_bytes: bytes,
                         content_hash: observe_attachment(&path, file_limit, false, &cache)
                             .ok()
-                            .map(|evidence| {
-                                evidence.observation().hash.clone()
-                            }),
+                            .map(|evidence| evidence.observation().hash.clone()),
                         managed_id: None,
                     });
                 }
@@ -608,19 +599,43 @@ impl AttachmentService {
         // The lease exists before its rows: a failed or cancelled preparation releases them.
         let pins = PinLease::new(&self.database);
         let (prefix, insert) = (pins.prefix().to_owned(), pins.clone());
-        let snapshot = self
-            .database
-            .call(move |db| {
-                let _insert = insert;
-                let tx = db.transaction()?;
-                let snapshot =
-                    snapshot_selection_tx(&tx, &thread, &instance, expected_revision, &prefix)?;
-                tx.commit()?;
-                Ok(snapshot)
-            })
-            .await
-            .map_err(storage_error)?;
-        let pins = Arc::new((snapshot.pinned != 0).then_some(pins));
+        let path = self.database.path().to_owned();
+        let inspected_thread = thread.clone();
+        let snapshot = crate::control::db::inspection_work_until(
+            Some(&cancel),
+            #[cfg(test)]
+            None,
+            move || {
+                let mut db = crate::control::db::open_inspection(&path)?;
+                let tx = db.transaction().map_err(sql_error)?;
+                snapshot_selection_tx(&tx, &inspected_thread, expected_revision)
+                    .map_err(storage_error)
+            },
+        )
+        .await??;
+        let revision = snapshot.revision;
+        let managed: Vec<_> = snapshot
+            .selected
+            .iter()
+            .filter(|slot| slot.active)
+            .filter_map(|slot| slot.managed_id.clone())
+            .collect();
+        let pinned = !managed.is_empty();
+        if pinned {
+            self.database
+                .call(move |db| {
+                    let _insert = insert;
+                    let tx = db.transaction()?;
+                    selection::pin_selection_tx(
+                        &tx, &thread, &instance, revision, &prefix, &managed,
+                    )?;
+                    tx.commit()?;
+                    Ok(())
+                })
+                .await
+                .map_err(storage_error)?;
+        }
+        let pins = Arc::new(pinned.then_some(pins));
         self.prepare_snapshot(
             thread_id,
             cancel,
@@ -898,12 +913,18 @@ impl AttachmentService {
                         fingerprint: s.attach_hash.clone(),
                         retained: false,
                         read: match reason {
-                            OmissionReason::AttachmentChanged => "Content changed since it was attached. Read the current text file through the shell, or use shellboy attach PATH --kind KIND to send it as a new attachment.",
-                            _ => "The attached file could not be read. Read the current text file through the shell, or use shellboy attach PATH --kind KIND to send it as a new attachment.",
+                            OmissionReason::AttachmentChanged => {
+                                "Content changed since it was attached. Read the current text file through the shell, or use shellboy attach PATH --kind KIND to send it as a new attachment."
+                            }
+                            _ => {
+                                "The attached file could not be read. Read the current text file through the shell, or use shellboy attach PATH --kind KIND to send it as a new attachment."
+                            }
                         },
                     };
                     let part = crate::omitted_content::render(&fact);
-                    result.notices.push(part["text"].as_str().expect("text placeholder").to_owned());
+                    result
+                        .notices
+                        .push(part["text"].as_str().expect("text placeholder").to_owned());
                     content.push(part);
                 } else if manifest.state == "excluded" {
                     content.push(json!({"type":"input_text","text":format!("Attachment excluded from sending: {}", s.path.display())}));
@@ -1334,7 +1355,7 @@ fn check_attachment_file_size(actual: u64, limit: u64) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn open_attachment(path: &Path, limit: u64) -> Result<(File, Signature), ApiError> {
+fn open_attachment(path: &Path, limit: u64) -> Result<(File, u64), ApiError> {
     let meta = std::fs::metadata(path).map_err(|e| io_error(e.to_string()))?;
     if !meta.is_file() {
         return Err(io_error("Attachment path is not a regular file").hint(ATTACH_HELP));
@@ -1345,19 +1366,13 @@ fn open_attachment(path: &Path, limit: u64) -> Result<(File, Signature), ApiErro
         return Err(io_error("Attachment path is not a regular file").hint(ATTACH_HELP));
     }
     check_attachment_file_size(meta.len(), limit)?;
-    Ok((
-        file,
-        Signature {
-            bytes: meta.len(),
-            modified: meta.modified().ok(),
-        },
-    ))
+    Ok((file, meta.len()))
 }
 
 fn cached_encoding(
     cache: &Mutex<Cache>,
     path: &Path,
-    signature: &Signature,
+    hash: &str,
     force: bool,
 ) -> Option<Arc<Encoded>> {
     if force {
@@ -1369,7 +1384,7 @@ fn cached_encoding(
     let entry = cache
         .entries
         .get_mut(path)
-        .filter(|entry| &entry.signature == signature)?;
+        .filter(|entry| entry.content.observation.hash == hash)?;
     entry.touched = clock;
     Some(entry.content.clone())
 }
@@ -1380,7 +1395,6 @@ enum ReadEvidence {
     Raw {
         bytes: Vec<u8>,
         observation: Observation,
-        signature: Signature,
     },
 }
 
@@ -1395,14 +1409,9 @@ impl ReadEvidence {
     fn encode(self, path: &Path, cache: &Mutex<Cache>) -> Arc<Encoded> {
         match self {
             Self::Cached(content) => content,
-            Self::Raw {
-                bytes,
-                observation,
-                signature,
-            } => cache_encoding(
+            Self::Raw { bytes, observation } => cache_encoding(
                 path,
                 cache,
-                signature,
                 Encoded {
                     base64: STANDARD.encode(&bytes),
                     observation,
@@ -1418,28 +1427,17 @@ fn observe_attachment(
     force: bool,
     cache: &Mutex<Cache>,
 ) -> Result<ReadEvidence, ApiError> {
-    let (file, signature) = open_attachment(path, limit)?;
-    if let Some(encoded) = cached_encoding(cache, path, &signature, force) {
+    let (file, size) = open_attachment(path, limit)?;
+    let (mut bytes, observation) = read_attachment(file, size)?;
+    if let Some(encoded) = cached_encoding(cache, path, &observation.hash, force) {
         return Ok(ReadEvidence::Cached(encoded));
     }
-    let (mut bytes, observation) = read_attachment(file, &signature, signature.bytes)?;
     bytes.shrink_to_fit();
-    Ok(ReadEvidence::Raw {
-        bytes,
-        observation,
-        signature,
-    })
+    Ok(ReadEvidence::Raw { bytes, observation })
 }
 
-fn read_attachment(
-    mut file: File,
-    signature: &Signature,
-    reserved: u64,
-) -> Result<(Vec<u8>, Observation), ApiError> {
+fn read_attachment(mut file: File, reserved: u64) -> Result<(Vec<u8>, Observation), ApiError> {
     let grew = || io_error("Attachment grew beyond its reserved bytes during preparation");
-    if signature.bytes > reserved {
-        return Err(grew());
-    }
     let capacity = usize::try_from(reserved)
         .map_err(|_| io_error("Attachment reservation exceeds addressable memory"))?;
     let mut bytes = Vec::new();
@@ -1477,12 +1475,7 @@ fn read_attachment(
     Ok((bytes, observation))
 }
 
-fn cache_encoding(
-    path: &Path,
-    cache: &Mutex<Cache>,
-    signature: Signature,
-    encoded: Encoded,
-) -> Arc<Encoded> {
+fn cache_encoding(path: &Path, cache: &Mutex<Cache>, encoded: Encoded) -> Arc<Encoded> {
     let encoded = Arc::new(encoded);
     let mut cache = cache.lock().expect("attachment cache poisoned");
     cache.clock += 1;
@@ -1511,7 +1504,6 @@ fn cache_encoding(
         cache.entries.insert(
             path.into(),
             CacheEntry {
-                signature,
                 content: encoded.clone(),
                 touched: clock,
             },
@@ -2172,7 +2164,6 @@ mod preparation_tests {
     fn snapshot(paths: &[&Path]) -> selection::SelectionSnapshot {
         selection::SelectionSnapshot {
             revision: 0,
-            pinned: 0,
             selected: paths
                 .iter()
                 .enumerate()

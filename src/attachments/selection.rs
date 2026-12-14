@@ -1,4 +1,4 @@
-//! Selection snapshot, source validation and runtime pins in one caller transaction.
+//! Read-only selection projection and revision-qualified runtime pin admission.
 use super::*;
 
 struct SelectionRow {
@@ -32,15 +32,11 @@ impl SelectionRow {
 pub(super) struct SelectionSnapshot {
     pub(super) revision: i64,
     pub(super) selected: Vec<Selected>,
-    /// Pin rows inserted under the caller's lease prefix.
-    pub(super) pinned: usize,
 }
 pub(super) fn snapshot_selection_tx(
     tx: &Transaction<'_>,
     thread: &str,
-    instance: &str,
     expected_revision: Option<i64>,
-    pins: &str,
 ) -> Result<SelectionSnapshot, StorageError> {
     let revision =
         crate::history::selection_revision(tx, thread, crate::history::ThreadScope::Live)
@@ -68,7 +64,6 @@ pub(super) fn snapshot_selection_tx(
          ORDER BY s.selected_order,a.id",
     )?;
     let mut selected = Vec::new();
-    let mut pinned = 0;
     let mut detached_count = 0;
     for row in statement.query_map([&thread], SelectionRow::from_row)? {
         let SelectionRow {
@@ -149,11 +144,6 @@ pub(super) fn snapshot_selection_tx(
                 "Managed attachment is not ready; retry after preparation or remove it".into(),
             ));
         }
-        if active && let Some(managed) = &managed {
-            let pin = crate::runtime_pin::pin_id(pins, pinned);
-            pinned += 1;
-            tx.execute("INSERT INTO runtime_pin(id,instance_id,resource_kind,resource_id,generation,created_at)VALUES(?1,?2,'managed_file',?3,?4,?5)",params![pin,instance,managed,revision,now()])?;
-        }
         selected.push(Selected {
             id,
             managed_id: managed,
@@ -174,9 +164,29 @@ pub(super) fn snapshot_selection_tx(
         });
     }
     drop(statement);
-    Ok(SelectionSnapshot {
-        revision,
-        selected,
-        pinned,
-    })
+    Ok(SelectionSnapshot { revision, selected })
+}
+
+pub(super) fn pin_selection_tx(
+    tx: &Transaction<'_>,
+    thread: &str,
+    instance: &str,
+    revision: i64,
+    pins: &str,
+    managed: &[String],
+) -> Result<(), StorageError> {
+    if crate::history::selection_revision(tx, thread, crate::history::ThreadScope::Live)
+        .optional()?
+        != Some(revision)
+    {
+        return Err(stale().into());
+    }
+    for (ordinal, managed) in managed.iter().enumerate() {
+        if tx.execute(
+            "INSERT INTO runtime_pin(id,instance_id,resource_kind,resource_id,generation,created_at)
+             SELECT ?1,?2,'managed_file',id,?4,?5 FROM managed_file WHERE id=?3 AND state='ready'",
+            params![crate::runtime_pin::pin_id(pins, ordinal),instance,managed,revision,now()],
+        )? != 1 { return Err(stale().into()); }
+    }
+    Ok(())
 }

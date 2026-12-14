@@ -372,7 +372,11 @@ async fn protected_totals_reject_add_but_changed_bytes_do_not_count_toward_send(
         .unwrap();
     f.register(plan).await.unwrap();
     std::fs::write(f.path.join("first"), b"654321").unwrap();
-    let prepared = f.service.prepare("thread", CancellationToken::new(), true).await.unwrap();
+    let prepared = f
+        .service
+        .prepare("thread", CancellationToken::new(), true)
+        .await
+        .unwrap();
     assert_eq!(prepared.manifest[0].state, "observed");
     assert_eq!(prepared.manifest[1].state, "ready");
     drop(prepared);
@@ -713,7 +717,7 @@ fn osc52_is_one_bounded_request_and_clipboard_rgba_is_validated() {
 }
 
 #[tokio::test]
-async fn explicit_reload_detects_an_attribute_preserving_rewrite() {
+async fn normal_replay_detects_an_attribute_preserving_rewrite() {
     let f = Fixture::new(Config::default()).await;
     f.add("stable.txt", b"alpha").await;
     let initial = f.prepare().await;
@@ -729,23 +733,15 @@ async fn explicit_reload_detects_an_attribute_preserving_rewrite() {
         .set_times(std::fs::FileTimes::new().set_modified(modified))
         .unwrap();
     let cached = f.prepare().await;
-    assert_eq!(cached.manifest[0].content_hash, original_hash);
-    drop(cached);
-    let reloaded = f
-        .service
-        .prepare("thread", CancellationToken::new(), true)
-        .await
-        .unwrap();
-    assert!(reloaded.manifest[0].changed);
-    assert_ne!(reloaded.manifest[0].content_hash, original_hash);
+    assert_ne!(cached.manifest[0].content_hash, original_hash);
     assert!(
-        reloaded
+        cached
             .placements
             .iter()
             .flat_map(|p| &p.content)
             .all(|part| part["type"] == "input_text")
     );
-    drop(reloaded);
+    drop(cached);
     f.db.shutdown().await.unwrap();
 }
 #[tokio::test]

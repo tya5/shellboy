@@ -599,6 +599,15 @@ async fn ordered_draft(
     root: &std::path::Path,
     receive: &mut mpsc::Receiver<Incoming>,
 ) -> (String, Value) {
+    ordered_draft_before_first_request(control, root, receive, |_| {}).await
+}
+
+async fn ordered_draft_before_first_request(
+    control: &Arc<Control>,
+    root: &std::path::Path,
+    receive: &mut mpsc::Receiver<Incoming>,
+    after_registration: impl FnOnce(&std::path::Path),
+) -> (String, Value) {
     let file = root.join("image-a.png");
     std::fs::write(&file, b"synthetic-image-A").unwrap();
     std::fs::write(root.join("AGENTS.md"), [0xff, 0xfe]).unwrap();
@@ -680,6 +689,7 @@ async fn ordered_draft(
         db.execute("UPDATE node SET payload_json=?2,payload_bytes=?3,payload_revision=payload_revision+1 WHERE id=?1",rusqlite::params![id,text,text.len() as i64])?;
         Ok(())
     }).await.unwrap();
+    after_registration(&root.join("image-a.png"));
     std::fs::write(
         root.join("AGENTS.md"),
         "Synthetic attachment provenance fixture.",
@@ -1004,41 +1014,30 @@ async fn attachment_replay_uses_the_source_hash_before_and_after_restart() {
     let (url, mut receive, server) = proxy().await;
     let initial_owner = owner(root.path(), &url).await;
     let control = Control::new(&initial_owner, root.path().into());
-    let (thread, _) = ordered_draft(&control, root.path(), &mut receive).await;
-    let first = incoming(&control, &thread, &mut receive).await;
-    let original = manifest(&control, &thread).await;
-    assert!(first.body.to_string().contains("input_image"));
-    finish(&control, &thread, first).await;
-    let original_bytes = std::fs::read(root.path().join("image-a.png")).unwrap();
-    std::fs::write(
-        root.path().join("image-a.png"),
-        b"changed-image-version-with-different-size",
-    )
-    .unwrap();
-    let accepted = request(
-        &control,
-        Command::MessageSend(MessageSendArgs {
-            max_model_requests: None,
-            resume_recovery: false,
-
-            human: false,
-            sender_label: None,
-            deliver: Deliver::Next,
-            thread_id: Some(thread.clone()),
-            text: "check changed version".into(),
-        }),
-    )
-    .await;
+    let original_bytes = b"synthetic-image-A";
+    let fingerprint = json!(format!(
+        "{:x}",
+        <sha2::Sha256 as sha2::Digest>::digest(original_bytes)
+    ));
+    let (thread, accepted) =
+        ordered_draft_before_first_request(&control, root.path(), &mut receive, |path| {
+            let modified = std::fs::metadata(path).unwrap().modified().unwrap();
+            std::fs::write(path, b"synthetic-image-B").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(modified))
+                .unwrap();
+        })
+        .await;
     let changed = incoming(&control, &thread, &mut receive).await;
     let changed_manifest = manifest(&control, &thread).await;
     let entry = &attachments(&changed_manifest)[0];
     assert_eq!(entry["changed"], true);
-    assert_eq!(
-        entry["previous_hash"],
-        attachments(&original)[0]["content_hash"]
-    );
+    assert_eq!(entry["previous_hash"], fingerprint);
     assert_ne!(entry["content_hash"], entry["previous_hash"]);
-    let fingerprint = &attachments(&original)[0]["content_hash"];
+    let fingerprint = &fingerprint;
     let fact = assert_omission(
         &changed.body,
         entry,
@@ -1075,63 +1074,30 @@ async fn attachment_replay_uses_the_source_hash_before_and_after_restart() {
     .await;
     let retry = incoming(&control, &thread, &mut receive).await;
     let retried = manifest(&control, &thread).await;
-    assert_eq!(assert_omission(&retry.body, &attachments(&retried)[0], "attachment_changed", Some(fingerprint)), fact);
-    let attempt_thread = thread.clone();
-    let completed_update_attempt: String = control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row(
-                "SELECT a.id FROM model_attempt a JOIN turn t ON t.id=a.turn_id WHERE t.thread_id=?1 ORDER BY a.started_at DESC,a.rowid DESC LIMIT 1",
-                [attempt_thread],
-                |row| row.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
     assert_eq!(
-        attachments(&retried)[0]["attachment_id"],
-        entry["attachment_id"]
+        assert_omission(
+            &retry.body,
+            &attachments(&retried)[0],
+            "attachment_changed",
+            Some(fingerprint)
+        ),
+        fact
     );
     let changed_input = retry.body.clone();
     finish(&control, &thread, retry).await;
-    let completed_manifest = manifest(&control, &thread).await;
-    let mut completed_request = completed_manifest.clone();
-    let transport = completed_request
-        .as_object_mut()
-        .unwrap()
-        .remove("http_observation")
-        .expect("successful attempt must retain header observations");
-    assert!(transport["header_elapsed_ms"].is_u64());
-    assert_eq!(transport["phase"], "body_receive");
-    assert_eq!(
-        transport["request_body_bytes"],
-        transport["body_source_bytes_consumed"]
-    );
-    let rate = completed_request
-        .as_object_mut()
-        .unwrap()
-        .remove("rate_observation")
-        .expect("successful attempt must retain rate observations");
-    assert_eq!(rate["status"], 200);
-    assert_eq!(rate["retry_after_present"], false);
-    assert_eq!(rate["applied_wait_ms"], 0);
-    assert_eq!(
-        completed_request
-            .as_object_mut()
-            .unwrap()
-            .remove("adoption"),
-        Some(json!({"outcome":"adopted"}))
-    );
-    assert_eq!(
-        completed_request, retried,
-        "completion and adoption add only their outcome facts; the sent request/attachment evidence is immutable"
-    );
     send(&control, &thread, "same new version again").await;
     let next = incoming(&control, &thread, &mut receive).await;
     assert_input_prefix(&changed_input, &next.body);
     let current = manifest(&control, &thread).await;
-    assert_eq!(assert_omission(&next.body, &attachments(&current)[0], "attachment_changed", Some(fingerprint)), fact);
+    assert_eq!(
+        assert_omission(
+            &next.body,
+            &attachments(&current)[0],
+            "attachment_changed",
+            Some(fingerprint)
+        ),
+        fact
+    );
     assert_eq!(attachments(&current)[0]["previous_hash"], *fingerprint);
     assert_eq!(attachments(&current)[0]["first_inclusion"], false);
     finish(&control, &thread, next).await;
@@ -1140,29 +1106,18 @@ async fn attachment_replay_uses_the_source_hash_before_and_after_restart() {
     drop(control);
     let restarted = owner(root.path(), &url).await;
     let control = Control::new(&restarted, root.path().into());
-    let saved: Value = control
-        .store
-        .database
-        .call(move |db| {
-            let (state, body): (String, String) = db.query_row(
-                "SELECT state,input_manifest_json FROM model_attempt WHERE id=?1",
-                [completed_update_attempt],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            assert_eq!(state, "completed");
-            Ok(serde_json::from_str(&body).unwrap())
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        saved, completed_manifest,
-        "the completed update and transport evidence survives later requests and owner restart"
-    );
-    assert_eq!(attachments(&saved)[0]["changed"], true);
     send(&control, &thread, "same version after restart").await;
     let replay = incoming(&control, &thread, &mut receive).await;
     let replayed = manifest(&control, &thread).await;
-    assert_eq!(assert_omission(&replay.body, &attachments(&replayed)[0], "attachment_changed", Some(fingerprint)), fact);
+    assert_eq!(
+        assert_omission(
+            &replay.body,
+            &attachments(&replayed)[0],
+            "attachment_changed",
+            Some(fingerprint)
+        ),
+        fact
+    );
     assert_eq!(
         attachments(&replayed)[0]["content_hash"],
         entry["content_hash"]

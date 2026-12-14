@@ -15,7 +15,7 @@ Categories (stable JSON keys): `system` (fixed Shellboy prompt),
 `Shellboy context v1` line, #183), `user`, `assistant`, `reasoning`,
 `tool_call`, `tool_result`, `spill_placeholder` (tool results inside a spill
 node), `summary`, `notice` (delivered events and other system/developer
-notices, attachment update notices), `attachment` (expanded attachment content,
+notices), `attachment` (expanded attachment content,
 including detached attachment notices) and `other`. `other` holds every byte no
 item produced: JSON framing, model, tools, effort, stream/store flags, session
 cache key, cache markers and `extra_body`. Categories sum exactly to the total.
