@@ -55,13 +55,15 @@ pub(super) async fn prepare_attempt(
     instruction_body: Option<&CapturedHead>,
     client: &HttpModelClient,
     tail: Option<&Value>,
-    replacement: Option<&replacement::Replacement>,
+    replacement: Option<(&replacement::Replacement, &crate::attachments::PreparedAttachments)>,
     candidates: &mut Option<replacement::Candidates>,
 ) -> Result<
     Option<model::request_path::PreparedInput<Arc<crate::attachments::PreparedAttachments>>>,
     ApiError,
 > {
-    let mut prepared = match control
+    let mut prepared = if let Some((replacement, original)) = replacement {
+        replacement.project(original)
+    } else { match control
         .attachments
         .prepare_at_revision(
             &snapshot.thread,
@@ -76,41 +78,19 @@ pub(super) async fn prepare_attempt(
         Err(error) => {
             return fail_turn(control, snapshot, error).await;
         }
-    };
+    }};
     snapshot.cache_diagnostics_enabled = client.cache_diagnostics_enabled();
-    let (mut request, mut tags) =
-        match prepare_request(snapshot, instruction_body, &mut prepared, tail) {
+    let (mut request, tags) =
+        match prepare_request(snapshot, instruction_body, &mut prepared, tail, replacement.map(|(replacement, _)| &replacement.notice)) {
             Ok(prepared) => prepared,
             Err(error) => return fail_turn(control, snapshot, error).await,
         };
     // Final before admission, so the measured body is the one sent.
     model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
-    let mut cut = replacement::Cut::for_request(snapshot, client, &request);
+    let cut = replacement::Cut::for_request(snapshot, client, &request);
     *candidates = None;
-    if let Some(replacement) = replacement {
-        let Some(slots) = cut.as_ref().and_then(|cut| replacement.slots(cut)) else {
-            return Ok(None);
-        };
-        prepared = control
-            .attachments
-            .prepare_rejected_at_revision(
-                &snapshot.thread,
-                slot.stop.clone(),
-                snapshot.selection,
-                slots,
-            )
-            .await?;
-        (request, tags) = prepare_request(snapshot, instruction_body, &mut prepared, tail)?;
-        model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
-        if !replacement.project_successor(&mut request, &mut tags) {
-            return Ok(None);
-        }
-        replacement.insert_notice(
-            &mut request,
-            &mut tags,
-            prepared.sent_suffix.len() + usize::from(tail.is_some()),
-        );
-        cut = replacement::Cut::for_request(snapshot, client, &request);
+    if let Some((replacement, _)) = replacement {
+        if !cut.as_ref().is_some_and(|cut| replacement.preserves_prefix(cut, &request)) { return Ok(None); }
     } else if prepared.manifest.iter().any(|entry| entry.state == "ready")
         && let Some(cut) = &cut
         && let Some(baseline) = replacement::Baseline::read(control, &snapshot.thread).await?
@@ -153,7 +133,7 @@ pub(super) async fn prepare_attempt(
     let link_attachments = prepared.clone();
     let digest = client.extra_digest();
     let tail = tail.cloned();
-    let replacement = replacement.cloned();
+    let replacement = replacement.map(|(replacement, _)| replacement.clone());
     let qualify = Box::new(
         move |tx: &rusqlite::Transaction<'_>, row: &mut model::request_path::AttemptAdmission| {
             let admitted = current.admit_attempt_tx(
@@ -361,6 +341,7 @@ pub(super) fn prepare_request(
     instruction_body: Option<&CapturedHead>,
     prepared: &mut crate::attachments::PreparedAttachments,
     tail: Option<&Value>,
+    replacement_notice: Option<&Value>,
 ) -> Result<(Value, Vec<ItemTag>), ApiError> {
     let mut input = leading_items(
         &snapshot.agents,
@@ -377,7 +358,7 @@ pub(super) fn prepare_request(
     }
     // The context line is saved history (#183), so the replay already holds it.
     if let Some(replay) = &snapshot.input {
-        crate::control::attachment_input::bind(replay, prepared, &mut input, &mut tags)?;
+        crate::control::attachment_input::bind(replay, prepared, &mut input, &mut tags, replacement_notice)?;
     }
     if let Some(item) = tail {
         input.push(item.clone());

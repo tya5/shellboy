@@ -1,8 +1,6 @@
 //! Prove an additive rejected suffix against the last successful request.
 use super::*;
-use crate::{
-    attachments::PreparedAttachments, model::wire_bytes::ItemTag, shared::wire_bytes::Category,
-};
+use crate::attachments::PreparedAttachments;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -130,7 +128,7 @@ impl Baseline {
         let replay_start = input.len().checked_sub(
             replay.items().count() + prepared.sent_suffix.len() + usize::from(has_tail),
         )?;
-        let omitted_replay = replay
+        let prior_reasoning = replay
             .sourced_items()
             .enumerate()
             .filter_map(|(offset, (node, _, item))| {
@@ -142,7 +140,7 @@ impl Baseline {
             })
             .collect::<Vec<_>>();
         for (index, item) in input.iter().enumerate().skip(prefix) {
-            if omitted_replay.binary_search(&index).is_ok() {
+            if prior_reasoning.binary_search(&index).is_ok() {
                 continue;
             }
             if let Some(parts) = item["content"].as_array() {
@@ -168,9 +166,7 @@ impl Baseline {
             }
         }
         Some(Candidates {
-            original: cut.clone(),
             previous: previous.clone(),
-            omitted_replay,
             slots: replacements
                 .into_iter()
                 .map(|(_, _, id, fact)| (id, fact))
@@ -181,9 +177,7 @@ impl Baseline {
 
 #[derive(Clone)]
 pub(super) struct Candidates {
-    original: Cut,
     previous: Cut,
-    omitted_replay: Vec<usize>,
     slots: Vec<(String, Value)>,
 }
 
@@ -212,47 +206,13 @@ impl Replacement {
         }
     }
 
-    pub(super) fn slots(&self, cut: &Cut) -> Option<&[(String, Value)]> {
-        (cut == &self.candidates.original).then_some(&self.candidates.slots)
+    pub(super) fn project(&self, prepared: &PreparedAttachments) -> PreparedAttachments {
+        prepared.project_rejection(&self.candidates.slots)
     }
 
-    pub(super) fn project_successor(&self, request: &mut Value, tags: &mut Vec<ItemTag>) -> bool {
-        let Some(input) = request["input"].as_array_mut() else {
-            return false;
-        };
+    pub(super) fn preserves_prefix(&self, cut: &Cut, request: &Value) -> bool {
         let prior = &self.candidates.previous;
-        if !input
-            .get(..prior.input_items)
-            .is_some_and(|prefix| hash(&prefix) == prior.input_hash)
-        {
-            return false;
-        }
-        for &index in self.candidates.omitted_replay.iter().rev() {
-            let Some(item) = input.get(index) else {
-                return false;
-            };
-            if item["type"] != "reasoning" && !crate::model::opaque::is_opaque(item) {
-                return false;
-            }
-            input.remove(index);
-            tags.remove(index);
-        }
-        true
-    }
-
-    pub(super) fn insert_notice(
-        &self,
-        request: &mut Value,
-        tags: &mut Vec<ItemTag>,
-        suffix: usize,
-    ) {
-        let input = request["input"]
-            .as_array_mut()
-            .expect("canonical request input array");
-        // Persistence places the event after replay, before adoption saves its suffix.
-        let index = input.len() - suffix;
-        input.insert(index, self.notice.clone());
-        tags.insert(index, ItemTag::new(Category::Notice));
+        cut.parameters == prior.parameters && request["input"].as_array().and_then(|input| input.get(..prior.input_items)).is_some_and(|prefix| hash(&prefix) == prior.input_hash)
     }
 
     pub(super) fn persist(

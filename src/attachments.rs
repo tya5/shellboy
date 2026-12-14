@@ -316,7 +316,7 @@ pub struct PreparedAttachments {
     pub selection_revision: i64,
     pub placements: Vec<PreparedPlacement>,
     pub notices: Vec<String>,
-    pub(crate) status_parts: Vec<Value>,
+    status: Vec<(Option<String>, String)>,
     pub(crate) sent_suffix: Vec<Value>,
     pub excluded_ids: Vec<String>,
     pub manifest: Vec<AttachmentManifest>,
@@ -330,8 +330,37 @@ impl PreparedAttachments {
     ) -> impl Iterator<Item = (&PreparedPlacement, &mut AttachmentManifest)> {
         self.placements.iter().zip(&mut self.manifest)
     }
-}
 
+    pub(crate) fn status_parts(&self) -> Vec<Value> {
+        let mut result = StatusNotice::default();
+        for (_, text) in &self.status { result.push(text.clone()); }
+        result.finish()
+    }
+
+    /// Project a provider rejection from the same qualified bytes and pins.
+    /// No file is observed or reclassified between the rejected send and this cut.
+    pub(crate) fn project_rejection(&self, rejected: &[(String, Value)]) -> Self {
+        let fact = |id: &str| rejected.iter().find_map(|(key, fact)| (key == id).then_some(fact));
+        let placements = self.placements.iter().map(|p| {
+            if let Some(omission) = fact(&p.attachment_id) {
+                PreparedPlacement { attachment_id: p.attachment_id.clone(), source_node_id: p.source_node_id.clone(), source_element_index: p.source_element_index, content: vec![crate::omitted_content::render(omission)], detached: p.detached }
+            } else { p.clone() }
+        }).collect();
+        let manifest = self.manifest.iter().cloned().map(|mut row| {
+            if fact(&row.attachment_id).is_some() {
+                row.state = "excluded".into();
+                row.first_inclusion = false;
+            }
+            row.api_item_index = None;
+            row.api_content_index = None;
+            row.api_content_count = 0;
+            row
+        }).collect();
+        Self { thread_id: self.thread_id.clone(), selection_revision: self.selection_revision, placements,
+            notices: self.notices.clone(), status: self.status.iter().filter(|(id, _)| id.as_deref().is_none_or(|id| fact(id).is_none())).cloned().collect(),
+            sent_suffix: Vec::new(), excluded_ids: self.excluded_ids.clone(), manifest, _pins: self._pins.clone(), _resources: self._resources.clone() }
+    }
+}
 impl std::fmt::Debug for PreparedAttachments {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PreparedAttachments")
@@ -589,7 +618,7 @@ impl AttachmentService {
         cancel: CancellationToken,
         force_reload: bool,
     ) -> Result<PreparedAttachments, ApiError> {
-        self.prepare_selected(thread_id, cancel, force_reload, None, &[])
+        self.prepare_selected(thread_id, cancel, force_reload, None)
             .await
     }
     pub(crate) async fn prepare_at_revision(
@@ -604,28 +633,15 @@ impl AttachmentService {
             cancel,
             force_reload,
             Some(expected_revision),
-            &[],
         )
         .await
     }
-    pub(crate) async fn prepare_rejected_at_revision(
-        &self,
-        thread_id: &str,
-        cancel: CancellationToken,
-        expected_revision: i64,
-        rejected: &[(String, Value)],
-    ) -> Result<PreparedAttachments, ApiError> {
-        self.prepare_selected(thread_id, cancel, false, Some(expected_revision), rejected)
-            .await
-    }
-
     async fn prepare_selected(
         &self,
         thread_id: &str,
         cancel: CancellationToken,
         force_reload: bool,
         expected_revision: Option<i64>,
-        rejected: &[(String, Value)],
     ) -> Result<PreparedAttachments, ApiError> {
         if cancel.is_cancelled() {
             return Err(cancelled());
@@ -647,7 +663,6 @@ impl AttachmentService {
             cancel,
             force_reload,
             snapshot?,
-            rejected,
             observe_attachment,
         )
         .await
@@ -693,7 +708,6 @@ impl AttachmentService {
         cancel: CancellationToken,
         force_reload: bool,
         snapshot: selection::SelectionSnapshot,
-        rejected: &[(String, Value)],
         observe: impl Fn(&Path, u64, bool, &Mutex<Cache>) -> Result<ReadEvidence, ApiError>
         + Clone
         + Send
@@ -847,7 +861,7 @@ impl AttachmentService {
             selection_revision: revision,
             placements: Vec::new(),
             notices: Vec::new(),
-            status_parts: Vec::new(),
+            status: Vec::new(),
             sent_suffix: Vec::new(),
             excluded_ids: excluded.clone(),
             manifest: Vec::new(),
@@ -858,7 +872,6 @@ impl AttachmentService {
             .unwrap()
             .len();
         let mut notice_content_count = 0;
-        let mut status = StatusNotice::default();
         for s in selected {
             let notice_start = result.notices.len();
             let kind = if s.kind == AttachmentKind::Image {
@@ -893,11 +906,7 @@ impl AttachmentService {
                 .map(serde_json::from_str::<Value>)
                 .transpose()
                 .map_err(|_| io_error("Invalid saved provider rejection placeholder"))?;
-            if let Some(fact) = rejected
-                .iter()
-                .find_map(|(id, fact)| (id == &s.id).then_some(fact))
-                .or(saved.as_ref())
-            {
+            if let Some(fact) = saved.as_ref() {
                 manifest.state = "excluded".into();
                 manifest.first_inclusion = false;
                 manifest.api_content_count = 1;
@@ -937,10 +946,10 @@ impl AttachmentService {
                 if s.detached {
                     expansion.push(json!({"type":"input_text","text":notice}));
                 } else if excluded_set.contains(s.id.as_str()) {
-                    status.push(format!(
+                    result.status.push((None, format!(
                         "Attachment excluded from sending: id={} source={} ({reason}); reattach its path to include it again",
                         s.id, s.source_node_id
-                    ));
+                    )));
                 }
             } else {
                 match observed.get(&s.path).filter(|_| !s.unreadable_at_attach) {
@@ -976,10 +985,10 @@ impl AttachmentService {
                 }
             }
             if manifest.first_inclusion && !s.detached {
-                status.push(format!(
+                result.status.push((Some(s.id.clone()), format!(
                     "Shellboy attachment first inclusion: id={} source={}",
                     s.id, s.source_node_id
-                ));
+                )));
             }
             let mut content = Vec::new();
             if !s.detached {
@@ -1039,7 +1048,6 @@ impl AttachmentService {
             });
             result.manifest.push(manifest);
         }
-        result.status_parts = status.finish();
         Ok(result)
     }
     /// Call only after successful HTTP acceptance/completion and the driver's
@@ -2306,7 +2314,6 @@ mod preparation_tests {
                     CancellationToken::new(),
                     false,
                     selected,
-                    &[],
                     move |path, limit, force, cache| {
                         logged.lock().unwrap().push(path.to_owned());
                         if path == slow_path {
@@ -2375,7 +2382,6 @@ mod preparation_tests {
                 CancellationToken::new(),
                 false,
                 snapshot(&[&path]),
-                &[],
                 observe_attachment,
             ),
         )

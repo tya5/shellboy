@@ -351,6 +351,7 @@ async fn drive_inner(
             context_tail: None,
             candidates: None,
             replacement: None,
+            replacement_input: None,
             context_start_gate: turn_binding.start_gate.clone(),
             boundary: crate::compaction::boundary::Boundary::new(&boundary, boundary_guard),
         };
@@ -372,7 +373,7 @@ async fn drive_inner(
         )
         .await;
         if let Ok(Execution::Finished {
-            attempt, outcome, ..
+            attempt, outcome, context, ..
         }) = &result
             && let Err(failure) = outcome.as_ref()
             && model::dialect::request_rejection::classify(connection.api, &failure.error)
@@ -380,6 +381,7 @@ async fn drive_inner(
             && let Some(candidates) = caller.candidates.take()
             && !turn_binding.cancel.is_cancelled()
         {
+            caller.replacement_input = Some(context.clone());
             caller.replacement = Some(replacement::Replacement::new(
                 candidates,
                 attempt,
@@ -631,6 +633,7 @@ struct ConversationCaller<'a, 'b> {
     context_tail: Option<Option<Value>>,
     candidates: Option<replacement::Candidates>,
     replacement: Option<replacement::Replacement>,
+    replacement_input: Option<Arc<crate::attachments::PreparedAttachments>>,
     context_start_gate: Arc<Mutex<bool>>,
     boundary: crate::compaction::boundary::Boundary<'b>,
 }
@@ -706,6 +709,8 @@ impl RequestCaller for ConversationCaller<'_, '_> {
             };
             self.context_tail = Some(tail?);
         }
+        let replacement_input = self.replacement_input.take();
+        if self.replacement.is_some() && replacement_input.is_none() { return Ok(None); }
         prepare_attempt(
             self.control,
             &mut self.snapshot,
@@ -713,7 +718,7 @@ impl RequestCaller for ConversationCaller<'_, '_> {
             self.instruction,
             self.client,
             self.context_tail.as_ref().and_then(Option::as_ref),
-            self.replacement.as_ref(),
+            self.replacement.as_ref().zip(replacement_input.as_deref()),
             &mut self.candidates,
         )
         .await

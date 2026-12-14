@@ -2587,7 +2587,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
     if replacement {
         let second = incoming(&control, thread, &mut receive).await;
         let wire = second.body.to_string();
-        assert!(!wire.contains("SIGNED-BASELINE"));
+        if matches!(case, RejectedSuffix::ResponsesImage) { assert!(wire.contains("SIGNED-BASELINE")); }
         assert!(!wire.contains("Shellboy attachment first inclusion"));
         let wire_items = second.body[if case.api() == "anthropic_messages" {
             "messages"
@@ -2674,7 +2674,14 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
         "{turn}"
     );
     if success {
-        send(&control, thread, "follow-up after replacement").await;
+        let repeat = matches!(case, RejectedSuffix::ResponsesImage);
+        if repeat {
+            let path = root.path().join("second.png");
+            std::fs::write(&path, b"\x89PNG\r\n\x1a\nsecond fixture").unwrap();
+            control.send_draft(operation(&control), defaults(), Some(thread.into()), "follow-up after replacement".into(), vec![AttachmentInput { path, kind: AttachmentKind::Image }]).await.unwrap();
+        } else {
+            send(&control, thread, "follow-up after replacement").await;
+        }
         let next = incoming(&control, thread, &mut receive).await;
         let wire = next.body.to_string();
         assert!(
@@ -2682,13 +2689,21 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
                 && wire.contains("fixture input was too large"),
             "{wire}"
         );
-        assert!(
-            !wire.contains("data:image/png;base64,") && !wire.contains(r#""type":"image""#),
-            "replayed replacement restored the rejected image"
-        );
-        next.reply
-            .send((200, case.answer("accepted follow-up")))
-            .unwrap();
+        if repeat {
+            assert!(wire.contains("SIGNED-BASELINE"));
+            assert!(wire.contains("data:image/png;base64,"));
+            next.reply.send(case.rejection()).unwrap();
+            let replacement = incoming(&control, thread, &mut receive).await;
+            let wire = replacement.body.to_string();
+            for text in ["SIGNED-BASELINE", "new.png", "second.png", "accepted replacement", "follow-up after replacement"] {
+                assert!(wire.contains(text), "second replacement lost {text}: {wire}");
+            }
+            assert!(!wire.contains("data:image/png;base64,"));
+            replacement.reply.send((200, case.answer("accepted follow-up"))).unwrap();
+        } else {
+            assert!(!wire.contains("data:image/png;base64,") && !wire.contains(r#""type":"image""#), "replayed replacement restored the rejected image");
+            next.reply.send((200, case.answer("accepted follow-up"))).unwrap();
+        }
         settled(&control, thread).await;
     }
     control.shutdown().await.unwrap();

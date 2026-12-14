@@ -39,6 +39,7 @@ pub(super) fn bind(
     prepared: &mut PreparedAttachments,
     input: &mut Vec<Value>,
     tags: &mut Vec<ItemTag>,
+    replacement_notice: Option<&Value>,
 ) -> Result<(), ApiError> {
     let mut seen = HashSet::new();
     for (source, category, original) in replay.sourced_items() {
@@ -97,6 +98,10 @@ pub(super) fn bind(
         input.push(item);
         tags.push(tag);
     }
+    if let Some(notice) = replacement_notice {
+        input.push(notice.clone());
+        tags.push(ItemTag::new(Category::Notice));
+    }
     // Replaced sources are absent from replay; report their excluded state at
     // this safe boundary instead of inventing a source message or binary.
     let mut detached_content = Vec::new();
@@ -130,7 +135,7 @@ pub(super) fn bind(
         ));
     }
     prepared.sent_suffix.clear();
-    for content in [detached_content, prepared.status_parts.clone()] {
+    for content in [detached_content, prepared.status_parts()] {
         if !content.is_empty() {
             let item = json!({"role":"developer","content":content});
             input.push(item.clone());
