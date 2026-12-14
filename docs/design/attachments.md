@@ -18,7 +18,7 @@
 
 合計が要求上限を超えると、過去の非保護添付をselected_order順に除外候補へする。新規保護分が現在の内容で上限を超えれば全要求を保留する。自動除外はまだDBへ確定せず、`adopt_prepared_tx` をAPI attempt受付transaction内で呼ぶ。ここでThread selection CAS、attempt/Turn generation、live Runを検査し、除外とattachment_send manifestを原子的に記録する。除外があればThread/model_attemptのselection revisionを更新し、新revisionを返す。driverは後続採用CASにこのrevisionを使う。容量が減ってもexcludedを自動復活させない。
 
-正常completedのモデル応答をgeneration照合して採用する同じDB transactionで `mark_success_tx` を呼ぶ。completed/current generationを再検査し、同じThread・添付IDごとの送信済み比較hashと保護解除を原子的に確定する。途中切断・取消し・プロバイダー失敗で呼んでも更新しない。`PreparedAttachments` はHTTP attempt終了まで保持する。Drop時にleaseの登録を外してmaintenanceを起こし、生存leaseを持たないpinはmaintenanceが削除する（旧instanceのpinも同じ）。
+正常completedのモデル応答をgeneration照合して採用する同じDB transactionで `mark_success_tx` を呼ぶ。completed/current generationを再検査し、送信監査と保護解除を原子的に確定する。途中切断・取消し・プロバイダー失敗で呼んでも更新しない。`PreparedAttachments` はHTTP attempt終了まで保持する。Drop時にleaseの登録を外してmaintenanceを起こし、生存leaseを持たないpinはmaintenanceが削除する（旧instanceのpinも同じ）。
 
 clipboard画像は明示要求だけで取得する。`ClipboardAdapter` は有限8件queueと専用1 workerでOS APIを扱い、clipboardオブジェクトを保持してX11 ownershipの早期解放を避ける。timeout後も開始済みOS APIが残り得るが増員しない。取得RGBAは寸法/乗算overflow/128 MiB decoded上限を検査する。OS側で画像をdecodeする前のメモリ使用量まではarboard APIから制限できないことを未保証として区別する。
 
@@ -46,7 +46,7 @@ CLI追加はshell／外部CLIとも専用の補助nodeを作る。保存済みAs
 
 新しい添付指定の保護は、その指定のready/unavailable/excludedメタデータを実際にadmitした最初の正常完了要求で解除する。不在・読取り不能・単体上限によるunavailableでも、指定の状態文を消費した正常要求後は過去扱いへ進める。失敗/取消/世代不一致では解除しない。解除対象は同attemptのattachment_sendへ保存された指定に限定する。採用済みの省略スロットは、ファイルが復活しても送信容量に含めない。
 
-この消費は実体を送った事実とは別である。attachment_sendをsentへ進めhash比較基準に使うのはreadyだった実体だけで、unavailable/excludedは状態を維持し架空のhash/送信成功を保存しない。永続化については下記の固定スロット契約も参照。
+この消費は実体を送った事実とは別である。attachment_sendをsentへ進めるのはreadyだった実体だけで、unavailable/excludedは状態を維持し架空のhash/送信成功を保存しない。永続化については下記の固定スロット契約も参照。
 
 ## 置換除外の通知と原経路再選択（M10）
 
@@ -105,7 +105,7 @@ sent. Existing `clipboard_days` and `clipboard_bytes` cover all managed files.
 Managed clipboard images retain the ordinary absolute `path` field in add/list
 results. The source slot exposes that same path; new observed unavailability is
 reported separately at the request tail. Managed and external files share preparation, current-byte reads,
-per-Thread/ID successful-send hash baselines and change notices. Do not change
+attach-time hashes and source-slot placeholders. Do not change
 permissions, introduce exports or add a retention pin merely to display a path.
 List joins managed lifecycle state through its existing unique path index on
 finite presentation admission. After that reader closes, filesystem availability
@@ -141,8 +141,7 @@ This classification does not prove that a provider accepts a recognized format.
 Unknown binary is handled like an unreadable attachment: no binary is sent,
 the source slot carries an omission, a suffix notice says the format was not
 sent, and the attempt manifest records `unavailable` with the reason. Adoption
-consumes the designation without making up a sent fingerprint. Future
-observations never resume binary delivery at an omitted slot. The TUI projects a localized warning for unavailable attachments from the
+consumes the designation without making up a sent fingerprint. An originally unreadable source remains omitted; restoring matching original bytes resumes a previously readable source. The TUI projects a localized warning for unavailable attachments from the
 latest observed attempt. This activity lookup scans only a bounded attempt
 prefix; if that prefix is full, it warns that the status is not fully verified.
 Explicit reload inspects current bytes, not a historical snapshot. The
@@ -155,8 +154,7 @@ node. Selection revision fencing still prevents a stale in-flight preparation
 from being adopted. Explicit retry re-prepares the original Turn: the source reference carries no
 binary, and a new exclusion notice goes at the tail. File unavailability is an
 alternative non-destructive workaround: preparation checks the existing path
-and sends a separate unavailable notice without binary. Restoring the path does not make an adopted omission eligible for sending;
-reattach under a new ID. Never automatically move a user's
+and sends a separate unavailable notice without binary. Restoring the path can only make the original hash eligible for sending; reattach under a new ID to send different bytes. Never automatically move a user's
 file.
 
 
@@ -164,24 +162,27 @@ file.
 
 `attachment.list` returns `Page<AttachmentDetails>` in stable `(selected_order,id)` order. `limit` defaults to 50 and is capped at 200; its opaque version-1 cursor binds Thread scope, selection revision, watermark, and last sort key. The query fetches at most `limit + 1` rows to decide whether a next cursor exists. Filesystem metadata/open observations run only for the returned `items`, on the bounded file worker; later pages are observed only when requested. There is no bare-array response path.
 
-## Fixed attachment slots (#469)
+## Immutable attachment source hash (#667)
 
-Adoption fixes each Thread/attachment ID's slot: live with the sent SHA-256, or
-permanently omitted if unavailable. A later adopted change or unavailability
-retires a live slot permanently. The adopted send ledger stores the omission
-reason (`0072_attachment_omission`) alongside the observation, but only rows
-that actually supplied bytes become `sent`. The first adopted byte-bearing slot provides its sent fingerprint. The
-migration also carries adopted unavailability forward from the send ledger,
-including a first unavailable slot that legacy code later resumed. Failed and
-non-adopted attempts fix nothing. A current observation can emit a bounded
-metadata-only tail notice and cannot become the slot's fingerprint.
+Attachment registration reads the file through the bounded file workers and
+records its absolute path and SHA-256 at the original ordered source slot.
+An unreadable file has an explicit null hash and its slot carries a placeholder.
+The one-time `next_attachment_source_hash` migration stamps old slots from
+an earliest adopted successful send. A historical slot without a recorded
+hash can still send readable current bytes, since comparison is impossible.
 
-The original ordered `attachment_ref` binds to the shared omitted-content fact
-inside provider `input_text`: reason, reference (ID/path/kind), optional sent
-fingerprint, `retained: false`, and how to read the current file or explicitly
-attach it again under a new ID. Unchanged live slots keep the existing shape.
-Omitted slots do not resume sending after recovery or reversion. Source payloads,
-spill payloads and the existing input-byte categories are unchanged.
+Request preparation checks the current file through the existing RAM cache.
+It sends bytes only when the observation matches the attach-time SHA-256
+(or that hash is historically unknown). Mismatch or unreadability substitutes
+a spill-style text part at the source slot, never the new file contents.
+Restoring the original bytes makes the original attachment eligible again.
+A new attachment ID captures a new hash; successful requests never change it.
+
+On the foreground DB lane the selection query reads only the current selection,
+its source slots and their managed-file pins, not the send or attempt history.
+Successful adoption acknowledges any detached compaction exclusion notices in
+the corresponding selection rows. Those bounded notices still retry on failed
+requests. File observation and encoding stay on the bounded file workers.
 
 Preparation classifies a bounded observation before charging send capacity.
 The same read supplies the bytes for encoding; the path is not reopened.

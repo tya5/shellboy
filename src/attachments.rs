@@ -528,7 +528,7 @@ impl AttachmentService {
                         content_hash: observe_attachment(&path, file_limit, false, &cache)
                             .ok()
                             .map(|evidence| {
-                                evidence.encode(&path, &cache).observation.hash.clone()
+                                evidence.observation().hash.clone()
                             }),
                         managed_id: None,
                     });
@@ -808,7 +808,7 @@ impl AttachmentService {
                 api_content_index: None,
                 api_content_count: 0,
                 first_inclusion: s.protected,
-                previous_hash: None,
+                previous_hash: s.attach_hash.clone(),
                 omission_reason: None,
                 path: s.path.clone(),
                 kind: kind.into(),
@@ -859,6 +859,7 @@ impl AttachmentService {
                         manifest.omission_reason = s.omission_for(Some(content));
                         if manifest.omission_reason.is_some() {
                             manifest.state = "observed".into();
+                            manifest.changed = true;
                         } else {
                             let content_bytes = &encoded[&s.path];
                             let data =
@@ -890,28 +891,27 @@ impl AttachmentService {
             }
             let mut content = Vec::new();
             if !s.detached {
-                let text = if let Some(reason) = manifest.omission_reason {
+                if let Some(reason) = manifest.omission_reason {
                     let fact = OmittedContent {
                         reason,
                         reference: json!({"attachment_id":s.id,"path":s.path,"kind":kind}),
                         fingerprint: s.attach_hash.clone(),
                         retained: false,
-                        read: "No copy of the previous content is held. Read the current text file through the shell, or use shellboy attach PATH --kind KIND to send it as a new attachment.",
+                        read: match reason {
+                            OmissionReason::AttachmentChanged => "Content changed since it was attached. Read the current text file through the shell, or attach it again as a new attachment.",
+                            _ => "The attached file could not be read. Read the current text file through the shell, or attach it again as a new attachment.",
+                        },
                     };
                     let part = crate::omitted_content::render(&fact);
-                    result
-                        .notices
-                        .push(part["text"].as_str().expect("text placeholder").to_owned());
+                    result.notices.push(part["text"].as_str().expect("text placeholder").to_owned());
                     content.push(part);
-                    String::new()
+                } else if manifest.state == "excluded" {
+                    content.push(json!({"type":"input_text","text":format!("Attachment excluded from sending: {}", s.path.display())}));
                 } else {
                     let facts = json!({"attachment_id":s.id,"source_node_id":s.source_node_id,
                         "source_element_index":s.source_element_index,"path":s.path,
                         "content_hash":manifest.content_hash});
-                    format!("[Shellboy attachment metadata] {facts}")
-                };
-                if !text.is_empty() {
-                    content.push(json!({"type":"input_text","text":text}));
+                    content.push(json!({"type":"input_text","text":format!("[Shellboy attachment metadata] {facts}")}));
                 }
             }
             content.extend(expansion);
