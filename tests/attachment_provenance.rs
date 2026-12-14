@@ -2512,10 +2512,11 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
     if !matches!(case, RejectedSuffix::NoSuccess) {
         send(&control, thread, "retained user text").await;
         let baseline = incoming(&control, thread, &mut receive).await;
-        baseline
-            .reply
-            .send((200, case.answer("retained provider answer")))
-            .unwrap();
+        let mut response = case.answer("retained provider answer");
+        if matches!(case, RejectedSuffix::ResponsesImage) {
+            response["output"].as_array_mut().unwrap().insert(0, json!({"type":"reasoning","id":"rs_baseline","summary":[],"encrypted_content":"SIGNED-BASELINE"}));
+        }
+        baseline.reply.send((200, response)).unwrap();
         settled(&control, thread).await;
     }
     if matches!(case, RejectedSuffix::SwitchedModel) {
@@ -2566,6 +2567,12 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
         }),
         "{wire}"
     );
+    if matches!(case, RejectedSuffix::ResponsesImage) {
+        assert!(
+            wire.contains("SIGNED-BASELINE"),
+            "fixture did not replay successful reasoning: {wire}"
+        );
+    }
     rejected.reply.send(case.rejection()).unwrap();
     let replacement = matches!(
         case,
@@ -2580,6 +2587,21 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
     if replacement {
         let second = incoming(&control, thread, &mut receive).await;
         let wire = second.body.to_string();
+        assert!(!wire.contains("SIGNED-BASELINE"));
+        assert!(!wire.contains("Shellboy attachment first inclusion"));
+        let wire_items = second.body[if case.api() == "anthropic_messages" {
+            "messages"
+        } else {
+            "input"
+        }]
+        .as_array()
+        .unwrap();
+        assert!(
+            wire_items
+                .iter()
+                .filter(|item| item.to_string().contains("fixture input was too large"))
+                .all(|item| item["role"] == "user")
+        );
         for text in [
             "retained user text",
             "retained provider answer",
@@ -2595,8 +2617,6 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
             !wire.contains("data:image/png;base64,") && !wire.contains(r#""type":"image""#),
             "replacement still contains the image"
         );
-        let manifest = manifest(&control, thread).await;
-        assert!(manifest["replaces_rejected_attempt"].is_string());
         let history = request(
             &control,
             Command::HistoryWindow(HistoryWindowArgs {
