@@ -125,6 +125,7 @@ impl Control {
     pub(super) async fn project_shell_waits<'a>(
         &self,
         rows: impl IntoIterator<Item = &'a mut Value>,
+        cancel: CancellationToken,
     ) -> Result<()> {
         let mut rows: Vec<_> = rows.into_iter().collect();
         let candidates: Vec<(String, String)> = {
@@ -142,25 +143,30 @@ impl Control {
         if candidates.is_empty() {
             return Ok(());
         }
-        let saved = super::db::read_only(&self.store.database, "ShellWait", move |db| {
-            let mut saved = Vec::new();
-            for (operation, execution) in candidates {
-                let body: Option<String> = db
-                    .query_row(
-                        "SELECT value FROM app_meta WHERE key=?1",
-                        [WaitKeys::new(&operation).pending()],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                let proved = body
-                    .and_then(|body| serde_json::from_str::<PendingRecord>(&body).ok())
-                    .and_then(|record| record.shell_wait(&operation, &execution));
-                if let Some((run, accepted, wait)) = proved {
-                    saved.push((execution, run, accepted, wait));
+        let saved = super::db::read_only_with_cancel(
+            &self.store.database,
+            "ShellWait",
+            Some(cancel),
+            move |db| {
+                let mut saved = Vec::new();
+                for (operation, execution) in candidates {
+                    let body: Option<String> = db
+                        .query_row(
+                            "SELECT value FROM app_meta WHERE key=?1",
+                            [WaitKeys::new(&operation).pending()],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    let proved = body
+                        .and_then(|body| serde_json::from_str::<PendingRecord>(&body).ok())
+                        .and_then(|record| record.shell_wait(&operation, &execution));
+                    if let Some((run, accepted, wait)) = proved {
+                        saved.push((execution, run, accepted, wait));
+                    }
                 }
-            }
-            Ok(saved)
-        })
+                Ok(saved)
+            },
+        )
         .await?;
         for row in &mut rows {
             let earliest = saved
@@ -195,7 +201,16 @@ pub(super) async fn observe(
     caller: Option<Origin>,
     disconnected: CancellationToken,
 ) -> Result<Value> {
-    observe_cancellable(control, operation_id, args, caller, disconnected, None).await
+    observe_cancellable(
+        control,
+        operation_id,
+        args,
+        caller,
+        disconnected,
+        None,
+        None,
+    )
+    .await
 }
 
 pub(super) async fn observe_cancellable(
@@ -205,6 +220,7 @@ pub(super) async fn observe_cancellable(
     caller: Option<Origin>,
     disconnected: CancellationToken,
     explicit_cancel: Option<CancellationToken>,
+    release: Option<&super::runtime::RuntimeResultSender>,
 ) -> Result<Value> {
     let foreground = if let Some(origin) = &caller {
         control
@@ -215,18 +231,23 @@ pub(super) async fn observe_cancellable(
         None
     };
     let cleanup_id = operation_id.clone();
-    let pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let abandoned = disconnected.clone();
+    let cancelled = explicit_cancel.clone();
     let result = observe_inner(
         control.clone(),
         operation_id,
         args,
         caller.clone(),
         foreground.clone(),
-        (disconnected, explicit_cancel, pending.clone()),
+        (disconnected, explicit_cancel),
     )
     .await;
-    if !pending.load(std::sync::atomic::Ordering::Acquire) {
-        return result;
+    // The runtime worker still owns durable cleanup and receipt publication.
+    // At this point queued reads cannot start and running reads have acknowledged interruption.
+    if let Some(release) = release
+        && (abandoned.is_cancelled() || cancelled.is_some_and(|cancel| cancel.is_cancelled()))
+    {
+        let _ = release.send(Some(result.clone()));
     }
     let cleanup_caller = caller.clone();
     let changed_thread = caller.as_ref().map(|origin| origin.thread_id.clone());
@@ -264,13 +285,9 @@ async fn observe_inner(
     args: WaitArgs,
     caller: Option<Origin>,
     foreground: Option<Arc<ForegroundSlot>>,
-    cancellation: (
-        CancellationToken,
-        Option<CancellationToken>,
-        Arc<std::sync::atomic::AtomicBool>,
-    ),
+    cancellation: (CancellationToken, Option<CancellationToken>),
 ) -> Result<Value> {
-    let (disconnected, explicit_cancel, pending) = cancellation;
+    let (disconnected, explicit_cancel) = cancellation;
     let explicit = || async {
         match &explicit_cancel {
             Some(cancel) => cancel.cancelled().await,
@@ -365,7 +382,6 @@ async fn observe_inner(
             }
         }
         let read_cancel = disconnected.child_token();
-        let stored = pending.clone();
         let first = initial;
         let read = async {
             control.store.database.admit_observation(None, read_cancel.clone(), move |db| {
@@ -406,7 +422,6 @@ async fn observe_inner(
                     tx.execute("INSERT INTO app_meta(key,value)VALUES(?1,?2)",rusqlite::params![WaitKeys::new(&durable_id).pending(),body])?;
                 }
                 tx.commit()?;
-                if persist { stored.store(true, std::sync::atomic::Ordering::Release); }
                 Ok(observation)
             })
             .await?.await
@@ -503,7 +518,9 @@ async fn observe_inner(
             let foreground = foreground.clone();
             let durable_id = operation_id.clone();
             let clock = control.change_clock.clone();
-            let changed = control.store.database.call(move |db| {
+            let park_cancel = disconnected.child_token();
+            let park = async {
+                control.store.database.admit_observation(None, park_cancel.clone(), move |db| {
                 Ok(foreground.with_current(&origin.execution_id, || {
                     let tx = db.transaction()?;
                     let generation: Option<i64> = tx.query_row(
@@ -520,7 +537,23 @@ async fn observe_inner(
                     }
                     Ok::<_,rusqlite::Error>(changed > 0)
                 }).unwrap_or(Ok(false))?)
-            }).await.map_err(crate::app::storage_error)?;
+                }).await?.await
+            };
+            tokio::pin!(park);
+            let changed = tokio::select! {
+                result = &mut park => result,
+                _ = explicit() => { park_cancel.cancel(); park.await }
+            };
+            if changed.is_err() && park_cancel.is_cancelled() {
+                let status = if disconnected.is_cancelled() {
+                    WaitStatus::Interrupted
+                } else {
+                    WaitStatus::Cancelled
+                };
+                return outcome(&args, &observation, Some(status))?
+                    .ok_or_else(|| invalid("wait cancellation did not produce a result"));
+            }
+            let changed = changed.map_err(crate::app::storage_error)?;
             if changed {
                 control.notify_thread_changed(&thread, false);
             }

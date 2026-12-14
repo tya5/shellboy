@@ -1541,11 +1541,12 @@ impl Control {
                     Command::ShellList(_) => {
                         let mut result = self
                             .store
-                            .execute_cancellable(request, origin, disconnected)
+                            .execute_cancellable(request, origin, disconnected.clone())
                             .await?;
                         if let Some(items) = result.result["items"].as_array_mut() {
                             self.live.project_shell_foreground(items.iter_mut()).await;
-                            self.project_shell_waits(items.iter_mut()).await?;
+                            self.project_shell_waits(items.iter_mut(), disconnected)
+                                .await?;
                         }
                         Ok(result)
                     }

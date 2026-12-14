@@ -52,6 +52,7 @@ pub(super) fn record_shell_stop(
         )?)
 }
 
+pub(super) type RuntimeResultSender = tokio::sync::watch::Sender<Option<Result<Value, ApiError>>>;
 type RuntimeObserver = tokio::sync::watch::Receiver<Option<Result<Value, ApiError>>>;
 fn model_list_error(error: crate::model::ModelError) -> ApiError {
     let code = match error.kind.as_str() {
@@ -347,7 +348,7 @@ impl Control {
                                 request,
                                 caller,
                                 disconnected,
-                                cancel_observation,
+                                cancel_observation.map(|token| (token, &send)),
                             );
                             let result = if cancellable {
                                 tokio::select! {biased;_=control.stop.cancelled()=>Err(ApiError::new(ErrorCode::InvalidState,"Owner stopped this operation; inspect saved jobs and retry explicitly")),result=action=>result}
@@ -578,7 +579,7 @@ impl Control {
         request: Request,
         caller: Option<Origin>,
         disconnected: CancellationToken,
-        cancel_observation: Option<CancellationToken>,
+        cancel_observation: Option<(CancellationToken, &RuntimeResultSender)>,
     ) -> Result<Value, ApiError> {
         if let Command::OperationCancel(args) = request.command {
             return self.cancel_operation(args.operation_id).await;
@@ -987,7 +988,7 @@ impl Control {
                 self.live
                     .project_shell_foreground(std::iter::once(&mut result))
                     .await;
-                self.project_shell_waits(std::iter::once(&mut result))
+                self.project_shell_waits(std::iter::once(&mut result), disconnected)
                     .await?;
                 Ok(result)
             }
@@ -1499,15 +1500,17 @@ impl Control {
         args: WaitArgs,
         caller: Option<Origin>,
         disconnected: CancellationToken,
-        cancel_observation: Option<CancellationToken>,
+        cancel_observation: Option<(CancellationToken, &RuntimeResultSender)>,
     ) -> Result<Value, ApiError> {
+        let (cancel, release) = cancel_observation.unzip();
         let result = wait::observe_cancellable(
             self.clone(),
             operation_id,
             args,
             caller.clone(),
             disconnected,
-            cancel_observation,
+            cancel,
+            release,
         )
         .await?;
         let failed_target = result
