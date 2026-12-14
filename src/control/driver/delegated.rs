@@ -10,8 +10,28 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-const MAX_UPDATES: usize = 512;
-const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+// An attempt holds its update content and one replay digest pair per append
+// until adoption; nothing is saved earlier. Bound that memory like a native
+// model response, not the number of updates.
+const MAX_HELD_BYTES: usize = crate::model::MAX_RESPONSE_BYTES;
+const REPLAY_ENTRY_BYTES: usize = 2 * (64 + std::mem::size_of::<String>());
+
+/// Why Core ended a delegated Turn itself, saved with its recovery reason.
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum AgentStop {
+    OutputLimit {
+        limit_bytes: usize,
+    },
+    HandlerExited {
+        exit_code: Option<i32>,
+        exit_signal: Option<i32>,
+    },
+}
+
+fn stopped(message: &str, stop: AgentStop) -> ApiError {
+    invalid(message).details(json!({ "agent_stop": stop }))
+}
 
 #[derive(Clone)]
 pub(in crate::control) enum TurnCall {
@@ -142,36 +162,49 @@ struct Output {
     tool_results: Vec<adoption::DelegatedToolResult>,
     tool_approvals: BTreeMap<String, PolicyDecision>,
     appends: HashMap<String, String>,
-    byte_count: usize,
+    held_bytes: usize,
     text_chars: u64,
 }
 impl Output {
+    /// `Err` ends the Turn: the attempt would hold more than its memory bound.
     fn append(
         &mut self,
         operation: String,
         update: Update,
         live: &change_clock::LiveTextGuard<'_>,
-    ) -> Reply {
+    ) -> Result<Reply, ApiError> {
         let operation = crate::digest::sha256_hex(operation);
         let body = digest(&update);
         if let Some(previous) = self.appends.get(&operation) {
-            return if previous == &body {
+            return Ok(if previous == &body {
                 Ok(json!({"kind":"accepted"}))
             } else {
                 Err(conflict("Agent append changed on replay"))
-            };
+            });
         }
-        let bytes = serde_json::to_vec(&update)
+        let held = serde_json::to_vec(&update)
             .expect("serializable agent update")
-            .len();
-        if self.appends.len() >= MAX_UPDATES
-            || self.byte_count.saturating_add(bytes) > MAX_OUTPUT_BYTES
-        {
-            return Err(ApiError::new(
-                ErrorCode::InvalidArgument,
-                "Agent output exceeds attempt limit",
+            .len()
+            + REPLAY_ENTRY_BYTES;
+        if self.held_bytes.saturating_add(held) > MAX_HELD_BYTES {
+            return Err(stopped(
+                "Agent output exceeded the attempt memory limit",
+                AgentStop::OutputLimit {
+                    limit_bytes: MAX_HELD_BYTES,
+                },
             ));
         }
+        Ok(self.accept(operation, body, held, update, live))
+    }
+
+    fn accept(
+        &mut self,
+        operation: String,
+        body: String,
+        held: usize,
+        update: Update,
+        live: &change_clock::LiveTextGuard<'_>,
+    ) -> Reply {
         let invalid_update =
             || ApiError::new(ErrorCode::InvalidArgument, "Invalid agent tool update");
         match update {
@@ -230,7 +263,7 @@ impl Output {
                     .push(adoption::DelegatedToolResult { call_id, output });
             }
         }
-        self.byte_count += bytes;
+        self.held_bytes += held;
         self.appends.insert(operation, body);
         Ok(json!({"kind":"accepted"}))
     }
@@ -245,6 +278,7 @@ pub(super) async fn drive(
 ) -> Result<(), ApiError> {
     let attempt = id();
     let connection = &snapshot.profile;
+    let slot = super::super::agent_handlers::Slot::turn(connection, &snapshot.thread);
     let (send, mut receive) = mpsc::channel(8);
     let terminal = Arc::new(OnceLock::new());
     let prepared = match control
@@ -308,7 +342,7 @@ pub(super) async fn drive(
         terminal: terminal.clone(),
     };
     let mut completion = match control
-        .publish_agent_turn(connection, generation.clone(), lane)
+        .publish_agent_turn(&slot, generation.clone(), lane)
         .await
     {
         Ok(completion) => completion,
@@ -325,13 +359,17 @@ pub(super) async fn drive(
                     if interrupted || cancel.is_cancelled() {
                         return if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) } else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await };
                     }
-                    let error = invalid("Agent handler stopped before finishing the Turn");
+                    let status = completion.borrow().clone();
+                    let error = stopped("Agent handler stopped before finishing the Turn", AgentStop::HandlerExited {
+                        exit_code: status.as_ref().and_then(|status| status.exit_code),
+                        exit_signal: status.as_ref().and_then(|status| status.exit_signal),
+                    });
                     return recover(control, snapshot, error, live.is_some().then(|| attempt.clone())).await;
                 },
                 _ = cancel.cancelled(), if !interrupted => {
                     if live.is_none() { return Ok(()); }
                     interrupted = true;
-                    control.waits.keyed.publish([super::super::agent_handlers::wake(connection)]);
+                    control.waits.keyed.publish([super::super::agent_handlers::wake(&slot)]);
                     continue;
                 },
                 request = receive.recv() => request.ok_or_else(|| invalid("Agent Turn lane retired"))?,
@@ -400,7 +438,13 @@ pub(super) async fn drive(
                     } else if cancel.is_cancelled() {
                         Ok(cancellation())
                     } else if let Some(live) = &live {
-                        output.append(operation, update, live)
+                        match output.append(operation, update, live) {
+                            Ok(result) => result,
+                            Err(limit) => {
+                                let _ = reply.send(Err(limit.clone()));
+                                return recover(control, snapshot, limit, Some(attempt.clone())).await;
+                            }
+                        }
                     } else {
                         Err(conflict("Agent Turn is not admitted"))
                     }
@@ -501,13 +545,50 @@ pub(super) async fn drive(
             let _ = reply.send(result);
         }
     }.await;
-    control.retire_agent_turn(connection, &attempt).await;
+    control.retire_agent_turn(&slot, &attempt).await;
     outcome
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A long agentic Turn spends one update per streamed delta; only the bytes
+    // the attempt holds until adoption are bounded.
+    #[test]
+    fn delegated_output_is_bounded_by_held_bytes_not_update_count() {
+        let clock = change_clock::ChangeClock::new(crate::control::wait::wakes::Wakes::default());
+        let live = clock.reserve_live("thread", "attempt");
+        let mut output = Output::default();
+        let accepted = |reply: Result<Reply, ApiError>| reply.unwrap().unwrap()["kind"].clone();
+        for index in 0..10_000 {
+            let update = Update::Text {
+                delta: "token ".into(),
+            };
+            assert_eq!(
+                accepted(output.append(format!("text-{index}"), update, &live)),
+                "accepted"
+            );
+        }
+        let call = Update::ToolCall {
+            call_id: "read".into(),
+            name: "Read".into(),
+            arguments: "{}".into(),
+        };
+        assert_eq!(
+            accepted(output.append("call".into(), call, &live)),
+            "accepted"
+        );
+        let image = Update::ToolResult {
+            call_id: "read".into(),
+            output: "x".repeat(MAX_HELD_BYTES),
+        };
+        let stop = output.append("result".into(), image, &live).unwrap_err();
+        assert_eq!(
+            stop.details.unwrap()["agent_stop"],
+            json!({"kind":"output_limit","limit_bytes":MAX_HELD_BYTES})
+        );
+    }
 
     #[test]
     fn grant_budget_is_the_native_response_with_the_actual_pull_id() {

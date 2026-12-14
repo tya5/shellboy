@@ -12,9 +12,34 @@ use shellboy_protocol::agent::{
 use std::collections::VecDeque;
 use tokio::sync::watch;
 
+// One handler child per (connection, Thread): its exit ends only that Thread's
+// Turn. A connection check runs on the connection's own check slot, which never
+// claims a Turn.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Slot {
+    connection: String,
+    thread: Option<String>,
+}
+
+impl Slot {
+    pub(super) fn turn(connection: &str, thread: &str) -> Self {
+        Self {
+            connection: connection.into(),
+            thread: Some(thread.into()),
+        }
+    }
+
+    fn check(connection: &str) -> Self {
+        Self {
+            connection: connection.into(),
+            thread: None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct AgentHandlers {
-    entries: Mutex<HashMap<String, Handler>>,
+    entries: Mutex<HashMap<Slot, Handler>>,
     checks: Mutex<HashMap<String, Check>>,
     #[cfg(test)]
     pull_cut: Mutex<Option<PullCut>>,
@@ -29,6 +54,7 @@ struct PullCut {
 }
 
 struct Handler {
+    slot: Slot,
     generation: AgentGeneration,
     token: String,
     handle: ShellHandle,
@@ -175,8 +201,8 @@ fn failure(message: &'static str) -> ApiError {
     ApiError::new(ErrorCode::InvalidState, message)
 }
 
-pub(super) fn wake(connection: &str) -> wait::wakes::Key {
-    wait::wakes::Key::AgentHandler(connection.into())
+pub(super) fn wake(slot: &Slot) -> wait::wakes::Key {
+    wait::wakes::Key::AgentHandler(slot.connection.clone(), slot.thread.clone())
 }
 
 pub(super) async fn confirm_cleanup(
@@ -271,15 +297,16 @@ impl Control {
 
     async fn ensure_agent_handler<'a>(
         &self,
-        entries: &'a mut HashMap<String, Handler>,
-        connection: &str,
+        entries: &'a mut HashMap<Slot, Handler>,
+        slot: &Slot,
         generation: AgentGeneration,
     ) -> Result<&'a mut Handler, SpawnRefusal> {
+        let connection = slot.connection.as_str();
         if self.shell.starts_closed() {
             return Err(failure("Owner is shutting down").into());
         }
         self.require_agent_generation(connection, &generation)?;
-        if let Some(prior) = entries.get(connection) {
+        if let Some(prior) = entries.get(slot) {
             let replaced = !prior.generation.same_generation(&generation);
             if replaced {
                 prior.handle.stop();
@@ -291,14 +318,17 @@ impl Control {
                 if !confirm_cleanup(prior.completion.clone()).await {
                     return Err(failure("Prior agent handler cleanup was not confirmed").into());
                 }
-                if let Some(retired) = entries.remove(connection) {
+                if let Some(retired) = entries.remove(slot) {
                     self.retire_handler_processes(retired).await;
                 }
             }
         }
-        if !entries.contains_key(connection) {
+        if !entries.contains_key(slot) {
             self.require_agent_generation(connection, &generation)?;
-            generation.set_capabilities(None);
+            // Capabilities are declared by the check handler's report.
+            if slot.thread.is_none() {
+                generation.set_capabilities(None);
+            }
             let mut env = driver::shell_output::cli_environment(self, "");
             let token = uuid::Uuid::new_v4().to_string();
             env.insert("SHELLBOY_AGENT_HANDLER_TOKEN".into(), token.clone());
@@ -322,9 +352,36 @@ impl Control {
                 let mut events = events;
                 while events.recv().await.is_some() {}
             });
+            // Stderr is not retained; the exit status is the one durable diagnostic.
+            let diagnostics = self.diagnostics.clone();
+            let mut exited = completion.clone();
+            let exit_slot = slot.clone();
+            tokio::spawn(async move {
+                let status = exited
+                    .wait_for(Option::is_some)
+                    .await
+                    .ok()
+                    .and_then(|status| status.clone());
+                if let Some(status) = status {
+                    diagnostics.record_agent_handler_exit(
+                        crate::diagnostics::DiagnosticIds {
+                            attempt_id: None,
+                            thread_id: exit_slot.thread,
+                            run_id: None,
+                            turn_id: None,
+                            execution_id: None,
+                        },
+                        &exit_slot.connection,
+                        status.exit_code,
+                        status.exit_signal,
+                        status.forced,
+                    );
+                }
+            });
             entries.insert(
-                connection.into(),
+                slot.clone(),
                 Handler {
+                    slot: slot.clone(),
                     generation,
                     token,
                     handle,
@@ -335,7 +392,7 @@ impl Control {
                 },
             );
         }
-        Ok(entries.get_mut(connection).expect("handler installed"))
+        Ok(entries.get_mut(slot).expect("handler installed"))
     }
 
     pub(super) async fn replay_agent_check(
@@ -391,6 +448,7 @@ impl Control {
         stage: CheckStage,
         identity: Value,
     ) -> Result<Value, ApiError> {
+        let slot = Slot::check(connection);
         let mut entries = self.agent_handlers.entries.lock().await;
         let mut checks = self.agent_handlers.checks.lock().await;
         self.reclaim_agent_checks(&mut checks).await?;
@@ -416,7 +474,7 @@ impl Control {
             for (id, check) in checks.iter().filter(|(_, check)| {
                 check.connection == connection && check.result.borrow().is_none()
             }) {
-                let current = entries.get(connection).filter(|handler| {
+                let current = entries.get(&slot).filter(|handler| {
                     handler.token == check.handler_token
                         && handler.generation.same_generation(&generation)
                 });
@@ -437,7 +495,7 @@ impl Control {
                 }
             }
             match self
-                .ensure_agent_handler(&mut entries, connection, generation)
+                .ensure_agent_handler(&mut entries, &slot, generation)
                 .await
             {
                 Ok(handler) => Ok(Ok(handler.completion.clone())),
@@ -473,7 +531,7 @@ impl Control {
                 id: uuid::Uuid::new_v4().to_string(),
                 connection: connection.into(),
                 stage,
-                handler_token: entries[connection].token.clone(),
+                handler_token: entries[&slot].token.clone(),
                 deadline,
                 pull: None,
                 finish: None,
@@ -501,25 +559,25 @@ impl Control {
         });
         drop(checks);
         drop(entries);
-        self.waits.keyed.publish([wake(connection)]);
+        self.waits.keyed.publish([wake(&slot)]);
         read_check(receive).await
     }
 
     pub(super) async fn publish_agent_turn(
         &self,
-        connection: &str,
+        slot: &Slot,
         generation: AgentGeneration,
         lane: TurnLane,
     ) -> Result<watch::Receiver<Option<ShellCompletion>>, ApiError> {
         let mut entries = self.agent_handlers.entries.lock().await;
         let handler = self
-            .ensure_agent_handler(&mut entries, connection, generation)
+            .ensure_agent_handler(&mut entries, slot, generation)
             .await?;
         if handler.turns.len() >= 256 {
             return Err(failure("Agent handler work limit reached"));
         }
         handler.turns.push(lane);
-        self.waits.keyed.publish([wake(connection)]);
+        self.waits.keyed.publish([wake(slot)]);
         Ok(handler.completion.clone())
     }
 
@@ -648,9 +706,9 @@ impl Control {
         Ok(json!({"kind":"retired"}))
     }
 
-    pub(super) async fn retire_agent_turn(&self, connection: &str, attempt: &str) {
+    pub(super) async fn retire_agent_turn(&self, slot: &Slot, attempt: &str) {
         let mut entries = self.agent_handlers.entries.lock().await;
-        if let Some(handler) = entries.get_mut(connection)
+        if let Some(handler) = entries.get_mut(slot)
             && let Some(index) = handler
                 .turns
                 .iter()
@@ -718,7 +776,10 @@ impl Control {
         {
             let _ = repeated.send(());
         }
-        let subscription = self.waits.keyed.subscribe([wake(&key.connection)]);
+        let slot = exact_handler(&mut *self.agent_handlers.entries.lock().await, &key)?
+            .slot
+            .clone();
+        let subscription = self.waits.keyed.subscribe([wake(&slot)]);
         let deadline = tokio::time::Instant::now()
             + std::time::Duration::from_millis(crate::protocol::DEFAULT_WAIT_TIMEOUT_MS);
         loop {
@@ -943,16 +1004,14 @@ fn check_grant(check: &Check) -> Value {
 }
 
 fn exact_handler<'a>(
-    entries: &'a mut HashMap<String, Handler>,
+    entries: &'a mut HashMap<Slot, Handler>,
     key: &HandlerKey,
 ) -> Result<&'a mut Handler, ApiError> {
     let handler = entries
-        .get_mut(&key.connection)
+        .values_mut()
+        .find(|handler| handler.slot.connection == key.connection && handler.token == key.token)
         .ok_or_else(|| failure("Agent handler is not current"))?;
-    if handler.token != key.token
-        || handler.completion.borrow().is_some()
-        || handler.completion.has_changed().is_err()
-    {
+    if handler.completion.borrow().is_some() || handler.completion.has_changed().is_err() {
         return Err(failure("Agent handler is not current"));
     }
     Ok(handler)
@@ -1534,7 +1593,7 @@ mod tests {
             assert_eq!(crash_turn["state"], "recovery_wait");
             assert!(crash_turn["end_message_node_id"].is_null());
             assert!(crash_turn["recovery_hint"].is_string());
-            let completion = control.agent_handlers.entries.lock().await["fixture"].completion.clone();
+            let completion = control.agent_handlers.entries.lock().await[&Slot::turn("fixture", &thread)].completion.clone();
             let mut completion = completion;
             assert!(confirm_cleanup(completion.clone()).await);
             assert_eq!(completion.wait_for(Option::is_some).await.unwrap().as_ref().unwrap().exit_code, Some(17), "{}", std::fs::read_to_string(data.join("turn-child-panic.txt")).unwrap_or_default());
@@ -1709,6 +1768,151 @@ mod tests {
         }).await.unwrap();
     }
 
+    // Holds its granted Turn open until the harness releases it; "crash" exits.
+    #[test]
+    fn isolated_turn_child() {
+        use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, Update};
+        use std::io::{BufRead, Read, Write};
+        let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+            return;
+        };
+        let key = HandlerKey {
+            connection: std::env::var("SHELLBOY_AGENT_CONNECTION").unwrap(),
+            token,
+        };
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        let rendezvous =
+            std::fs::read_to_string(data.parent().unwrap().join("rendezvous")).unwrap();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let invoke = |command| crate::ipc::call(&data, command, None, None);
+                let grant = invoke(Command::AgentTurnWait(WaitArgs {
+                    handler: key.clone(),
+                    attempt_id: None,
+                }))
+                .await
+                .unwrap()
+                .result
+                .unwrap();
+                assert_eq!(grant["kind"], "turn");
+                let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
+                let text = grant["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find_map(|item| item.pointer("/content/0/text").and_then(Value::as_str))
+                    .unwrap()
+                    .to_owned();
+                let appended = invoke(Command::AgentTurnAppend(AppendArgs {
+                    handler: key.clone(),
+                    attempt_id: attempt_id.clone(),
+                    update: Update::Text {
+                        delta: format!("working on {text}"),
+                    },
+                }))
+                .await
+                .unwrap();
+                assert_eq!(appended.result.unwrap()["kind"], "accepted");
+                let mut socket = std::net::TcpStream::connect(rendezvous.trim()).unwrap();
+                writeln!(socket, "{text}").unwrap();
+                let mut release = [0];
+                socket.read_exact(&mut release).unwrap();
+                if text == "crash" {
+                    std::process::exit(17);
+                }
+                let finished = invoke(Command::AgentTurnFinish(FinishArgs {
+                    handler: key,
+                    attempt_id,
+                    outcome: Outcome::Completed,
+                    backend_session: None,
+                    usage: None,
+                    failure_reason: None,
+                    reported_selection: None,
+                    session_started_fresh: false,
+                }))
+                .await
+                .unwrap();
+                assert_eq!(finished.result.unwrap()["kind"], "reported");
+                let _ = std::io::BufReader::new(socket).lines().next();
+            });
+    }
+
+    #[tokio::test]
+    async fn one_thread_handler_exit_ends_only_that_threads_turn() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        crate::test_watchdog::watchdog("per-Thread agent handler isolation", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(), "control::agent_handlers::tests::isolated_turn_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let rendezvous = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            std::fs::write(root.path().join("rendezvous"), rendezvous.local_addr().unwrap().to_string()).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let invoke = async |command| {
+                let reply = crate::ipc::call(&data, command, None, None).await.unwrap();
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+            };
+            let mut turns = std::collections::BTreeMap::new();
+            for text in ["crash", "finish B", "finish C"] {
+                let thread = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                    agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+                })).await["thread_id"].as_str().unwrap().to_owned();
+                let sent = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                    max_model_requests: None, resume_recovery: false, human: true, sender_label: None,
+                    deliver: crate::protocol::Deliver::Next, thread_id: Some(thread), text: text.into(),
+                })).await;
+                turns.insert(text.to_owned(), (sent["run_id"].as_str().unwrap().to_owned(), sent["turn_id"].as_str().unwrap().to_owned()));
+            }
+            // All three Turns are granted, appended and held open by three handler children.
+            let mut held = std::collections::BTreeMap::new();
+            for _ in 0..3 {
+                let (socket, _) = rendezvous.accept().await.unwrap();
+                let mut socket = BufReader::new(socket);
+                let mut line = String::new();
+                socket.read_line(&mut line).await.unwrap();
+                held.insert(line.trim().to_owned(), socket);
+            }
+            assert_eq!(control.agent_handlers.entries.lock().await.len(), 3);
+            let wait_run = async |run_id: &str| invoke(Command::Wait(crate::protocol::WaitArgs {
+                conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run_id.into() }],
+                timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
+            })).await["status"].clone();
+            let turn = async |turn_id: &str| invoke(Command::TurnGet(crate::protocol::TurnTarget { turn_id: turn_id.into() })).await;
+            held.get_mut("crash").unwrap().get_mut().write_all(b"x").await.unwrap();
+            let (crash_run, crash_turn) = &turns["crash"];
+            assert_eq!(wait_run(crash_run).await, "recovery_wait");
+            let crashed = turn(crash_turn).await;
+            assert_eq!(crashed["state"], "recovery_wait");
+            assert_eq!(crashed["context"]["recovery_reason"]["details"]["agent_stop"], json!({"kind":"handler_exited","exit_code":17,"exit_signal":null}));
+            for text in ["finish B", "finish C"] {
+                held.get_mut(text).unwrap().get_mut().write_all(b"x").await.unwrap();
+                let (run, turn_id) = &turns[text];
+                assert_eq!(wait_run(run).await, "satisfied");
+                assert_eq!(turn(turn_id).await["state"], "completed");
+            }
+            drop(held);
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+            let log = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
+            let exits = log.lines().map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .filter(|entry| entry["event"] == "agent_handler_exited" && entry["agent_handler_exit"]["exit_code"] == 17)
+                .count();
+            assert_eq!(exits, 1);
+        }).await.unwrap();
+    }
+
     #[test]
     fn idle_pull_child() {
         if std::env::var_os("SHELLBOY_AGENT_HANDLER_TOKEN").is_some() {
@@ -1775,12 +1979,15 @@ mod tests {
                 before: if ordinal == Some(0) { 0 } else { 99 }, after: 0, include_placement, outstanding_operation_ids, terminal_reply_id: None, include_observation: true,
                 observe_node_ids: Vec::new(), items: true, excerpt_chars: 0,
             });
-            let publication = control.waits.keyed.subscribe([wake("fixture")]);
+            // Each Thread's Turns go to that Thread's own handler child.
+            let subscribe = |thread: &str| control.waits.keyed.subscribe([wake(&Slot::turn("fixture", thread))]);
+            let key_of = async |slot: Slot| HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot].token.clone() };
+            let publication = subscribe(&quiet_thread);
             let quiet_run = send(&quiet_thread, "quiet turn").await;
             publication.notify.notified().await;
-            let handler = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await["fixture"].token.clone() };
-            let pull = |attempt_id| Command::AgentTurnWait(WaitArgs { handler: handler.clone(), attempt_id });
-            let (quiet, quiet_pull) = invoke(pull(None), None).await;
+            let handler = key_of(Slot::turn("fixture", &quiet_thread)).await;
+            let pull = |handler: &HandlerKey, attempt_id| Command::AgentTurnWait(WaitArgs { handler: handler.clone(), attempt_id });
+            let (quiet, quiet_pull) = invoke(pull(&handler, None), None).await;
             assert_eq!(quiet["run_id"], quiet_run);
             let quiet_attempt = quiet["attempt_id"].as_str().unwrap().to_owned();
             // Cut delivery at the owner response boundary. The handler gets neither
@@ -1795,8 +2002,11 @@ mod tests {
             let (quiet_cut, _) = invoke(events(&quiet_thread, None), None).await;
             let retired_key = quiet_cut["live_text"][0]["reply_id"].as_str().unwrap();
             assert_eq!(quiet_cut["live_text"][0]["attempt_id"], quiet_attempt);
+            let publication = subscribe(&competing_thread);
             let competing_run = send(&competing_thread, "already queued").await;
             publication.notify.notified().await;
+            let competing = key_of(Slot::turn("fixture", &competing_thread)).await;
+            assert_ne!(competing.token, handler.token);
             let interrupted = invoke(Command::TurnInterrupt(crate::protocol::TurnTarget {
                 turn_id: quiet["turn_id"].as_str().unwrap().into(),
             }), None).await.0;
@@ -1809,9 +2019,9 @@ mod tests {
             assert!(after_abort.get("live").is_none());
             assert!(after_abort["window"]["items"].as_array().unwrap().iter().all(|row| row["node_id"] != retired_key));
             let cancelled = json!({"kind":"cancelled","attempt_id":quiet_attempt});
-            assert_eq!(invoke(pull(Some(quiet_attempt)), None).await.0, cancelled);
-            assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);
-            let finish = |grant: &Value, outcome| Command::AgentTurnFinish(FinishArgs {
+            assert_eq!(invoke(pull(&handler, Some(quiet_attempt)), None).await.0, cancelled);
+            assert_eq!(invoke(pull(&handler, None), Some(quiet_pull.clone())).await.0, cancelled);
+            let finish = |handler: &HandlerKey, grant: &Value, outcome| Command::AgentTurnFinish(FinishArgs {
                 reported_selection: None,
                 session_started_fresh: false,
                 failure_reason: None,
@@ -1821,7 +2031,7 @@ mod tests {
                     input_tokens: Some(4), output_tokens: Some(0), ..Default::default()
                 }),
             });
-            let (first, operation) = invoke(finish(&quiet, Outcome::Cancelled), None).await;
+            let (first, operation) = invoke(finish(&handler, &quiet, Outcome::Cancelled), None).await;
             assert_eq!(first, cancelled);
             let (attempt, _) = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
                 attempt_id: Some(quiet["attempt_id"].as_str().unwrap().into()), ..Default::default()
@@ -1831,8 +2041,8 @@ mod tests {
             assert_eq!(attempt["usage"]["output_tokens"], 0);
             assert!(attempt["usage"].get("total_tokens").is_none());
             wait_run(quiet_run).await;
-            assert_eq!(invoke(finish(&quiet, Outcome::Cancelled), Some(operation)).await.0, cancelled);
-            let (grant, _) = invoke(pull(None), None).await;
+            assert_eq!(invoke(finish(&handler, &quiet, Outcome::Cancelled), Some(operation)).await.0, cancelled);
+            let (grant, _) = invoke(pull(&competing, None), None).await;
             assert_eq!(grant["kind"], "turn");
             assert_eq!(grant["thread_id"], competing_thread);
             assert_eq!(grant["run_id"], competing_run);
@@ -1842,14 +2052,14 @@ mod tests {
                 crate::ipc::relay_line(Ok(&endpoint), &bytes).await
             };
             let independent_run = send(&quiet_thread, "independent across epoch roll").await;
-            let (independent, _) = invoke(pull(None), None).await;
+            let (independent, _) = invoke(pull(&handler, None), None).await;
             assert_eq!(independent["run_id"], independent_run);
             let old_epoch = owner.operation_epoch.current();
             let stale_pull = owner.operation_epoch.mint();
             let nonce = uuid::Uuid::new_v4().to_string();
-            let mut issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), launch_id: format!("{old_epoch}:{nonce}") };
+            let mut issue = ProcessIssueArgs { handler: competing.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), launch_id: format!("{old_epoch}:{nonce}") };
             owner.operation_epoch.roll();
-            let stale = relay(pull(None), stale_pull.clone()).await;
+            let stale = relay(pull(&handler, None), stale_pull.clone()).await;
             assert_eq!(stale.operation_id, stale_pull);
             let error = stale.error.unwrap();
             assert_eq!(error.code, ErrorCode::OperationExpired);
@@ -1905,7 +2115,7 @@ mod tests {
             assert_eq!(live["reply_id"], key);
             assert_eq!(live["position"]["ordinal"], position);
             assert_eq!(live["deltas"][0]["text"], "still working");
-            assert_eq!(relay(finish(&independent, Outcome::Completed), "independent-finish".into()).await.result.unwrap()["kind"], "reported");
+            assert_eq!(relay(finish(&handler, &independent, Outcome::Completed), "independent-finish".into()).await.result.unwrap()["kind"], "reported");
             let (ended, _) = invoke(events(&quiet_thread, Some(&stream["change_cursor"])), None).await;
             assert!(ended["attempt_ends"].as_array().unwrap().iter().any(|row| {
                 row["reply_id"] == key && row["outcome"] == "adopted"
@@ -1927,7 +2137,7 @@ mod tests {
                 row["node_id"] == key && row["selection"]["ordinal"] == position
                     && row["items"].as_array().is_some_and(|items| items.iter().any(|item| item["kind"] == "text" && item["text"] == "still working"))
             }));
-            let (applied, _) = invoke(pull(None), None).await;
+            let (applied, _) = invoke(pull(&handler, None), None).await;
             assert_eq!(applied["thread_id"], quiet_thread);
             let (placed_cut, _) = invoke(window(None, true, vec![]), None).await;
             let (detached, _) = invoke(window(Some(0), true, vec![queued_id.clone()]), None).await;
@@ -1940,20 +2150,20 @@ mod tests {
             assert_eq!(exact["position"]["ordinal"], row["selection"]["ordinal"]);
             assert_eq!(row["provenance"]["client_operation_id"], queued_operation);
             assert!(exact["position"]["ordinal"].as_u64().is_some_and(|ordinal| ordinal > position));
-            assert_eq!(invoke(finish(&applied, Outcome::Completed), None).await.0["kind"], "reported");
+            assert_eq!(invoke(finish(&handler, &applied, Outcome::Completed), None).await.0["kind"], "reported");
             wait_run(applied["run_id"].as_str().unwrap().into()).await;
-            assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
+            assert_eq!(invoke(finish(&competing, &grant, Outcome::Completed), None).await.0["kind"], "reported");
             wait_run(competing_run).await;
-            assert_eq!(invoke(pull(None), Some(quiet_pull.clone())).await.0, cancelled);
+            assert_eq!(invoke(pull(&handler, None), Some(quiet_pull.clone())).await.0, cancelled);
             let ask = async |text: &str| {
                 let (asked, _) = invoke(Command::MessageAsk(crate::protocol::MessageAskArgs {
                     human: true, sender_label: None, thread_id: Some(competing_thread.clone()),
                     to: None, deliver: crate::protocol::Deliver::Next, answer_schema: None, text: text.into(),
                 }), None).await;
-                let (grant, _) = invoke(pull(None), None).await;
+                let (grant, _) = invoke(pull(&competing, None), None).await;
                 assert_eq!(grant["run_id"], asked["run_id"]);
-                assert_eq!(invoke(finish(&grant, Outcome::Completed), None).await.0["kind"], "reported");
-                let (reminder, _) = invoke(pull(None), None).await;
+                assert_eq!(invoke(finish(&competing, &grant, Outcome::Completed), None).await.0["kind"], "reported");
+                let (reminder, _) = invoke(pull(&competing, None), None).await;
                 assert_eq!(reminder["run_id"], asked["run_id"]);
                 (asked["message_id"].as_str().unwrap().to_owned(), reminder)
             };
@@ -1970,13 +2180,13 @@ mod tests {
             owner.operation_epoch.roll();
             // The predecessor's Thread can issue again before its old launch is reported exited.
             let live_issue = ProcessIssueArgs {
-                handler: handler.clone(), attempt_id: reminder["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint(),
+                handler: competing.clone(), attempt_id: reminder["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint(),
             };
             let (live, _) = invoke(Command::AgentProcessIssue(live_issue.clone()), None).await;
             let live: Origin = serde_json::from_value(live).unwrap();
             assert_eq!(live.thread_id, competing_thread);
             let stopped_run = send(&quiet_thread, "stop with counters").await;
-            let (stopped, _) = invoke(pull(None), None).await;
+            let (stopped, _) = invoke(pull(&handler, None), None).await;
             assert_eq!(stopped["run_id"], stopped_run);
             let cancelled_issue = ProcessIssueArgs { handler: handler.clone(), attempt_id: stopped["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint() };
             let (stopped_origin, _) = invoke(Command::AgentProcessIssue(cancelled_issue.clone()), None).await;
@@ -1985,7 +2195,7 @@ mod tests {
             assert_eq!(stopped_origin.run_id, stopped_run);
             let stale = crate::ipc::call(&data, Command::AgentProcessIssue(issue.clone()), None, None).await.unwrap();
             assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
-            let exit = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: issue.launch_id.clone() });
+            let exit = Command::AgentProcessRetire(ProcessRetireArgs { handler: competing.clone(), launch_id: issue.launch_id.clone() });
             let exited = relay(exit.clone(), "settled-launch-exit".into()).await;
             assert!(exited.ok, "{:?}", exited.error);
             assert_eq!(exited.result.unwrap()["kind"], "retired");
@@ -1997,7 +2207,7 @@ mod tests {
             let receipt = invoke(Command::OperationGet(crate::protocol::OperationTarget { operation_id: response.operation_id }), None).await.0;
             assert_eq!(receipt["outcome"]["result"], response.result.unwrap());
             assert_eq!(invoke(duty(message.clone()), None).await.0["reply"]["state"], "replied");
-            let retire = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: live_issue.launch_id.clone() });
+            let retire = Command::AgentProcessRetire(ProcessRetireArgs { handler: competing.clone(), launch_id: live_issue.launch_id.clone() });
             let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
             let bytes = serde_json::to_vec(&crate::protocol::Request::new("retire-launch", retire.clone())).unwrap();
             let retired = crate::ipc::relay_line(Ok(&endpoint), &bytes).await;
@@ -2008,7 +2218,7 @@ mod tests {
             assert_eq!(invoke(retire, Some(op)).await.0, retired);
             let refused = crate::ipc::call(&data, reply(message), None, Some(live)).await.unwrap();
             assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
-            assert_eq!(invoke(finish(&reminder, Outcome::Completed), None).await.0["kind"], "reported");
+            assert_eq!(invoke(finish(&competing, &reminder, Outcome::Completed), None).await.0["kind"], "reported");
             wait_run(reminder["run_id"].as_str().unwrap().into()).await;
             let interrupted = invoke(Command::TurnInterrupt(crate::protocol::TurnTarget {
                 turn_id: stopped["turn_id"].as_str().unwrap().into(),
@@ -2025,13 +2235,13 @@ mod tests {
             let stop = control.live.test_drivers().lock().await[&quiet_thread].stop.clone();
             assert!(!stop.is_cancelled());
             let id = stopped["attempt_id"].as_str().unwrap().to_owned();
-            let (cancelled, _) = invoke(pull(Some(id.clone())), None).await;
+            let (cancelled, _) = invoke(pull(&handler, Some(id.clone())), None).await;
             assert_eq!(cancelled["kind"], "cancelled");
             let refused = crate::ipc::call(&data, Command::ThreadGet(crate::protocol::ThreadGetArgs { include_execution: false, thread_id: Some(quiet_thread.clone()), display: false }), None, Some(stopped_origin)).await.unwrap();
             assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
             let stale = crate::ipc::call(&data, Command::AgentProcessIssue(cancelled_issue), None, None).await.unwrap();
             assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
-            let finish_stopped = finish(&stopped, Outcome::Cancelled);
+            let finish_stopped = finish(&handler, &stopped, Outcome::Cancelled);
             let (first, finish_id) = invoke(finish_stopped.clone(), None).await;
             assert_eq!(first, cancelled);
             let usage = || Command::UsageGet(crate::protocol::UsageGetArgs {
@@ -2053,19 +2263,22 @@ mod tests {
                 operation: operation.clone(), reserved: Some(reserved), resume: Some(resume), repeated: Some(repeated),
             });
             let requester = control.store.operation_epoch.mint();
-            let publication = control.waits.keyed.subscribe([wake("fixture")]);
+            // A connection check runs on the connection's check slot, not a Thread's handler.
+            let publication = control.waits.keyed.subscribe([wake(&Slot::check("fixture"))]);
             let probe = crate::ipc::call(&data, Command::ConnectionTest(crate::protocol::ConnectionTestArgs {
                 connection: Some("fixture".into()), try_reply: true, ..Default::default()
             }), Some(requester.clone()), None);
             let pull_at_deadline = async {
                 publication.notify.notified().await;
-                let publication = control.waits.keyed.subscribe([wake("fixture")]);
+                let checker = key_of(Slot::check("fixture")).await;
+                assert!(checker.token != handler.token && checker.token != competing.token);
+                let publication = subscribe(&competing_thread);
                 let successor = send(&competing_thread, "report failure with counters").await;
                 publication.notify.notified().await;
-                let original = invoke(pull(None), Some(operation.clone()));
+                let original = invoke(pull(&checker, None), Some(operation.clone()));
                 let repeat_during_admission = async {
                     let deadline = at_reservation.await.unwrap();
-                    let exact = invoke(pull(None), Some(operation));
+                    let exact = invoke(pull(&checker, None), Some(operation));
                     let resume = async {
                         at_repeat.await.unwrap();
                         release.send(deadline).unwrap();
@@ -2079,11 +2292,11 @@ mod tests {
             };
             let (probe, failed_run) = tokio::join!(probe, pull_at_deadline);
             assert_eq!(probe.unwrap().result.unwrap()["disposition"], "unavailable");
-            let (failed, _) = invoke(pull(None), None).await;
+            let (failed, _) = invoke(pull(&competing, None), None).await;
             assert_eq!(failed["run_id"], failed_run);
             let attempt_id = failed["attempt_id"].as_str().unwrap().to_owned();
             let (preview, _) = invoke(Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
-                handler: handler.clone(), attempt_id: attempt_id.clone(),
+                handler: competing.clone(), attempt_id: attempt_id.clone(),
                 update: shellboy_protocol::agent::Update::Text { delta: "not an adopted answer".into() },
             }), None).await;
             assert_eq!(preview["kind"], "accepted");
@@ -2091,7 +2304,7 @@ mod tests {
                 reported_selection: None,
                 session_started_fresh: false,
                 failure_reason: Some(shellboy_protocol::agent::AgentFailureReason::NotSignedIn),
-                handler: handler.clone(), attempt_id: attempt_id.clone(), outcome: Outcome::Failed,
+                handler: competing.clone(), attempt_id: attempt_id.clone(), outcome: Outcome::Failed,
                 backend_session: None, usage: Some(shellboy_protocol::agent::AttemptUsage {
                     input_tokens: Some(7), output_tokens: Some(0), ..Default::default()
                 }),
@@ -2152,10 +2365,13 @@ mod tests {
 
             let unclassified_thread = create().await;
             let (baseline, _) = invoke(events(&unclassified_thread, None), None).await;
+            let publication = subscribe(&unclassified_thread);
             let unclassified_run = send(&unclassified_thread, "report an unclassified failure").await;
-            let (unclassified, _) = invoke(pull(None), None).await;
+            publication.notify.notified().await;
+            let unclassified_handler = key_of(Slot::turn("fixture", &unclassified_thread)).await;
+            let (unclassified, _) = invoke(pull(&unclassified_handler, None), None).await;
             assert_eq!(unclassified["run_id"], unclassified_run);
-            assert_eq!(invoke(finish(&unclassified, Outcome::Failed), None).await.0["kind"], "reported");
+            assert_eq!(invoke(finish(&unclassified_handler, &unclassified, Outcome::Failed), None).await.0["kind"], "reported");
             let (page, _) = invoke(events(&unclassified_thread, Some(baseline["change_cursor"].as_str().unwrap().into())), None).await;
             let ends = page["attempt_ends"].as_array().unwrap();
             let end = ends.iter().find(|event| event["attempt_id"] == unclassified["attempt_id"]).unwrap();
@@ -2450,7 +2666,7 @@ mod tests {
                 }
                 if index == 2 {
                     refuse(set("fixture", None, created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
-                    assert_eq!(control.agent_handlers.entries.lock().await["fixture"].token, previous.as_deref().unwrap());
+                    assert_eq!(control.agent_handlers.entries.lock().await[&Slot::check("fixture")].token, previous.as_deref().unwrap());
                 }
                 if index == 2 {
                     assert_eq!(catalog().await.unwrap().result.unwrap()["models"], json!([]));
@@ -2488,7 +2704,7 @@ mod tests {
                 }
                 let (token, completion) = {
                     let entries = control.agent_handlers.entries.lock().await;
-                    let handler = &entries["fixture"];
+                    let handler = &entries[&Slot::check("fixture")];
                     (handler.token.clone(), handler.completion.clone())
                 };
                 assert_ne!(previous.as_ref(), Some(&token));
@@ -2520,7 +2736,7 @@ mod tests {
                 let replay = crate::ipc::call(&data, check(index == 1), Some(operation.clone()), None).await.unwrap();
                 assert_eq!(replay.result.unwrap(), report);
                 if index == 2 {
-                    assert_eq!(control.agent_handlers.entries.lock().await["fixture"].token, previous.as_deref().unwrap());
+                    assert_eq!(control.agent_handlers.entries.lock().await[&Slot::check("fixture")].token, previous.as_deref().unwrap());
                     for changed in [
                         crate::protocol::ConnectionTestArgs { connection: Some("fixture".into()), post_model: Some("must-not-send".into()), ..Default::default() },
                         crate::protocol::ConnectionTestArgs { base_url: Some("http://127.0.0.1:1/v1".into()), api_key: Some("candidate-secret-fixture".into()), ..Default::default() },
