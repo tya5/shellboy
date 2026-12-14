@@ -4,7 +4,7 @@
 
 Let a person select an external agent connection for a Thread and delegate one Turn at a time. Core still owns the Thread, Run, Turn, selected History, live preview, and reply duty. The handler owns interaction with the external agent and its session. This is the design draft for [#612](https://github.com/tya5/shellboy/issues/612), not an implementation or verification report.
 
-Non-goals: a backend protocol or vendor SDK in Core; Model Context Protocol integration in Core; credential storage, collection, or login brokerage; shipping subscription login; auto-replies from final text; a second History or preview path; shared agent processes across Threads; a new shell service or treating external tool output as Shellboy shell executions. Existing model Threads change only at the backend dispatch point. This supersedes [#585](https://github.com/tya5/shellboy/issues/585).
+Non-goals: a backend protocol or vendor SDK in Core; Model Context Protocol integration in Core; credential storage, collection, or login brokerage; shipping subscription login; auto-replies from final text; a second History or preview path; shared agent processes across Threads; a new shell service or treating external tool output as Shellboy shell executions. (#665 amends the first: `shellboy shell start` lets an agent Turn start the same Run-owned background shell a model Turn starts; it is not a new service type.) Existing model Threads change only at the backend dispatch point. This supersedes [#585](https://github.com/tya5/shellboy/issues/585).
 
 ## One end-to-end Turn
 

@@ -1,6 +1,6 @@
 # User CLI syntax
 
-採用状態: parser実装済み。CLIの公開構文と設定解決を具体化する。`src/cli.rs` のClap parserはowner操作を既存の `protocol::Command` へ変換する。TUIと同じ操作を使い、独自のshell start、daemon、headless製品コマンドを追加しない。ownerを使わないローカル読取専用の `docs` / `startup` などはstandalone CLI routeで処理する。現行の操作契約は [protocol](protocol.md) と [CLIガイド](../guides/cli-reference.md) を参照する。初期CLI資料は非同梱。
+採用状態: parser実装済み。CLIの公開構文と設定解決を具体化する。`src/cli.rs` のClap parserはowner操作を既存の `protocol::Command` へ変換する。TUIと同じ操作を使い、daemonやheadless製品コマンドを追加しない。`shell start`（#665）はTurnのRunが所有する既存のshellをCLIから起動するもので、新しいshell種別ではない。ownerを使わないローカル読取専用の `docs` / `startup` などはstandalone CLI routeで処理する。現行の操作契約は [protocol](protocol.md) と [CLIガイド](../guides/cli-reference.md) を参照する。初期CLI資料は非同梱。
 
 `Cli` はclone可能で、globalの `--data-dir PATH / --config PATH / --operation-id ID` をどのsubcommand階層でも受付する。無subcommandはTUI起動を表す。data-dir/configの基準パスと優先順位、接続CLIの設定非上書き、handshake後のoperation ID生成は起動/接続層が担当する。parserは設定やendpointへI/Oしない。`Cli::try_parse_from` を利用し、help/version表示は正常表示、操作のparse失敗は呼出し元がJSONのinvalid_argument/exit1へ変換する。Clapの自動exitは使用しない。
 
@@ -45,6 +45,7 @@ shellboy history window --thread ID [--ordinal N [--expect-node ID] | --node ID]
 shellboy history read --node ID [--limit-bytes 65536] [--segments] [--cursor TOKEN] [--encoding UTF-8]
 shellboy history search --query TEXT [--limit 10] [--thread ID] [--kind KIND]... [--exclude-kind KIND]... [--from RFC3339] [--to RFC3339]
 shellboy history relations --node ID --relation (previous|next|sources|replacements) [--limit 50] [--cursor TOKEN]
+shellboy shell start -- COMMAND...
 shellboy shell get --execution ID
 shellboy shell read --execution ID [--cursor TOKEN] [--encoding UTF-8] [--limit-bytes 65536]
 shellboy shell write --execution ID (--text TEXT | --text-stdin) [--encoding UTF-8]

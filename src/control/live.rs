@@ -174,6 +174,15 @@ impl LiveRegistry {
         super::turn_interrupt::admit_locked(control, thread, turn, drivers.get(thread)).await
     }
 
+    pub(super) async fn run_driver(&self, thread: &str, run: &str) -> Option<DriverSlot> {
+        self.drivers
+            .lock()
+            .await
+            .get(thread)
+            .filter(|slot| slot.run_id == run)
+            .cloned()
+    }
+
     pub(super) async fn remove_driver_if_current(&self, thread: &str, slot: &str) -> bool {
         self.settle_slot(thread, SlotTransition::Departed(slot))
             .await

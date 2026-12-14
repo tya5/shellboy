@@ -211,6 +211,8 @@ pub enum Command {
     HistoryExport(HistoryExportArgs),
     #[serde(rename = "history.relations")]
     HistoryRelations(HistoryRelationsArgs),
+    #[serde(rename = "shell.start")]
+    ShellStart(ShellStartArgs),
     #[serde(rename = "shell.get")]
     ShellGet(ExecutionTarget),
     #[serde(rename = "shell.read")]
@@ -384,6 +386,7 @@ impl Command {
             Self::HistorySearch(_) => "history.search",
             Self::HistoryExport(_) => "history.export",
             Self::HistoryRelations(_) => "history.relations",
+            Self::ShellStart(_) => "shell.start",
             Self::ShellGet(_) => "shell.get",
             Self::ShellRead(_) => "shell.read",
             Self::ShellWrite(_) => "shell.write",
@@ -433,7 +436,7 @@ impl Command {
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => false,
             Self::ThreadPrune(args) => args.dry_run,
-            Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
+            Self::TurnInterrupt(_) | Self::ShellBackground(_) | Self::ShellStart(_) => false,
             Self::DraftGet(_) | Self::DraftList(_) | Self::DraftRestore(_) => true,
             Self::DraftSave(_) | Self::DraftSubmit(_) => false,
             Self::ArtifactAdd(_)

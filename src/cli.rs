@@ -1318,6 +1318,12 @@ fn parse_schedule_delay(input: &str) -> Result<u64, String> {
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum ShellCommand {
+    /// Start a background shell owned by the Run of the calling Turn.
+    Start {
+        /// Command words after --, joined with single spaces and run by the owner's shell.
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// List saved executions across conversations without reading their output.
     List(ShellListOptions),
     /// Inspect the original command, recorded context, native state, and output completion.
@@ -3225,6 +3231,9 @@ impl Cli {
                     limit: a.limit,
                     cursor: a.cursor,
                 }),
+                ShellCommand::Start { command } => C::ShellStart(wire::ShellStartArgs {
+                    command: command.join(" "),
+                }),
                 ShellCommand::Get(a) => C::ShellGet(wire::ExecutionTarget {
                     execution_id: a.execution_id,
                 }),
@@ -3727,6 +3736,26 @@ mod typed_ask_cli_tests {
                 .await
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod shell_start_cli_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn shell_start_runs_the_words_after_the_separator_as_one_source() {
+        assert!(Cli::try_parse_from(["shellboy", "shell", "start"]).is_err());
+        assert!(Cli::try_parse_from(["shellboy", "shell", "start", "cargo"]).is_err());
+        let cli = Cli::try_parse_from([
+            "shellboy", "shell", "start", "--", "cargo", "test", "--locked",
+        ])
+        .unwrap();
+        let command = cli.into_command(Path::new(".")).await.unwrap().unwrap();
+        assert!(matches!(
+            command,
+            wire::Command::ShellStart(wire::ShellStartArgs { command }) if command == "cargo test --locked"
+        ));
     }
 }
 

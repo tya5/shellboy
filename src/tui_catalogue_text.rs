@@ -14,7 +14,9 @@ fn operation_label_for(
     language: crate::shared::startup::UiLanguage,
 ) -> &'static str {
     match id {
-        OperationId::ShellWrite | OperationId::ShellEof => id.spec().label,
+        OperationId::ShellStart | OperationId::ShellWrite | OperationId::ShellEof => {
+            id.spec().label
+        }
         OperationId::CompactList => local!(
             language,
             "圧縮 · 保存済み一覧",
@@ -251,7 +253,9 @@ fn operation_meaning_for(
     language: crate::shared::startup::UiLanguage,
 ) -> &'static str {
     match id {
-        OperationId::ShellWrite | OperationId::ShellEof => id.spec().meaning,
+        OperationId::ShellStart | OperationId::ShellWrite | OperationId::ShellEof => {
+            id.spec().meaning
+        }
         OperationId::IndexRemove => local!(
             language,
             "指定した非アクティブの索引を完全に削除します。作り直すには埋め込みの費用がかかります。",

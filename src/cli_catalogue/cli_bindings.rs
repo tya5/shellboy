@@ -707,6 +707,12 @@ const MEANINGS: &[Meaning] = &[
         None,
     ),
     (
+        OperationId::ShellStart,
+        &["shell", "start"],
+        &[("command", FieldId::Text)],
+        None,
+    ),
+    (
         OperationId::ShellGet,
         &["shell", "get"],
         &[("execution_id", FieldId::Execution)],

@@ -1647,6 +1647,7 @@ impl Validate for Command {
             Self::HistorySearch(a) => a.validate(),
             Self::HistoryExport(a) => limit(a.limit, MAX_LIST_LIMIT),
             Self::HistoryRelations(a) => a.validate(),
+            Self::ShellStart(a) => ShellToolArgs::background_command(a.command.clone()).validate(),
             Self::ShellGet(a)
             | Self::ShellEof(a)
             | Self::ShellStop(a)

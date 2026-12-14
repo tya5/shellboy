@@ -1463,6 +1463,130 @@ mod tests {
             });
     }
 
+    #[test]
+    fn background_shell_wait_child() {
+        if std::env::var_os("SHELLBOY_TEST_BACKGROUND_CHILD").is_none() {
+            return;
+        }
+        let turn_id = std::env::var("SHELLBOY_TURN_ID").unwrap();
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                // An independent observer is used here so the shell cannot finish
+                // until the Turn that launched it has actually committed its end.
+                let value = crate::ipc::call(
+                    &data,
+                    Command::Wait(crate::protocol::WaitArgs {
+                        conditions: vec![crate::protocol::WaitCondition::TurnCompleted { turn_id }],
+                        timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
+                        settlement_cursor: None,
+                    }),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap()
+                .result
+                .unwrap();
+                assert_eq!(value["status"], "satisfied");
+            });
+    }
+
+    #[test]
+    fn background_shell_agent_child() {
+        use clap::Parser;
+        use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, Update};
+        let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+            return;
+        };
+        let handler = HandlerKey {
+            connection: "fixture".into(),
+            token,
+        };
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let invoke = |command| async { crate::ipc::call(&data, command, None, None).await.unwrap().result.unwrap() };
+            let pull = || Command::AgentTurnWait(WaitArgs { handler: handler.clone(), attempt_id: None });
+            let (welcome, first) = crate::ipc::call_with_welcome(&data, pull(), None, None).await.unwrap();
+            let first = first.result.unwrap();
+            assert!(first["instructions"]["preamble"].as_str().unwrap().contains("shellboy shell start"));
+            let issued = invoke(Command::AgentProcessIssue(ProcessIssueArgs {
+                handler: handler.clone(), attempt_id: first["attempt_id"].as_str().unwrap().into(),
+                launch_id: crate::control::mint_operation_id(&welcome.operation_epoch),
+            })).await;
+            let origin: Origin = serde_json::from_value(issued).unwrap();
+            let exe = std::env::current_exe().unwrap();
+            let exe = exe.to_str().unwrap();
+            let source = if cfg!(windows) {
+                format!("$env:SHELLBOY_TEST_BACKGROUND_CHILD='1'; & '{}' --exact control::agent_handlers::tests::background_shell_wait_child; exit $LASTEXITCODE", exe.replace('\'', "''"))
+            } else {
+                format!("SHELLBOY_TEST_BACKGROUND_CHILD=1 '{}' --exact control::agent_handlers::tests::background_shell_wait_child", exe.replace('\'', "'\\''"))
+            };
+            let command = crate::cli::Cli::try_parse_from(["shellboy", "shell", "start", "--", &source]).unwrap().into_command(&data).await.unwrap().unwrap();
+            let no_origin = crate::ipc::call(&data, command.clone(), None, None).await.unwrap();
+            assert!(!no_origin.ok);
+            let started = crate::ipc::call(&data, command.clone(), None, Some(origin.clone())).await.unwrap().result.unwrap();
+            assert_eq!(started["status"], "running");
+            let finish = |turn: &Value| Command::AgentTurnFinish(FinishArgs {
+                handler: handler.clone(), attempt_id: turn["attempt_id"].as_str().unwrap().into(),
+                outcome: Outcome::Completed, backend_session: Some("fixture".into()), usage: None,
+                reported_selection: None, session_started_fresh: false, failure_reason: None,
+            });
+            assert_eq!(invoke(finish(&first)).await["kind"], "reported");
+            let second = invoke(pull()).await;
+            assert_eq!(second["run_id"], first["run_id"]);
+            assert_ne!(second["turn_id"], first["turn_id"]);
+            let event = second["input"].as_array().unwrap().iter().filter_map(|item| {
+                let text = item.pointer("/content/0/text")?.as_str()?.strip_prefix("Shellboy event v1: ")?;
+                serde_json::from_str::<Value>(text).ok()
+            }).find(|event| event["kind"] == "shell_ended").expect("shell completion in next agent Turn");
+            assert_eq!(event["payload"]["execution_id"], started["execution_id"]);
+            assert_eq!(event["payload"]["exit_code"], 0);
+            assert!(!crate::ipc::call(&data, command, None, Some(origin)).await.unwrap().ok);
+            assert_eq!(invoke(Command::AgentTurnAppend(AppendArgs {
+                handler: handler.clone(), attempt_id: second["attempt_id"].as_str().unwrap().into(),
+                update: Update::Text { delta: "Observed the completed background shell".into() },
+            })).await["kind"], "accepted");
+            assert_eq!(invoke(finish(&second)).await["kind"], "reported");
+        });
+    }
+
+    #[tokio::test]
+    async fn agent_background_shell_opens_another_turn_in_its_run() {
+        crate::test_watchdog::watchdog("agent background shell completion", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().to_str().unwrap().to_owned(), "--exact".into(), "control::agent_handlers::tests::background_shell_agent_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let invoke = |command| async { crate::ipc::call(&data, command, None, None).await.unwrap().result.unwrap() };
+            let thread = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None })).await;
+            let accepted = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: thread["thread_id"].as_str().map(str::to_owned), text: "start background work".into() })).await;
+            let result = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: accepted["run_id"].as_str().unwrap().into() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await;
+            assert_eq!(result["status"], "satisfied", "{result}");
+            let window = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                thread_id: thread["thread_id"].as_str().unwrap().into(), items: true,
+                ordinal: None, node_id: None, expect_node_id: None, before: 12, after: 0,
+                include_placement: false, outstanding_operation_ids: Vec::new(), terminal_reply_id: None,
+                include_observation: false, observe_node_ids: Vec::new(), excerpt_chars: 128,
+            })).await;
+            assert!(window.to_string().contains("Observed the completed background shell"));
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
     #[tokio::test]
     async fn native_handler_adopts_an_ordinary_turn() {
         crate::test_watchdog::watchdog("native delegated Turn", async {

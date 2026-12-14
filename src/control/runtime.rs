@@ -994,6 +994,15 @@ impl Control {
                 )
                 .await
             }
+            Command::ShellStart(args) => {
+                let origin = caller.ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::InvalidState,
+                        "Shell start requires a live Turn's CLI authority",
+                    )
+                })?;
+                driver::start_cli_shell(self, origin, args.command).await
+            }
             Command::ShellGet(args) => {
                 let mut result = encode_result(
                     reader.get(&args.execution_id).await?,

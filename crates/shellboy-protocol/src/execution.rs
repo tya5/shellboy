@@ -143,3 +143,9 @@ pub struct ExecutionContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tombstone_reason: Option<String>,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShellStartArgs {
+    pub command: String,
+}

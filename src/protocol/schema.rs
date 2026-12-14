@@ -139,6 +139,7 @@ fn operation_result_schemas(
     result!("history.read", HistoryReadResult);
     result!("history.search", Page<SearchMatch>);
     result!("history.relations", RelationListPage);
+    opaque!("shell.start");
     result!("shell.get", ShellDetails);
     result!("shell.read", ShellOutput);
     result!("shell.write", ShellWriteResult);

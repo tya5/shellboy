@@ -6,6 +6,22 @@ The interactive TUI is a client. Its quit or terminal loss does not stop owner R
 
 This guide describes how a model works in Shellboy. A conversation is a Thread, one response interval is a Turn, and a Run owns execution over its lifetime. A child agent works in a child Thread, whose Runs are independent of other Threads' Runs. A Run owns its own shells, never another Run. Schedules and services belong to a Thread, and their executions need not have a Run.
 
+## External agents
+
+From an external-agent Turn, `shellboy shell start -- cargo test` starts a
+background shell in the Thread's working directory. The words after `--` are
+joined with spaces and run by the owner's shell; pass pipes, `&&` or
+redirections as one quoted argument. The result names the execution; observe it
+with `shellboy wait` or `shellboy shell get --execution ID`.
+
+The shell belongs to the Turn's Run, not to the agent process. The Turn can end
+while it runs: the Run stays live, its reply duties stay open, stopping the Run
+stops the shell, and the shell's end opens another Turn of the same Run with a
+`shell_ended` event. Background jobs started with the agent's own tools are not
+Shellboy shells; Shellboy does not see them, and their Shellboy CLI calls are
+refused once the Turn ends. `shellboy shell start` is refused outside a live
+Turn.
+
 ## Keep reusable procedures
 
 Use the repository's `AGENTS.md` for that project's own procedures. Keep a

@@ -1016,6 +1016,8 @@ target named in that condition. None of these results reports the execution ID
 of the shell running the CLI. If you call the CLI through the shell tool, that
 ID belongs to the enclosing tool result, outside the CLI JSON.
 
+`shell start -- COMMAND...` (#665) starts a background shell owned by the calling Turn's Run. Only the CLI authority of a live Turn is accepted (a process that Turn started, including an external agent's own commands); a call without a Turn origin, or from a Turn that has ended, is refused. The words after `--` are joined with spaces and run by the owner's configured shell in the Thread's cwd with stdin closed. The result is `{status: "running", execution_id, background: true}`. The Run stays live while the shell runs, stopping the Run stops it, and its end delivers `shell_ended` to a new Turn of the same Run.
+
 `shell background --execution ID` releases the current foreground tool wait without stopping the process or closing stdin. It acknowledges the release request, not completion. The saved tool reason is `shell_backgrounded`, without attribution; later cancelled calls may have `previous_wait_released_by_shell_background`. Inspect the execution with `shell get` and the Turn tool result with `history read`.
 
 Use `shellboy shell read --execution ID --tail [--limit-bytes N]` for a bounded initial suffix (128 chunks, at most 16 KiB of raw bytes). It uses the saved encoding, cannot be combined with `--cursor`, and returns the ordinary cursor. Use `shell read --execution ID --cursor CURSOR` for continuation. `tail_skipped` and `decode_uncertain` are true-only signals, not `decode_errors` or `output_expired`. See the [build-log example](agent-guide.md#start-at-the-end-of-a-long-shell-log).

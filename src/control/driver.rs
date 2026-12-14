@@ -741,7 +741,11 @@ async fn turn_instructions(
             project_enabled,
             global,
             components,
-            request::CORE_PREAMBLE,
+            if snapshot.clients.agent(&snapshot.profile).is_some() {
+                request::AGENT_PREAMBLE
+            } else {
+                request::CORE_PREAMBLE
+            },
         )
         .await?;
     let (body, hash) = head.encode();
@@ -1433,6 +1437,82 @@ async fn run_shell(
             true,
         ));
     }
+    run_owned_shell(
+        control,
+        RunShellScope {
+            thread: snapshot.thread.clone(),
+            run: snapshot.run.clone(),
+            turn: snapshot.turn.clone(),
+            generation: snapshot.generation,
+            cwd: snapshot.cwd.clone(),
+        },
+        slot,
+        turn_binding,
+        Some((group.to_owned(), call_id.to_owned())),
+        args,
+    )
+    .await
+}
+
+#[derive(Clone)]
+struct RunShellScope {
+    thread: String,
+    run: String,
+    turn: String,
+    generation: i64,
+    cwd: PathBuf,
+}
+
+pub(super) async fn start_cli_shell(
+    control: &Arc<Control>,
+    origin: Origin,
+    command: String,
+) -> Result<Value, ApiError> {
+    let inactive = || invalid("Shell start requires a live Turn's CLI authority");
+    let slot = control
+        .live
+        .run_driver(&origin.thread_id, &origin.run_id)
+        .await
+        .ok_or_else(inactive)?;
+    // Do not bind a new Turn on behalf of a stale CLI process.
+    let binding = slot
+        .turn
+        .lock()
+        .await
+        .as_ref()
+        .filter(|binding| binding.turn == origin.turn_id && !binding.cancel.is_cancelled())
+        .cloned()
+        .ok_or_else(inactive)?;
+    let Origin {
+        thread_id: thread,
+        run_id: run,
+        turn_id: turn,
+        ..
+    } = origin;
+    let scope = control.store.database.call(move |db| {
+        Ok(db.query_row("SELECT u.generation,t.cwd FROM turn u JOIN thread t ON t.id=u.thread_id WHERE u.id=?1 AND u.run_id=?2 AND u.thread_id=?3", params![turn,run,thread], |row| Ok(RunShellScope { thread: thread.clone(), run: run.clone(), turn: turn.clone(), generation: row.get(0)?, cwd: PathBuf::from(row.get::<_, String>(1)?) })).optional()?)
+    }).await.map_err(storage_error)?.ok_or_else(inactive)?;
+    let (result, _) = run_owned_shell(
+        control.clone(),
+        scope,
+        &slot,
+        binding,
+        None,
+        ShellToolArgs::background_command(command),
+    )
+    .await?;
+    Ok(result)
+}
+
+async fn run_owned_shell(
+    control: Arc<Control>,
+    scope: RunShellScope,
+    slot: &DriverSlot,
+    turn_binding: super::turn_interrupt::TurnBinding,
+    tool: Option<(String, String)>,
+    args: ShellToolArgs,
+) -> Result<(Value, bool), ApiError> {
+    let cli = tool.is_none();
     if control.shell.starts_closed() {
         return Ok((
             json!({"status":"cancelled","reason":"owner_shutdown_before_spawn"}),
@@ -1441,19 +1521,20 @@ async fn run_shell(
     }
     control.gc.require_capacity().await?;
     let execution = id();
-    let current = snapshot.clone();
+    let current = scope.clone();
     let execution_id = execution.clone();
-    let group = group.to_owned();
-    let call_id = call_id.to_owned();
     let shell_config = json!({"command":args.command,"description":args.description,"kind":control.store.config.shell.kind});
     let args_copy = args.clone();
     let ready=control.store.database.call(move|db|{let tx=db.transaction()?;
         let live:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn u JOIN run r ON r.id=u.run_id WHERE u.id=?1 AND u.run_id=?2 AND u.generation=?3 AND u.interrupt_requested_at IS NULL AND u.state IN ('preparing','running','waiting') AND r.state='live')",params![current.turn,current.run,current.generation],|r|r.get(0))?;if !live{return Ok(false);}
         tx.execute("INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)VALUES(?1,?2,?3,?1,'starting',?4,?5,?6,?7,?8,?9)",params![execution_id,current.run,current.turn,current.cwd.to_string_lossy(),shell_config.to_string(),args_copy.input_encoding,args_copy.output_encoding,if args_copy.stdin_open{"open"}else{"closed"},now()])?;
-        super::state::start_tool_call(&tx, &group, &call_id, &execution_id)?;
+        if let Some((group, call_id)) = tool { super::state::start_tool_call(&tx, &group, &call_id, &execution_id)?; }
         tx.commit()?;Ok(true)}).await.map_err(storage_error)?;
     if !ready {
-        slot.bind_turn(&control, &snapshot.turn).await?;
+        if cli {
+            return Err(invalid("Shell start requires a live Turn's CLI authority"));
+        }
+        slot.bind_turn(&control, &scope.turn).await?;
     }
     if !ready || slot.stop.is_cancelled() {
         if turn_binding.cancel.is_cancelled() && !slot.stop.is_cancelled() {
@@ -1468,7 +1549,7 @@ async fn run_shell(
         return cancel_unstarted_shell(&control, &execution).await;
     }
     let origin = control
-        .issue_execution_origin(&snapshot.thread, &snapshot.run, &snapshot.turn, &execution)
+        .issue_execution_origin(&scope.thread, &scope.run, &scope.turn, &execution)
         .await;
     let mut env = shell_output::cli_environment(&control, &origin.thread_id);
     for (name, value) in [
@@ -1502,7 +1583,7 @@ async fn run_shell(
         .shell
         .spawn_guarded(
             execution.clone(),
-            snapshot.cwd.clone(),
+            scope.cwd.clone(),
             args.clone(),
             env,
             turn_binding.start_gate.clone(),
@@ -1560,9 +1641,9 @@ async fn run_shell(
     let (done_receive, release) = shell_output::install_shell(
         &control,
         shell_output::ShellOwner::Run {
-            thread: snapshot.thread.clone(),
-            run: snapshot.run.clone(),
-            turn: snapshot.turn.clone(),
+            thread: scope.thread.clone(),
+            run: scope.run.clone(),
+            turn: scope.turn.clone(),
         },
         Some((slot, origin.token, args.background)),
         &execution,
@@ -1579,8 +1660,8 @@ async fn run_shell(
     let mut release = release.expect("foreground call registered before running publication");
     control
         .change_clock
-        .record_active_preserving_notice(&snapshot.thread);
-    control.notify_thread_changed(&snapshot.thread, false);
+        .record_active_preserving_notice(&scope.thread);
+    control.notify_thread_changed(&scope.thread, false);
     let released = |reason| {
         Ok((
             json!({"status":"running","execution_id":execution,"reason":reason,"cancel_remaining_calls":true}),
@@ -1600,12 +1681,12 @@ async fn run_shell(
             }
     }.await;
     slot.foreground.clear();
-    let current = snapshot.clone();
+    let current = scope.clone();
     let resumed = control.store.database.call(move |db| {
         Ok(db.execute("UPDATE turn SET state='running' WHERE id=?1 AND generation=?2 AND state='waiting' AND EXISTS(SELECT 1 FROM run WHERE id=?3 AND state='live')", params![current.turn,current.generation,current.run])?)
     }).await.map_err(storage_error)?;
     if resumed > 0 {
-        control.changed(&snapshot.thread);
+        control.changed(&scope.thread);
     }
     result
 }

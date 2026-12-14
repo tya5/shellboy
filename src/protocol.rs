@@ -29,8 +29,8 @@ use shellboy_protocol::{record, states};
 
 pub use shellboy_protocol::execution::{
     ExecutionTarget, ExpectedRunSelection, ExpectedTurn, RunListArgs, RunRetryArgs, RunStopTarget,
-    RunTarget, ShellBackgroundResult, TurnInterruptResult, TurnInterruptState, TurnListArgs,
-    TurnTarget,
+    RunTarget, ShellBackgroundResult, ShellStartArgs, TurnInterruptResult, TurnInterruptState,
+    TurnListArgs, TurnTarget,
 };
 pub use shellboy_protocol::origin::{Origin, OriginIdentity};
 pub use shellboy_protocol::receipt::{
@@ -633,6 +633,18 @@ pub(crate) use validation::{ContextThread, HistoryListValidation, ValidateArgume
 
 args!(ShellToolArgs { command: String, #[serde(default, deserialize_with = "crate::tool_description::deserialize", skip_serializing_if = "Option::is_none")] #[schemars(with = "Option<crate::tool_description::DescriptionSchema>")] description: Option<String>, #[serde(default)] background: bool, #[serde(default)] stdin_open: bool, #[serde(default)] initial_stdin: Option<String>, #[serde(default = "utf8")] input_encoding: String, #[serde(default = "utf8")] output_encoding: String });
 impl ShellToolArgs {
+    pub(crate) fn background_command(command: String) -> Self {
+        Self {
+            command,
+            description: None,
+            background: true,
+            stdin_open: false,
+            initial_stdin: None,
+            input_encoding: utf8(),
+            output_encoding: utf8(),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), ApiError> {
         nonempty(&self.command, "command")?;
         if self.command.contains('\0')

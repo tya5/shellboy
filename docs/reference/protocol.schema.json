@@ -2886,6 +2886,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/ShellStartArgs"
+            },
+            "command": {
+              "const": "shell.start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/ExecutionTarget"
             },
             "command": {
@@ -15334,6 +15350,35 @@
           "additionalProperties": false,
           "properties": {
             "args": {
+              "$ref": "#/definitions/ShellStartArgs"
+            },
+            "command": {
+              "const": "shell.start",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
               "$ref": "#/definitions/ExecutionTarget"
             },
             "command": {
@@ -17712,6 +17757,18 @@
         "service_endpoint_retirement_failed"
       ],
       "type": "string"
+    },
+    "ShellStartArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
     },
     "ShellState": {
       "enum": [
@@ -24797,6 +24854,7 @@
       "title": "ShellOutput",
       "type": "object"
     },
+    "shell.start": true,
     "shell.stop": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [

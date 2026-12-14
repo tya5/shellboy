@@ -515,7 +515,8 @@ impl EpochPressureFixture {
 pub(super) fn runtime_preflight(request: &Request) -> Result<()> {
     if matches!(
         request.command,
-        Command::ShellWrite(_)
+        Command::ShellStart(_)
+            | Command::ShellWrite(_)
             | Command::TurnInterrupt(_)
             | Command::ShellBackground(_)
             | Command::ShellEof(_)

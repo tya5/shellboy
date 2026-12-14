@@ -122,7 +122,7 @@ impl CommandPolicy for Command {
             Self::HistorySearch(_) => CommandRoute::Runtime,
             Self::HistoryExport(_) => CommandRoute::Database,
             Self::HistoryRelations(_) => CommandRoute::Database,
-            Self::ShellGet(_) => CommandRoute::Runtime,
+            Self::ShellStart(_) | Self::ShellGet(_) => CommandRoute::Runtime,
             Self::ShellRead(_) => CommandRoute::Runtime,
             Self::ShellWrite(_) => CommandRoute::Runtime,
             Self::ShellEof(_) => CommandRoute::Runtime,
@@ -239,7 +239,7 @@ impl CommandPolicy for Command {
             | Self::DocsSourceList(_)
             | Self::ConfigGet(_) => true,
             Self::FileRead(_) => false,
-            Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
+            Self::TurnInterrupt(_) | Self::ShellBackground(_) | Self::ShellStart(_) => false,
             Self::DraftImage(_) => false,
             Self::OwnerShutdown(_)
             | Self::ThreadList(_)
@@ -349,7 +349,7 @@ impl CommandPolicy for Command {
             | Self::ServiceStart(_)
             | Self::ServiceStop(_)
             | Self::ServiceRemove(_) => false,
-            Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,
+            Self::TurnInterrupt(_) | Self::ShellBackground(_) | Self::ShellStart(_) => false,
             Self::ShellEof(_) | Self::ShellStop(_) => true,
             Self::DraftImage(_) => false,
             Self::OwnerShutdown(_)
@@ -481,7 +481,10 @@ impl CommandPolicy for Command {
             | Self::ServiceStop(_)
             | Self::ServiceRemove(_) => false,
             // Reload takes owner selection pins, so shutdown and context capture fence it.
-            Self::TurnInterrupt(_) | Self::ShellBackground(_) | Self::AttachmentReload(_) => true,
+            Self::TurnInterrupt(_)
+            | Self::ShellBackground(_)
+            | Self::AttachmentReload(_)
+            | Self::ShellStart(_) => true,
             Self::ThreadImport(_)
             | Self::ThreadCreate(_)
             | Self::ThreadFork(_)
