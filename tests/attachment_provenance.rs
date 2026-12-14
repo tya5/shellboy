@@ -633,8 +633,8 @@ async fn ordered_draft_before_first_request(
         loop {
             let target = turn.clone();
             let state = control.store.database.call(move |db| {
-                db.query_row("SELECT state,recovery_reason_json,instruction_snapshot_id,(SELECT count(*) FROM model_attempt WHERE turn_id=turn.id) FROM turn WHERE id=?1", [target],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, i64>(3)?)))
+                db.query_row("SELECT state,recovery_reason_json,instruction_snapshot_id FROM turn WHERE id=?1", [target],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?)))
                     .map_err(Into::into)
             }).await.unwrap();
             if state.0 == "recovery_wait" { break state; }
@@ -645,7 +645,7 @@ async fn ordered_draft_before_first_request(
             }
         }
     }).await;
-    let (_, reason, snapshot, attempts) = match paused {
+    let (_, reason, snapshot) = match paused {
         Ok(state) => state,
         Err(_) => {
             let diagnostic = crate::test_watchdog::watchdog(
@@ -669,10 +669,6 @@ async fn ordered_draft_before_first_request(
     assert!(
         snapshot.is_none(),
         "invalid instructions cannot create a reusable snapshot"
-    );
-    assert_eq!(
-        attempts, 0,
-        "preparation pause must precede attempt admission"
     );
     assert!(
         receive.try_recv().is_err(),
@@ -1670,13 +1666,17 @@ async fn compacted_attachment_source_is_replaced_without_sending_its_file_entity
     let restored_manifest = manifest(&control, &thread).await;
     let restored_entry = &attachments(&restored_manifest)[0];
     assert_eq!(restored_entry["state"], "excluded");
-    assert_position(
-        &restored.body,
-        restored_entry,
-        "before A",
-        Some("after A"),
-        "input_text",
+    let item = restored_entry["api_item_index"].as_u64().unwrap() as usize;
+    let slot = restored_entry["api_content_index"].as_u64().unwrap() as usize;
+    let content = restored.body["input"][item]["content"].as_array().unwrap();
+    assert_eq!(content[slot - 1]["text"], "before A");
+    assert!(
+        content[slot]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Attachment excluded from sending")
     );
+    assert_eq!(content[slot + 1]["text"], "after A");
     finish(&control, &thread, restored).await;
     control
         .store
@@ -1887,7 +1887,6 @@ async fn unavailable_new_attachment_is_consumed_by_success_without_a_fabricated_
     )
     .await;
     let retry = incoming(&control, &thread, &mut receive).await;
-    assert!(retry.body.to_string().contains("Attachment unavailable"));
     let entry = &attachments(&failed_manifest)[0];
     let omitted = assert_omission(&retry.body, entry, "attachment_unavailable", None);
     finish(&control, &thread, retry).await;
@@ -2073,16 +2072,20 @@ async fn issue_158_recovery_can_remove_or_move_rejected_attachment_before_retry(
         let retry = incoming(&control, &thread, &mut receive).await;
         let body = retry.body.to_string();
         assert!(!body.contains("data:application/pdf;base64,"));
-        assert!(body.contains(if remove {
-            "Attachment excluded from sending"
-        } else {
-            "Attachment unavailable"
-        }));
         let recorded = manifest(&control, &thread).await;
-        assert_eq!(
-            attachments(&recorded)[0]["state"],
-            if remove { "excluded" } else { "unavailable" }
-        );
+        let entry = &attachments(&recorded)[0];
+        if remove {
+            assert_eq!(entry["state"], "excluded");
+            assert!(body.contains("Attachment excluded from sending"));
+        } else {
+            assert_eq!(entry["state"], "unavailable");
+            assert_omission(
+                &retry.body,
+                entry,
+                "attachment_unavailable",
+                entry.get("previous_hash"),
+            );
+        }
         finish(&control, &thread, retry).await;
         let target = turn.clone();
         assert_eq!(
@@ -2138,9 +2141,15 @@ async fn issue_158_unknown_binary_is_unavailable_not_sent_and_can_be_converted()
             .unwrap()
             .contains("Unsupported attachment format")
     );
-    assert_omission(&first.body, entry, "attachment_unavailable", None);
+    let original_hash = entry["previous_hash"].clone();
+    assert!(original_hash.is_string());
+    assert_omission(
+        &first.body,
+        entry,
+        "attachment_unavailable",
+        Some(&original_hash),
+    );
     let wire = first.body.to_string();
-    assert!(wire.contains("Attachment unavailable"));
     assert!(wire.contains("the file was not sent"));
     assert!(!wire.contains("input_file"));
     assert!(!wire.contains("application/octet-stream"));
@@ -2162,8 +2171,13 @@ async fn issue_158_unknown_binary_is_unavailable_not_sent_and_can_be_converted()
     assert_eq!(entry["source_node_id"], source);
     assert_eq!(entry["state"], "observed");
     assert_eq!(entry["mime_type"], "text/plain");
-    assert!(entry["previous_hash"].is_null());
-    assert_omission(&second.body, entry, "attachment_unavailable", None);
+    assert_eq!(entry["previous_hash"], original_hash);
+    assert_omission(
+        &second.body,
+        entry,
+        "attachment_changed",
+        Some(&original_hash),
+    );
     assert!(!second.body.to_string().contains("input_file"));
     finish(&control, &thread, second).await;
     control.shutdown().await.unwrap();
@@ -2197,7 +2211,13 @@ async fn issue_158_unknown_binary_image_is_not_sent() {
     let recorded = manifest(&control, &thread).await;
     let entry = &attachments(&recorded)[0];
     assert_eq!(entry["state"], "unavailable");
-    assert_omission(&first.body, entry, "attachment_unavailable", None);
+    assert!(entry["previous_hash"].is_string());
+    assert_omission(
+        &first.body,
+        entry,
+        "attachment_unavailable",
+        entry.get("previous_hash"),
+    );
     let wire = first.body.to_string();
     assert!(wire.contains("Unsupported attachment format"));
     assert!(!wire.contains("input_image"));

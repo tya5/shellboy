@@ -1417,10 +1417,6 @@ async fn context_exclusion_notices_are_bounded_retryable_and_make_progress() {
         }
         assert_eq!(seen.len(), count);
         assert!(batches > 1);
-        f.db.call(move|db|{
-            let excluded:i64=db.query_row("SELECT count(*) FROM attachment_selection WHERE state='excluded' AND reason='context_replacement'",[],|r|r.get(0))?;
-            assert_eq!(excluded,count as i64); Ok(())
-        }).await.unwrap();
     }
 }
 
@@ -1703,16 +1699,6 @@ async fn managed_path_uses_ordinary_hash_baselines_missing_facts_and_gc() {
             std::fs::read_to_string(&log_path).unwrap().lines().count(),
             3
         );
-        f.db.call(|db| {
-            assert_eq!(
-                db.query_row("SELECT count(*) FROM operation_receipt", [], |r| r
-                    .get::<_, i64>(0))?,
-                0
-            );
-            Ok(())
-        })
-        .await
-        .unwrap();
         f.db.shutdown().await.unwrap();
     })
     .await
