@@ -23,11 +23,10 @@ struct SavedTurn {
     recovery_reason: Option<String>,
     answer_node_id: Option<String>,
 }
-/// Latest attempt row: id, state, generation, error, retry, exhausted, started.
+/// Latest conversation attempt in the current generation.
 type SavedAttempt = (
     String,
     String,
-    i64,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -109,8 +108,8 @@ fn model_failure_message(
     (message == format!("{model}{suffix}")).then(|| format!("{}{suffix}", model.message))
 }
 
-/// The latest Run of `thread`, its latest Turn and that Turn's latest attempt,
-/// read in the caller's transaction. `None` when the Thread has no Run.
+/// The latest Run of `thread`, its latest Turn and that Turn's current-generation
+/// conversation attempt, read in the caller's transaction. `None` when the Thread has no Run.
 pub(crate) fn read(db: &Connection, thread: &str) -> Result<Option<ThreadActivity>> {
     let run: Option<(String, String, Option<String>, Option<String>)> = db
         .query_row(
@@ -239,15 +238,12 @@ pub(crate) fn read(db: &Connection, thread: &str) -> Result<Option<ThreadActivit
     };
     let attempt: Option<SavedAttempt> = db
         .query_row(
-            "SELECT id,state,generation,CASE WHEN ?2 AND json_valid(error_json) THEN json_extract(error_json,'$.error') ELSE NULL END,CASE WHEN json_valid(error_json) THEN json_extract(error_json,'$.automatic_retry') ELSE NULL END,CASE WHEN json_valid(error_json) THEN CASE WHEN json_type(error_json,'$.automatic_retry_exhausted')='object' THEN json_extract(error_json,'$.automatic_retry_exhausted') ELSE NULL END ELSE NULL END,substr(started_at,1,128) FROM model_attempt INDEXED BY activity_attempt_turn WHERE turn_id=?1 ORDER BY rowid DESC LIMIT 1",
-            rusqlite::params![turn_id, reason.is_some()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            "SELECT id,state,CASE WHEN ?2 AND json_valid(error_json) THEN json_extract(error_json,'$.error') ELSE NULL END,CASE WHEN json_valid(error_json) THEN json_extract(error_json,'$.automatic_retry') ELSE NULL END,CASE WHEN json_valid(error_json) THEN CASE WHEN json_type(error_json,'$.automatic_retry_exhausted')='object' THEN json_extract(error_json,'$.automatic_retry_exhausted') ELSE NULL END ELSE NULL END,substr(started_at,1,128) FROM model_attempt INDEXED BY activity_attempt_turn WHERE turn_id=?1 AND generation=?3 AND kind='conversation' ORDER BY rowid DESC LIMIT 1",
+            rusqlite::params![turn_id, reason.is_some(), generation],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .optional()?;
-    if let Some((attempt_id, state, attempt_generation, error, retry, exhausted, started_at)) =
-        attempt
-    {
-        let current = attempt_generation == generation;
+    if let Some((attempt_id, state, error, retry, exhausted, started_at)) = attempt {
         let mut current_attempt = ThreadActivityAttempt {
             state: decode::<AttemptState>(&state, "attempt")?,
             attempt_id,
@@ -260,45 +256,43 @@ pub(crate) fn read(db: &Connection, thread: &str) -> Result<Option<ThreadActivit
             attachment_unsupported: false,
             attachment_check_limited: false,
         };
-        if current {
-            // Bound the physical attempt prefix and retained error bodies before decoding.
-            let (unavailable, unsupported, limited): (bool, bool, bool) = db.query_row(
-                "WITH cohort AS MATERIALIZED (SELECT state,CASE WHEN octet_length(error_json)<=1024 THEN error_json END AS error FROM attachment_send WHERE attempt_id=?1 ORDER BY ordinal LIMIT 129) SELECT EXISTS(SELECT 1 FROM cohort WHERE state='unavailable'), EXISTS(SELECT 1 FROM cohort WHERE state='unavailable' AND CASE WHEN json_valid(error) THEN json_extract(error,'$.message')=?2 ELSE 0 END), (SELECT COUNT(*)=129 FROM cohort)",
-                rusqlite::params![current_attempt.attempt_id, crate::attachments::UNSUPPORTED_FORMAT_ERROR],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
-            current_attempt.attachment_unavailable = unavailable;
-            current_attempt.attachment_unsupported = unsupported;
-            current_attempt.attachment_check_limited = limited;
-            current_attempt.automatic_retry = retry
-                .and_then(|body| serde_json::from_str::<ThreadActivityRetry>(&body).ok())
-                .filter(|retry| retry.number > 0 && retry.number <= retry.limit);
-            current_attempt.retry_exhausted = exhausted
-                .and_then(|body| serde_json::from_str::<ThreadActivityRetryExhausted>(&body).ok())
-                .filter(|counts| {
-                    (1..=20).contains(&counts.limit)
-                        && counts.retries >= counts.limit
-                        && counts.retries <= 20
-                });
-            let recovery = reason
-                .as_deref()
-                .and_then(|reason| serde_json::from_str::<ApiError>(reason).ok());
-            if current_attempt.state == AttemptState::Incomplete
-                && let (Some(body), Some(recovery)) = (error, recovery)
-                && let Ok(model) = serde_json::from_str::<crate::model::ModelError>(&body)
-                && let Some(message) = model_failure_message(
-                    &crate::config_setup::tui_error(&recovery),
-                    &model,
-                    current_attempt.retry_exhausted.as_ref(),
-                )
-            {
-                current_attempt.error_kind = Some(if model.is_context_limit() {
-                    ThreadActivityErrorKind::ModelContextLimit
-                } else {
-                    ThreadActivityErrorKind::ModelRequest
-                });
-                current_attempt.error_message = Some(message);
-            }
+        // Bound the physical attempt prefix and retained error bodies before decoding.
+        let (unavailable, unsupported, limited): (bool, bool, bool) = db.query_row(
+            "WITH cohort AS MATERIALIZED (SELECT state,CASE WHEN octet_length(error_json)<=1024 THEN error_json END AS error FROM attachment_send WHERE attempt_id=?1 ORDER BY ordinal LIMIT 129) SELECT EXISTS(SELECT 1 FROM cohort WHERE state='unavailable'), EXISTS(SELECT 1 FROM cohort WHERE state='unavailable' AND CASE WHEN json_valid(error) THEN json_extract(error,'$.message')=?2 ELSE 0 END), (SELECT COUNT(*)=129 FROM cohort)",
+            rusqlite::params![current_attempt.attempt_id, crate::attachments::UNSUPPORTED_FORMAT_ERROR],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        current_attempt.attachment_unavailable = unavailable;
+        current_attempt.attachment_unsupported = unsupported;
+        current_attempt.attachment_check_limited = limited;
+        current_attempt.automatic_retry = retry
+            .and_then(|body| serde_json::from_str::<ThreadActivityRetry>(&body).ok())
+            .filter(|retry| retry.number > 0 && retry.number <= retry.limit);
+        current_attempt.retry_exhausted = exhausted
+            .and_then(|body| serde_json::from_str::<ThreadActivityRetryExhausted>(&body).ok())
+            .filter(|counts| {
+                (1..=20).contains(&counts.limit)
+                    && counts.retries >= counts.limit
+                    && counts.retries <= 20
+            });
+        let recovery = reason
+            .as_deref()
+            .and_then(|reason| serde_json::from_str::<ApiError>(reason).ok());
+        if current_attempt.state == AttemptState::Incomplete
+            && let (Some(body), Some(recovery)) = (error, recovery)
+            && let Ok(model) = serde_json::from_str::<crate::model::ModelError>(&body)
+            && let Some(message) = model_failure_message(
+                &crate::config_setup::tui_error(&recovery),
+                &model,
+                current_attempt.retry_exhausted.as_ref(),
+            )
+        {
+            current_attempt.error_kind = Some(if model.is_context_limit() {
+                ThreadActivityErrorKind::ModelContextLimit
+            } else {
+                ThreadActivityErrorKind::ModelRequest
+            });
+            current_attempt.error_message = Some(message);
         }
         activity.current_attempt = Some(current_attempt);
     }
@@ -366,6 +360,47 @@ mod tests {
     }
 
     #[test]
+    fn current_model_step_keeps_its_committed_start_across_summary_and_retry() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','2026-11-24T00:00:00Z');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','2026-11-24T00:00:00Z');
+            INSERT INTO turn(id,thread_id,run_id,state,created_at,generation) VALUES('u','t','r','running','2026-11-24T00:00:00Z',1);").unwrap();
+        let attempt = |id: &str, kind: &str, generation: i64, at: &str| {
+            db.execute("INSERT INTO model_attempt(id,turn_id,kind,thread_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)
+                VALUES(?1,'u',?2,'t',?3,0,'p','m',0,'inflight','{}',?4)", rusqlite::params![id,kind,generation,at]).unwrap();
+        };
+        let step = |generation, expected: Option<(&str, &str)>| {
+            let activity = read(&db, "t").unwrap().unwrap();
+            assert_eq!(activity.run.run_id, "r");
+            let turn = activity.turn.unwrap();
+            assert_eq!((turn.turn_id.as_str(), turn.generation), ("u", generation));
+            assert_eq!(
+                activity.current_attempt.as_ref().map(|attempt| {
+                    assert_eq!(attempt.state, AttemptState::Inflight);
+                    (
+                        attempt.attempt_id.as_str(),
+                        attempt.started_at.as_deref().unwrap(),
+                    )
+                }),
+                expected
+            );
+        };
+        let old = "2026-11-24T00:00:01Z";
+        let summary = "2026-11-24T00:00:02Z";
+        let new = "2026-11-24T00:00:03Z";
+        attempt("old", "conversation", 1, old);
+        attempt("summary", "summary", 1, summary);
+        step(1, Some(("old", old)));
+        db.execute("UPDATE turn SET generation=2 WHERE id='u'", [])
+            .unwrap();
+        attempt("summary-retry", "summary", 2, summary);
+        step(2, None);
+        attempt("new", "conversation", 2, new);
+        step(2, Some(("new", new)));
+    }
+
+    #[test]
     fn owner_matches_the_recovery_reason_to_the_attempt_model_error() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
@@ -405,13 +440,12 @@ mod tests {
             assert_eq!(attempt.error_message.as_deref(), message, "{saved}");
             assert!(activity.turn.unwrap().recovery_counts.is_some());
         }
-        // A stale generation carries no generation-scoped facts.
+        // A stale generation is not the current attempt.
         db.execute(
             "UPDATE turn SET generation=3, recovery_reason_json=?1",
             [reason("provider: saved reason")],
         )
         .unwrap();
-        let attempt = read(&db, "t").unwrap().unwrap().current_attempt.unwrap();
-        assert!(attempt.error_kind.is_none() && attempt.retry_exhausted.is_none());
+        assert!(read(&db, "t").unwrap().unwrap().current_attempt.is_none());
     }
 }
