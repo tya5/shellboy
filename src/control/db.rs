@@ -7511,10 +7511,27 @@ async fn finish_inspection<T: Send + 'static>(
     // Cancelling before the worker takes this handoff drops both the permit
     // and any pinned snapshot. Once running, join through SQLite cleanup.
     let queued = Arc::new(std::sync::Mutex::new(Some((permit, work))));
+    let cancelled = || {
+        error(
+            ErrorCode::InvalidState,
+            "Inspection cancelled before starting",
+        )
+    };
     let start = queued.clone();
+    let start_cancel = cancel.cloned();
     let mut task = tokio::task::spawn_blocking(move || {
-        let (permit, work) = start.lock().unwrap().take()?;
-        Some(work(permit))
+        let Some((permit, work)) = start.lock().unwrap().take() else {
+            return Err(cancelled());
+        };
+        if start_cancel
+            .as_ref()
+            .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+        {
+            drop(work);
+            drop(permit);
+            return Err(cancelled());
+        }
+        Ok(work(permit))
     });
     let settled = if let Some(cancel) = cancel {
         tokio::select! {
@@ -7525,7 +7542,7 @@ async fn finish_inspection<T: Send + 'static>(
                     drop(work);
                     drop(permit);
                     task.abort();
-                    return Err(error(ErrorCode::InvalidState, "Inspection cancelled before starting"));
+                    return Err(cancelled());
                 }
                 task.await
             }
@@ -7534,10 +7551,7 @@ async fn finish_inspection<T: Send + 'static>(
     } else {
         task.await
     };
-    settled
-        .ok()
-        .flatten()
-        .ok_or_else(|| error(ErrorCode::IoFailed, "Inspection worker failed"))
+    settled.map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?
 }
 
 #[derive(Clone, Copy)]
@@ -7586,6 +7600,7 @@ mod inspection_isolation_tests {
             .build()
             .unwrap();
         runtime.block_on(async {
+            for worker_claims_first in [false, true] {
             let (release, held) = std::sync::mpsc::channel();
             let (entered, ready) = tokio::sync::oneshot::channel();
             let blocker = tokio::task::spawn_blocking(move || {
@@ -7595,19 +7610,30 @@ mod inspection_isolation_tests {
             crate::test_watchdog::watchdog("occupy the blocking worker", ready).await.unwrap().unwrap();
             let slots = Arc::new(tokio::sync::Semaphore::new(1));
             let cancel = tokio_util::sync::CancellationToken::new();
-            let (entered, ran) = tokio::sync::oneshot::channel();
+            let (entered, mut ran) = tokio::sync::oneshot::channel();
             let mut observation = std::pin::pin!(finish_inspection(slots.clone().try_acquire_owned().unwrap(), Some(&cancel), move |_permit| {
                 entered.send(()).unwrap();
             }));
             tokio::select! { biased; result = &mut observation => panic!("Inspection ran on the held worker: {result:?}"), _ = std::future::ready(()) => {} }
             assert_eq!(slots.available_permits(), 0);
             cancel.cancel();
+            if worker_claims_first {
+                release.send(()).unwrap();
+                blocker.await.unwrap();
+                // Do not poll the observer again until the worker has rejected its claim.
+                assert!(crate::test_watchdog::watchdog("worker rejects cancelled inspection", ran).await.unwrap().is_err());
+                let error = observation.await.unwrap_err();
+                assert_eq!(error.code, ErrorCode::InvalidState);
+                assert_eq!(slots.available_permits(), 1);
+                continue;
+            }
             let error = crate::test_watchdog::watchdog("cancel queued inspection before worker release", observation).await.unwrap().unwrap_err();
             assert_eq!(error.code, ErrorCode::InvalidState);
             assert_eq!(slots.available_permits(), 1);
-            assert!(ran.await.is_err(), "cancelled inspection entered storage");
+            assert!(matches!(ran.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Closed)), "cancelled inspection did not discard its work");
             release.send(()).unwrap();
             blocker.await.unwrap();
+            }
         });
     }
 
