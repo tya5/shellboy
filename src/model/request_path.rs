@@ -751,10 +751,13 @@ pub(crate) async fn execute_request<C: RequestCaller>(
         drop(charge);
         use crate::model::dialect::request_rejection::{Rejection, classify};
         let rejection = match &outcome {
-            Err(failure) if scope.kind == AttemptKind::Conversation => classify(scope.connection.api, &failure.error),
+            Err(failure) if scope.kind == AttemptKind::Conversation => {
+                classify(scope.connection.api, &failure.error)
+            }
             _ => None,
         };
-        let rejected_for_replacement = !caller.replacement_only() && rejection == Some(Rejection::Content);
+        let rejected_for_replacement =
+            !caller.replacement_only() && rejection == Some(Rejection::Content);
         if !rejected_for_replacement {
             caller.release_pins();
         }
