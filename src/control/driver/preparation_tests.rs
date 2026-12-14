@@ -3257,7 +3257,9 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
                 event["type"].as_str().unwrap()
             )
         };
-        let delta = sse(json!({"type":"response.output_text.delta","item_id":"late-item","content_index":0,"delta":"not selected"}));
+        let delta = sse(
+            json!({"type":"response.output_text.delta","item_id":"late-item","content_index":0,"delta":"not selected"}),
+        );
         let terminal = sse(
             json!({"type":"response.output_item.done","output_index":0,"item":response["output"][0]}),
         ) + &sse(json!({"type":"response.completed","response":response}));
