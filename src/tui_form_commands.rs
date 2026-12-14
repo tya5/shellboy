@@ -634,6 +634,7 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
                     thread_id: Some(form.owned("thread")?),
                     limit: form.number("limit")?,
                     cursor: form.optional("cursor")?,
+                    node_ids: Vec::new(),
                 }))
             },
         ),

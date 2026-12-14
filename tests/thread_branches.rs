@@ -149,6 +149,7 @@ impl Fixture {
             thread_id: Some(thread.into()),
             limit,
             cursor,
+            node_ids: Vec::new(),
         }))
         .await
     }
