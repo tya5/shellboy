@@ -18,19 +18,22 @@ impl ForegroundSlot {
         *self.current.lock().expect("foreground slot poisoned") = Some((execution.into(), sender));
         ForegroundReceiver(receiver)
     }
-    pub(super) fn release_matching(&self, execution: Option<&str>) -> Option<(String, bool)> {
+    pub(super) fn release_target(&self, execution: Option<&str>) -> Option<ForegroundTarget> {
         let current = self.current.lock().expect("foreground slot poisoned");
         let (id, sender) = current.as_ref().filter(|(id, sender)| {
             !sender.is_closed() && execution.is_none_or(|expected| expected == id)
         })?;
-        let changed = sender.send_if_modified(|pending| {
-            if pending.is_some() {
-                return false;
-            }
-            *pending = Some(ForegroundRelease::Background);
-            true
-        });
-        Some((id.clone(), changed))
+        Some(ForegroundTarget {
+            execution: id.clone(),
+            sender: sender.clone(),
+        })
+    }
+
+    #[cfg(test)]
+    fn release_matching(&self, execution: Option<&str>) -> Option<(String, bool)> {
+        let target = self.release_target(execution)?;
+        let changed = target.signal();
+        Some((target.execution, changed))
     }
 
     /// Serialize a short DB update with foreground release, without awaiting.
@@ -41,6 +44,7 @@ impl ForegroundSlot {
             .filter(|(id, sender)| id == execution && !sender.is_closed())
             .map(|_| apply())
     }
+    #[cfg(test)]
     pub(super) fn waiting_execution(&self) -> Option<String> {
         self.current
             .lock()
@@ -56,6 +60,23 @@ impl ForegroundSlot {
             .lock()
             .expect("foreground slot poisoned")
             .take();
+    }
+}
+
+pub(super) struct ForegroundTarget {
+    pub(super) execution: String,
+    sender: watch::Sender<Option<ForegroundRelease>>,
+}
+
+impl ForegroundTarget {
+    pub(super) fn signal(&self) -> bool {
+        self.sender.send_if_modified(|pending| {
+            if pending.is_some() {
+                return false;
+            }
+            *pending = Some(ForegroundRelease::Background);
+            true
+        })
     }
 }
 

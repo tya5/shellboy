@@ -131,12 +131,18 @@ pub(super) async fn admit_locked(
             if !active{return Ok(refused("already_finished"));}
             let (at, requested) = if let Some(at)=at { (at, false) } else {
                 let at=state::now();
+                let held = tx.execute("DELETE FROM turn_foreground_hold WHERE turn_id=?1", [&saved_turn])? != 0;
                 tx.execute("UPDATE turn SET interrupt_requested_at=?2,generation=generation+1 WHERE id=?1 AND interrupt_requested_at IS NULL",params![saved_turn,at])?;
                 tx.execute("UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",params![saved_thread,at])?;
                 let kept = reply_clock.keep_commentary(&tx, &saved_thread, None, Some(&run), Some(&saved_turn))?;
-                tx.commit()?;
+                if held {
+                    super::foreground_hold::commit(tx, super::foreground_hold::Transition::Cancel)?;
+                } else {
+                    tx.commit()?;
+                }
                 let kept: Vec<_> = kept.into_iter().collect();
-                reply_clock.publish_terminal(db, [saved_thread.as_str()], None, None, vec![], None, &kept, None, None);
+                let holds: &[&str] = if held { &[saved_thread.as_str()] } else { &[] };
+                reply_clock.publish_terminal(db, [saved_thread.as_str()], None, None, vec![], None, &kept, None, None, holds);
                 (at, true)
             };
             Ok(json!(crate::protocol::TurnInterruptResult {
@@ -327,7 +333,7 @@ pub(super) async fn acknowledge_with_report(
         clock.record_effects(
             [thread.as_str()], |id| super::db::committed_summary(db, id), None,
             Some(super::change_clock::SelectedPathMutation::saved(&thread, mutation)),
-            None, |_| None, None, Some((db, vec![thread.as_str()])),
+            None, |_| None, None, Some((db, vec![thread.as_str()])), None,
         );
         wait_wakes.publish(super::wait::wakes::Key::recovery(thread, run, turn));
         Ok(CancellationSettlement::Interrupted)

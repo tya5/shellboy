@@ -157,7 +157,6 @@ pub(in crate::control) async fn install_shell(
         )
         .await;
     let collector = control.clone();
-    let thread = owner.thread().to_owned();
     let mut current = owner;
     let execution_copy = execution.to_owned();
     let (run_done, done_receive) = if let Some((slot, token, _)) = &run_observer {
@@ -196,9 +195,6 @@ pub(in crate::control) async fn install_shell(
                 .signals()
                 .mark(crate::maintenance::Work::Schedule);
         }
-        collector
-            .change_clock
-            .record_active_preserving_notice(current.thread());
         collector.notify_thread_changed(current.thread(), false);
     });
     // The collector owns the process before any further fallible DB write. A
@@ -209,26 +205,34 @@ pub(in crate::control) async fn install_shell(
         .filter(|(_, _, background)| !background)
         .map(|(slot, _, _)| &slot.foreground);
     let release = foreground.map(|slot| slot.register(execution));
-    if let Err(error) = control.reapply_shell_intent(execution, &handle).await {
-        if let Some(slot) = foreground {
-            slot.clear();
+    let release = match control
+        .reapply_shell_intent_with_foreground(execution, &handle, release.is_some())
+        .await
+    {
+        Ok(true) => release,
+        Ok(false) => {
+            if let Some(slot) = foreground {
+                slot.clear();
+            }
+            None
         }
-        handle.stop();
-        if error.is_storage_failure() {
-            control.fail_storage().await;
+        Err(error) => {
+            if let Some(slot) = foreground {
+                slot.clear();
+            }
+            handle.stop();
+            if error.is_storage_failure() {
+                control.fail_storage().await;
+            }
+            return Err(error);
         }
-        return Err(error);
-    }
+    };
     if release.is_some() {
         control
             .waits
             .keyed
             .publish([Key::Foreground(execution.into())]);
     }
-    control
-        .change_clock
-        .record_active_preserving_notice(&thread);
-    control.notify_thread_changed(&thread, false);
     Ok((done_receive, release))
 }
 
@@ -413,6 +417,7 @@ async fn save_completion(
             if matches!(saved,ShellState::Exited|ShellState::Failed|ShellState::Stopped) {return Ok(None);}
             return Err(ApiError::new(ErrorCode::OperationConflict,"Shell completion is no longer current").into());
         }
+        let retired = super::super::foreground_hold::retire(&tx, &execution)?;
         crate::stdin_facts::save(&tx,&execution,&crate::stdin_facts::StdinFact{open:false,successful_write_at:None})?;
         if let ShellOwner::Run { thread, run, .. } = &current {
         let nodes:Vec<String>=tx.prepare("SELECT r.node_id FROM tool_result r JOIN tool_call c ON c.group_id=r.group_id AND c.call_id=r.call_id WHERE c.operation_id=?1")?.query_map([&execution],|r|r.get(0))?.collect::<Result<_,_>>()?;
@@ -427,11 +432,15 @@ async fn save_completion(
         } else {
             super::super::schedule::retire_oneshot(&tx,&execution)?;
         }
-        let mut effects = service.map(|service| service.finish(&store,&tx,&execution,None)).transpose()?.flatten();
-        tx.commit()?;
-        if let Some(effects) = &effects { store.publish_committed_effects(db, effects); }
-        wakes.publish(Key::shell_terminal(execution).into_iter().chain(effects.iter_mut().flat_map(|effects| std::mem::take(&mut effects.wait_keys))));
-        Ok(effects)}).await.map_err(storage_error)?;
+        let mut effects = service.map(|service| service.finish(&store,&tx,&execution,None)).transpose()?.flatten().unwrap_or_default();
+        if !effects.changed_threads.iter().any(|thread| thread == current.thread()) {
+            effects.summary_parents.push(current.thread().to_owned());
+        }
+        effects.hold_retirement_threads.extend(retired.iter().cloned());
+        if retired.is_some() { super::super::foreground_hold::commit(tx, super::super::foreground_hold::Transition::Complete)?; } else { tx.commit()?; }
+        store.publish_committed_effects(db, &effects);
+        wakes.publish(Key::shell_terminal(execution).into_iter().chain(std::mem::take(&mut effects.wait_keys)));
+        Ok(Some(effects))}).await.map_err(storage_error)?;
     control.apply_effects(effects).await;
     control.index.wake();
     // A terminal execution's output becomes eligible for raw retention.

@@ -150,6 +150,40 @@ const BASE_EVENT_BYTES: usize = MAX_LIVE_TEXT_ATTEMPTS
 const MAX_EVENT_HISTORY_BYTES: usize =
     MAX_FRAME_BYTES - BASE_EVENT_BYTES - super::named_requests::MAX_NAMED_BYTES - 16 * 1024 - 2048;
 
+struct OrderedFact<T> {
+    first: u64,
+    latest: u64,
+    latest_superseded: u64,
+    mutation: T,
+}
+
+impl<T> OrderedFact<T> {
+    fn record(facts: &mut HashMap<String, Self>, thread: &str, seq: u64, mutation: T)
+    where
+        T: Copy,
+    {
+        facts
+            .entry(thread.into())
+            .and_modify(|fact| {
+                fact.latest_superseded = fact.latest;
+                fact.latest = seq;
+                fact.mutation = mutation;
+            })
+            .or_insert(Self {
+                first: seq,
+                latest: seq,
+                latest_superseded: 0,
+                mutation,
+            });
+    }
+    fn split(&self, after: u64, cutoff: u64) -> bool {
+        // If the cutoff intersects the superseded span, coverage cannot be proved
+        // without retaining the discarded positions.
+        (after < self.latest && self.latest <= cutoff)
+            || (after < self.latest_superseded && self.first <= cutoff)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum HistoryMutation {
     Unchanged,
@@ -284,6 +318,7 @@ impl AttemptText {
 #[derive(Default)]
 struct Inner {
     seq: u64,
+    read_sequence: u64,
     /// Highest sequence ever evicted. A cursor below it may have missed a change.
     floor: u64,
     /// Latest owner-wide marks; every client compares them to its own cursor.
@@ -291,6 +326,7 @@ struct Inner {
     index_changed_seq: Option<u64>,
     retention_changed_seq: Option<u64>,
     by_thread: HashMap<String, u64>,
+    ordinary_facts: HashMap<String, u64>,
     execution_marks: HashMap<String, (u64, u64)>,
     execution_order: BTreeMap<u64, String>,
     execution_floor: u64,
@@ -301,6 +337,7 @@ struct Inner {
     // When the latest Thread notice preserves membership, remember the last relevant mark.
     active_before_notice: HashMap<String, u64>,
     history_facts: HashMap<String, OrderedHistoryFact>,
+    pending_hold_facts: HashMap<String, OrderedFact<()>>,
     /// Latest committed-output sequence per execution, with its Thread.
     output_by_execution: HashMap<String, u64>,
     /// Seq -> (Thread, execution, saved output time).
@@ -365,6 +402,12 @@ pub(crate) enum ActiveNotice {
     MembershipAt(u64),
 }
 
+pub(crate) struct PageNotice {
+    pub(super) active: Option<ActiveNotice>,
+    pub(super) pending_hold: Option<u64>,
+    pub(super) thread_facts_seq: Option<u64>,
+}
+
 pub(super) enum Poll {
     /// Cursor older than the retained window.
     Resync {
@@ -374,7 +417,7 @@ pub(super) enum Poll {
     },
     Ready {
         changes: Vec<ThreadChange>,
-        active_notices: HashMap<u64, ActiveNotice>,
+        notices: HashMap<u64, PageNotice>,
         history_notices: Box<HistoryNotices>,
         more: bool,
         /// Position to continue from: last returned change when `more`, else the head.
@@ -549,13 +592,14 @@ impl ChangeClock {
         self.record_change(thread_id, false);
     }
     pub(super) fn record_change(&self, thread_id: &str, recovery: bool) {
-        self.record_thread_change(thread_id, recovery, None, false);
+        self.record_thread_change(thread_id, recovery, None, false, true, None);
     }
+    #[cfg(test)]
     pub(super) fn record_shell_placement(&self, thread_id: &str, execution_id: &str) {
-        self.record_thread_change(thread_id, false, Some(execution_id), true);
+        self.record_thread_change(thread_id, false, Some(execution_id), true, true, None);
     }
     pub(super) fn record_active_preserving_notice(&self, thread: &str) {
-        self.record_thread_change(thread, false, None, true);
+        self.record_thread_change(thread, false, None, true, true, None);
     }
     /// Project only demanded rows while the DB writer still owns the committed cut.
     /// The clock keeps only ordered keys; the wake registry offers bodies once.
@@ -583,6 +627,7 @@ impl ChangeClock {
             None,
             |_| None,
             Some((db, batch)),
+            None,
             None,
         );
     }
@@ -619,6 +664,7 @@ impl ChangeClock {
             project_history,
             None,
             execution.map(|(db, thread)| (db, vec![thread])),
+            None,
         );
     }
 
@@ -638,6 +684,7 @@ impl ChangeClock {
             |_| None,
             named.map(|batch| (db, batch)),
             Some((db, execution.into_iter().collect())),
+            None,
         );
     }
 
@@ -652,6 +699,7 @@ impl ChangeClock {
         project_history: impl Fn(bool) -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
         named: Option<(&rusqlite::Connection, &super::named_requests::Batch)>,
         execution: Option<(&rusqlite::Connection, Vec<&'a str>)>,
+        holds: Option<(&rusqlite::Connection, &[&str])>,
     ) {
         self.record_effects_inner(
             threads,
@@ -662,6 +710,7 @@ impl ChangeClock {
             project_history,
             named,
             execution,
+            holds,
             None,
         );
     }
@@ -677,6 +726,7 @@ impl ChangeClock {
         project_history: impl Fn(bool) -> Option<shellboy_protocol::history_reply::SelectedHistoryImage>,
         named: Option<(&rusqlite::Connection, &super::named_requests::Batch)>,
         execution: Option<(&rusqlite::Connection, Vec<&'a str>)>,
+        holds: Option<(&rusqlite::Connection, &[&str])>,
         terminal: Option<TerminalEffects<'_>>,
     ) {
         let kept_image = terminal.as_ref().and_then(|cut| match cut.kept {
@@ -732,13 +782,15 @@ impl ChangeClock {
             let history_offer = history_thread
                 .filter(|thread| changes.as_slice() == [*thread])
                 .and_then(|thread| {
-                    let audience =
-                        self.wakes
-                            .history_audience(thread, |after, text, filter, output| {
-                                inner
-                                    .admits_history(self.cap, thread, after, text, filter, output)
-                                    .then(|| inner.page_edition(output))
-                            });
+                    let audience = self.wakes.history_audience(
+                        thread,
+                        false,
+                        |after, text, filter, output| {
+                            inner
+                                .admits_history(self.cap, thread, after, text, filter, output)
+                                .then(|| inner.page_edition(output))
+                        },
+                    );
                     (!audience.is_empty()).then_some((thread, audience))
                 });
             let named_audience = named
@@ -812,6 +864,14 @@ impl ChangeClock {
                     thread,
                     Arc::new(ThreadExecutionChange::Current { execution }),
                 ))
+            })
+            .collect();
+        let mut hold_offers: HashMap<_, _> = holds
+            .into_iter()
+            .flat_map(|(db, threads)| {
+                threads
+                    .iter()
+                    .map(move |&thread| (thread, self.pending_hold_offer(db, thread)))
             })
             .collect();
         let mut inner = self.lock();
@@ -892,7 +952,10 @@ impl ChangeClock {
             );
         }
         for id in changes {
-            let seq = self.mark_thread(&mut inner, id, false);
+            let seq = self.mark_thread(&mut inner, id, false, true);
+            if let Some((audience, image)) = hold_offers.remove(id) {
+                self.record_pending_hold(&mut inner, id, seq, audience, image);
+            }
             let change = history.as_ref().filter(|change| change.thread == id);
             let mutation = terminal
                 .as_ref()
@@ -1019,10 +1082,19 @@ impl ChangeClock {
         self.wakes.publish_clock(keys, floor, end_floor);
     }
 
-    fn mark_thread(&self, inner: &mut Inner, thread: &str, preserves_active: bool) -> u64 {
+    fn mark_thread(
+        &self,
+        inner: &mut Inner,
+        thread: &str,
+        preserves_active: bool,
+        ordinary: bool,
+    ) -> u64 {
         inner.seq += 1;
         let seq = inner.seq;
         let previous = inner.by_thread.insert(thread.to_owned(), seq);
+        if ordinary {
+            inner.ordinary_facts.insert(thread.into(), seq);
+        }
         if preserves_active {
             inner
                 .active_before_notice
@@ -1042,6 +1114,8 @@ impl ChangeClock {
             inner.by_thread.remove(&thread);
             inner.active_before_notice.remove(&thread);
             inner.history_facts.remove(&thread);
+            inner.pending_hold_facts.remove(&thread);
+            inner.ordinary_facts.remove(&thread);
             inner.floor = inner.floor.max(evicted);
         }
         seq
@@ -1067,6 +1141,13 @@ impl ChangeClock {
         Ok(())
     }
 
+    // Called while the writer owns the saved read cut or commit effect.
+    pub(crate) fn next_read_sequence(&self) -> u64 {
+        let mut inner = self.lock();
+        inner.read_sequence += 1;
+        inner.read_sequence
+    }
+
     pub(super) fn head(&self) -> u64 {
         self.lock().seq
     }
@@ -1083,16 +1164,101 @@ impl ChangeClock {
         }
     }
 
+    pub(super) fn publish_background_release(
+        &self,
+        db: &rusqlite::Connection,
+        thread: &str,
+        released: &str,
+    ) {
+        self.record_thread_change(
+            thread,
+            false,
+            Some(released),
+            true,
+            false,
+            Some(self.pending_hold_offer(db, thread)),
+        );
+    }
+
+    pub(crate) fn record_committed_hold(&self, db: &rusqlite::Connection, thread: &str) {
+        self.record_effects(
+            [thread],
+            |id| super::db::committed_summary(db, id),
+            None,
+            None,
+            None,
+            |_| None,
+            None,
+            None,
+            Some((db, &[thread])),
+        );
+    }
+
+    fn pending_hold_offer(
+        &self,
+        db: &rusqlite::Connection,
+        thread: &str,
+    ) -> (
+        super::wait::wakes::HistoryAudience,
+        Option<Arc<shellboy_protocol::event_reply::PendingHoldUpdate>>,
+    ) {
+        let audience = {
+            let inner = self.lock();
+            self.wakes
+                .history_audience(thread, true, |after, text, filter, output| {
+                    inner
+                        .admits_history(self.cap, thread, after, text, filter, output)
+                        .then(|| inner.page_edition(output))
+                })
+        };
+        let image = (!audience.is_empty())
+            .then(|| super::db::pending_hold_image(db, thread, self.next_read_sequence()))
+            .flatten()
+            .map(Arc::new);
+        (audience, image)
+    }
+
+    fn record_pending_hold(
+        &self,
+        inner: &mut Inner,
+        thread_id: &str,
+        seq: u64,
+        audience: super::wait::wakes::HistoryAudience,
+        image: Option<Arc<shellboy_protocol::event_reply::PendingHoldUpdate>>,
+    ) {
+        if let Some(image) = image {
+            self.wakes.offer_pending_hold(
+                audience,
+                seq,
+                image,
+                |edition, after, text, _, output| {
+                    edition == inner.page_edition(output)
+                        && inner.history_scope_intact(self.cap, thread_id, after, text)
+                },
+            );
+        }
+        OrderedFact::record(&mut inner.pending_hold_facts, thread_id, seq, ());
+    }
+
     fn record_thread_change(
         &self,
         thread_id: &str,
         recovery: bool,
         execution_id: Option<&str>,
         preserves_active: bool,
+        ordinary: bool,
+        pending_hold: Option<(
+            super::wait::wakes::HistoryAudience,
+            Option<Arc<shellboy_protocol::event_reply::PendingHoldUpdate>>,
+        )>,
     ) {
         let mut inner = self.lock();
         let old_floor = inner.floor;
-        let seq = self.mark_thread(&mut inner, thread_id, preserves_active);
+        let seq = inner.seq + 1;
+        if let Some((audience, image)) = pending_hold {
+            self.record_pending_hold(&mut inner, thread_id, seq, audience, image);
+        }
+        self.mark_thread(&mut inner, thread_id, preserves_active, ordinary);
         if recovery {
             self.mark_recovery(&mut inner, thread_id, seq);
         }
@@ -1319,6 +1485,7 @@ impl ChangeClock {
         kept: &[KeptCommentary<'_>],
         delegated: Option<(&str, Option<shellboy_protocol::agent::AgentFailureReason>)>,
         output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
+        holds: &[&str],
     ) {
         let revisions: Vec<_> = kept
             .iter()
@@ -1337,6 +1504,7 @@ impl ChangeClock {
             |_| None,
             named.map(|batch| (db, batch)),
             Some((db, execution)),
+            Some((db, holds)),
             Some(TerminalEffects {
                 db,
                 kept,
@@ -1924,17 +2092,17 @@ impl ChangeClock {
         );
         let mut offers = subscription.summary_snapshot();
         if let Some(Poll::Ready {
-            changes,
-            active_notices,
-            ..
+            changes, notices, ..
         }) = &poll
         {
             let admitted: std::collections::HashSet<_> = changes
                 .iter()
-                .filter_map(|(_, seq)| match active_notices.get(seq) {
-                    Some(ActiveNotice::Unchanged) => None,
-                    Some(ActiveNotice::MembershipAt(prior)) => Some(*prior),
-                    None => Some(*seq),
+                .filter_map(|(_, seq)| {
+                    match notices.get(seq).and_then(|notice| notice.active.as_ref()) {
+                        Some(ActiveNotice::Unchanged) => None,
+                        Some(ActiveNotice::MembershipAt(prior)) => Some(*prior),
+                        None => Some(*seq),
+                    }
                 })
                 .collect();
             offers.retain(|seq, _| admitted.contains(seq));
@@ -2128,19 +2296,35 @@ impl Inner {
                 (fact.latest > after).then_some((*seq, fact.mutation))
             })
             .collect();
-        let active_notices = inner
+        let notices = inner
             .thread_marks(after, cursor, filter)
             .filter_map(|(seq, thread)| {
-                inner.active_before_notice.get(thread).map(|&prior| {
-                    (
+                let pending_hold = inner
+                    .pending_hold_facts
+                    .get(thread)
+                    .filter(|fact| history_filter.contains(thread) && fact.latest > after)
+                    .map(|fact| fact.latest);
+                let active = inner.active_before_notice.get(thread).map(|&prior| {
+                    if prior > after {
+                        ActiveNotice::MembershipAt(prior)
+                    } else {
+                        ActiveNotice::Unchanged
+                    }
+                });
+                let thread_facts_seq = inner
+                    .ordinary_facts
+                    .get(thread)
+                    .copied()
+                    .filter(|&at| after < at && at <= cursor);
+                (active.is_some() || pending_hold.is_some() || thread_facts_seq.is_some())
+                    .then_some((
                         *seq,
-                        if prior > after {
-                            ActiveNotice::MembershipAt(prior)
-                        } else {
-                            ActiveNotice::Unchanged
+                        PageNotice {
+                            active,
+                            pending_hold,
+                            thread_facts_seq,
                         },
-                    )
-                })
+                    ))
             })
             .collect();
         let recovery_transitions = inner
@@ -2191,7 +2375,7 @@ impl Inner {
         };
         Some(Poll::Ready {
             changes,
-            active_notices,
+            notices,
             history_notices: Box::new(history_notices),
             more,
             cursor,
@@ -2452,9 +2636,18 @@ impl Inner {
             self.active_before_notice
                 .get(key)
                 .is_some_and(|&prior| after < prior && prior <= cutoff)
+                || self
+                    .ordinary_facts
+                    .get(key)
+                    .is_some_and(|&at| after < at && at <= cutoff)
                 || (history_filter.iter().any(|id| id == key)
                     && self
                         .history_facts
+                        .get(key)
+                        .is_some_and(|fact| fact.split(after, cutoff)))
+                || (history_filter.iter().any(|id| id == key)
+                    && self
+                        .pending_hold_facts
                         .get(key)
                         .is_some_and(|fact| fact.split(after, cutoff)))
         })
@@ -3535,6 +3728,8 @@ mod tests {
                         summary: None,
                         history_revision: None,
                         history_coverage_lost: false,
+                        pending_hold: None,
+                        thread_facts_seq: None,
                         active: None,
                         active_unchanged: false,
                         history: None,

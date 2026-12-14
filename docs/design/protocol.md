@@ -163,6 +163,18 @@ does not alter the command or execution. Reading it adds no table scan.
 
 #### history.window（#268）
 
+For selected pending reconciliation, `history.pending_cohort` takes only an
+exact `thread_id` and returns `{read_sequence, pending}` from one saved read
+cut, capped at 128 admitted messages. The owner orders snapshot pinning and
+stamping on its writer, then reads the cohort on the existing inspection lane.
+It does not read History, Activity, attempt or Turn projections. Failure does
+not fall back to a full observation. `history.window` is unchanged by this
+operation. A base `history.window` observation without placement runs on the
+inspection lane independently of writer admission. Its pending projection is
+for that reply only, not an input to selected TUI pending reconciliation. The
+TUI takes pending from writer-ordered placement observations,
+`conversation.observe`, or `history.pending_cohort`.
+
 `HistoryWindowArgs` はthread_id、任意のordinal又はnode_id（両方は不可。どちらも無ければ末尾が基準）、任意のexpect_node_id（ordinalと併用のみ）、before・after（各既定20）、excerpt_chars（history.listと同じ）。`before + after + 1` は最大200（`MAX_LIST_LIMIT`）で、超過は`invalid_argument`。結果`HistoryWindow`は`{thread_id, revision, total, items}`で、itemsはhistory.listと同じ`HistorySnippet`（`selection.ordinal`が位置）を位置の昇順に並べる。cursorは持たず、絞り込み（run/since/state）も受けない。history.listの引数は変えない。
 
 - `total` は採用経路の最後のordinal+1、`revision` はThreadのselection_revisionである。ordinalは全ての本番writer（追記はMAX+1、経路の採用＝rewind・compactionは0..nの書き直し、forkは接頭部の複製、中断tool結果の挿入は後続を後ろへ移して連続を保つ）で0から欠番なく連続するため、totalは件数と一致する。欠番は書き手のバグであり、windowは存在する行だけを返し、totalは最後の位置+1のままとする。
@@ -1097,7 +1109,17 @@ returns incomplete. No membership table or additional index is stored.
 Resume the existing owner-wide `events.wait` from the fence. Each offered
 summary has a Core-computed `active` boolean in the same JSON row. Upsert by key
 when true and remove when false. A false row does not mean the Thread was
-deleted. An `active_unchanged: true` entry is a classified notice with no
+deleted.
+
+An `EventChange.thread_facts_seq` is the position of the latest ordinary saved
+Thread change in the reply's cursor interval for that Thread. It is absent if
+the entry carries only a hold release and placement hints. The ordinary key
+can coexist with `pending_hold` in one entry, including when a later release
+coalesces an earlier ordinary change. The existing `seq` and placement hints
+retain their original ordering and consumers. A scoped hold cohort is offered
+on the same wait and never implies an ordinary facts read by itself.
+
+An `active_unchanged: true` entry is a classified notice with no
 unseen membership-relevant mark for that key. A preserving notice that
 coalesces an unseen relevant mark carries only the proved `active` boolean,
 if available; otherwise it leaves a gap. A full summary is only attached to

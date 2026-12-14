@@ -97,12 +97,30 @@ impl<'a, H: Host> Owner<'a, H> {
     /// keeping the window's mutable facts from the same owner observation.
     pub async fn selected(
         &self,
-        args: HistoryWindowArgs,
+        mut args: HistoryWindowArgs,
         expected_revision: Option<u64>,
         keep: impl FnOnce(&[HistorySnippet]) -> std::ops::Range<usize>,
         position: impl Fn(&HistorySnippet) -> HistoryDisplayPosition,
     ) -> Result<SelectedWindow, H::Error> {
-        let window = self.window(args).await?;
+        args.include_observation = true;
+        args.include_placement = true;
+        let thread = args.thread_id.clone();
+        let result: shellboy_protocol::history_reply::HistoryWindowResult =
+            self.call(Command::HistoryWindow(args)).await?;
+        let window = result.window;
+        if window.thread_id != thread
+            || !result
+                .placement
+                .as_ref()
+                .zip(window.observation.as_ref())
+                .is_some_and(|(placement, observation)| {
+                    placement.instance_id == self.instance
+                        && placement.read_sequence == observation.read_sequence
+                })
+        {
+            return Err(invalid_response::<H>());
+        }
+
         self.hydrate_window(window, expected_revision, keep, position)
             .await
     }

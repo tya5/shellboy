@@ -2817,6 +2817,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/HistoryPendingCohortArgs"
+            },
+            "command": {
+              "const": "history.pending_cohort",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/ConversationObserveArgs"
             },
             "command": {
@@ -5208,6 +5224,16 @@
             "null"
           ]
         },
+        "pending_hold": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PendingHoldUpdate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "seq": {
           "format": "uint64",
           "minimum": 0,
@@ -5221,6 +5247,14 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "thread_facts_seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
           ]
         },
         "thread_id": {
@@ -7358,6 +7392,18 @@
         "read_sequence",
         "observed_at",
         "items"
+      ],
+      "type": "object"
+    },
+    "HistoryPendingCohortArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id"
       ],
       "type": "object"
     },
@@ -12149,6 +12195,72 @@
       ],
       "type": "string"
     },
+    "PendingHoldDisposition": {
+      "properties": {
+        "held_by": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MessageHeldBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id"
+      ],
+      "type": "object"
+    },
+    "PendingHoldUpdate": {
+      "oneOf": [
+        {
+          "properties": {
+            "coverage": {
+              "const": "complete",
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "$ref": "#/definitions/PendingHoldDisposition"
+              },
+              "type": "array"
+            },
+            "read_sequence": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "coverage",
+            "read_sequence",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "coalesced": {
+              "type": "boolean"
+            },
+            "coverage": {
+              "const": "lost",
+              "type": "string"
+            }
+          },
+          "required": [
+            "coverage",
+            "coalesced"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PendingReplyCount": {
       "properties": {
         "count": {
@@ -15179,6 +15291,35 @@
             },
             "command": {
               "const": "history.window",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/HistoryPendingCohortArgs"
+            },
+            "command": {
+              "const": "history.pending_cohort",
               "type": "string"
             },
             "operation_id": {
@@ -23442,6 +23583,25 @@
         "filters"
       ],
       "title": "RecordPage",
+      "type": "object"
+    },
+    "history.pending_cohort": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "pending": {
+          "$ref": "#/definitions/HistoryWindowPending"
+        },
+        "read_sequence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "read_sequence",
+        "pending"
+      ],
+      "title": "HistoryPendingCut",
       "type": "object"
     },
     "history.read": {

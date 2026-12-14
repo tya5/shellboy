@@ -520,6 +520,7 @@ async fn drive_inner(
                                     &[kept],
                                     None,
                                     end_limit,
+                                    &[],
                                 );
                             }
                             Ok(())
@@ -955,7 +956,7 @@ async fn next_with_clients(
                 super::state::complete_idle_run(&tx, &run)?;
                 let history_mutation = super::change_clock::HistoryMutation::since(&tx, &thread, before_selection);
                 tx.commit()?;
-                clock.record_effects(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id), None, Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), None, |_| None, None, Some((db, std::iter::once(thread.as_str()).chain(execution.iter()).collect())));
+                clock.record_effects(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id), None, Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), None, |_| None, None, Some((db, std::iter::once(thread.as_str()).chain(execution.iter()).collect())), None);
                 keys.extend([super::wait::wakes::Key::Run(run), super::wait::wakes::Key::ThreadSettled(thread)]);
                 wait_wakes.publish(keys);
                 return Ok(Next::Done);
@@ -988,7 +989,7 @@ async fn next_with_clients(
         snapshot.selection=history::selection_revision(&tx, &thread, history::ThreadScope::Any)?;
         let history_mutation = super::change_clock::HistoryMutation::between(before_selection, snapshot.selection);
         snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
-        clock.record_effects(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id), None, Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), None, |_| None, None, Some((db, (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()).collect())));
+        clock.record_effects(std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), |id| super::db::committed_summary(db, id), None, Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), None, |_| None, None, Some((db, (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()).collect())), None);
         wait_wakes.publish(keys);Ok(Next::Ready(Box::new(snapshot)))
     }).await.map_err(storage_error);
     if matches!(result, Ok(Next::Done | Next::Ready(_))) {
@@ -1213,7 +1214,7 @@ async fn recover_with_observation(
             }
             let kept: Vec<_> = kept.into_iter().collect();
             reply_clock.publish_terminal(db, [snapshot.thread.as_str()], None, None, vec![snapshot.thread.as_str()], Some(&snapshot.thread), &kept,
-                settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None);
+                settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None, &[]);
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok(recovered)
         })
@@ -1348,12 +1349,15 @@ async fn try_drain_and_stop(
                 .query_map([run_id], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<_, _>>()?;
             let mut commentary = Vec::new();
+            let mut retired = Vec::new();
             for (run, thread) in &owned {
-                super::state::admit_run_stop_tx(
+                if super::state::admit_run_stop_tx(
                     &tx,
                     run,
                     super::state::RunStopAdmission::DriverDrain,
-                )?;
+                )? {
+                    retired.push(thread.as_str());
+                }
                 commentary.extend(reply_clock.keep_commentary(
                     &tx,
                     thread,
@@ -1373,6 +1377,7 @@ async fn try_drain_and_stop(
                 &commentary,
                 None,
                 None,
+                &retired,
             );
             Ok(owned)
         })
@@ -1677,11 +1682,24 @@ async fn run_shell(
             false,
         ));
     }
-    let mut release = release.expect("foreground call registered before running publication");
-    control
-        .change_clock
-        .record_active_preserving_notice(&snapshot.thread);
-    control.notify_thread_changed(&snapshot.thread, false);
+    let Some(mut release) = release else {
+        if slot.stop.is_cancelled() {
+            return Ok((
+                json!({"status":"stopping","execution_id":execution,"reason":"run_stopped"}),
+                true,
+            ));
+        }
+        if turn_binding.cancel.is_cancelled() {
+            return Ok((
+                json!({"status":"running","execution_id":execution,"reason":"human_turn_interrupted","cancel_remaining_calls":true}),
+                true,
+            ));
+        }
+        return Ok((
+            json!({"status":"running","execution_id":execution,"background":true}),
+            false,
+        ));
+    };
     let released = |reason| {
         Ok((
             json!({"status":"running","execution_id":execution,"reason":reason,"cancel_remaining_calls":true}),
@@ -1702,11 +1720,22 @@ async fn run_shell(
     }.await;
     slot.foreground.clear();
     let current = snapshot.clone();
+    let retired_execution = execution.clone();
+    let clock = control.change_clock.clone();
     let resumed = control.store.database.call(move |db| {
-        Ok(db.execute("UPDATE turn SET state='running' WHERE id=?1 AND generation=?2 AND state='waiting' AND EXISTS(SELECT 1 FROM run WHERE id=?3 AND state='live')", params![current.turn,current.generation,current.run])?)
+        let tx = db.transaction()?;
+        let retired = super::foreground_hold::retire(&tx, &retired_execution)?;
+        let resumed = tx.execute("UPDATE turn SET state='running' WHERE id=?1 AND generation=?2 AND state='waiting' AND EXISTS(SELECT 1 FROM run WHERE id=?3 AND state='live')", params![current.turn,current.generation,current.run])?;
+        if retired.is_some() { super::foreground_hold::commit(tx, super::foreground_hold::Transition::Retire)?; } else { tx.commit()?; }
+        if let Some(thread) = &retired {
+            clock.record_committed_hold(db, thread);
+        } else if resumed > 0 {
+            clock.record_committed([current.thread.as_str()], |id| super::db::committed_summary(db, id));
+        }
+        Ok(resumed > 0 || retired.is_some())
     }).await.map_err(storage_error)?;
-    if resumed > 0 {
-        control.changed(&snapshot.thread);
+    if resumed {
+        control.notify_thread_changed(&snapshot.thread, false);
     }
     result
 }

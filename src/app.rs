@@ -745,7 +745,7 @@ impl DataOwner {
                     tx.execute(STARTUP_QUEUED_DELETE,[])?;
                     tx.execute(STARTUP_WAIT_DELETE,[])?;
                     tx.execute("DELETE FROM runtime_pin",[])?;
-                    tx.commit()?;
+                    crate::control::foreground_hold::commit(tx, crate::control::foreground_hold::Transition::Startup)?;
                     timings.add(RecoveryStage::Settlement, settlement_started.elapsed());
                     Ok((report, timings))
                 })

@@ -8,24 +8,27 @@ use shellboy_protocol::history_reply::HistoryWindowCommittedAttempt;
 use shellboy_protocol::history_reply::HistoryWindowObservation;
 use shellboy_protocol::history_reply::HistoryWindowPending;
 use shellboy_protocol::history_reply::HistoryWindowPendingMessage;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static READ_SEQUENCE: AtomicU64 = AtomicU64::new(1);
-pub(super) fn next_read_sequence() -> u64 {
-    READ_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+fn pin_saved_cut(
+    db: &Connection,
+    clock: &crate::control::change_clock::ChangeClock,
+) -> rusqlite::Result<u64> {
+    db.execute_batch("BEGIN")?;
+    db.query_row("SELECT 1 FROM app_meta LIMIT 1", [], |_| Ok(()))?;
+    Ok(clock.next_read_sequence())
 }
+
 const PENDING_LIMIT: usize = 128;
 
 impl Store {
     pub(in crate::control) async fn observe_conversation(
         &self,
         args: crate::protocol::ConversationObserveArgs,
-        holds: MessageHolds,
+
         operation: &str,
         shell: bool,
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<MutationResult> {
-        self.admit_conversation(args, holds, operation, shell, cancel)
+        self.admit_conversation(args, operation, shell, cancel)
             .await?
             .await
     }
@@ -33,7 +36,7 @@ impl Store {
     pub(in crate::control) async fn admit_conversation(
         &self,
         args: crate::protocol::ConversationObserveArgs,
-        holds: MessageHolds,
+
         operation: &str,
         shell: bool,
         cancel: tokio_util::sync::CancellationToken,
@@ -47,138 +50,155 @@ impl Store {
         }
         let instance_id = self.instance_id.clone();
         let clock = self.change_clock.clone();
-        let foreground = holds.capture_foreground(args.thread_id.clone()).await;
         let requester = Some(if shell { "shell" } else { "external" });
+        let (db, permit) = self.open_ordered_inspection(&cancel).await?;
+        let observer = self.database.clone();
+        let queued_at = std::time::Instant::now();
+        let interrupted = cancel.clone();
+        let config_clock = clock.clone();
+        let thread = args.thread_id.clone();
+        let display = args.display.is_some();
         let cut = self
             .database
-            .admit_observation(requester, cancel, move |db| {
-                (|| {
-                    let tx = db.transaction().map_err(sql_error)?;
-                    // The writer orders the stamp, live membership and saved window
-                    // against admission, replacement and settlement.
-                    let read_sequence = next_read_sequence();
-                    let fence = args.display.as_ref().map(|_| {
-                        crate::protocol::EventCursor {
-                            v: 1,
-                            instance_id: instance_id.clone(),
-                            seq: clock.head(),
-                        }
-                        .encode()
-                    });
-                    let live = clock.observe_reply(&args.thread_id);
-                    let anchor_is_painted = args.painted.as_ref().is_some_and(|painted| {
-                        args.node_id.as_ref() == Some(&painted.reply_id)
-                            && painted.instance_id == instance_id
-                            && painted.thread_id == args.thread_id
-                    });
-                    let mut proof = None;
-                    let painted = args
-                        .painted
-                        .map(|painted| {
-                            if painted.instance_id != instance_id
-                                || painted.thread_id != args.thread_id
-                                || uuid::Uuid::parse_str(&painted.reply_id).is_err()
-                            {
-                                return Ok::<_, ApiError>(ReplyDisposition::Unavailable);
-                            }
-                            let selected = saved_reply(&tx, &args.thread_id, &painted.reply_id)?;
-                            if let Some((ordinal, rowid)) = selected {
-                                let limit =
-                                    shellboy_protocol::wire_defaults::MAX_BODY_BYTES as usize;
-                                if let Ok((json, total)) =
-                                    history::body_page::saved_json(&tx, rowid, 0, limit)
-                                    && json.len() == total
-                                {
-                                    proof = Some((json, painted));
-                                }
-                                return Ok(ReplyDisposition::Saved {
-                                    ordinal: u64::try_from(ordinal).map_err(|_| {
-                                        error(
-                                            ErrorCode::InvalidState,
-                                            "Negative selected reply ordinal",
-                                        )
-                                    })?,
-                                    window_matches: false,
-                                });
-                            }
-                            Ok(
-                                if live
-                                    .as_ref()
-                                    .is_some_and(|row| row.reply_id == painted.reply_id)
-                                {
-                                    ReplyDisposition::Live
-                                } else {
-                                    ReplyDisposition::NotKept
-                                },
-                            )
-                        })
-                        .transpose()?;
-                    let (ordinal, node_id, before, after) = if anchor_is_painted {
-                        match painted {
-                            Some(ReplyDisposition::Saved { ordinal, .. }) => {
-                                (Some(ordinal), None, args.before, args.after)
-                            }
-                            _ => (None, None, args.before + args.after, 0),
-                        }
-                    } else {
-                        (args.ordinal, args.node_id, args.before, args.after)
-                    };
-                    let mut window = history::window(
-                        &tx,
-                        &HistoryWindowArgs {
-                            include_placement: false,
-                            outstanding_operation_ids: Vec::new(),
-                            terminal_reply_id: None,
-                            thread_id: args.thread_id,
-                            ordinal,
-                            node_id: node_id.clone(),
-                            expect_node_id: args.expect_node_id,
-                            before,
-                            after,
-                            include_observation: false,
-                            observe_node_ids: Vec::new(),
-                            items: false,
-                            excerpt_chars: 0,
-                        },
-                    )?;
-                    let anchor_index = window.items.iter().position(|row| {
-                        node_id.as_ref() == Some(&row.node_id)
-                            || ordinal == Some(row.selection.ordinal)
-                    });
-                    window.observation = Some(observe(
-                        &tx,
-                        &window,
-                        &args.observe_node_ids,
-                        &foreground,
-                        read_sequence,
-                    )?);
-                    let display_rows = args
-                        .display
-                        .map(|display| {
-                            std::mem::take(&mut window.items)
-                                .into_iter()
-                                .map(|row| {
-                                    use crate::protocol::HistoryDisplayPosition;
-                                    let position = display
-                                        .anchor_offset
-                                        .filter(|_| {
-                                            node_id.as_ref() == Some(&row.node_id)
-                                                || (anchor_is_painted
-                                                    && ordinal == Some(row.selection.ordinal))
-                                        })
-                                        .map_or(HistoryDisplayPosition::Tail, |offset| {
-                                            HistoryDisplayPosition::Absolute { offset }
+            .admit_observation(requester, cancel.clone(), move |_| {
+                let read_sequence = pin_saved_cut(&db, &config_clock)?;
+                let fence = display.then(|| {
+                    crate::protocol::EventCursor {
+                        v: 1,
+                        instance_id: instance_id.clone(),
+                        seq: config_clock.head(),
+                    }
+                    .encode()
+                });
+                let live = config_clock.observe_reply(&thread);
+                Ok((db, instance_id, read_sequence, fence, live))
+            })
+            .await
+            .map_err(StorageError::into_api_error)?;
+        let operation = operation.to_owned();
+        Ok(async move {
+            let (mut tx, instance_id, read_sequence, fence, live) =
+                cut.await.map_err(StorageError::into_api_error)?;
+            let (mut reply, proof, anchor_index, display_rows) =
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    observer.observe_inspection_with_cancel(
+                        &mut tx,
+                        "ConversationObserve",
+                        queued_at,
+                        requester,
+                        Some(interrupted),
+                        |tx| {
+                            let anchor_is_painted = args.painted.as_ref().is_some_and(|painted| {
+                                args.node_id.as_ref() == Some(&painted.reply_id)
+                                    && painted.instance_id == instance_id
+                                    && painted.thread_id == args.thread_id
+                            });
+                            let mut proof = None;
+                            let painted = args
+                                .painted
+                                .map(|painted| {
+                                    if painted.instance_id != instance_id
+                                        || painted.thread_id != args.thread_id
+                                        || uuid::Uuid::parse_str(&painted.reply_id).is_err()
+                                    {
+                                        return Ok::<_, ApiError>(ReplyDisposition::Unavailable);
+                                    }
+                                    let selected =
+                                        saved_reply(tx, &args.thread_id, &painted.reply_id)?;
+                                    if let Some((ordinal, rowid)) = selected {
+                                        let limit = shellboy_protocol::wire_defaults::MAX_BODY_BYTES
+                                            as usize;
+                                        if let Ok((json, total)) =
+                                            history::body_page::saved_json(tx, rowid, 0, limit)
+                                            && json.len() == total
+                                        {
+                                            proof = Some((json, painted));
+                                        }
+                                        return Ok(ReplyDisposition::Saved {
+                                            ordinal: u64::try_from(ordinal).map_err(|_| {
+                                                error(
+                                                    ErrorCode::InvalidState,
+                                                    "Negative selected reply ordinal",
+                                                )
+                                            })?,
+                                            window_matches: false,
                                         });
-                                    let body = history::display_source::selected_display(
-                                        &tx, &row, position,
-                                    )?;
-                                    Ok((row, body))
+                                    }
+                                    Ok(
+                                        if live
+                                            .as_ref()
+                                            .is_some_and(|row| row.reply_id == painted.reply_id)
+                                        {
+                                            ReplyDisposition::Live
+                                        } else {
+                                            ReplyDisposition::NotKept
+                                        },
+                                    )
                                 })
-                                .collect::<Result<Vec<_>>>()
-                        })
-                        .transpose()?;
-                    let tail_node_id = if fence.is_some() && window.total > 0 {
-                        Some(
+                                .transpose()?;
+                            let (ordinal, node_id, before, after) = if anchor_is_painted {
+                                match painted {
+                                    Some(ReplyDisposition::Saved { ordinal, .. }) => {
+                                        (Some(ordinal), None, args.before, args.after)
+                                    }
+                                    _ => (None, None, args.before + args.after, 0),
+                                }
+                            } else {
+                                (args.ordinal, args.node_id, args.before, args.after)
+                            };
+                            let mut window = history::window(
+                                tx,
+                                &HistoryWindowArgs {
+                                    include_placement: false,
+                                    outstanding_operation_ids: Vec::new(),
+                                    terminal_reply_id: None,
+                                    thread_id: args.thread_id,
+                                    ordinal,
+                                    node_id: node_id.clone(),
+                                    expect_node_id: args.expect_node_id,
+                                    before,
+                                    after,
+                                    include_observation: false,
+                                    observe_node_ids: Vec::new(),
+                                    items: false,
+                                    excerpt_chars: 0,
+                                },
+                            )?;
+                            let anchor_index = window.items.iter().position(|row| {
+                                node_id.as_ref() == Some(&row.node_id)
+                                    || ordinal == Some(row.selection.ordinal)
+                            });
+                            window.observation =
+                                Some(observe(tx, &window, &args.observe_node_ids, read_sequence)?);
+                            let display_rows = args
+                                .display
+                                .map(|display| {
+                                    std::mem::take(&mut window.items)
+                                        .into_iter()
+                                        .map(|row| {
+                                            use crate::protocol::HistoryDisplayPosition;
+                                            let position = display
+                                                .anchor_offset
+                                                .filter(|_| {
+                                                    node_id.as_ref() == Some(&row.node_id)
+                                                        || (anchor_is_painted
+                                                            && ordinal
+                                                                == Some(row.selection.ordinal))
+                                                })
+                                                .map_or(HistoryDisplayPosition::Tail, |offset| {
+                                                    HistoryDisplayPosition::Absolute { offset }
+                                                });
+                                            let body = history::display_source::selected_display(
+                                                tx, &row, position,
+                                            )?;
+                                            Ok((row, body))
+                                        })
+                                        .collect::<Result<Vec<_>>>()
+                                })
+                                .transpose()?;
+                            let tail_node_id = if fence.is_some() && window.total > 0 {
+                                Some(
                             tx.query_row(
                                 "SELECT node_id FROM thread_path WHERE thread_id=?1 AND ordinal=?2",
                                 rusqlite::params![
@@ -192,35 +212,31 @@ impl Store {
                             )
                             .map_err(sql_error)?,
                         )
-                    } else {
-                        None
-                    };
-                    window.change_cursor = fence;
-                    tx.commit().map_err(sql_error)?;
-                    Ok::<_, ApiError>((
-                        ConversationObservation {
-                            tail_node_id,
-                            display: None,
-                            display_coverage: None,
-                            instance_id,
-                            read_sequence,
-                            window,
-                            live,
-                            painted,
+                            } else {
+                                None
+                            };
+                            window.change_cursor = fence;
+                            tx.execute_batch("COMMIT").map_err(sql_error)?;
+                            Ok::<_, ApiError>((
+                                ConversationObservation {
+                                    tail_node_id,
+                                    display: None,
+                                    display_coverage: None,
+                                    instance_id,
+                                    read_sequence,
+                                    window,
+                                    live,
+                                    painted,
+                                },
+                                proof,
+                                anchor_index,
+                                display_rows,
+                            ))
                         },
-                        proof,
-                        anchor_index,
-                        display_rows,
-                    ))
-                })()
-                .map_err(StorageError::from)
-            })
-            .await
-            .map_err(StorageError::into_api_error)?;
-        let operation = operation.to_owned();
-        Ok(async move {
-            let (mut reply, proof, anchor_index, display_rows) =
-                cut.await.map_err(StorageError::into_api_error)?;
+                    )
+                })
+                .await
+                .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))??;
             if let (Some(ReplyDisposition::Saved { window_matches, .. }), Some((json, painted))) =
                 (&mut reply.painted, proof)
             {
@@ -243,10 +259,63 @@ impl Store {
         })
     }
 
+    async fn open_ordered_inspection(
+        &self,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<(Connection, tokio::sync::OwnedSemaphorePermit)> {
+        let permit = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(error(ErrorCode::InvalidState, "History observation cancelled")),
+            permit = InspectionClass::Ordinary.slots().clone().acquire_owned() => {
+                permit.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?
+            }
+        };
+        let path = self.database.path().to_path_buf();
+        tokio::task::spawn_blocking(move || Ok((open_inspection(&path)?, permit)))
+            .await
+            .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?
+    }
+
+    pub(super) async fn observe_pending_cut(
+        &self,
+        thread: String,
+        operation: &str,
+        shell: bool,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<MutationResult> {
+        let observer = self.database.clone();
+        let (db, permit) = self.open_ordered_inspection(&cancel).await?;
+        let clock = self.change_clock.clone();
+        let operation = operation.to_owned();
+        let queued_at = std::time::Instant::now();
+        let requester = Some(if shell { "shell" } else { "external" });
+        let interrupted = cancel.clone();
+        let (mut db, read_sequence) = observer
+            .admit_observation(requester, cancel, move |_| {
+                let read_sequence = pin_saved_cut(&db, &clock)?;
+                Ok((db, read_sequence))
+            })
+            .await
+            .map_err(StorageError::into_api_error)?
+            .await
+            .map_err(StorageError::into_api_error)?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let cut = observer.observe_inspection_with_cancel(&mut db, "HistoryPendingCohort", queued_at, requester, Some(interrupted), |db| {
+                let available: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND deleted_at IS NULL)", [&thread], |row| row.get(0)).map_err(sql_error)?;
+                if !available { return Err(error(ErrorCode::ThreadNotFound, "Thread is unavailable")); }
+                let pending = pending(db, &thread).map_err(sql_error)?;
+                db.execute_batch("COMMIT").map_err(sql_error)?;
+                Ok(shellboy_protocol::history_reply::HistoryPendingCut { read_sequence, pending })
+            })?;
+            MutationResult::value(history::rpc::finish("history.pending_cohort", &operation, serde_json::to_value(cut).map_err(|_| error(ErrorCode::InvalidState, "Pending cohort serialization failed"))?)?)
+        }).await.map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?
+    }
+
     pub(in crate::control) async fn observe_history_window(
         &self,
         args: HistoryWindowArgs,
-        holds: MessageHolds,
+
         operation: &str,
         shell: bool,
         cancel: tokio_util::sync::CancellationToken,
@@ -265,26 +334,29 @@ impl Store {
         let observer = self.database.clone();
         let queued_at = std::time::Instant::now();
         let requester = Some(if shell { "shell" } else { "external" });
-        let permit = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(error(ErrorCode::InvalidState, "History observation cancelled")),
-            permit = InspectionClass::Ordinary.slots().clone().acquire_owned() => {
-                permit.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?
-            }
+        let (db, permit) = self.open_ordered_inspection(&cancel).await?;
+        #[cfg(test)]
+        let mut boundary = {
+            let mut gates = self.history_read_boundaries.lock().unwrap();
+            gates
+                .iter()
+                .position(|gate| gate.operation_id == operation)
+                .map(|i| gates.swap_remove(i))
         };
-        let path = observer.path().to_path_buf();
-        let (mut db, permit) = tokio::task::spawn_blocking(move || {
-            Ok::<_, ApiError>((open_inspection(&path)?, permit))
-        })
-        .await
-        .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))??;
-        let placement = if args.include_placement {
-            let foreground = if args.include_observation {
-                Some(holds.capture_foreground(args.thread_id.clone()).await)
-            } else {
-                None
-            };
-            let clock = self.change_clock.clone();
+        #[cfg(test)]
+        if !args.include_placement
+            && let Some(gate) = boundary.take()
+        {
+            tokio::task::spawn_blocking(move || {
+                let _ = gate.ready.send(());
+                let _ = gate.resume.recv();
+            })
+            .await
+            .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?;
+        }
+        let clock = self.change_clock.clone();
+        let (mut db, placement) = if args.include_placement {
+            let clock = clock.clone();
             let thread = args.thread_id.clone();
             let terminal_key = args.terminal_reply_id.clone();
             let instance_id = self.instance_id.clone();
@@ -292,13 +364,12 @@ impl Store {
                 && args.excerpt_chars == crate::protocol::MAX_HISTORY_EXCERPT_CHARS
                 && args.ordinal.is_none()
                 && args.node_id.is_none();
-            let (pinned, placement, outcome, fence) = observer
+            observer
                 .admit_observation(requester, cancel.clone(), move |_| {
                     // The first SQL read pins the inspection WAL snapshot while the
                     // writer still owns the corresponding reply permit.
                     let before = history_baseline.then(|| clock.head());
-                    db.execute_batch("BEGIN")?;
-                    db.query_row("SELECT 1 FROM app_meta LIMIT 1", [], |_| Ok(()))?;
+                    let sequence = pin_saved_cut(&db, &clock)?;
                     let fence = before.map(|seq| {
                         crate::protocol::EventCursor {
                             v: 1,
@@ -311,90 +382,92 @@ impl Store {
                         clock.selected_reply_facts(&thread, terminal_key.as_deref());
                     Ok((
                         db,
-                        HistoryWindowPlacement {
-                            instance_id,
-                            read_sequence: next_read_sequence(),
-                            live,
-                            terminal: None,
-                            outstanding_inputs: Vec::new(),
-                        },
-                        outcome,
-                        fence,
+                        Some((
+                            HistoryWindowPlacement {
+                                instance_id,
+                                read_sequence: sequence,
+                                live,
+                                terminal: None,
+                                outstanding_inputs: Vec::new(),
+                            },
+                            outcome,
+                            fence,
+                        )),
                     ))
                 })
                 .await
                 .map_err(StorageError::into_api_error)?
                 .await
-                .map_err(StorageError::into_api_error)?;
-            db = pinned;
-            Some((placement, outcome, foreground, fence))
+                .map_err(StorageError::into_api_error)?
         } else {
-            None
+            (db, None)
         };
         let interrupted = cancel.clone();
         finish_inspection(move || {
             let _permit = permit;
+            #[cfg(test)]
+            if let Some(gate) = boundary {
+                let _ = gate.ready.send(());
+                let _ = gate.resume.recv();
+            }
+
             let mut placement = placement;
-            let window = observer
-                .observe_inspection_with_cancel(
-                    &mut db,
-                    "HistoryWindow",
-                    queued_at,
-                    requester,
-                    Some(interrupted),
-                    |db| {
-                        if let Some((placement, outcome, foreground, fence)) = &mut placement {
-                            let mut window = hydrate_observed_window(
-                                db,
-                                &args,
-                                &|thread, run| foreground.as_ref().ok_or(())?(thread, run),
-                                placement.read_sequence,
-                            )?;
-                            window.change_cursor = fence.take();
-                            placement.outstanding_inputs = outstanding_inputs(db, &args)?;
-                            if let Some(key) = &args.terminal_reply_id {
-                                use shellboy_protocol::event_reply::EventAttemptOutcome;
-                                use shellboy_protocol::history_reply::{
-                                    HistoryReplyTerminal, HistoryReplyTerminalState, ReplyPosition,
-                                };
-                                let saved = saved_reply(db, &args.thread_id, key)?;
-                                let state = match (saved, *outcome) {
-                                    (Some((ordinal, _)), _) => {
-                                        Some(HistoryReplyTerminalState::Saved {
-                                            position: Some(ReplyPosition {
-                                                revision: window.revision,
-                                                ordinal: u64::try_from(ordinal).map_err(|_| {
-                                                    error(
-                                                        ErrorCode::InvalidState,
-                                                        "Negative selected reply ordinal",
-                                                    )
-                                                })?,
-                                            }),
-                                        })
-                                    }
-                                    (None, Some(EventAttemptOutcome::Adopted)) => {
-                                        Some(HistoryReplyTerminalState::Saved { position: None })
-                                    }
-                                    (None, Some(EventAttemptOutcome::NotAdopted)) => {
-                                        Some(HistoryReplyTerminalState::NotKept)
-                                    }
-                                    (None, None) => None,
-                                };
-                                placement.terminal = state.map(|state| HistoryReplyTerminal {
-                                    reply_id: key.clone(),
-                                    state,
-                                });
-                            }
-                            db.execute_batch("COMMIT").map_err(sql_error)?;
-                            Ok(window)
-                        } else {
-                            read_observed_window(db, &args, &holds)
+            let window = observer.observe_inspection_with_cancel(
+                &mut db,
+                "HistoryWindow",
+                queued_at,
+                requester,
+                Some(interrupted),
+                |db| {
+                    if let Some((placement, outcome, fence)) = &mut placement {
+                        let mut window =
+                            hydrate_observed_window(db, &args, placement.read_sequence)?;
+                        window.change_cursor = fence.take();
+                        placement.outstanding_inputs = outstanding_inputs(db, &args)?;
+                        if let Some(key) = &args.terminal_reply_id {
+                            use shellboy_protocol::event_reply::EventAttemptOutcome;
+                            use shellboy_protocol::history_reply::{
+                                HistoryReplyTerminal, HistoryReplyTerminalState, ReplyPosition,
+                            };
+                            let saved = saved_reply(db, &args.thread_id, key)?;
+                            let state = match (saved, *outcome) {
+                                (Some((ordinal, _)), _) => Some(HistoryReplyTerminalState::Saved {
+                                    position: Some(ReplyPosition {
+                                        revision: window.revision,
+                                        ordinal: u64::try_from(ordinal).map_err(|_| {
+                                            error(
+                                                ErrorCode::InvalidState,
+                                                "Negative selected reply ordinal",
+                                            )
+                                        })?,
+                                    }),
+                                }),
+                                (None, Some(EventAttemptOutcome::Adopted)) => {
+                                    Some(HistoryReplyTerminalState::Saved { position: None })
+                                }
+                                (None, Some(EventAttemptOutcome::NotAdopted)) => {
+                                    Some(HistoryReplyTerminalState::NotKept)
+                                }
+                                (None, None) => None,
+                            };
+                            placement.terminal = state.map(|state| HistoryReplyTerminal {
+                                reply_id: key.clone(),
+                                state,
+                            });
                         }
-                    },
-                )
-                .map_err(StorageError::into_api_error)?;
+                        db.execute_batch("COMMIT").map_err(sql_error)?;
+                        Ok::<_, ApiError>(window)
+                    } else {
+                        let tx = db.transaction().map_err(sql_error)?;
+                        let window =
+                            hydrate_observed_window(&tx, &args, clock.next_read_sequence())?;
+                        tx.commit().map_err(sql_error)?;
+                        Ok::<_, ApiError>(window)
+                    }
+                },
+            ).map_err(StorageError::into_api_error)?;
             match placement {
-                Some((placement, _, _, _)) => finish_window(
+                Some((placement, _, _)) => finish_window(
                     HistoryWindowResult {
                         window,
                         placement: Some(placement),
@@ -413,7 +486,6 @@ impl Store {
     pub(in crate::control) async fn observe_message(
         &self,
         args: crate::protocol::MessageTarget,
-        holds: MessageHolds,
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<MutationResult> {
         let observer = self.database.clone();
@@ -441,8 +513,10 @@ impl Store {
                             MessageGetResult::Source(message_source(&tx, thread, &id, limit)?)
                         } else {
                             let mut detail = message_details(&tx, &id)?;
-                            detail.held_by =
-                                holds.read(&tx, [&*id]).map_err(sql_error)?.pop().flatten();
+                            detail.held_by = MessageHolds::read(&tx, [&*id])
+                                .map_err(sql_error)?
+                                .pop()
+                                .flatten();
                             MessageGetResult::Details(Box::new(detail))
                         };
                         tx.commit().map_err(sql_error)?;
@@ -529,37 +603,15 @@ fn public_reply_parts(payload: &Value) -> impl Iterator<Item = &str> {
         .filter_map(crate::model::public_reply_part)
 }
 
-fn read_observed_window(
-    db: &mut Connection,
-    args: &HistoryWindowArgs,
-    holds: &MessageHolds,
-) -> Result<HistoryWindow> {
-    let tx = db.transaction().map_err(sql_error)?;
-    let window = hydrate_observed_window(
-        &tx,
-        args,
-        &|thread, run| holds.inspect_foreground(thread, run),
-        next_read_sequence(),
-    )?;
-    tx.commit().map_err(sql_error)?;
-    Ok(window)
-}
-
 fn hydrate_observed_window(
     db: &Connection,
     args: &HistoryWindowArgs,
-    foreground: &impl Fn(&str, &str) -> std::result::Result<Option<String>, ()>,
+
     sequence: u64,
 ) -> Result<HistoryWindow> {
     let mut window = history::window(db, args)?;
     if args.include_observation {
-        window.observation = Some(observe(
-            db,
-            &window,
-            &args.observe_node_ids,
-            foreground,
-            sequence,
-        )?);
+        window.observation = Some(observe(db, &window, &args.observe_node_ids, sequence)?);
     }
     Ok(window)
 }
@@ -568,7 +620,7 @@ fn observe(
     db: &Connection,
     window: &HistoryWindow,
     extra: &[String],
-    foreground: &impl Fn(&str, &str) -> std::result::Result<Option<String>, ()>,
+
     read_sequence: u64,
 ) -> Result<HistoryWindowObservation> {
     let committed_attempts = history::committed_attempt_bindings(
@@ -666,7 +718,7 @@ fn observe(
     Ok(HistoryWindowObservation {
         read_sequence,
         observed_at: chrono::Utc::now().to_rfc3339(),
-        pending: pending(db, &window.thread_id, foreground).map_err(sql_error)?,
+        pending: pending(db, &window.thread_id).map_err(sql_error)?,
         committed_attempts,
         ended_turn_ids: ended_turn_ids(db, window).map_err(sql_error)?,
         activity: activity(db, &window.thread_id)?,
@@ -754,11 +806,15 @@ pub(super) fn pending_by_thread(
     Ok(MessagePendingResult { items })
 }
 
-fn pending(
-    db: &Connection,
-    thread: &str,
-    foreground: &impl Fn(&str, &str) -> std::result::Result<Option<String>, ()>,
-) -> rusqlite::Result<HistoryWindowPending> {
+type PendingCandidate = ((String, i64), String, String, DeliveryStatus);
+
+struct PendingPrefix {
+    admitted: Vec<PendingCandidate>,
+    total: u64,
+    total_exact: bool,
+}
+
+fn pending_prefix(db: &Connection, thread: &str) -> rusqlite::Result<PendingPrefix> {
     let mut rows = db.prepare_cached(PENDING_PREFIX_SQL)?;
     let mut candidates = Vec::with_capacity(PENDING_LIMIT * 2);
     let mut first_unproven: Option<(String, i64)> = None;
@@ -784,6 +840,24 @@ fn pending(
     }
     candidates.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let total = candidates.len() as u64;
+    let admitted = candidates
+        .into_iter()
+        .take_while(|(key, ..)| first_unproven.as_ref().is_none_or(|bound| key < bound))
+        .take(PENDING_LIMIT)
+        .collect();
+    Ok(PendingPrefix {
+        admitted,
+        total,
+        total_exact: first_unproven.is_none(),
+    })
+}
+
+fn pending(db: &Connection, thread: &str) -> rusqlite::Result<HistoryWindowPending> {
+    let PendingPrefix {
+        admitted,
+        total,
+        total_exact,
+    } = pending_prefix(db, thread)?;
     // Only hydrate the proved prefix, not either raw state scan or its lookahead.
     let mut display = db.prepare_cached(
         "SELECT
@@ -803,12 +877,8 @@ fn pending(
                 AND (hold_reason='run_completion' OR json_extract(result_json,'$.delivery_context.reason')='run_completion'),0)
          FROM receipt WHERE rowid=?1",
     )?;
-    let mut items = Vec::with_capacity(PENDING_LIMIT.min(candidates.len()));
-    for ((created_at, rowid), message_id, operation_id, delivery_status) in candidates
-        .into_iter()
-        .take_while(|(key, ..)| first_unproven.as_ref().is_none_or(|bound| key < bound))
-        .take(PENDING_LIMIT)
-    {
+    let mut items = Vec::with_capacity(admitted.len());
+    for ((created_at, rowid), message_id, operation_id, delivery_status) in admitted {
         let (excerpt, attachment_count): (String, i64) =
             display.query_row([&message_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
         let (sender, expect_reply, admission_uncertain, completion_scheduled) =
@@ -837,18 +907,43 @@ fn pending(
             held_by: None,
         });
     }
-    let blockers = MessageHolds::read_with(
-        db,
-        items.iter().map(|item| item.message_id.as_str()),
-        foreground,
-    )?;
+    let blockers = MessageHolds::read(db, items.iter().map(|item| item.message_id.as_str()))?;
     for (item, held_by) in items.iter_mut().zip(blockers) {
         item.held_by = held_by;
     }
     Ok(HistoryWindowPending {
         items,
         total,
-        total_exact: first_unproven.is_none(),
+        total_exact,
+    })
+}
+
+pub(in crate::control) fn pending_hold_image(
+    db: &Connection,
+    thread: &str,
+    read_sequence: u64,
+) -> Option<shellboy_protocol::event_reply::PendingHoldUpdate> {
+    use shellboy_protocol::event_reply::{PendingHoldDisposition, PendingHoldUpdate};
+    let prefix = pending_prefix(db, thread).ok()?;
+    if !prefix.total_exact || prefix.total != prefix.admitted.len() as u64 {
+        return None;
+    }
+    let ids: Vec<_> = prefix
+        .admitted
+        .into_iter()
+        .map(|(_, id, _, _)| id)
+        .collect();
+    let blockers = MessageHolds::read(db, ids.iter().map(String::as_str)).ok()?;
+    Some(PendingHoldUpdate::Complete {
+        read_sequence,
+        items: ids
+            .into_iter()
+            .zip(blockers)
+            .map(|(message_id, held_by)| PendingHoldDisposition {
+                message_id,
+                held_by,
+            })
+            .collect(),
     })
 }
 
@@ -938,7 +1033,7 @@ mod queue_tests {
                 sender,
                 false,
             );
-            let pending = pending(&db, "thread", &|_, _| Ok(None)).unwrap();
+            let pending = pending(&db, "thread").unwrap();
             let item = pending
                 .items
                 .iter()
@@ -949,7 +1044,7 @@ mod queue_tests {
         }
         db.execute("UPDATE receipt SET hold_reason='run_completion',result_json='{\"deliver\":\"complete\"}' WHERE message_node_id='external'", []).unwrap();
         let completion = |db: &Connection| {
-            pending(db, "thread", &|_, _| Ok(None))
+            pending(db, "thread")
                 .unwrap()
                 .items
                 .into_iter()
@@ -1020,7 +1115,7 @@ mod queue_tests {
         );
         db.execute("INSERT INTO thread_path VALUES('thread','selected')", [])
             .unwrap();
-        let before = pending(&db, "thread", &|_, _| Ok(None)).unwrap();
+        let before = pending(&db, "thread").unwrap();
         assert_eq!(
             before
                 .items
@@ -1042,7 +1137,7 @@ mod queue_tests {
         let tx = db.unchecked_transaction().unwrap();
         tx.execute("INSERT INTO thread_path VALUES('thread','z-first')", [])
             .unwrap();
-        let after = pending(&tx, "thread", &|_, _| Ok(None)).unwrap();
+        let after = pending(&tx, "thread").unwrap();
         let selected: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM thread_path WHERE node_id='z-first')",
@@ -1067,7 +1162,7 @@ mod queue_tests {
                 false,
             );
         }
-        let queue = pending(&db, "thread", &|_, _| Ok(None)).unwrap();
+        let queue = pending(&db, "thread").unwrap();
         assert!(!queue.total_exact);
         assert!(queue.total >= queue.items.len() as u64 && queue.total <= 130);
         assert_eq!(queue.items.len(), 128);
@@ -1182,14 +1277,13 @@ mod metadata_tests {
 
     #[test]
     fn selected_failed_tool_observation_does_not_read_raw_output() {
-        let mut db = Connection::open_in_memory().unwrap();
+        let db = Connection::open_in_memory().unwrap();
         crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('target-run','thread','live','now');
             INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('target-run','thread','target-run','running','now');
         ").unwrap();
         crate::control::test_support::seed_failed_history_tool(&db).unwrap();
-        let holds = MessageHolds::fixture();
         let args = HistoryWindowArgs {
             include_placement: false,
             outstanding_operation_ids: Vec::new(),
@@ -1213,7 +1307,7 @@ mod metadata_tests {
             _ => Authorization::Allow,
         }))
         .unwrap();
-        let window = read_observed_window(&mut db, &args, &holds).unwrap();
+        let window = hydrate_observed_window(&db, &args, 1).unwrap();
         let observed = window.observation.unwrap();
         assert!(
             observed

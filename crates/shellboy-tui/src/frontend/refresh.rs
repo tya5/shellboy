@@ -162,6 +162,7 @@ pub struct SelectedPage {
     pub(super) history: HistoryPage,
     preview_changed: bool,
     pub(super) facts_changed: bool,
+    pub(super) settled_submissions: Vec<String>,
 }
 
 /// Reads selected by scoped History application; admission is owned by the client loop.
@@ -192,20 +193,50 @@ pub async fn apply_event_page<H: Host>(
     page: shellboy_protocol::event_reply::EventsWaitResult,
     mut revision: u64,
     stop: CancellationToken,
+    owner: crate::selected_history::Owner<'_, H>,
+    known: &[KnownSubmission],
 ) -> SelectedPage {
-    use shellboy_protocol::event_reply::EventsWaitStatus;
+    use shellboy_protocol::event_reply::{EventsWaitStatus, PendingHoldUpdate};
     let ends = page.attempt_ends.unwrap_or_default();
     let resync = page.status == EventsWaitStatus::ResyncRequired || page.retention_changed;
     let mut gap = resync;
     // Shared saved notices belong to the owner-wide facts wait.
-    let facts_changed = resync || ends.iter().any(|end| end.thread_id == thread);
+    let facts_changed = resync
+        || page
+            .changes
+            .iter()
+            .any(|change| change.thread_id == thread && change.thread_facts_seq.is_some())
+        || ends.iter().any(|end| end.thread_id == thread);
     let mut covered_reply = None;
+    let mut pending_lost = false;
     if !gap {
         for change in page
             .changes
             .into_iter()
             .filter(|change| change.thread_id == thread)
         {
+            match change.pending_hold {
+                Some(PendingHoldUpdate::Complete {
+                    read_sequence,
+                    items,
+                }) => {
+                    let (applied, receipt) = tokio::sync::oneshot::channel();
+                    update(
+                        updates,
+                        UiUpdate::SelectedPendingHold {
+                            thread_id: thread.into(),
+                            generation,
+                            read_sequence,
+                            items,
+                            applied: Arc::new(std::sync::Mutex::new(Some(applied))),
+                        },
+                    )
+                    .await;
+                    pending_lost |= !tokio::select! { _ = stop.cancelled() => false, result = receipt => result.unwrap_or(false) };
+                }
+                Some(PendingHoldUpdate::Lost { .. }) => pending_lost = true,
+                None => {}
+            }
             if change.history_coverage_lost {
                 gap = true;
                 break;
@@ -284,6 +315,55 @@ pub async fn apply_event_page<H: Host>(
             .await;
         }
     }
+    let mut settled_submissions = Vec::new();
+    if !gap && (pending_lost || facts_changed) {
+        let cut = tokio::select! {
+            _ = stop.cancelled() => None,
+            result = read_pending_cut::<H>(owner, thread) => Some(result),
+        };
+        match cut {
+            Some(Ok((read_revision, pending))) => {
+                let enriched = if facts_changed {
+                    match H::read_pending_queue(owner, thread, &pending, known).await {
+                        Ok(queue) => Some(queue),
+                        Err(error) => {
+                            status(updates, Some(thread.into()), error).await;
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                let update_value = if let Some(queue) = enriched {
+                    settled_submissions.extend(
+                        queue
+                            .submitted
+                            .iter()
+                            .map(|entry| entry.operation_id.clone()),
+                    );
+                    UiUpdate::SelectedPending {
+                        thread_id: thread.into(),
+                        generation,
+                        read_revision,
+                        pending: queue,
+                    }
+                } else {
+                    UiUpdate::SelectedPendingCut {
+                        thread_id: thread.into(),
+                        generation,
+                        read_revision,
+                        pending,
+                    }
+                };
+                update(updates, update_value).await;
+            }
+            Some(Err(error)) => {
+                status(updates, Some(thread.into()), error).await;
+                gap = true;
+            }
+            None => gap = true,
+        }
+    }
     SelectedPage {
         history: if gap {
             HistoryPage::Recover
@@ -296,6 +376,7 @@ pub async fn apply_event_page<H: Host>(
         },
         preview_changed: changed,
         facts_changed,
+        settled_submissions,
     }
 }
 
@@ -430,25 +511,30 @@ pub(super) async fn read_preview<H: Host>(
     })
 }
 
+async fn read_pending_cut<H: Host>(
+    owner: crate::selected_history::Owner<'_, H>,
+    thread: &str,
+) -> Result<(u64, shellboy_protocol::history_reply::HistoryWindowPending), H::Error> {
+    let cut: shellboy_protocol::history_reply::HistoryPendingCut = owner
+        .call(shellboy_protocol::Command::HistoryPendingCohort(
+            shellboy_protocol::command_args::HistoryPendingCohortArgs {
+                thread_id: thread.into(),
+            },
+        ))
+        .await?;
+    Ok((cut.read_sequence, cut.pending))
+}
+
 pub(super) async fn read_pending<H: Host>(
     owner: crate::selected_history::Owner<'_, H>,
     thread: &str,
     known: &[KnownSubmission],
 ) -> Result<(u64, crate::queue_model::PendingMessages), H::Error> {
-    let window = owner
-        .window(history_reader::window_args(
-            thread,
-            Anchor::Tail,
-            0,
-            0,
-            Vec::new(),
-        ))
-        .await?;
-    let observation = window
-        .observation
-        .ok_or_else(crate::selected_history::invalid_response::<H>)?;
-    let pending = H::read_pending_queue(owner, thread, &observation.pending, known).await?;
-    Ok((observation.read_sequence, pending))
+    let (sequence, cut) = read_pending_cut::<H>(owner, thread).await?;
+    Ok((
+        sequence,
+        H::read_pending_queue(owner, thread, &cut, known).await?,
+    ))
 }
 
 pub(super) struct FactQuery {
@@ -457,7 +543,7 @@ pub(super) struct FactQuery {
     pub thread: String,
     pub generation: u64,
     pub epoch: u64,
-    pub known: Vec<KnownSubmission>,
+    pub unscoped_pending: Option<Vec<KnownSubmission>>,
     pub ids: Vec<String>,
 }
 
@@ -475,7 +561,7 @@ pub(super) async fn facts<H: Host>(
         thread,
         generation,
         epoch,
-        known,
+        unscoped_pending,
         ids,
     } = query;
     let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance_id);
@@ -499,10 +585,16 @@ pub(super) async fn facts<H: Host>(
             .await;
             H::project_activity(owner, &config, &thread, activity, stop.clone()).await
         };
-        let (activity, queue) = tokio::join!(activity, read_pending::<H>(owner, &thread, &known));
+        let queue = async {
+            match unscoped_pending {
+                Some(known) => Some(read_pending::<H>(owner, &thread, &known).await),
+                None => None,
+            }
+        };
+        let (activity, queue) = tokio::join!(activity, queue);
         let mut settled = Vec::new();
         match queue {
-            Ok((read_revision, pending)) => {
+            Some(Ok((read_revision, pending))) => {
                 settled.extend(
                     pending
                         .submitted
@@ -520,7 +612,8 @@ pub(super) async fn facts<H: Host>(
                 )
                 .await;
             }
-            Err(error) => status(&updates, Some(thread.clone()), error).await,
+            Some(Err(error)) => status(&updates, Some(thread.clone()), error).await,
+            None => {}
         }
         let _ = sender
             .send(BackgroundResult::Progress {

@@ -485,15 +485,15 @@ impl Control {
             )
         };
         let thread = match command {
-            // The committed deletion effects own Thread change publication.
+            // Deletion and foreground release publish their own committed changes.
             // Receipt reservation and settlement only wake receipt observers.
-            Command::ThreadDelete(_) | Command::ThreadDeleteSet(_) => {
+            Command::ThreadDelete(_)
+            | Command::ThreadDeleteSet(_)
+            | Command::ShellBackground(_) => {
                 return Settlement(Vec::new());
             }
             Command::ShellWrite(args) => shell(&args.execution_id).await,
-            Command::ShellEof(args) | Command::ShellStop(args) | Command::ShellBackground(args) => {
-                shell(&args.execution_id).await
-            }
+            Command::ShellEof(args) | Command::ShellStop(args) => shell(&args.execution_id).await,
             Command::TurnInterrupt(args) => {
                 lookup(
                     "SELECT thread_id FROM turn WHERE id=?1".into(),
@@ -983,7 +983,10 @@ impl Control {
                 self.index.retry(args).await?;
                 Ok(json!({"accepted":true}))
             }
-            Command::EventsWait(args) => self.runtime_events_wait(args, disconnected).await,
+            Command::EventsWait(args) => {
+                self.runtime_events_wait(&request.operation_id, args, disconnected)
+                    .await
+            }
             Command::Wait(args) => {
                 self.runtime_wait(
                     request.operation_id,
@@ -1000,9 +1003,6 @@ impl Control {
                     ErrorCode::IoFailed,
                     "Cannot encode shell details",
                 )?;
-                self.live
-                    .project_shell_foreground(std::iter::once(&mut result))
-                    .await;
                 self.project_shell_waits(std::iter::once(&mut result), disconnected)
                     .await?;
                 Ok(result)
@@ -1173,6 +1173,7 @@ impl Control {
     /// Lost-wakeup discipline as in `wait`: enable the notification, then read the clock.
     async fn runtime_events_wait(
         self: &Arc<Self>,
+        operation_id: &str,
         args: EventsWaitArgs,
         _disconnected: CancellationToken,
     ) -> Result<Value, ApiError> {
@@ -1195,9 +1196,10 @@ impl Control {
             status: EventsWaitStatus,
             seq: u64,
             changes: Vec<ThreadChange>,
-            active_notices: std::collections::HashMap<u64, ActiveNotice>,
+            notices: std::collections::HashMap<u64, super::change_clock::PageNotice>,
             history_notices: std::collections::HashMap<u64, super::change_clock::HistoryMutation>,
             summaries: SummaryOffers,
+            pending_hold: Option<(u64, Arc<shellboy_protocol::event_reply::PendingHoldUpdate>)>,
             more: bool,
             marks: [bool; 3],
             text: Vec<shellboy_protocol::event_reply::EventLiveText>,
@@ -1215,71 +1217,120 @@ impl Control {
             }
             .encode();
             let [config_changed, index_changed, retention_changed] = page.marks;
+            let mut reply = EventsWaitResult {
+                named_request_changes: page.named_request_changes.map(Arc::unwrap_or_clone),
+                execution_change: page.execution.map(Arc::unwrap_or_clone),
+                named_request_fence: page.named_fence,
+                named_request_unit_cursor: page
+                    .named_unit
+                    .zip(args.named_request_recipient.as_deref())
+                    .map(|(seq, name)| {
+                        crate::protocol::named_unit_cursor(
+                            name,
+                            &EventCursor {
+                                v: 1,
+                                instance_id: self.store.instance_id.clone(),
+                                seq,
+                            },
+                        )
+                    }),
+                status: page.status,
+                change_cursor: cursor,
+                changes: page
+                    .changes
+                    .iter()
+                    .map(|(thread_id, seq)| EventChange {
+                        thread_id: thread_id.clone(),
+                        seq: *seq,
+                        thread_facts_seq: page
+                            .notices
+                            .get(seq)
+                            .and_then(|notice| notice.thread_facts_seq),
+                        summary: page.summaries.get(seq).map(|row| (**row).clone()),
+                        history_revision: match page.history_notices.get(seq) {
+                            Some(super::change_clock::HistoryMutation::Revision(revision)) => {
+                                Some(*revision)
+                            }
+                            _ => None,
+                        },
+                        history_coverage_lost: matches!(
+                            page.history_notices.get(seq),
+                            Some(super::change_clock::HistoryMutation::CoverageLost)
+                        ),
+                        pending_hold: page
+                            .notices
+                            .get(seq)
+                            .and_then(|notice| notice.pending_hold.as_ref())
+                            .map(|latest| {
+                                page.pending_hold
+                                    .as_ref()
+                                    .filter(|(at, _)| {
+                                        at == latest && seq == latest && !retention_changed
+                                    })
+                                    .map_or(
+                                        shellboy_protocol::event_reply::PendingHoldUpdate::Lost {
+                                            coalesced: seq != latest,
+                                        },
+                                        |(_, image)| (**image).clone(),
+                                    )
+                            }),
+                        active: match page
+                            .notices
+                            .get(seq)
+                            .and_then(|notice| notice.active.as_ref())
+                        {
+                            Some(ActiveNotice::MembershipAt(prior)) => {
+                                page.summaries.get(prior).map(|row| row.active)
+                            }
+                            _ => None,
+                        },
+                        active_unchanged: matches!(
+                            page.notices
+                                .get(seq)
+                                .and_then(|notice| notice.active.as_ref()),
+                            Some(ActiveNotice::Unchanged)
+                        ),
+                        history: page
+                            .history
+                            .as_ref()
+                            .filter(|(at, _)| at == seq && !retention_changed)
+                            .map(|(_, row)| (**row).clone()),
+                    })
+                    .collect(),
+                more: page.more,
+                config_changed,
+                index_changed,
+                retention_changed,
+                recovery_transitions: page.recovery_transitions,
+                shell_placement_changes: page.shell_placement_changes,
+                live_text: include_text.then_some(page.text),
+                reasoning_activity: page.reasoning_activity,
+                attempt_ends: include_text.then_some(page.attempt_ends),
+                output: include_output.then_some(page.output),
+            };
+            use shellboy_protocol::event_reply::PendingHoldUpdate;
+            if reply.changes.iter().any(|change| {
+                matches!(
+                    change.pending_hold,
+                    Some(PendingHoldUpdate::Complete { .. })
+                )
+            }) && crate::protocol::encode_frame(&crate::protocol::Response::success(
+                operation_id,
+                &reply,
+            ))
+            .is_err()
+            {
+                for change in &mut reply.changes {
+                    if matches!(
+                        change.pending_hold,
+                        Some(PendingHoldUpdate::Complete { .. })
+                    ) {
+                        change.pending_hold = Some(PendingHoldUpdate::Lost { coalesced: false });
+                    }
+                }
+            }
             encode_result(
-                EventsWaitResult {
-                    named_request_changes: page.named_request_changes.map(Arc::unwrap_or_clone),
-                    execution_change: page.execution.map(Arc::unwrap_or_clone),
-                    named_request_fence: page.named_fence,
-                    named_request_unit_cursor: page
-                        .named_unit
-                        .zip(args.named_request_recipient.as_deref())
-                        .map(|(seq, name)| {
-                            crate::protocol::named_unit_cursor(
-                                name,
-                                &EventCursor {
-                                    v: 1,
-                                    instance_id: self.store.instance_id.clone(),
-                                    seq,
-                                },
-                            )
-                        }),
-                    status: page.status,
-                    change_cursor: cursor,
-                    changes: page
-                        .changes
-                        .iter()
-                        .map(|(thread_id, seq)| EventChange {
-                            thread_id: thread_id.clone(),
-                            seq: *seq,
-                            summary: page.summaries.get(seq).map(|row| (**row).clone()),
-                            history_revision: match page.history_notices.get(seq) {
-                                Some(super::change_clock::HistoryMutation::Revision(revision)) => {
-                                    Some(*revision)
-                                }
-                                _ => None,
-                            },
-                            history_coverage_lost: matches!(
-                                page.history_notices.get(seq),
-                                Some(super::change_clock::HistoryMutation::CoverageLost)
-                            ),
-                            active: match page.active_notices.get(seq) {
-                                Some(ActiveNotice::MembershipAt(prior)) => {
-                                    page.summaries.get(prior).map(|row| row.active)
-                                }
-                                _ => None,
-                            },
-                            active_unchanged: matches!(
-                                page.active_notices.get(seq),
-                                Some(ActiveNotice::Unchanged)
-                            ),
-                            history: page
-                                .history
-                                .as_ref()
-                                .filter(|(at, _)| at == seq && !retention_changed)
-                                .map(|(_, row)| (**row).clone()),
-                        })
-                        .collect(),
-                    more: page.more,
-                    config_changed,
-                    index_changed,
-                    retention_changed,
-                    recovery_transitions: page.recovery_transitions,
-                    shell_placement_changes: page.shell_placement_changes,
-                    live_text: include_text.then_some(page.text),
-                    reasoning_activity: page.reasoning_activity,
-                    attempt_ends: include_text.then_some(page.attempt_ends),
-                    output: include_output.then_some(page.output),
-                },
+                reply,
                 ErrorCode::InvalidState,
                 "Cannot encode events result",
             )
@@ -1293,10 +1344,11 @@ impl Control {
             named_unit: None,
             seq: head,
             changes: vec![],
-            active_notices: Default::default(),
+            notices: Default::default(),
             history_notices: Default::default(),
             summaries: Default::default(),
             history: None,
+            pending_hold: None,
             more: false,
             marks: [false; 3],
             text,
@@ -1438,7 +1490,7 @@ impl Control {
                 }
                 Some(Poll::Ready {
                     changes,
-                    active_notices,
+                    notices,
                     history_notices,
                     more,
                     cursor,
@@ -1486,7 +1538,8 @@ impl Control {
                             named_fence,
                             seq: cursor,
                             changes: if changed { changes } else { vec![] },
-                            active_notices,
+                            notices,
+                            pending_hold: subscription.take_pending_hold(),
                             history_notices: *history_notices,
                             summaries,
                             history: subscription.take_history(),
@@ -1575,6 +1628,7 @@ impl Control {
         caller: Option<Origin>,
     ) -> Result<Value, ApiError> {
         let execution = execution_id.clone();
+        let clock = self.change_clock.clone();
         let target = self.store.database.call(move |db| {
             let tx = db.transaction()?;
             let changed = if is_eof {
@@ -1585,11 +1639,16 @@ impl Control {
             let target = if changed != 0 {
                 Some(tx.query_row("SELECT COALESCE(r.thread_id,q.thread_id,s.detached_thread_id) FROM shell_execution s LEFT JOIN run r ON r.id=s.owner_run_id LEFT JOIN schedule q ON q.id=s.schedule_id WHERE s.id=?1",[&execution],|r|r.get::<_,String>(0))?)
             } else { None };
-            tx.commit()?;
+            let retired = if !is_eof && changed != 0 { super::foreground_hold::retire(&tx, &execution)? } else { None };
+            if retired.is_some() { super::foreground_hold::commit(tx, super::foreground_hold::Transition::Cancel)?; } else { tx.commit()?; }
+            if let Some(thread) = &target {
+                if retired.is_some() { clock.record_committed_hold(db, thread); }
+                else { clock.record_committed([thread.as_str()], |id| super::db::committed_summary(db, id)); }
+            }
             Ok(target)
         }).await.map_err(storage_error)?;
         if let Some(thread) = target {
-            self.changed(&thread);
+            self.notify_thread_changed(&thread, false);
             let shell = self.live.clone_shell_handle(&execution_id).await;
             if let Some(shell) = shell {
                 if is_eof {
@@ -1665,9 +1724,21 @@ impl Control {
         execution: &str,
         spawned: bool,
     ) -> Result<(bool, bool), ApiError> {
+        self.shell_start_with_foreground(execution, spawned, false)
+            .await
+            .map(|(stop, eof, _)| (stop, eof))
+    }
+
+    async fn shell_start_with_foreground(
+        &self,
+        execution: &str,
+        spawned: bool,
+        foreground: bool,
+    ) -> Result<(bool, bool, bool), ApiError> {
         let execution = execution.to_owned();
         let wait_wakes = self.waits.keyed.clone();
-        let (stop,eof,thread) = self.store.database.call(move |db| {
+        let clock = self.change_clock.clone();
+        let (stop,eof,thread,bound) = self.store.database.call(move |db| {
             let tx = db.transaction()?;
             let (state,stdin,run,thread):(String,String,Option<String>,String) = tx.query_row("SELECT s.state,s.stdin_state,r.state,COALESCE(r.thread_id,q.thread_id,s.detached_thread_id) FROM shell_execution s LEFT JOIN run r ON r.id=s.owner_run_id LEFT JOIN schedule q ON q.id=s.schedule_id WHERE s.id=?1",[&execution],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
             let stop = !matches!(state.as_str(),"starting"|"running") || run.as_deref().is_some_and(|state| state!="live");
@@ -1678,27 +1749,46 @@ impl Control {
                 super::schedule::retire_oneshot(&tx,&execution)?;
                 terminal = true;
             }
-            tx.commit()?;
+            let bound = foreground && spawned && !stop && super::foreground_hold::bind(&tx, &execution)?;
+            if bound { super::foreground_hold::commit(tx, super::foreground_hold::Transition::Bind)?; } else { tx.commit()?; }
+            if bound {
+                clock.record_committed_hold(db, &thread);
+            } else if spawned || terminal {
+                clock.record_active_preserving_notice(&thread);
+            }
             if terminal { wait_wakes.publish(super::wait::wakes::Key::shell_terminal(execution)); }
-            Ok((stop,stdin=="closed",thread))
+            Ok((stop,stdin=="closed",thread,bound))
         }).await.map_err(storage_error)?;
         if spawned || stop {
-            self.change_clock.record_active_preserving_notice(&thread);
             self.notify_thread_changed(&thread, false);
         }
-        Ok((stop, eof))
+        Ok((stop, eof, bound))
     }
 
+    #[cfg(test)]
     pub(super) async fn reapply_shell_intent(
         &self,
         execution: &str,
         handle: &ShellHandle,
     ) -> Result<(), ApiError> {
-        let (stop, eof) = self.shell_start_intent(execution, true).await?;
+        self.reapply_shell_intent_with_foreground(execution, handle, false)
+            .await
+            .map(|_| ())
+    }
+
+    pub(super) async fn reapply_shell_intent_with_foreground(
+        &self,
+        execution: &str,
+        handle: &ShellHandle,
+        foreground: bool,
+    ) -> Result<bool, ApiError> {
+        let (stop, eof, bound) = self
+            .shell_start_with_foreground(execution, true, foreground)
+            .await?;
         if stop || self.stop.is_cancelled() {
             if self.stop.is_cancelled() {
                 handle.stop();
-                return Ok(());
+                return Ok(bound);
             }
             let owners: Vec<_> = self
                 .runtime_operations
@@ -1716,12 +1806,12 @@ impl Control {
                     let result = owner.borrow().clone();
                     if let Some(result) = result {
                         if result.is_ok() {
-                            return Ok(());
+                            return Ok(bound);
                         }
                         break;
                     }
                     tokio::select! { biased;
-                        _ = self.stop.cancelled() => {handle.stop();return Ok(());},
+                        _ = self.stop.cancelled() => {handle.stop();return Ok(bound);},
                         changed = owner.changed() => if changed.is_err() {break;}
                     }
                 }
@@ -1730,7 +1820,7 @@ impl Control {
         } else if eof {
             handle.reapply_eof().await?;
         }
-        Ok(())
+        Ok(bound)
     }
 }
 
@@ -2257,7 +2347,7 @@ base_url="http://127.0.0.1:1"
         };
         // Poll the production wait handler before submitting the mutation.
         let (result, _) = tokio::join!(biased;
-            control.runtime_events_wait(wait(30_000), CancellationToken::new()),
+            control.runtime_events_wait("test-events", wait(30_000), CancellationToken::new()),
             request(create(Some(parent.clone()))),
         );
         let page = result.unwrap();
@@ -3159,7 +3249,7 @@ base_url="http://127.0.0.1:1"
                 let pending = tokio::spawn(async move {
                     if delivery_only {
                         control
-                            .runtime_events_wait(args, CancellationToken::new())
+                            .runtime_events_wait("test-events", args, CancellationToken::new())
                             .await
                             .unwrap()
                     } else {

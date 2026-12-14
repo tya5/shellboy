@@ -1754,8 +1754,8 @@ async fn a_run_shell_refused_for_descriptor_headroom_is_a_typed_tool_error_and_s
 #[tokio::test]
 async fn a_reported_running_shell_can_be_backgrounded_immediately() {
     crate::test_watchdog::watchdog("running shell foreground publication", async {
-        for wire in [false, true] {
-        let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
+        for (wire, mixed) in [(false, false), (true, false), (false, true)] {
+        let (root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
         let snapshot = ready(&control, &accepted).await;
         let turn = snapshot.turn.clone();
         control.store.database.call(move |db| {
@@ -1765,6 +1765,7 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
             db.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)VALUES('publication-group','publication-attempt',?1,'running','now')", [turn])?;
             db.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)VALUES('publication-group','publication-call',0,'shell','{}','pending')", [])?;
             db.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)VALUES('publication-group','other-call',1,'shell','{}','pending')", [])?;
+            db.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)VALUES('publication-group','replacement-call',2,'shell','{}','pending')", [])?;
             Ok(())
             }).await.unwrap();
         let slot = control.live.register_or_nudge_driver(
@@ -1818,18 +1819,9 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
         assert_eq!(detail["held_by"], json!({"kind":"run_completion"}));
         {
             let busy = control.live.test_drivers().lock().await;
-            let acquisition_pending = control.live.test_hold_acquisition_pending.notified();
-            tokio::pin!(acquisition_pending);
-            acquisition_pending.as_mut().enable();
-            let read = control.request(message_get.clone());
-            tokio::pin!(read);
-            tokio::select! {
-                _ = &mut acquisition_pending => {},
-                reply = &mut read => panic!("hold read completed while the registry was busy: {reply:?}"),
-            }
-            drop(busy);
-            let detail = read.await.result.unwrap();
+            let detail = control.request(message_get.clone()).await.result.unwrap();
             assert_eq!(detail["held_by"], json!({"kind":"foreground_shell","execution_id":execution}));
+            drop(busy);
         }
         let events = |cursor, thread_id| Request::new("observe-placement",
             Command::EventsWait(crate::protocol::EventsWaitArgs { execution_thread_id: None,
@@ -1845,13 +1837,60 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
                     named_request_fence: None,
             }));
         let cursor = control.request(events(None, snapshot.thread.clone())).await.result.unwrap()["change_cursor"].as_str().unwrap().to_owned();
+        let history_wait = |timeout_ms| crate::protocol::EventsWaitArgs {
+            change_cursor: Some(cursor.clone()),
+            thread_ids: vec![snapshot.thread.clone()],
+            timeout_ms,
+            include_text: false,
+            include_reasoning_activity: false,
+            include_output: false,
+            history_thread_ids: vec![snapshot.thread.clone()],
+            execution_thread_id: None,
+            named_request_recipient: None,
+            named_request_fence: None,
+            history_display: true,
+        };
+        let wait = history_wait(60_000);
+        let (admitted, ready) = tokio::sync::oneshot::channel();
+        let (deliver, resume) = tokio::sync::oneshot::channel();
+        assert!(control.events_wait_admission.lock().unwrap().replace(
+            crate::control::EventsWaitAdmission { args: wait.clone(), admitted, resume: Some(resume) },
+        ).is_none());
+        let mut offer = tokio::spawn({
+            let control = control.clone();
+            async move { control.request(Request::new("observe-hold-offer", Command::EventsWait(wait))).await.result.unwrap() }
+        });
+        tokio::select! {
+            result = ready => result.unwrap(),
+            result = &mut offer => panic!("scoped wait returned before Background: {result:?}"),
+        }
+        let tui = SelectedHoldWitness::attach(&owner, &control, root.path(), &snapshot.thread, wire).await;
+        let mut reads = Vec::new();
+        for (id, pinned) in [("queued-before-release", false), ("pinned-before-release", true)] {
+            let (ready, paused) = tokio::sync::oneshot::channel();
+            let (resume, release) = std::sync::mpsc::channel();
+            control.store.history_read_boundaries.lock().unwrap().push(super::super::db::HistoryReadBoundary {
+                operation_id: id.into(), ready, resume: release,
+            });
+            let request = Request::new(id, Command::HistoryWindow(serde_json::from_value(json!({
+                "thread_id": snapshot.thread, "before": 0, "after": 0, "items": false, "include_observation": true, "include_placement": pinned
+            })).unwrap()));
+            let control = control.clone();
+            let read = tokio::spawn(async move { control.request(request).await.result.unwrap() });
+            paused.await.unwrap();
+            reads.push((resume, read));
+        }
+        if mixed {
+            let changed = control.request(Request::new(format!("{}:mixed-title", owner.operation_epoch.current()), Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                thread_id: Some(snapshot.thread.clone()), title: Some("Mixed pending and ordinary facts".into()), ..Default::default()
+            })))).await;
+            assert!(changed.ok, "{:?}", changed.error);
+        }
         let accepted = if wire {
-            let wrong = control.request(Request::new(format!("{}:stale", owner.operation_epoch.current()), Command::ShellBackground(crate::protocol::ExecutionTarget { execution_id: "stale".into() }))).await;
-            assert_eq!(wrong.error.unwrap().details.unwrap()["reason"], "execution_not_found");
             let request = Request::new(format!("{}:background", owner.operation_epoch.current()), Command::ShellBackground(crate::protocol::ExecutionTarget { execution_id: execution.clone() }));
             let response = control.request(request.clone()).await;
-            let replayed = control.request(request).await;
-            assert_eq!(replayed.result, response.result);
+            let repeated = control.request(Request::new(format!("{}:fresh-background", owner.operation_epoch.current()), Command::ShellBackground(crate::protocol::ExecutionTarget {execution_id: execution.clone()}))).await;
+            assert_eq!(repeated.result.unwrap(), json!({"execution_id":execution,"requested":false}));
             response.result.ok_or_else(|| response.error.unwrap())
         } else {
             control.background(&snapshot.thread, None).await
@@ -1863,10 +1902,35 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
             assert!(futures_util::poll!(shell.as_mut()).is_pending());
             control.background(&snapshot.thread, None).await.unwrap();
         }
+        deliver.send(()).unwrap();
+        let offered = offer.await.unwrap();
+        let hold = &offered["changes"][0]["pending_hold"];
+        assert_eq!(hold["coverage"], if mixed { "lost" } else { "complete" }, "{offered}");
+        let (resume, read) = reads.remove(0);
+        resume.send(()).unwrap();
+        let window = read.await.unwrap();
+        let (resume, read) = reads.remove(0);
+        resume.send(()).unwrap();
+        let pre = read.await.unwrap();
+        let prior = pre["observation"]["pending"]["items"].as_array().unwrap();
+        assert!(prior.iter().any(|item| item["message_id"] == pending["message_id"] && item["held_by"] == json!({"kind":"foreground_shell","execution_id":execution})));
+        if !mixed { assert!(pre["observation"]["read_sequence"].as_u64().unwrap() < hold["read_sequence"].as_u64().unwrap()); }
+        if mixed { assert!(offered["changes"][0]["thread_facts_seq"].is_u64(), "{offered}"); }
+        tui.check_release(wire, mixed).await;
+        let accepted_items = window["observation"]["pending"]["items"].as_array().unwrap();
+        if !mixed { assert_eq!(hold["items"], Value::Array(accepted_items.iter().map(|item| json!({
+            "message_id": item["message_id"], "held_by": item["held_by"]
+        })).collect())); }
+        let pending_id = &pending["message_id"];
+        assert!(accepted_items.iter().any(|item| item["message_id"] == *pending_id && item["held_by"].is_null()));
+        let repeat = control.request(Request::new("observe-no-replay", Command::EventsWait(crate::protocol::EventsWaitArgs {
+            change_cursor: Some(offered["change_cursor"].as_str().unwrap().into()), ..history_wait(0)
+        }))).await.result.unwrap();
+        assert!(repeat["changes"].as_array().unwrap().iter().all(|change| change.get("pending_hold").is_none()));
         if first_admitted {
             let unrelated = control.request(events(Some(cursor.clone()), "other-thread".into())).await.result.unwrap();
             assert!(unrelated.get("shell_placement_changes").is_none());
-            let hint = control.request(events(Some(cursor), snapshot.thread.clone())).await.result.unwrap();
+            let hint = control.request(events(Some(cursor.clone()), snapshot.thread.clone())).await.result.unwrap();
             assert_eq!(hint["status"], "changed");
             let placements = hint["shell_placement_changes"].as_array().unwrap();
             assert_eq!(placements.len(), 1);
@@ -1882,6 +1946,44 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
         assert!(halt);
         assert_eq!(result, json!({"status":"running","execution_id":execution,"reason":"shell_backgrounded","cancel_remaining_calls":true}));
         save_tool_result(&control, &snapshot, "publication-group", "publication-call", result).await.unwrap();
+        let mut replacement_cursor = control.request(events(None, snapshot.thread.clone())).await.result.unwrap()["change_cursor"].as_str().unwrap().to_owned();
+        let replacement = run_shell(control.clone(), &snapshot, &slot, "publication-group", "replacement-call", serde_json::from_value(json!({"command":"cat","stdin_open":true})).unwrap());
+        tokio::pin!(replacement);
+        let first_wait = crate::protocol::EventsWaitArgs { change_cursor: Some(replacement_cursor.clone()), ..history_wait(30000) };
+        let ready = control.observe_events_wait_admission(first_wait.clone());
+        let mut observe = tokio::spawn({
+            let control = control.clone();
+            async move { control.request(Request::new("observe-replacement-bind", Command::EventsWait(first_wait))).await.result.unwrap() }
+        });
+        ready.await.unwrap();
+        loop {
+            let page = tokio::select! {
+                page = &mut observe => page.unwrap(),
+                result = &mut replacement => panic!("replacement ended before bind observation: {result:?}"),
+            };
+            replacement_cursor = page["change_cursor"].as_str().unwrap().to_owned();
+            if page["changes"].as_array().unwrap().iter().any(|change| change["thread_id"] == snapshot.thread && change.get("pending_hold").is_some()) {
+                break;
+            }
+            assert_eq!(page["status"], "changed", "{page}");
+            // Enroll the next page before polling the call again.
+            let wait = crate::protocol::EventsWaitArgs { change_cursor: Some(replacement_cursor.clone()), ..history_wait(30000) };
+            let ready = control.observe_events_wait_admission(wait.clone());
+            observe = tokio::spawn({
+                let control = control.clone();
+                async move { control.request(Request::new("observe-replacement-bind", Command::EventsWait(wait))).await.result.unwrap() }
+            });
+            ready.await.unwrap();
+        };
+        let page = control.request(Request::new("replacement-identity", Command::ShellList(serde_json::from_value(json!({"thread_id":snapshot.thread,"state":"running"})).unwrap()))).await.result.unwrap();
+        let replacement_id = page["items"].as_array().unwrap().iter().find(|row| row["foreground"] == true).expect("committed bind identifies the replacement")["execution_id"].as_str().unwrap().to_owned();
+        assert_ne!(replacement_id, execution);
+        let stale = control.request(Request::new(format!("{}:stale-exact", owner.operation_epoch.current()), Command::ShellBackground(crate::protocol::ExecutionTarget { execution_id: execution.clone() }))).await;
+        assert_eq!(stale.error.unwrap().details.unwrap()["reason"], "not_foreground");
+        let replacement_fact = control.request(Request::new("replacement-still-foreground", Command::ShellGet(crate::protocol::ExecutionTarget { execution_id: replacement_id }))).await.result.unwrap();
+        assert_eq!(replacement_fact["foreground"], true);
+        control.background(&snapshot.thread, None).await.unwrap();
+        replacement.await.unwrap();
         control.store.database.call(move |db| {
             let (body, shell): (String, String) = db.query_row("SELECT json_extract(n.payload_json,'$.item.output'),s.state FROM tool_result r JOIN node n ON n.id=r.node_id JOIN shell_execution s ON s.id=?1 WHERE r.group_id='publication-group' AND r.call_id='publication-call'", [&execution], |row| Ok((row.get(0)?,row.get(1)?)))?;
             let saved: Value = serde_json::from_str(&body).unwrap();
@@ -3668,7 +3770,6 @@ async fn selected_reply_adoption_cut(limited: bool, large: bool) {
                     sha256: crate::digest::sha256_hex(painted),
                 }),
             },
-            control.message_holds(),
             "reply-cut-witness",
             false,
             tokio_util::sync::CancellationToken::new(),
@@ -3919,7 +4020,6 @@ async fn selected_reply_replacement_fences_late_adoption() {
                 sha256: crate::digest::sha256_hex(b"obsolete"),
             }),
         },
-        control.message_holds(),
         "reply-replacement-witness",
         false,
         tokio_util::sync::CancellationToken::new(),
@@ -4025,7 +4125,7 @@ async fn selected_reply_stop_saves_the_painted_reply_without_a_live_successor() 
         serde_json::from_value(json!({"thread_id":snapshot.thread,"display":{},"before":0,"after":0,"painted":{
             "instance_id":control.store.instance_id,"thread_id":snapshot.thread,"reply_id":reply_id,
             "start":0,"end":4,"sha256":crate::digest::sha256_hex(b"live")
-        }})).unwrap(), control.message_holds(), "reply-stop-witness", false, tokio_util::sync::CancellationToken::new())
+        }})).unwrap(), "reply-stop-witness", false, tokio_util::sync::CancellationToken::new())
     };
     assert_eq!(observe().await.unwrap().result["painted"]["state"], "live");
     control
@@ -4048,4 +4148,251 @@ async fn selected_reply_stop_saves_the_painted_reply_without_a_live_successor() 
     assert_eq!(after["tail_node_id"], reply_id);
     drop(snapshot);
     close(control, owner).await;
+}
+
+#[cfg(unix)]
+type HoldUiUpdate =
+    shellboy_tui::ui_update::UiUpdate<ApiError, crate::shared::content_filter::ContentFilterFacts>;
+
+#[cfg(unix)]
+struct SelectedHoldWitness {
+    ui: shellboy_tui::ui::UiState<crate::tui_terminal::Native>,
+    actions: shellboy_tui::action_channel::ActionSender<crate::client_operation::ClientOperation>,
+    updates: tokio::sync::mpsc::Receiver<
+        shellboy_tui::ui_update::UiUpdate<
+            ApiError,
+            crate::shared::content_filter::ContentFilterFacts,
+        >,
+    >,
+    waits: tokio::sync::mpsc::Receiver<crate::ipc::Invocation>,
+    dispatch: tokio::sync::mpsc::Sender<crate::ipc::Invocation>,
+    reads: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    delayed: Option<crate::ipc::Invocation>,
+    late: Option<HoldUiUpdate>,
+    client: tokio::task::JoinHandle<Result<(), ApiError>>,
+    server: crate::ipc::LocalServer,
+}
+
+#[cfg(unix)]
+impl SelectedHoldWitness {
+    async fn attach(
+        owner: &DataOwner,
+        control: &Arc<Control>,
+        cwd: &std::path::Path,
+        thread: &str,
+        covered: bool,
+    ) -> Self {
+        use crate::ipc::{Invocation, LocalServer};
+        use shellboy_tui::ui_update::UiUpdate;
+        use tokio::sync::mpsc;
+        let (rpc, mut calls) = mpsc::channel::<Invocation>(16);
+        let server = LocalServer::bind(owner, rpc).await.unwrap();
+        let (dispatch, requests) = mpsc::channel(16);
+        tokio::spawn(control.clone().serve(requests));
+        let (report, waits) = mpsc::channel(4);
+        let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+        tokio::spawn({
+            let dispatch = dispatch.clone();
+            let reads = reads.clone();
+            let thread = thread.to_owned();
+            async move {
+                while let Some(call) = calls.recv().await {
+                    match &call.request.command {
+                        Command::EventsWait(args)
+                            if args.change_cursor.is_some()
+                                && args.history_thread_ids.contains(&thread) =>
+                        {
+                            if report.send(call).await.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                        Command::HistoryPendingCohort(_) => {
+                            reads.lock().unwrap().push("pending-only")
+                        }
+                        Command::HistoryWindow(_)
+                        | Command::ConversationObserve(_)
+                        | Command::ThreadGet(_)
+                        | Command::MessageGet(_)
+                        | Command::HistoryReceived(_) => {
+                            reads.lock().unwrap().push(call.request.command.name())
+                        }
+                        _ => {}
+                    }
+                    if dispatch.send(call).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        let welcome = crate::ipc::probe_selected(&owner.loaded.data_dir)
+            .await
+            .unwrap()
+            .unwrap();
+        let loaded = crate::config::LoadedConfig {
+            config_path: owner.loaded.config_path.clone(),
+            data_dir: owner.loaded.data_dir.clone(),
+            config: owner.loaded.config.clone(),
+        };
+        let (actions, receive) = shellboy_tui::action_channel::channel(16);
+        let (updates, source) = std::sync::mpsc::sync_channel(128);
+        let (forward, incoming) = mpsc::channel(128);
+        tokio::task::spawn_blocking(move || {
+            while let Ok(update) = source.recv() {
+                if forward.blocking_send(update).is_err() {
+                    break;
+                }
+            }
+        });
+        let client = tokio::spawn(crate::tui_client::run_attached(
+            loaded,
+            welcome,
+            cwd.into(),
+            receive,
+            updates,
+        ));
+        let mut witness = Self {
+            ui: shellboy_tui::ui::UiState::new(control.store.config.as_ref(), cwd.into()),
+            actions,
+            updates: incoming,
+            waits,
+            dispatch,
+            reads,
+            delayed: None,
+            late: None,
+            client,
+            server,
+        };
+        for action in witness.ui.select_thread(thread.into()) {
+            witness.actions.try_send(action).unwrap();
+        }
+        loop {
+            let update = witness.updates.recv().await.unwrap();
+            let selected =
+                matches!(&update, UiUpdate::CurrentView {thread_id, ..} if thread_id == thread);
+            witness.ui.apply(update);
+            if selected {
+                break;
+            }
+        }
+        let first = witness.waits.recv().await.unwrap();
+        witness.open_queue();
+        let screen = witness.screen();
+        assert!(
+            screen.contains("fresh queued input")
+                && screen.contains("Waiting for foreground shell"),
+            "{screen}"
+        );
+        // Let a real selected window finish its saved read, but leave the
+        // earlier WAL result in flight to the renderer during Background.
+        witness
+            .actions
+            .try_send(shellboy_tui::ui_action::UiAction::LoadHistory {
+                thread_id: thread.into(),
+                generation: witness.ui.view().generation,
+                before_cursor: None,
+            })
+            .unwrap();
+        loop {
+            let update = witness.updates.recv().await.unwrap();
+            if matches!(&update, UiUpdate::History {thread_id, ..} if thread_id == thread) {
+                witness.late = Some(update);
+                break;
+            }
+            witness.ui.apply(update);
+        }
+        witness.reads.lock().unwrap().clear();
+        if covered {
+            let Command::EventsWait(args) = &first.request.command else {
+                unreachable!()
+            };
+            let admitted = control.observe_events_wait_admission(args.clone());
+            witness.dispatch.send(first).await.unwrap();
+            admitted.await.unwrap();
+        } else {
+            // A real wait with a pre-release cursor, but no admitted recipient
+            // at commit, gets loss rather than a retained cohort image.
+            witness.delayed = Some(first);
+        }
+        witness
+    }
+
+    fn open_queue(&mut self) {
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        for code in "/queue".chars().map(KeyCode::Char).chain([KeyCode::Enter]) {
+            for action in self
+                .ui
+                .event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
+            {
+                self.actions.try_send(action).unwrap();
+            }
+        }
+    }
+
+    fn screen(&mut self) -> String {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        terminal
+            .draw(|frame| shellboy_tui::ui::draw(frame, &mut self.ui))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        buffer
+            .content
+            .chunks(120)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    async fn check_release(mut self, covered: bool, mixed: bool) {
+        if let Some(wait) = self.delayed.take() {
+            self.dispatch.send(wait).await.unwrap();
+        }
+        let mut painted = false;
+        while self.delayed.is_none() || !painted {
+            tokio::select! {
+                update = self.updates.recv(), if !painted => {
+                    self.ui.apply(update.unwrap());
+                    let screen = self.screen();
+                    painted = screen.contains("fresh queued input") && !screen.contains("Waiting for foreground shell");
+                }
+                wait = self.waits.recv(), if self.delayed.is_none() => self.delayed = Some(wait.unwrap()),
+            }
+        }
+        let screen = self.screen();
+        assert!(
+            screen.contains("fresh queued input")
+                && !screen.contains("Waiting for foreground shell"),
+            "{screen}"
+        );
+        let reads = self.reads.lock().unwrap().clone();
+        if mixed {
+            assert_eq!(
+                reads.iter().filter(|read| **read == "pending-only").count(),
+                1,
+                "{reads:?}"
+            );
+        } else {
+            assert_eq!(
+                &*reads,
+                if covered {
+                    &[][..]
+                } else {
+                    &["pending-only"][..]
+                }
+            );
+        }
+        self.ui.apply(self.late.take().unwrap());
+        let screen = self.screen();
+        assert!(
+            screen.contains("fresh queued input")
+                && !screen.contains("Waiting for foreground shell"),
+            "late History repainted the hold: {screen}"
+        );
+        self.actions
+            .try_send(shellboy_tui::ui_action::UiAction::Quit)
+            .unwrap();
+        (&mut self.client).await.unwrap().unwrap();
+        self.server.shutdown().await.unwrap();
+    }
 }

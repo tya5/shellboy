@@ -964,7 +964,9 @@ where
                     thread: thread.clone(),
                     generation: *generation,
                     epoch: selection.progress_epoch,
-                    known: known_submissions.get(thread).cloned().unwrap_or_default(),
+                    // Without a scoped baseline, the ordinary wait still refreshes pending.
+                    unscoped_pending: matches!(selected_history, SelectedHistory::AwaitingBaseline)
+                        .then(|| known_submissions.get(thread).cloned().unwrap_or_default()),
                     ids: crate::queue_model::next_ids(&mut pending, thread),
                 };
                 read_workers.spawn(refresh::facts::<H>(
@@ -3118,7 +3120,7 @@ where
                         let resync = saved_events::schedule_reload(&page, &mut browser);
                         // Saved facts stay current even without a scoped History cursor.
                         if let Some(thread) = selection.active_thread.as_ref()
-                            && (resync || page.config_changed || page.changes.iter().any(|change| &change.thread_id == thread))
+                            && (resync || page.config_changed || page.changes.iter().any(|change| &change.thread_id == thread && change.thread_facts_seq.is_some()))
                         {
                             let thread = thread.clone();
                             selection.changed(&thread);
@@ -3201,8 +3203,9 @@ where
                                 let stop = selection.cancel.clone();
                                 let sender = updates.worker();
                                 let width = render_width;
+                                let known = known_submissions.get(&thread).cloned().unwrap_or_default();
                                 selected_history = SelectedHistory::Applying(Box::pin(async move {
-                                    apply_selected_event_page::<H>(&sender, &thread, generation, language, width, page, revision, stop).await
+                                    apply_selected_event_page::<H>(&sender, &thread, generation, language, width, page, revision, stop, crate::selected_history::Owner::<H>::new(event_directory, event_instance), &known).await
                                 }));
                             }
                             Err(error) if H::error_code(&error) == ErrorCode::CursorExpired => {
@@ -3220,6 +3223,7 @@ where
                     }
                     Err(event) => {
                         let (thread, _) = preview_scope.as_ref().expect("guarded selected Thread");
+                        crate::queue_model::retire_submissions(&mut known_submissions, &event.settled_submissions);
                         event.request_reads(|request| match request {
                             SelectedPageRead::Preview => selected_preview_dirty = true,
                             SelectedPageRead::Baseline => {

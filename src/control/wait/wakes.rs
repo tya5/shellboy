@@ -1,4 +1,5 @@
 //! Owner-local, coalescing invalidations. The registry never stores predicate values.
+use shellboy_protocol::event_reply::PendingHoldUpdate;
 use shellboy_protocol::{history_reply::SelectedHistoryImage, thread_reply::ActiveThreadSummary};
 use std::{
     collections::{HashMap, HashSet},
@@ -74,6 +75,7 @@ struct Cursor {
         u64,
         Arc<shellboy_protocol::event_reply::NamedRequestChanges>,
     )>,
+    pending_hold: Option<(u64, Arc<PendingHoldUpdate>)>,
 }
 
 #[derive(Eq, Hash, PartialEq)]
@@ -244,6 +246,7 @@ impl Wakes {
     pub(in crate::control) fn history_audience(
         &self,
         thread: &str,
+        pending_hold: bool,
         qualify: impl Fn(u64, bool, &[String], bool) -> Option<u64>,
     ) -> HistoryAudience {
         let index = self.0.lock().unwrap();
@@ -252,8 +255,11 @@ impl Wakes {
                 .cursors
                 .iter()
                 .filter_map(|(&id, cursor)| {
-                    if cursor.history.is_some()
-                        || !cursor.history_threads.iter().any(|key| key == thread)
+                    if (if pending_hold {
+                        cursor.pending_hold.is_some()
+                    } else {
+                        cursor.history.is_some()
+                    }) || !cursor.history_threads.iter().any(|key| key == thread)
                     {
                         return None;
                     }
@@ -359,6 +365,30 @@ impl Wakes {
         }
     }
 
+    pub(in crate::control) fn offer_pending_hold(
+        &self,
+        audience: HistoryAudience,
+        seq: u64,
+        image: Arc<PendingHoldUpdate>,
+        qualifies: impl Fn(u64, u64, bool, &[String], bool) -> bool,
+    ) {
+        let mut index = self.0.lock().unwrap();
+        for (id, edition, _) in audience.0 {
+            if let Some(cursor) = index.cursors.get_mut(&id)
+                && cursor.pending_hold.is_none()
+                && qualifies(
+                    edition,
+                    cursor.after,
+                    cursor.text,
+                    &cursor.change_filter,
+                    cursor.include_output,
+                )
+            {
+                cursor.pending_hold = Some((seq, image.clone()));
+            }
+        }
+    }
+
     pub(crate) fn publish(&self, keys: impl IntoIterator<Item = Key>) {
         self.publish_clock(keys, 0, 0);
     }
@@ -447,6 +477,7 @@ impl Subscription {
                 include_output: args.include_output,
                 history: None,
                 named_request: None,
+                pending_hold: None,
             },
         );
     }
@@ -457,6 +488,16 @@ impl Subscription {
         let index = self.wakes.0.lock().unwrap();
         let (at, image) = index.cursors.get(&self.id)?.execution.as_ref()?;
         (*at == seq).then(|| Arc::clone(image))
+    }
+    pub(in crate::control) fn take_pending_hold(&self) -> Option<(u64, Arc<PendingHoldUpdate>)> {
+        self.wakes
+            .0
+            .lock()
+            .unwrap()
+            .cursors
+            .get_mut(&self.id)?
+            .pending_hold
+            .take()
     }
 
     pub(in crate::control) fn take_history(&self) -> Option<(u64, Arc<SelectedHistoryImage>)> {

@@ -195,6 +195,8 @@ pub enum Command {
     HistoryList(HistoryListArgs),
     #[serde(rename = "history.window")]
     HistoryWindow(HistoryWindowArgs),
+    #[serde(rename = "history.pending_cohort")]
+    HistoryPendingCohort(HistoryPendingCohortArgs),
     #[serde(rename = "conversation.observe")]
     ConversationObserve(ConversationObserveArgs),
     #[serde(rename = "history.recall")]
@@ -376,6 +378,7 @@ impl Command {
             Self::EventsWait(_) => "events.wait",
             Self::HistoryList(_) => "history.list",
             Self::HistoryWindow(_) => "history.window",
+            Self::HistoryPendingCohort(_) => "history.pending_cohort",
             Self::ConversationObserve(_) => "conversation.observe",
             Self::HistoryRecall(_) => "history.recall",
             Self::HistoryReceived(_) => "history.received",
@@ -486,6 +489,7 @@ impl Command {
             | Self::TurnGet(_)
             | Self::TurnList(_)
             | Self::HistoryList(_)
+            | Self::HistoryPendingCohort(_)
             | Self::HistoryWindow(_)
             | Self::ConversationObserve(_)
             | Self::HistoryRecall(_)

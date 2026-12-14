@@ -108,6 +108,9 @@ pub(super) fn resume_recovery_turn_with_retry_tx(
          WHERE id=?1 AND generation=?4 AND state='recovery_wait'",
         params![turn, state, reason, generation],
     )?;
+    if changed == 1 {
+        tx.execute("DELETE FROM turn_foreground_hold WHERE turn_id=?1", [turn])?;
+    }
     // The caller rolls back the receipt batch if the transition writes no row.
     Ok(changed == 1)
 }
@@ -391,7 +394,7 @@ pub(crate) fn admit_run_stop_tx(
     tx: &rusqlite::Transaction<'_>,
     run: &str,
     admission: RunStopAdmission<'_>,
-) -> Result<(), StorageError> {
+) -> Result<bool, StorageError> {
     let (reason, hold_at) = match admission {
         RunStopAdmission::Explicit { at } => (Some("explicit_stop"), Some(at)),
         // Drain preserves a prior explicit reason; accepted receipts are settled
@@ -401,11 +404,12 @@ pub(crate) fn admit_run_stop_tx(
     };
     tx.execute("UPDATE run SET state='stopping',stop_reason=COALESCE(?2,stop_reason) WHERE id=?1 AND state='live'",params![run,reason])?;
     tx.execute("UPDATE turn SET generation=generation+1 WHERE run_id=?1 AND state IN ('preparing','running','waiting','recovery_wait')",[run])?;
+    let retired = tx.execute("DELETE FROM turn_foreground_hold WHERE turn_id IN (SELECT id FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting','recovery_wait'))", [run])?;
     super::attachment_delivery::hold_run_tx(tx, run)?;
     if let Some(at) = hold_at {
         tx.execute("UPDATE receipt SET state='held',hold_reason='stopping',updated_at=?2 WHERE run_id=?1 AND state='accepted'",params![run,at])?;
     }
-    Ok(())
+    Ok(retired != 0)
 }
 
 #[cfg(test)]
@@ -512,6 +516,7 @@ pub(crate) fn interrupt_previous_work(
 ) -> Result<RepairReport, StorageError> {
     use crate::diagnostics::RecoveryStage;
     let settlement_started = std::time::Instant::now();
+    super::foreground_hold::clear_previous_owner(tx)?;
     let preserved = super::usage_limit_retry::preserved_runs(tx, preserve_usage_waits)?;
     tx.execute(
         "DELETE FROM app_meta WHERE key >= 'compact.automatic_active.' AND key < 'compact.automatic_active/'",
@@ -563,6 +568,7 @@ pub(super) fn finish_drained_shutdown(
     tx: &rusqlite::Transaction<'_>,
     preserve_usage_waits: bool,
 ) -> Result<(), StorageError> {
+    super::foreground_hold::clear_previous_owner(tx)?;
     let preserved = super::usage_limit_retry::preserved_runs(tx, preserve_usage_waits)?;
     tx.execute("UPDATE attachment_delivery SET status='held' WHERE status='accepted' AND (target_run_id IS NOT NULL OR json_extract(origin_json,'$.kind')='shell')",[])?;
     tx.execute("UPDATE run SET state='stopped',stop_settlement_failure=NULL,ended_at=?1,stop_reason=COALESCE(stop_reason,'app_shutdown') WHERE state IN ('live','stopping') AND id NOT IN (SELECT value FROM json_each(?2))",params![now(),preserved])?;
