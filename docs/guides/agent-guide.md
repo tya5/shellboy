@@ -1791,7 +1791,9 @@ is still eligible), not before. If over 128 held messages need admission, that
 one retry leaves the Run parked for another manual retry. Set
 `[recovery] auto_retry_usage_limit = false` to keep recovery manual. Other
 conversations sharing the connection may be blocked locally until reset;
-changing only the model on that connection does not evade its cooldown. Do
+changing only the model on that connection does not evade its cooldown. Only
+an explicit human retry can check for an early provider reset; a retry from
+the model’s shell still respects the cooldown. Do
 not automatically switch provider or model. The in-memory cooldown gate is
 separate and is discarded at owner restart.
 

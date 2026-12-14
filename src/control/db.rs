@@ -4023,10 +4023,11 @@ fn retry_run(
             "Run has no recoverable Turn",
         ));
     };
-    resume_run_tx(
+    resume_run_with_source_tx(
         tx,
         (&details.thread_id, id, &turn, generation),
         actor(caller),
+        caller.is_none(),
         now,
     )
     .map_err(StorageError::into_api_error)?;
@@ -4059,7 +4060,22 @@ pub(super) fn resume_run_tx(
     actor: Value,
     now: &str,
 ) -> std::result::Result<(), StorageError> {
-    if !super::state::resume_recovery_turn_tx(tx, thread, run, turn, generation, now)? {
+    resume_run_with_source_tx(tx, (thread, run, turn, generation), actor, false, now)
+}
+
+fn resume_run_with_source_tx(
+    tx: &Transaction<'_>,
+    (thread, run, turn, generation): (&str, &str, &str, i64),
+    actor: Value,
+    human_retry: bool,
+    now: &str,
+) -> std::result::Result<(), StorageError> {
+    if !super::state::resume_recovery_turn_with_retry_tx(
+        tx,
+        (thread, run, turn, generation),
+        human_retry,
+        now,
+    )? {
         return Err(error(ErrorCode::InvalidState, "Run has no recoverable Turn").into());
     }
     super::context::record_fact(

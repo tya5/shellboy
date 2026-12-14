@@ -148,7 +148,7 @@ impl HttpModelClient {
         if cancel.is_cancelled() {
             return Err(cancelled().into());
         }
-        match self.reserve_rate_admission(None)? {
+        match self.reserve_rate_admission(UsageLimitAdmission::RespectSaved)? {
             RateReservation::Ready(admission) => Ok((admission, 0)),
             RateReservation::Waiting(waiter) => {
                 let started = tokio::time::Instant::now();
@@ -180,7 +180,7 @@ impl HttpModelClient {
                     || self.prepare_response(request, thread),
                     cancel,
                     events,
-                    None,
+                    UsageLimitAdmission::RespectSaved,
                     extras,
                 )
                 .await
@@ -214,13 +214,13 @@ impl HttpModelClient {
         prepared: Result<PreparedResponse, ModelError>,
         cancel: CancellationToken,
         events: Option<mpsc::Sender<ObservedEvent>>,
-        bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
+        policy: UsageLimitAdmission,
     ) -> Result<ModelResponse, AttemptFailure> {
         self.response_inner(
             || prepared,
             cancel,
             events.map(Events::Observed),
-            bypass_usage_limit,
+            policy,
             BodyExtras::Inference,
         )
         .await
@@ -231,22 +231,19 @@ impl HttpModelClient {
         prepare: impl FnOnce() -> Result<PreparedResponse, ModelError> + Send,
         cancel: CancellationToken,
         events: Option<Events>,
-        bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
+        policy: UsageLimitAdmission,
         extras: BodyExtras,
     ) -> Result<ModelResponse, AttemptFailure> {
         if cancel.is_cancelled() {
             return Err(cancelled().into());
         }
-        // Only a driver-authorized, budgeted retry may bypass the shared block.
-        if let Some(active) = self.active_usage_limit() {
-            let is_scheduled_retry = bypass_usage_limit.is_some_and(|expected| {
-                active.kind == expected.kind
-                    && active.resets_at == expected.resets_at
-                    && active.limit_window_minutes == expected.limit_window_minutes
-            });
-            if !is_scheduled_retry {
-                return Err(crate::model::usage_limit::error(active).into());
-            }
+        let saved_limit = self.observed_usage_limit();
+        if let Some(saved) = saved_limit
+            && !policy.permits(saved.fact)
+        {
+            let mut fact = saved.fact;
+            fact.locally_blocked = true;
+            return Err(crate::model::usage_limit::error(fact).into());
         }
         let mut deadline = Deadline::new(
             ApiEndpoint::Responses,
@@ -276,7 +273,7 @@ impl HttpModelClient {
             )
             .await;
         if result.is_ok()
-            && let Some(expected) = bypass_usage_limit
+            && let Some(expected) = saved_limit
         {
             self.clear_usage_limit_if(expected);
         }
@@ -287,7 +284,10 @@ impl HttpModelClient {
             })
             .map_err(|mut failure| {
                 if let Some(fact) = failure.error.usage_limit.as_deref().copied() {
-                    self.remember_usage_limit(fact);
+                    self.remember_usage_limit(
+                        fact,
+                        matches!(policy, UsageLimitAdmission::HumanRetry),
+                    );
                 }
                 if let Some(raw) = &mut failure.raw_response {
                     crate::usage::normalize_response(raw);

@@ -42,6 +42,15 @@ pub(super) fn resume_recovery_turn_tx(
     generation: i64,
     at: &str,
 ) -> Result<bool, StorageError> {
+    resume_recovery_turn_with_retry_tx(tx, (thread, run, turn, generation), false, at)
+}
+
+pub(super) fn resume_recovery_turn_with_retry_tx(
+    tx: &rusqlite::Transaction<'_>,
+    (thread, run, turn, generation): (&str, &str, &str, i64),
+    human_retry: bool,
+    at: &str,
+) -> Result<bool, StorageError> {
     use super::usage_limit_retry as usage;
     let reason: Option<Option<String>> = tx
         .query_row(
@@ -88,10 +97,10 @@ pub(super) fn resume_recovery_turn_tx(
         } else {
             (
                 "preparing",
-                parsed
-                    .as_ref()
-                    .and_then(usage::consumed)
-                    .map(usage::consumed_only),
+                usage::admitted_metadata(
+                    parsed.as_ref().and_then(usage::consumed),
+                    human_retry.then(|| generation + 1),
+                ),
             )
         };
     let changed = tx.execute(

@@ -1,3 +1,4 @@
+use super::super::UsageLimitAdmission::RespectSaved;
 use super::*;
 use crate::{config::Connection, model::response_request};
 use serde_json::json;
@@ -617,10 +618,10 @@ async fn usage_limit_slots_are_connection_bounded_shared_and_expire_on_tokio_clo
         chrono::Utc::now(),
     )
     .unwrap();
-    one.remember_usage_limit(fact);
+    one.remember_usage_limit(fact, false);
     let mut earlier = fact;
     earlier.resets_at -= 3000;
-    one.remember_usage_limit(earlier);
+    one.remember_usage_limit(earlier, false);
     assert_eq!(one.active_usage_limit().unwrap().resets_at, fact.resets_at);
     assert!(clients.get("unconfigured").is_err());
     assert!(
@@ -644,13 +645,14 @@ async fn usage_limit_slots_are_connection_bounded_shared_and_expire_on_tokio_clo
     tokio::time::advance(std::time::Duration::from_secs(2)).await;
     assert!(one.active_usage_limit().is_none());
 
-    one.remember_usage_limit(fact);
+    one.remember_usage_limit(fact, false);
+    let saved = one.observed_usage_limit().unwrap();
     let mut newer = fact;
     newer.resets_at += 60;
-    one.remember_usage_limit(newer);
-    one.clear_usage_limit_if(fact);
+    one.remember_usage_limit(newer, false);
+    one.clear_usage_limit_if(saved);
     assert_eq!(one.active_usage_limit().unwrap().resets_at, newer.resets_at);
-    one.clear_usage_limit_if(newer);
+    one.clear_usage_limit_if(one.observed_usage_limit().unwrap());
     assert!(one.active_usage_limit().is_none());
 }
 
@@ -903,7 +905,7 @@ async fn success_headers_release_the_probe_while_the_body_is_still_streaming() {
         "probe permit released at success headers",
         async || {
             matches!(
-                client.reserve_rate_admission(None),
+                client.reserve_rate_admission(RespectSaved),
                 Ok(super::super::RateReservation::Ready(_))
             )
             .then_some(())
@@ -928,7 +930,8 @@ async fn queued_waiter_deferred_by_usage_limit_reports_the_limit() {
         Some(std::time::Duration::from_secs(30)),
         client.rate_gate.generation(),
     );
-    let Ok(super::super::RateReservation::Waiting(waiter)) = client.reserve_rate_admission(None)
+    let Ok(super::super::RateReservation::Waiting(waiter)) =
+        client.reserve_rate_admission(RespectSaved)
     else {
         panic!("expected a queued waiter")
     };
@@ -940,14 +943,14 @@ async fn queued_waiter_deferred_by_usage_limit_reports_the_limit() {
         chrono::Utc::now(),
     )
     .unwrap();
-    client.remember_usage_limit(fact);
+    client.remember_usage_limit(fact, false);
     client.rate_gate.throttle(
         Some(std::time::Duration::from_secs(3600)),
         client.rate_gate.generation(),
     );
     let result = queued.await.unwrap();
     assert_eq!(result.as_ref().err().unwrap().kind, "rate_limit_deferred");
-    match client.admission_after_wait(result, None).unwrap() {
+    match client.admission_after_wait(result, RespectSaved).unwrap() {
         super::super::RateAdmission::QuotaBlocked(blocked) => {
             assert_eq!(blocked.resets_at, fact.resets_at)
         }
@@ -963,7 +966,11 @@ async fn queued_waiter_deferred_by_usage_limit_reports_the_limit() {
     )
     .unwrap();
     let error = ModelError::new("rate_limit_deferred", "x");
-    assert!(plain.admission_after_wait(Err(error), None).is_err());
+    assert!(
+        plain
+            .admission_after_wait(Err(error), RespectSaved)
+            .is_err()
+    );
 }
 
 #[tokio::test]
@@ -1101,7 +1108,8 @@ async fn live_connections_admission_wait_preserves_lease_endpoint_and_wire_gener
         Some(std::time::Duration::from_secs(30)),
         client.rate_gate.generation(),
     );
-    let RateReservation::Waiting(waiter) = client.reserve_rate_admission(None).unwrap() else {
+    let RateReservation::Waiting(waiter) = client.reserve_rate_admission(RespectSaved).unwrap()
+    else {
         panic!("cooldown must queue admission")
     };
     config.connections.get_mut("fixture").unwrap().base_url = "http://127.0.0.1:2/v1".into();
@@ -1114,7 +1122,7 @@ async fn live_connections_admission_wait_preserves_lease_endpoint_and_wire_gener
     owner.adopt(&config);
     tokio::time::advance(std::time::Duration::from_secs(31)).await;
     let admitted = client
-        .admission_after_wait(waiter.wait(&CancellationToken::new()).await, None)
+        .admission_after_wait(waiter.wait(&CancellationToken::new()).await, RespectSaved)
         .unwrap();
     assert!(matches!(admitted, RateAdmission::Lease(_)));
     let selected = run.get("fixture").unwrap();

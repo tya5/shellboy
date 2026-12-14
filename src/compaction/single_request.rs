@@ -735,6 +735,7 @@ impl Compactor {
                         connection,
                         kind: AttemptKind::Summary,
                         run: request_run,
+                        human_retry: false,
                         adapt_after_transient: false,
                     },
                     &mut caller,

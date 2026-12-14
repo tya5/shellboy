@@ -797,8 +797,12 @@ Before deleting, use F8's “会話 | 削除影響” (deletion impact) to inspe
 ### Recovery without token guesses
 
 For a saved `usage_limit_reached` reset, Core retries once at the reset,
-or when it next starts if the reset passed while it was offline. It does not
-resend early. If more than 128 held messages need admission, the one retry
+or when it next starts if the reset passed while it was offline. Core does not
+automatically resend early. If the provider lifts the limit ahead of schedule,
+use `shellboy run retry`, Studio Retry, or TUI `/retry`. The explicit human
+retry can reach the provider despite the local block. A new limit answer
+replaces the saved limit; success clears the block for the connection.
+If more than 128 held messages need admission, the scheduled retry
 still leaves the Run parked for another manual retry. To keep recovery manual,
 set `auto_retry_usage_limit = false` under `[recovery]` and restart Core.
 

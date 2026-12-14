@@ -1726,6 +1726,79 @@ async fn explicit_usage_limit_recovers_without_resend_blocks_other_thread_and_ex
 }
 
 #[tokio::test]
+async fn human_retry_usage_limit_observes_early_reset_and_unblocks_the_connection() {
+    let mut f = Fixture::new(0, 60_000, 120_000).await;
+    let reset = chrono::Utc::now().timestamp() + 3600;
+    let limit = |resets_at| {
+        Reply::http(
+            429,
+            "application/json",
+            &json!({
+                "error": {"type": "usage_limit_reached", "resets_at": resets_at}
+            })
+            .to_string(),
+            "",
+        )
+    };
+    f.incoming().await.reply.send(limit(reset)).ok().unwrap();
+    assert_eq!(f.settled().await, "recovery_wait");
+    let original = f.accepted.clone();
+
+    usage_limit_new_conversation(&mut f).await;
+    assert_eq!(f.settled().await, "recovery_wait");
+    assert_eq!(
+        fixture_request_log_lines(&f),
+        1,
+        "another Thread stays blocked"
+    );
+    f.accepted = original;
+    let retry = Command::RunRetry(RunRetryArgs::exact(f.accepted.run_id.clone().unwrap()));
+    request(&f.control, retry.clone()).await;
+    let replacement = reset - 1800;
+    f.incoming()
+        .await
+        .reply
+        .send(limit(replacement))
+        .ok()
+        .unwrap();
+    assert_eq!(f.settled().await, "recovery_wait");
+    let original = f.accepted.clone();
+    usage_limit_new_conversation(&mut f).await;
+    assert_eq!(f.settled().await, "recovery_wait");
+    let blocked = request(
+        &f.control,
+        Command::RunGet(RunTarget {
+            run_id: f.accepted.run_id.clone().unwrap(),
+        }),
+    )
+    .await;
+    let fact = &blocked["context"]["recovery_reason"]["details"]["usage_limit"];
+    assert_eq!(fact["resets_at"], replacement);
+    assert_eq!(fact["locally_blocked"], true);
+    assert_eq!(fixture_request_log_lines(&f), 2);
+
+    f.accepted = original;
+    request(&f.control, retry).await;
+    f.incoming()
+        .await
+        .reply
+        .send(Reply::success())
+        .ok()
+        .unwrap();
+    assert_eq!(f.settled().await, "completed");
+    usage_limit_new_conversation(&mut f).await;
+    f.incoming()
+        .await
+        .reply
+        .send(Reply::success())
+        .ok()
+        .unwrap();
+    assert_eq!(f.settled().await, "completed");
+    assert_eq!(fixture_request_log_lines(&f), 4);
+    f.close().await;
+}
+
+#[tokio::test]
 async fn short_explicit_usage_limit_keeps_the_normal_retry_schedule() {
     let mut f = Fixture::new(8, 60_000, 120_000).await;
     let reset = chrono::Utc::now().timestamp() + 30;
