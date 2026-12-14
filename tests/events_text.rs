@@ -1123,13 +1123,14 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
         send(&control, &thread, "go").await;
         let provider = fixture.next_request().await;
         let mut at = cursor(&poll(&control, None, &[&thread], 0).await);
-        let observe = |painted: Option<PaintedReply>, anchor_offset| {
+        let observe = |painted: Option<PaintedReply>, anchor_offset, node_id: Option<String>| {
             Command::ConversationObserve(ConversationObserveArgs {
                 display: Some(shellboy::protocol::SelectedDisplayArgs { anchor_offset }),
                 thread_id: thread.clone(),
                 observe_node_ids: Vec::new(),
                 ordinal: None,
-                node_id: painted.as_ref().map(|painted| painted.reply_id.clone()),
+                node_id: node_id
+                    .or_else(|| painted.as_ref().map(|painted| painted.reply_id.clone())),
                 expect_node_id: None,
                 before: 3,
                 after: if painted.is_some() { 1 } else { 0 },
@@ -1178,6 +1179,10 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
                 break;
             }
         }
+        assert!(
+            !published.is_empty(),
+            "the crossing delta must publish a prefix"
+        );
         assert!(crossing.starts_with(&published));
         assert!(
             published.len() < crossing.len(),
@@ -1187,7 +1192,7 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
         let end = painted_prefix.len();
         let start = end - 64;
         let tail = &painted_prefix[start..end];
-        let live = request(&control, observe(None, None)).await;
+        let live = request(&control, observe(None, None, None)).await;
         assert_eq!(live["live"]["end"], end);
         let reply_id = live["live"]["reply_id"].as_str().unwrap().to_owned();
         let painted = PaintedReply {
@@ -1203,7 +1208,7 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
         };
         provider.complete(&format!("{prefix}{crossing} TERMINAL END"));
         settled(&control, &thread).await;
-        let committed = request(&control, observe(Some(painted), Some(start as u64))).await;
+        let committed = request(&control, observe(Some(painted), Some(start as u64), None)).await;
         assert_eq!(committed["painted"]["state"], "saved");
         assert_eq!(committed["painted"]["window_matches"], true);
         let rows = committed["window"]["items"].as_array().unwrap();
@@ -1212,6 +1217,17 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
             .position(|item| item["node_id"] == reply_id)
             .unwrap();
         assert_eq!(rows[index + 1]["node_id"], committed["tail_node_id"]);
+        let overflow_id = rows[index + 1]["node_id"].as_str().unwrap();
+        let beginning = request(&control, observe(None, Some(0), Some(overflow_id.into()))).await;
+        let first_page = beginning["display"].as_array().unwrap().last().unwrap()["text"]
+            .as_str()
+            .unwrap();
+        let expected = format!("{} TERMINAL END", &crossing[published.len()..]);
+        assert!(!first_page.is_empty());
+        assert!(
+            expected.starts_with(first_page),
+            "overflow must start at the next unpublished byte"
+        );
         let display = committed["display"].as_array().unwrap();
         assert!(display[index]["text"].as_str().unwrap().contains(tail));
         assert!(
