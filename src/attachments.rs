@@ -168,6 +168,25 @@ pub struct PlannedAttachment {
     pub managed_id: Option<String>,
 }
 impl PlannedAttachment {
+    pub(crate) fn observe_file(
+        path: PathBuf,
+        kind: AttachmentKind,
+        observed_bytes: Option<u64>,
+        limit: u64,
+    ) -> Self {
+        let content_hash = open_attachment(&path, limit)
+            .and_then(|(file, size)| read_attachment(file, size))
+            .ok()
+            .map(|(_, observation)| observation.hash);
+        Self {
+            path,
+            kind,
+            observed_bytes,
+            content_hash,
+            managed_id: None,
+        }
+    }
+
     pub fn source_element(&self, attachment_id: &str) -> Value {
         json!({"type":"attachment_ref","attachment_id":attachment_id,"path":self.path,"content_hash":self.content_hash})
     }
@@ -479,7 +498,6 @@ impl AttachmentService {
         let limit = self.config.limits.attachment_request_bytes;
         let file_limit = self.config.limits.attachment_file_bytes;
         let deadline = self.deadline();
-        let cache = self.cache.clone();
         let planned = self
             .workers
             .execute(deadline, cancel, move || {
@@ -514,15 +532,9 @@ impl AttachmentService {
                     total = total
                         .checked_add(bytes.filter(|bytes| *bytes <= file_limit).unwrap_or(0))
                         .ok_or_else(|| io_error("Attachment byte count overflow"))?;
-                    result.push(PlannedAttachment {
-                        path: path.clone(),
-                        kind: file.kind,
-                        observed_bytes: bytes,
-                        content_hash: observe_attachment(&path, file_limit, false, &cache)
-                            .ok()
-                            .map(|evidence| evidence.observation().hash.clone()),
-                        managed_id: None,
-                    });
+                    result.push(PlannedAttachment::observe_file(
+                        path, file.kind, bytes, file_limit,
+                    ));
                 }
                 if total > limit {
                     return Err(ApiError::new(
