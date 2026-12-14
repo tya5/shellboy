@@ -1120,6 +1120,7 @@ impl ChangeClock {
                 output_limit: None,
             }),
             |display| kept.append.image(db, &kept.thread, &kept.node, display),
+            None,
         );
     }
 

@@ -179,10 +179,8 @@ pub(super) async fn apply_event_page<H: Host>(
     let ends = page.attempt_ends.unwrap_or_default();
     let resync = page.status == EventsWaitStatus::ResyncRequired || page.retention_changed;
     let mut gap = resync;
-    let facts_changed = resync
-        || page.config_changed
-        || page.changes.iter().any(|change| change.thread_id == thread)
-        || ends.iter().any(|end| end.thread_id == thread);
+    // Shared saved notices belong to the owner-wide facts wait.
+    let facts_changed = resync || ends.iter().any(|end| end.thread_id == thread);
     let mut covered_reply = None;
     if !gap {
         for change in page
