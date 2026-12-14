@@ -1806,8 +1806,11 @@ is not execution state. Null IDs in a
 successful image mean absence; a missing, deleted or oversized image cannot
 establish an idle baseline.
 
-Continue on the same `events.wait` cursor with `execution_thread_id` included
-in the explicit `thread_ids` filter. `execution_change` is either `current`
+Continue on the same `events.wait` cursor with `execution_thread_id` set to
+the selected Thread. An omitted or empty `thread_ids` filter still delivers
+ordinary events for all Threads; execution demand does not narrow changes,
+live text, or output. A nonempty `thread_ids` filter must include the selected
+Thread. `execution_change` is either `current`
 with a complete replacement `execution` or a scoped `gap` naming the exact
 Thread. A missing extension is not an idle image. Repair a gap, ordinary
 resync or owner change with one fresh exact opt-in `thread.get`. The owner
