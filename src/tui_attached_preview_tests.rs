@@ -656,7 +656,7 @@ async fn selected_reply_handoff(
             }})));
         } else {
         provider.raw(sse(&json!({"type":"response.completed","response":{
-            "id":"native-reply", "status":"completed", "output":[{"type":"message", "role":"assistant",
+            "id":"native-reply", "status":"completed", "output":[{"type":"message", "role":"assistant", "id":"fixture-message",
                 "status":"completed", "content":[{"type":"output_text","text":text}]}]
         }})));
         }
