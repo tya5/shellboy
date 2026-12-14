@@ -648,7 +648,7 @@ pub fn fork_thread_kind(
     )
     .map_err(sql_error)?;
     tx.execute(
-        "INSERT INTO thread_replacement(thread_id,replacement_id) SELECT ?1,tr.replacement_id FROM thread_replacement tr JOIN replacement r ON r.id=tr.replacement_id JOIN thread_path p ON p.node_id=r.output_node_id AND p.thread_id=?1 WHERE tr.thread_id=?2",
+        "INSERT INTO thread_replacement(thread_id,replacement_id,pruned) SELECT ?1,tr.replacement_id,tr.pruned FROM thread_replacement tr JOIN replacement r ON r.id=tr.replacement_id JOIN thread_path p ON p.node_id=r.output_node_id AND p.thread_id=?1 WHERE tr.thread_id=?2",
         params![new_thread_id,args.thread_id],
     ).map_err(sql_error)?;
     tx.execute(

@@ -372,6 +372,12 @@ pub fn prune_thread(
                 [serde_json::to_string(chunk).expect("ids serialize")],
             )
             .map_err(sql_error)?;
+            // Every Thread linking a pruned replacement now holds pruned originals.
+            tx.execute(
+                "UPDATE thread_replacement SET pruned=1 WHERE pruned=0 AND replacement_id IN (SELECT r.id FROM replacement r JOIN json_each(?1) j ON j.value=r.id WHERE r.state='pruned')",
+                [serde_json::to_string(chunk).expect("ids serialize")],
+            )
+            .map_err(sql_error)?;
         }
         tx.execute(
             "UPDATE app_meta SET value=CAST(value AS INTEGER)+1 WHERE key='root_revision'",

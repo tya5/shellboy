@@ -306,9 +306,8 @@ const LAST_REQUEST: &str = "SELECT p.node_id FROM thread_path p WHERE p.thread_i
 // Only the one found request row is read.
 const REQUEST_PAYLOAD: &str =
     "SELECT CASE WHEN payload_bytes<=?2 THEN payload_json END FROM node WHERE id=?1";
-// Pruning is a deliberate, rare act: start from pruned replacements, not from
-// every replacement the Thread links.
-const PRUNED: &str = "SELECT EXISTS(SELECT 1 FROM replacement r INDEXED BY replacement_pruned CROSS JOIN thread_replacement tr WHERE r.state='pruned' AND tr.thread_id=?1 AND tr.replacement_id=r.id)";
+// The link owner answers by Thread: one seek into its pruned links.
+const PRUNED: &str = "SELECT EXISTS(SELECT 1 FROM thread_replacement INDEXED BY thread_replacement_pruned WHERE thread_id=?1 AND pruned=1)";
 
 /// The last user request at or before `upto`, searched `SCAN_ROWS` rows back.
 fn last_request(db: &Connection, thread: &str, upto: i64) -> Result<Option<Excerpt>, ApiError> {
@@ -476,8 +475,8 @@ pub fn branches(
             "branch limit must be in 1..=200",
         ));
     }
-    if !args.node_ids.is_empty() {
-        return page_marks(db, requested, &args.node_ids);
+    if let Some(nodes) = &args.node_ids {
+        return page_marks(db, requested, nodes);
     }
     let family = family(db, requested, Scope::Full)?;
     let revision = fingerprint(&family);
@@ -546,7 +545,7 @@ pub fn branches(
 pub const PAGE_NODES: usize = 200;
 
 #[derive(Serialize, JsonSchema)]
-struct PageMark {
+pub(crate) struct PageMark {
     node_id: String,
     /// Threads that leave the viewed path at this node.
     alternatives_count: u32,
@@ -555,67 +554,69 @@ struct PageMark {
     role: &'static str,
 }
 
+/// Branch marks for the named nodes of one History page.
 #[derive(Serialize, JsonSchema)]
-struct PageMarks {
+pub(crate) struct PageMarks {
     thread_id: String,
+    /// One entry per named node where a Thread leaves the path, in request order.
     marks: Vec<PageMark>,
-    /// More than `FAMILY_LIMIT` direct children: the later ones are not counted.
-    children_truncated: bool,
 }
 
-/// Branch marks for the named nodes of `thread`'s path (#669): the Thread's
-/// own divergence from its parent and each direct child's divergence from it,
-/// found by bisection point lookups. No payload, excerpt, run or prune fact is
-/// read, so the cost follows the page and the child count, not history size.
+// A Thread leaves the viewed path at node X (ordinal ?3 there) when its saved
+// path holds X at the same ordinal and its next node is not the viewed
+// Thread's next node. Candidates come from the node key: only Threads whose
+// path holds X, never every child or the family.
+const LEAVING_CHILDREN: &str = "SELECT count(*) FROM thread_path cp INDEXED BY thread_path_node JOIN thread c ON c.id=cp.thread_id WHERE cp.node_id=?1 AND cp.ordinal=?3 AND c.parent_thread_id=?2 AND c.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM thread_path cn, thread_path vn WHERE cn.thread_id=c.id AND cn.ordinal=?3+1 AND vn.thread_id=?2 AND vn.ordinal=?3+1 AND cn.node_id=vn.node_id)";
+const LEAVES_PARENT: &str = "SELECT EXISTS(SELECT 1 FROM thread_path pp WHERE pp.thread_id=?2 AND pp.ordinal=?3 AND pp.node_id=?1) AND NOT EXISTS(SELECT 1 FROM thread_path tn, thread_path pn WHERE tn.thread_id=?4 AND tn.ordinal=?3+1 AND pn.thread_id=?2 AND pn.ordinal=?3+1 AND tn.node_id=pn.node_id)";
+
+/// The Local marker owner for one History page (#669): every mark is found
+/// from the requested node keys with point lookups, so the read costs the
+/// page, not the history size or the number of children.
 fn page_marks(db: &Connection, thread: &str, nodes: &[String]) -> Result<Value, ApiError> {
     let (_, parent, _, _) = live_thread(db, thread)?.ok_or_else(not_found)?;
-    let wanted: HashSet<&str> = nodes.iter().map(String::as_str).collect();
-    let length = path_len(db, thread)?;
-    // (node, Threads leaving there, the viewed Thread itself leaves there)
-    let mut found: Vec<(String, u32, bool)> = Vec::new();
-    let mut leave = |child: &str, parent: &str, child_len, parent_len, own| {
-        let Some(end) = shared_end(db, child, parent, child_len, parent_len)? else {
-            return Ok::<_, ApiError>(());
-        };
-        let node = node_at(db, child, end)?.ok_or_else(|| {
-            ApiError::new(ErrorCode::InvalidState, "branch divergence node is missing")
-        })?;
-        if wanted.contains(node.as_str()) {
-            match found.iter_mut().find(|(id, ..)| *id == node) {
-                Some((_, count, fork)) => {
-                    *count += 1;
-                    *fork |= own;
-                }
-                None => found.push((node, 1, own)),
-            }
-        }
-        Ok(())
+    let parent = match parent.filter(|parent| parent != thread) {
+        Some(parent) if live_thread(db, &parent)?.is_some() => Some(parent),
+        _ => None,
     };
-    if let Some(parent) = parent.filter(|parent| parent != thread)
-        && live_thread(db, &parent)?.is_some()
-    {
-        let parent_len = path_len(db, &parent)?;
-        leave(thread, &parent, length, parent_len, true)?;
+    let mut position = db
+        .prepare_cached("SELECT ordinal FROM thread_path INDEXED BY thread_path_node WHERE node_id=?1 AND thread_id=?2")
+        .map_err(sql_error)?;
+    let mut leaving = db.prepare_cached(LEAVING_CHILDREN).map_err(sql_error)?;
+    let mut own = db.prepare_cached(LEAVES_PARENT).map_err(sql_error)?;
+    let mut seen = HashSet::new();
+    let mut marks = Vec::new();
+    for node in nodes {
+        if !seen.insert(node.as_str()) {
+            continue;
+        }
+        let Some(ordinal) = position
+            .query_row(params![node, thread], |r| r.get::<_, i64>(0))
+            .optional()
+            .map_err(sql_error)?
+        else {
+            continue;
+        };
+        let children: u32 = leaving
+            .query_row(params![node, thread, ordinal], |r| r.get(0))
+            .map_err(sql_error)?;
+        let fork = match &parent {
+            Some(parent) => own
+                .query_row(params![node, parent, ordinal, thread], |r| r.get::<_, bool>(0))
+                .map_err(sql_error)?,
+            None => false,
+        };
+        let count = children + u32::from(fork);
+        if count > 0 {
+            marks.push(PageMark {
+                node_id: node.clone(),
+                alternatives_count: count,
+                role: if fork { "fork" } else { "child" },
+            });
+        }
     }
-    let children = children(db, thread, FAMILY_LIMIT + 1)?;
-    let children_truncated = children.len() > FAMILY_LIMIT;
-    for (child, ..) in children.iter().take(FAMILY_LIMIT) {
-        let child_len = path_len(db, child)?;
-        leave(child, thread, child_len, length, false)?;
-    }
-    let marks = nodes
-        .iter()
-        .filter_map(|node| found.iter().find(|(id, ..)| id == node))
-        .map(|(node_id, count, fork)| PageMark {
-            node_id: node_id.clone(),
-            alternatives_count: *count,
-            role: if *fork { "fork" } else { "child" },
-        })
-        .collect();
     serde_json::to_value(PageMarks {
         thread_id: thread.into(),
         marks,
-        children_truncated,
     })
     .map_err(|_| ApiError::new(ErrorCode::InvalidState, "branch marks are not serializable"))
 }

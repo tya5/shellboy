@@ -149,7 +149,18 @@ impl Fixture {
             thread_id: Some(thread.into()),
             limit,
             cursor,
-            node_ids: Vec::new(),
+            node_ids: None,
+        }))
+        .await
+    }
+}
+impl Fixture {
+    async fn page_marks(&self, thread: &str, nodes: &[&str]) -> Result<Value, ApiError> {
+        self.run(Command::ThreadBranches(ThreadBranchesArgs {
+            thread_id: Some(thread.into()),
+            limit: 50,
+            cursor: None,
+            node_ids: Some(nodes.iter().map(|node| (*node).to_owned()).collect()),
         }))
         .await
     }
@@ -361,4 +372,67 @@ async fn a_moved_fork_leaves_its_family_and_a_detached_fork_becomes_its_own_root
     let alone = f.branches(&forked, 50, None).await.unwrap();
     assert_eq!(alone["root_thread_id"], forked.as_str());
     assert_eq!(alone["family_threads"], 1);
+}
+
+// Studio marks a conversation page from this read (#669): only the named
+// nodes, the viewed Thread's own fork point and its direct children's points.
+#[tokio::test]
+async fn page_read_marks_the_named_nodes_from_real_forks() {
+    let f = Fixture::new([conversation(10), n_path(10)].concat()).await;
+    let first = f.fork("T", "n4").await;
+    f.fork("T", "n4").await;
+    f.fork("T", "n8").await;
+    let grandchild = f.fork(&first, "n2").await;
+    let page = f.page_marks("T", &["n2", "n4", "n8", "n10"]).await.unwrap();
+    assert_eq!(
+        page["marks"],
+        serde_json::json!([
+            {"node_id": "n4", "alternatives_count": 2, "role": "child"},
+            {"node_id": "n8", "alternatives_count": 1, "role": "child"},
+        ])
+    );
+    let own = f.page_marks(&first, &["n2", "n4"]).await.unwrap();
+    assert_eq!(
+        own["marks"],
+        serde_json::json!([
+            {"node_id": "n2", "alternatives_count": 1, "role": "child"},
+            {"node_id": "n4", "alternatives_count": 1, "role": "fork"},
+        ])
+    );
+    assert_eq!(
+        f.page_marks(&grandchild, &["n2"]).await.unwrap()["marks"][0]["role"],
+        "fork"
+    );
+    let too_many: Vec<String> = (0..=200).map(|i| format!("n{i}")).collect();
+    let refused = f
+        .run(Command::ThreadBranches(ThreadBranchesArgs {
+            thread_id: Some("T".into()),
+            limit: 50,
+            cursor: None,
+            node_ids: Some(too_many),
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidArgument);
+}
+
+// A month of history: a long selected path whose visible page holds fork
+// points. The page read returns the marks for that page only (#669).
+#[tokio::test]
+async fn page_read_on_a_month_scale_path_marks_the_visible_page() {
+    let f = Fixture::new([conversation(4000), n_path(4000)].concat()).await;
+    f.fork("T", "n3950").await;
+    f.fork("T", "n3950").await;
+    f.fork("T", "n3990").await;
+    f.fork("T", "n12").await;
+    let page: Vec<String> = (3801..=4000).map(|i| format!("n{i}")).collect();
+    let page: Vec<&str> = page.iter().map(String::as_str).collect();
+    let value = f.page_marks("T", &page).await.unwrap();
+    assert_eq!(
+        value["marks"],
+        serde_json::json!([
+            {"node_id": "n3950", "alternatives_count": 2, "role": "child"},
+            {"node_id": "n3990", "alternatives_count": 1, "role": "child"},
+        ])
+    );
 }

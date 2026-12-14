@@ -67,8 +67,8 @@ pub(crate) fn write(tx: &Transaction<'_>, thread: &str, import: Import) -> Resul
             // Import lineage must never become a candidate for summary reuse.
             tx.execute("INSERT INTO replacement(id,output_node_id,input_key,format_version,prompt_version,state,created_at) VALUES(?1,?2,?1,'import','import',?3,?4)", params![group_id,id,group.state,node.provenance.created_at]).map_err(sql_error)?;
             tx.execute(
-                "INSERT INTO thread_replacement(thread_id,replacement_id) VALUES(?1,?2)",
-                params![thread, group_id],
+                "INSERT INTO thread_replacement(thread_id,replacement_id,pruned) VALUES(?1,?2,?3='pruned')",
+                params![thread, group_id, group.state],
             )
             .map_err(sql_error)?;
             for source in group
