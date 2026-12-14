@@ -102,7 +102,9 @@ impl Selection {
         self.generations.insert(thread, generation);
     }
     pub fn sent(&mut self, thread: &str, draft: &str) {
-        if self.active_draft.as_deref() == Some(draft) {
+        if self.active_draft.as_deref() == Some(draft)
+            && self.active_thread.as_deref() != Some(thread)
+        {
             self.active_thread = Some(thread.to_owned());
             self.refresh();
         }
@@ -121,5 +123,24 @@ impl Selection {
         self.active_thread.as_deref() == Some(thread)
             && epoch == self.progress_epoch
             && self.generations.get(thread) == Some(&generation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Selection;
+
+    #[test]
+    fn another_send_from_the_same_draft_keeps_selected_activity_qualified() {
+        let mut selected = Selection::default();
+        selected.activate_draft("draft".into());
+        selected.sent("thread", "draft");
+        selected.changed("thread");
+        let read_epoch = selected.progress_epoch;
+        // The save may finish after the owner notice that scheduled this read.
+        selected.sent("thread", "draft");
+        assert!(selected.accepts("thread", 0, read_epoch));
+        selected.select_thread("another".into(), 1);
+        assert!(!selected.accepts("thread", 0, read_epoch));
     }
 }
