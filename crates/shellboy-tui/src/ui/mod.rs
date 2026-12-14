@@ -1056,7 +1056,7 @@ impl<H: Host> UiState<H> {
 
         let history_trace = self.history_trace_before(&update);
         let retains = update.needs_retention();
-        self.apply_inner(update);
+        self.apply_inner(update, true);
         self.record_history_trace(history_trace);
         self.retention_pending |= retains;
         if !self.batching_updates {
@@ -1146,9 +1146,17 @@ impl<H: Host> UiState<H> {
             return;
         };
         let history_trace = self.history_trace_before(&history);
+        // A saved selected-History cut proves the compose basis even if its
+        // preview or placement is no longer the one on screen.
+        if let Some(cut) = &reply
+            && cut.history_fence.is_some()
+            && self.view().matches(&thread, generation)
+        {
+            view.install_draft_basis(*selection_revision, cut.ticket);
+            self.dirty = true;
+        }
         if *read_revision < view.delivery_read_revision
             || *selection_revision < view.selection_revision
-            || *selection_revision < view.draft_selection_revision()
         {
             if let Some(facts) = tool_facts
                 && let Some(view) = self.view_for(&thread, generation)
@@ -1253,10 +1261,10 @@ impl<H: Host> UiState<H> {
             view.install_pending(read_revision, pending);
             self.dirty = true;
         } else {
-            self.apply_inner(history);
+            self.apply_inner(history, false);
         }
         if let Some(received) = received {
-            self.apply_inner(*received);
+            self.apply_inner(*received, false);
         }
         if let Some(observation) = tool_facts
             && let Some(view) = self.view_for(&thread, generation)
@@ -1271,7 +1279,9 @@ impl<H: Host> UiState<H> {
             view.finish_reply_cut(*cut);
             view.publish_reply_viewport();
             if let Some((fence, tail)) = history_fence {
-                view.install_current_history(draft_basis, fence, tail, ticket);
+                if view.selection_revision == draft_basis {
+                    view.install_history_fence(fence, tail);
+                }
             }
             if let Some(ticket) = ticket {
                 view.reply_demand
@@ -1292,7 +1302,7 @@ impl<H: Host> UiState<H> {
         }
         self.dirty = true;
     }
-    fn apply_inner(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>) {
+    fn apply_inner(&mut self, update: UiUpdate<H::Error, H::ContentFilterFacts>, standalone: bool) {
         let language = H::language(&self.config);
         if let UiUpdate::SelectedPreview {
             thread_id,
@@ -2087,6 +2097,9 @@ impl<H: Host> UiState<H> {
                 let Some(view) = self.view_for(&thread_id, generation) else {
                     return;
                 };
+                if standalone && !append {
+                    view.install_draft_basis(selection_revision, None);
+                }
                 if read_revision < view.delivery_read_revision {
                     return;
                 }
@@ -2099,9 +2112,6 @@ impl<H: Host> UiState<H> {
                     total_nodes,
                 ) {
                     return;
-                }
-                if !append {
-                    view.install_draft_basis(selection_revision, None);
                 }
                 view.delivery_read_revision = read_revision;
                 view.install_pending(read_revision, pending);
@@ -2291,12 +2301,15 @@ impl<H: Host> UiState<H> {
             } => {
                 let language = H::language(&self.config);
                 let selected = self.view().matches(&thread_id, generation);
+                if let Some(view) = self.view_for(&thread_id, generation) {
+                    if history_ticket.is_some() || view_revision.is_none() {
+                        view.fail_draft_basis(history_ticket);
+                        self.dirty = true;
+                    }
+                }
                 if let Some(view) = self.view_for(&thread_id, generation).filter(|v| {
                     view_revision.is_none_or(|revision| revision == v.navigation.view_revision)
                 }) {
-                    if let Some(ticket) = history_ticket {
-                        view.settle_draft_history(ticket, false);
-                    }
                     if view_revision.is_none() && view.navigation.request().is_some() {
                         // A background refresh failure does not own the in-flight window read.
                         view.status = message.clone();
@@ -2338,6 +2351,13 @@ impl<H: Host> UiState<H> {
                 total_nodes,
                 anchor,
             } => {
+                if let Some(ticket) = compose_ticket
+                    && self.view().matches(&thread_id, generation)
+                {
+                    self.view()
+                        .install_draft_basis(selection_revision, Some(ticket));
+                    self.dirty = true;
+                }
                 if let Some(view) = self.view_for(&thread_id, generation).filter(|v| {
                     v.navigation.view_revision == view_revision
                         && selection_revision >= v.selection_revision
@@ -2346,9 +2366,6 @@ impl<H: Host> UiState<H> {
                                 && selection_revision == v.selection_revision))
                 }) {
                     if read_revision >= view.delivery_read_revision {
-                        if let Some(ticket) = compose_ticket {
-                            view.install_draft_basis(selection_revision, Some(ticket));
-                        }
                         view.delivery_read_revision = read_revision;
                         view.install_pending(read_revision, pending);
                     }
@@ -3243,7 +3260,6 @@ impl<H: Host> UiState<H> {
         let view = self.active_view_mut();
         view.generation = generation;
         view.reply_demand = Arc::default();
-        view.current_draft_basis = 0;
         view.reply_demand.lock().expect("reply demand mutex").wake();
         view.activity = Default::default();
         view.live_work.accept(None, Instant::now());
@@ -3513,10 +3529,10 @@ impl<H: Host> UiState<H> {
         }
     }
     fn send_current(&mut self) -> Vec<UiAction<H::ClientOperation>> {
-        if self.view().composer.reply.is_none() {
-            match self.view().draft_history_refusal() {
-                Some(crate::ui_update::ComposeHistoryRefusal::Pending) => return vec![],
-                Some(crate::ui_update::ComposeHistoryRefusal::Failed) => {
+        let selection_revision = if self.view().composer.reply.is_none() {
+            match self.view().draft_selection_revision() {
+                Err(crate::ui_update::ComposeHistoryRefusal::Pending) => return vec![],
+                Err(crate::ui_update::ComposeHistoryRefusal::Failed) => {
                     let view = self.active_view_mut();
                     let Some(thread) = view.thread_id.clone() else {
                         return vec![];
@@ -3530,9 +3546,11 @@ impl<H: Host> UiState<H> {
                         .into_iter()
                         .collect();
                 }
-                None => {}
+                Ok(revision) => revision,
             }
-        }
+        } else {
+            0 // Reply commands do not use the draft selection precondition.
+        };
         self.refresh_connection_defaults();
         // The next submission ends the "right after the rewind" undo offer.
         self.rewind_undo = None;
@@ -3647,7 +3665,7 @@ impl<H: Host> UiState<H> {
         }
         vec![UiAction::Send {
             generation: view.generation,
-            selection_revision: view.draft_selection_revision(),
+            selection_revision,
             snapshot,
             reply_scope: Arc::downgrade(&view.reply_demand),
             draft_id: draft.draft_id,
@@ -5532,7 +5550,7 @@ fn draw_input<H: Host>(
         .border_set(text_width::glyphs::border(popup::ASCII_BORDER))
         .border_style(Style::default().fg(state.palette.muted()));
     if state.view().composer.reply.is_none()
-        && let Some(refusal) = state.view().draft_history_refusal()
+        && let Err(refusal) = state.view().draft_selection_revision()
     {
         let language = H::language(&state.config);
         border = border.title(match refusal {
@@ -8207,13 +8225,93 @@ mod tool_refresh_tests {
         assert!(ui.view().draft_history_ready());
         let navigation = ui.view().navigation.view_revision;
         ui.apply(history_window(navigation, 4, 4, None));
-        assert_eq!(ui.view().draft_selection_revision(), 3);
+        assert!(matches!(ui.view().draft_selection_revision(), Ok(3)));
         let screen = render(&mut ui);
         assert!(!screen.contains("History unavailable; Enter to restore"));
         assert!(screen.contains("Paused at the earlier reply"));
         assert_eq!(ui.view().navigation.anchor, anchor);
         assert!(!ui.view().navigation.follow());
         assert!(!ui.submit().is_empty());
+    }
+
+    #[test]
+    fn recovery_basis_survives_scrolling_while_history_is_in_flight() {
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        ui.view_mut().navigation.request_tail();
+        let nodes = vec![reply_node("anchor", &"A long reply\n".repeat(80))];
+        history(&mut ui, nodes.clone());
+        let activity = crate::activity_model::ActivitySnapshot {
+            phase: shellboy_protocol::activity::ActivityPhase::Recovery,
+            run_id: Some("run".into()),
+            ..Default::default()
+        };
+        let ticket = {
+            let mut demand = ui.view().reply_demand.lock().unwrap();
+            demand.observe_recovery(&activity);
+            demand.ticket().0
+        };
+        let before = ui.view().reply_viewport();
+        let generation = ui.view().generation;
+        let mut update = reply_frame(&ui, 1, None, None, None, nodes);
+        let UiUpdate::CurrentView { reply, history, .. } = &mut update else {
+            unreachable!()
+        };
+        let cut = reply.as_mut().unwrap();
+        cut.ticket = Some(ticket);
+        cut.history_fence = Some(("current".into(), None));
+        assert_eq!(cut.viewport, before);
+        let UiUpdate::History {
+            selection_revision, ..
+        } = history.as_mut()
+        else {
+            unreachable!()
+        };
+        *selection_revision = 7;
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+        ui.scroll(-3);
+        let scrolled = ui.view().reply_viewport();
+        assert_ne!(scrolled, before);
+        ui.insert("new instruction", false);
+        assert!(ui.submit().is_empty());
+        ui.apply(update);
+        assert_eq!(ui.view().reply_viewport(), scrolled);
+        assert!(ui.submit().iter().any(|action| matches!(action, UiAction::Send { generation: sent, selection_revision: 7, .. } if *sent == generation)));
+    }
+
+    #[test]
+    fn reselect_does_not_send_before_the_selected_history_basis_arrives() {
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        let saved = |generation, selection_revision| UiUpdate::History {
+            thread_id: "t".into(),
+            generation,
+            selection_revision,
+            pending: Default::default(),
+            read_revision: selection_revision,
+            nodes: vec![],
+            before_cursor: None,
+            append: false,
+            first_ordinal: 0,
+            total_nodes: 0,
+        };
+        let old_generation = ui.view().generation;
+        ui.apply(saved(old_generation, 7));
+        ui.insert("keep this draft", false);
+        ui.select_thread("other".into());
+        ui.select_thread("t".into());
+        assert!(ui.submit().is_empty());
+        ui.apply(saved(old_generation, 7));
+        assert!(ui.submit().is_empty());
+        ui.apply(saved(ui.view().generation, 8));
+        assert!(ui.submit().iter().any(|action| matches!(
+            action,
+            UiAction::Send {
+                selection_revision: 8,
+                ..
+            }
+        )));
     }
 
     #[test]

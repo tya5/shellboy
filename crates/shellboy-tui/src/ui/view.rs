@@ -50,7 +50,6 @@ pub struct ThreadView<H: Host> {
     pub first_ordinal: u64,
     pub selection_revision: u64,
     // Current saved path for append admission; the viewport may remain on an older cut.
-    pub(super) current_draft_basis: u64,
     // Same-path retries add audit nodes without changing selection_revision.
     // Retain only the last accepted existing DB root-revision watermark.
     pub(super) received_revision: u64,
@@ -436,7 +435,6 @@ impl<H: Host> ThreadView<H> {
             before_cursor: None,
             first_ordinal: 0,
             selection_revision: 0,
-            current_draft_basis: 0,
             received_revision: 0,
             received_window_revision: None,
             total_nodes: 0,
@@ -776,48 +774,34 @@ impl<H: Host> ThreadView<H> {
         }
     }
 
-    pub(super) fn draft_selection_revision(&self) -> u64 {
-        self.current_draft_basis
-    }
-
-    pub(super) fn draft_history_refusal(&self) -> Option<crate::ui_update::ComposeHistoryRefusal> {
+    pub(super) fn draft_selection_revision(
+        &self,
+    ) -> Result<u64, crate::ui_update::ComposeHistoryRefusal> {
+        if self.thread_id.is_none() {
+            return Ok(0); // A new Thread has no saved selection precondition.
+        }
         self.reply_demand
             .lock()
             .expect("reply demand mutex")
-            .compose_history_refusal()
+            .compose_revision()
     }
 
     pub fn draft_history_ready(&self) -> bool {
-        self.draft_history_refusal().is_none()
+        self.draft_selection_revision().is_ok()
     }
 
-    pub(super) fn install_current_history(
-        &mut self,
-        revision: u64,
-        fence: String,
-        tail: Option<String>,
-        ticket: Option<u64>,
-    ) {
-        self.install_draft_basis(revision, ticket);
-        if self.selection_revision == revision {
-            self.install_history_fence(fence, tail);
-        }
-    }
-
-    pub(super) fn install_draft_basis(&mut self, revision: u64, ticket: Option<u64>) {
-        if revision >= self.current_draft_basis {
-            self.current_draft_basis = revision;
-            if let Some(ticket) = ticket {
-                self.settle_draft_history(ticket, true);
-            }
-        }
-    }
-
-    pub(super) fn settle_draft_history(&self, ticket: u64, accepted: bool) {
+    pub(super) fn install_draft_basis(&self, revision: u64, ticket: Option<u64>) {
         self.reply_demand
             .lock()
             .expect("reply demand mutex")
-            .settle_compose_history(ticket, accepted);
+            .accept_compose_history(revision, ticket);
+    }
+
+    pub(super) fn fail_draft_basis(&self, ticket: Option<u64>) {
+        self.reply_demand
+            .lock()
+            .expect("reply demand mutex")
+            .fail_compose_history(ticket);
     }
 
     pub(super) fn install_history_fence(&mut self, fence: String, tail: Option<String>) {

@@ -319,8 +319,10 @@ Starting and stopping shells are counted but not listed. No activity read uses a
 Recovery Activity can be displayed before its History refresh is installed.
 When a new recovery is observed, the selected-view owner requests a current
 History cut and keeps the draft editable but not submittable until that cut is
-installed. A paused or rebasing viewport may keep its older display cut;
-append admission uses the accepted current History basis instead. An older
+installed. The same compose state supplies readiness and the revision on Send.
+A saved History proof can settle it even if scrolling invalidated the display
+placement; viewport navigation never supplies a fallback revision. Reselecting
+a Thread waits for its selected History rather than sending with a default. An older
 cut or a preview-only reply does not release the composer. A failed current
 read shows the failure and retains the draft. Enter can request the existing
 History rebase to restore the basis without sending. A rebase that reads the

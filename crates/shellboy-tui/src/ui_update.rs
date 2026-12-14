@@ -73,6 +73,19 @@ pub(crate) enum ComposeHistoryRefusal {
     Failed,
 }
 
+#[derive(Debug)]
+enum ComposeAdmission {
+    Awaiting(Option<u64>),
+    Ready(u64),
+    Failed(Option<u64>),
+}
+
+impl Default for ComposeAdmission {
+    fn default() -> Self {
+        Self::Awaiting(None)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct SelectedReplyDemand {
     requested: u64,
@@ -81,7 +94,7 @@ pub struct SelectedReplyDemand {
     pub(crate) viewport: ReplyViewport,
     pub(crate) history_fence: Option<(String, u64)>,
     recovery: Option<(String, Option<String>, Option<String>)>,
-    compose_history: Option<(u64, ComposeHistoryRefusal)>,
+    compose: ComposeAdmission,
 }
 
 impl SelectedReplyDemand {
@@ -112,23 +125,36 @@ impl SelectedReplyDemand {
             return false;
         }
         self.wake();
-        self.compose_history = Some((self.requested, ComposeHistoryRefusal::Pending));
+        self.compose = ComposeAdmission::Awaiting(Some(self.requested));
         true
     }
 
-    pub(crate) fn compose_history_refusal(&self) -> Option<ComposeHistoryRefusal> {
-        self.compose_history.map(|(_, refusal)| refusal)
+    pub(crate) fn compose_revision(&self) -> Result<u64, ComposeHistoryRefusal> {
+        match self.compose {
+            ComposeAdmission::Ready(revision) => Ok(revision),
+            ComposeAdmission::Awaiting(_) => Err(ComposeHistoryRefusal::Pending),
+            ComposeAdmission::Failed(_) => Err(ComposeHistoryRefusal::Failed),
+        }
     }
 
-    pub(crate) fn settle_compose_history(&mut self, ticket: u64, accepted: bool) {
-        if let Some((required, refusal)) = &mut self.compose_history
-            && ticket >= *required
-        {
-            if accepted {
-                self.compose_history = None;
-            } else {
-                *refusal = ComposeHistoryRefusal::Failed;
+    pub(crate) fn accept_compose_history(&mut self, revision: u64, ticket: Option<u64>) {
+        let accepted = match self.compose {
+            ComposeAdmission::Awaiting(required) | ComposeAdmission::Failed(required) => {
+                ticket >= required
             }
+            ComposeAdmission::Ready(current) => revision >= current,
+        };
+        if accepted {
+            self.compose = ComposeAdmission::Ready(revision);
+        }
+    }
+
+    pub(crate) fn fail_compose_history(&mut self, ticket: Option<u64>) {
+        if let ComposeAdmission::Awaiting(required) | ComposeAdmission::Failed(required) =
+            self.compose
+            && ticket >= required
+        {
+            self.compose = ComposeAdmission::Failed(required);
         }
     }
 
