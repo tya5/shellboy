@@ -178,7 +178,14 @@ a spill-style text part at the source slot, never the new file contents.
 Restoring the original bytes makes the original attachment eligible again.
 A new attachment ID captures a new hash; successful requests never change it.
 
-The cancellable inspection lane projects the selection and source slots without send or attempt history. At the file-work boundary the writer qualifies the selection revision and pins one ready managed resource at a time. At registration the worker charges the byte count from the same read that computes the attachment hash.
+The cancellable inspection lane resolves membership once per source and decodes
+its ordered slots once, then joins by attachment ID in selection order. It does
+not inspect send or attempt history. At the file-work boundary the writer
+qualifies the selection revision and pins one ready managed resource at a time.
+At registration the worker charges the byte count from the same read that
+computes the attachment hash. For replay, file observation produces one
+disposition per slot from the shared path observation. The request budget can
+exclude only eligible slots, and rendering consumes those final dispositions.
 Successful adoption acknowledges any detached compaction exclusion notices in
 the corresponding selection rows. Those bounded notices still retry on failed
 requests.
