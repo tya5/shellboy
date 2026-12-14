@@ -398,6 +398,7 @@ async fn drive_inner(
                 caller.context_tail.as_ref().is_some_and(Option::is_some),
             )
         {
+            caller.release_pins();
             caller.replacement_input = Some(context.clone());
             caller.replacement = Some(replacement::Replacement::new(
                 candidates,
@@ -431,6 +432,7 @@ async fn drive_inner(
                 Err(error) => return Err(error),
             };
         }
+        caller.release_pins();
         let replacement_finished = match replacement_result {
             ReplacementExecution::Finished(finished) => {
                 result = Ok(finished);

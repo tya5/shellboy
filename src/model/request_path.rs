@@ -749,7 +749,15 @@ pub(crate) async fn execute_request<C: RequestCaller>(
             .http_observation
             .is_some_and(|http| http.network_started);
         drop(charge);
-        caller.release_pins();
+        use crate::model::dialect::request_rejection::{Rejection, classify};
+        let rejection = match &outcome {
+            Err(failure) if scope.kind == AttemptKind::Conversation => classify(scope.connection.api, &failure.error),
+            _ => None,
+        };
+        let rejected_for_replacement = !caller.replacement_only() && rejection == Some(Rejection::Content);
+        if !rejected_for_replacement {
+            caller.release_pins();
+        }
         let Err(failure) = &outcome else {
             let raw = &outcome.as_ref().expect("successful outcome").raw;
             let state = if cancel.is_cancelled() {
@@ -777,10 +785,6 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 rejected_input: None,
             });
         };
-        use crate::model::dialect::request_rejection::{Rejection, classify};
-        let rejection = (scope.kind == AttemptKind::Conversation)
-            .then(|| classify(scope.connection.api, &failure.error))
-            .flatten();
         let stop_retry = caller.replacement_only() || rejection.is_some();
         let (policy, delay) = if stop_retry {
             (RetryPolicy::Ineligible, None)
@@ -886,9 +890,7 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 outcome: Box::new(outcome),
                 context,
                 failure_decision: Some(decision),
-                rejected_input: (!caller.replacement_only()
-                    && rejection == Some(Rejection::Content))
-                .then_some(payload),
+                rejected_input: rejected_for_replacement.then_some(payload),
             });
         };
         budget.usage_limit_retry_fact = failure
