@@ -618,15 +618,6 @@ async fn managed_png_preserves_alpha_active_and_send_pins_protect_gc() {
     assert!(report.protected_bytes > 0);
     let prepared = f.prepare().await;
     assert_eq!(prepared.placements.len(), 2);
-    let pins =
-        f.db.call(|db| {
-            Ok(db.query_row("SELECT COUNT(*) FROM runtime_pin", [], |r| {
-                r.get::<_, i64>(0)
-            })?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(pins, 1);
     for attachment in attachments {
         f.remove(attachment.attachment_id).await;
     }

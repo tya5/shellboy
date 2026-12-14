@@ -6,11 +6,11 @@
 
 `plan_add` はThread cwdに対して相対パスを解決し、現在の保護対象と追加分の送信可能rawサイズをworkerで確認する。同一パスを複数追加した場合も別要素として合計する。単一上限超過や読取り不能は後の準備で通知して会話継続するため、その実体を合計要求へ含めない。追加保護分だけで要求上限を超える場合は不採用。Controlは `add_tx` をoperation receiptのtransaction内で使い、planのselection revisionを再検査する。`list_tx` と `remove_tx` も同じ共通操作へ接続する。removeは選択をexcludedへ変えるだけで外部ファイルを削除しない。`AttachmentService::add` は最終source payloadに宣言済みのIDを登録する補助APIで、本文へ後付けしない。単体transactionを行い、CLI重複受付保証はControlのreceipt層が担う。最終本文のINSERTと登録の順序は[添付provenanceのM12境界](attachment-provenance.md)に従う。
 
-`prepare(thread, cancel, force_reload)` は選択とrevisionをDBでsnapshot化する。Managed files are pinned once per distinct path immediately before file work, in a separate writer transaction that checks the selection revision and the managed row’s ready state. The inspection snapshot does not pin files.leaseの最後のcloneがDropすると生存登録を外してmaintenanceを起こし、maintenanceが生存leaseを持たないpinを削除する。clipboard保存の呼出し側が去った場合も、writer完了でleaseが終わった後に同じpassが `creating` のままの行を `failed` にする（#450、[GC](gc.md#runtime-pin-release-and-crash-temporaries-450)）。読取りは有限workerの枠を得てから開始し、timeoutは枠待ちを含む。開始済みOS I/Oがtimeout/取消し後も残る場合、実closureがpermitとpinを持ち続ける。timeoutで見かけ上worker数を増やしたり、late結果を送信へ採用したりしない。
+`prepare(thread, cancel, force_reload)` は選択とrevisionをDBでsnapshot化する。Managed files are pinned once per distinct path immediately before file work, in a separate writer transaction that checks the selection revision and the managed row’s ready state. The inspection snapshot does not pin files. Leaseの最後のcloneがDropすると生存登録を外してmaintenanceを起こし、maintenanceが生存leaseを持たないpinを削除する。clipboard保存の呼出し側が去った場合も、writer完了でleaseが終わった後に同じpassが `creating` のままの行を `failed` にする（#450、[GC](gc.md#runtime-pin-release-and-crash-temporaries-450)）。読取りは有限workerの枠を得てから開始し、timeoutは枠待ちを含む。開始済みOS I/Oがtimeout/取消し後も残る場合、実closureがpermitとpinを持ち続ける。timeoutで見かけ上worker数を増やしたり、late結果を送信へ採用したりしない。
 
-準備はまず有効選択のファイルを開き、本文を読まずに raw サイズを確認する。保護対象と古い順の除外をこの時点で決め、採用した参照の合計だけを予約する。読込み時に再度開き、予約を超えて成長したファイルは unavailable とする。形式不一致など本文でしか判定できない結果では、同じ要求内で除外を取り消さない。raw 予算とは別に Base64 と JSON の表現分が必要になる。
+The file worker opens each distinct eligible path once and reads within its single-file limit. One observation supplies the current hash, MIME type, and actual byte count. Preparation charges eligible slots from that observed count, then drops the oldest eligible unprotected slots and releases raw buffers that are no longer needed. Omitted slots keep only observation metadata. Base64 and JSON representation costs are separate from the raw-byte budget.
 
-各ファイルは毎回開いて送信時の読取権限を確認し、同じファイルハンドルの属性でcacheを判定する。不在/権限/単一上限失敗を古いcacheで代用しない。属性が一致する場合だけRAMのBase64を再利用できる。cache missやforce reloadは同じ読取りbyte列からSHA-256とBase64を作る。hashのための二度目の全文readはしない。属性を保つ書換えは通常cacheが見逃してよいが、force reloadで再読込みできる。MIMEはmagicを優先し拡張子を補助に使い、不明バイナリはapplication/octet-stream。画像/ファイルの指定は維持し、形式変換や別API fallbackをしない。任意形式のモデル理解を保証しない。
+The existing RAM cache reuses an encoding only after the current read verifies its hash; metadata equality is not evidence of identical bytes. `force_reload` bypasses encoding reuse. After the worker returns, preparation encodes admitted bytes that have no reusable encoding, without reopening the file. Missing, unreadable, oversized, or unsupported content cannot use an old encoding. MIME detection preserves the requested image/file kind and does not introduce format conversion or a provider fallback.
 
 同じ要求内の同パスは1回の実体readとArc<Encoded>を共有できるが、API入力要素とraw合計は重複したまま。全Thread共通のbyte LRUはBase64/hash/MIMEの保持bytesを管理する。上限0や単体が予算超過でも有効添付を拒否せず、今回だけ使って解放する。弱参照の観測表により、cacheから外れても送信側がpinしているEncodedの生存量を計上する。JSONの今回必要な組立bufferと保持cacheは別で、RAM全体がcache予算に等しいとは表示しない。
 
@@ -171,7 +171,6 @@ The one-time `next_attachment_source_hash` migration stamps old slots from
 an earliest adopted successful send. A historical slot without a recorded
 hash can still send readable current bytes, since comparison is impossible.
 
-Request preparation checks the current file through the existing RAM cache.
 It sends bytes only when the observation matches the attach-time SHA-256
 (or that hash is historically unknown). Mismatch or unreadability substitutes
 a spill-style text part at the source slot, never the new file contents.
@@ -181,12 +180,7 @@ A new attachment ID captures a new hash; successful requests never change it.
 The cancellable inspection lane projects the selection and source slots without send or attempt history. At the file-work boundary the writer qualifies the selection revision and pins one ready managed resource at a time. At registration the worker charges the byte count from the same read that computes the attachment hash.
 Successful adoption acknowledges any detached compaction exclusion notices in
 the corresponding selection rows. Those bounded notices still retry on failed
-requests. File observation and encoding stay on the bounded file workers.
-
-Preparation classifies a bounded observation before charging send capacity.
-The same read supplies the bytes for encoding; the path is not reopened.
-When capacity is tight, preparation drops the oldest eligible unprotected
-slots and their raw buffers. Omitted paths keep only observation metadata.
+requests.
 
 Spill keeps its existing saved JSON shape (#470). Its conceptual mapping to the
 shared fact is `reason: spilled`, `ref: original_node_id`, no recorded
