@@ -1215,7 +1215,6 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
         settled(&control, &thread).await;
         let committed = request(&control, observe(Some(painted), Some(start as u64), None)).await;
         assert_eq!(committed["painted"]["state"], "saved");
-        assert_eq!(committed["painted"]["window_matches"], true);
         let rows = committed["window"]["items"].as_array().unwrap();
         let index = rows
             .iter()
@@ -1234,7 +1233,19 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
             "overflow must start at the next unpublished byte"
         );
         let display = committed["display"].as_array().unwrap();
-        assert!(display[index]["text"].as_str().unwrap().contains(tail));
+        // The bounded digest proof cannot read a row of this size. Compare the
+        // exact painted coordinates using the public positioned display instead.
+        let saved = &display[index];
+        let page_start = saved["projection"]["page"]["start"].as_u64().unwrap() as usize;
+        let relative_start = start.checked_sub(page_start).unwrap();
+        let relative_end = end.checked_sub(page_start).unwrap();
+        assert_eq!(
+            saved["text"]
+                .as_str()
+                .unwrap()
+                .get(relative_start..relative_end),
+            Some(tail)
+        );
         assert!(
             display[index + 1]["text"]
                 .as_str()
