@@ -67,6 +67,12 @@ pub struct ReplyViewport {
     pub anchor: Option<ViewAnchor>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ComposeHistoryRefusal {
+    Pending,
+    Failed,
+}
+
 #[derive(Debug, Default)]
 pub struct SelectedReplyDemand {
     requested: u64,
@@ -75,7 +81,7 @@ pub struct SelectedReplyDemand {
     pub(crate) viewport: ReplyViewport,
     pub(crate) history_fence: Option<(String, u64)>,
     recovery: Option<(String, Option<String>, Option<String>)>,
-    compose_after: Option<u64>,
+    compose_history: Option<(u64, ComposeHistoryRefusal)>,
 }
 
 impl SelectedReplyDemand {
@@ -106,20 +112,23 @@ impl SelectedReplyDemand {
             return false;
         }
         self.wake();
-        self.compose_after = Some(self.requested);
+        self.compose_history = Some((self.requested, ComposeHistoryRefusal::Pending));
         true
     }
 
-    pub(crate) fn compose_waiting(&self) -> bool {
-        self.compose_after.is_some()
+    pub(crate) fn compose_history_refusal(&self) -> Option<ComposeHistoryRefusal> {
+        self.compose_history.map(|(_, refusal)| refusal)
     }
 
-    pub(crate) fn cover_history(&mut self, ticket: u64) {
-        if self
-            .compose_after
-            .is_some_and(|required| ticket >= required)
+    pub(crate) fn settle_compose_history(&mut self, ticket: u64, accepted: bool) {
+        if let Some((required, refusal)) = &mut self.compose_history
+            && ticket >= *required
         {
-            self.compose_after = None;
+            if accepted {
+                self.compose_history = None;
+            } else {
+                *refusal = ComposeHistoryRefusal::Failed;
+            }
         }
     }
 
@@ -433,6 +442,13 @@ pub enum UiUpdate<E, F> {
         text: String,
         attachments: Vec<UiAttachment>,
     },
+    CurrentViewFailed {
+        thread_id: String,
+        generation: u64,
+        ticket: u64,
+        message: String,
+        cursor_expired: bool,
+    },
     LoadFailed {
         thread_id: String,
         generation: u64,
@@ -703,6 +719,7 @@ impl<E, F> UiUpdate<E, F> {
             | Self::ReceiptSource { .. }
             | Self::RestoredSnapshot { .. }
             | Self::DraftSourceSaved { .. }
+            | Self::CurrentViewFailed { .. }
             | Self::LoadFailed { .. }
             | Self::HistoryInvalidated { .. }
             | Self::DraftStatus { .. }

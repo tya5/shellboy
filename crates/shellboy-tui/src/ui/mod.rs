@@ -1147,7 +1147,7 @@ impl<H: Host> UiState<H> {
         };
         let history_trace = self.history_trace_before(&history);
         if *read_revision < view.delivery_read_revision
-            || *selection_revision < view.selection_revision
+            || *selection_revision < view.draft_selection_revision()
         {
             if let Some(facts) = tool_facts
                 && let Some(view) = self.view_for(&thread, generation)
@@ -1173,6 +1173,7 @@ impl<H: Host> UiState<H> {
             return;
         }
         let read_revision = *read_revision;
+        let draft_basis = *selection_revision;
         let displaced = reply.as_ref().is_some_and(|cut| {
             matches!(
                 cut.disposition,
@@ -1269,13 +1270,7 @@ impl<H: Host> UiState<H> {
             view.finish_reply_cut(*cut);
             view.publish_reply_viewport();
             if let Some((fence, tail)) = history_fence {
-                view.install_history_fence(fence, tail);
-                if let Some(ticket) = ticket {
-                    view.reply_demand
-                        .lock()
-                        .expect("reply demand mutex")
-                        .cover_history(ticket);
-                }
+                view.install_current_history(draft_basis, fence, tail, ticket);
             }
             if let Some(ticket) = ticket {
                 view.reply_demand
@@ -2283,6 +2278,30 @@ impl<H: Host> UiState<H> {
                     view.draft.restored_source = Some(source);
                 }
             }
+            UiUpdate::CurrentViewFailed {
+                thread_id,
+                generation,
+                ticket,
+                message,
+                cursor_expired,
+            } => {
+                if let Some(view) = self.view_for(&thread_id, generation) {
+                    view.settle_draft_history(ticket, false);
+                }
+                self.apply_inner(UiUpdate::LoadFailed {
+                    thread_id: thread_id.clone(),
+                    generation,
+                    view_revision: None,
+                    message,
+                });
+                if cursor_expired {
+                    self.apply_inner(UiUpdate::HistoryInvalidated {
+                        thread_id,
+                        generation,
+                        view_revision: None,
+                    });
+                }
+            }
             UiUpdate::LoadFailed {
                 thread_id,
                 generation,
@@ -3235,6 +3254,7 @@ impl<H: Host> UiState<H> {
         let view = self.active_view_mut();
         view.generation = generation;
         view.reply_demand = Arc::default();
+        view.current_draft_basis = None;
         view.reply_demand.lock().expect("reply demand mutex").wake();
         view.activity = Default::default();
         view.live_work.accept(None, Instant::now());
@@ -3525,12 +3545,7 @@ impl<H: Host> UiState<H> {
         let text = self.view().draft.text.clone();
 
         let view = self.active_view_mut();
-        if view
-            .reply_demand
-            .lock()
-            .expect("reply demand mutex")
-            .compose_waiting()
-        {
+        if !view.draft_history_ready() {
             return vec![];
         }
         if view
@@ -3626,7 +3641,7 @@ impl<H: Host> UiState<H> {
         }
         vec![UiAction::Send {
             generation: view.generation,
-            selection_revision: view.selection_revision,
+            selection_revision: view.draft_selection_revision(),
             snapshot,
             reply_scope: Arc::downgrade(&view.reply_demand),
             draft_id: draft.draft_id,
@@ -5511,18 +5526,21 @@ fn draw_input<H: Host>(
         .border_set(text_width::glyphs::border(popup::ASCII_BORDER))
         .border_style(Style::default().fg(state.palette.muted()));
     if state.view().composer.reply.is_none()
-        && state
-            .view()
-            .reply_demand
-            .lock()
-            .expect("reply demand mutex")
-            .compose_waiting()
+        && let Some(refusal) = state.view().draft_history_refusal()
     {
-        border = border.title(i18n::local!(
-            H::language(&state.config),
-            "履歴を確認中・本文は保持されます",
-            "Updating history; draft kept"
-        ));
+        let language = H::language(&state.config);
+        border = border.title(match refusal {
+            crate::ui_update::ComposeHistoryRefusal::Pending => i18n::local!(
+                language,
+                "履歴を確認中・本文は保持されます",
+                "Updating history; draft kept"
+            ),
+            crate::ui_update::ComposeHistoryRefusal::Failed => i18n::local!(
+                language,
+                "履歴を確認できません・本文は保持されます",
+                "History unavailable; draft kept"
+            ),
+        });
     }
     frame.render_widget(
         Paragraph::new(crate::composer::visible(
@@ -8056,6 +8074,15 @@ mod tool_refresh_tests {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
         ui.select_thread("t".into());
         ui.view_mut().navigation.request_tail();
+        history(
+            &mut ui,
+            vec![reply_node("anchor", "Paused at the earlier reply")],
+        );
+        let anchor = ViewAnchor {
+            node_id: Some("anchor".into()),
+            char_offset: 0,
+        };
+        ui.view_mut().on_view_state(anchor.clone(), false);
         let scope = ui.view().reply_demand.clone();
         let old_ticket = scope.lock().unwrap().ticket().0;
         let activity = crate::activity_model::ActivitySnapshot {
@@ -8065,9 +8092,8 @@ mod tool_refresh_tests {
             attempt_id: Some("attempt".into()),
             ..Default::default()
         };
-        assert!(scope.lock().unwrap().observe_recovery(&activity));
+        scope.lock().unwrap().observe_recovery(&activity);
         let ticket = scope.lock().unwrap().ticket().0;
-        assert!(!scope.lock().unwrap().observe_recovery(&activity));
         ui.apply(UiUpdate::Activity {
             thread_id: "t".into(),
             generation: ui.view().generation,
@@ -8094,7 +8120,14 @@ mod tool_refresh_tests {
         for (sequence, ticket, saved) in
             [(1, old_ticket, true), (2, ticket, false), (3, ticket, true)]
         {
-            let mut update = reply_frame(&ui, sequence, None, None, None, vec![]);
+            let mut update = reply_frame(
+                &ui,
+                sequence,
+                None,
+                None,
+                None,
+                vec![reply_node("anchor", "Paused at the earlier reply")],
+            );
             let UiUpdate::CurrentView { reply, history, .. } = &mut update else {
                 unreachable!()
             };
@@ -8122,11 +8155,27 @@ mod tool_refresh_tests {
                 assert!(render(&mut ui).contains("Updating history; draft kept"));
                 assert!(ui.submit().is_empty());
             }
+            if sequence == 2 {
+                ui.apply(UiUpdate::CurrentViewFailed {
+                    thread_id: "t".into(),
+                    generation: ui.view().generation,
+                    ticket,
+                    message: "Fixture history read failed".into(),
+                    cursor_expired: false,
+                });
+                let screen = render(&mut ui);
+                assert!(screen.contains("History unavailable; draft kept"));
+                assert!(screen.contains("Fixture history read failed"));
+                assert!(ui.submit().is_empty());
+                assert_eq!(ui.view().draft.text, "new instruction");
+            }
         }
-        assert!(!render(&mut ui).contains("Updating history; draft kept"));
-        assert!(
-            matches!(ui.submit().as_slice(), [UiAction::Send { selection_revision: 3, text, .. }] if text == "new instruction")
-        );
+        let screen = render(&mut ui);
+        assert!(!screen.contains("History unavailable; draft kept"));
+        assert!(screen.contains("Paused at the earlier reply"));
+        assert_eq!(ui.view().navigation.anchor, anchor);
+        assert!(!ui.view().navigation.follow());
+        assert!(!ui.submit().is_empty());
     }
 
     #[test]

@@ -314,16 +314,19 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         ui.event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         assert!(screen(&mut ui).contains("fixture recovery failure"));
         if matches!(route, RecoveryRoute::NewInstruction) {
-            crate::test_watchdog::wait_for_condition("recovery composer ready", async || {
-                while screen(&mut ui).contains("履歴を確認中") {
-                    let update = incoming.try_recv().ok()?;
-                    ui.apply(update);
-                    deliver(&sender, ui.take_deferred_actions());
+            let deadline =
+                crate::test_watchdog::deadline::Deadline::new("recovery History installed");
+            loop {
+                let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
+                    .expect("selected History update after visible recovery");
+                let current_history = matches!(&update, UiUpdate::CurrentView { thread_id, generation, .. }
+                    if ui.view().thread_id.as_ref() == Some(thread_id) && ui.view().generation == *generation);
+                ui.apply(update);
+                deliver(&sender, ui.take_deferred_actions());
+                if current_history && ui.view().draft_history_ready() {
+                    break;
                 }
-                Some(())
-            })
-            .await
-            .unwrap();
+            }
         }
         ui.insert(
             match route {
