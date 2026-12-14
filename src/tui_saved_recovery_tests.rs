@@ -56,9 +56,17 @@ mod tests {
     #[tokio::test]
     async fn saved_resume_history_excludes_later_other_turn_and_current_recovery_targets() {
         let root = tempfile::tempdir().unwrap();
-        let owner = DataOwner::start(None, Some(root.path().join("data")), root.path().into())
-            .await
-            .unwrap();
+        // `enrich` reads the owner's configured language; without a pinned file the
+        // owner would read the machine's own config and the expected text would follow it.
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, "[ui]\nlanguage=\"en\"\n").unwrap();
+        let owner = DataOwner::start(
+            Some(config),
+            Some(root.path().join("data")),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
         let control = Control::new(&owner, root.path().into());
         let envelope = json!({"event_id":"resume","kind":"context_changed","payload":{"kind":"recovery_resumed","change":{"run_id":"r","turn_id":"u"}}});
         let payload = json!({"event_id":"resume","role":"developer","content":[{"type":"input_text","text":format!("Shellboy event v1: {envelope}")}]});
