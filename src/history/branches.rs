@@ -300,15 +300,33 @@ fn excerpt_of(node_id: String, payload: Option<String>) -> Excerpt {
         truncated,
     }
 }
+// The scan probes only the user-request key, never a node row: a row holds its
+// payload inline, so reading kind from it costs a page read per (large) row.
+const LAST_REQUEST: &str = "SELECT p.node_id FROM thread_path p WHERE p.thread_id=?1 AND p.ordinal<=?2 AND p.ordinal>?3 AND EXISTS(SELECT 1 FROM node n INDEXED BY node_user_request WHERE n.id=p.node_id AND n.kind='user') ORDER BY p.ordinal DESC LIMIT 1";
+// Only the one found request row is read.
+const REQUEST_PAYLOAD: &str =
+    "SELECT CASE WHEN payload_bytes<=?2 THEN payload_json END FROM node WHERE id=?1";
+// Pruning is a deliberate, rare act: start from pruned replacements, not from
+// every replacement the Thread links.
+const PRUNED: &str = "SELECT EXISTS(SELECT 1 FROM replacement r INDEXED BY replacement_pruned CROSS JOIN thread_replacement tr WHERE r.state='pruned' AND tr.thread_id=?1 AND tr.replacement_id=r.id)";
+
 /// The last user request at or before `upto`, searched `SCAN_ROWS` rows back.
 fn last_request(db: &Connection, thread: &str, upto: i64) -> Result<Option<Excerpt>, ApiError> {
-    let row: Option<(String, Option<String>)> = db
-        .prepare_cached("SELECT n.id,CASE WHEN n.payload_bytes<=?4 THEN n.payload_json END FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND p.ordinal<=?2 AND p.ordinal>?3 AND n.kind='user' ORDER BY p.ordinal DESC LIMIT 1")
+    let id: Option<String> = db
+        .prepare_cached(LAST_REQUEST)
         .map_err(sql_error)?
-        .query_row(params![thread, upto, upto - SCAN_ROWS, PAYLOAD_BYTES], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(params![thread, upto, upto - SCAN_ROWS], |r| r.get(0))
         .optional()
         .map_err(sql_error)?;
-    Ok(row.map(|(id, payload)| excerpt_of(id, payload)))
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let payload: Option<String> = db
+        .prepare_cached(REQUEST_PAYLOAD)
+        .map_err(sql_error)?
+        .query_row(params![id, PAYLOAD_BYTES], |r| r.get(0))
+        .map_err(sql_error)?;
+    Ok(Some(excerpt_of(id, payload)))
 }
 fn exists(db: &Connection, sql: &str, thread: &str) -> Result<bool, ApiError> {
     db.prepare_cached(sql)
@@ -408,11 +426,7 @@ fn item(
             "SELECT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",
             &member.id,
         )?,
-        pruned_originals: exists(
-            db,
-            "SELECT EXISTS(SELECT 1 FROM thread_replacement tr JOIN replacement r ON r.id=tr.replacement_id WHERE tr.thread_id=?1 AND r.state='pruned')",
-            &member.id,
-        )?,
+        pruned_originals: exists(db, PRUNED, &member.id)?,
         size: Size {
             path_nodes: length,
             nodes_after_divergence: divergence.as_ref().map(|d| length - d.ordinal - 1),
