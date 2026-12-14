@@ -337,7 +337,7 @@ async fn duplicate_paths_are_distinct_elements_but_share_encoded_cache() {
     f.db.shutdown().await.unwrap();
 }
 #[tokio::test]
-async fn protected_totals_reject_add_and_later_growth_holds_request() {
+async fn protected_totals_reject_add_but_changed_bytes_do_not_count_toward_send() {
     let mut config = Config::default();
     config.limits.attachment_file_bytes = 10;
     config.limits.attachment_request_bytes = 10;
@@ -371,18 +371,11 @@ async fn protected_totals_reject_add_and_later_growth_holds_request() {
         .await
         .unwrap();
     f.register(plan).await.unwrap();
-    std::fs::write(f.path.join("first"), b"123456").unwrap();
-    let error = f
-        .service
-        .prepare("thread", CancellationToken::new(), true)
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, ErrorCode::InputLimit);
-    assert_eq!(
-        f.service.cache_stats().entries,
-        0,
-        "no encoding before protected admission"
-    );
+    std::fs::write(f.path.join("first"), b"654321").unwrap();
+    let prepared = f.service.prepare("thread", CancellationToken::new(), true).await.unwrap();
+    assert_eq!(prepared.manifest[0].state, "observed");
+    assert_eq!(prepared.manifest[1].state, "ready");
+    drop(prepared);
     f.db.shutdown().await.unwrap();
 }
 #[tokio::test]
@@ -443,7 +436,7 @@ async fn changed_slot_keeps_its_notice_without_charging_or_pinning_unsent_bytes(
         prepared
             .notices
             .iter()
-            .any(|notice| notice.contains("attachment changed update"))
+            .any(|notice| notice.contains("Content changed since it was attached"))
     );
     for (placement, sends_file) in prepared.placements.iter().zip([true, false, true]) {
         assert_eq!(
@@ -461,7 +454,7 @@ async fn changed_slot_keeps_its_notice_without_charging_or_pinning_unsent_bytes(
         second
             .notices
             .iter()
-            .any(|notice| notice.contains("attachment changed update"))
+            .any(|notice| notice.contains("Content changed since it was attached"))
     );
     let pinned_with_observation = f.service.cache_stats().pinned_bytes;
     drop(second);
@@ -1114,7 +1107,7 @@ async fn same_path_new_id_has_no_other_references_hash_baseline() {
     assert!(old.changed);
     assert!(!new.changed);
     assert!(new.first_inclusion);
-    assert!(new.previous_hash.is_none());
+    assert_eq!(new.previous_hash, new.content_hash);
     f.db.shutdown().await.unwrap();
 }
 
@@ -1219,9 +1212,9 @@ async fn unavailable_designations_become_past_only_after_a_successful_request() 
         std::fs::write(f.path.join("old"), b"123456").unwrap();
         f.add("new", b"123456").await;
         let restored = f.prepare().await;
-        assert!(restored.excluded_ids.is_empty());
+        assert_eq!(restored.excluded_ids, [old.clone()]);
         assert_eq!(restored.manifest[0].attachment_id, old);
-        assert_eq!(restored.manifest[0].state, "observed");
+        assert_eq!(restored.manifest[0].state, "excluded");
         assert!(
             restored.placements[0]
                 .content
@@ -1665,7 +1658,7 @@ async fn managed_path_uses_ordinary_hash_baselines_missing_facts_and_gc() {
             changed
                 .notices
                 .iter()
-                .any(|s| s.contains("attachment changed update"))
+                .any(|s| s.contains("Content changed since it was attached"))
         );
         writeln!(
             log,
@@ -1680,7 +1673,7 @@ async fn managed_path_uses_ordinary_hash_baselines_missing_facts_and_gc() {
         assert_eq!(missing.manifest[0].state, "unavailable");
         let fact: serde_json::Value = serde_json::from_str(missing.placements[0].content[0]["text"].as_str().unwrap()
             .strip_prefix("[Shellboy omitted content] ").unwrap()).unwrap();
-        assert_eq!(fact["reason"], "attachment_changed", "the adopted reason does not change when the file disappears");
+        assert_eq!(fact["reason"], "attachment_unavailable");
         assert_eq!(fact["ref"]["path"], path.to_str().unwrap());
         assert_eq!(fact["fingerprint"].as_str(), first_hash.as_deref());
         assert!(missing.manifest[0].error.is_some());

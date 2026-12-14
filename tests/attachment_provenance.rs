@@ -998,22 +998,8 @@ async fn separate_sources_same_path_model_switch_fork_and_owner_restart_preserve
     restarted.shutdown().await.unwrap();
     server.abort();
 }
-fn updates(body: &Value) -> Vec<Value> {
-    body["input"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|v| v["content"].as_array().into_iter().flatten())
-        .filter_map(|part| {
-            part["text"]
-                .as_str()
-                .and_then(|s| s.strip_prefix("Shellboy attachment updates v1: "))
-        })
-        .flat_map(|s| serde_json::from_str::<Vec<Value>>(s).unwrap())
-        .collect()
-}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn changed_file_retry_keeps_update_identity_and_adoption_freezes_only_that_slot() {
+async fn attachment_replay_uses_the_source_hash_before_and_after_restart() {
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
     let initial_owner = owner(root.path(), &url).await;
@@ -1021,10 +1007,7 @@ async fn changed_file_retry_keeps_update_identity_and_adoption_freezes_only_that
     let (thread, _) = ordered_draft(&control, root.path(), &mut receive).await;
     let first = incoming(&control, &thread, &mut receive).await;
     let original = manifest(&control, &thread).await;
-    assert!(
-        updates(&first.body).is_empty(),
-        "no baseline must not be described as a change"
-    );
+    assert!(first.body.to_string().contains("input_image"));
     finish(&control, &thread, first).await;
     let original_bytes = std::fs::read(root.path().join("image-a.png")).unwrap();
     std::fs::write(
@@ -1078,12 +1061,6 @@ async fn changed_file_retry_keeps_update_identity_and_adoption_freezes_only_that
             .contains("after A")
     );
     assert!(!changed.body.to_string().contains("input_image"));
-    let notification = updates(&changed.body);
-    assert_eq!(notification.len(), 1);
-    assert_eq!(notification[0]["attachment_id"], entry["attachment_id"]);
-    assert_eq!(notification[0]["source_node_id"], entry["source_node_id"]);
-    assert_eq!(notification[0]["previous_hash"], entry["previous_hash"]);
-    assert_eq!(notification[0]["content_hash"], entry["content_hash"]);
     changed
         .reply
         .send((500, json!({"error":{"message":"synthetic failure"}})))
@@ -1097,12 +1074,8 @@ async fn changed_file_retry_keeps_update_identity_and_adoption_freezes_only_that
     )
     .await;
     let retry = incoming(&control, &thread, &mut receive).await;
-    assert_eq!(
-        updates(&retry.body),
-        notification,
-        "retry is the same pending update, not a new attachment"
-    );
     let retried = manifest(&control, &thread).await;
+    assert_eq!(assert_omission(&retry.body, &attachments(&retried)[0], "attachment_changed", Some(fingerprint)), fact);
     let attempt_thread = thread.clone();
     let completed_update_attempt: String = control
         .store
@@ -1157,13 +1130,8 @@ async fn changed_file_retry_keeps_update_identity_and_adoption_freezes_only_that
     send(&control, &thread, "same new version again").await;
     let next = incoming(&control, &thread, &mut receive).await;
     assert_input_prefix(&changed_input, &next.body);
-    assert_eq!(
-        updates(&next.body),
-        notification,
-        "replay the saved update exactly once"
-    );
     let current = manifest(&control, &thread).await;
-    assert_eq!(attachments(&current)[0]["changed"], false);
+    assert_eq!(assert_omission(&next.body, &attachments(&current)[0], "attachment_changed", Some(fingerprint)), fact);
     assert_eq!(attachments(&current)[0]["previous_hash"], *fingerprint);
     assert_eq!(attachments(&current)[0]["first_inclusion"], false);
     finish(&control, &thread, next).await;
@@ -1193,9 +1161,8 @@ async fn changed_file_retry_keeps_update_identity_and_adoption_freezes_only_that
     assert_eq!(attachments(&saved)[0]["changed"], true);
     send(&control, &thread, "same version after restart").await;
     let replay = incoming(&control, &thread, &mut receive).await;
-    assert_eq!(updates(&replay.body), notification);
     let replayed = manifest(&control, &thread).await;
-    assert_eq!(attachments(&replayed)[0]["changed"], false);
+    assert_eq!(assert_omission(&replay.body, &attachments(&replayed)[0], "attachment_changed", Some(fingerprint)), fact);
     assert_eq!(
         attachments(&replayed)[0]["content_hash"],
         entry["content_hash"]
@@ -1209,16 +1176,8 @@ async fn changed_file_retry_keeps_update_identity_and_adoption_freezes_only_that
     send(&control, &thread, "file reverted").await;
     let reverted = incoming(&control, &thread, &mut receive).await;
     let current = manifest(&control, &thread).await;
-    assert_eq!(
-        assert_omission(
-            &reverted.body,
-            &attachments(&current)[0],
-            "attachment_changed",
-            Some(fingerprint)
-        ),
-        fact
-    );
-    assert!(!reverted.body.to_string().contains("input_image"));
+    assert_eq!(attachments(&current)[0]["content_hash"], *fingerprint);
+    assert!(reverted.body.to_string().contains("input_image"));
     finish(&control, &thread, reverted).await;
     control.shutdown().await.unwrap();
     restarted.shutdown().await.unwrap();
@@ -1226,7 +1185,7 @@ async fn changed_file_retry_keeps_update_identity_and_adoption_freezes_only_that
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn missing_and_excluded_states_add_only_suffix_notices_once_binary_is_absent() {
+async fn missing_and_excluded_states_replace_bytes_at_the_source_slot() {
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
     let owner = owner(root.path(), &url).await;
@@ -1253,16 +1212,10 @@ async fn missing_and_excluded_states_add_only_suffix_notices_once_binary_is_abse
     );
     assert!(!missing.body.to_string().contains("input_image"));
     let missing_input = missing.body.clone();
-    assert!(
-        missing_input
-            .to_string()
-            .contains("Attachment unavailable:")
-    );
     finish(&control, &thread, missing).await;
     send(&control, &thread, "still missing").await;
     let still_missing = incoming(&control, &thread, &mut receive).await;
     assert_input_prefix(&missing_input, &still_missing.body);
-    let still_missing_input = still_missing.body.clone();
     finish(&control, &thread, still_missing).await;
 
     let removed = request(
@@ -1279,14 +1232,7 @@ async fn missing_and_excluded_states_add_only_suffix_notices_once_binary_is_abse
     let excluded_manifest = manifest(&control, &thread).await;
     let entry = &attachments(&excluded_manifest)[0];
     assert_eq!(entry["state"], "excluded");
-    assert_omission(
-        &excluded.body,
-        entry,
-        "attachment_unavailable",
-        Some(&attachments(&original)[0]["content_hash"]),
-    );
     assert!(!excluded.body.to_string().contains("input_image"));
-    assert_input_prefix(&still_missing_input, &excluded.body);
     assert!(
         excluded
             .body

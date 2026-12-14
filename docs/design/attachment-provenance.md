@@ -26,7 +26,7 @@ CLI nodeは受付時に採用経路へ割り込ませない。専用delivery台�
 
 要求manifestは添付ID・source node・source要素位置・展開先API item/content位置と範囲・hash/read状態・初回反映か履歴再送かを記録する。原文要素がない、重複する、選択経路外である場合はHTTP開始前に準備エラーとする。末尾への付替えfallbackを設けない。
 
-元位置に所属情報と今回送る実体のhashを置く（実体なしならnull）。初回反映・変更・不在・除外の状態文は末尾への独立通知とし、採用後は過去の事実として再送する。変更通知はID・source・比較hashと決定的update IDを持つ。失敗／中断後は同じ未処理更新を通知し、正常採用後は新規更新として通知しない。比較基準は同Thread・同添付IDの成功hashとし、応答採用と同じtransactionで更新する。同パスでも別IDは別添付。コンパクションで置換されたsourceの実体は送らない。
+A source slot records the path and attach-time SHA-256 (#667). Unchanged bytes replay at that position. A changed or unreadable file yields a text placeholder there, not a tail update or new bytes. Compaction exclusions retain their bounded adopted notices. Different IDs are independent even when they share a path.
 
 ## 既存データ
 
