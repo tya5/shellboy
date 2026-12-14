@@ -1521,12 +1521,11 @@ impl Validate for Command {
                     && (a.to.is_none()
                         || a.asked_by_thread_id.is_some()
                         || a.owed_by_thread_id.is_some()
-                        || a.cursor.is_some()
                         || a.reply_state
                             .is_some_and(|state| state != MessageListReplyState::Awaiting))
                 {
                     return Err(invalid(
-                        "a change cursor requires the first page of a named awaiting Inbox",
+                        "a change cursor requires an unfiltered named awaiting Inbox page",
                     ));
                 }
                 if let Some(name) = a.to.as_deref() {
