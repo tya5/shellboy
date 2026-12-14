@@ -273,14 +273,16 @@ impl Control {
         };
         let fingerprint = json!({"command":request.command,"caller":caller});
         let mut operations = self.runtime_operations.lock().await;
-        let mut receive = if let Some(operation) = operations.get(&request.operation_id) {
+        let (mut receive, join) = if let Some(operation) = operations.get(&request.operation_id) {
             if operation.fingerprint != fingerprint {
                 return Err(ApiError::new(
                     ErrorCode::OperationConflict,
                     "Operation ID is already in use with different arguments",
                 ));
             }
-            operation.receive.clone()
+            let join = matches!(request.command, Command::Wait(_))
+                .then(|| wait::Lifetime::new(disconnected.clone(), None, wait_admission));
+            (operation.receive.clone(), join)
         } else {
             let (send, receive) = tokio::sync::watch::channel(None);
             let cancel_observation =
@@ -431,7 +433,7 @@ impl Control {
                     None => control.changed.notify_waiters(),
                 }
             });
-            receive
+            (receive, None)
         };
         drop(operations);
         loop {
@@ -439,7 +441,17 @@ impl Control {
             if let Some(result) = result {
                 return result;
             }
-            receive.changed().await.map_err(|_| {
+            let changed = if let Some(join) = &join {
+                // A duplicate owns only its socket's admission, not the Wait.
+                tokio::select! {
+                    biased;
+                    result = receive.changed() => result,
+                    _ = join.cancelled() => return Err(ApiError::new(ErrorCode::InvalidState, "Wait caller disconnected")),
+                }
+            } else {
+                receive.changed().await
+            };
+            changed.map_err(|_| {
                 ApiError::new(
                     ErrorCode::InvalidState,
                     "Runtime operation result is uncertain; inspect its saved intent",

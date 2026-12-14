@@ -7494,22 +7494,42 @@ async fn inspection_work_until<T: Send + 'static>(
         }
     } else {
         admission.await
-    }
-    .map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
-    finish_inspection(move || {
-        let _permit = permit;
-        work()
-    })
-    .await
-    .map_err(StorageError::from)
+    }.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
+    finish_inspection(permit, cancel, work).await.map_err(StorageError::from)
 }
 
 async fn finish_inspection<T: Send + 'static>(
+    permit: tokio::sync::OwnedSemaphorePermit,
+    cancel: Option<&tokio_util::sync::CancellationToken>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))
+    // Cancelling before the worker takes this handoff drops both the permit
+    // and any pinned snapshot. Once running, join through SQLite cleanup.
+    let queued = Arc::new(std::sync::Mutex::new(Some((permit, work))));
+    let start = queued.clone();
+    let mut task = tokio::task::spawn_blocking(move || {
+        let (_permit, work) = start.lock().unwrap().take()?;
+        Some(work())
+    });
+    let settled = if let Some(cancel) = cancel {
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                if queued.lock().unwrap().take().is_some() {
+                    task.abort();
+                    return Err(error(ErrorCode::InvalidState, "Inspection cancelled before starting"));
+                }
+                task.await
+            }
+            result = &mut task => result,
+        }
+    } else {
+        task.await
+    };
+    settled
+        .ok()
+        .flatten()
+        .ok_or_else(|| error(ErrorCode::IoFailed, "Inspection worker failed"))
 }
 
 #[derive(Clone, Copy)]
@@ -7549,6 +7569,42 @@ fn open_inspection(path: &std::path::Path) -> Result<rusqlite::Connection> {
 mod inspection_isolation_tests {
     use super::*;
     use crate::storage::DbWorker;
+
+    #[test]
+    fn cancelled_queued_inspection_never_enters_storage() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (release, held) = std::sync::mpsc::channel();
+            let (entered, ready) = tokio::sync::oneshot::channel();
+            let blocker = tokio::task::spawn_blocking(move || {
+                entered.send(()).unwrap();
+                let _ = held.recv();
+            });
+            crate::test_watchdog::watchdog("occupy the blocking worker", ready).await.unwrap().unwrap();
+            let slots = Arc::new(tokio::sync::Semaphore::new(1));
+            let cancel = tokio_util::sync::CancellationToken::new();
+            let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let mut observation = std::pin::pin!(finish_inspection(slots.clone().try_acquire_owned().unwrap(), Some(&cancel), {
+                let ran = ran.clone();
+                move || ran.store(true, std::sync::atomic::Ordering::Relaxed)
+            }));
+            tokio::select! { biased; result = &mut observation => panic!("Inspection ran on the held worker: {result:?}"), _ = std::future::ready(()) => {} }
+            assert_eq!(slots.available_permits(), 0);
+            cancel.cancel();
+            let error = crate::test_watchdog::watchdog("cancel queued inspection before worker release", observation).await.unwrap().unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidState);
+            assert_eq!(slots.available_permits(), 1);
+            release.send(()).unwrap();
+            blocker.await.unwrap();
+            // Drain the earlier blocking submission before proving no storage entry.
+            tokio::task::spawn_blocking(|| {}).await.unwrap();
+            assert!(!ran.load(std::sync::atomic::Ordering::Relaxed));
+        });
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn held_inspections_do_not_block_presentation() {
