@@ -1,8 +1,12 @@
-//! Indexed saved-time keys use the same byte ordering as the v3 cursor.
+//! Saved-time keys: the same bytes as the v3 cursor key. Each status table has
+//! VIRTUAL columns `status_source_key`, `status_secondary_key` and
+//! `status_activity_key`; this module writes their expression text and the
+//! tests hold the schema to it.
 
 pub(super) const INVALID: &str = "x'ffffffffffffffffffffffff'";
 
-pub(super) fn time(column: &str) -> String {
+#[cfg(test)]
+fn time(column: &str) -> String {
     // Chrono also accepts a space separator and U+2212 for the offset sign.
     // The NUL check reads the saved text: concatenation may drop the byte.
     let normalized = format!(
@@ -14,10 +18,6 @@ pub(super) fn time(column: &str) -> String {
     format!(
         "(CASE WHEN {column} IS NULL THEN x'' WHEN instr(substr({column},1,19),char(8722))<>0 OR instr({column},char(0))<>0 OR ({sec})={signed_bit} THEN {INVALID} ELSE unhex(printf('%016llx%08x',(({sec})|{signed_bit})&~(({sec})&{signed_bit}),({nano}))) END)"
     )
-}
-
-pub(super) fn activity(source: &str, secondary: &str) -> String {
-    format!("max({source},{secondary})")
 }
 
 #[cfg(test)]
@@ -62,5 +62,34 @@ mod tests {
             .query_row(&query, [rusqlite::types::Null], |row| row.get(0))
             .unwrap();
         assert!(absent.is_empty());
+    }
+
+    // The migration and current.sql must carry exactly the text written above.
+    #[test]
+    fn status_key_columns_use_the_saved_time_key() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        for (table, source, secondary) in [
+            ("model_attempt", "started_at", "ended_at"),
+            ("receipt", "created_at", "NULLIF(updated_at,'')"),
+            ("run", "created_at", "ended_at"),
+            ("shell_execution", "started_at", "ended_at"),
+            ("turn", "created_at", "ended_at"),
+        ] {
+            let schema: String = db
+                .query_row(
+                    "SELECT sql FROM sqlite_schema WHERE type='table' AND name=?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            for column in [
+                format!("status_source_key BLOB GENERATED ALWAYS AS {} VIRTUAL", super::time(source)),
+                format!("status_secondary_key BLOB GENERATED ALWAYS AS {} VIRTUAL", super::time(secondary)),
+                "status_activity_key BLOB GENERATED ALWAYS AS (max(status_source_key,status_secondary_key)) VIRTUAL".into(),
+            ] {
+                assert!(schema.contains(&column), "{table}: {}", &column[..40]);
+            }
+        }
     }
 }
