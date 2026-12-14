@@ -130,10 +130,49 @@ async fn phase(
 ) -> shellboy_tui::activity_model::ActivitySnapshot<
     shellboy::shared::content_filter::ContentFilterFacts,
 > {
+    phase_where(incoming, ui, sender, wanted, |_| true).await
+}
+// A phase can be reported again by a snapshot read before the Turn moved on, so a
+// wait for a repeated phase names the fact that only the awaited event produces.
+async fn recovery_for(
+    incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    sender: &shellboy_tui::action_channel::ActionSender<
+        shellboy::client_operation::ClientOperation,
+    >,
+    reason: &str,
+) -> shellboy_tui::activity_model::ActivitySnapshot<
+    shellboy::shared::content_filter::ContentFilterFacts,
+> {
+    phase_where(incoming, ui, sender, ActivityPhase::Recovery, |snapshot| {
+        snapshot
+            .recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery.message.contains(reason))
+    })
+    .await
+}
+async fn phase_where(
+    incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    ui: &mut UiState<shellboy::tui_terminal::Native>,
+    sender: &shellboy_tui::action_channel::ActionSender<
+        shellboy::client_operation::ClientOperation,
+    >,
+    wanted: ActivityPhase,
+    matching: impl Fn(
+        &shellboy_tui::activity_model::ActivitySnapshot<
+            shellboy::shared::content_filter::ContentFilterFacts,
+        >,
+    ) -> bool,
+) -> shellboy_tui::activity_model::ActivitySnapshot<
+    shellboy::shared::content_filter::ContentFilterFacts,
+> {
     crate::test_watchdog::wait_for_condition("phase", async || {
         while let Ok(update) = incoming.try_recv() {
             let found = match &update {
-                UiUpdate::Activity { snapshot, .. } if snapshot.phase == wanted => {
+                UiUpdate::Activity { snapshot, .. }
+                    if snapshot.phase == wanted && matching(snapshot) =>
+                {
                     Some(snapshot.clone())
                 }
                 _ => None,
@@ -233,7 +272,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                 json!({"error":{"code":"fixture_upstream","message":"fixture recovery failure"}}),
             ))
             .unwrap();
-        let failed = phase(&incoming, &mut ui, &sender, ActivityPhase::Recovery).await;
+        let failed = recovery_for(&incoming, &mut ui, &sender, "fixture recovery failure").await;
         assert!(screen(&mut ui).contains("fixture recovery failure"));
         let run = failed.run_id.clone().unwrap();
         let turn = failed.turn_id.clone().unwrap();
@@ -278,7 +317,8 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                 let mut next = request_with_ui(&mut requests, &incoming, &mut ui, &sender).await;
                 let (failure_note, last_reason) = if matches!(route, RecoveryRoute::Retry) {
                     next.reply.send((500,json!({"error":{"code":"fixture_again","message":"second recovery failure"}}))).unwrap();
-                    let again = phase(&incoming, &mut ui, &sender, ActivityPhase::Recovery).await;
+                    let again =
+                        recovery_for(&incoming, &mut ui, &sender, "second recovery failure").await;
                     assert_eq!(again.run_id.as_deref(), Some(run.as_str()));
                     assert!(
                         ui.management.is_none(),
