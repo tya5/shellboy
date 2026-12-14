@@ -1799,6 +1799,56 @@ async fn human_retry_usage_limit_observes_early_reset_and_unblocks_the_connectio
 }
 
 #[tokio::test]
+async fn human_retry_usage_limit_from_header_survives_a_transient_response() {
+    let mut f = Fixture::new(1, 10, 5_000).await;
+    f.incoming()
+        .await
+        .reply
+        .send(Reply::error(429, "Retry-After: 3600\r\n"))
+        .ok()
+        .unwrap();
+    assert_eq!(f.settled().await, "recovery_wait");
+    let original = f.accepted.clone();
+    let run = request(
+        &f.control,
+        Command::RunGet(RunTarget {
+            run_id: original.run_id.clone().unwrap(),
+        }),
+    )
+    .await;
+    assert_eq!(
+        run["context"]["recovery_reason"]["details"]["usage_limit"]["kind"],
+        "rate_limit_retry_after"
+    );
+    usage_limit_new_conversation(&mut f).await;
+    assert_eq!(f.settled().await, "recovery_wait");
+    assert_eq!(fixture_request_log_lines(&f), 1);
+
+    f.accepted = original;
+    request(
+        &f.control,
+        Command::RunRetry(RunRetryArgs::exact(f.accepted.run_id.clone().unwrap())),
+    )
+    .await;
+    let resumed = f.incoming().await;
+    resumed.reply.send(Reply::error(503, "")).ok().unwrap();
+    let resent = f.incoming().await;
+    assert_eq!(resumed.body, resent.body);
+    resent.reply.send(Reply::success()).ok().unwrap();
+    assert_eq!(f.settled().await, "completed");
+    usage_limit_new_conversation(&mut f).await;
+    f.incoming()
+        .await
+        .reply
+        .send(Reply::success())
+        .ok()
+        .unwrap();
+    assert_eq!(f.settled().await, "completed");
+    assert_eq!(fixture_request_log_lines(&f), 4);
+    f.close().await;
+}
+
+#[tokio::test]
 async fn short_explicit_usage_limit_keeps_the_normal_retry_schedule() {
     let mut f = Fixture::new(8, 60_000, 120_000).await;
     let reset = chrono::Utc::now().timestamp() + 30;

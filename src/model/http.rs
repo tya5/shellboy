@@ -462,7 +462,15 @@ impl HttpModelClient {
         cancel: &CancellationToken,
         deadline: &Deadline,
         session_header: Option<&HeaderValue>,
-    ) -> Result<(Response, Vec<String>, HttpObservation), ModelError> {
+    ) -> Result<
+        (
+            Response,
+            Vec<String>,
+            HttpObservation,
+            Option<crate::shared::usage_limit::UsageLimit>,
+        ),
+        ModelError,
+    > {
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
@@ -603,20 +611,35 @@ impl HttpModelClient {
         };
         match outcome {
             Ok(response) => {
-                if response.status().as_u16() == 429 {
-                    let retry_after = response
+                let quota = if response.status().as_u16() == 429 {
+                    let header = response
                         .headers()
                         .get(reqwest::header::RETRY_AFTER)
-                        .and_then(|value| value.to_str().ok())
-                        .and_then(response::parse_retry_after);
-                    self.rate_gate.throttle(retry_after, rate_generation);
-                } else if response.status().is_success() {
-                    self.rate_gate.probe_succeeded(rate_generation);
-                }
+                        .and_then(|value| value.to_str().ok());
+                    let quota = if inference {
+                        header.and_then(|value| {
+                            crate::model::usage_limit::retry_after_header(value, chrono::Utc::now())
+                        })
+                    } else {
+                        None
+                    };
+                    if quota.is_none() {
+                        self.rate_gate.throttle(
+                            header.and_then(response::parse_retry_after),
+                            rate_generation,
+                        );
+                    }
+                    quota
+                } else {
+                    if response.status().is_success() {
+                        self.rate_gate.probe_succeeded(rate_generation);
+                    }
+                    None
+                };
                 observation.phase = HttpPhase::BodyReceive;
                 observation.header_elapsed_ms =
                     Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
-                Ok((response, secrets, observation))
+                Ok((response, secrets, observation, quota))
             }
             Err(mut error) => {
                 error.message.push_str("; ");
@@ -670,7 +693,7 @@ impl HttpModelClient {
         lease: &rate_gate::Lease,
         seen: &mut Option<u16>,
     ) -> Result<(u16, Vec<String>), ModelError> {
-        let (response, secrets, _observation) = self
+        let (response, secrets, _observation, _) = self
             .send(
                 ApiEndpoint::Models,
                 reqwest::Method::GET,
@@ -798,7 +821,7 @@ impl HttpModelClient {
         let mut request = embedding_request_options(requested_dimensions);
         request["model"] = json!(model);
         request["input"] = json!(input);
-        let (response, secrets, _observation) = self
+        let (response, secrets, _observation, _) = self
             .send(
                 ApiEndpoint::Embeddings,
                 reqwest::Method::POST,

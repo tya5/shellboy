@@ -422,7 +422,7 @@ impl Snapshot {
         if !valid {
             return Ok(false);
         }
-        if tx.execute("UPDATE turn SET state='running',recovery_reason_json=CASE WHEN json_extract(recovery_reason_json,'$.human_retry_generation')=generation THEN NULLIF(json_remove(recovery_reason_json,'$.human_retry_generation'),'{}') ELSE recovery_reason_json END WHERE id=?1 AND generation=?2 AND state IN ('preparing','running','waiting')",params![self.turn,self.generation])? != 1 {
+        if tx.execute("UPDATE turn SET state='running' WHERE id=?1 AND generation=?2 AND state IN ('preparing','running','waiting')",params![self.turn,self.generation])? != 1 {
             return Err(ApiError::new(ErrorCode::OperationConflict,"Turn changed before attempt admission").into());
         }
         let mut manifest = json!({"receipts":self.receipts,"events":self.events,"attachments":attempt_attachments.manifest,"input_characters":input_characters,"history_characters":history_characters});

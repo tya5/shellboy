@@ -548,7 +548,7 @@ impl HttpModelClient {
         facts: &mut ResponseFacts,
         session_header: Option<HeaderValue>,
     ) -> Result<ModelResponse, AttemptFailure> {
-        let (response, mut secrets, observation) = self
+        let (response, mut secrets, observation, header_quota) = self
             .send(
                 ApiEndpoint::Responses,
                 reqwest::Method::POST,
@@ -584,18 +584,7 @@ impl HttpModelClient {
             diagnostics.record_rate_limit(&self.connection_name, *facts);
         }
         if !status.is_success() {
-            let limit = (status.as_u16() == 429)
-                .then(|| {
-                    response
-                        .headers()
-                        .get(reqwest::header::RETRY_AFTER)
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|v| {
-                            crate::model::usage_limit::retry_after_header(v, chrono::Utc::now())
-                        })
-                })
-                .flatten();
-            if let Some(fact) = limit {
+            if let Some(fact) = header_quota {
                 // The header already establishes the cooldown; do not wait for
                 // an error body that may be stalled or arbitrarily large.
                 let mut error = crate::model::usage_limit::error(fact);

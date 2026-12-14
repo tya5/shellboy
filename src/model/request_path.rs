@@ -602,14 +602,14 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 return Ok(Execution::InputChanged);
             }
         }
-        let bypass = if scope.human_retry && original.is_none() {
-            UsageLimitAdmission::HumanRetry
-        } else {
-            charge.budget.usage_limit_retry_bypass().map_or(
-                UsageLimitAdmission::RespectSaved,
-                UsageLimitAdmission::Scheduled,
-            )
-        };
+        let bypass = charge.budget.usage_limit_retry_bypass().map_or(
+            if scope.human_retry {
+                UsageLimitAdmission::HumanRetry
+            } else {
+                UsageLimitAdmission::RespectSaved
+            },
+            UsageLimitAdmission::Scheduled,
+        );
         let reservation = scope.client.reserve_rate_admission(bypass);
         let waited = !matches!(&reservation, Ok(RateReservation::Ready(_)));
         if waited {

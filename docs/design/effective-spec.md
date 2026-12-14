@@ -536,7 +536,9 @@ live Run and parked Turn at admission, consumes that reset in the saved reason
 and records `recovery_resumed` with actor `owner` for an automatic admission.
 Manual admission also consumes the reset. A second limit can arm only a newer
 future reset. An unknown reset, explicit stop, or superseded wait does not arm.
-There is no pre-reset resend, probe, automatic provider switch, second timer, or
+Automatic paths do not resend or probe before the saved reset. An explicit human
+retry may reach the provider early; it does not clear the saved connection limit
+until success. There is no automatic provider switch, second timer, or
 continuation for remaining held messages beyond the existing one-batch limit.
 Startup and graceful shutdown preserve eligible parked waits, not in-flight
 attempts; a preserved overdue wait is eligible once at startup. Turning off
