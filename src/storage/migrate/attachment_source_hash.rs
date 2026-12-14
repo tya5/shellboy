@@ -9,7 +9,6 @@ pub(super) fn backfill(tx: &Transaction<'_>) -> Result<(), StorageError> {
         "SELECT s.attachment_id,s.content_hash FROM attachment_send s
          JOIN model_attempt m ON m.id=s.attempt_id
          WHERE s.state='sent' AND s.content_hash IS NOT NULL
-           AND m.state='completed'
            AND json_extract(m.input_manifest_json,'$.adoption.outcome')='adopted'
          ORDER BY m.started_at,m.rowid,s.ordinal",
     )?;

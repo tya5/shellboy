@@ -1092,10 +1092,9 @@ async fn references_require_provenance_and_preserve_order_before_preparation() {
 }
 
 #[tokio::test]
-async fn same_path_new_id_has_no_other_references_hash_baseline() {
+async fn same_path_new_id_records_new_bytes_before_either_slot_sends() {
     let f = Fixture::new(Config::default()).await;
     f.add("same.txt", b"first").await;
-    f.adopt(f.prepare().await, true).await;
     let new = f.add("same.txt", b"second-version").await;
     let prepared = f.prepare().await;
     let old = &prepared.manifest[0];
