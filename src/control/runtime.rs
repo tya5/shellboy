@@ -2850,7 +2850,7 @@ base_url="http://127.0.0.1:1"
         let typed = ask(Some(schema)).await;
         let cancelled = ask(None).await;
         let deleted = ask(None).await;
-        let paged = |cursor: Option<String>| {
+        let paged = |cursor: Option<String>, limit, include_change_cursor| {
             rpc(
                 &control,
                 Command::MessageList(MessageListArgs {
@@ -2858,14 +2858,19 @@ base_url="http://127.0.0.1:1"
                     owed_by_thread_id: None,
                     asked_by_thread_id: None,
                     to: Some("reviewer".into()),
-                    limit: 1,
-                    include_change_cursor: cursor.is_none(),
+                    limit,
+                    include_change_cursor,
                     cursor,
                 }),
             )
         };
-        let first = paged(None).await;
-        let second = paged(Some(first["next_cursor"].as_str().unwrap().into())).await;
+        let first = paged(None, 1, true).await;
+        let second = paged(
+            Some(first["next_cursor"].as_str().unwrap().into()),
+            1,
+            false,
+        )
+        .await;
         assert!(second.get("change_cursor").is_none());
         let second_row = &second["items"][0];
         let all = baseline().await;
@@ -2930,6 +2935,76 @@ base_url="http://127.0.0.1:1"
                 .unwrap(),
             &cancelled,
             "cancelled",
+        );
+
+        // Arm at the accepted prefix, then read More at a later cut before a
+        // real close commits. The held close must apply to that older More.
+        ask(None).await;
+        ask(None).await;
+        let all = baseline().await;
+        let limit = if all["items"][1]["message_id"] == deleted["message_id"] {
+            2
+        } else {
+            1
+        };
+        let prefix = paged(None, limit, true).await;
+        let (admitted, crossing) = arm(wait(&prefix, "reviewer", ARMED_NAMED_WAIT_MS));
+        crate::test_watchdog::watchdog("native wait armed before More", admitted)
+            .await
+            .unwrap()
+            .unwrap();
+        rpc(&control, create()).await;
+        let seek = prefix["next_cursor"].as_str().unwrap();
+        let more = paged(Some(seek.into()), limit, true).await;
+        assert_ne!(more["change_cursor"], prefix["change_cursor"]);
+        let closing = more["items"][0].clone();
+        assert_ne!(closing["message_id"], deleted["message_id"]);
+        assert!(
+            !prefix["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["message_id"] == closing["message_id"])
+        );
+        rpc(
+            &control,
+            Command::MessageIgnore(MessageIgnoreArgs {
+                message_id: message_id(&closing),
+            }),
+        )
+        .await;
+        let crossed = crate::test_watchdog::watchdog("native close after More", crossing)
+            .await
+            .unwrap()
+            .unwrap();
+        terminal(&crossed, &closing, "ignored");
+        let held = crossed["named_request_unit_cursor"].as_str().unwrap();
+        let ordinary = rpc(&control, create()).await;
+        let joined = rpc(&control, join(&crossed, &more, Some(held))).await;
+        assert_eq!(
+            joined["named_request_fence"],
+            json!({"position":"before","coverage":"apply_unit"})
+        );
+        assert!(joined.get("named_request_changes").is_none());
+        assert!(
+            joined["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["thread_id"] == ordinary["thread_id"])
+        );
+        let fresh_more = paged(Some(seek.into()), limit, true).await;
+        assert!(
+            !fresh_more["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["message_id"] == closing["message_id"])
+        );
+        let covered = rpc(&control, join(&fresh_more, &fresh_more, Some(held))).await;
+        assert_eq!(
+            covered["named_request_fence"],
+            json!({"position":"at","coverage":"covered"})
         );
 
         rpc(

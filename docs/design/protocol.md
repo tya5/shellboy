@@ -930,10 +930,12 @@ The adopted [reply design](reply-expected-messages.md) adds `message.ask` (repla
 `message.get` removes `answer_node_id` in favor of optional `expect_reply`,
 `reply`, and `reply_to`. `thread.get` exposes `pending_replies` `{owed_by, asked_by}` counts (`{count, exact}`, exact through 16); `message.list` pages the duties. `message.recipients` takes `limit` (1–200, default 50) and an optional live `cursor`, and pages `{name, pending: {count, exact}}` in name order for named recipients only; `count` is exact through 16 and a lower bound of 17 beyond that.
 
-A named Inbox can opt in to committed request facts. On the first unfiltered
-awaiting page for an exact `to` name, `message.list` accepts
-`include_change_cursor: true`. The resulting `change_cursor` fences that
-committed page, not its continuation. Named rows on every page include
+A named Inbox can opt in to committed request facts. On any unfiltered awaiting
+page for an exact `to` name, including a continuation using `next_cursor`,
+`message.list` accepts `include_change_cursor: true`. The resulting
+`change_cursor` fences the rows read by that request at their committed cut.
+The seek cursor remains a live position, not a snapshot or a fence for
+previously accepted rows. Named rows on every page include
 `thread_id` and `order_key` (the existing creation timestamp and receipt tie breaker).
 
 Pass that event cursor and the same exact `named_request_recipient` on
@@ -957,13 +959,13 @@ With the `events.named_request_fence` capability, a complete named reply also
 carries `named_request_unit_cursor`, an opaque token for that one committed
 unit in the exact recipient and owner epoch. It is absent on a gap. It is not
 an ordinary cursor and cannot resume a wait. An older request may have been
-armed before a new first page returned its `change_cursor`; its reply can
+armed before a new first or continuation page returned its `change_cursor`; its reply can
 cross that page fence without explicitly stopping there.
 
-Keep at most that one named reply while joining the first page on the next
+Keep at most that one named reply while joining the page on the next
 request on the same wait lane. Pass the ordinary reply's `change_cursor` and
 exact `named_request_recipient` as usual, plus `named_request_fence` with the
-first page's `page_cursor` and, if present, the held `unit_cursor`. Only one
+page's `page_cursor` and, if present, the held `unit_cursor`. Only one
 of each token is allowed, each at most 1,024 bytes. A wrong epoch, invalid
 unit scope or impossible unit bound cannot prove the join.
 
