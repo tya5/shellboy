@@ -60,3 +60,41 @@ pub(super) fn backfill(tx: &Transaction<'_>) -> Result<(), StorageError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn attachment_source_hash_uses_first_adopted_send_and_keeps_unobserved_slots() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            r#"CREATE TABLE node(id,payload_json,payload_bytes,body_hash,payload_revision,deleted_reason);
+             CREATE TABLE attachment_ref(id,source_node_id);
+             CREATE TABLE attachment_send(attachment_id,attempt_id,state,content_hash,ordinal);
+             CREATE TABLE model_attempt(id,thread_id,state,started_at,input_manifest_json);
+             CREATE TABLE attachment_selection(thread_id,attachment_id,state,reason);
+             CREATE TABLE thread_path(thread_id,node_id);
+             INSERT INTO attachment_ref VALUES ('a','source'),('b','source');
+             INSERT INTO model_attempt VALUES
+               ('unadopted','thread','completed','0','{}'),
+               ('first','thread','completed','1','{"adoption":{"outcome":"adopted"}}'),
+               ('second','thread','completed','2','{"adoption":{"outcome":"adopted"}}');
+             INSERT INTO attachment_send VALUES
+               ('a','unadopted','sent','wrong',0),('a','first','sent','original',0),('a','second','sent','later',0);"#,
+        ).unwrap();
+        let raw = json!({"content":[{"type":"attachment_ref","attachment_id":"a"},{"type":"attachment_ref","attachment_id":"b"}]}).to_string();
+        db.execute("INSERT INTO node VALUES('source',?1,0,NULL,0,NULL)", [&raw]).unwrap();
+        let tx = db.transaction().unwrap();
+        backfill(&tx).unwrap();
+        let (body, count, hash, revision): (String, usize, String, i64) = tx.query_row(
+            "SELECT payload_json,payload_bytes,body_hash,payload_revision FROM node",
+            [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+        ).unwrap();
+        let body_json: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body_json["content"][0]["content_hash"], "original");
+        assert!(body_json["content"][1].get("content_hash").is_none());
+        assert_eq!((count, hash, revision), (body.len(), crate::digest::sha256_hex(body.as_bytes()), 1));
+    }
+}

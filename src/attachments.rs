@@ -898,8 +898,8 @@ impl AttachmentService {
                         fingerprint: s.attach_hash.clone(),
                         retained: false,
                         read: match reason {
-                            OmissionReason::AttachmentChanged => "Content changed since it was attached. Read the current text file through the shell, or attach it again as a new attachment.",
-                            _ => "The attached file could not be read. Read the current text file through the shell, or attach it again as a new attachment.",
+                            OmissionReason::AttachmentChanged => "Content changed since it was attached. Read the current text file through the shell, or use shellboy attach PATH --kind KIND to send it as a new attachment.",
+                            _ => "The attached file could not be read. Read the current text file through the shell, or use shellboy attach PATH --kind KIND to send it as a new attachment.",
                         },
                     };
                     let part = crate::omitted_content::render(&fact);
