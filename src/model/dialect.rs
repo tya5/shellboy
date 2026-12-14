@@ -4,6 +4,7 @@ use crate::config::Api;
 use crate::model::wire_bytes::{self, ItemTag, Labels};
 use std::ops::Deref;
 
+pub(crate) mod request_rejection;
 mod chat;
 mod messages;
 mod responses;

@@ -47,6 +47,7 @@ impl Instructions {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn prepare_attempt(
     control: &Arc<Control>,
     snapshot: &mut Snapshot,
@@ -54,6 +55,8 @@ pub(super) async fn prepare_attempt(
     instruction_body: Option<&CapturedHead>,
     client: &HttpModelClient,
     tail: Option<&Value>,
+    replacement: Option<&replacement::Replacement>,
+    candidates: &mut Option<replacement::Candidates>,
 ) -> Result<
     Option<model::request_path::PreparedInput<Arc<crate::attachments::PreparedAttachments>>>,
     ApiError,
@@ -75,13 +78,26 @@ pub(super) async fn prepare_attempt(
         }
     };
     snapshot.cache_diagnostics_enabled = client.cache_diagnostics_enabled();
-    let (mut request, tags) = match prepare_request(snapshot, instruction_body, &mut prepared, tail)
+    let (mut request, mut tags) = match prepare_request(snapshot, instruction_body, &mut prepared, tail)
     {
         Ok(prepared) => prepared,
         Err(error) => return fail_turn(control, snapshot, error).await,
     };
     // Final before admission, so the measured body is the one sent.
     model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
+    let cut = replacement::Cut::for_request(snapshot, client, &request);
+    *candidates = None;
+    if let Some(replacement) = replacement {
+        if !cut.as_ref().is_some_and(|cut| replacement.apply(cut, &mut prepared)) {
+            return Ok(None);
+        }
+        (request, tags) = prepare_request(snapshot, instruction_body, &mut prepared, tail)?;
+        model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
+        replacement.append_notice(&mut request, &mut tags);
+    } else if prepared.manifest.iter().any(|entry| entry.state == "ready") && let Some(cut) = &cut && let Some(baseline) = replacement::Baseline::read(control, &snapshot.thread).await? {
+        *candidates = baseline.candidates(cut, &request, &prepared);
+    }
+    let cut = replacement::Cut::for_request(snapshot, client, &request);
     // Count the actual serialized input, including system/developer instructions
     // and attachment projections. This is a Unicode scalar count, not UTF-8
     // bytes or a tokenizer claim.
@@ -118,6 +134,7 @@ pub(super) async fn prepare_attempt(
     let link_attachments = prepared.clone();
     let digest = client.extra_digest();
     let tail = tail.cloned();
+    let replacement = replacement.cloned();
     let qualify = Box::new(
         move |tx: &rusqlite::Transaction<'_>, row: &mut model::request_path::AttemptAdmission| {
             let admitted = current.admit_attempt_tx(
@@ -128,8 +145,10 @@ pub(super) async fn prepare_attempt(
                 history_characters,
                 digest,
             )?;
-            if admitted && let Some(item) = tail {
-                row.manifest["context_tail"] = item;
+            if admitted {
+                if let Some(item) = tail { row.manifest["context_tail"] = item; }
+                if let Some(cut) = cut { row.manifest["request_cut"] = json!(cut); }
+                if let Some(replacement) = replacement { replacement.persist(tx, &current, row)?; }
             }
             Ok(admitted)
         },

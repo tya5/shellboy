@@ -132,6 +132,7 @@ pub(super) async fn http_error_observed(
             kind: "http".into(),
             message: String::from_utf8_lossy(&body).into_owned(),
             provider_code: None,
+            provider_type: None,
             status: Some(status),
             transport_cause: None,
             http_observation: None,
