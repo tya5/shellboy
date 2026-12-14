@@ -17,7 +17,7 @@ fn hash(value: &impl Serialize) -> String {
     let mut hash = Sha256::new();
     let mut writer = DigestWriter(&mut hash);
     serde_json::to_writer(&mut writer, value).expect("hashing a JSON value cannot fail");
-    format!("{:x}", hash.finalize())
+    crate::digest::finish_sha256_hex(hash)
 }
 
 struct DigestWriter<'a>(&'a mut sha2::Sha256);
@@ -168,7 +168,11 @@ pub(super) struct Replacement {
     failed_attempt: String,
 }
 impl Replacement {
-    pub(super) fn new(mut candidates: Candidates, attempt: &str, error: &model::ModelError) -> Self {
+    pub(super) fn new(
+        mut candidates: Candidates,
+        attempt: &str,
+        error: &model::ModelError,
+    ) -> Self {
         for (_, fact) in &mut candidates.slots {
             fact["provider_error"] = json!(error.message);
         }

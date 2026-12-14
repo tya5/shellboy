@@ -2427,7 +2427,9 @@ enum RejectedSuffix {
 impl RejectedSuffix {
     fn api(self) -> &'static str {
         match self {
-            Self::MessagesSize | Self::MessagesPolicy | Self::MessagesUnknown400 => "anthropic_messages",
+            Self::MessagesSize | Self::MessagesPolicy | Self::MessagesUnknown400 => {
+                "anthropic_messages"
+            }
             Self::ChatPolicy | Self::ChatUnknown400 => "chat_completions",
             _ => "responses",
         }
@@ -2507,10 +2509,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
     let control = Control::new(&owner, root.path().into());
     let created = request(&control, Command::ThreadCreate(defaults())).await;
     let thread = created["thread_id"].as_str().unwrap();
-    if !matches!(
-        case,
-        RejectedSuffix::NoSuccess
-    ) {
+    if !matches!(case, RejectedSuffix::NoSuccess) {
         send(&control, thread, "retained user text").await;
         let baseline = incoming(&control, thread, &mut receive).await;
         baseline
@@ -2626,7 +2625,10 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
             .send(if success {
                 (200, case.answer("accepted replacement"))
             } else {
-                (503, json!({"error":{"message":"fixture replacement failed"}}))
+                (
+                    503,
+                    json!({"error":{"message":"fixture replacement failed"}}),
+                )
             })
             .unwrap();
     }

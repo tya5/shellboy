@@ -120,7 +120,10 @@ pub(super) async fn retry_or_recover(
             details["usage_limit"] = crate::model::usage_limit::details(&fact);
         }
     }
-    if failure.error.kind == "incomplete" {
+    if matches!(
+        failure.error.kind.as_str(),
+        "incomplete" | "provider_policy"
+    ) {
         let facts = crate::shared::content_filter::ContentFilterFacts::from_response(
             failure.raw_response.as_ref().unwrap_or(&Value::Null),
         );

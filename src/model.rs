@@ -128,7 +128,7 @@ pub struct ModelError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_code: Option<String>,
     #[serde(skip)]
-    pub(crate) provider_type: Option<String>,
+    pub(crate) request_too_large_type: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,7 +148,7 @@ impl ModelError {
             kind: kind.into(),
             message: message.into(),
             provider_code: None,
-            provider_type: None,
+            request_too_large_type: false,
             status: None,
             transport_cause: None,
             http_observation: None,
@@ -209,7 +209,7 @@ impl ModelError {
                 .unwrap_or("Proxy returned an error without a message")
                 .to_owned(),
             provider_code: error.get("code").and_then(Value::as_str).map(str::to_owned),
-            provider_type: error.get("type").and_then(Value::as_str).map(str::to_owned),
+            request_too_large_type: error["type"] == "request_too_large",
             status,
             transport_cause: None,
             stream_provider_status: None,
@@ -540,9 +540,6 @@ fn output_limit_error(raw: &Value) -> Option<ModelError> {
 }
 
 fn policy_stop(raw: &Value) -> Option<ModelError> {
-    let refusal = || raw["output"].as_array().is_some_and(|items| items.iter().any(|item| {
-        item["type"] == "message" && item["role"] == "assistant" && item["content"].as_array().is_some_and(|parts| parts.iter().any(|part| part["type"] == "refusal"))
-    }));
     match raw["api"].as_str() {
         // https://platform.openai.com/docs/api-reference/chat/object
         Some("chat_completions") if raw["finish_reason"] == "content_filter" => {
@@ -568,11 +565,6 @@ fn policy_stop(raw: &Value) -> Option<ModelError> {
                 "The provider stopped the response with its content filter",
             ))
         }
-        // The same wire objects also expose structured assistant refusal parts.
-        None | Some("responses" | "chat_completions") if refusal() => Some(ModelError::new(
-            "provider_policy",
-            "The provider refused the request",
-        )),
         _ => None,
     }
 }
