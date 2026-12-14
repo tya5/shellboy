@@ -2030,12 +2030,31 @@ mod tests {
                 if text == "stop after tools" {
                     for cycle in 0..4 {
                         let call_id = format!("fixture-step-{cycle}");
-                        let call = invoke(Command::AgentTurnAppend(AppendArgs { handler: key.clone(), attempt_id: attempt_id.clone(), update: Update::ToolCall { call_id: call_id.clone(), name: "Read".into(), arguments: "{}".into() } })).await.unwrap();
+                        let call = invoke(Command::AgentTurnAppend(AppendArgs {
+                            handler: key.clone(),
+                            attempt_id: attempt_id.clone(),
+                            update: Update::ToolCall {
+                                call_id: call_id.clone(),
+                                name: "Read".into(),
+                                arguments: "{}".into(),
+                            },
+                        }))
+                        .await
+                        .unwrap();
                         assert_eq!(call.result.unwrap()["kind"], "accepted");
                         socket.write_all(b"r").unwrap();
                         let mut release = [0];
                         socket.read_exact(&mut release).unwrap();
-                        let result = invoke(Command::AgentTurnAppend(AppendArgs { handler: key.clone(), attempt_id: attempt_id.clone(), update: Update::ToolResult { call_id, output: "x".repeat(300_000) } })).await.unwrap();
+                        let result = invoke(Command::AgentTurnAppend(AppendArgs {
+                            handler: key.clone(),
+                            attempt_id: attempt_id.clone(),
+                            update: Update::ToolResult {
+                                call_id,
+                                output: "x".repeat(300_000),
+                            },
+                        }))
+                        .await
+                        .unwrap();
                         assert_eq!(result.result.unwrap()["kind"], "accepted");
                         // Hold the next call until the observer consumes this step's change.
                         socket.read_exact(&mut release).unwrap();
@@ -2160,7 +2179,7 @@ mod tests {
             let observe = |change_cursor, timeout_ms| Command::EventsWait(crate::protocol::EventsWaitArgs {
                 execution_thread_id: None, change_cursor, thread_ids: vec![thread.clone()], timeout_ms,
                 include_text: false, include_reasoning_activity: false, include_output: false,
-                history_thread_ids: Vec::new(), history_display: false, named_request_recipient: None, named_request_fence: None,
+                history_thread_ids: vec![thread.clone()], history_display: false, named_request_recipient: None, named_request_fence: None,
             });
             let mut expected = Vec::new();
             for cycle in 0..4 {
@@ -2175,8 +2194,12 @@ mod tests {
                     () = std::future::ready(()) => {}
                 }
                 socket.get_mut().write_all(b"x").await.unwrap();
-                let changed = wait.await.result.unwrap();
-                assert!(changed["changes"].as_array().unwrap().iter().any(|change| change["thread_id"] == *thread && change["history_revision"].is_u64()), "{changed}");
+                let mut changed = wait.await.result.unwrap();
+                while !changed["changes"].as_array().unwrap().iter().any(|change| change["thread_id"] == *thread && change["history_revision"].is_u64()) {
+                    assert_eq!(changed["status"], "changed", "{changed}");
+                    let cursor = changed["change_cursor"].as_str().unwrap().to_owned();
+                    changed = invoke(observe(Some(cursor), crate::protocol::DEFAULT_WAIT_TIMEOUT_MS)).await;
+                }
                 expected.push(format!("fixture-step-{cycle}"));
                 assert_eq!(step_ids().await, expected);
                 socket.get_mut().write_all(b"x").await.unwrap();

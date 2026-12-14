@@ -6,7 +6,6 @@ pub(super) struct DelegatedFinish {
     pub(super) session_started_fresh: bool,
     pub(super) had_continuity: bool,
     pub(super) backend_session: Option<crate::config::AgentSession>,
-
 }
 
 /// An external tool observation has no native shell execution identity.
