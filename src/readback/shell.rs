@@ -75,6 +75,8 @@ pub(crate) fn list(db: &Connection, a: &ShellListArgs, instance: &str) -> Result
     a.validate()?;
     super::register(db)?;
     let window = Window::new(a.since.as_deref(), a.until.as_deref())?;
+    #[cfg(test)]
+    crate::storage::INSPECTION_SNAPSHOT_STARTED.set(true);
     if let Some(ids) = &a.execution_ids {
         const EXACT_ROWS: &str = "FROM json_each(?1) requested CROSS JOIN shell_execution s ON s.id=requested.value LEFT JOIN run r ON r.id=s.owner_run_id LEFT JOIN schedule q ON q.id=s.schedule_id";
         let projection = projection(&time::seconds("s.started_at"), "0");

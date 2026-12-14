@@ -97,7 +97,7 @@ struct Trace {
     statements: Vec<String>,
 }
 fn error(e: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("usage totals read failed: {e}"))
+    crate::storage::sqlite_api_error(&e, format!("usage totals read failed: {e}"))
 }
 fn saved_ms(start: Option<&str>, end: Option<&str>) -> Option<i64> {
     let start = DateTime::parse_from_rfc3339(start?).ok()?;

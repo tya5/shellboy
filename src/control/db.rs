@@ -7480,6 +7480,58 @@ mod inspection_isolation_tests {
         assert_eq!(projection.unwrap().unwrap(), 42);
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_shell_readback_in_recovery_keeps_owner_admitting() {
+        use crate::{storage::InspectionProgressProbe, test_watchdog::watchdog};
+        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+        control.start().await.unwrap();
+        let (entered, in_sqlite) = tokio::sync::oneshot::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let (interrupted, callback_interrupted) = tokio::sync::oneshot::channel();
+        *owner.db.inspection_progress_probe().lock().unwrap() = Some(InspectionProgressProbe {
+            kind: "ShellList",
+            entered: Some(entered),
+            release: held,
+            interrupted: Some(interrupted),
+        });
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let cmd =
+            Command::ShellList(serde_json::from_value(json!({"thread_id":"thread"})).unwrap());
+        let request = Request::new(owner.operation_epoch.mint(), cmd);
+        let read = tokio::spawn({
+            let control = control.clone();
+            let cancel = cancel.clone();
+            async move { control.request_cancellable(request, cancel).await }
+        });
+        watchdog("Shell List enters SQLite during recovery", in_sqlite)
+            .await
+            .unwrap()
+            .unwrap();
+        cancel.cancel();
+        drop(release);
+        watchdog("Shell List interrupts SQLite", callback_interrupted)
+            .await
+            .unwrap()
+            .unwrap();
+        let response = watchdog("cancelled Shell List completes", read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.error.unwrap().code, ErrorCode::InvalidState);
+        let next = crate::ipc::call(
+            &owner.loaded.data_dir,
+            Command::ShellList(serde_json::from_value(json!({"thread_id":"thread"})).unwrap()),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(next.ok, "{:?}", next.error);
+        control.shutdown().await.unwrap();
+        server.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
     fn start_thread_size(
         data: &std::path::Path,
         id: &str,
@@ -7570,7 +7622,8 @@ mod inspection_isolation_tests {
         let (entered, in_sqlite) = tokio::sync::oneshot::channel();
         let (release, held) = std::sync::mpsc::channel();
         let (interrupted, callback_interrupted) = tokio::sync::oneshot::channel();
-        *owner.db.thread_size_progress_probe().lock().unwrap() = Some(InspectionProgressProbe {
+        *owner.db.inspection_progress_probe().lock().unwrap() = Some(InspectionProgressProbe {
+            kind: "ThreadSize",
             entered: Some(entered),
             release: held,
             interrupted: Some(interrupted),

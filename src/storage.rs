@@ -551,6 +551,7 @@ thread_local! {
 
 #[cfg(test)]
 pub(crate) struct InspectionProgressProbe {
+    pub kind: &'static str,
     pub entered: Option<oneshot::Sender<()>>,
     pub release: std::sync::mpsc::Receiver<()>,
     pub interrupted: Option<oneshot::Sender<()>>,
@@ -579,7 +580,7 @@ struct Shared {
     #[cfg(test)]
     thread_size_queued: Mutex<Option<oneshot::Sender<()>>>,
     #[cfg(test)]
-    thread_size_progress: Mutex<Option<InspectionProgressProbe>>,
+    inspection_progress_probe: Mutex<Option<InspectionProgressProbe>>,
     join: Mutex<Option<thread::JoinHandle<Result<(), StorageError>>>>,
     shutdown_result: Mutex<Option<Result<(), String>>>,
     shutdown_done: Notify,
@@ -997,7 +998,7 @@ impl DbWorker {
                 #[cfg(test)]
                 thread_size_queued: Mutex::default(),
                 #[cfg(test)]
-                thread_size_progress: Mutex::default(),
+                inspection_progress_probe: Mutex::default(),
                 join: Mutex::new(Some(join)),
                 shutdown_result: Mutex::new(None),
                 shutdown_done: Notify::new(),
@@ -1011,8 +1012,8 @@ impl DbWorker {
     }
 
     #[cfg(test)]
-    pub(crate) fn thread_size_progress_probe(&self) -> &Mutex<Option<InspectionProgressProbe>> {
-        &self.shared.thread_size_progress
+    pub(crate) fn inspection_progress_probe(&self) -> &Mutex<Option<InspectionProgressProbe>> {
+        &self.shared.inspection_progress_probe
     }
 
     /// Observe an inspection connection without interfering with the writer queue.
@@ -1077,15 +1078,30 @@ impl DbWorker {
         let label = kind.to_owned();
         let mut reported = false;
         #[cfg(test)]
-        let mut probe = (kind == "ThreadSize")
-            .then(|| self.thread_size_progress_probe().lock().unwrap().take())
-            .flatten();
+        let mut probe = {
+            let mut slot = self.inspection_progress_probe().lock().unwrap();
+            if slot.as_ref().is_some_and(|probe| probe.kind == kind) {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        let granularity = PROGRESS_GRANULARITY as std::ffi::c_int;
+        #[cfg(test)]
+        let granularity = if probe
+            .as_ref()
+            .is_some_and(|probe| probe.kind == "ShellList")
+        {
+            1
+        } else {
+            granularity
+        };
         #[cfg(test)]
         INSPECTION_SNAPSHOT_STARTED.set(false);
         let installed = observation
             .connection()
             .progress_handler(
-                PROGRESS_GRANULARITY as std::ffi::c_int,
+                granularity,
                 Some(move || {
                     let now = observer.shared.diagnostic_clock.now();
                     capture.observe(now);
