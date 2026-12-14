@@ -285,21 +285,30 @@ impl Selected {
         leaf
     }
 
-    fn omission_for(&self, observation: Option<&Observation>) -> Option<OmissionReason> {
-        match observation {
-            _ if self.unreadable_at_attach => Some(OmissionReason::AttachmentUnavailable),
-            None => Some(OmissionReason::AttachmentUnavailable),
-            Some(value)
-                if self
-                    .attach_hash
-                    .as_ref()
-                    .is_some_and(|hash| hash != &value.hash) =>
-            {
-                Some(OmissionReason::AttachmentChanged)
-            }
-            Some(_) => None,
+    fn disposition(&self, observation: Option<&Observation>) -> SlotDisposition {
+        let Some(value) = observation.filter(|_| !self.unreadable_at_attach) else {
+            return SlotDisposition::Unavailable;
+        };
+        if self
+            .attach_hash
+            .as_ref()
+            .is_some_and(|hash| hash != &value.hash)
+        {
+            SlotDisposition::Changed
+        } else if value.mime.is_none() {
+            SlotDisposition::Unsupported
+        } else {
+            SlotDisposition::Ready
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SlotDisposition {
+    Ready,
+    Changed,
+    Unsupported,
+    Unavailable,
 }
 pub use shellboy_protocol::attachment_reply::AttachmentManifest;
 #[derive(Clone, Debug)]
@@ -412,7 +421,7 @@ impl std::fmt::Debug for PreparedAttachments {
 struct Observation {
     hash: String,
     raw_size: u64,
-    mime: String,
+    mime: Option<&'static str>,
 }
 #[derive(Debug)]
 struct Encoded {
@@ -421,7 +430,7 @@ struct Encoded {
 }
 impl Encoded {
     fn bytes(&self) -> usize {
-        self.base64.len() + self.observation.hash.len() + self.observation.mime.len()
+        self.base64.len() + self.observation.hash.len() + self.observation.mime.map_or(0, str::len)
     }
 }
 struct CacheEntry {
@@ -800,7 +809,9 @@ impl AttachmentService {
                         let observation = evidence.observation().clone();
                         let retained = candidates
                             .iter()
-                            .any(|slot| slot.omission_for(Some(&observation)).is_none())
+                            .any(|slot| {
+                                slot.disposition(Some(&observation)) == SlotDisposition::Ready
+                            })
                             .then_some(evidence);
                         Ok((observation, retained))
                     })
@@ -824,7 +835,7 @@ impl AttachmentService {
             let mut refs = 0;
             for index in slots {
                 let slot = &selected[index];
-                if slot.omission_for(Some(&observation)).is_some() {
+                if slot.disposition(Some(&observation)) != SlotDisposition::Ready {
                     continue;
                 }
                 if slot.protected {
@@ -867,13 +878,11 @@ impl AttachmentService {
                 slot.active
                     && !slot.protected
                     && cutoff.is_some_and(|before| *index <= before)
-                    && slot
-                        .omission_for(
-                            observed
-                                .get(&slot.path)
-                                .and_then(|result| result.as_ref().ok()),
-                        )
-                        .is_none()
+                    && slot.disposition(
+                        observed
+                            .get(&slot.path)
+                            .and_then(|result| result.as_ref().ok()),
+                    ) == SlotDisposition::Ready
             })
             .map(|(_, slot)| slot.id.clone())
             .collect();
@@ -912,6 +921,7 @@ impl AttachmentService {
                 "file"
             };
             let mut expansion = Vec::new();
+            let mut disposition = SlotDisposition::Ready;
             let mut manifest = AttachmentManifest {
                 attachment_id: s.id.clone(),
                 source_node_id: s.source_node_id.clone(),
@@ -984,35 +994,46 @@ impl AttachmentService {
                     )));
                 }
             } else {
-                match observed.get(&s.path).filter(|_| !s.unreadable_at_attach) {
-                    Some(Ok(content)) => {
+                let evidence = observed.get(&s.path);
+                let observation = evidence.and_then(|result| result.as_ref().ok());
+                disposition = s.disposition(observation);
+                match disposition {
+                    SlotDisposition::Ready | SlotDisposition::Changed => {
+                        let content = observation.expect("observed slot");
                         manifest.raw_size = Some(content.raw_size);
                         manifest.content_hash = Some(content.hash.clone());
-                        manifest.mime_type = Some(content.mime.clone());
-                        manifest.omission_reason = s.omission_for(Some(content));
-                        if manifest.omission_reason.is_some() {
+                        manifest.mime_type = content.mime.map(str::to_owned);
+                        if disposition == SlotDisposition::Changed {
+                            manifest.omission_reason = Some(OmissionReason::AttachmentChanged);
                             manifest.state = "observed".into();
                             manifest.changed = true;
                         } else {
                             let content_bytes = &encoded[&s.path];
-                            let data =
-                                format!("data:{};base64,{}", content.mime, content_bytes.base64);
+                            let data = format!(
+                                "data:{};base64,{}",
+                                content.mime.expect("sendable format"),
+                                content_bytes.base64
+                            );
                             expansion.push(if s.kind==AttachmentKind::Image{json!({"type":"input_image","image_url":data,"detail":"auto"})}else{json!({"type":"input_file","filename":s.filename(),"file_data":data})});
                             result._resources.push(content_bytes.clone());
                         }
                     }
-                    unavailable => {
-                        let error = unavailable
-                            .and_then(|result| result.as_ref().err())
-                            .map_or("Attachment was unreadable when attached", String::as_str);
+                    SlotDisposition::Unsupported | SlotDisposition::Unavailable => {
+                        let error = if disposition == SlotDisposition::Unsupported {
+                            UNSUPPORTED_FORMAT_ERROR
+                        } else {
+                            evidence
+                                .filter(|_| !s.unreadable_at_attach)
+                                .and_then(|result| result.as_ref().err())
+                                .map_or("Attachment was unreadable when attached", String::as_str)
+                        };
                         manifest.state = "unavailable".into();
-                        manifest.omission_reason = s.omission_for(None);
+                        manifest.omission_reason = Some(OmissionReason::AttachmentUnavailable);
                         manifest.error = Some(error.to_owned());
-                        let notice = format!(
+                        result.notices.push(format!(
                             "Attachment unavailable: {} ({error}); inspect the saved selection with shellboy attachment list --thread {thread_id}",
                             s.path.display()
-                        );
-                        result.notices.push(notice.clone());
+                        ));
                     }
                 }
             }
@@ -1033,13 +1054,11 @@ impl AttachmentService {
                         reference: json!({"attachment_id":s.id,"path":s.path,"kind":kind}),
                         fingerprint: s.attach_hash.clone(),
                         retained: false,
-                        read: match reason {
-                            OmissionReason::AttachmentChanged => {
+                        read: match disposition {
+                            SlotDisposition::Changed => {
                                 "Content changed since it was attached. Read the current text file through the shell, or use shellboy attach PATH --kind KIND to send it as a new attachment."
                             }
-                            OmissionReason::AttachmentUnavailable
-                                if manifest.error.as_deref() == Some(UNSUPPORTED_FORMAT_ERROR) =>
-                            {
+                            SlotDisposition::Unsupported => {
                                 "Unsupported attachment format; the file was not sent. Convert it to a supported text, image, or PDF format, then use shellboy attach PATH --kind KIND to send it as a new attachment."
                             }
                             _ => {
@@ -1554,11 +1573,6 @@ fn observe_attachment(
 ) -> Result<ReadEvidence, ApiError> {
     let (file, size) = open_attachment(path, limit)?;
     let (mut bytes, observation) = read_attachment(file, size)?;
-    if observation.mime == "application/octet-stream" {
-        return Err(
-            ApiError::new(ErrorCode::InvalidArgument, UNSUPPORTED_FORMAT_ERROR).hint(ATTACH_HELP),
-        );
-    }
     if let Some(encoded) = cached_encoding(cache, path, &observation.hash, force) {
         return Ok(ReadEvidence::Cached(encoded));
     }
@@ -1595,7 +1609,7 @@ fn read_attachment(mut file: File, reserved: u64) -> Result<(Vec<u8>, Observatio
     let observation = Observation {
         hash,
         raw_size: bytes.len() as u64,
-        mime: mime.into(),
+        mime,
     };
     Ok((bytes, observation))
 }
@@ -1683,11 +1697,11 @@ impl ImageFormat {
     }
 }
 
-fn mime_type(bytes: &[u8]) -> &'static str {
+fn mime_type(bytes: &[u8]) -> Option<&'static str> {
     if let Some(format) = ImageFormat::sniff(bytes) {
-        format.mime()
+        Some(format.mime())
     } else if bytes.starts_with(b"%PDF-") {
-        "application/pdf"
+        Some("application/pdf")
     } else {
         match std::str::from_utf8(bytes) {
             Ok(text)
@@ -1695,9 +1709,9 @@ fn mime_type(bytes: &[u8]) -> &'static str {
                     !ch.is_control() || matches!(ch, '\n' | '\r' | '\t' | '\x0c' | '\x1b')
                 }) =>
             {
-                "text/plain"
+                Some("text/plain")
             }
-            _ => "application/octet-stream",
+            _ => None,
         }
     }
 }
@@ -2435,18 +2449,6 @@ mod mime_tests {
     use super::*;
 
     #[test]
-    fn next_action_for_unsupported_bytes_preserves_the_evidence() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("file.txt");
-        std::fs::write(&path, b"binary\0data").unwrap();
-        let error = observe_attachment(&path, 64, false, &Mutex::new(Cache::default()))
-            .expect_err("the attachment must be rejected");
-        assert_eq!(error.code, ErrorCode::InvalidArgument);
-        assert_eq!(error.message, UNSUPPORTED_FORMAT_ERROR);
-        assert_eq!(error.hint.as_deref(), Some(ATTACH_HELP));
-    }
-
-    #[test]
     fn admitted_snapshot_encodes_even_if_the_path_disappears_after_observation() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("guide.txt");
@@ -2472,15 +2474,15 @@ mod mime_tests {
             "#!/bin/sh\necho ok\n",
             "\x1b[31mcolored log\x1b[0m\n",
         ] {
-            assert_eq!(mime_type(text.as_bytes()), "text/plain");
+            assert_eq!(mime_type(text.as_bytes()), Some("text/plain"));
         }
-        assert_eq!(mime_type(b"%PDF-1.7\n"), "application/pdf");
-        assert_eq!(mime_type(b"\x89PNG\r\n\x1a\n"), "image/png");
-        assert_eq!(mime_type(b"GIF89a"), "image/gif");
-        assert_eq!(mime_type(b"\xff\xd8\xff"), "image/jpeg");
-        assert_eq!(mime_type(b"RIFF\x00\x00\x00\x00WEBP"), "image/webp");
-        assert_eq!(mime_type(b"binary\x00data"), "application/octet-stream");
-        assert_eq!(mime_type(b"invalid\xffutf8"), "application/octet-stream");
+        assert_eq!(mime_type(b"%PDF-1.7\n"), Some("application/pdf"));
+        assert_eq!(mime_type(b"\x89PNG\r\n\x1a\n"), Some("image/png"));
+        assert_eq!(mime_type(b"GIF89a"), Some("image/gif"));
+        assert_eq!(mime_type(b"\xff\xd8\xff"), Some("image/jpeg"));
+        assert_eq!(mime_type(b"RIFF\x00\x00\x00\x00WEBP"), Some("image/webp"));
+        assert_eq!(mime_type(b"binary\x00data"), None);
+        assert_eq!(mime_type(b"invalid\xffutf8"), None);
     }
 }
 
