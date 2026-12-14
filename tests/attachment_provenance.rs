@@ -2414,9 +2414,12 @@ enum RejectedSuffix {
     MessagesSize,
     SwitchedModel,
     Unknown400,
+    MessagesUnknown400,
+    ChatUnknown400,
     NoSuccess,
     ReplacementFails,
     ResponsesPolicy,
+    ResponsesFiltered,
     MessagesPolicy,
     ChatPolicy,
 }
@@ -2424,13 +2427,16 @@ enum RejectedSuffix {
 impl RejectedSuffix {
     fn api(self) -> &'static str {
         match self {
-            Self::MessagesSize | Self::MessagesPolicy => "anthropic_messages",
-            Self::ChatPolicy => "chat_completions",
+            Self::MessagesSize | Self::MessagesPolicy | Self::MessagesUnknown400 => "anthropic_messages",
+            Self::ChatPolicy | Self::ChatUnknown400 => "chat_completions",
             _ => "responses",
         }
     }
 
     fn answer(self, text: &str) -> Value {
+        if self.api() == "chat_completions" {
+            return json!({"id":"chatcmpl-baseline","choices":[{"index":0,"message":{"role":"assistant","content":text},"finish_reason":"stop"}]});
+        }
         if self.api() != "anthropic_messages" {
             return answer(text);
         }
@@ -2449,6 +2455,18 @@ impl RejectedSuffix {
             Self::Unknown400 => (
                 400,
                 json!({"error":{"code":"unlisted_reason","message":"fixture input was too large"}}),
+            ),
+            Self::MessagesUnknown400 => (
+                400,
+                json!({"type":"error","error":{"type":"invalid_request_error","message":"fixture input was too large"}}),
+            ),
+            Self::ChatUnknown400 => (
+                400,
+                json!({"error":{"code":"image_too_large","message":"fixture input was too large"}}),
+            ),
+            Self::ResponsesFiltered => (
+                200,
+                json!({"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}),
             ),
             Self::ResponsesPolicy => (
                 400,
@@ -2478,7 +2496,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
     let config = root.path().join("config.toml");
-    std::fs::write(&config, format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\napi={:?}\nbase_url={url:?}\nresponse_max_retries=0\n", case.api())).unwrap();
+    std::fs::write(&config, format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\napi={:?}\nbase_url={url:?}\nresponse_max_retries=2\n", case.api())).unwrap();
     let owner = DataOwner::start(
         Some(config),
         Some(root.path().join("data")),
@@ -2491,7 +2509,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
     let thread = created["thread_id"].as_str().unwrap();
     if !matches!(
         case,
-        RejectedSuffix::NoSuccess | RejectedSuffix::MessagesPolicy | RejectedSuffix::ChatPolicy
+        RejectedSuffix::NoSuccess
     ) {
         send(&control, thread, "retained user text").await;
         let baseline = incoming(&control, thread, &mut receive).await;
@@ -2569,11 +2587,13 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
             "keep the new user text",
             "[Shellboy omitted content]",
             "fixture input was too large",
+            "new.png",
+            "image/png",
         ] {
             assert!(wire.contains(text), "replacement lost {text}: {wire}");
         }
         assert!(
-            !wire.contains("image/png"),
+            !wire.contains("data:image/png;base64,") && !wire.contains(r#""type":"image""#),
             "replacement still contains the image"
         );
         let manifest = manifest(&control, thread).await;
@@ -2606,7 +2626,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
             .send(if success {
                 (200, case.answer("accepted replacement"))
             } else {
-                case.rejection()
+                (503, json!({"error":{"message":"fixture replacement failed"}}))
             })
             .unwrap();
     }
@@ -2641,7 +2661,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix) {
             "{wire}"
         );
         assert!(
-            !wire.contains("image/png"),
+            !wire.contains("data:image/png;base64,") && !wire.contains(r#""type":"image""#),
             "replayed replacement restored the rejected image"
         );
         next.reply
@@ -2661,6 +2681,8 @@ async fn request_replacement_handles_only_documented_content_errors() {
         RejectedSuffix::MessagesSize,
         RejectedSuffix::SwitchedModel,
         RejectedSuffix::Unknown400,
+        RejectedSuffix::MessagesUnknown400,
+        RejectedSuffix::ChatUnknown400,
         RejectedSuffix::NoSuccess,
         RejectedSuffix::ReplacementFails,
     ] {
@@ -2672,6 +2694,7 @@ async fn request_replacement_handles_only_documented_content_errors() {
 async fn request_replacement_never_resends_on_policy_stops() {
     for case in [
         RejectedSuffix::ResponsesPolicy,
+        RejectedSuffix::ResponsesFiltered,
         RejectedSuffix::MessagesPolicy,
         RejectedSuffix::ChatPolicy,
     ] {

@@ -113,7 +113,7 @@ impl Baseline {
             }
             let part = entry.api_content_index?;
             replacements.push((index, part..part + entry.api_content_count, entry.attachment_id.clone(), json!({
-                "reason":"provider_request_rejection", "ref":{"attachment_id":entry.attachment_id,"path":entry.path,"filename":entry.path.file_name().map(|v|v.to_string_lossy()),"kind":entry.kind,"bytes":entry.raw_size},
+                "reason":"provider_request_rejection", "ref":{"attachment_id":entry.attachment_id,"path":entry.path,"filename":entry.path.file_name().map(|v|v.to_string_lossy()),"kind":entry.kind,"bytes":entry.raw_size,"mime":entry.mime_type},
                 "retained":false, "read":"Use shellboy attach PATH --kind KIND to send this content as a new attachment.",
             })));
         }
@@ -168,7 +168,10 @@ pub(super) struct Replacement {
     failed_attempt: String,
 }
 impl Replacement {
-    pub(super) fn new(candidates: Candidates, attempt: &str, error: &model::ModelError) -> Self {
+    pub(super) fn new(mut candidates: Candidates, attempt: &str, error: &model::ModelError) -> Self {
+        for (_, fact) in &mut candidates.slots {
+            fact["provider_error"] = json!(error.message);
+        }
         let notice = json!({"role":"developer","content":[{"type":"input_text","text":format!("Provider rejected the new request content: {}", error.message)}]});
         Self {
             candidates,

@@ -540,6 +540,9 @@ fn output_limit_error(raw: &Value) -> Option<ModelError> {
 }
 
 fn policy_stop(raw: &Value) -> Option<ModelError> {
+    let refusal = || raw["output"].as_array().is_some_and(|items| items.iter().any(|item| {
+        item["type"] == "message" && item["role"] == "assistant" && item["content"].as_array().is_some_and(|parts| parts.iter().any(|part| part["type"] == "refusal"))
+    }));
     match raw["api"].as_str() {
         // https://platform.openai.com/docs/api-reference/chat/object
         Some("chat_completions") if raw["finish_reason"] == "content_filter" => {
@@ -565,6 +568,11 @@ fn policy_stop(raw: &Value) -> Option<ModelError> {
                 "The provider stopped the response with its content filter",
             ))
         }
+        // The same wire objects also expose structured assistant refusal parts.
+        None | Some("responses" | "chat_completions") if refusal() => Some(ModelError::new(
+            "provider_policy",
+            "The provider refused the request",
+        )),
         _ => None,
     }
 }
@@ -616,9 +624,11 @@ impl ModelResponse {
     pub fn completed(mut raw: Value, tools_enabled: bool) -> Result<Self, ModelError> {
         crate::usage::normalize_response(&mut raw);
         cache_diagnostics::normalize_response(&mut raw);
+        if let Some(error) = policy_stop(&raw) {
+            return Err(error);
+        }
         if raw.get("status").and_then(Value::as_str) != Some("completed") {
-            return Err(policy_stop(&raw)
-                .or_else(|| output_limit_error(&raw))
+            return Err(output_limit_error(&raw)
                 .unwrap_or_else(|| ModelError::new("incomplete", "Response was not completed")));
         }
         let output = raw
