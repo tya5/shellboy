@@ -111,6 +111,7 @@ async fn add_human_attachment(
                 path,
                 kind: AttachmentKind::File,
                 observed_bytes: Some(12),
+                content_hash: None,
                 managed_id: None,
             }],
             None,

@@ -1,7 +1,7 @@
-//! Successful request attachment consumption and hash baseline adoption.
+//! Successful request attachment consumption and detached exclusion acknowledgement.
 use super::*;
 
-/// Establish comparison baselines atomically with the driver's completed state.
+/// Acknowledge sent attachments atomically with the driver's completed state.
 pub fn mark_success_tx(
     tx: &Transaction<'_>,
     prepared: &PreparedAttachments,
@@ -25,6 +25,12 @@ pub(super) fn mark_success_rows_tx(
         return Err(stale());
     }
     for id in ids {
+        tx.execute(
+            "UPDATE attachment_selection SET reason='context_replacement_reported'
+             WHERE thread_id=?1 AND attachment_id=?2 AND state='excluded' AND reason='context_replacement'
+             AND NOT EXISTS(SELECT 1 FROM attachment_ref a JOIN thread_path p ON p.node_id=a.source_node_id AND p.thread_id=?1 WHERE a.id=?2)",
+            params![thread, id],
+        ).map_err(sql_error)?;
         tx.execute("UPDATE attachment_send SET state='sent' WHERE attempt_id=?1 AND attachment_id=?2 AND state='ready'",params![attempt,id]).map_err(sql_error)?;
         tx.execute(
             "UPDATE attachment_selection SET protected=0 WHERE thread_id=?1 AND attachment_id=?2 AND EXISTS(SELECT 1 FROM attachment_send s WHERE s.attempt_id=?3 AND s.attachment_id=?2 AND s.state IN ('ready','sent','observed','unavailable','excluded'))",

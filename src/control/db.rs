@@ -874,7 +874,7 @@ impl Store {
                         let origin=caller.as_ref().map(|origin|json!({"kind":"shell","thread_id":origin.thread_id,"run_id":origin.run_id,"turn_id":origin.turn_id,"execution_id":origin.execution_id})).unwrap_or_else(||json!({"kind":"external_cli"}));
                         let target_run:Option<String>=tx.query_row("SELECT id FROM run WHERE thread_id=?1 AND state IN ('live','stopping')",[&target_id],|r|r.get(0)).optional().map_err(sql_error)?;
                         let held:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM run r LEFT JOIN turn u ON u.run_id=r.id WHERE r.thread_id=?1 AND (r.state='stopping' OR (r.state='live' AND u.state='recovery_wait')))",[&target_id],|r|r.get(0)).map_err(sql_error)?;
-                        let content=crate::attachments::DraftContent::appended(format!("Shellboy attachment addition v1: {}. This is a Shellboy auxiliary attachment operation, not a new human utterance.",origin),plan.files.len()).new_source_elements(plan.files.len())?;
+                        let content=crate::attachments::DraftContent::appended(format!("Shellboy attachment addition v1: {}. This is a Shellboy auxiliary attachment operation, not a new human utterance.",origin),plan.files.len()).new_source_elements(&plan.files)?;
                         let payload=json!({"role":"user","content":content,"attachment_operation":{"operation_id":request.operation_id,"origin":origin}});
                         let body=payload.to_string();
                         tx.execute("INSERT INTO node(id,kind,created_at,payload_json,payload_bytes,body_hash)VALUES(?1,'event',?2,?3,?4,?5)",params![source,now,body,body.len() as i64,hash(body.as_bytes())]).map_err(sql_error)?;
@@ -1072,7 +1072,7 @@ impl Store {
                         now,
                         SendContent {
                             reply: ReplyIntent::None,
-                            elements: content.new_source_elements(files.len())?,
+                            elements: content.new_source_elements(&files)?,
                             sender: crate::protocol::sender::recorded(None, sender_label, human),
                         },
                     )?;
@@ -1398,7 +1398,7 @@ impl Store {
                 if args.connection.is_some()||args.model.is_some()||args.effort.is_some(){store.set_thread(&tx,&ThreadSetArgs{ auto_compact_target_percent:None,summary_max_chars:None,max_tokens:None,spill:None,agents: None,thread_id:Some(fork.clone()),connection:args.connection,model:args.model,effort:args.effort,cwd:None,title:None,auto_compact_at:None,parent_thread_id: None},None,&now)?;}
                 let revision:i64=history::selection_revision(&tx, &fork, history::ThreadScope::Any).map_err(sql_error)?;
                 let mut result=store.send_content(&tx,&MessageSendArgs { max_model_requests: None, human: true, resume_recovery: false,
-  sender_label: None,thread_id:Some(fork),text:content.text.clone(),deliver:options.deliver},None,&operation_id,&now,SendContent { reply: ReplyIntent::None, elements: content.new_source_elements(files.len())?, sender: crate::protocol::sender::recorded(None, None, true) })?;
+  sender_label: None,thread_id:Some(fork),text:content.text.clone(),deliver:options.deliver},None,&operation_id,&now,SendContent { reply: ReplyIntent::None, elements: content.new_source_elements(&files)?, sender: crate::protocol::sender::recorded(None, None, true) })?;
                 result.summary_parents.push(thread.clone());
                 let message=result.result.get("message_id").and_then(Value::as_str).ok_or_else(||error(ErrorCode::InvalidState,"Accepted edit has no source node"))?;
                 crate::attachments::add_tx(&tx,&crate::attachments::AddPlan{thread_id:result.result["thread_id"].as_str().unwrap().into(),selection_revision:revision,files},Some(message))?;
@@ -6457,6 +6457,7 @@ mod draft_recovery_revision_tests {
                     path: file,
                     kind: AttachmentKind::File,
                     observed_bytes: Some(7),
+                    content_hash: None,
                     managed_id: None,
                 }]
             };

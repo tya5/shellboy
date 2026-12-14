@@ -12,3 +12,8 @@ pub struct OmittedContent<R> {
     pub retained: bool,
     pub read: &'static str,
 }
+
+/// Canonical text part for omitted attachment bodies and spill-like replacements.
+pub(crate) fn render(fact: &impl Serialize) -> serde_json::Value {
+    serde_json::json!({"type":"input_text","text":format!("[Shellboy omitted content] {}", serde_json::json!(fact))})
+}

@@ -40,6 +40,7 @@ fn plan(revision: i64) -> AddPlan {
             path: attachment_path(),
             kind: AttachmentKind::File,
             observed_bytes: Some(5),
+            content_hash: None,
             managed_id: None,
         }],
     }

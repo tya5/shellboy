@@ -165,7 +165,13 @@ pub struct PlannedAttachment {
     pub path: PathBuf,
     pub kind: AttachmentKind,
     pub observed_bytes: Option<u64>,
+    pub content_hash: Option<String>,
     pub managed_id: Option<String>,
+}
+impl PlannedAttachment {
+    pub fn source_element(&self, attachment_id: &str) -> Value {
+        json!({"type":"attachment_ref","attachment_id":attachment_id,"path":self.path,"content_hash":self.content_hash})
+    }
 }
 #[derive(Clone, Debug)]
 pub struct AddPlan {
@@ -240,10 +246,8 @@ struct Selected {
     protected: bool,
     active: bool,
     reason: Option<String>,
-    sent_fingerprint: Option<String>,
-    observation_hash: Option<String>,
-    omission: Option<OmissionReason>,
-    previous_state: Option<String>,
+    attach_hash: Option<String>,
+    unreadable_at_attach: bool,
     detached: bool,
 }
 impl Selected {
@@ -260,18 +264,19 @@ impl Selected {
     }
 
     fn omission_for(&self, observation: Option<&Observation>) -> Option<OmissionReason> {
-        self.omission.or_else(|| match observation {
+        match observation {
+            _ if self.unreadable_at_attach => Some(OmissionReason::AttachmentUnavailable),
             None => Some(OmissionReason::AttachmentUnavailable),
             Some(value)
                 if self
-                    .sent_fingerprint
+                    .attach_hash
                     .as_ref()
                     .is_some_and(|hash| hash != &value.hash) =>
             {
                 Some(OmissionReason::AttachmentChanged)
             }
             Some(_) => None,
-        })
+        }
     }
 }
 pub use shellboy_protocol::attachment_reply::AttachmentManifest;
@@ -481,6 +486,7 @@ impl AttachmentService {
         let limit = self.config.limits.attachment_request_bytes;
         let file_limit = self.config.limits.attachment_file_bytes;
         let deadline = self.deadline();
+        let cache = self.cache.clone();
         let planned = self
             .workers
             .execute(deadline, cancel, move || {
@@ -516,9 +522,14 @@ impl AttachmentService {
                         .checked_add(bytes.filter(|bytes| *bytes <= file_limit).unwrap_or(0))
                         .ok_or_else(|| io_error("Attachment byte count overflow"))?;
                     result.push(PlannedAttachment {
-                        path,
+                        path: path.clone(),
                         kind: file.kind,
                         observed_bytes: bytes,
+                        content_hash: observe_attachment(&path, file_limit, false, &cache)
+                            .ok()
+                            .map(|evidence| {
+                                evidence.encode(&path, &cache).observation.hash.clone()
+                            }),
                         managed_id: None,
                     });
                 }
@@ -642,7 +653,11 @@ impl AttachmentService {
         // Group duplicate slots without letting path spelling reorder reads.
         let mut groups = Vec::<(&Path, Vec<usize>)>::new();
         let mut by_path = std::collections::HashMap::<&Path, usize>::new();
-        for (index, slot) in selected.iter().enumerate().filter(|(_, slot)| slot.active) {
+        for (index, slot) in selected
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.active && !slot.unreadable_at_attach)
+        {
             let path = slot.path.as_path();
             let group = *by_path.entry(path).or_insert_with(|| {
                 groups.push((path, Vec::new()));
@@ -740,7 +755,11 @@ impl AttachmentService {
                     && !slot.protected
                     && cutoff.is_some_and(|before| *index <= before)
                     && slot
-                        .omission_for(observed[&slot.path].as_ref().ok())
+                        .omission_for(
+                            observed
+                                .get(&slot.path)
+                                .and_then(|result| result.as_ref().ok()),
+                        )
                         .is_none()
             })
             .map(|(_, slot)| slot.id.clone())
@@ -788,9 +807,9 @@ impl AttachmentService {
                 api_item_index: None,
                 api_content_index: None,
                 api_content_count: 0,
-                first_inclusion: s.previous_state.is_none() && s.protected,
-                previous_hash: s.sent_fingerprint.clone(),
-                omission_reason: s.omission,
+                first_inclusion: s.protected,
+                previous_hash: None,
+                omission_reason: None,
                 path: s.path.clone(),
                 kind: kind.into(),
                 state: "ready".into(),
@@ -805,7 +824,11 @@ impl AttachmentService {
                 let reason = if excluded_set.contains(s.id.as_str()) {
                     "request raw-byte limit"
                 } else {
-                    s.reason.as_deref().unwrap_or("previously excluded")
+                    match s.reason.as_deref() {
+                        Some("context_replacement_reported") => "context_replacement",
+                        Some(reason) => reason,
+                        None => "previously excluded",
+                    }
                 };
                 let notice = if s.detached {
                     format!(
@@ -821,35 +844,21 @@ impl AttachmentService {
                 result.notices.push(notice.clone());
                 if s.detached {
                     expansion.push(json!({"type":"input_text","text":notice}));
-                } else if s.previous_state.as_deref() != Some("excluded") {
+                } else if excluded_set.contains(s.id.as_str()) {
                     status.push(format!(
                         "Attachment excluded from sending: id={} source={} ({reason}); reattach its path to include it again",
                         s.id, s.source_node_id
                     ));
                 }
             } else {
-                match &observed[&s.path] {
-                    Ok(content) => {
+                match observed.get(&s.path).filter(|_| !s.unreadable_at_attach) {
+                    Some(Ok(content)) => {
                         manifest.raw_size = Some(content.raw_size);
                         manifest.content_hash = Some(content.hash.clone());
                         manifest.mime_type = Some(content.mime.clone());
                         manifest.omission_reason = s.omission_for(Some(content));
                         if manifest.omission_reason.is_some() {
                             manifest.state = "observed".into();
-                            // Report a new observation, not a newly sent version of this slot.
-                            let previous = s.observation_hash.as_deref();
-                            manifest.changed = previous != Some(content.hash.as_str());
-                            if manifest.changed {
-                                result.notices.push(format!(
-                                    "[Shellboy attachment changed update] id={} source={} previous_hash={} current_hash={}",
-                                    s.id, s.source_node_id, previous.unwrap_or("unknown"), content.hash
-                                ));
-                                status.push(format!("Shellboy attachment updates v1: {}", json!([{
-                                    "attachment_id": s.id, "source_node_id": s.source_node_id, "path": s.path,
-                                    "previous_hash": previous, "content_hash": content.hash,
-                                    "update_id": format!("{}:{}:{}", s.id, previous.unwrap_or(""), content.hash),
-                                }])));
-                            }
                         } else {
                             let content_bytes = &encoded[&s.path];
                             let data =
@@ -858,19 +867,18 @@ impl AttachmentService {
                             result._resources.push(content_bytes.clone());
                         }
                     }
-                    Err(error) => {
+                    unavailable => {
+                        let error = unavailable
+                            .and_then(|result| result.as_ref().err())
+                            .map_or("Attachment was unreadable when attached", String::as_str);
                         manifest.state = "unavailable".into();
                         manifest.omission_reason = s.omission_for(None);
-                        manifest.error = Some(error.clone());
+                        manifest.error = Some(error.to_owned());
                         let notice = format!(
                             "Attachment unavailable: {} ({error}); inspect the saved selection with shellboy attachment list --thread {thread_id}",
                             s.path.display()
                         );
                         result.notices.push(notice.clone());
-                        if s.previous_state.as_deref() != Some("unavailable") {
-                            let end = error.floor_char_boundary(error.len().min(1024));
-                            status.push(format!("Attachment unavailable: id={} source={} ({}); inspect with shellboy attachment list --thread {thread_id}", s.id, s.source_node_id, &error[..end]));
-                        }
                     }
                 }
             }
@@ -886,18 +894,25 @@ impl AttachmentService {
                     let fact = OmittedContent {
                         reason,
                         reference: json!({"attachment_id":s.id,"path":s.path,"kind":kind}),
-                        fingerprint: s.sent_fingerprint.clone(),
+                        fingerprint: s.attach_hash.clone(),
                         retained: false,
                         read: "No copy of the previous content is held. Read the current text file through the shell, or use shellboy attach PATH --kind KIND to send it as a new attachment.",
                     };
-                    format!("[Shellboy omitted content] {}", json!(fact))
+                    let part = crate::omitted_content::render(&fact);
+                    result
+                        .notices
+                        .push(part["text"].as_str().expect("text placeholder").to_owned());
+                    content.push(part);
+                    String::new()
                 } else {
                     let facts = json!({"attachment_id":s.id,"source_node_id":s.source_node_id,
                         "source_element_index":s.source_element_index,"path":s.path,
                         "content_hash":manifest.content_hash});
                     format!("[Shellboy attachment metadata] {facts}")
                 };
-                content.push(json!({"type":"input_text","text":text}));
+                if !text.is_empty() {
+                    content.push(json!({"type":"input_text","text":text}));
+                }
             }
             content.extend(expansion);
             if s.detached {
@@ -1019,7 +1034,7 @@ pub(crate) fn delivery_status(
 ) -> rusqlite::Result<String> {
     db.query_row("SELECT CASE WHEN EXISTS(SELECT 1 FROM thread_path WHERE thread_id=?1 AND node_id=?2) THEN 'applied' ELSE COALESCE((SELECT status FROM attachment_delivery WHERE thread_id=?1 AND node_id=?2),'accepted') END",params![thread,source],|r|r.get(0))
 }
-pub const ATTACHMENT_LIST_SQL: &str = "SELECT a.id,a.absolute_path,a.input_kind,a.ownership,s.state,s.reason,a.source_node_id,m.state,m.deleted_reason,s.selected_order FROM attachment_selection s INDEXED BY attachment_page_order JOIN attachment_ref a ON a.id=s.attachment_id LEFT JOIN managed_file m ON m.absolute_path=a.absolute_path WHERE s.thread_id=?1 AND s.selected_order<=?2 AND (s.selected_order,s.attachment_id)>(?3,?4) ORDER BY s.selected_order,s.attachment_id LIMIT ?5";
+pub const ATTACHMENT_LIST_SQL: &str = "SELECT a.id,a.absolute_path,a.input_kind,a.ownership,s.state,CASE WHEN s.reason='context_replacement_reported' THEN 'context_replacement' ELSE s.reason END,a.source_node_id,m.state,m.deleted_reason,s.selected_order FROM attachment_selection s INDEXED BY attachment_page_order JOIN attachment_ref a ON a.id=s.attachment_id LEFT JOIN managed_file m ON m.absolute_path=a.absolute_path WHERE s.thread_id=?1 AND s.selected_order<=?2 AND (s.selected_order,s.attachment_id)>(?3,?4) ORDER BY s.selected_order,s.attachment_id LIMIT ?5";
 
 /// Filesystem observations run only on a file/display worker, not the DB lane.
 pub(crate) fn observe_page(items: &[AttachmentDetails]) -> Vec<AttachmentDetails> {
@@ -1055,7 +1070,7 @@ pub(crate) fn saved_unavailable_reason(
     }
 }
 
-const ATTACHMENT_EXACT_SQL: &str = "SELECT a.id,a.absolute_path,a.input_kind,a.ownership,s.state,s.reason,a.source_node_id,m.state,m.deleted_reason,s.selected_order FROM json_each(?2) q CROSS JOIN attachment_selection s ON s.thread_id=?1 AND s.attachment_id=q.value JOIN attachment_ref a ON a.id=s.attachment_id LEFT JOIN managed_file m ON m.absolute_path=a.absolute_path ORDER BY s.selected_order,s.attachment_id";
+const ATTACHMENT_EXACT_SQL: &str = "SELECT a.id,a.absolute_path,a.input_kind,a.ownership,s.state,CASE WHEN s.reason='context_replacement_reported' THEN 'context_replacement' ELSE s.reason END,a.source_node_id,m.state,m.deleted_reason,s.selected_order FROM json_each(?2) q CROSS JOIN attachment_selection s ON s.thread_id=?1 AND s.attachment_id=q.value JOIN attachment_ref a ON a.id=s.attachment_id LEFT JOIN managed_file m ON m.absolute_path=a.absolute_path ORDER BY s.selected_order,s.attachment_id";
 
 // Only the Windows local-drive namespace used for managed files has this label.
 fn managed_attachment_display_path(path: &str) -> Option<String> {
@@ -1626,6 +1641,7 @@ pub struct ManagedFile {
     pub id: String,
     pub path: PathBuf,
     pub raw_size: u64,
+    content_hash: String,
     kind: AttachmentKind,
     _pin: PinLease,
 }
@@ -1644,6 +1660,7 @@ impl ManagedFile {
             path: self.path.clone(),
             kind: self.kind,
             observed_bytes: Some(self.raw_size),
+            content_hash: Some(self.content_hash.clone()),
             managed_id: Some(self.id.clone()),
         }
     }
@@ -1779,10 +1796,10 @@ impl AttachmentService {
                         .and_then(|directory| directory.sync_all())
                         .map_err(|e| io_error(e.to_string()))?;
                 }
-                Ok(bytes.len() as u64)
+                Ok((bytes.len() as u64, crate::digest::sha256_hex(&bytes)))
             })
             .await;
-        let size = match written {
+        let (size, content_hash) = match written {
             Ok(size) if !cancel.is_cancelled() => size,
             other => {
                 let reason = other.err().unwrap_or_else(cancelled);
@@ -1807,6 +1824,7 @@ impl AttachmentService {
             id: managed,
             path,
             raw_size: size,
+            content_hash,
             kind: name.kind(),
             _pin: lease,
         })
@@ -2168,10 +2186,8 @@ mod preparation_tests {
                     protected: true,
                     active: true,
                     reason: None,
-                    sent_fingerprint: None,
-                    observation_hash: None,
-                    omission: None,
-                    previous_state: None,
+                    attach_hash: None,
+                    unreadable_at_attach: false,
                     detached: false,
                 })
                 .collect(),

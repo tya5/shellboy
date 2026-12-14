@@ -1214,3 +1214,6 @@ ALTER TABLE thread ADD COLUMN detail_revision INTEGER NOT NULL DEFAULT 0
 
 INSERT INTO schema_migration(version,name) VALUES(93,'0093_thread_detail_revision');
 PRAGMA user_version=93;
+
+INSERT INTO schema_migration(version,name) VALUES(94,'next_attachment_source_hash');
+PRAGMA user_version=94;

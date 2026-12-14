@@ -31,6 +31,7 @@ fn files() -> Vec<PlannedAttachment> {
         path: attachment_path(),
         kind: AttachmentKind::File,
         observed_bytes: Some(1),
+        content_hash: None,
         managed_id: None,
     }]
 }
