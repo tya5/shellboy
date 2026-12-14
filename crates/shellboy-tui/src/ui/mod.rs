@@ -1270,6 +1270,12 @@ impl<H: Host> UiState<H> {
             view.publish_reply_viewport();
             if let Some((fence, tail)) = history_fence {
                 view.install_history_fence(fence, tail);
+                if let Some(ticket) = ticket {
+                    view.reply_demand
+                        .lock()
+                        .expect("reply demand mutex")
+                        .cover_history(ticket);
+                }
             }
             if let Some(ticket) = ticket {
                 view.reply_demand
@@ -3520,6 +3526,14 @@ impl<H: Host> UiState<H> {
 
         let view = self.active_view_mut();
         if view
+            .reply_demand
+            .lock()
+            .expect("reply demand mutex")
+            .compose_waiting()
+        {
+            return vec![];
+        }
+        if view
             .pending
             .values()
             .any(|pending| pending.status == ReceiptStatus::Unknown)
@@ -5492,6 +5506,24 @@ fn draw_input<H: Host>(
     let input_body_height = input_area.height.saturating_sub(2);
     let (x, y) = metrics.cursor;
     let input_scroll = y.saturating_sub(usize::from(input_body_height.saturating_sub(1)));
+    let mut border = Block::default()
+        .borders(Borders::ALL)
+        .border_set(text_width::glyphs::border(popup::ASCII_BORDER))
+        .border_style(Style::default().fg(state.palette.muted()));
+    if state.view().composer.reply.is_none()
+        && state
+            .view()
+            .reply_demand
+            .lock()
+            .expect("reply demand mutex")
+            .compose_waiting()
+    {
+        border = border.title(i18n::local!(
+            H::language(&state.config),
+            "履歴を確認中・本文は保持されます",
+            "Updating history; draft kept"
+        ));
+    }
     frame.render_widget(
         Paragraph::new(crate::composer::visible(
             input,
@@ -5499,12 +5531,7 @@ fn draw_input<H: Host>(
             input_scroll,
             input_body_height,
         ))
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_set(text_width::glyphs::border(popup::ASCII_BORDER))
-                .border_style(Style::default().fg(state.palette.muted())),
-        ),
+        .block(border),
         input_area,
     );
     (
@@ -8022,6 +8049,84 @@ mod tool_refresh_tests {
             presentation: crate::presentation::project_stream_window(text, 0, &[], 80),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn recovery_composer_waits_for_installed_history_and_keeps_the_draft() {
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        ui.select_thread("t".into());
+        ui.view_mut().navigation.request_tail();
+        let scope = ui.view().reply_demand.clone();
+        let old_ticket = scope.lock().unwrap().ticket().0;
+        let activity = crate::activity_model::ActivitySnapshot {
+            phase: shellboy_protocol::activity::ActivityPhase::Recovery,
+            run_id: Some("run".into()),
+            turn_id: Some("turn".into()),
+            attempt_id: Some("attempt".into()),
+            ..Default::default()
+        };
+        assert!(scope.lock().unwrap().observe_recovery(&activity));
+        let ticket = scope.lock().unwrap().ticket().0;
+        assert!(!scope.lock().unwrap().observe_recovery(&activity));
+        ui.apply(UiUpdate::Activity {
+            thread_id: "t".into(),
+            generation: ui.view().generation,
+            epoch: 0,
+            snapshot: activity,
+            observed_at: Instant::now(),
+        });
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
+        let mut render = |ui: &mut UiState<TestHost>| {
+            terminal
+                .draw(|frame| draw(frame, ui))
+                .unwrap()
+                .buffer
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>()
+        };
+        ui.insert("new instruction", false);
+        assert!(render(&mut ui).contains("Updating history; draft kept"));
+        assert!(ui.submit().is_empty());
+        assert_eq!(ui.view().draft.text, "new instruction");
+
+        for (sequence, ticket, saved) in
+            [(1, old_ticket, true), (2, ticket, false), (3, ticket, true)]
+        {
+            let mut update = reply_frame(&ui, sequence, None, None, None, vec![]);
+            let UiUpdate::CurrentView { reply, history, .. } = &mut update else {
+                unreachable!()
+            };
+            let mut cut = reply.take().unwrap();
+            cut.ticket = Some(ticket);
+            if saved {
+                cut.history_fence = Some(("fence".into(), None));
+                *reply = Some(cut);
+                let UiUpdate::History {
+                    selection_revision, ..
+                } = history.as_mut()
+                else {
+                    unreachable!()
+                };
+                *selection_revision = sequence;
+                ui.apply(update);
+            } else {
+                ui.apply(UiUpdate::SelectedPreview {
+                    thread_id: "t".into(),
+                    generation: ui.view().generation,
+                    cut,
+                });
+            }
+            if sequence != 3 {
+                assert!(render(&mut ui).contains("Updating history; draft kept"));
+                assert!(ui.submit().is_empty());
+            }
+        }
+        assert!(!render(&mut ui).contains("Updating history; draft kept"));
+        assert!(
+            matches!(ui.submit().as_slice(), [UiAction::Send { selection_revision: 3, text, .. }] if text == "new instruction")
+        );
     }
 
     #[test]

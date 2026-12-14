@@ -2829,6 +2829,14 @@ where
                     epoch,
                     generation,
                 }) => {
+                    if selection.accepts(&thread_id, generation, epoch)
+                        && let Ok(projection) = result.as_ref()
+                        && let Some(scope) = reply_scope.upgrade()
+                        && scope.lock().expect("reply demand mutex").observe_recovery(&projection.snapshot)
+                    {
+                        dirty_threads.insert(thread_id.clone());
+                        live_wake = true;
+                    }
                     selection::publish_activity(&mut selection, &updates, thread_id, generation, epoch, *result).await;
                 }
                 Some(BackgroundResult::SendStarted { thread, submission }) => {
