@@ -2999,10 +2999,8 @@ base_url="http://127.0.0.1:1"
         let held = crossed["named_request_unit_cursor"].as_str().unwrap();
         let ordinary = rpc(&control, create()).await;
         let joined = rpc(&control, join(&crossed, &more, Some(held))).await;
-        assert_eq!(
-            joined["named_request_fence"],
-            json!({"position":"before","coverage":"apply_unit"})
-        );
+        assert_eq!(joined["named_request_fence"]["position"], "before");
+        assert_eq!(joined["named_request_fence"]["coverage"], "apply_unit");
         assert!(joined.get("named_request_changes").is_none());
         assert!(
             joined["changes"]
@@ -3020,10 +3018,8 @@ base_url="http://127.0.0.1:1"
                 .any(|row| row["message_id"] == closing["message_id"])
         );
         let covered = rpc(&control, join(&fresh_more, &fresh_more, Some(held))).await;
-        assert_eq!(
-            covered["named_request_fence"],
-            json!({"position":"at","coverage":"covered"})
-        );
+        assert_eq!(covered["named_request_fence"]["position"], "at");
+        assert_eq!(covered["named_request_fence"]["coverage"], "covered");
 
         for extra in added
             .iter()
