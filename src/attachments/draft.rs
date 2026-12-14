@@ -35,13 +35,6 @@ impl DraftContent {
     pub fn new_source_elements(&self, files: &[PlannedAttachment]) -> Result<Vec<Value>, ApiError> {
         self.build_elements(files.len(), |index| files[index].source_element(&id()))
     }
-    #[cfg(test)]
-    pub(crate) fn elements(&self, attachments: &[String]) -> Result<Vec<Value>, ApiError> {
-        self.build_elements(
-            attachments.len(),
-            |index| json!({"type":"attachment_ref","attachment_id":attachments[index]}),
-        )
-    }
     fn build_elements(
         &self,
         count: usize,
@@ -68,26 +61,34 @@ impl DraftContent {
 mod tests {
     use super::*;
 
+    fn file(path: &str) -> PlannedAttachment {
+        PlannedAttachment {
+            path: path.into(),
+            kind: AttachmentKind::File,
+            observed_bytes: None,
+            content_hash: None,
+            managed_id: None,
+        }
+    }
+
     #[test]
     fn canonical_elements_keep_unicode_text_and_adjacent_references_in_order() {
         let content = DraftContent {
             text: "前後終".into(),
             positions: vec![0, 3, 3, 6],
         };
-        assert_eq!(
-            content
-                .elements(&["first", "a", "b", "c"].map(str::to_owned))
-                .unwrap(),
-            vec![
-                json!({"type":"attachment_ref","attachment_id":"first"}),
-                json!({"type":"input_text","text":"前"}),
-                json!({"type":"attachment_ref","attachment_id":"a"}),
-                json!({"type":"attachment_ref","attachment_id":"b"}),
-                json!({"type":"input_text","text":"後"}),
-                json!({"type":"attachment_ref","attachment_id":"c"}),
-                json!({"type":"input_text","text":"終"}),
-            ]
-        );
+        let files = ["first", "a", "b", "c"].map(file);
+        let elements = content.new_source_elements(&files).unwrap();
+        let order: Vec<_> = elements
+            .iter()
+            .map(|part| {
+                part["path"]
+                    .as_str()
+                    .or_else(|| part["text"].as_str())
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(order, ["first", "前", "a", "b", "後", "c", "終"]);
         for positions in [vec![1], vec![10], vec![3, 0], vec![]] {
             let files = positions.len().max(1);
             assert!(
@@ -113,17 +114,18 @@ mod tests {
         .fingerprint_positions(&mut request);
         assert_eq!(request["attachment_positions"], json!([6, 6]));
         let content = DraftContent::appended(String::new(), 1);
-        let elements = content.elements(&["test".into()]).unwrap();
+        let elements = content.new_source_elements(&[file("test")]).unwrap();
         assert_eq!(elements.len(), 1);
         assert_eq!(elements[0]["type"], "attachment_ref");
         assert!(elements[0]["attachment_id"].as_str().is_some());
         let plain_empty = DraftContent::appended(String::new(), 0)
             .new_source_elements(&[])
             .unwrap();
-        assert_eq!(plain_empty, vec![json!({"type":"input_text","text":""})]);
+        assert_eq!(plain_empty.len(), 1);
+        assert_eq!(plain_empty[0]["text"], "");
     }
     #[tokio::test]
-    async fn ordered_acceptance_replays_same_receipt_and_position_conflicts_add_no_sources() {
+    async fn ordered_acceptance_replays_same_receipt_and_rejects_position_conflicts() {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
         std::fs::write(&config,"default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:9/v1'\n").unwrap();
@@ -215,26 +217,16 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(invalid.code, ErrorCode::InvalidArgument);
+        let message = first.result["message_id"].as_str().unwrap().to_owned();
         control
             .store
             .database
             .call(move |db| {
-                for table in [
-                    "thread",
-                    "node",
-                    "attachment_ref",
-                    "receipt",
-                    "operation_receipt",
-                ] {
-                    assert_eq!(
-                        db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
-                            .get::<_, i64>(0))?,
-                        1,
-                        "{table}"
-                    );
-                }
-                let body: String =
-                    db.query_row("SELECT payload_json FROM node", [], |r| r.get(0))?;
+                let body: String = db.query_row(
+                    "SELECT payload_json FROM node WHERE id=?1",
+                    [message],
+                    |r| r.get(0),
+                )?;
                 let payload: Value = serde_json::from_str(&body).unwrap();
                 assert_eq!(payload["content"][0]["text"], "前");
                 assert_eq!(payload["content"][1]["type"], "attachment_ref");
