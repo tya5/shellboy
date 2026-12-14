@@ -1,5 +1,10 @@
 # Development status
 
+## Recent main landings (#660, #667)
+
+- **Public streamed-text boundary witness (#660, follow-up to #651):** A public wait witness now verifies partial live publication and exact continuation into the saved row under the same identity, including terminal overflow. It strengthens regression coverage without changing production behavior.
+- **Attachment source selection (#667):** Attachment registration and startup backfill maintain immutable source hashes as indexed facts, avoiding repeated parsing of large request manifests during selection. Replay verifies current bytes before reusing an attachment, preserving its original position and visible omission behavior when the source changed or is unavailable.
+
 ## Recent main landings (#651, #655, #657)
 
 - **Retained streamed text (#651):** Text deltas already shown to the person now commit as the attempt's commentary when it resolves to a tool call, or as its reply when it resolves to a reply. The committed node carries the live identity for in-place replacement; unpublished text is not retained.
