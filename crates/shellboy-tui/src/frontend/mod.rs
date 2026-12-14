@@ -536,6 +536,7 @@ async fn load_failed_at<H: Host>(
             thread_id,
             generation,
             view_revision,
+            history_ticket: None,
             message: error.to_string(),
         },
     )

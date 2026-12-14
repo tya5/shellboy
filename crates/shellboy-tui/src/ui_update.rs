@@ -442,17 +442,11 @@ pub enum UiUpdate<E, F> {
         text: String,
         attachments: Vec<UiAttachment>,
     },
-    CurrentViewFailed {
-        thread_id: String,
-        generation: u64,
-        ticket: u64,
-        message: String,
-        cursor_expired: bool,
-    },
     LoadFailed {
         thread_id: String,
         generation: u64,
         view_revision: Option<u64>,
+        history_ticket: Option<u64>,
         message: String,
     },
     HistoryInvalidated {
@@ -719,7 +713,6 @@ impl<E, F> UiUpdate<E, F> {
             | Self::ReceiptSource { .. }
             | Self::RestoredSnapshot { .. }
             | Self::DraftSourceSaved { .. }
-            | Self::CurrentViewFailed { .. }
             | Self::LoadFailed { .. }
             | Self::HistoryInvalidated { .. }
             | Self::DraftStatus { .. }
