@@ -59,7 +59,6 @@ pub(super) async fn prepare_attempt(
         &replacement::Replacement,
         &crate::attachments::PreparedAttachments,
     )>,
-    candidates: &mut Option<replacement::Candidates>,
 ) -> Result<
     Option<model::request_path::PreparedInput<Arc<crate::attachments::PreparedAttachments>>>,
     ApiError,
@@ -98,19 +97,10 @@ pub(super) async fn prepare_attempt(
     // Final before admission, so the measured body is the one sent.
     model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
     let cut = replacement::Cut::for_request(snapshot, client, &request);
-    *candidates = None;
-    if let Some((replacement, _)) = replacement {
-        if !cut
-            .as_ref()
-            .is_some_and(|cut| replacement.preserves_prefix(cut, &request))
-        {
-            return Ok(None);
-        }
-    } else if prepared.manifest.iter().any(|entry| entry.state == "ready")
-        && let Some(cut) = &cut
-        && let Some(baseline) = replacement::Baseline::read(control, &snapshot.thread).await?
+    if let Some((replacement, _)) = replacement
+        && !cut.as_ref().is_some_and(|cut| replacement.preserves_prefix(cut, &request))
     {
-        *candidates = baseline.candidates(cut, &request, &prepared, snapshot, tail.is_some());
+        return Ok(None);
     }
     // Count the actual serialized input, including system/developer instructions
     // and attachment projections. This is a Unicode scalar count, not UTF-8
