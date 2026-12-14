@@ -1144,7 +1144,12 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
             read_text(&control, &mut at, &thread, n * piece.len() as u64, &piece).await;
         }
         let prefix = piece.repeat(31);
-        let crossing = format!("{}STREAMED OVERFLOW", "boundary-".repeat(4096));
+        let mut crossing = String::new();
+        for n in 0..4096 {
+            use std::fmt::Write;
+            write!(crossing, "boundary-{n:04}-").unwrap();
+        }
+        crossing.push_str("STREAMED OVERFLOW");
         assert!(prefix.len() + crossing.len() > 1024 * 1024);
         let signal = "after crossing the source boundary";
         provider.delta(&crossing);
