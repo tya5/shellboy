@@ -329,7 +329,8 @@ impl Store {
         } else {
             None
         };
-        tokio::task::spawn_blocking(move || {
+        let interrupted = cancel.clone();
+        finish_inspection(Some(&cancel), move || {
             let _permit = permit;
             let mut placement = placement;
             let window = observer.observe_inspection_with_cancel(
@@ -337,7 +338,7 @@ impl Store {
                 "HistoryWindow",
                 queued_at,
                 requester,
-                Some(Box::new(move || cancel.is_cancelled())),
+                Some(Box::new(move || interrupted.is_cancelled())),
                 |db| {
                     if let Some((placement, outcome, foreground, fence)) = &mut placement {
                         let mut window = hydrate_observed_window(
@@ -397,8 +398,7 @@ impl Store {
                 None => finish_window(window, &operation),
             }
         })
-        .await
-        .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?
+        .await?
     }
 }
 

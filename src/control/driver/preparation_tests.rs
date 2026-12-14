@@ -3211,14 +3211,15 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
     let (received, at_barrier) = tokio::sync::oneshot::channel();
     let (release, resume) = tokio::sync::oneshot::channel();
     *control.received_reply_barrier.lock().unwrap() = Some((received, resume));
-    let events = |cursor| {
+    let (painted, finish_response) = tokio::sync::oneshot::channel();
+    let events = |cursor, timeout_ms| {
         Request::new(
             format!("{}:{}", owner.operation_epoch.current(), id()),
             Command::EventsWait(EventsWaitArgs {
                 execution_thread_id: None,
                 change_cursor: cursor,
                 thread_ids: vec![thread.clone()],
-                timeout_ms: 0,
+                timeout_ms,
                 include_text: true,
                 include_reasoning_activity: false,
                 include_output: false,
@@ -3249,20 +3250,45 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
             .parse::<usize>()
             .unwrap();
         stream.read_exact(&mut vec![0; length]).await.unwrap();
-        let body = json!({"id":"late","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"not selected"}]}]}).to_string();
-        stream.get_mut().write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        let response = json!({"id":"late","status":"completed","output":[{"type":"message","id":"late-item","role":"assistant","status":"completed","content":[{"type":"output_text","text":"not selected"}]}]});
+        let sse = |event: Value| {
+            format!(
+                "event: {}\r\ndata: {event}\r\n\r\n",
+                event["type"].as_str().unwrap()
+            )
+        };
+        let delta = sse(json!({"type":"response.output_text.delta","delta":"not selected"}));
+        let terminal = sse(
+            json!({"type":"response.output_item.done","output_index":0,"item":response["output"][0]}),
+        ) + &sse(json!({"type":"response.completed","response":response}));
+        stream.get_mut().write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{delta}", delta.len() + terminal.len()).as_bytes()).await.unwrap();
+        finish_response.await.unwrap();
+        stream
+            .get_mut()
+            .write_all(terminal.as_bytes())
+            .await
+            .unwrap();
     };
     let (attempt, key, cursor) = crate::test_watchdog::watchdog(
         "src/control/driver/preparation_tests.rs: stopped_http_reply_returning_late_publishes_one_keyed_retirement",
         async {
+            let baseline = control.request(events(None, 0)).await.result.unwrap();
+            let mut cursor = baseline["change_cursor"].as_str().unwrap().to_owned();
             control.kick_quiet(thread.clone()).await;
-            server.await;
+            let observe = async {
+                loop {
+                    let live = control.request(events(Some(cursor), crate::test_watchdog::WATCHDOG.as_millis() as u64)).await.result.unwrap();
+                    cursor = live["change_cursor"].as_str().unwrap().to_owned();
+                    if let Some(frame) = live["live_text"].as_array().unwrap().iter().find(|frame| {
+                        frame["deltas"].as_array().unwrap().iter().any(|delta| delta["text"] == "not selected")
+                    }) {
+                        painted.send(()).unwrap();
+                        break (frame["attempt_id"].as_str().unwrap().to_owned(), frame["reply_id"].as_str().unwrap().to_owned(), cursor);
+                    }
+                }
+            };
+            let ((), (attempt, key, cursor)) = tokio::join!(server, observe);
             at_barrier.await.unwrap();
-            let live = control.request(events(None)).await.result.unwrap();
-            let frame = &live["live_text"][0];
-            let attempt = frame["attempt_id"].as_str().unwrap().to_owned();
-            let key = frame["reply_id"].as_str().unwrap().to_owned();
-            let cursor = live["change_cursor"].as_str().unwrap().to_owned();
             control.request(Request::new(
                 format!("{}:{}", owner.operation_epoch.current(), id()),
                 Command::RunStop(crate::protocol::RunStopTarget::exact(run.clone())),
@@ -3276,7 +3302,11 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
             (attempt, key, cursor)
         },
     ).await.unwrap();
-    let terminal = control.request(events(Some(cursor))).await.result.unwrap();
+    let terminal = control
+        .request(events(Some(cursor), 0))
+        .await
+        .result
+        .unwrap();
     let ends = terminal["attempt_ends"].as_array().unwrap();
     assert_eq!(ends.len(), 1);
     assert_eq!(ends[0]["attempt_id"], attempt);
@@ -3300,7 +3330,7 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
                     reply_id: key.clone(),
                     start: 0,
                     end: 1,
-                    sha256: crate::digest::sha256_hex(b"x"),
+                    sha256: crate::digest::sha256_hex(b"n"),
                 }),
             }),
         ))

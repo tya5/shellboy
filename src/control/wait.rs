@@ -578,7 +578,7 @@ async fn observe_inner(
         control.waits.parked.notify_one();
         tokio::select! {
             _=keyed=>{},
-            _=lifetime.cancelled()=>{},
+            _=lifetime.cancelled()=>return outcome(&args,&observation,lifetime.status())?.ok_or_else(||invalid("wait cancellation did not produce a result")),
             _=tokio::time::sleep(duration.saturating_sub(started.elapsed()).min(Duration::from_secs(86_400)))=>{},
             _=control.stop.cancelled()=>return outcome(&args,&observation,Some(WaitStatus::Interrupted))?.ok_or_else(||invalid("shutdown wait result missing")),
         }

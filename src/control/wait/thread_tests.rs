@@ -106,9 +106,18 @@ async fn cancelling_a_thread_observation_keeps_its_target_live_and_removes_pendi
     crate::test_watchdog::watchdog("cancelled Thread observation cleanup",async {
         let root=tempfile::tempdir().unwrap();let owner=open(root.path()).await;let control=Control::new(&owner,root.path().into());
         owner.db.call(|db|{db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/a','p','m','now');INSERT INTO run(id,thread_id,state,created_at)VALUES('live','t','live','now');")?;Ok(())}).await.unwrap();
-        let stop=CancellationToken::new();stop.cancel();let mut query=args("t",None);query.timeout_ms=crate::test_watchdog::WATCHDOG.as_millis() as u64;
-        let result=observe(control.clone(),"cancelled-thread-wait".into(),query,None,stop).await.unwrap();
-        assert_eq!(result["status"],"interrupted");assert!(result["settlement_cursor"].is_string());
+        let stop = CancellationToken::new();
+        let mut query = args("t", None);
+        query.timeout_ms = crate::test_watchdog::WATCHDOG.as_millis() as u64;
+        let waiting = tokio::spawn(observe(control.clone(), "cancelled-thread-wait".into(), query, None, stop.clone()));
+        control.waits.parked.notified().await;
+        let saved_cursor = owner.db.call(|db| Ok(db.query_row(
+            "SELECT json_extract(value,'$.after_cursor') FROM app_meta WHERE key='wait.pending.cancelled-thread-wait'", [], |row| row.get::<_,String>(0),
+        )?)).await.unwrap();
+        stop.cancel();
+        let result = waiting.await.unwrap().unwrap();
+        assert_eq!(result["status"], "interrupted");
+        assert_eq!(result["settlement_cursor"], saved_cursor);
         owner.db.call(|db|{assert_eq!(db.query_row("SELECT state FROM run WHERE id='live'",[],|r|r.get::<_,String>(0))?,"live");assert_eq!(db.query_row("SELECT count(*) FROM app_meta WHERE key='wait.pending.cancelled-thread-wait'",[],|r|r.get::<_,i64>(0))?,0);Ok(())}).await.unwrap();
         control.shutdown().await.unwrap();owner.shutdown().await.unwrap();
     }).await.unwrap();

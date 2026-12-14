@@ -1352,7 +1352,10 @@ impl DbWorker {
                     }
                     Err(cancelled())
                 }
-                result = &mut receive => result,
+                result = &mut receive => {
+                    // SQLite may observe cancellation during this result poll.
+                    if cancel.is_cancelled() { Err(cancelled()) } else { result }
+                },
             }
         })
     }

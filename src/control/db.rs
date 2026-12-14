@@ -7395,25 +7395,26 @@ async fn inspection_work_until<T: Send + 'static>(
     } else {
         admission.await
     }.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
-    let mut worker = tokio::task::spawn_blocking(move || {
+    finish_inspection(cancel, move || {
         let _permit = permit;
         work()
-    });
-    let result = if let Some(signal) = cancel {
-        tokio::select! {
-            biased;
-            _ = signal.cancelled() => {
-                // Join the worker before releasing admission. An interrupted SQL
-                // result is not evidence that persistence failed.
-                worker.await.map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?;
-                return Err(error(ErrorCode::InvalidState, "Inspection cancelled"));
-            }
-            result = &mut worker => result,
-        }
-    } else {
-        worker.await
-    };
-    result.map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))
+    })
+    .await
+}
+
+async fn finish_inspection<T: Send + 'static>(
+    cancel: Option<&tokio_util::sync::CancellationToken>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T> {
+    let completed = tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?;
+    // The SQL progress handler may have interrupted the query before the
+    // awaiting task sees cancellation. Classify only after the worker exits.
+    if cancel.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+        return Err(error(ErrorCode::InvalidState, "Inspection cancelled"));
+    }
+    Ok(completed)
 }
 
 #[derive(Clone, Copy)]
