@@ -2884,6 +2884,83 @@ async fn normal_receipt_saturation_preserves_bounded_run_and_shell_stop_admissio
 }
 
 #[tokio::test]
+async fn thread_get_model_step_keeps_the_committed_start_across_summary_and_retry() {
+    let (_directory, store) = store().await;
+    let thread = create(&store, None).await.thread_id;
+    let (accepted, _) = send(&store, &thread, "initial instruction").await;
+    let run = accepted.run_id.unwrap();
+    let turn = accepted.turn_id.unwrap();
+    let read_step = || async {
+        let details = execute(
+            &store,
+            Command::ThreadGet(ThreadGetArgs {
+                thread_id: Some(thread.clone()),
+                display: false,
+                include_execution: false,
+            }),
+        )
+        .await
+        .result;
+        let activity = &details["activity"];
+        assert_eq!(activity["run"]["run_id"], run);
+        assert_eq!(activity["turn"]["turn_id"], turn);
+        activity.get("current_attempt").cloned()
+    };
+    let original_at = "2026-11-24T00:00:01Z";
+    let new_at = "2026-11-24T00:00:03Z";
+    let (fixture_thread, fixture_turn) = (thread.clone(), turn.clone());
+    store.database.call(move |db| {
+        let tx = db.transaction()?;
+        tx.execute("UPDATE turn SET state='running' WHERE id=?1", [&fixture_turn])?;
+        tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)
+            VALUES('conversation',?1,'initial-attempt',?2,0,0,'test','fixture',0,'inflight','{}',?3),
+                  ('summary',?1,'summary-attempt',?2,0,0,'test','fixture',0,'inflight','{}','2026-11-24T00:00:02Z')",
+            rusqlite::params![fixture_thread,fixture_turn,original_at])?;
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let attempt = read_step().await.unwrap();
+    assert_eq!(attempt["attempt_id"], "initial-attempt");
+    assert_eq!(attempt["state"], "inflight");
+    assert_eq!(attempt["started_at"], original_at);
+
+    let fixture_turn = turn.clone();
+    store
+        .database
+        .call(move |db| {
+            db.execute(
+                "UPDATE model_attempt SET state='failed' WHERE id='initial-attempt'",
+                [],
+            )?;
+            db.execute(
+                "UPDATE turn SET state='recovery_wait' WHERE id=?1",
+                [&fixture_turn],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    execute(&store, Command::RunRetry(RunRetryArgs::exact(run.clone()))).await;
+    assert!(read_step().await.is_none());
+
+    let (fixture_thread, fixture_turn) = (thread.clone(), turn.clone());
+    store.database.call(move |db| {
+        let tx = db.transaction()?;
+        tx.execute("UPDATE turn SET state='running' WHERE id=?1", [&fixture_turn])?;
+        tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)
+            VALUES('conversation',?1,'retried-attempt',?2,1,0,'test','fixture',0,'inflight','{}',?3)",
+            rusqlite::params![fixture_thread,fixture_turn,new_at])?;
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let attempt = read_step().await.unwrap();
+    assert_eq!(attempt["attempt_id"], "retried-attempt");
+    assert_eq!(attempt["state"], "inflight");
+    assert_eq!(attempt["started_at"], new_at);
+    store.database.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn explicit_recovery_releases_only_the_resumed_turn_and_zero_row_cas_releases_nothing() {
     for retry in [false, true] {
         for suppress in [false, true] {
