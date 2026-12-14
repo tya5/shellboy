@@ -70,10 +70,9 @@ Rust補助API AttachmentService::add/add_txは製品wire APIではないが、�
 
 ## Attachment replay and adopted notices (#382)
 
-An unchanged live slot renders the original ordered reference and its sent
-bytes. Under [#469's fixed-slot contract](attachments.md#fixed-attachment-slots-469),
-a change or unavailability replaces the slot with a fixed omission at adoption.
-Once omitted, it does not resume sending when the file reappears or reverts.
+A live slot sends the original bytes only if the current file matches the hash
+captured at attachment time. A changed or unavailable file renders a placeholder
+for that request. Restoring the original bytes makes the slot eligible again.
 The request manifest records the observation and exact API coordinates without
 claiming that observed bytes were sent.
 

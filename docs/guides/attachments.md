@@ -68,7 +68,7 @@ If you suspect a rewrite that preserved attributes, use this command on a saved 
 
 Alternatively press lowercase `r` in the `/attachments` management screen. Explicit reload bypasses the cache, checks current contents and hashes, and displays results. It does not by itself send a new conversation request or resume recovery wait.
 
-An attachment's original slot is fixed by its first adopted send, per Thread and attachment ID. Unchanged files keep the same bytes at that slot. If a later adopted send observes a change or the file is unavailable (including unreadable or over its individual limit), a fixed omission replaces the bytes permanently. If the file was unavailable at first adoption, the omission has no sent fingerprint. Failed attempts do not fix or retire a slot. The omission records the attachment ID, path, kind and original sent fingerprint if any; Shellboy holds no copy of those old bytes. Later observations may add a small metadata-only notice, never the newer file bytes. Once adopted, the notice replays as a past event. To read current text, use the shell; to submit a file or image again, run `shellboy attach PATH --kind file` or `shellboy attach PATH --kind image`. This creates a new attachment ID at the tail, even if the file reappeared or reverted.
+Shellboy records a file's path and hash when you attach it. Each request sends bytes at that slot only when the file is readable and its bytes match. A changed or unreadable file gets a text placeholder for that request instead; no new bytes are sent. Restoring the original bytes makes the slot eligible again. To inspect current text, use the shell. To send different bytes, run `shellboy attach PATH --kind file` or `shellboy attach PATH --kind image` to create a new attachment.
 
 For an existing saved Thread, use `shellboy attachment reload --thread THREAD_ID`
 to run the same explicit check from the CLI. Inspect its result before sending;
@@ -98,7 +98,7 @@ Copy an image to the OS clipboard, then run `/image` or its alias `/paste-image`
 
 Managed clipboard images have the same absolute `path` in add/list results and
 request metadata as ordinary attachments. They remain writable; later sends use
-the same current-content hash comparisons and change records. List observations
+the same attach-time hash checks and per-request placeholders. List observations
 include `unavailable_reason` when a path is missing or reclaimed. These facts do
 not keep a file available or replace the next send's read.
 

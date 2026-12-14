@@ -178,8 +178,7 @@ a spill-style text part at the source slot, never the new file contents.
 Restoring the original bytes makes the original attachment eligible again.
 A new attachment ID captures a new hash; successful requests never change it.
 
-On the foreground DB lane the selection query reads only the current selection,
-its source slots and their managed-file pins, not the send or attempt history.
+The inspection lane projects the selection and source slots from a read-only snapshot, without send or attempt history. The foreground writer only qualifies the selection revision and pins ready managed files.
 Successful adoption acknowledges any detached compaction exclusion notices in
 the corresponding selection rows. Those bounded notices still retry on failed
 requests. File observation and encoding stay on the bounded file workers.
