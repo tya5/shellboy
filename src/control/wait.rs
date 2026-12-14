@@ -215,15 +215,19 @@ pub(super) async fn observe_cancellable(
         None
     };
     let cleanup_id = operation_id.clone();
+    let pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let result = observe_inner(
         control.clone(),
         operation_id,
         args,
         caller.clone(),
         foreground.clone(),
-        (disconnected, explicit_cancel),
+        (disconnected, explicit_cancel, pending.clone()),
     )
     .await;
+    if !pending.load(std::sync::atomic::Ordering::Acquire) {
+        return result;
+    }
     let cleanup_caller = caller.clone();
     let changed_thread = caller.as_ref().map(|origin| origin.thread_id.clone());
     let clock = control.change_clock.clone();
@@ -260,9 +264,19 @@ async fn observe_inner(
     args: WaitArgs,
     caller: Option<Origin>,
     foreground: Option<Arc<ForegroundSlot>>,
-    cancellation: (CancellationToken, Option<CancellationToken>),
+    cancellation: (
+        CancellationToken,
+        Option<CancellationToken>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ),
 ) -> Result<Value> {
-    let (disconnected, explicit_cancel) = cancellation;
+    let (disconnected, explicit_cancel, pending) = cancellation;
+    let explicit = || async {
+        match &explicit_cancel {
+            Some(cancel) => cancel.cancelled().await,
+            None => std::future::pending().await,
+        }
+    };
     if args.conditions.is_empty() {
         return Err(invalid("wait requires at least one condition"));
     }
@@ -350,11 +364,12 @@ async fn observe_inner(
                 reads.push(control.waits.keyed.publications(key));
             }
         }
-        let observation = control
-            .store
-            .database
-            .call(move |db| {
-                if initial {
+        let read_cancel = disconnected.child_token();
+        let stored = pending.clone();
+        let first = initial;
+        let read = async {
+            control.store.database.admit_observation(None, read_cancel.clone(), move |db| {
+                if first {
                     // Install the parent dependency before taking the predicate snapshot.
                     for condition in &query.conditions {
                         // Delivery commits already invalidate their recipient's saved state.
@@ -381,19 +396,52 @@ async fn observe_inner(
                     }
                 }
                 let tx=db.transaction()?;
-                let observation=inspect(&tx,&query,origin.as_ref(),initial);
+                let observation=inspect(&tx,&query,origin.as_ref(),first);
 
-                if initial&&observation.as_ref().is_ok_and(|observation|outcome(&query,observation,None).is_ok_and(|value|value.is_none())){
+                let persist = first && observation.as_ref().is_ok_and(|observation|outcome(&query,observation,None).is_ok_and(|value|value.is_none()));
+                if persist {
                     let caller=origin.as_ref().map(|origin|json!({"thread_id":origin.thread_id,"run_id":origin.run_id,"turn_id":origin.turn_id,"execution_id":origin.execution_id}));
                     let body=json!({"operation_id":durable_id,"caller":caller,"conditions":query.conditions,"timeout_ms":query.timeout_ms,"after_cursor":observation.as_ref().ok().and_then(|o|o.cursor.as_ref()),"accepted_at":chrono::Utc::now().to_rfc3339()}).to_string();
                     if body.len().saturating_add(WAIT_BINDING_BYTES)>MAX_FRAME_BYTES{return Ok(Err(ApiError::new(ErrorCode::InputLimit,"Wait observation metadata exceeds the public frame bound")));}
                     tx.execute("INSERT INTO app_meta(key,value)VALUES(?1,?2)",rusqlite::params![WaitKeys::new(&durable_id).pending(),body])?;
                 }
                 tx.commit()?;
+                if persist { stored.store(true, std::sync::atomic::Ordering::Release); }
                 Ok(observation)
             })
-            .await
-            .map_err(crate::app::storage_error)?;
+            .await?.await
+        };
+        tokio::pin!(read);
+        let observation = tokio::select! {
+            result = &mut read => result,
+            _ = explicit() => {
+                read_cancel.cancel(); read.await
+            }
+        };
+        if observation.is_err() && read_cancel.is_cancelled() {
+            let status = if explicit_cancel
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+            {
+                WaitStatus::Cancelled
+            } else {
+                WaitStatus::Interrupted
+            };
+            return outcome(
+                &args,
+                &Observation {
+                    matched: Vec::new(),
+                    snapshot: json!({"conditions": []}),
+                    recovery: false,
+                    unavailable: false,
+                    interrupted: false,
+                    cursor: thread_after,
+                },
+                Some(status),
+            )?
+            .ok_or_else(|| invalid("wait cancellation did not produce a result"));
+        }
+        let observation = observation.map_err(crate::app::storage_error)?;
         let observation = observation?;
         if observation.cursor.is_some() {
             thread_after = observation.cursor.clone();
@@ -481,7 +529,7 @@ async fn observe_inner(
         control.waits.parked.notify_one();
         tokio::select! {
             _=keyed=>{},
-            _=async { match &explicit_cancel { Some(cancel) => cancel.cancelled().await, None => std::future::pending().await } }=>{},
+            _=explicit()=>{},
             _=disconnected.cancelled()=>{},
             _=tokio::time::sleep(duration.saturating_sub(started.elapsed()).min(Duration::from_secs(86_400)))=>{},
             _=control.stop.cancelled()=>return outcome(&args,&observation,Some(WaitStatus::Interrupted))?.ok_or_else(||invalid("shutdown wait result missing")),

@@ -102,6 +102,7 @@ pub struct IpcAdmissionStatus {
     pub wait: IpcAdmissionClass,
     pub ordinary: IpcAdmissionClass,
     pub bounded: IpcAdmissionClass,
+    pub message: IpcAdmissionClass,
     pub stop: IpcAdmissionClass,
     pub status: IpcAdmissionClass,
     pub memory: IpcAdmissionClass,

@@ -28,7 +28,7 @@ pub use server::LocalServer;
 pub(crate) use server::MAX_CONNECTIONS;
 #[cfg(test)]
 pub(crate) use server::tests::Fixture as TestServer;
-pub(crate) use server::{AdmissionRefusals, MAX_WAIT_WORK, is_bounded, is_wait};
+pub(crate) use server::{AdmissionRefusals, MAX_WAIT_WORK, is_independent_read, is_wait};
 
 const FRAME_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -670,6 +670,21 @@ impl Client {
     }
 }
 
+fn pre_admission_delay(response: &Response<Value>) -> Option<std::time::Duration> {
+    let error = response.error.as_ref()?;
+    let details = error.details.as_ref()?;
+    if error.code != ErrorCode::InvalidState
+        || details["phase"] != "admission"
+        || details["request_may_have_been_applied"] != false
+    {
+        return None;
+    }
+    details["retry_after_ms"]
+        .as_u64()
+        .filter(|delay| (1..=1000).contains(delay))
+        .map(std::time::Duration::from_millis)
+}
+
 async fn retry_cli_wait<F, Fut>(
     mut args: crate::protocol::WaitArgs,
     mut operation: Option<String>,
@@ -684,7 +699,6 @@ where
 
     let budget = Duration::from_millis(args.timeout_ms);
     let started = Instant::now();
-    let mut backoff = server::ACCEPT_BACKOFF;
     let mut refusals = 0_u64;
     loop {
         let elapsed = started.elapsed();
@@ -714,23 +728,15 @@ where
         }
         let mut response = attempt(args.clone(), operation.clone()).await?;
         operation.get_or_insert_with(|| response.operation_id.clone());
-        let refused = response.error.as_ref().is_some_and(|error| {
-            error.code == ErrorCode::InvalidState
-                && error.details.as_ref().is_some_and(|details| {
-                    details["phase"] == "admission"
-                        && details["request_may_have_been_applied"] == false
-                })
-        });
-        if !refused {
+        let Some(backoff) = pre_admission_delay(&response) else {
             if let Some(Value::Object(result)) = response.result.as_mut() {
                 result.insert("admission_wait_ms".into(), admission_wait_ms.into());
                 result.insert("admission_refusals".into(), refusals.into());
             }
             return Ok(response);
-        }
+        };
         refusals += 1;
         sleep(backoff.min(budget.saturating_sub(started.elapsed()))).await;
-        backoff = (backoff * 2).min(server::MAX_ACCEPT_BACKOFF);
     }
 }
 
@@ -885,17 +891,11 @@ async fn connect_with_capability(
     if wait_command {
         return Ok((welcome, response));
     }
-    let Some(delay) = response.error.as_ref().and_then(|error| {
-        let details = error.details.as_ref()?;
-        (details["phase"] == "admission" && details["request_may_have_been_applied"] == false)
-            .then(|| details["retry_after_ms"].as_u64())
-            .flatten()
-            .filter(|delay| (1..=1000).contains(delay))
-    }) else {
+    let Some(delay) = pre_admission_delay(&response) else {
         return Ok((welcome, response));
     };
     // Only an explicit pre-admission refusal is safe to retry automatically.
-    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+    tokio::time::sleep(delay).await;
     let stream = open_transport(&endpoint, true)
         .await?
         .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;

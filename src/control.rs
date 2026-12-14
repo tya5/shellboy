@@ -1339,6 +1339,7 @@ impl Control {
         let receipt_free = !request.command.requires_receipt();
         let read_only = request.command.is_read_only();
         let command_name = request.command.name();
+        let mut registered = None;
         let result = async {
             request.validate()?;
             if let Command::OwnerShutdown(args) = &request.command {
@@ -1365,6 +1366,41 @@ impl Control {
                     "Owner is shutting down",
                 ));
             }
+            let disconnected = if receipt_free
+                && read_only
+                && matches!(
+                    request.command.route(),
+                    CommandRoute::Database | CommandRoute::StatusProjection
+                ) {
+                use std::collections::hash_map::Entry;
+                let cancel = disconnected.child_token();
+                let (sender, receive) = tokio::sync::watch::channel(None);
+                match self
+                    .runtime_operations
+                    .lock()
+                    .await
+                    .entry(operation.clone())
+                {
+                    Entry::Occupied(_) => {
+                        return Err(ApiError::new(
+                            ErrorCode::OperationConflict,
+                            "Operation ID is already in use",
+                        ));
+                    }
+                    Entry::Vacant(entry) => {
+                        entry.insert(RuntimeOperation {
+                            fingerprint: json!({"command":request.command,"caller":origin}),
+                            deferred_shell_stop: None,
+                            receive,
+                            observation_cancel: runtime::ObservationCancel::Active(cancel.clone()),
+                        });
+                    }
+                }
+                registered = Some(sender);
+                cancel
+            } else {
+                disconnected
+            };
             match request.command.route() {
                 CommandRoute::Runtime => {
                     let result = if receipt_free {
@@ -1499,9 +1535,14 @@ impl Control {
                         })?;
                         self.recovery_rewind(request, origin, thread).await
                     }
-                    Command::MessageGet(args) => self.message_with_hold(args.clone()).await,
+                    Command::MessageGet(args) => {
+                        self.message_with_hold(args.clone(), disconnected).await
+                    }
                     Command::ShellList(_) => {
-                        let mut result = self.store.execute(request, origin).await?;
+                        let mut result = self
+                            .store
+                            .execute_cancellable(request, origin, disconnected)
+                            .await?;
                         if let Some(items) = result.result["items"].as_array_mut() {
                             self.live.project_shell_foreground(items.iter_mut()).await;
                             self.project_shell_waits(items.iter_mut()).await?;
@@ -1534,7 +1575,10 @@ impl Control {
                     }
                     Command::HistoryExport(args) => {
                         let thread = args.thread_id.clone();
-                        let mut result = self.store.execute(request, origin).await?;
+                        let mut result = self
+                            .store
+                            .execute_cancellable(request, origin, disconnected)
+                            .await?;
                         result.result["change_position"] =
                             self.change_clock.thread_position(&thread).into();
                         Ok(result)
@@ -1585,6 +1629,10 @@ impl Control {
             }
         }
         .await;
+        if registered.is_some() {
+            self.runtime_operations.lock().await.remove(&operation);
+            self.changed.notify_waiters();
+        }
         // Receipt-free results still obey the exact response-envelope bound,
         // including operation ID and recovery hints, before reaching transport.
         let result = if receipt_free {

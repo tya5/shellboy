@@ -1280,6 +1280,26 @@ impl DbWorker {
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T, StorageError> + Send + 'static,
     {
+        self.admit_observation_with_progress(requester, "observation", cancel, || false, operation)
+            .await
+    }
+
+    async fn admit_observation_with_progress<T, F, B>(
+        &self,
+        requester: Option<&'static str>,
+        kind: &'static str,
+        cancel: tokio_util::sync::CancellationToken,
+        budget: B,
+        operation: F,
+    ) -> Result<
+        impl std::future::Future<Output = Result<T, StorageError>> + use<T, F, B>,
+        StorageError,
+    >
+    where
+        T: Send + 'static,
+        B: Fn() -> bool + Send + 'static,
+        F: FnOnce(&mut Connection) -> Result<T, StorageError> + Send + 'static,
+    {
         const QUEUED: usize = 0;
         const RUNNING: usize = 1;
         const CANCELLED: usize = 2;
@@ -1305,13 +1325,16 @@ impl DbWorker {
                 }
                 operation(db)
             },
-            move || progress.is_cancelled(),
+            move || progress.is_cancelled() || budget(),
         );
         if let Command::Run {
-            requester: slot, ..
+            requester: slot,
+            kind: label,
+            ..
         } = &mut command
         {
             *slot = requester;
+            *label = kind;
         }
         tokio::select! {
             biased;
@@ -1338,6 +1361,7 @@ impl DbWorker {
     pub(crate) async fn call_with_read_budget<T, F>(
         &self,
         kind: &'static str,
+        cancel: tokio_util::sync::CancellationToken,
         operation: F,
     ) -> Result<T, StorageError>
     where
@@ -1346,15 +1370,15 @@ impl DbWorker {
     {
         let budget = Arc::new(WriterReadBudget::default());
         let progress = budget.clone();
-        let (mut command, reply) = make_job_with_progress(
-            move |connection| operation(connection, &budget),
+        self.admit_observation_with_progress(
+            None,
+            kind,
+            cancel,
             move || progress.progress(),
-        );
-        if let Command::Run { kind: label, .. } = &mut command {
-            *label = kind;
-        }
-        self.admit(Lane::Foreground, command).await?;
-        reply.receive().await
+            move |connection| operation(connection, &budget),
+        )
+        .await?
+        .await
     }
 
     pub(crate) async fn call_with_requester<T, F>(
@@ -3011,6 +3035,50 @@ mod slow_job_tests {
         let event: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
         assert_eq!(event["db_job_slow"]["requester"], "shell");
         assert_eq!(event["db_job_slow"]["lane"], "foreground");
+    }
+
+    #[tokio::test]
+    async fn cancelled_running_observation_interrupts_sql_before_releasing() {
+        let root = tempfile::tempdir().unwrap();
+        let db = DbWorker::open(root.path().join("db")).await.unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let (entered, ready) = oneshot::channel();
+        let (release, paused) = std::sync::mpsc::channel();
+        let interrupted = Arc::new(AtomicBool::new(false));
+        let recorded = interrupted.clone();
+        let mut read = std::pin::pin!(db.admit_observation(None, cancel.clone(), move |db| {
+            let gate = Mutex::new(Some((entered, paused)));
+            db.create_scalar_function("test_cancel_gate", 0, rusqlite::functions::FunctionFlags::empty(), move |_| {
+                if let Some((entered, paused)) = gate.lock().unwrap().take() {
+                    entered.send(()).unwrap();
+                    paused.recv().unwrap();
+                }
+                Ok(0_i64)
+            })?;
+            let result = db.query_row("WITH RECURSIVE n(x) AS (SELECT test_cancel_gate() UNION ALL SELECT x+1 FROM n WHERE x<1000000) SELECT sum(x) FROM n", [], |r| r.get::<_, i64>(0));
+            recorded.store(matches!(&result, Err(rusqlite::Error::SqliteFailure(code, _)) if code.code == rusqlite::ErrorCode::OperationInterrupted), Ordering::Release);
+            db.remove_function("test_cancel_gate", 0)?;
+            Ok(result?)
+        }).await.unwrap());
+        crate::test_watchdog::watchdog("writer observation entered SQLite", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        cancel.cancel();
+        let pending = futures_util::poll!(&mut read).is_pending();
+        release.send(()).unwrap();
+        assert!(pending, "a running read still owns admission inside SQLite");
+        assert!(
+            crate::test_watchdog::watchdog("writer observation acknowledged interruption", read)
+                .await
+                .unwrap()
+                .is_err()
+        );
+        assert!(
+            interrupted.load(Ordering::Acquire),
+            "SQLite must report interruption before capacity is released"
+        );
+        db.shutdown().await.unwrap();
     }
 
     #[tokio::test]

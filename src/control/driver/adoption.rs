@@ -408,7 +408,7 @@ pub(super) async fn adopt_answer(
             };
             crate::attachments::mark_success_tx(&tx,&successful_attachments,&attempt_id).map_err(crate::storage::StorageError::from)?;
             let append = appends.single();
-            tx.commit()?;
+            reply_clock.commit_terminal_attempt(tx, &current.thread, &attempt_id)?;
             super::publish_saved_tail(&reply_clock, db, &current.thread, &node, append, Some(
                 crate::control::change_clock::SavedReplyEnd { attempt: &attempt_id, outcome: EventAttemptOutcome::Adopted, output_limit: end_limit }
             ), completed);

@@ -1640,7 +1640,17 @@ impl ChangeClock {
     // Terminal SQL may become visible to an independent reader immediately.
     // Close intake and clear stream data before that write, but keep the
     // reserved reply identity for the subsequent adoption transaction.
-    pub(crate) fn seal_terminal_stream(&self, thread: &str, attempt: &str) {
+    pub(crate) fn commit_terminal_attempt(
+        &self,
+        tx: rusqlite::Transaction<'_>,
+        thread: &str,
+        attempt: &str,
+    ) -> rusqlite::Result<()> {
+        self.seal_terminal_stream(thread, attempt);
+        tx.commit()
+    }
+
+    fn seal_terminal_stream(&self, thread: &str, attempt: &str) {
         let mut inner = self.lock();
         if inner
             .reasoning_activity
