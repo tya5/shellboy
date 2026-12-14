@@ -20,7 +20,7 @@ const QUALIFICATION_LIMIT: usize = 262_144;
 pub(crate) const PRUNED_REASON: &str = "pruned_unreachable";
 
 fn sql_error(error: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("prune database operation failed: {error}"))
+    crate::storage::sqlite_api_error(&error, format!("prune database operation failed: {error}"))
 }
 
 #[derive(serde::Serialize)]

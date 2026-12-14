@@ -52,7 +52,7 @@ impl Store {
         let cut = self
             .database
             .admit_observation(requester, cancel, move |db| {
-                Ok((|| {
+                (|| {
                     let tx = db.transaction().map_err(sql_error)?;
                     // The writer orders the stamp, live membership and saved window
                     // against admission, replacement and settlement.
@@ -212,13 +212,14 @@ impl Store {
                         anchor_index,
                         display_rows,
                     ))
-                })())
+                })()
+                .map_err(StorageError::from)
             })
             .await
             .map_err(StorageError::into_api_error)?;
         let operation = operation.to_owned();
         Ok(async move {
-            let (mut reply, proof, anchor_index, display_rows) = cut.await.map_err(StorageError::into_api_error)??;
+            let (mut reply, proof, anchor_index, display_rows) = cut.await.map_err(StorageError::into_api_error)?;
             if let (Some(ReplyDisposition::Saved { window_matches, .. }), Some((json, painted))) =
                 (&mut reply.painted, proof)
             {
@@ -330,7 +331,7 @@ impl Store {
             None
         };
         let interrupted = cancel.clone();
-        finish_inspection(Some(&cancel), move || {
+        finish_inspection(move || {
             let _permit = permit;
             let mut placement = placement;
             let window = observer.observe_inspection_with_cancel(
@@ -338,7 +339,7 @@ impl Store {
                 "HistoryWindow",
                 queued_at,
                 requester,
-                Some(Box::new(move || interrupted.is_cancelled())),
+                Some(interrupted),
                 |db| {
                     if let Some((placement, outcome, foreground, fence)) = &mut placement {
                         let mut window = hydrate_observed_window(
@@ -427,7 +428,7 @@ impl Store {
                     "MessageGet",
                     queued_at,
                     None,
-                    Some(Box::new(move || interrupted.is_cancelled())),
+                    Some(interrupted),
                     |db| {
                         let tx = db.transaction().map_err(sql_error)?;
                         use crate::protocol::MessageGetResult;

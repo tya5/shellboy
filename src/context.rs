@@ -10,7 +10,7 @@ pub use shellboy_protocol::execution::ExecutionContext;
 type Result<T> = std::result::Result<T, ApiError>;
 
 fn sql_error(error: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("context database read failed: {error}"))
+    crate::storage::sqlite_api_error(&error, format!("context database read failed: {error}"))
 }
 fn missing() -> ApiError {
     ApiError::new(ErrorCode::TargetUnavailable, "context target not found")

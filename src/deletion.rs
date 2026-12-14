@@ -224,7 +224,7 @@ fn inspect(db: &Connection, args: &ThreadDeleteArgs) -> Result<Value, ApiError> 
 }
 
 fn sql_error(error: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("deletion preview database error: {error}"))
+    crate::storage::sqlite_api_error(&error, format!("deletion preview database error: {error}"))
 }
 
 #[cfg(test)]

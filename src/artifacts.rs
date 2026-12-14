@@ -28,7 +28,7 @@ const SCHEME_LIST: &str = "artifact.list.scheme.updated_at_desc.id_asc";
 const VERSIONS: &str = "artifact.versions";
 
 fn sql(error: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("artifact database error: {error}"))
+    crate::storage::sqlite_api_error(&error, format!("artifact database error: {error}"))
 }
 fn invalid(message: &str) -> ApiError {
     ApiError::new(ErrorCode::InvalidArgument, message)

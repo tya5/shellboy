@@ -53,7 +53,7 @@ fn io_error(message: impl Into<String>) -> ApiError {
     ApiError::new(ErrorCode::IoFailed, message).hint(INSPECT_ATTACHMENTS)
 }
 fn sql_error(error: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(error.to_string())
+    crate::storage::sqlite_api_error(&error, error.to_string())
 }
 fn storage_error(error: StorageError) -> ApiError {
     error.into_api_error()

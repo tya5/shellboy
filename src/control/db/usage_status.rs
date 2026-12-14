@@ -40,7 +40,7 @@ impl Store {
                     &kind,
                     queued_at,
                     requester,
-                    Some(Box::new(move || interrupted.is_cancelled())),
+                    Some(interrupted),
                     |db| {
                         let tx = db.transaction().map_err(sql_error)?;
                         let result = crate::status::snapshot(&tx, &args, &instance, &epoch)?;

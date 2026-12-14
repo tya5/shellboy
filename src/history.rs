@@ -1106,7 +1106,10 @@ pub(crate) fn conversation_excerpt(payload: &Value, limit: usize) -> String {
 }
 
 fn sql_error(error: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("history database operation failed: {error}"))
+    crate::storage::sqlite_api_error(
+        &error,
+        format!("history database operation failed: {error}"),
+    )
 }
 fn storage_error(error: StorageError) -> ApiError {
     error.into_api_error()

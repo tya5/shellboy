@@ -105,7 +105,7 @@ fn agents(db: &Connection, thread: &str) -> Result<(PathBuf, bool), ApiError> {
 }
 
 fn storage_failure(error: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("database operation failed: {error}"))
+    crate::storage::sqlite_api_error(&error, format!("database operation failed: {error}"))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
