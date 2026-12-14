@@ -7,8 +7,8 @@ pub(crate) use context_tail::minimum_budget as context_tail_minimum_budget;
 mod notification_admission;
 mod overflow;
 pub(super) mod proactive;
-mod request;
 mod replacement;
+mod request;
 mod retry;
 pub(super) mod shell_output;
 mod tools;
@@ -371,14 +371,20 @@ async fn drive_inner(
             &mut partial_attempts,
         )
         .await;
-        if let Ok(Execution::Finished { attempt, outcome, .. }) = &result
+        if let Ok(Execution::Finished {
+            attempt, outcome, ..
+        }) = &result
             && let Err(failure) = outcome.as_ref()
             && model::dialect::request_rejection::classify(connection.api, &failure.error)
                 == Some(model::dialect::request_rejection::Rejection::Content)
             && let Some(candidates) = caller.candidates.take()
             && !turn_binding.cancel.is_cancelled()
         {
-            caller.replacement = Some(replacement::Replacement::new(candidates, attempt, &failure.error));
+            caller.replacement = Some(replacement::Replacement::new(
+                candidates,
+                attempt,
+                &failure.error,
+            ));
             let replaced = execute_request(
                 RequestScope {
                     database: &control.store.database,
@@ -392,10 +398,13 @@ async fn drive_inner(
                 &mut retry::RetryBudget::default(),
                 &turn_binding.cancel,
                 &mut partial_attempts,
-            ).await;
+            )
+            .await;
             if matches!(replaced, Ok(Execution::Finished { .. })) {
                 result = replaced;
-            } else if let Err(error) = replaced && error.code != ErrorCode::OperationConflict {
+            } else if let Err(error) = replaced
+                && error.code != ErrorCode::OperationConflict
+            {
                 return Err(error);
             }
         }
@@ -545,12 +554,21 @@ async fn drive_inner(
                     &attempt,
                     &failure.error,
                 );
-                if replacement_sent || model::dialect::request_rejection::classify(connection.api, &failure.error).is_some() {
+                if replacement_sent
+                    || model::dialect::request_rejection::classify(connection.api, &failure.error)
+                        .is_some()
+                {
                     recover_with_observation(
-                        &control, &snapshot,
-                        ApiError::new(ErrorCode::IoFailed, failure.error.message.clone()).details(json!(failure.error)),
-                        Some(attempt), None, partial_attempts, None,
-                    ).await?;
+                        &control,
+                        &snapshot,
+                        ApiError::new(ErrorCode::IoFailed, failure.error.message.clone())
+                            .details(json!(failure.error)),
+                        Some(attempt),
+                        None,
+                        partial_attempts,
+                        None,
+                    )
+                    .await?;
                     continue;
                 }
                 {
@@ -620,7 +638,9 @@ struct ConversationCaller<'a, 'b> {
 impl RequestCaller for ConversationCaller<'_, '_> {
     type Context = Arc<crate::attachments::PreparedAttachments>;
 
-    fn replacement_only(&self) -> bool { self.replacement.is_some() }
+    fn replacement_only(&self) -> bool {
+        self.replacement.is_some()
+    }
 
     fn reply_clock(&self) -> Option<Arc<super::ChangeClock>> {
         Some(self.control.change_clock.clone())
