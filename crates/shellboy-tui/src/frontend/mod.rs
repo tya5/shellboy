@@ -543,7 +543,7 @@ async fn load_failed_with_history_ticket<H: Host>(
         )
         .await;
     }
-    if invalidated {
+    if invalidated && history_ticket.is_none() {
         update(
             sender,
             UiUpdate::HistoryInvalidated {
