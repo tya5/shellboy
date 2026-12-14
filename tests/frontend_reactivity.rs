@@ -75,6 +75,15 @@ impl Fixture {
         long_usage: bool,
         language: shellboy::shared::startup::UiLanguage,
     ) -> Self {
+        Self::build_seeded(url, hold, long_usage, language, |_| Ok(())).await
+    }
+    async fn build_seeded(
+        url: &str,
+        hold: bool,
+        long_usage: bool,
+        language: shellboy::shared::startup::UiLanguage,
+        seed: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<()> + Send + 'static,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
         let data = root.path().join("data");
@@ -111,6 +120,7 @@ impl Fixture {
                     }
                 }
             }
+            seed(&tx)?;
             tx.commit()?;Ok(())
         }).await.unwrap();
         let control = Control::new(&owner, root.path().into());
@@ -769,18 +779,15 @@ async fn foreign_cli_queue_cancel_recovery_and_run_stop_repaint_without_input() 
 async fn real_cli_raw_gc_updates_open_f6_without_input_or_source_rewrite() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use sha2::{Digest, Sha256};
-    let mut fixture = Fixture::build_in(
+    let stamp = chrono::Utc::now().to_rfc3339();
+    let original=json!({"group_id":"gc-group","item":{"type":"function_call_output","call_id":"gc-call","output":json!({"execution_id":"gc-shell","status":"exited","exit_code":0,"output":"GC_PAID_SOURCE must remain unchanged"}).to_string()}}).to_string();
+    let saved = original.clone();
+    let mut fixture = Fixture::build_seeded(
         "http://127.0.0.1:9/v1",
         false,
         false,
         shellboy::shared::startup::UiLanguage::Ja,
-    )
-    .await;
-    let stamp = chrono::Utc::now().to_rfc3339();
-    let original=json!({"group_id":"gc-group","item":{"type":"function_call_output","call_id":"gc-call","output":json!({"execution_id":"gc-shell","status":"exited","exit_code":0,"output":"GC_PAID_SOURCE must remain unchanged"}).to_string()}}).to_string();
-    let saved = original.clone();
-    fixture.control.store.database.call(move |db| {
-        let tx=db.transaction()?;
+        move |tx| {
         tx.execute("INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('gc-run','reactive','completed',?1,?1)",[&stamp])?;
         tx.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('gc-turn','reactive','gc-run','completed',?1,?1)",[&stamp])?;
         tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='gc-turn'),'gc-attempt','gc-turn',0,0,'fixture','fixture0',0,'completed','{}',?1)",[&stamp])?;
@@ -789,22 +796,12 @@ async fn real_cli_raw_gc_updates_open_f6_without_input_or_source_rewrite() {
         tx.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state,operation_id)VALUES('gc-group','gc-call',0,'shell','{\"command\":\"printf GC_SOURCE_COMMAND\"}','completed','gc-shell')",[])?;
         tx.execute("INSERT INTO output_chunk(execution_id,sequence,stream,stream_offset,bytes,received_at)VALUES('gc-shell',0,'stdout',0,?1,?2)",rusqlite::params![vec![b'x';2048],stamp])?;
         let payload:Value=serde_json::from_str(&saved).unwrap();
-        shellboy::history::append_node(&tx,"reactive","gc-result",Some("gc-turn"),"tool_result",&payload,&stamp)?;
+        shellboy::history::append_node(tx,"reactive","gc-result",Some("gc-turn"),"tool_result",&payload,&stamp)?;
         tx.execute("INSERT INTO tool_result(group_id,call_id,node_id,status)VALUES('gc-group','gc-call','gc-result','exited')",[])?;
-        tx.commit()?;Ok(())
-    }).await.unwrap();
-    // A normal external mutation exposes the fixture through the production
-    // current-view refresh. Only setup uses direct synthetic database writes.
-    fixture
-        .cli(&[
-            "thread",
-            "set",
-            "--thread",
-            "reactive",
-            "--title",
-            "GC_FIXTURE_READY",
-        ])
-        .await;
+        Ok(())
+        },
+    )
+    .await;
     fixture
         .until("saved GC tool visible", |ui, screen| {
             ui.view()
