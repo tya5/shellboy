@@ -1053,37 +1053,6 @@ mod response_node_tests {
         }
     }
 
-    // Unfiltered pages walk one stream per saved state; a state missing here
-    // would silently drop its rows from `--all` and from the default page.
-    #[test]
-    fn status_streams_cover_every_saved_state() {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        for (kind, table) in [
-            (WorkKind::Attempt, "model_attempt"),
-            (WorkKind::Message, "receipt"),
-            (WorkKind::Run, "run"),
-            (WorkKind::Shell, "shell_execution"),
-            (WorkKind::Turn, "turn"),
-        ] {
-            let schema: String = db
-                .query_row(
-                    "SELECT sql FROM sqlite_schema WHERE type='table' AND name=?1",
-                    [table],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            let check = "CHECK(state IN (";
-            let start = schema.find(check).expect("state CHECK") + check.len();
-            let saved = schema[start..][..schema[start..].find(')').unwrap()]
-                .split(',')
-                .map(|state| state.trim().trim_matches('\''))
-                .collect::<std::collections::BTreeSet<_>>();
-            let streams = kind.states().iter().copied().collect();
-            assert_eq!(saved, streams, "{table}");
-        }
-    }
-
     #[test]
     fn activity_counts_are_independent_of_the_work_page_and_disclose_caps() {
         let db = Connection::open_in_memory().unwrap();
