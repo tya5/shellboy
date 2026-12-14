@@ -1221,30 +1221,42 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
             .position(|item| item["node_id"] == reply_id)
             .unwrap();
         assert_eq!(rows[index + 1]["node_id"], committed["tail_node_id"]);
-        let overflow_id = rows[index + 1]["node_id"].as_str().unwrap();
-        let beginning = request(&control, observe(None, Some(0), Some(overflow_id.into()))).await;
-        let first_page = beginning["display"].as_array().unwrap().last().unwrap()["text"]
-            .as_str()
-            .unwrap();
-        let expected = format!("{} TERMINAL END", &crossing[published.len()..]);
-        assert!(!first_page.is_empty());
-        assert!(
-            expected.starts_with(first_page),
-            "overflow must start at the next unpublished byte"
-        );
         let display = committed["display"].as_array().unwrap();
-        // The bounded digest proof cannot read a row of this size. Compare the
-        // exact painted coordinates using the public positioned display instead.
+        // The bounded digest proof cannot read a row of this size. Use the
+        // public positioned display to verify the painted range and any text
+        // appended to that same row during settlement.
         let saved = &display[index];
         let page_start = saved["projection"]["page"]["start"].as_u64().unwrap() as usize;
+        let saved_end = saved["projection"]["total_chars"].as_u64().unwrap() as usize;
         let relative_start = start.checked_sub(page_start).unwrap();
         let relative_end = end.checked_sub(page_start).unwrap();
+        let relative_saved_end = saved_end.checked_sub(page_start).unwrap();
+        let saved_text = saved["text"].as_str().unwrap();
+        assert_eq!(saved_text.get(relative_start..relative_end), Some(tail));
+        let unsent = format!("{} TERMINAL END", &crossing[published.len()..]);
+        let appended = saved_end.checked_sub(end).unwrap();
+        assert!(appended < unsent.len());
         assert_eq!(
-            saved["text"]
-                .as_str()
+            saved_text.get(relative_end..relative_saved_end),
+            Some(&unsent[..appended]),
+        );
+        let overflow_id = rows[index + 1]["node_id"].as_str().unwrap();
+        let beginning = request(&control, observe(None, Some(0), Some(overflow_id.into()))).await;
+        assert_eq!(
+            beginning["window"]["items"]
+                .as_array()
                 .unwrap()
-                .get(relative_start..relative_end),
-            Some(tail)
+                .last()
+                .unwrap()["node_id"],
+            overflow_id
+        );
+        let overflow = beginning["display"].as_array().unwrap().last().unwrap();
+        assert_eq!(overflow["projection"]["page"]["start"], 0);
+        let first_page = overflow["text"].as_str().unwrap();
+        assert!(!first_page.is_empty());
+        assert!(
+            unsent[appended..].starts_with(first_page),
+            "overflow must continue exactly where the same-ID row ends"
         );
         assert!(
             display[index + 1]["text"]
