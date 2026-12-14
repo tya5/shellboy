@@ -469,6 +469,7 @@ async fn load_branches<H: Host>(
             thread_id: Some(thread_id.to_owned()),
             limit: shellboy_protocol::wire_defaults::MAX_LIST_LIMIT,
             cursor,
+            node_ids: Vec::new(),
         }))
         .await
 }

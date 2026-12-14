@@ -1691,6 +1691,9 @@ pub struct ThreadBranchesOptions {
     pub limit: u32,
     #[arg(long)]
     pub cursor: Option<String>,
+    /// Branch marks for these nodes only (repeatable, at most one History page).
+    #[arg(long = "node")]
+    pub node_ids: Vec<String>,
 }
 #[derive(Debug, Clone, Args)]
 pub struct ThreadRewindOptions {
@@ -2874,6 +2877,7 @@ impl Cli {
                     thread_id: a.thread_id,
                     limit: a.limit,
                     cursor: a.cursor,
+                    node_ids: a.node_ids,
                 }),
                 ThreadCommand::Rewind(a) => C::ThreadRewind(wire::ThreadRewindArgs {
                     thread_id: a.thread_id,

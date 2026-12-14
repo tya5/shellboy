@@ -476,6 +476,9 @@ pub fn branches(
             "branch limit must be in 1..=200",
         ));
     }
+    if !args.node_ids.is_empty() {
+        return page_marks(db, requested, &args.node_ids);
+    }
     let family = family(db, requested, Scope::Full)?;
     let revision = fingerprint(&family);
     let filter = serde_json::to_string(&(requested, "branches")).map_err(|_| expired())?;
@@ -539,6 +542,84 @@ pub fn branches(
     })
     .map_err(|_| ApiError::new(ErrorCode::InvalidState, "branches are not serializable"))
 }
+/// Nodes one page-scoped branch read may name: one History window page.
+pub const PAGE_NODES: usize = 200;
+
+#[derive(Serialize, JsonSchema)]
+struct PageMark {
+    node_id: String,
+    /// Threads that leave the viewed path at this node.
+    alternatives_count: u32,
+    /// `fork`: the viewed Thread itself leaves its parent here (direct children
+    /// may too); `child`: only direct children of the viewed Thread do.
+    role: &'static str,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct PageMarks {
+    thread_id: String,
+    marks: Vec<PageMark>,
+    /// More than `FAMILY_LIMIT` direct children: the later ones are not counted.
+    children_truncated: bool,
+}
+
+/// Branch marks for the named nodes of `thread`'s path (#669): the Thread's
+/// own divergence from its parent and each direct child's divergence from it,
+/// found by bisection point lookups. No payload, excerpt, run or prune fact is
+/// read, so the cost follows the page and the child count, not history size.
+fn page_marks(db: &Connection, thread: &str, nodes: &[String]) -> Result<Value, ApiError> {
+    let (_, parent, _, _) = live_thread(db, thread)?.ok_or_else(not_found)?;
+    let wanted: HashSet<&str> = nodes.iter().map(String::as_str).collect();
+    let length = path_len(db, thread)?;
+    // (node, Threads leaving there, the viewed Thread itself leaves there)
+    let mut found: Vec<(String, u32, bool)> = Vec::new();
+    let mut leave = |child: &str, parent: &str, child_len, parent_len, own| {
+        let Some(end) = shared_end(db, child, parent, child_len, parent_len)? else {
+            return Ok::<_, ApiError>(());
+        };
+        let node = node_at(db, child, end)?.ok_or_else(|| {
+            ApiError::new(ErrorCode::InvalidState, "branch divergence node is missing")
+        })?;
+        if wanted.contains(node.as_str()) {
+            match found.iter_mut().find(|(id, ..)| *id == node) {
+                Some((_, count, fork)) => {
+                    *count += 1;
+                    *fork |= own;
+                }
+                None => found.push((node, 1, own)),
+            }
+        }
+        Ok(())
+    };
+    if let Some(parent) = parent.filter(|parent| parent != thread)
+        && live_thread(db, &parent)?.is_some()
+    {
+        let parent_len = path_len(db, &parent)?;
+        leave(thread, &parent, length, parent_len, true)?;
+    }
+    let children = children(db, thread, FAMILY_LIMIT + 1)?;
+    let children_truncated = children.len() > FAMILY_LIMIT;
+    for (child, ..) in children.iter().take(FAMILY_LIMIT) {
+        let child_len = path_len(db, child)?;
+        leave(child, thread, child_len, length, false)?;
+    }
+    let marks = nodes
+        .iter()
+        .filter_map(|node| found.iter().find(|(id, ..)| id == node))
+        .map(|(node_id, count, fork)| PageMark {
+            node_id: node_id.clone(),
+            alternatives_count: *count,
+            role: if *fork { "fork" } else { "child" },
+        })
+        .collect();
+    serde_json::to_value(PageMarks {
+        thread_id: thread.into(),
+        marks,
+        children_truncated,
+    })
+    .map_err(|_| ApiError::new(ErrorCode::InvalidState, "branch marks are not serializable"))
+}
+
 fn expired() -> ApiError {
     ApiError::new(
         ErrorCode::CursorExpired,

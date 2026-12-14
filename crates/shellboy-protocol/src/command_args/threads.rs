@@ -58,7 +58,11 @@ args!(ThreadBranchesArgs {
     #[serde(default = "list_limit")]
     limit: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    cursor: Option<String>
+    cursor: Option<String>,
+    // Branch marks for these nodes of the Thread's path only (at most one
+    // History page), instead of the family listing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    node_ids: Vec<String>
 });
 // Explicit Thread IDs to archive or unarchive; empty means the calling Thread (#222).
 args!(ThreadArchiveArgs {
