@@ -82,7 +82,9 @@ impl Fixture {
         hold: bool,
         long_usage: bool,
         language: shellboy::shared::startup::UiLanguage,
-        seed: impl FnOnce(&rusqlite::Transaction<'_>) -> rusqlite::Result<()> + Send + 'static,
+        seed: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<(), shellboy::storage::StorageError>
+        + Send
+        + 'static,
     ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
