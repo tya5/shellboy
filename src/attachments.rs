@@ -1104,7 +1104,7 @@ impl AttachmentService {
                 source_element_index: s.source_element_index,
                 content,
                 detached: s.detached,
-                unsupported_format: disposition == SlotDisposition::Unsupported,
+                unsupported_format: matches!(disposition, SlotDisposition::Unsupported),
             });
             result.manifest.push(manifest);
         }
