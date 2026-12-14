@@ -516,7 +516,32 @@ async fn load_failed_at<H: Host>(
     view_revision: Option<u64>,
     error: H::Error,
 ) {
-    if H::error_code(&error) == ErrorCode::CursorExpired {
+    load_failed_with_history_ticket::<H>(sender, thread_id, generation, view_revision, None, error)
+        .await;
+}
+async fn load_failed_with_history_ticket<H: Host>(
+    sender: &(impl UpdateTarget<H::Error, H::ContentFilterFacts> + ?Sized),
+    thread_id: String,
+    generation: u64,
+    view_revision: Option<u64>,
+    history_ticket: Option<u64>,
+    error: H::Error,
+) {
+    let invalidated = H::error_code(&error) == ErrorCode::CursorExpired;
+    if !invalidated || history_ticket.is_some() {
+        update(
+            sender,
+            UiUpdate::LoadFailed {
+                thread_id: thread_id.clone(),
+                generation,
+                view_revision,
+                history_ticket,
+                message: error.to_string(),
+            },
+        )
+        .await;
+    }
+    if invalidated {
         update(
             sender,
             UiUpdate::HistoryInvalidated {
@@ -526,19 +551,7 @@ async fn load_failed_at<H: Host>(
             },
         )
         .await;
-        return;
     }
-    update(
-        sender,
-        UiUpdate::LoadFailed {
-            thread_id,
-            generation,
-            view_revision,
-            history_ticket: None,
-            message: error.to_string(),
-        },
-    )
-    .await;
 }
 
 async fn selected_message_source<H: Host>(
@@ -2059,21 +2072,22 @@ where
                             &read_slots,
                             &selection.cancel,
                             async move {
-                                let reply = WindowReply::new(target, generation, view_revision);
+                                let reply = WindowReply::new(target.clone(), generation, view_revision);
                                 if let Err(error) = HistoryReader::new(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, render_width)
                                     .with_submissions(known)
                                     .rebase(&reply, anchor, compose_ticket)
                                     .await
                                 {
-                                    reply.failed::<H>(&sender, error).await;
+                                    load_failed_with_history_ticket::<H>(&sender, target, generation, Some(view_revision), compose_ticket, error).await;
                                 }
                             },
                         ) {
-                            load_failed_at::<H>(
+                            load_failed_with_history_ticket::<H>(
                                 &updates,
                                 thread_id,
                                 generation,
                                 Some(view_revision),
+                                compose_ticket,
                                 H::error(
                                     ErrorCode::InvalidState,
                                     "History read queue is busy; scroll to retry",
