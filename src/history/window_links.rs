@@ -91,19 +91,17 @@ pub(super) fn scan(db: &Connection, node: &str) -> Result<Links, ApiError> {
     exact &= found.len() <= LINK_LIMIT;
     let mut rows = Vec::new();
     for (_, attempt, mut link) in found.into_iter().take(LINK_LIMIT) {
-        let mut complete = true;
         let mut remaining = CANDIDATES;
-        let nodes: BTreeSet<String> = candidates::<Option<String>>(
+        let mut complete = true;
+        let nodes: BTreeSet<_> = candidates(
             db,
-            "SELECT node_id FROM output_item WHERE attempt_id=?1 ORDER BY ordinal LIMIT ?2",
-            &attempt,
-            &mut remaining,
-            &mut complete,
-            |r| r.get(0),
-        )?
-        .into_iter()
-        .flatten()
-        .collect();
+            "SELECT o.node_id,CASE WHEN json_valid(n.payload_json) THEN json_extract(n.payload_json,'$.group_id') END,o.item_type
+             FROM output_item o LEFT JOIN node n ON n.id=o.node_id WHERE o.attempt_id=?1 ORDER BY o.ordinal LIMIT ?2",
+            &attempt, &mut remaining, &mut complete,
+            |r| Ok((r.get::<_, Option<String>>(0)?,r.get::<_, Option<String>>(1)?,r.get::<_, String>(2)?)),
+        )?.into_iter().filter_map(|(node, group, kind)| {
+            (kind == "function_call" && group.as_deref() == Some(&link.group_id)).then_some(node).flatten()
+        }).collect();
         if complete && nodes.len() == 1 {
             link.request_node_id = nodes.into_iter().next();
         }

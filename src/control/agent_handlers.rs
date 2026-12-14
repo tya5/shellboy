@@ -2025,37 +2025,22 @@ mod tests {
                 .await
                 .unwrap();
                 assert_eq!(appended.result.unwrap()["kind"], "accepted");
+                let mut socket = std::net::TcpStream::connect(rendezvous.trim()).unwrap();
+                writeln!(socket, "{text}").unwrap();
                 if text == "stop after tools" {
                     for cycle in 0..4 {
                         let call_id = format!("fixture-step-{cycle}");
-                        for update in [
-                            Update::ToolCall {
-                                call_id: call_id.clone(),
-                                name: "Read".into(),
-                                arguments: "{}".into(),
-                            },
-                            Update::ToolResult {
-                                call_id,
-                                output: "x".repeat(300_000),
-                            },
-                        ] {
-                            assert_eq!(
-                                invoke(Command::AgentTurnAppend(AppendArgs {
-                                    handler: key.clone(),
-                                    attempt_id: attempt_id.clone(),
-                                    update
-                                }))
-                                .await
-                                .unwrap()
-                                .result
-                                .unwrap()["kind"],
-                                "accepted"
-                            );
-                        }
+                        let call = invoke(Command::AgentTurnAppend(AppendArgs { handler: key.clone(), attempt_id: attempt_id.clone(), update: Update::ToolCall { call_id: call_id.clone(), name: "Read".into(), arguments: "{}".into() } })).await.unwrap();
+                        assert_eq!(call.result.unwrap()["kind"], "accepted");
+                        socket.write_all(b"r").unwrap();
+                        let mut release = [0];
+                        socket.read_exact(&mut release).unwrap();
+                        let result = invoke(Command::AgentTurnAppend(AppendArgs { handler: key.clone(), attempt_id: attempt_id.clone(), update: Update::ToolResult { call_id, output: "x".repeat(300_000) } })).await.unwrap();
+                        assert_eq!(result.result.unwrap()["kind"], "accepted");
+                        // Hold the next call until the observer consumes this step's change.
+                        socket.read_exact(&mut release).unwrap();
                     }
                 }
-                let mut socket = std::net::TcpStream::connect(rendezvous.trim()).unwrap();
-                writeln!(socket, "{text}").unwrap();
                 let mut release = [0];
                 socket.read_exact(&mut release).unwrap();
                 if text == "crash" {
@@ -2100,7 +2085,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_thread_handler_exit_ends_only_that_threads_turn() {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
         crate::test_watchdog::watchdog("per-Thread agent handler isolation", async {
             let root = tempfile::tempdir().unwrap();
             let config = root.path().join("config.toml");
@@ -2131,7 +2116,7 @@ mod tests {
                 })).await;
                 turns.insert(text.to_owned(), (sent["run_id"].as_str().unwrap().to_owned(), sent["turn_id"].as_str().unwrap().to_owned(), thread));
             }
-            // All three Turns are granted, appended and held open by three handler children.
+            // Each child reaches its own public grant before the harness proceeds.
             let mut held = std::collections::BTreeMap::new();
             for _ in 0..4 {
                 let (socket, _) = rendezvous.accept().await.unwrap();
@@ -2171,6 +2156,31 @@ mod tests {
                     }
                 }).collect::<Vec<_>>()
             };
+            let socket = held.get_mut("stop after tools").unwrap();
+            let observe = |change_cursor, timeout_ms| Command::EventsWait(crate::protocol::EventsWaitArgs {
+                execution_thread_id: None, change_cursor, thread_ids: vec![thread.clone()], timeout_ms,
+                include_text: false, include_reasoning_activity: false, include_output: false,
+                history_thread_ids: Vec::new(), history_display: false, named_request_recipient: None, named_request_fence: None,
+            });
+            let mut expected = Vec::new();
+            for cycle in 0..4 {
+                assert_eq!(socket.read_u8().await.unwrap(), b'r');
+                let baseline = invoke(observe(None, 0)).await;
+                let cursor = baseline["change_cursor"].as_str().unwrap().to_owned();
+                let wait = control.request(crate::protocol::Request::new(owner.operation_epoch.mint(), observe(Some(cursor), crate::protocol::DEFAULT_WAIT_TIMEOUT_MS)));
+                tokio::pin!(wait);
+                tokio::select! {
+                    biased;
+                    early = &mut wait => panic!("History changed before the tool result was released: {early:?}"),
+                    () = std::future::ready(()) => {}
+                }
+                socket.get_mut().write_all(b"x").await.unwrap();
+                let changed = wait.await.result.unwrap();
+                assert!(changed["changes"].as_array().unwrap().iter().any(|change| change["thread_id"] == *thread && change["history_revision"].is_u64()), "{changed}");
+                expected.push(format!("fixture-step-{cycle}"));
+                assert_eq!(step_ids().await, expected);
+                socket.get_mut().write_all(b"x").await.unwrap();
+            }
             let completed = step_ids().await;
             assert_eq!(completed, (0..4).map(|cycle| format!("fixture-step-{cycle}")).collect::<Vec<_>>());
             held.get_mut("stop after tools").unwrap().get_mut().write_all(b"x").await.unwrap();

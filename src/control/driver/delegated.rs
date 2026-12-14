@@ -421,7 +421,10 @@ pub(super) async fn drive(
                 }
                 settled.push(id);
             }
-            Ok((session, had_continuity, input, settled))
+            // A prior attempt in this Turn could have opened a replacement backend
+            // session that had not yet been bound. Never hand out the older Thread reference.
+            let retried: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM model_attempt WHERE turn_id=?1 AND kind='conversation')", [&turn], |row| row.get(0))?;
+            Ok((if retried { None } else { session }, had_continuity, input, settled))
         }).await
     };
     let (session, had_continuity, input, settled) = match loaded {
@@ -551,10 +554,24 @@ pub(super) async fn drive(
                         Ok(cancellation())
                     } else if live.is_some() {
                         if matches!(update, Update::ToolCall { .. }) && !output.items.is_empty() && !output.has_tools() {
-                            let notices = if settled_here { &[][..] } else { &prepared.sent_suffix };
-                            if !output.settle(control, snapshot, &attempt, true, notices).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
-                            settled_here = true;
-                            next_text = true;
+                            let mut next = Output::default();
+                            match next.append(operation, update, None) {
+                                Ok(result) => {
+                                    if result.is_ok() {
+                                        let notices = if settled_here { &[][..] } else { &prepared.sent_suffix };
+                                        if !output.settle(control, snapshot, &attempt, true, notices).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                                        settled_here = true;
+                                        next_text = true;
+                                        output = next;
+                                    }
+                                    let _ = reply.send(result);
+                                    continue;
+                                }
+                                Err(limit) => {
+                                    let _ = reply.send(Err(limit.clone()));
+                                    return recover(control, snapshot, limit, Some(attempt.clone())).await;
+                                }
+                            }
                         }
                         if matches!(update, Update::Text { .. }) && !output.has_tools() && next_text {
                             if !reserve_next_text(control, snapshot, &attempt).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
@@ -640,8 +657,6 @@ pub(super) async fn drive(
                             session_started_fresh: fresh,
                             had_continuity,
                             backend_session: session.clone().map(|reference| crate::config::AgentSession::bind(connection, &generation.definition, reference)),
-                            tool_results: Vec::new(),
-                            tool_approvals: BTreeMap::new(),
                         };
                         match adoption::finish_delegated_steps(control, snapshot, &attempt, finish, raw, prepared.clone()).await
                         {

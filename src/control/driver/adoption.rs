@@ -1,44 +1,12 @@
 //! Completed response adoption and its existing post-commit effects.
 use super::*;
-pub(super) async fn adopt_response(
-    control: &Arc<Control>,
-    snapshot: &Snapshot,
-    attempt: &str,
-    response: &model::ModelResponse,
-    prepared: Arc<crate::attachments::PreparedAttachments>,
-    group: Option<String>,
-    partial_attempts: Vec<String>,
-) -> Result<bool, ApiError> {
-    adopt_answer(
-        control,
-        snapshot,
-        attempt,
-        response,
-        prepared,
-        AdoptionEffects {
-            group,
-            partial_attempts,
-            delegated: None,
-        },
-    )
-    .await
-}
-
-pub(super) struct AdoptionEffects {
-    pub(super) group: Option<String>,
-    pub(super) partial_attempts: Vec<String>,
-    pub(super) delegated: Option<DelegatedFinish>,
-}
-
 pub(super) struct DelegatedFinish {
     pub(super) operation: String,
     pub(super) reported_selection: Option<shellboy_protocol::agent::ReportedSelection>,
     pub(super) session_started_fresh: bool,
     pub(super) had_continuity: bool,
     pub(super) backend_session: Option<crate::config::AgentSession>,
-    pub(super) tool_results: Vec<DelegatedToolResult>,
-    pub(super) tool_approvals:
-        std::collections::BTreeMap<String, shellboy_protocol::agent::PolicyDecision>,
+
 }
 
 /// An external tool observation has no native shell execution identity.
@@ -357,19 +325,15 @@ pub(super) async fn finish_delegated_steps(
     Ok(saved)
 }
 
-pub(super) async fn adopt_answer(
+pub(super) async fn adopt_response(
     control: &Arc<Control>,
     snapshot: &Snapshot,
     attempt: &str,
     response: &model::ModelResponse,
     prepared: Arc<crate::attachments::PreparedAttachments>,
-    effects: AdoptionEffects,
+    group_id: Option<String>,
+    partial_attempts: Vec<String>,
 ) -> Result<bool, ApiError> {
-    let AdoptionEffects {
-        group,
-        partial_attempts,
-        delegated,
-    } = effects;
     let current = snapshot.clone();
     let stream_observation = response.stream_observation.as_ref().map(|observation| {
         json!({
@@ -388,27 +352,7 @@ pub(super) async fn adopt_answer(
     let output_limit = response.output_limit.clone();
     let is_output_limited = output_limit.is_some();
     let end_limit = output_limit.clone();
-    let group_id =
-        if delegated.is_some() && output.iter().any(|item| item["type"] == "function_call") {
-            Some(id())
-        } else {
-            group
-        };
     let attempt_id = attempt.to_owned();
-    let delegated = delegated.map(|finish| {
-        let mut receipt = json!({
-            "response":response.raw,"backend_session":finish.backend_session,
-            "tool_results":finish.tool_results,"tool_approvals":finish.tool_approvals,
-        });
-        if let Some(selection) = &finish.reported_selection {
-            receipt["reported_selection"] = json!(selection);
-        }
-        if finish.session_started_fresh {
-            receipt["session_started_fresh"] = json!(true);
-        }
-        let digest = crate::digest::sha256_hex(receipt.to_string());
-        (finish, digest, response.raw.clone())
-    });
     let index = control.index.clone();
     let successful_attachments = prepared;
     use shellboy_protocol::event_reply::EventAttemptOutcome;
@@ -416,18 +360,6 @@ pub(super) async fn adopt_answer(
     let wait_wakes = control.waits.keyed.clone();
     let adoption=control.store.database.call(move|db|{
             let tx=db.transaction()?;
-            if let Some((finish, digest, _)) = &delegated {
-                let receipt: Option<(String, String)> = tx.query_row(
-                    "SELECT json_extract(input_manifest_json,'$.agent_finish.operation'),json_extract(input_manifest_json,'$.agent_finish.digest') FROM model_attempt WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND json_type(input_manifest_json,'$.agent_finish')='object'",
-                    params![attempt_id,current.thread,current.turn,current.generation], |row| Ok((row.get(0)?,row.get(1)?)),
-                ).optional()?;
-                if let Some((operation, previous)) = receipt {
-                    if operation != finish.operation || previous != *digest {
-                        return Err(ApiError::new(ErrorCode::OperationConflict,"Delegated finish does not match the accepted operation").into());
-                    }
-                    return Ok((None,true));
-                }
-            }
             let live:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn u JOIN run r ON r.id=u.run_id WHERE u.id=?1 AND u.generation=?2 AND r.state='live' AND u.state='running')",params![current.turn,current.generation],|r|r.get(0))?;
             if !live {
                 let rejected = reject_adoption(&tx,&current,&attempt_id)?;
@@ -436,31 +368,17 @@ pub(super) async fn adopt_answer(
                 } else { None };
                 tx.commit()?;
                 if let Some(kept) = kept { reply_clock.publish_terminal(db, [current.thread.as_str()], None, None, vec![], None, &[kept], None, end_limit); }
-                return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
+                return Ok(rejected.then_some(EventAttemptOutcome::NotAdopted));
             }
             let Some(settlement) = reply_clock.seal_reply(&current.thread, Some(&attempt_id), Some(&current.run), Some(&current.turn)) else {
                 let rejected = reject_adoption(&tx, &current, &attempt_id)?;
                 tx.commit()?;
-                return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
+                return Ok(rejected.then_some(EventAttemptOutcome::NotAdopted));
             };
             let node = settlement.node.clone();
-            if let Some((finish, digest, raw)) = &delegated {
-                let changed = tx.execute(
-                    "UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.agent_finish',json_object('operation',?5,'digest',?6)) WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND kind='conversation' AND state='inflight'",
-                    params![attempt_id,current.thread,current.turn,current.generation,finish.operation,digest],
-                )?;
-                if changed != 1 { return Ok((None,false)); }
-                model::request_path::complete_delegated_attempt(&tx,&attempt_id,raw,&now())?;
-                model::request_path::save_reported_selection(&tx, &attempt_id, finish.reported_selection.as_ref())?;
-            }
             if crate::control::state::adopt_attempt(&tx, &attempt_id)?
                 != crate::control::state::AttemptTransition::Applied {
-                return Ok((None,false));
-            }
-            // A session belongs to the connection cut that produced the answer.
-            // A later settings edit may still permit History adoption, but not retarget that session.
-            if let Some((finish, _, _)) = &delegated && let Some(session) = &finish.backend_session {
-                tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
+                return Ok(None);
             }
             let reserved = reconcile_published_parts(&mut output, &settlement.parts, current.epoch);
             strip_item_provenance(&mut output);
@@ -508,19 +426,7 @@ pub(super) async fn adopt_answer(
             }
             for receipt in &current.receipts{tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",params![receipt,now()])?;}
             for event in &current.events{crate::control::message_delivery::settle_notification_tx(&tx,event,&current.run,Some(&attempt_id))?;}
-            let completed = if let Some((finish, _, _)) = &delegated {
-                if let Some(group) = &group_id {
-                    save_delegated_tools(&index, &attempt_id, group, &output, &finish.tool_results, &finish.tool_approvals, &mut appends)?;
-                } else if !finish.tool_results.is_empty() {
-                    return Err(ApiError::new(ErrorCode::InvalidArgument, "Delegated tool results have no calls").into());
-                }
-                // Keep the saved answer at its reserved live row position.
-                if finish.session_started_fresh && finish.had_continuity {
-                    let notice = json!({"kind":"agent_session_started_fresh"});
-                    appends.append(&id(), "event", &notice)?;
-                }
-                crate::control::state::complete_answer_turn(&tx, &current.turn, answer_node)?
-            } else if let Some(group)=&group_id{
+            let completed = if let Some(group)=&group_id {
                 tx.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)VALUES(?1,?2,?3,'running',?4)",params![group,attempt_id,current.turn,now()])?;
                 for (ordinal,item)in output.iter().filter(|v|v.get("type").and_then(Value::as_str)==Some("function_call")).enumerate(){tx.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)VALUES(?1,?2,?3,'shell',?4,'pending')",params![group,item["call_id"].as_str().unwrap_or(""),ordinal as i64,item["arguments"].as_str().unwrap_or("{}")])?;}
                 false
@@ -536,12 +442,8 @@ pub(super) async fn adopt_answer(
             use crate::control::wait::wakes::Key;
             if completed { wait_wakes.publish([Key::Turn(current.turn)]); }
             if !current.receipts.is_empty() { wait_wakes.publish([Key::CallerInput(current.thread)]); }
-            Ok((Some(EventAttemptOutcome::Adopted),false))
+            Ok(Some(EventAttemptOutcome::Adopted))
         }).await.map_err(storage_error)?;
-    let (adoption, replay) = adoption;
-    if replay {
-        return Ok(true);
-    }
     control.index.wake();
     if adoption == Some(EventAttemptOutcome::Adopted) {
         control.notify_thread_changed(&snapshot.thread, false);
