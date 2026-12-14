@@ -30,9 +30,9 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
 };
+pub(crate) use success::acknowledge_delegated_step_tx;
 use success::mark_success_rows_tx;
 pub use success::mark_success_tx;
-pub(crate) use success::acknowledge_delegated_step_tx;
 use tokio::{
     sync::Semaphore,
     time::{Duration, Instant},

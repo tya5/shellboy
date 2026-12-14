@@ -4,10 +4,7 @@ use crate::model::http::AgentGeneration;
 use shellboy_protocol::agent::{
     AgentFailureReason, AttemptUsage, Outcome, PolicyDecision, ReportedSelection, Update,
 };
-use std::{
-    collections::BTreeMap,
-    sync::OnceLock,
-};
+use std::{collections::BTreeMap, sync::OnceLock};
 use tokio::sync::oneshot;
 
 // Charge only the open step.
@@ -146,7 +143,9 @@ enum StepKind {
     #[default]
     Empty,
     Text,
-    Tools { pending: usize },
+    Tools {
+        pending: usize,
+    },
 }
 
 #[derive(Default)]
@@ -201,11 +200,15 @@ impl Output {
     }
 
     fn measure(&self, update: &Update) -> Result<usize, ApiError> {
-        let held = serde_json::to_vec(update).expect("serializable agent update").len();
+        let held = serde_json::to_vec(update)
+            .expect("serializable agent update")
+            .len();
         if self.held_bytes.saturating_add(held) > MAX_HELD_BYTES {
             return Err(stopped(
                 "Agent output exceeded the open step memory limit",
-                AgentStop::OutputLimit { limit_bytes: MAX_HELD_BYTES },
+                AgentStop::OutputLimit {
+                    limit_bytes: MAX_HELD_BYTES,
+                },
             ));
         }
         Ok(held)
@@ -293,8 +296,6 @@ impl Output {
         Ok(json!({"kind":"accepted"}))
     }
 }
-
-
 
 async fn reserve_next_text(
     control: &Control,
@@ -661,27 +662,19 @@ mod tests {
             let update = Update::Text {
                 delta: "token ".into(),
             };
-            assert_eq!(
-                accepted(output.append(update, Some(&live))),
-                "accepted"
-            );
+            assert_eq!(accepted(output.append(update, Some(&live))), "accepted");
         }
         let call = Update::ToolCall {
             call_id: "read".into(),
             name: "Read".into(),
             arguments: "{}".into(),
         };
-        assert_eq!(
-            accepted(output.append(call, Some(&live))),
-            "accepted"
-        );
+        assert_eq!(accepted(output.append(call, Some(&live))), "accepted");
         let image = Update::ToolResult {
             call_id: "read".into(),
             output: "x".repeat(MAX_HELD_BYTES),
         };
-        let stop = output
-            .append(image, Some(&live))
-            .unwrap_err();
+        let stop = output.append(image, Some(&live)).unwrap_err();
         assert_eq!(
             stop.details.unwrap()["agent_stop"],
             json!({"kind":"output_limit","limit_bytes":MAX_HELD_BYTES})

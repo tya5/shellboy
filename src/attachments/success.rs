@@ -34,7 +34,11 @@ pub(crate) fn acknowledge_delegated_step_tx(
     prepared: &PreparedAttachments,
     attempt: &str,
 ) -> Result<(), ApiError> {
-    let ids: Vec<_> = prepared.manifest.iter().map(|m| m.attachment_id.clone()).collect();
+    let ids: Vec<_> = prepared
+        .manifest
+        .iter()
+        .map(|m| m.attachment_id.clone())
+        .collect();
     acknowledge_rows_tx(tx, &prepared.thread_id, attempt, &ids)
 }
 

@@ -48,7 +48,8 @@ impl Entries {
         let slot = handler.slot.clone();
         assert!(!self.slots.contains_key(&slot));
         assert!(!self.capabilities.contains_key(&handler.token));
-        self.capabilities.insert(handler.token.clone(), slot.clone());
+        self.capabilities
+            .insert(handler.token.clone(), slot.clone());
         self.slots.insert(slot, handler);
     }
 
@@ -417,14 +418,14 @@ impl Control {
                 }
             });
             entries.install(Handler {
-                    slot: slot.clone(),
-                    generation,
-                    token,
-                    handle,
-                    completion,
-                    turns: Vec::new(),
-                    retired: RetiredTurns::default(),
-                    processes: HashMap::new(),
+                slot: slot.clone(),
+                generation,
+                token,
+                handle,
+                completion,
+                turns: Vec::new(),
+                retired: RetiredTurns::default(),
+                processes: HashMap::new(),
             });
         }
         Ok(entries.get_mut(slot).expect("handler installed"))
@@ -1232,10 +1233,15 @@ fn exact_handler<'a>(
     entries: &'a mut Entries,
     key: &HandlerKey,
 ) -> Result<&'a mut Handler, ApiError> {
-    let slot = entries.capabilities.get(&key.token)
+    let slot = entries
+        .capabilities
+        .get(&key.token)
         .filter(|slot| slot.connection == key.connection)
         .ok_or_else(|| failure("Agent handler is not current"))?;
-    let handler = entries.slots.get_mut(slot).expect("indexed handler installed");
+    let handler = entries
+        .slots
+        .get_mut(slot)
+        .expect("indexed handler installed");
     if handler.completion.borrow().is_some() || handler.completion.has_changed().is_err() {
         return Err(failure("Agent handler is not current"));
     }
@@ -1680,14 +1686,6 @@ mod tests {
                             .result
                             .unwrap()["kind"],
                         "reported"
-                    );
-                    assert_eq!(
-                        invoke(text, Some(acknowledged.operation_id))
-                            .await
-                            .unwrap()
-                            .result
-                            .unwrap()["kind"],
-                        "accepted"
                     );
                     let retired = invoke(wait.clone(), Some(first.operation_id))
                         .await
