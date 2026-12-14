@@ -2954,12 +2954,28 @@ async fn explicit_recovery_releases_only_the_resumed_turn_and_zero_row_cas_relea
                     "saved recovery result cannot repeat any wake or change effect"
                 );
             }
+            let public = execute(
+                &store,
+                Command::TurnGet(TurnTarget {
+                    turn_id: turn.clone(),
+                }),
+            )
+            .await
+            .result;
+            let reason = &public["context"]["recovery_reason"];
+            if suppress {
+                assert_eq!(reason["reason"], "fixture");
+            } else {
+                assert!(
+                    reason.is_null(),
+                    "private admission metadata is not a recovery reason"
+                );
+            }
             let current_message = accepted.message_id;
             store.database.call(move |db| {
-                let current:(String,i64,Option<String>)=db.query_row("SELECT state,generation,recovery_reason_json FROM turn WHERE id=?1",[turn],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+                let current:(String,i64)=db.query_row("SELECT state,generation FROM turn WHERE id=?1",[turn],|row|Ok((row.get(0)?,row.get(1)?)))?;
                 assert_eq!(current.0, if suppress {"recovery_wait"}else{"preparing"});
                 assert_eq!(current.1, if suppress {4}else{5});
-                assert_eq!(current.2.is_some(),suppress);
                 let receipt:(String,Option<String>)=db.query_row("SELECT state,hold_reason FROM receipt WHERE message_node_id=?1",[current_message],|row|Ok((row.get(0)?,row.get(1)?)))?;
                 assert_eq!(receipt,if suppress {("held".into(),Some("recovery_wait".into()))}else{("accepted".into(),None)});
                 for (id,reason,updated) in [("older-receipt","recovery_wait","keep-older"),("other-receipt","stopping","keep-other")] {
