@@ -73,7 +73,7 @@ impl Fixture {
             let tx=db.transaction()?;
             let source=uuid::Uuid::new_v4().to_string();
             let mut content=vec![serde_json::json!({"type":"input_text","text":"before"})];
-            content.extend(plan.files.iter().map(|_|serde_json::json!({"type":"attachment_ref","attachment_id":uuid::Uuid::new_v4().to_string()})));
+            content.extend(plan.files.iter().map(|file| file.source_element(&uuid::Uuid::new_v4().to_string())));
             let payload=serde_json::json!({"role":"user","content":content}).to_string();
             tx.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json,payload_bytes)VALUES(?1,'turn','user','now',?2,?3)",params![source,payload,payload.len() as i64])?;
             tx.execute("INSERT INTO thread_path(thread_id,ordinal,node_id)SELECT 'thread',COALESCE(MAX(ordinal),-1)+1,?1 FROM thread_path WHERE thread_id='thread'",[&source])?;
@@ -1336,6 +1336,7 @@ async fn context_exclusion_notices_are_bounded_retryable_and_make_progress() {
                         }),
                         kind: AttachmentKind::File,
                         observed_bytes: None,
+                        content_hash: None,
                         managed_id: None,
                     })
                     .collect(),

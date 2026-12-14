@@ -32,20 +32,29 @@ impl DraftContent {
         value["attachment_positions"] = json!(self.positions);
     }
     /// Allocate final references before the source node is inserted.
-    pub fn new_source_elements(&self, files: usize) -> Result<Vec<Value>, ApiError> {
-        self.validate(files)?;
-        let attachments = (0..files).map(|_| id()).collect::<Vec<_>>();
-        self.elements(&attachments)
+    pub fn new_source_elements(&self, files: &[PlannedAttachment]) -> Result<Vec<Value>, ApiError> {
+        self.build_elements(files.len(), |index| files[index].source_element(&id()))
     }
-    pub fn elements(&self, attachments: &[String]) -> Result<Vec<Value>, ApiError> {
-        self.validate(attachments.len())?;
+    #[cfg(test)]
+    fn elements(&self, attachments: &[String]) -> Result<Vec<Value>, ApiError> {
+        self.build_elements(
+            attachments.len(),
+            |index| json!({"type":"attachment_ref","attachment_id":attachments[index]}),
+        )
+    }
+    fn build_elements(
+        &self,
+        count: usize,
+        mut part: impl FnMut(usize) -> Value,
+    ) -> Result<Vec<Value>, ApiError> {
+        self.validate(count)?;
         let mut elements = Vec::new();
         let mut start = 0;
-        for (&position, attachment) in self.positions.iter().zip(attachments) {
+        for (index, &position) in self.positions.iter().enumerate() {
             if start < position {
                 elements.push(json!({"type":"input_text","text":self.text[start..position]}));
             }
-            elements.push(json!({"type":"attachment_ref","attachment_id":attachment}));
+            elements.push(part(index));
             start = position;
         }
         if start < self.text.len() || elements.is_empty() {
@@ -104,12 +113,12 @@ mod tests {
         .fingerprint_positions(&mut request);
         assert_eq!(request["attachment_positions"], json!([6, 6]));
         let content = DraftContent::appended(String::new(), 1);
-        let elements = content.new_source_elements(1).unwrap();
+        let elements = content.elements(&["test".into()]).unwrap();
         assert_eq!(elements.len(), 1);
         assert_eq!(elements[0]["type"], "attachment_ref");
         assert!(elements[0]["attachment_id"].as_str().is_some());
         let plain_empty = DraftContent::appended(String::new(), 0)
-            .new_source_elements(0)
+            .new_source_elements(&[])
             .unwrap();
         assert_eq!(plain_empty, vec![json!({"type":"input_text","text":""})]);
     }
@@ -146,6 +155,7 @@ mod tests {
             path: root.path().join("a.txt"),
             kind: AttachmentKind::File,
             observed_bytes: Some(1),
+            content_hash: None,
             managed_id: None,
         }];
         let first = control

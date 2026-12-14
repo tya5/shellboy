@@ -3,6 +3,7 @@ use super::{StorageError, migration_integrity::Impact, validate_schema};
 use rusqlite::Connection;
 
 mod a_state_scope;
+mod attachment_source_hash;
 mod summary_attempts;
 
 pub(super) struct Migration {
@@ -489,6 +490,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0093_thread_detail_revision.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
+    Migration {
+        version: 94,
+        sql: include_str!("../../migrations/next_attachment_source_hash.sql"),
+        foreign_keys: None,
+    },
 ];
 
 pub(super) fn pending(version: i64) -> impl Iterator<Item = &'static Migration> {
@@ -563,6 +569,10 @@ pub(super) fn run(
             if migration.version == 52 {
                 summary_attempts::convert(&transaction)?;
                 transaction.execute_batch(include_str!("migrate/retire_summary_ledger.sql"))?;
+            }
+            if super::MIGRATION_NAMES.contains(&(migration.version, "next_attachment_source_hash"))
+            {
+                attachment_source_hash::backfill(&transaction)?;
             }
             if migration.rebuilds_tables() {
                 super::migration_integrity::Check::for_migration(Some(migration))
