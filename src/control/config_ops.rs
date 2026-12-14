@@ -90,6 +90,9 @@ impl Control {
                 Ok(applied)
             })
             .await?;
+        if applied.applied_to_running_owner {
+            self.retire_changed_agent_handlers(&[]).await;
+        }
         let Value::Object(fields) = applied.result else {
             return Err(ApiError::new(
                 ErrorCode::InvalidState,
