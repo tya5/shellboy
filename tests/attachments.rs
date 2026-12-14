@@ -607,7 +607,8 @@ async fn managed_png_preserves_alpha_active_and_send_pins_protect_gc() {
         .await
         .unwrap();
     plan.files.push(image.planned());
-    let attachment = f.register(plan).await.unwrap()[0].attachment_id.clone();
+    plan.files.push(image.planned());
+    let attachments = f.register(plan).await.unwrap();
     let path = image.path.clone();
     drop(image);
     f.wait_pins(0).await;
@@ -616,7 +617,12 @@ async fn managed_png_preserves_alpha_active_and_send_pins_protect_gc() {
     assert!(path.exists());
     assert!(report.protected_bytes > 0);
     let prepared = f.prepare().await;
-    f.remove(attachment).await;
+    assert_eq!(prepared.placements.len(), 2);
+    let pins = f.db.call(|db| Ok(db.query_row("SELECT COUNT(*) FROM runtime_pin", [], |r| r.get::<_, i64>(0))?)).await.unwrap();
+    assert_eq!(pins, 1);
+    for attachment in attachments {
+        f.remove(attachment.attachment_id).await;
+    }
     let report = f.service.collect_managed(chrono::Utc::now()).await.unwrap();
     assert!(report.deleted.is_empty());
     assert!(path.exists());
