@@ -1656,6 +1656,19 @@ lookup was insufficient: parsing payload JSON before applying substring limits s
 
 `thread.branch_kind` records `fork` or `rewind` when a branch is created. Pre-migration rows and non-branch roots retain NULL and serialize as `unknown`; no kind is inferred from path shape. Migration 37 adds only this nullable checked field.
 
+## Committed model step start in Thread activity (#653)
+
+`ThreadDetails.activity.current_attempt` is the latest conversation attempt of
+that activity Turn's current generation. A summary attempt is never selected;
+if no conversation attempt has been committed in that generation the field is
+omitted. The attempt also keeps its saved state and failure details for readback.
+
+For an in-flight model step on the active Turn of a live Run, the attempt's
+`started_at` is the committed model-step start. Use the Run, Turn, attempt ID,
+and state from the same activity snapshot. Do not carry the timestamp into a
+new Run, Turn, or attempt, or use a terminal attempt to time active work. If the
+fact is unavailable, show the confirmed phase without elapsed time.
+
 ## Saved assistant response references on status attempts (#279)
 
 Durable `status` attempt WorkItems expose `response_nodes`, an output-item-ordered list of saved `assistant_response` references from the existing `output_item` rows for that exact `attempt_id`. Each entry preserves `ordinal`, nullable provider `item_id`, provider `kind`, nullable `phase`, and the saved `node_id`; repeated items that point at the same node remain repeated entries so item identity/order is not lost. A client may pass `node_id` to `history.window`; it must not use `end_message_node_id` for intermediate attempts. That field remains exclusively the Turn's final answer pointer. For each attempt, the list contains only eligible assistant-response items found within the inspected candidate prefix. It can be empty because no row was saved yet/at all, because saved rows have no assistant-response node, or because all inspected candidates were ineligible. An empty list with `response_nodes_truncated=false` means the full candidate range was inspected and contained no eligible response; an empty list with `response_nodes_truncated=true` means later candidates were not inspected and eligible refs may exist. Failed/retried attempts retain their own refs; retries use different attempt IDs. Live-only observations use an empty list and `response_nodes_truncated=false` because they have no durable output-item ownership.
