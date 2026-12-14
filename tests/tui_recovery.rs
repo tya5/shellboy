@@ -324,11 +324,12 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                     Ok(db.query_row(
                         "SELECT t.id,t.selection_revision FROM thread t JOIN turn u ON u.thread_id=t.id WHERE u.id=?1",
                         [target_turn],
-                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)),
+                        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
                     )?)
                 })
                 .await
                 .unwrap();
+            let revision = u64::try_from(revision).unwrap();
             crate::test_watchdog::wait_for_condition("recovery selection revision", async || {
                 while ui.view().thread_id.as_deref() != Some(thread.as_str())
                     || ui.view().selection_revision < revision
