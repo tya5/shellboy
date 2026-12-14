@@ -479,6 +479,7 @@ fn load_failure_and_rejection_discard_pending_so_retry_moves_only_the_new_input(
                 thread_id: THREAD.into(),
                 generation,
                 view_revision: Some(view_revision),
+                history_ticket: None,
                 message: "read failed".into(),
             });
         }
@@ -515,6 +516,7 @@ fn unrelated_refresh_failure_does_not_cancel_the_owned_read() {
         thread_id: THREAD.into(),
         generation,
         view_revision: None,
+        history_ticket: None,
         message: "background refresh failed".into(),
     });
     assert_eq!(snap(&ui), owned);

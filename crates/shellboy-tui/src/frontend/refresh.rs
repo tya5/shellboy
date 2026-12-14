@@ -596,11 +596,15 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                     update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
                 }
                 if let Some(ticket) = serial {
-                    update(&updates, UiUpdate::CurrentViewFailed {
-                        thread_id: thread.clone(), generation, ticket,
-                        message: error.to_string(),
-                        cursor_expired: H::error_code(&error) == ErrorCode::CursorExpired,
+                    update(&updates, UiUpdate::LoadFailed {
+                        thread_id: thread.clone(), generation, view_revision: None,
+                        history_ticket: Some(ticket), message: error.to_string(),
                     }).await;
+                    if H::error_code(&error) == ErrorCode::CursorExpired {
+                        update(&updates, UiUpdate::HistoryInvalidated {
+                            thread_id: thread.clone(), generation, view_revision: None,
+                        }).await;
+                    }
                 } else {
                     load_failed::<H>(&updates,thread.clone(),generation,error).await;
                 }

@@ -2509,6 +2509,7 @@ mod tests {
                     thread_id: "anonymous".into(),
                     generation,
                     view_revision: None,
+                    history_ticket: None,
                     message: "Thread not found".into(),
                 };
                 if gc_first {

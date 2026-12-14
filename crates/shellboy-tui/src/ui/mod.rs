@@ -2278,34 +2278,11 @@ impl<H: Host> UiState<H> {
                     view.draft.restored_source = Some(source);
                 }
             }
-            UiUpdate::CurrentViewFailed {
-                thread_id,
-                generation,
-                ticket,
-                message,
-                cursor_expired,
-            } => {
-                if let Some(view) = self.view_for(&thread_id, generation) {
-                    view.settle_draft_history(ticket, false);
-                }
-                self.apply_inner(UiUpdate::LoadFailed {
-                    thread_id: thread_id.clone(),
-                    generation,
-                    view_revision: None,
-                    message,
-                });
-                if cursor_expired {
-                    self.apply_inner(UiUpdate::HistoryInvalidated {
-                        thread_id,
-                        generation,
-                        view_revision: None,
-                    });
-                }
-            }
             UiUpdate::LoadFailed {
                 thread_id,
                 generation,
                 view_revision,
+                history_ticket,
                 message,
             } => {
                 let language = H::language(&self.config);
@@ -2313,6 +2290,9 @@ impl<H: Host> UiState<H> {
                 if let Some(view) = self.view_for(&thread_id, generation).filter(|v| {
                     view_revision.is_none_or(|revision| revision == v.navigation.view_revision)
                 }) {
+                    if let Some(ticket) = history_ticket {
+                        view.settle_draft_history(ticket, false);
+                    }
                     if view_revision.is_none() && view.navigation.request().is_some() {
                         // A background refresh failure does not own the in-flight window read.
                         view.status = message.clone();
@@ -2938,6 +2918,7 @@ impl<H: Host> UiState<H> {
                 thread_id: thread_id.clone(),
                 generation: *generation,
                 view_revision: Some(*view_revision),
+                history_ticket: None,
                 message: i18n::local!(
                     H::language(&self.config),
                     "履歴の再取得キューが満杯です。スクロールで再試行できます",
@@ -8156,12 +8137,12 @@ mod tool_refresh_tests {
                 assert!(ui.submit().is_empty());
             }
             if sequence == 2 {
-                ui.apply(UiUpdate::CurrentViewFailed {
+                ui.apply(UiUpdate::LoadFailed {
                     thread_id: "t".into(),
                     generation: ui.view().generation,
-                    ticket,
+                    view_revision: None,
+                    history_ticket: Some(ticket),
                     message: "Fixture history read failed".into(),
-                    cursor_expired: false,
                 });
                 let screen = render(&mut ui);
                 assert!(screen.contains("History unavailable; draft kept"));
@@ -8209,6 +8190,7 @@ mod tool_refresh_tests {
             thread_id: "t".into(),
             generation: ui.view().generation,
             view_revision: None,
+            history_ticket: None,
             message: "fixture refresh failed".into(),
         });
         assert_eq!(render(&mut ui).matches("painted prose").count(), 1);

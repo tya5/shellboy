@@ -3241,6 +3241,7 @@ fn expired_history_rebases_without_clearing_content_and_ignores_old_window_failu
         thread_id: "recovery".into(),
         generation,
         view_revision: Some(previous),
+        history_ticket: None,
         message: "late old failure".into(),
     });
     assert!(ui.view().navigation.is_loading());

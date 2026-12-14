@@ -2437,6 +2437,7 @@ mod completion_notice_tests {
             thread_id: "thread".into(),
             generation,
             view_revision: None,
+            history_ticket: None,
             message: "background refresh failed".into(),
         });
         assert!(ui.view().navigation.is_loading());

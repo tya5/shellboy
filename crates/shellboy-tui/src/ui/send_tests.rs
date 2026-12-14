@@ -411,6 +411,7 @@ fn history_failure_remains_visible_in_quiet_footer() {
         thread_id: "t".into(),
         generation,
         view_revision: None,
+        history_ticket: None,
         message: "synthetic history read failed".into(),
     });
     assert_eq!(
