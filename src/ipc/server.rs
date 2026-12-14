@@ -28,11 +28,13 @@ const CONNECTION_HEADROOM: usize = 8;
 pub(crate) const MAX_CONNECTIONS: usize = MAX_WAIT_WORK
     + MAX_IPC_WORK
     + MAX_BOUNDED_WORK
+    + MAX_MESSAGE_WORK
     + MAX_CONTROL_WORK
     + MAX_OBSERVATION_WORK
     + MAX_MEMORY_OBSERVATION_WORK
     + CONNECTION_HEADROOM;
-const MAX_IPC_WORK: usize = 16;
+const MAX_IPC_WORK: usize = 8;
+const MAX_MESSAGE_WORK: usize = 8;
 const MAX_BOUNDED_WORK: usize = 8;
 const RETRY_AFTER_MS: u64 = 250;
 const MAX_CONTROL_WORK: usize = 2;
@@ -44,6 +46,7 @@ pub(crate) struct AdmissionRefusals {
     waits: AtomicU64,
     ordinary: AtomicU64,
     bounded: AtomicU64,
+    message: AtomicU64,
     stop: AtomicU64,
     status: AtomicU64,
     memory: AtomicU64,
@@ -60,6 +63,7 @@ impl AdmissionRefusals {
             wait: class(MAX_WAIT_WORK, &self.waits),
             ordinary: class(MAX_IPC_WORK, &self.ordinary),
             bounded: class(MAX_BOUNDED_WORK, &self.bounded),
+            message: class(MAX_MESSAGE_WORK, &self.message),
             stop: class(MAX_CONTROL_WORK, &self.stop),
             status: class(MAX_OBSERVATION_WORK, &self.status),
             memory: class(MAX_MEMORY_OBSERVATION_WORK, &self.memory),
@@ -74,6 +78,7 @@ pub(super) struct WorkAdmission {
     waits: Arc<Semaphore>,
     ordinary: Arc<Semaphore>,
     bounded: Arc<Semaphore>,
+    message: Arc<Semaphore>,
     control: Arc<Semaphore>,
     observation: Arc<Semaphore>,
     memory_observation: Arc<Semaphore>,
@@ -85,18 +90,13 @@ pub(crate) fn is_wait(command: &Command) -> bool {
     )
 }
 
-pub(crate) fn is_bounded(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::MessageSend(_)
-            | Command::MessageAsk(_)
-            | Command::MessageReply(_)
-            | Command::HistoryWindow(_)
-            | Command::ConversationObserve(_)
-            | Command::ThreadGet(_)
-            | Command::ThreadList(_)
-            | Command::OperationGet(_)
-    )
+pub(crate) fn is_independent_read(command: &Command) -> bool {
+    match command {
+        Command::HistoryWindow(args) => !args.include_placement && !args.include_observation,
+        Command::ThreadGet(args) => !args.include_execution,
+        Command::ThreadList(_) | Command::OperationGet(_) => true,
+        _ => false,
+    }
 }
 
 impl WorkAdmission {
@@ -110,6 +110,7 @@ impl WorkAdmission {
             waits: Arc::new(Semaphore::new(MAX_WAIT_WORK)),
             ordinary: Arc::new(Semaphore::new(MAX_IPC_WORK)),
             bounded: Arc::new(Semaphore::new(MAX_BOUNDED_WORK)),
+            message: Arc::new(Semaphore::new(MAX_MESSAGE_WORK)),
             control: Arc::new(Semaphore::new(MAX_CONTROL_WORK)),
             observation: Arc::new(Semaphore::new(MAX_OBSERVATION_WORK)),
             memory_observation: Arc::new(Semaphore::new(MAX_MEMORY_OBSERVATION_WORK)),
@@ -132,7 +133,10 @@ impl WorkAdmission {
             }
             Command::Status(_) => (&self.observation, &self.refused.status),
             command if is_wait(command) => (&self.waits, &self.refused.waits),
-            command if is_bounded(command) => (&self.bounded, &self.refused.bounded),
+            Command::MessageSend(_) | Command::MessageAsk(_) | Command::MessageReply(_) => {
+                (&self.message, &self.refused.message)
+            }
+            command if is_independent_read(command) => (&self.bounded, &self.refused.bounded),
             _ => (&self.ordinary, &self.refused.ordinary),
         };
         slots.clone().try_acquire_owned().map_err(|_| {

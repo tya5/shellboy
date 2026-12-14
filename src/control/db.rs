@@ -648,6 +648,7 @@ impl Store {
                 .database
                 .call_with_read_budget(
                     "control.db.execute_kind.thread_active",
+                    cancel,
                     move |db, budget| {
                         let tx = db.transaction()?;
                         let seq = clock.head();
@@ -682,22 +683,26 @@ impl Store {
             // connection could read between SQL commit and clock publication.
             let page = self
                 .database
-                .call_with_read_budget("control.db.message_list.fenced", move |db, _budget| {
-                    let tx = db.transaction()?;
-                    let seq = clock.head();
-                    let mut page =
-                        super::reply::list_asks(&tx, &args).map_err(StorageError::from)?;
-                    tx.commit()?;
-                    page.change_cursor = Some(
-                        EventCursor {
-                            v: 1,
-                            instance_id,
-                            seq,
-                        }
-                        .encode(),
-                    );
-                    Ok(page)
-                })
+                .call_with_read_budget(
+                    "control.db.message_list.fenced",
+                    cancel,
+                    move |db, _budget| {
+                        let tx = db.transaction()?;
+                        let seq = clock.head();
+                        let mut page =
+                            super::reply::list_asks(&tx, &args).map_err(StorageError::from)?;
+                        tx.commit()?;
+                        page.change_cursor = Some(
+                            EventCursor {
+                                v: 1,
+                                instance_id,
+                                seq,
+                            }
+                            .encode(),
+                        );
+                        Ok(page)
+                    },
+                )
                 .await
                 .map_err(StorageError::into_api_error)?;
             return MutationResult::value(page);
@@ -712,6 +717,7 @@ impl Store {
                 .database
                 .call_with_read_budget(
                     "control.db.execute_kind.thread_execution",
+                    cancel,
                     move |db, _budget| {
                         let tx = db.transaction()?;
                         let execution =
@@ -752,7 +758,7 @@ impl Store {
             });
             let interrupted = cancel.clone();
             return inspection_work_until(
-                if crate::ipc::is_bounded(&request.command) {
+                if crate::ipc::is_independent_read(&request.command) {
                     InspectionClass::Bounded
                 } else {
                     InspectionClass::Ordinary
@@ -4544,7 +4550,7 @@ mod thread_list_plan_tests {
     use super::*;
 
     #[test]
-    fn awaiting_human_legacy_excess_is_bounded_and_readable() {
+    fn awaiting_human_legacy_excess_is_independent_read_and_readable() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
         db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','','','p','m','now')", []).unwrap();

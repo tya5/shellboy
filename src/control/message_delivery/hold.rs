@@ -17,9 +17,12 @@ impl Control {
     pub(in crate::control) async fn message_with_hold(
         self: &Arc<Self>,
         args: crate::protocol::MessageTarget,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> Result<MutationResult, ApiError> {
         // A pure read: the owner's read-only inspection lane, never the writer.
-        self.store.observe_message(args, self.message_holds()).await
+        self.store
+            .observe_message(args, self.message_holds(), cancel)
+            .await
     }
 }
 

@@ -170,7 +170,7 @@ async fn cli_wait_retries_only_definite_admission_refusals_until_deadline() {
         Response::failure(
             "fixture.0:wait",
             ApiError::new(ErrorCode::InvalidState, "busy")
-                .details(json!({"phase": "admission", "request_may_have_been_applied": false})),
+                .details(json!({"phase": "admission", "request_may_have_been_applied": false, "retry_after_ms": 250})),
         )
     };
     for cursor in [None, Some("fixture-cursor".to_owned())] {
@@ -822,7 +822,7 @@ async fn disconnected_accepted_work_keeps_all_slots_until_consumer_completion() 
     let mut fixture = Fixture::new();
     let mut clients = Vec::new();
     let mut accepted = Vec::new();
-    for number in 0..MAX_BOUNDED_WORK {
+    for number in 0..MAX_MESSAGE_WORK {
         clients.push(fixture.connect(number).await);
         accepted.push(fixture.accepted().await);
     }
@@ -836,7 +836,7 @@ async fn disconnected_accepted_work_keeps_all_slots_until_consumer_completion() 
             .unwrap();
     }
     let busy = fixture
-        .connect(MAX_BOUNDED_WORK)
+        .connect(MAX_MESSAGE_WORK)
         .await
         .await
         .unwrap()
@@ -853,11 +853,11 @@ async fn disconnected_accepted_work_keeps_all_slots_until_consumer_completion() 
         "capacity refusal must not dispatch"
     );
     drop(accepted.pop().unwrap());
-    let next = fixture.connect(MAX_BOUNDED_WORK).await;
+    let next = fixture.connect(MAX_MESSAGE_WORK).await;
     let invocation = fixture.accepted().await;
     assert_eq!(
         invocation.request.operation_id,
-        format!("fixture.0:{MAX_BOUNDED_WORK}")
+        format!("fixture.0:{MAX_MESSAGE_WORK}")
     );
     invocation
         .reply

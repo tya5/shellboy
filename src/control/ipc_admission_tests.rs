@@ -81,6 +81,62 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
         })
         .unwrap();
     ready.await.unwrap();
+    let disconnect = CancellationToken::new();
+    let observed = control
+        .store
+        .admit_conversation(
+            serde_json::from_value(json!({"thread_id":"thread","before":1,"after":0})).unwrap(),
+            control.message_holds(),
+            "cancelled-history",
+            false,
+            disconnect.clone(),
+        )
+        .await
+        .unwrap();
+    let mut observed = std::pin::pin!(observed);
+    assert!(
+        futures_util::poll!(&mut observed).is_pending(),
+        "History is behind the held writer"
+    );
+    disconnect.cancel();
+    let error = crate::test_watchdog::watchdog(
+        "History cancellation before releasing its writer",
+        observed,
+    )
+    .await
+    .unwrap()
+    .expect_err("the cancelled read must not return a History snapshot");
+    assert_eq!(error.code, ErrorCode::InvalidState);
+    assert_eq!(error.message, "Storage observation cancelled");
+    let cancel_wait = CancellationToken::new();
+    let queued_wait = wait::observe_cancellable(
+        control.clone(),
+        "cancelled-wait".into(),
+        WaitArgs {
+            conditions: vec![WaitCondition::RunEnded {
+                run_id: "run".into(),
+            }],
+            timeout_ms: 600000,
+            settlement_cursor: None,
+        },
+        None,
+        CancellationToken::new(),
+        Some(cancel_wait.clone()),
+    );
+    let mut queued_wait = std::pin::pin!(queued_wait);
+    assert!(
+        futures_util::poll!(&mut queued_wait).is_pending(),
+        "Wait is behind the held writer"
+    );
+    cancel_wait.cancel();
+    let cancelled = crate::test_watchdog::watchdog(
+        "Wait cancellation before releasing its writer",
+        queued_wait,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(cancelled["status"], "cancelled");
     let history = crate::test_watchdog::watchdog(
         "bounded History while saved waits and the writer are held",
         crate::ipc::call(
@@ -109,18 +165,6 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
     .unwrap()
     .unwrap();
     assert!(status.ok, "{status:?}");
-    assert_eq!(
-        status.result.unwrap()["ipc_admission"],
-        serde_json::json!({
-            "max_connections": 69,
-            "wait": {"limit": 32, "refused": 0},
-            "ordinary": {"limit": 16, "refused": 0},
-            "bounded": {"limit": 8, "refused": 0},
-            "stop": {"limit": 2, "refused": 0},
-            "status": {"limit": 2, "refused": 0},
-            "memory": {"limit": 1, "refused": 0}
-        })
-    );
     release.send(()).unwrap();
     writer.receive().await.unwrap();
     let still_pending = owner

@@ -9452,12 +9452,18 @@
     "IpcAdmissionStatus": {
       "description": "Cumulative transport refusals and the corresponding owner budget.",
       "properties": {
+        "bounded": {
+          "$ref": "#/definitions/IpcAdmissionClass"
+        },
         "max_connections": {
           "format": "uint",
           "minimum": 0,
           "type": "integer"
         },
         "memory": {
+          "$ref": "#/definitions/IpcAdmissionClass"
+        },
+        "message": {
           "$ref": "#/definitions/IpcAdmissionClass"
         },
         "ordinary": {
@@ -9477,6 +9483,8 @@
         "max_connections",
         "wait",
         "ordinary",
+        "bounded",
+        "message",
         "stop",
         "status",
         "memory"

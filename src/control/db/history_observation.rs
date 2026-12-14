@@ -266,7 +266,7 @@ impl Store {
         let permit = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(error(ErrorCode::InvalidState, "History observation cancelled")),
-            permit = InspectionClass::Bounded.slots().clone().acquire_owned() => {
+            permit = InspectionClass::Ordinary.slots().clone().acquire_owned() => {
                 permit.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?
             }
         };
@@ -408,27 +408,43 @@ impl Store {
         &self,
         args: crate::protocol::MessageTarget,
         holds: MessageHolds,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> Result<MutationResult> {
         let observer = self.database.clone();
         let queued_at = std::time::Instant::now();
         let limit = self.config.limits.draft_bytes;
         let id = args.message_id;
-        let detail = inspection_work(move || {
-            let mut db = open_inspection(observer.path())?;
-            observer.observe_inspection(&mut db, "MessageGet", queued_at, None, |db| {
-                let tx = db.transaction().map_err(sql_error)?;
-                use crate::protocol::MessageGetResult;
-                let detail = if let Some(thread) = args.source_thread_id.as_deref() {
-                    MessageGetResult::Source(message_source(&tx, thread, &id, limit)?)
-                } else {
-                    let mut detail = message_details(&tx, &id)?;
-                    detail.held_by = holds.read(&tx, [&*id]).map_err(sql_error)?.pop().flatten();
-                    MessageGetResult::Details(Box::new(detail))
-                };
-                tx.commit().map_err(sql_error)?;
-                Ok::<_, ApiError>(detail)
-            })
-        })
+        let interrupted = cancel.clone();
+        let detail = inspection_work_until(
+            InspectionClass::Ordinary,
+            Some(&cancel),
+            #[cfg(test)]
+            None,
+            move || {
+                let mut db = open_inspection(observer.path())?;
+                observer.observe_inspection_with_cancel(
+                    &mut db,
+                    "MessageGet",
+                    queued_at,
+                    None,
+                    Some(Box::new(move || interrupted.is_cancelled())),
+                    |db| {
+                        let tx = db.transaction().map_err(sql_error)?;
+                        use crate::protocol::MessageGetResult;
+                        let detail = if let Some(thread) = args.source_thread_id.as_deref() {
+                            MessageGetResult::Source(message_source(&tx, thread, &id, limit)?)
+                        } else {
+                            let mut detail = message_details(&tx, &id)?;
+                            detail.held_by =
+                                holds.read(&tx, [&*id]).map_err(sql_error)?.pop().flatten();
+                            MessageGetResult::Details(Box::new(detail))
+                        };
+                        tx.commit().map_err(sql_error)?;
+                        Ok::<_, ApiError>(detail)
+                    },
+                )
+            },
+        )
         .await??;
         MutationResult::value(detail)
     }
