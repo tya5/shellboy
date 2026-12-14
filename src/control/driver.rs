@@ -1105,7 +1105,7 @@ async fn recover_with_observation(
                 save_received_failure(&tx, &snapshot.turn, &body)?;
             }
             let kept = reply_clock.keep_commentary(&tx, &snapshot.thread, None, Some(&snapshot.run), Some(&snapshot.turn))?;
-            if let Some(attempt) = settled_delegated.as_deref() {
+            if let Some(attempt) = settled_delegated {
                 reply_clock.commit_terminal_attempt(tx, &snapshot.thread, attempt)?;
             } else {
                 tx.commit()?;
