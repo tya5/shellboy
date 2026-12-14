@@ -75,13 +75,14 @@ impl Fixture {
         long_usage: bool,
         language: shellboy::shared::startup::UiLanguage,
     ) -> Self {
-        Self::build_seeded(url, hold, long_usage, language, |_| Ok(())).await
+        Self::build_seeded(url, hold, long_usage, language, true, |_| Ok(())).await
     }
     async fn build_seeded(
         url: &str,
         hold: bool,
         long_usage: bool,
         language: shellboy::shared::startup::UiLanguage,
+        select_conversation: bool,
         seed: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<(), shellboy::storage::StorageError>
         + Send
         + 'static,
@@ -150,11 +151,17 @@ impl Fixture {
             update_send,
         )
         .await;
-        let mut config_ui = Config::default();
+        let mut config_ui = if select_conversation {
+            Config::default()
+        } else {
+            Config::parse(&std::fs::read_to_string(&config).unwrap()).unwrap()
+        };
         config_ui.ui.language = language;
         let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config_ui, root.path().into());
-        for action in ui.select_thread("reactive".into()) {
-            actions.send(action).await.unwrap();
+        if select_conversation {
+            for action in ui.select_thread("reactive".into()) {
+                actions.send(action).await.unwrap();
+            }
         }
         let mut fixture = Self {
             root,
@@ -188,11 +195,13 @@ impl Fixture {
             index_preview_failed: 0,
             deletion_preview_responses: 0,
         };
-        fixture
-            .until("initial selected header", |ui, screen| {
-                ui.view().title == "BASE_TITLE" && screen.contains("PAID_R6_HISTORY")
-            })
-            .await;
+        if select_conversation {
+            fixture
+                .until("initial selected header", |ui, screen| {
+                    ui.view().title == "BASE_TITLE" && screen.contains("PAID_R6_HISTORY")
+                })
+                .await;
+        }
         fixture
     }
     fn accept_update(&mut self, update: UiUpdate<ApiError, ContentFilterFacts>) {
@@ -789,6 +798,7 @@ async fn real_cli_raw_gc_updates_open_f6_without_input_or_source_rewrite() {
         false,
         false,
         shellboy::shared::startup::UiLanguage::Ja,
+        true,
         move |tx| {
         tx.execute("INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('gc-run','reactive','completed',?1,?1)",[&stamp])?;
         tx.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('gc-turn','reactive','gc-run','completed',?1,?1)",[&stamp])?;
@@ -2170,20 +2180,17 @@ async fn model_observation_retains_success_after_one_failed_explicit_refresh() {
             stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
         }
     });
-    let mut fixture = Fixture::build_in(
+    // The picker reads a named connection, not a selected conversation. Do
+    // not contend with unrelated startup/selection reads for the bounded lane.
+    let mut fixture = Fixture::build_seeded(
         &url,
         false,
         false,
         shellboy::shared::startup::UiLanguage::Ja,
+        false,
+        |_| Ok(()),
     )
     .await;
-    let mut config = Config::parse(&std::fs::read_to_string(&fixture.config).unwrap()).unwrap();
-    config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
-    fixture.ui =
-        UiState::<shellboy::tui_terminal::Native>::new(&config, fixture.root.path().into());
-    for action in fixture.ui.select_thread("reactive".into()) {
-        fixture.actions.send(action).await.unwrap();
-    }
     fixture.command("/models fixture").await;
     let shown = fixture
         .until("first model list", |_, screen| {
