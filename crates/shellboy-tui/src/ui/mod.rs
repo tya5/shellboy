@@ -8251,6 +8251,8 @@ mod tool_refresh_tests {
             demand.observe_recovery(&activity);
             demand.ticket().0
         };
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
         let before = ui.view().reply_viewport();
         let generation = ui.view().generation;
         let mut update = reply_frame(&ui, 1, None, None, None, nodes);
@@ -8268,8 +8270,6 @@ mod tool_refresh_tests {
             unreachable!()
         };
         *selection_revision = 7;
-        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
-        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
         ui.scroll(-3);
         let scrolled = ui.view().reply_viewport();
         assert_ne!(scrolled, before);
