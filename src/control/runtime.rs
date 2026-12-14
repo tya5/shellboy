@@ -52,7 +52,6 @@ pub(super) fn record_shell_stop(
         )?)
 }
 
-pub(super) type RuntimeResultSender = tokio::sync::watch::Sender<Option<Result<Value, ApiError>>>;
 type RuntimeObserver = tokio::sync::watch::Receiver<Option<Result<Value, ApiError>>>;
 fn model_list_error(error: crate::model::ModelError) -> ApiError {
     let code = match error.kind.as_str() {
@@ -262,6 +261,7 @@ impl Control {
         request: Request,
         caller: Option<Origin>,
         disconnected: CancellationToken,
+        wait_admission: Option<tokio::sync::OwnedSemaphorePermit>,
     ) -> Result<Value, ApiError> {
         let deferred_shell_stop = match (&request.command, caller.as_ref()) {
             (Command::ShellStop(args), Some(origin))
@@ -303,11 +303,26 @@ impl Control {
                 let operation_id = request.operation_id.clone();
                 let mut owns_stop = false;
                 let mut settlement = None;
-                let result = match control
+                let mut observation = cancel_observation.map(|cancel| {
+                    wait::Lifetime::new(disconnected.clone(), Some(cancel), wait_admission)
+                });
+                let reservation = control
                     .store
-                    .reserve_runtime(request.clone(), caller.clone())
-                    .await
-                {
+                    .reserve_runtime(request.clone(), caller.clone());
+                tokio::pin!(reservation);
+                let reservation = if let Some(observation) = &mut observation {
+                    tokio::select! {
+                        biased;
+                        _ = observation.cancelled() => {
+                            observation.finish();
+                            reservation.await
+                        }
+                        result = &mut reservation => result,
+                    }
+                } else {
+                    reservation.await
+                };
+                let result = match reservation {
                     Ok(db::RuntimeReservation::Saved(result)) => result,
                     Ok(db::RuntimeReservation::Pending) => Err(ApiError::new(
                         ErrorCode::InvalidState,
@@ -343,12 +358,12 @@ impl Control {
                             super::schedule::delete(&control, request).await
                         } else {
                             let cancellable = request.command.runtime_cancellable();
-                            let observes = cancel_observation.is_some();
+                            let observes = observation.is_some();
                             let action = control.runtime_action(
                                 request,
                                 caller,
                                 disconnected,
-                                cancel_observation.map(|token| (token, &send)),
+                                observation.as_mut(),
                             );
                             let result = if cancellable {
                                 tokio::select! {biased;_=control.stop.cancelled()=>Err(ApiError::new(ErrorCode::InvalidState,"Owner stopped this operation; inspect saved jobs and retry explicitly")),result=action=>result}
@@ -579,7 +594,7 @@ impl Control {
         request: Request,
         caller: Option<Origin>,
         disconnected: CancellationToken,
-        cancel_observation: Option<(CancellationToken, &RuntimeResultSender)>,
+        observation: Option<&mut wait::Lifetime>,
     ) -> Result<Value, ApiError> {
         if let Command::OperationCancel(args) = request.command {
             return self.cancel_operation(args.operation_id).await;
@@ -975,7 +990,7 @@ impl Control {
                     args,
                     caller,
                     disconnected,
-                    cancel_observation,
+                    observation,
                 )
                 .await
             }
@@ -1500,17 +1515,16 @@ impl Control {
         args: WaitArgs,
         caller: Option<Origin>,
         disconnected: CancellationToken,
-        cancel_observation: Option<(CancellationToken, &RuntimeResultSender)>,
+        observation: Option<&mut wait::Lifetime>,
     ) -> Result<Value, ApiError> {
-        let (cancel, release) = cancel_observation.unzip();
+        let mut local = wait::Lifetime::new(disconnected, None, None);
+        let observation = observation.unwrap_or(&mut local);
         let result = wait::observe_cancellable(
             self.clone(),
             operation_id,
             args,
             caller.clone(),
-            disconnected,
-            cancel,
-            release,
+            observation,
         )
         .await?;
         let failed_target = result

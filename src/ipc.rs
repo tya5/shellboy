@@ -548,13 +548,14 @@ impl ReadEndpoint {
     }
 
     async fn relay_call(&self, mut request: Request) -> Response<Value> {
-        let response = self.relay_once(request.clone()).await;
-        let Some(delay) = pre_admission_delay(&response) else {
-            return response;
-        };
-        tokio::time::sleep(delay).await;
-        request.operation_id = response.operation_id;
-        self.relay_once(request).await
+        let mut retry = AdmissionRetry::new(None);
+        loop {
+            let response = self.relay_once(request.clone()).await;
+            let Some(id) = retry.backoff(&response).await else {
+                return response;
+            };
+            request.operation_id = id;
+        }
     }
 
     async fn relay_once(&self, mut request: Request) -> Response<Value> {
@@ -667,7 +668,7 @@ impl Client {
     ) -> Result<Response<Value>, ApiError> {
         let endpoint = self.endpoint().await?;
         let budget = std::time::Duration::from_millis(args.timeout_ms);
-        connect_request(
+        Box::pin(connect_request(
             endpoint,
             Command::Wait(args),
             operation_id,
@@ -675,7 +676,7 @@ impl Client {
             None,
             None,
             Some(budget),
-        )
+        ))
         .await
         .map(|(_, response)| response)
     }
@@ -830,7 +831,7 @@ async fn connect_with_capability(
     required_capability: Option<&str>,
     announce: Option<&mut (dyn FnMut(&str) + Send)>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
-    connect_request(
+    Box::pin(connect_request(
         endpoint,
         command,
         operation_id,
@@ -838,87 +839,132 @@ async fn connect_with_capability(
         required_capability,
         announce,
         None,
-    )
+    ))
     .await
+}
+
+struct AdmissionRetry {
+    started: tokio::time::Instant,
+    deadline: Option<tokio::time::Instant>,
+    refusals: u64,
+}
+
+impl AdmissionRetry {
+    fn new(budget: Option<std::time::Duration>) -> Self {
+        let started = tokio::time::Instant::now();
+        Self {
+            started,
+            deadline: budget.map(|budget| started + budget),
+            refusals: 0,
+        }
+    }
+
+    async fn backoff(&mut self, response: &Response<Value>) -> Option<String> {
+        if self.deadline.is_none() && self.refusals != 0 {
+            return None;
+        }
+        let delay = pre_admission_delay(response)?;
+        self.refusals += 1;
+        let resume = tokio::time::Instant::now() + delay;
+        tokio::time::sleep_until(
+            self.deadline
+                .map_or(resume, |deadline| deadline.min(resume)),
+        )
+        .await;
+        Some(response.operation_id.clone())
+    }
+
+    fn retry_deadline(&self) -> Option<tokio::time::Instant> {
+        (self.refusals != 0).then_some(self.deadline).flatten()
+    }
+
+    fn timeout(&self, id: String, command: &Command) -> Response<Value> {
+        let Command::Wait(args) = command else {
+            unreachable!("only CLI Wait has a retry deadline")
+        };
+        let budget = (self.deadline.expect("retry deadline") - self.started).as_millis() as u64;
+        let result = crate::protocol::WaitResult {
+            status: crate::protocol::WaitStatus::Timeout,
+            matched: Vec::new(),
+            snapshot: serde_json::json!({"conditions": []}),
+            settlement_cursor: args.settlement_cursor.clone(),
+            reason: Some(crate::protocol::wait_timeout_reason(budget)),
+            hint: None,
+            admission_wait_ms: Some(budget),
+            admission_refusals: Some(self.refusals),
+        };
+        Response::success(id, serde_json::json!(result))
+    }
 }
 
 async fn connect_request(
     endpoint: Endpoint,
-    mut command: Command,
+    command: Command,
     mut operation: Option<String>,
     origin: Option<Origin>,
     required_capability: Option<&str>,
     mut announce: Option<&mut (dyn FnMut(&str) + Send)>,
     cli_wait_budget: Option<std::time::Duration>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
-    let started = tokio::time::Instant::now();
-    let mut refusals = 0_u64;
+    let mut retry = AdmissionRetry::new(cli_wait_budget);
+    let mut refused_by = None;
     loop {
-        let stream = open_transport(&endpoint, true)
-            .await?
-            .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
-        let elapsed = started.elapsed();
-        let (welcome, mut response) = call_stream_requiring_capability(
+        let setup = async {
+            let mut stream = open_transport(&endpoint, true)
+                .await?
+                .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
+            let welcome = exchange_hello(&mut stream, &endpoint).await?;
+            Ok::<_, ApiError>((stream, welcome))
+        };
+        let mut outgoing = command.clone();
+        let (stream, welcome) = if let Some(deadline) = retry.retry_deadline() {
+            let connected = tokio::time::timeout_at(deadline, setup).await;
+            let remaining = deadline
+                .saturating_duration_since(tokio::time::Instant::now())
+                .as_millis() as u64;
+            if connected.is_err() || remaining == 0 {
+                return Ok((
+                    refused_by.expect("a definite refusal"),
+                    retry.timeout(operation.expect("refused ID"), &command),
+                ));
+            }
+            if let Command::Wait(args) = &mut outgoing {
+                args.timeout_ms = remaining;
+            }
+            connected.expect("checked timeout")?
+        } else {
+            setup.await?
+        };
+        let elapsed = retry.started.elapsed();
+        let (welcome, mut response) = call_welcomed(
             stream,
-            endpoint.clone(),
-            command.clone(),
+            welcome,
+            outgoing,
             operation.take(),
             origin.clone(),
             required_capability,
             announce.take(),
         )
         .await?;
-        let Some(delay) = pre_admission_delay(&response) else {
+        let Some(id) = retry.backoff(&response).await else {
             if cli_wait_budget.is_some()
                 && let Some(Value::Object(result)) = response.result.as_mut()
             {
                 result.insert(
                     "admission_wait_ms".into(),
-                    if refusals == 0 {
+                    if retry.refusals == 0 {
                         0
                     } else {
                         elapsed.as_millis() as u64
                     }
                     .into(),
                 );
-                result.insert("admission_refusals".into(), refusals.into());
+                result.insert("admission_refusals".into(), retry.refusals.into());
             }
             return Ok((welcome, response));
         };
-        // Reuse only the ID from a definite refusal; a transport error is never retried.
-        if let Some(budget) = cli_wait_budget {
-            refusals += 1;
-            tokio::time::sleep(delay.min(budget.saturating_sub(started.elapsed()))).await;
-            let remaining = budget.saturating_sub(started.elapsed());
-            if let Command::Wait(args) = &mut command {
-                if remaining.is_zero() {
-                    let result = crate::protocol::WaitResult {
-                        status: crate::protocol::WaitStatus::Timeout,
-                        matched: Vec::new(),
-                        snapshot: serde_json::json!({"conditions": []}),
-                        settlement_cursor: args.settlement_cursor.take(),
-                        reason: Some(crate::protocol::wait_timeout_reason(
-                            budget.as_millis() as u64
-                        )),
-                        hint: None,
-                        admission_wait_ms: Some(budget.as_millis() as u64),
-                        admission_refusals: Some(refusals),
-                    };
-                    return Ok((
-                        welcome,
-                        Response::success(response.operation_id, serde_json::json!(result)),
-                    ));
-                }
-                args.timeout_ms = remaining.as_millis() as u64;
-            }
-        } else {
-            if refusals != 0 {
-                return Ok((welcome, response));
-            }
-            refusals += 1;
-            tokio::time::sleep(delay).await;
-        }
-        operation = Some(response.operation_id);
+        operation = Some(id);
+        refused_by = Some(welcome);
     }
 }
 
@@ -1096,6 +1142,7 @@ async fn exchange_hello<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(welcome)
 }
 
+#[cfg(test)]
 async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     endpoint: Endpoint,
@@ -1106,6 +1153,27 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     announce: Option<&mut (dyn FnMut(&str) + Send)>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
     let welcome = exchange_hello(&mut stream, &endpoint).await?;
+    call_welcomed(
+        stream,
+        welcome,
+        command,
+        operation_id,
+        origin,
+        required_capability,
+        announce,
+    )
+    .await
+}
+
+async fn call_welcomed<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    welcome: Welcome,
+    command: Command,
+    operation_id: Option<String>,
+    origin: Option<Origin>,
+    required_capability: Option<&str>,
+    announce: Option<&mut (dyn FnMut(&str) + Send)>,
+) -> Result<(Welcome, Response<Value>), ApiError> {
     let required_capability = required_capability
         .or_else(|| matches!(command, Command::OperationCancel(_)).then_some("operation.cancel"));
     if let Some(capability) = required_capability
@@ -1230,6 +1298,71 @@ mod frame_delivery_tests {
             transport: "fixture".into(),
             address: "fixture".into(),
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn refused_cli_wait_does_not_send_after_retry_hello_expires() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("retry.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let endpoint = Endpoint {
+            transport: "unix".into(),
+            address: path.to_str().unwrap().into(),
+            ..endpoint()
+        };
+        let id = "epoch:held-hello".to_string();
+        let budget = std::time::Duration::from_secs(1);
+        let owner = async {
+            let (mut first, _) = listener.accept().await.unwrap();
+            assert!(read_frame::<_, Hello>(&mut first).await.unwrap().is_some());
+            write_frame(
+                &mut first,
+                &HelloReply::Welcome(Welcome {
+                    protocol_version: PROTOCOL_VERSION,
+                    instance_id: endpoint.instance_id.clone(),
+                    operation_epoch: "epoch".into(),
+                    capabilities: Vec::new(),
+                    owner_version: None,
+                }),
+            )
+            .await
+            .unwrap();
+            let request = read_frame::<_, Value>(&mut first).await.unwrap().unwrap();
+            assert_eq!(request["operation_id"], id);
+            write_frame(&mut first, &Response::<Value>::failure(id.clone(),
+                ApiError::new(ErrorCode::InvalidState, "fixture refusal").details(serde_json::json!({
+                    "phase":"admission", "request_may_have_been_applied":false, "retry_after_ms":250,
+                })))).await.unwrap();
+            let (mut retry, _) = listener.accept().await.unwrap();
+            assert!(read_frame::<_, Hello>(&mut retry).await.unwrap().is_some());
+            tokio::time::advance(budget).await;
+            assert!(
+                read_frame::<_, Value>(&mut retry).await.unwrap().is_none(),
+                "expired retry must close without sending a request"
+            );
+        };
+        let client = connect_request(
+            endpoint.clone(),
+            Command::Wait(crate::protocol::WaitArgs {
+                conditions: vec![crate::protocol::WaitCondition::RunEnded {
+                    run_id: "run".into(),
+                }],
+                timeout_ms: 1000,
+                settlement_cursor: None,
+            }),
+            Some(id.clone()),
+            None,
+            None,
+            None,
+            Some(budget),
+        );
+        let ((), response) = tokio::join!(owner, client);
+        let (_, response) = response.unwrap();
+        assert_eq!(response.operation_id, id);
+        let result = response.result.unwrap();
+        assert_eq!(result["status"], "timeout");
+        assert_eq!(result["admission_refusals"], 1);
     }
 
     #[tokio::test]

@@ -99,6 +99,8 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
         .unwrap();
     ready.await.unwrap();
     let history_id = format!("{}:placed-history", owner.operation_epoch.current());
+    let (registered, admission) = oneshot::channel();
+    *control.observation_admitted.lock().unwrap() = Some((history_id.clone(), registered));
     let history_read = tokio::spawn({
         let data = owner.loaded.data_dir.clone();
         let id = history_id.clone();
@@ -116,22 +118,10 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
             .unwrap()
         }
     });
-    crate::test_watchdog::watchdog("native History registered behind the writer", async {
-        loop {
-            if control
-                .runtime_operations
-                .lock()
-                .await
-                .contains_key(&history_id)
-            {
-                break;
-            }
-            assert!(!history_read.is_finished());
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    crate::test_watchdog::watchdog("native History admitted behind the writer", admission)
+        .await
+        .unwrap()
+        .unwrap();
     let cancel = |operation_id| {
         crate::ipc::call(
             &owner.loaded.data_dir,
@@ -199,15 +189,7 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
             .unwrap()
             .ok
     );
-    let cancelled = crate::test_watchdog::watchdog(
-        "admitted Wait returns before writer cleanup",
-        clients.remove(0),
-    )
-    .await
-    .unwrap()
-    .unwrap()
-    .unwrap();
-    assert_eq!(cancelled.result.unwrap()["status"], "cancelled");
+    let cancelled_client = clients.remove(0);
     crate::test_watchdog::watchdog(
         "native retry reaches dispatch under its original ID with writer held",
         admitted_retry,
@@ -245,6 +227,27 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
     assert!(status.ok, "{status:?}");
     release.send(()).unwrap();
     writer.receive().await.unwrap();
+    let cancelled =
+        crate::test_watchdog::watchdog("Wait result follows durable settlement", cancelled_client)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    let receipt = crate::ipc::call(
+        &owner.loaded.data_dir,
+        Command::OperationGet(crate::protocol::OperationTarget {
+            operation_id: cancelled.operation_id.clone(),
+        }),
+        None,
+        None,
+    )
+    .await
+    .unwrap()
+    .result
+    .unwrap();
+    assert_eq!(cancelled.result.as_ref().unwrap()["status"], "cancelled");
+    assert_eq!(receipt["outcome"]["result"], cancelled.result.unwrap());
+
     let mutation = crate::test_watchdog::watchdog(
         "src/control/ipc_admission_tests.rs: ordinary mutation with 32 parked waits",
         crate::ipc::call(

@@ -1345,13 +1345,14 @@ impl DbWorker {
             let receive = reply.receive();
             tokio::pin!(receive);
             tokio::select! {
-                result = &mut receive => result,
+                biased;
                 _ = cancel.cancelled() => {
                     if phase.compare_exchange(QUEUED, CANCELLED, Ordering::AcqRel, Ordering::Acquire).is_err() {
                         let _ = receive.await;
                     }
                     Err(cancelled())
                 }
+                result = &mut receive => result,
             }
         })
     }
