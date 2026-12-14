@@ -7415,7 +7415,7 @@ async fn inspection_work_until<T: Send + 'static>(
     let permit = if let Some(signal) = cancel {
         tokio::select! {
             biased;
-            _ = signal.cancelled() => return Err(error(ErrorCode::InvalidState, "Inspection cancelled before starting")),
+            _ = signal.cancelled() => return Err(StorageError::ObservationCancelled.into_api_error()),
             permit = admission => permit,
         }
     } else {
