@@ -1610,30 +1610,22 @@ impl Store {
             }
         }
         tx.commit().map_err(sql_error)?;
-        for kept in commentary {
-            self.change_clock.publish_kept(connection, kept);
-        }
         if let Ok(result) = &mut outcome {
-            self.change_clock.record_effects(
+            self.change_clock.publish_terminal(
+                connection,
                 result.committed_keys(),
-                |thread| committed_summary(connection, thread),
-                None,
                 selected_path,
+                Some(&result.named_requests),
+                result
+                    .execution_threads
+                    .iter()
+                    .chain(result.deleted_threads.iter().map(String::as_str))
+                    .collect(),
                 None,
-                |_| None,
-                Some((connection, &result.named_requests)),
-                Some((
-                    connection,
-                    result
-                        .execution_threads
-                        .iter()
-                        .chain(result.deleted_threads.iter().map(String::as_str))
-                        .collect(),
-                )),
+                &commentary,
+                None,
+                None,
             );
-            for run in &result.stop_runs {
-                self.change_clock.retire_run_reply(run);
-            }
             for thread in &result.deleted_threads {
                 self.change_clock.retire_thread_reply(thread);
             }

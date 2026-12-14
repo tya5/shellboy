@@ -509,7 +509,7 @@ impl Messages {
                 if let Block::Text(text) = &entry
                     && !text.is_empty()
                 {
-                    out.push(json!({"type":"response.output_text.delta","delta":text}));
+                    out.push(json!({"type":"response.output_text.delta","delta":text,"messages_block_index":index}));
                 }
                 self.blocks.insert(index, entry);
             }
@@ -527,7 +527,7 @@ impl Messages {
                         let piece = delta["text"].as_str().unwrap_or_default();
                         text.push_str(piece);
                         if !piece.is_empty() {
-                            out.push(json!({"type":"response.output_text.delta","delta":piece}));
+                            out.push(json!({"type":"response.output_text.delta","delta":piece,"messages_block_index":index}));
                         }
                     }
                     (Block::Tool { json, .. }, Some("input_json_delta")) => {
@@ -596,9 +596,14 @@ impl Messages {
         };
         let mut output = Vec::new();
         let mut text = Vec::new();
-        for block in self.blocks.values() {
+        for (index, block) in &self.blocks {
             match block {
-                Block::Text(body) => text.push(json!({"type":"output_text","text":body})),
+                Block::Text(body) => {
+                    text.push(
+                        json!({"type":"output_text","text":body,"messages_block_index":index}),
+                    );
+                    flush_text(&mut output, &mut text, status);
+                }
                 Block::Tool { id, name, json } => {
                     flush_text(&mut output, &mut text, status);
                     if id.is_empty() || name.is_empty() {

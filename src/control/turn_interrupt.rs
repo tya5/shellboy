@@ -135,10 +135,8 @@ pub(super) async fn admit_locked(
                 tx.execute("UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",params![saved_thread,at])?;
                 let kept = reply_clock.keep_commentary(&tx, &saved_thread, None, Some(&run), Some(&saved_turn))?;
                 tx.commit()?;
-                if let Some(kept) = kept { reply_clock.publish_kept(db, kept); } else {
-                    reply_clock.retire_turn_reply(&saved_thread, &saved_turn);
-                    reply_clock.record_committed([saved_thread.as_str()], |id| super::db::committed_summary(db, id));
-                }
+                let kept: Vec<_> = kept.into_iter().collect();
+                reply_clock.publish_terminal(db, [saved_thread.as_str()], None, None, vec![], None, &kept, None, None);
                 (at, true)
             };
             Ok(json!(crate::protocol::TurnInterruptResult {

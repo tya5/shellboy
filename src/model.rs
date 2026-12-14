@@ -321,6 +321,42 @@ pub struct ToolCall {
     pub args: Result<ShellToolArgs, String>,
     pub unknown_arguments: Vec<String>,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PublicItem {
+    MessagesBlock(u64),
+    ResponsesItem(String),
+    ResponsesPosition(u64),
+    ChatSegment { choice: u64, segment: u64 },
+    Delegated,
+}
+
+impl PublicItem {
+    pub(crate) fn delta(event: &Value) -> Self {
+        if let Some(index) = event["messages_block_index"].as_u64() {
+            Self::MessagesBlock(index)
+        } else if let Some(segment) = event["chat_segment"].as_u64() {
+            Self::ChatSegment { choice: 0, segment }
+        } else if let Some(id) = event["item_id"].as_str() {
+            Self::ResponsesItem(id.to_owned())
+        } else {
+            Self::ResponsesPosition(event["output_index"].as_u64().unwrap_or(0))
+        }
+    }
+
+    pub(crate) fn matches(&self, output_index: usize, item: &Value, part: &Value) -> bool {
+        match self {
+            Self::MessagesBlock(index) => part["messages_block_index"].as_u64() == Some(*index),
+            Self::ResponsesItem(id) => item["id"].as_str() == Some(id),
+            Self::ResponsesPosition(index) => output_index as u64 == *index,
+            Self::ChatSegment { choice: 0, segment } => {
+                part["chat_segment"].as_u64() == Some(*segment)
+            }
+            Self::ChatSegment { .. } => false,
+            Self::Delegated => output_index == 0,
+        }
+    }
+}
+
 pub(crate) fn public_reply_part(part: &Value) -> Option<&str> {
     match part["type"].as_str()? {
         "output_text" => part["text"].as_str(),
