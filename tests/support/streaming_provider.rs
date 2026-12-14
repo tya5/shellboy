@@ -17,7 +17,7 @@ impl Provider {
     }
     pub(crate) fn delta(&self, text: &str) {
         self.raw(sse(
-            &json!({"type":"response.output_text.delta","delta":text}),
+            &json!({"type":"response.output_text.delta","item_id":"fixture-message","content_index":0,"delta":text}),
         ));
     }
 }

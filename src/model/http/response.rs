@@ -703,6 +703,7 @@ async fn response_json(
     if let Some(sender) = context.events {
         send_event(
             sender,
+            None,
             event,
             context.cancel,
             context.deadline.received_at(),
@@ -766,6 +767,7 @@ async fn response_sse(
             if let Some(sender) = context.events
                 && let Err(error) = send_event(
                     sender,
+                    crate::model::PublicItem::delta(api, &value),
                     value,
                     context.cancel,
                     context.deadline.received_at(),
@@ -870,6 +872,7 @@ fn failure(
 }
 pub(super) async fn send_event(
     sender: &Events,
+    public_part: Option<crate::model::PublicItem>,
     value: Value,
     cancel: &CancellationToken,
     received_at: std::time::Instant,
@@ -880,7 +883,7 @@ pub(super) async fn send_event(
         result = async {
             match sender {
                 Events::Plain(sender) => sender.send(value).await.map_err(|_| ()),
-                Events::Observed(sender) => sender.send(ObservedEvent::Model { value, received_at }).await.map_err(|_| ()),
+                Events::Observed(sender) => sender.send(ObservedEvent::Model { value, public_part, received_at }).await.map_err(|_| ()),
             }
         } => result.map_err(|_| ModelError::new("consumer_closed", "Model event consumer closed before persistence")),
     }

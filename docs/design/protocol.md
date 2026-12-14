@@ -1146,16 +1146,18 @@ reasoning activity.
 
 Core captures the provider's typed source-item identity and order when it admits
 public reply text. Use the Anthropic content-block index, the OpenAI Responses
-item ID, or the Chat Completions choice and its text/tool-call boundaries. An
+item ID and content-part index, or the Chat Completions choice and its text/tool-call boundaries. An
 adapter without explicit item IDs derives item identity from its block or
 tool-call boundaries, not from a comparison of the entire terminal output.
 These identities are internal to Core and do not change the wire format. The
-single live reply row streams only the leading public item of its attempt.
+single live reply row streams only proved parts of the leading public item of
+its attempt. Unqualified text appears only at terminal adoption. The retained
+prefix spends the writer source budget, not the rolling delivery-ring budget.
 Later items from that attempt wait for terminal adoption. A new attempt after
 a tool result reserves a fresh reply ID and streams its own leading item
 normally.
 
-The terminal writer reconciles each item independently. The committed successor
+The terminal writer reconciles each published part independently. The committed successor
 of a published item keeps its reserved row ID and may extend the visible text
 in place (for example, `A` becomes `AB`), but must not retract or duplicate it.
 Text after a tool belongs to a different item and is appended in provider order

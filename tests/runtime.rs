@@ -32,7 +32,7 @@ impl Reply {
             kind: "text/event-stream",
             body: format!(
                 "event: response.output_text.delta\ndata: {}\n\n",
-                json!({"type":"response.output_text.delta","delta":text})
+                json!({"type":"response.output_text.delta","item_id":"fixture-message","content_index":0,"delta":text})
             )
             .into_bytes(),
         }
@@ -3394,7 +3394,7 @@ async fn stalled_stream_enters_durable_recovery_and_preserves_received_text_with
             .unwrap();
         let event = format!(
             "data: {}\n\n",
-            json!({"type":"response.output_text.delta","delta":"timeout text must remain available"})
+            json!({"type":"response.output_text.delta","item_id":"fixture-message","content_index":0,"delta":"timeout text must remain available"})
         );
         stream.write_all(event.as_bytes()).await.unwrap();
         // Keep the HTTP response open: recovery must come from receive

@@ -750,7 +750,7 @@ async fn losing_an_empty_response_body_retries_before_any_successful_response_by
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn metadata_and_partial_output_transport_loss_retry_by_default_without_executing_tools() {
     let tool = json!({"type":"response.function_call_arguments.delta","item_id":"synthetic_call","delta":"{\"command\":"});
-    let text = json!({"type":"response.output_text.delta","delta":"visible partial text"});
+    let text = json!({"type":"response.output_text.delta","item_id":"fixture-message","content_index":0,"delta":"visible partial text"});
     let body = format!(": heartbeat\n\ndata: {tool}\n\ndata: {text}\n\n");
     let replies = [Reply::partial(&body, false)];
     for reply in replies {

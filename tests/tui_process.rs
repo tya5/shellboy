@@ -627,7 +627,7 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
         let response = json!({"id":"tui-fixture","status":"completed","output":[{"type":"message","id":"answer","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":answer}]}]});
         let delta = format!(
             "data: {}\n\n",
-            json!({"type":"response.output_text.delta","delta":answer})
+            json!({"type":"response.output_text.delta","item_id":"fixture-message","content_index":0,"delta":answer})
         );
         let complete = format!(
             "data: {}\n\n",
