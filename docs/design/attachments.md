@@ -138,7 +138,8 @@ Recognized signatures and text are independent of extension. A known extension
 must not cause invalid UTF-8 or arbitrary binary to be declared text or an image.
 This classification does not prove that a provider accepts a recognized format.
 
-Unknown binary is handled like an unreadable attachment: no binary is sent,
+Identity is checked first: different bytes are reported as changed, even when
+their format is unsupported. For matching bytes in an unsupported format, no binary is sent,
 the source slot carries an omission, a suffix notice says the format was not
 sent, and the attempt manifest records `unavailable` with the reason. Adoption
 consumes the designation without making up a sent fingerprint. An originally unreadable source remains omitted; restoring matching original bytes resumes a previously readable source. The TUI projects a localized warning for unavailable attachments from the

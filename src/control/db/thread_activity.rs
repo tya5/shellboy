@@ -269,8 +269,8 @@ pub(crate) fn read(db: &Connection, thread: &str) -> Result<Option<ThreadActivit
         };
         // Bound the physical attempt prefix and retained error bodies before decoding.
         let (unavailable, unsupported, limited): (bool, bool, bool) = db.query_row(
-            "WITH cohort AS MATERIALIZED (SELECT state,CASE WHEN octet_length(error_json)<=1024 THEN error_json END AS error FROM attachment_send WHERE attempt_id=?1 ORDER BY ordinal LIMIT 129) SELECT EXISTS(SELECT 1 FROM cohort WHERE state='unavailable'), EXISTS(SELECT 1 FROM cohort WHERE state='unavailable' AND CASE WHEN json_valid(error) THEN json_extract(error,'$.message')=?2 ELSE 0 END), (SELECT COUNT(*)=129 FROM cohort)",
-            rusqlite::params![current_attempt.attempt_id, crate::attachments::UNSUPPORTED_FORMAT_ERROR],
+            "WITH cohort AS MATERIALIZED (SELECT state,CASE WHEN octet_length(error_json)<=1024 THEN error_json END AS error FROM attachment_send WHERE attempt_id=?1 ORDER BY ordinal LIMIT 129) SELECT EXISTS(SELECT 1 FROM cohort WHERE state='unavailable'), EXISTS(SELECT 1 FROM cohort WHERE state='unavailable' AND CASE WHEN json_valid(error) THEN json_extract(error,'$.kind')='unsupported_format' ELSE 0 END), (SELECT COUNT(*)=129 FROM cohort)",
+            [&current_attempt.attempt_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         current_attempt.attachment_unavailable = unavailable;
