@@ -48,75 +48,108 @@ pub(super) struct DelegatedToolResult {
     pub(super) output: String,
 }
 
-// The public row is rebuilt once, from the actual publication order rather
-// than the terminal part array. Only the final painted part can extend this
-// prefix without shifting a byte the reader has already painted.
-fn reconcile_published_parts(
-    output: &mut Vec<Value>,
+// The display projection never owns the canonical provider items. Its ordinals
+// attach those items to one selected replay row without replaying display text.
+struct ProjectedOutput {
+    reserved: Option<Value>,
+    residual: Vec<(usize, Value)>,
+}
+
+enum ProjectedPart<'a> {
+    Represented,
+    CompatibleRemainder(&'a str),
+    Incompatible,
+}
+
+fn project_output(
+    output: &[Value],
     captured: &[super::super::change_clock::PublishedPart],
     epoch: i64,
-) -> Option<Value> {
+) -> ProjectedOutput {
     use super::super::change_clock::admitted_prefix;
-    if captured.is_empty() {
-        return None;
-    }
-    let mut text: String = captured.iter().map(|part| part.text.as_str()).collect();
-    let (_, charged) = admitted_prefix(&text, usize::MAX);
-    let overhead = super::adopted_reply_payload("", epoch).to_string().len();
-    let room = crate::history::items::NODE_SOURCE_BYTES - overhead - charged;
-    for (ordinal, capture) in captured.iter().enumerate() {
-        let matched = output.iter().enumerate().find_map(|(position, item)| {
-            if item["type"] != "message" || item["role"] != "assistant" {
-                return None;
-            }
-            let index =
+    let mut residual: Vec<_> = output.iter().cloned().map(Some).collect();
+    let reserved = if captured.is_empty() {
+        None
+    } else {
+        let mut text: String = captured.iter().map(|part| part.text.as_str()).collect();
+        let (_, charged) = admitted_prefix(&text, usize::MAX);
+        let overhead = super::adopted_reply_payload("", epoch).to_string().len();
+        let room = crate::history::items::NODE_SOURCE_BYTES - overhead - charged;
+        let mut removed = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+        for (ordinal, capture) in captured.iter().enumerate() {
+            let matched = output.iter().enumerate().find_map(|(position, item)| {
+                if item["type"] != "message" || item["role"] != "assistant" {
+                    return None;
+                }
                 item["content"]
                     .as_array()?
                     .iter()
                     .enumerate()
                     .find_map(|(index, part)| {
-                        (model::public_reply_part(part).is_some()
-                            && capture.item.matches(position, index, item, part))
-                        .then_some(index)
-                    })?;
-            Some((position, index))
-        });
-        let Some((position, index)) = matched else {
-            continue;
-        };
-        let part = &mut output[position]["content"][index];
-        let field = if part["type"] == "refusal" {
-            "refusal"
-        } else {
-            "text"
-        };
-        let terminal = model::public_reply_part(part).expect("matched public part");
-        let suffix = terminal.strip_prefix(&capture.text).unwrap_or_default();
-        let end = if ordinal + 1 == captured.len() {
-            let (end, _) = admitted_prefix(suffix, room);
-            text.push_str(&suffix[..end]);
-            end
-        } else {
-            0
-        };
-        part[field] = json!(&suffix[end..]);
-    }
-    // Retain nonempty terminal parts and non-text parts. Fully represented
-    // text does not appear a second time in selected History.
-    for item in output
-        .iter_mut()
-        .filter(|item| item["type"] == "message" && item["role"] == "assistant")
-    {
-        if let Some(parts) = item.get_mut("content").and_then(Value::as_array_mut) {
-            parts.retain(|part| model::public_reply_part(part) != Some(""));
+                        let terminal = model::public_reply_part(part)?;
+                        capture
+                            .item
+                            .matches(position, index, item, part)
+                            .then_some((position, index, terminal))
+                    })
+            });
+            let Some((position, index, terminal)) = matched else {
+                continue;
+            };
+            let projection = match terminal.strip_prefix(&capture.text) {
+                None => ProjectedPart::Incompatible,
+                Some(suffix) => {
+                    let remainder = if ordinal + 1 == captured.len() {
+                        let (end, _) = admitted_prefix(suffix, room);
+                        text.push_str(&suffix[..end]);
+                        &suffix[end..]
+                    } else {
+                        suffix
+                    };
+                    if remainder.is_empty() {
+                        ProjectedPart::Represented
+                    } else {
+                        ProjectedPart::CompatibleRemainder(remainder)
+                    }
+                }
+            };
+            match projection {
+                ProjectedPart::Represented => removed.entry(position).or_default().push(index),
+                ProjectedPart::CompatibleRemainder(suffix) => {
+                    let part =
+                        &mut residual[position].as_mut().expect("original item")["content"][index];
+                    let field = if part["type"] == "refusal" {
+                        "refusal"
+                    } else {
+                        "text"
+                    };
+                    part[field] = json!(suffix);
+                }
+                ProjectedPart::Incompatible => {}
+            }
         }
+        for (position, mut indices) in removed {
+            indices.sort_unstable();
+            let parts = residual[position].as_mut().expect("original item")["content"]
+                .as_array_mut()
+                .expect("matched content");
+            for index in indices.into_iter().rev() {
+                parts.remove(index);
+            }
+            if parts.is_empty() {
+                residual[position] = None;
+            }
+        }
+        Some(super::adopted_reply_payload(&text, epoch))
+    };
+    ProjectedOutput {
+        reserved,
+        residual: residual
+            .into_iter()
+            .enumerate()
+            .filter_map(|(ordinal, item)| item.map(|item| (ordinal, item)))
+            .collect(),
     }
-    output.retain(|item| {
-        !(item["type"] == "message"
-            && item["role"] == "assistant"
-            && item["content"].as_array().is_some_and(Vec::is_empty))
-    });
-    Some(super::adopted_reply_payload(&text, epoch))
 }
 
 fn strip_item_provenance(output: &mut [Value]) {
@@ -345,8 +378,9 @@ pub(super) async fn adopt_answer(
             if let Some((finish, _, _)) = &delegated && let Some(session) = &finish.backend_session {
                 tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
             }
-            let reserved = reconcile_published_parts(&mut output, &settlement.parts, current.epoch);
+            let ProjectedOutput { reserved, mut residual } = project_output(&output, &settlement.parts, current.epoch);
             strip_item_provenance(&mut output);
+            for (_, item) in &mut residual { strip_item_provenance(std::slice::from_mut(item)); }
             save_partial_attempts(&tx,&current,&partial_attempts)?;
             let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
             // The sent context suffix becomes selected only after successful adoption.
@@ -360,23 +394,31 @@ pub(super) async fn adopt_answer(
                 nodes.push(node.clone());
             }
             let starts: Vec<_> = std::iter::once(0).chain(reserved.iter().flat_map(|_| {
-                output.iter().enumerate().skip(1).filter_map(|(i, item)| {
+                residual.iter().enumerate().skip(1).filter_map(|(i, (_, item))| {
                     item["content"].as_array().is_some_and(|parts| parts.iter().any(|part| model::public_reply_part(part).is_some())).then_some(i)
                 })
             })).collect();
-            if reserved.is_none() || !output.is_empty() {
+            let mut owners = vec![None; output.len()];
+            if reserved.is_none() || !residual.is_empty() {
                 for (index, start) in starts.iter().copied().enumerate() {
-                    let node = if nodes.is_empty() { node.clone() } else { id() };
-                    let items = &output[start..starts.get(index + 1).copied().unwrap_or(output.len())];
-                    let group = group_id.as_ref().filter(|_| items.iter().any(|item| item["type"] == "function_call"));
-                    let payload = json!({"output":items,"reasoning_epoch":current.epoch,"group_id":group});
-                    appends.append(&node, "assistant_response", &payload)?;
-                    tx.execute("UPDATE node SET cwd=?2 WHERE id=?1",params![node,current.cwd.to_string_lossy()])?;
-                    for (ordinal,item) in (start..).zip(items) {
-                        tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_id,item_type,phase,status,payload_json,node_id)VALUES(?1,?2,?3,?4,?5,'completed',?6,?7)",params![attempt_id,ordinal as i64,item.get("id").and_then(Value::as_str),item.get("type").and_then(Value::as_str).unwrap_or("unknown"),item.get("phase").and_then(Value::as_str),item.to_string(),node])?;
-                    }
-                    nodes.push(node);
+                    let row = if nodes.is_empty() { node.clone() } else { id() };
+                    let items = &residual[start..starts.get(index + 1).copied().unwrap_or(residual.len())];
+                    let group = group_id.as_ref().filter(|_| items.iter().any(|(_, item)| item["type"] == "function_call"));
+                    let display: Vec<_> = items.iter().map(|(_, item)| item).collect();
+                    let payload = json!({"output":display,"reasoning_epoch":current.epoch,"group_id":group,"canonical_output":true});
+                    appends.append(&row, "assistant_response", &payload)?;
+                    tx.execute("UPDATE node SET cwd=?2 WHERE id=?1",params![row,current.cwd.to_string_lossy()])?;
+                    for (ordinal, _) in items { owners[*ordinal] = Some(row.clone()); }
+                    nodes.push(row);
                 }
+            }
+            // Absent residuals belong to the previous replay row (or the
+            // reserved row for a represented leading item). This keeps exact
+            // provider order even when several ordinals share one display row.
+            let mut owner = &node;
+            for (ordinal, item) in output.iter().enumerate() {
+                if let Some(row) = owners[ordinal].as_ref() { owner = row; }
+                tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_id,item_type,phase,status,payload_json,node_id)VALUES(?1,?2,?3,?4,?5,'completed',?6,?7)",params![attempt_id,ordinal as i64,item.get("id").and_then(Value::as_str),item.get("type").and_then(Value::as_str).unwrap_or("unknown"),item.get("phase").and_then(Value::as_str),item.to_string(),owner])?;
             }
             let answer_node = nodes.last().expect("at least the reserved row");
             if is_output_limited {

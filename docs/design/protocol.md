@@ -1165,6 +1165,18 @@ as its own row. Unrelated terminal output is left intact. On failure,
 interruption, or cancellation, the writer saves the text already published as
 commentary under the same ID before retiring the reply. The selected tail only
 grows during settlement; deliberate History removal is separate.
+
+The provider output ledger (`output_item`) keeps every terminal item exactly as
+the provider returned it, at its provider ordinal; adoption never prunes it.
+One projection classifies each matched published part as represented (the
+reserved row already shows it), compatible remainder (the terminal text extends
+the painted prefix; the rest follows in provider order), or incompatible
+terminal content (the terminal text does not start with the painted prefix; the
+painted row stays unchanged and the whole terminal part is saved as the
+following row). Adopted `assistant_response` rows carry `canonical_output:true`:
+their payload is the History display projection only, and model replay reads
+the ledger items each row owns, in ordinal order, so every provider item is
+replayed once and no display text is replayed as an extra part.
 Initial
 selection, reconnect, scope change, oversize and unproved continuity use the
 existing bounded read. The source and encoded row admission derive from the

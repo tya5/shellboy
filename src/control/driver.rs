@@ -1351,7 +1351,7 @@ pub(super) fn published_commentary(text: &str) -> Value {
 }
 
 pub(super) fn adopted_reply_payload(text: &str, epoch: i64) -> Value {
-    json!({"output":[published_commentary(text)],"reasoning_epoch":epoch})
+    json!({"output":[published_commentary(text)],"reasoning_epoch":epoch,"canonical_output":true})
 }
 
 fn publish_saved_tail(
