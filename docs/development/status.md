@@ -1,5 +1,11 @@
 # Development status
 
+## Recent main landings (#651, #655, #657)
+
+- **Retained streamed text (#651):** Text deltas already shown to the person now commit as the attempt's commentary when it resolves to a tool call, or as its reply when it resolves to a reply. The committed node carries the live identity for in-place replacement; unpublished text is not retained.
+- **Unfiltered selected execution facts (#655):** `events.wait` can opt into one authorized Thread's execution facts without narrowing ordinary delivery for other Threads, so clients can keep a single shared wait lane.
+- **Named page continuation fence (#657):** Continuation pages now carry a comparable fence with the shared wait, allowing clients to reconcile a "Show more" response against concurrent named changes without exposing cursors or adding replay.
+
 ## Named page fence coverage in shared waits (#652)
 
 A single `events.wait` can now report whether a named page fence has been crossed, so a client can safely join its page baseline to the shared change stream without decoding opaque cursors or opening a second wait lane. The bounded comparison distinguishes named facts before and after the fence while preserving ordinary coverage for other consumers; it adds no replay or retained images.
