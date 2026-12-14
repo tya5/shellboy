@@ -28,6 +28,23 @@ pub enum ThreadExecutionChange {
     Gap { thread_id: String },
 }
 
+record!(PendingHoldDisposition {
+    message_id: String,
+    held_by: Option<crate::history_reply::MessageHeldBy>
+});
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "coverage", rename_all = "snake_case")]
+pub enum PendingHoldUpdate {
+    Complete {
+        read_sequence: u64,
+        items: Vec<PendingHoldDisposition>,
+    },
+    Lost {
+        coalesced: bool,
+    },
+}
+
 record!(EventChange {
     thread_id: String,
     seq: u64,
@@ -35,6 +52,10 @@ record!(EventChange {
     history_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     history_coverage_lost: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_hold: Option<PendingHoldUpdate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_facts_seq: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     active: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

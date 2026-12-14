@@ -6,6 +6,12 @@ use tokio::{
 };
 
 pub(super) type ModelRequest = (Value, oneshot::Sender<Value>);
+pub(super) type OwnerFixture = (
+    DataOwner,
+    Arc<Control>,
+    mpsc::UnboundedReceiver<ModelRequest>,
+    tokio::task::JoinHandle<()>,
+);
 pub(super) type Fixture = (
     tempfile::TempDir,
     DataOwner,
@@ -17,6 +23,11 @@ pub(super) async fn fixture() -> Fixture {
     fixture_with_settings("").await
 }
 pub(super) async fn fixture_with_settings(extra: &str) -> Fixture {
+    let root = tempfile::tempdir().unwrap();
+    let (owner, control, receive, serving) = fixture_in(root.path(), extra).await;
+    (root, owner, control, receive, serving)
+}
+pub(super) async fn fixture_in(root: &std::path::Path, extra: &str) -> OwnerFixture {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (send, receive) = mpsc::unbounded_channel();
@@ -67,18 +78,13 @@ pub(super) async fn fixture_with_settings(extra: &str) -> Fixture {
             });
         }
     });
-    let root = tempfile::tempdir().unwrap();
-    let config = root.path().join("config.toml");
+    let config = root.join("config.toml");
     std::fs::write(&config,format!("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://{address}/v1'\n[io]\nterm_grace_ms=50\ndrain_timeout_ms=100\nself_reply_grace_ms=60000\n{extra}")).unwrap();
-    let owner = DataOwner::start(
-        Some(config),
-        Some(root.path().join("data")),
-        root.path().into(),
-    )
-    .await
-    .unwrap();
-    let control = Control::new(&owner, root.path().into());
-    (root, owner, control, receive, serving)
+    let owner = DataOwner::start(Some(config), Some(root.join("data")), root.into())
+        .await
+        .unwrap();
+    let control = Control::new(&owner, root.into());
+    (owner, control, receive, serving)
 }
 pub(super) async fn rpc(control: &Arc<Control>, command: Command) -> Value {
     let response = control

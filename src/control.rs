@@ -8,6 +8,7 @@ mod config_ops;
 mod context_command;
 mod credential_ops;
 mod foreground;
+pub(crate) mod foreground_hold;
 pub(crate) mod interruption;
 mod layers;
 #[cfg(test)]
@@ -1576,7 +1577,6 @@ impl Control {
                             .execute_cancellable(request, origin, disconnected.clone())
                             .await?;
                         if let Some(items) = result.result["items"].as_array_mut() {
-                            self.live.project_shell_foreground(items.iter_mut()).await;
                             self.project_shell_waits(items.iter_mut(), disconnected)
                                 .await?;
                         }
@@ -1586,7 +1586,6 @@ impl Control {
                         self.store
                             .observe_conversation(
                                 args.clone(),
-                                self.message_holds(),
                                 &request.operation_id,
                                 origin.is_some(),
                                 disconnected,
@@ -1599,7 +1598,6 @@ impl Control {
                         self.store
                             .observe_history_window(
                                 args.clone(),
-                                self.message_holds(),
                                 &request.operation_id,
                                 origin.is_some(),
                                 disconnected,
@@ -1836,16 +1834,40 @@ impl Control {
         target: Option<(&str, &str)>,
     ) -> Result<Value, ApiError> {
         let _admission = self.admit(true)?;
-        let (execution, changed) = self.live.background(thread_id, target).await?;
-        if changed {
-            self.change_clock
-                .record_shell_placement(thread_id, &execution);
+        let (run, delivery) = self
+            .live
+            .background_target(thread_id, target)
+            .await
+            .ok_or_else(|| background_refusal("not_foreground"))?;
+        let execution = delivery.execution.clone();
+        let thread = thread_id.to_owned();
+        let clock = self.change_clock.clone();
+        let saved = self
+            .store
+            .database
+            .call(move |db| {
+                let tx = db.transaction()?;
+                let requested = foreground_hold::release(&tx, &thread, &run, &execution)?;
+                if requested == Some(true) {
+                    foreground_hold::commit(tx, foreground_hold::Transition::Release)?;
+                    clock.publish_background_release(db, &thread, &execution);
+                } else {
+                    tx.commit()?;
+                }
+                Ok(requested)
+            })
+            .await
+            .map_err(storage_error)?;
+        let requested = saved.ok_or_else(|| background_refusal("not_foreground"))?;
+        if requested {
+            delivery.signal();
         }
         Ok(json!(crate::protocol::ShellBackgroundResult {
-            execution_id: execution,
-            requested: true
+            execution_id: delivery.execution,
+            requested
         }))
     }
+
     fn kick_quiet(
         self: &Arc<Self>,
         thread_id: String,

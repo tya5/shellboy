@@ -4,6 +4,7 @@ pub(super) mod archive;
 mod compose;
 mod execute_kind;
 mod history_observation;
+pub(super) use history_observation::pending_hold_image;
 mod id_resolution;
 mod reparent;
 mod run_action;
@@ -132,6 +133,7 @@ pub struct MutationResult {
     /// Notify a driver without interrupting its foreground shell/tool group.
     pub quiet_wake_threads: Vec<String>,
     pub stop_runs: Vec<String>,
+    pub(super) hold_retirement_threads: Vec<String>,
     /// Cancel Thread-owned background jobs only after a committed deletion.
     pub deleted_threads: Vec<String>,
     pub compact_threads: Vec<String>,
@@ -184,6 +186,13 @@ pub struct ReceiptPass {
     pub due_julian: Option<f64>,
 }
 
+#[cfg(test)]
+pub(super) struct HistoryReadBoundary {
+    pub operation_id: String,
+    pub ready: tokio::sync::oneshot::Sender<()>,
+    pub resume: std::sync::mpsc::Receiver<()>,
+}
+
 #[derive(Clone)]
 pub struct Store {
     pub(super) change_clock: Arc<super::ChangeClock>,
@@ -198,6 +207,8 @@ pub struct Store {
     pub operation_epoch: Arc<super::receipt::OperationEpoch>,
     pub(crate) usage_diagnostics: Option<crate::diagnostics::Diagnostics>,
     usage_context: crate::usage_totals::ReadContext,
+    #[cfg(test)]
+    pub(super) history_read_boundaries: Arc<std::sync::Mutex<Vec<HistoryReadBoundary>>>,
     /// Receipt-collection background requester, shared by clones of this Store.
     background: Arc<tokio::sync::Mutex<crate::storage::BackgroundRequester>>,
 }
@@ -302,6 +313,8 @@ impl Store {
             instance_id,
             usage_diagnostics: None,
             usage_context: crate::usage_totals::ReadContext::default(),
+            #[cfg(test)]
+            history_read_boundaries: Default::default(),
         }
     }
 
@@ -554,6 +567,16 @@ impl Store {
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<MutationResult> {
         request.validate()?;
+        if let Command::HistoryPendingCohort(args) = &request.command {
+            return self
+                .observe_pending_cut(
+                    args.thread_id.clone(),
+                    &request.operation_id,
+                    caller.is_some(),
+                    cancel.clone(),
+                )
+                .await;
+        }
         if matches!(&request.command, Command::Status(a) if a.memory) {
             return Err(error(
                 ErrorCode::InvalidArgument,
@@ -1649,6 +1672,11 @@ impl Store {
         }
         tx.commit().map_err(sql_error)?;
         if let Ok(result) = &mut outcome {
+            let hold_threads: Vec<_> = result
+                .hold_retirement_threads
+                .iter()
+                .map(String::as_str)
+                .collect();
             self.change_clock.publish_terminal(
                 connection,
                 result.committed_keys(),
@@ -1663,6 +1691,7 @@ impl Store {
                 &commentary,
                 None,
                 None,
+                &hold_threads,
             );
             for thread in &result.deleted_threads {
                 self.change_clock.retire_thread_reply(thread);
@@ -1682,14 +1711,28 @@ impl Store {
         connection: &Connection,
         effects: &MutationResult,
     ) {
-        self.change_clock.record_lifecycle_commit(
-            connection,
+        let holds: Vec<_> = effects
+            .hold_retirement_threads
+            .iter()
+            .map(String::as_str)
+            .collect();
+        self.change_clock.record_effects(
             effects.committed_keys(),
-            effects
-                .execution_threads
-                .iter()
-                .chain(effects.deleted_threads.iter().map(String::as_str)),
-            Some(&effects.named_requests),
+            |id| committed_summary(connection, id),
+            None,
+            None,
+            None,
+            |_| None,
+            Some((connection, &effects.named_requests)),
+            Some((
+                connection,
+                effects
+                    .execution_threads
+                    .iter()
+                    .chain(effects.deleted_threads.iter().map(String::as_str))
+                    .collect(),
+            )),
+            Some((connection, &holds)),
         );
     }
 
@@ -1947,6 +1990,7 @@ impl Store {
                     None
                 };
                 let mut page = thread_list(tx, args)?;
+                page.read_sequence = self.change_clock.next_read_sequence();
                 page.change_cursor = fence.map(|seq| {
                     EventCursor {
                         v: 1,
@@ -2215,12 +2259,11 @@ impl Store {
             Command::HistoryWindow(args) => {
                 MutationResult::value(history::rpc::selected_window(tx, args, operation_id)?)
             }
-            Command::HistoryRead(args) => MutationResult::value(history::rpc::read(
-                tx,
-                args,
-                operation_id,
-                history_observation::next_read_sequence,
-            )?),
+            Command::HistoryRead(args) => {
+                MutationResult::value(history::rpc::read(tx, args, operation_id, || {
+                    self.change_clock.next_read_sequence()
+                })?)
+            }
             Command::HistoryExport(args) => MutationResult::value(history::export::read(
                 tx,
                 args,
@@ -3995,12 +4038,17 @@ fn stop_run(tx: &Transaction<'_>, id: &str, now: &str) -> Result<MutationResult>
     let mut result = MutationResult::default();
     if matches!(details.state, RunState::Live | RunState::Stopping) {
         result.stop_runs = vec![id.to_owned()];
-        super::state::admit_run_stop_tx(
+        let retired = super::state::admit_run_stop_tx(
             tx,
             id,
             super::state::RunStopAdmission::Explicit { at: now },
         )
         .map_err(StorageError::into_api_error)?;
+        if retired {
+            result
+                .hold_retirement_threads
+                .push(details.thread_id.clone());
+        }
         // Publish the stopping state without waiting for reply_grace (#243).
         result.changed_threads.push(details.thread_id);
     }
@@ -4056,6 +4104,7 @@ fn retry_run(
         result: serde_json::to_value(run_details(tx, id)?).unwrap(),
         changed_threads: vec![],
         departed_agent_slot: None,
+        hold_retirement_threads: vec![],
         summary_parents: vec![],
         execution_threads: details.thread_id.clone().into(),
         quiet_wake_threads: vec![details.thread_id],

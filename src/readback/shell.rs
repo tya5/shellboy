@@ -26,7 +26,7 @@ fn projection(sec: &str, nano: &str) -> String {
     let command = command_sql();
     let prefix = shell_command_prefix_sql();
     format!(
-        "json_object('execution_id',s.id,'run_id',s.owner_run_id,'thread_id',COALESCE(r.thread_id,q.thread_id,s.detached_thread_id),'schedule_id',s.schedule_id,'turn_id',s.turn_id,'started_at',s.started_at,'ended_at',s.ended_at,'state',s.state,'exit_code',s.exit_code,'sec',{sec},'nano',{nano},'description',{SHELL_DESCRIPTION_SQL},'raw_command',{prefix},'command_characters',readback_chars({command}))"
+        "json_object('execution_id',s.id,'run_id',s.owner_run_id,'thread_id',COALESCE(r.thread_id,q.thread_id,s.detached_thread_id),'schedule_id',s.schedule_id,'turn_id',s.turn_id,'started_at',s.started_at,'ended_at',s.ended_at,'state',s.state,'foreground',json(CASE WHEN EXISTS(SELECT 1 FROM turn_foreground_hold WHERE execution_id=s.id) THEN 'true' ELSE 'false' END),'exit_code',s.exit_code,'sec',{sec},'nano',{nano},'description',{SHELL_DESCRIPTION_SQL},'raw_command',{prefix},'command_characters',readback_chars({command}))"
     )
 }
 

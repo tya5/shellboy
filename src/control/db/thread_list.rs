@@ -85,7 +85,7 @@ pub(crate) fn thread_list(
     connection: &Connection,
     args: &ThreadListArgs,
 ) -> Result<ThreadListPage> {
-    let read_sequence = super::history_observation::next_read_sequence();
+    let read_sequence = 0;
     if let Some(parent) = &args.parent {
         let exists = connection
             .query_row(

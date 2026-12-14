@@ -117,13 +117,13 @@ async fn completed_shell_cannot_be_backgrounded_while_excerpt_is_loading() {
         .send(tool("head -c 2097152 /dev/zero | tr '\\000' x"))
         .unwrap();
     let boundary = crate::test_watchdog::watchdog("src/control/progress_tests.rs: completed_shell_cannot_be_backgrounded_while_excerpt_is_loading", observed_pin).await;
-    // Always release the actor before asserting or awaiting shutdown.
+    // Background now reads the committed writer cut; let that writer proceed.
+    let _ = release_db.send(());
     let background = if boundary.is_ok() {
         Some(control.background(&thread, None).await)
     } else {
         None
     };
-    let _ = release_db.send(());
     if boundary.is_err() {
         polling.abort();
     } else {

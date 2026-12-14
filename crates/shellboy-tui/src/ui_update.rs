@@ -495,6 +495,19 @@ pub enum UiUpdate<E, F> {
         details: Box<ThreadDetails>,
         usage: ContextUsage,
     },
+    SelectedPendingHold {
+        thread_id: String,
+        generation: u64,
+        read_sequence: u64,
+        items: Vec<shellboy_protocol::event_reply::PendingHoldDisposition>,
+        applied: Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<bool>>>>,
+    },
+    SelectedPendingCut {
+        thread_id: String,
+        generation: u64,
+        read_revision: u64,
+        pending: shellboy_protocol::history_reply::HistoryWindowPending,
+    },
     SelectedPending {
         thread_id: String,
         generation: u64,
@@ -681,7 +694,9 @@ impl<E, F> UiUpdate<E, F> {
             | Self::ToolPreview { .. }
             | Self::ToolFacts { .. }
             | Self::HistoryWindow { .. }
+            | Self::SelectedPendingHold { .. }
             | Self::SelectedPending { .. }
+            | Self::SelectedPendingCut { .. }
             | Self::SelectedHeader { .. }
             | Self::SelectedDraft { .. }
             | Self::SelectedPreview { .. }

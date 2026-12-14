@@ -1286,7 +1286,7 @@ impl Validate for Command {
                 Ok(())
             }
             Self::DraftSave(a) => {
-                nonempty(&a.thread_id, "thread_id")?;
+                optional_nonempty(Some(&a.thread_id), "thread_id")?;
                 optional_nonempty(
                     a.expected_source_message.as_deref(),
                     "expected_source_message",
@@ -1370,10 +1370,10 @@ impl Validate for Command {
                     optional_nonempty(a.registration_id.as_deref(), "registration_id")
                 }
             }
-            Self::ThreadSize(a) => nonempty(&a.thread_id, "thread_id"),
+            Self::ThreadSize(a) => optional_nonempty(Some(&a.thread_id), "thread_id"),
             Self::ThreadGet(a) => optional_nonempty(a.thread_id.as_deref(), "thread_id"),
             Self::Compact(a) => optional_nonempty(a.thread_id.as_deref(), "thread_id"),
-            Self::AttachmentReload(a) => nonempty(&a.thread_id, "thread_id"),
+            Self::AttachmentReload(a) => optional_nonempty(Some(&a.thread_id), "thread_id"),
             Self::AttachmentList(a) => a.validate(),
             Self::ContextEdit(a) => a.validate(),
             Self::CompactPreview(a) => a.validate(),
@@ -1402,7 +1402,7 @@ impl Validate for Command {
             Self::ScheduleEnable(a) | Self::ScheduleDisable(a) | Self::ScheduleRemove(a) => {
                 nonempty(&a.schedule_id, "schedule_id")
             }
-            Self::ArtifactAdd(a) => nonempty(&a.thread_id, "thread_id"),
+            Self::ArtifactAdd(a) => optional_nonempty(Some(&a.thread_id), "thread_id"),
             Self::ArtifactUpdate(a) => nonempty(&a.artifact_id, "artifact_id"),
             Self::ArtifactList(a) => {
                 if let Some(id) = &a.thread_id {
@@ -1460,7 +1460,7 @@ impl Validate for Command {
             Self::ThreadDeleteSet(a) => crate::deletion::validate_set(&a.thread_ids),
             Self::ThreadDeleteSetPreview(a) => crate::deletion::validate_set(&a.thread_ids),
             Self::ThreadDelete(a) | Self::ThreadDeletePreview(a) => {
-                nonempty(&a.thread_id, "thread_id")?;
+                optional_nonempty(Some(&a.thread_id), "thread_id")?;
                 if let Some(marker) = &a.preview_marker
                     && (!(1..=crate::deletion::MAX_PREVIEW_THREADS).contains(&marker.thread_count)
                         || marker.ids_hash.len() != 64
@@ -1644,9 +1644,10 @@ impl Validate for Command {
             Self::Wait(a) => a.validate(),
             Self::HistoryList(a) => a.validate(),
             Self::HistoryWindow(a) => a.validate(),
+            Self::HistoryPendingCohort(a) => optional_nonempty(Some(&a.thread_id), "thread_id"),
             Self::ConversationObserve(a) => a.validate(),
             Self::HistoryReceived(a) => {
-                nonempty(&a.thread_id, "thread_id")?;
+                optional_nonempty(Some(&a.thread_id), "thread_id")?;
                 if a.thread_id.len() > 512
                     || a.cursor.as_ref().is_some_and(|token| token.len() > 8192)
                 {
@@ -1655,7 +1656,7 @@ impl Validate for Command {
                 Ok(())
             }
             Self::HistoryRecall(a) => {
-                nonempty(&a.thread_id, "thread_id")?;
+                optional_nonempty(Some(&a.thread_id), "thread_id")?;
                 if a.thread_id.len() > 512
                     || a.expected_revision.is_some() && a.anchor.is_none()
                     || a.anchor.as_ref().is_some_and(|anchor| {

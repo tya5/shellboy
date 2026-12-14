@@ -207,6 +207,10 @@ record!(HistoryWindowUsageSource {
     #[serde(skip_serializing_if = "Option::is_none")] input_bytes: Option<HistoryWindowInputBytes>
 });
 record!(HistoryWindowInputBytes { total: u64, categories: std::collections::BTreeMap<String, u64> });
+record!(HistoryPendingCut {
+    read_sequence: u64,
+    pending: HistoryWindowPending
+});
 record!(HistoryWindowPending { items: Vec<HistoryWindowPendingMessage>, total: u64, total_exact: bool });
 record!(HistoryWindowPendingMessage {
     message_id: String, operation_id: String, delivery_status: DeliveryStatus,

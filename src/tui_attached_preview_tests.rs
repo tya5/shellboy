@@ -908,6 +908,8 @@ async fn assert_scoped_metadata_preserves_selected_paint(
         scoped,
         revision,
         tokio_util::sync::CancellationToken::new(),
+        shellboy_tui::selected_history::Owner::new(data_dir, &owner.instance_id),
+        &[],
     )
     .await;
     let mut reads = Vec::new();

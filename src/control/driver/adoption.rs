@@ -409,7 +409,7 @@ pub(super) async fn adopt_response(
                     reply_clock.keep_commentary(&tx, &current.thread, Some(&attempt_id), Some(&current.run), Some(&current.turn))?
                 } else { None };
                 tx.commit()?;
-                if let Some(kept) = kept { reply_clock.publish_terminal(db, [current.thread.as_str()], None, None, vec![], None, &[kept], None, end_limit); }
+                if let Some(kept) = kept { reply_clock.publish_terminal(db, [current.thread.as_str()], None, None, vec![], None, &[kept], None, end_limit, &[]); }
                 return Ok(rejected.then_some(EventAttemptOutcome::NotAdopted));
             }
             let Some(settlement) = reply_clock.seal_reply(&current.thread, Some(&attempt_id), Some(&current.run), Some(&current.turn)) else {

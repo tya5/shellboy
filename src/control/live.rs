@@ -45,8 +45,6 @@ pub(super) struct LiveRegistry {
     shells: Mutex<HashMap<String, LiveShell>>,
     #[cfg(all(test, unix))]
     pub(super) test_registration: Mutex<()>,
-    #[cfg(all(test, unix))]
-    pub(super) test_hold_acquisition_pending: Notify,
 }
 impl LiveRegistry {
     /// Hold driver and shell publication closed across a recovery rewind commit.
@@ -332,95 +330,20 @@ impl LiveRegistry {
         true
     }
 
-    fn foreground_in(
-        drivers: &HashMap<String, DriverSlot>,
+    pub(super) async fn background_target(
+        &self,
         thread: &str,
-        run: &str,
-    ) -> Result<Option<String>, ()> {
-        match drivers.get(thread) {
-            Some(slot)
-                if slot.run_id == run
-                    && !slot.stop.is_cancelled()
-                    && slot.driver_active.load(Ordering::Acquire) =>
-            {
-                Ok(slot.foreground.waiting_execution())
-            }
-            Some(_) => Err(()),
-            None => Ok(None),
-        }
-    }
-
-    // Snapshot the optional presentation binding before queuing a writer cut.
-    // The registry may itself be waiting for writer work.
-    pub(super) async fn capture_foreground(
-        &self,
-        thread: String,
-    ) -> impl Fn(&str, &str) -> Result<Option<String>, ()> + use<> {
+        target: Option<(&str, &str)>,
+    ) -> Option<(String, super::foreground::ForegroundTarget)> {
         let drivers = self.drivers.lock().await;
-        let binding = drivers.get(&thread).map(|slot| {
-            (
-                slot.run_id.clone(),
-                Self::foreground_in(&drivers, &thread, &slot.run_id),
-            )
-        });
-        move |requested, run| match &binding {
-            Some((captured, execution)) if requested == thread && captured == run => {
-                execution.clone()
-            }
-            // Without a matching Run, absence of a foreground shell wasn't observed.
-            _ => Err(()),
-        }
-    }
-
-    /// Only for read-only WAL inspections on the blocking inspection lane.
-    /// Registry holders can await the writer, so never call from that worker.
-    pub(super) fn inspect_foreground(&self, thread: &str, run: &str) -> Result<Option<String>, ()> {
-        let acquisition = self.drivers.lock();
-        #[cfg(all(test, unix))]
-        let acquisition = {
-            let mut acquisition = Box::pin(acquisition);
-            std::future::poll_fn(move |cx| {
-                let result = acquisition.as_mut().poll(cx);
-                if result.is_pending() {
-                    self.test_hold_acquisition_pending.notify_waiters();
-                }
-                result
-            })
-        };
-        let drivers = tokio::runtime::Handle::current().block_on(acquisition);
-        Self::foreground_in(&drivers, thread, run)
-    }
-
-    /// Project only returned rows, after the saved read releases its transaction.
-    pub(super) async fn project_shell_foreground<'a>(
-        &self,
-        rows: impl IntoIterator<Item = &'a mut serde_json::Value>,
-    ) {
-        let drivers = self.drivers.lock().await;
-        let mut by_run = HashMap::new();
-        for row in rows {
-            if row["state"] != "running" {
-                continue;
-            }
-            let foreground = match (
-                row["thread_id"].as_str(),
-                row["run_id"].as_str(),
-                row["turn_id"].as_str(),
-                row["execution_id"].as_str(),
-            ) {
-                (Some(thread), Some(run), Some(_), Some(execution)) => {
-                    by_run
-                        .entry((thread.to_owned(), run.to_owned()))
-                        .or_insert_with(|| {
-                            Self::foreground_in(&drivers, thread, run).ok().flatten()
-                        })
-                        .as_deref()
-                        == Some(execution)
-                }
-                _ => false,
-            };
-            row["foreground"] = foreground.into();
-        }
+        let slot = drivers
+            .get(thread)
+            .filter(|slot| target.is_none_or(|(run, _)| slot.run_id == run))?;
+        Some((
+            slot.run_id.clone(),
+            slot.foreground
+                .release_target(target.map(|(_, execution)| execution))?,
+        ))
     }
 
     pub(super) async fn foreground_for_run(
@@ -434,24 +357,6 @@ impl LiveRegistry {
             .get(thread)
             .filter(|slot| slot.run_id == run)
             .map(|slot| slot.foreground.clone())
-    }
-
-    pub(super) async fn background(
-        &self,
-        thread: &str,
-        target: Option<(&str, &str)>,
-    ) -> Result<(String, bool), ApiError> {
-        let drivers = self.drivers.lock().await;
-        drivers
-            .get(thread)
-            .filter(|slot| {
-                !slot.stop.is_cancelled() && target.is_none_or(|(run, _)| slot.run_id == run)
-            })
-            .and_then(|slot| {
-                slot.foreground
-                    .release_matching(target.map(|(_, execution)| execution))
-            })
-            .ok_or_else(|| super::background_refusal("not_foreground"))
     }
 
     pub(super) async fn register_shell(&self, execution: String, shell: LiveShell) {
@@ -863,36 +768,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn selected_foreground_capture_qualifies_absence_by_run() {
-        let registry = LiveRegistry::default();
-        let before = registry.capture_foreground("thread".into()).await;
-        let stop = CancellationToken::new();
-        let _slot = registry
-            .register_or_nudge_driver("thread", "new-run".into(), &stop)
-            .await
-            .unwrap();
-        assert_eq!(before("thread", "new-run"), Err(()));
-        let after = registry.capture_foreground("thread".into()).await;
-        assert_eq!(after("thread", "old-run"), Err(()));
-        assert_eq!(after("thread", "new-run"), Ok(None));
-    }
-
-    #[tokio::test]
     async fn ordinary_kick_preserves_foreground_until_explicit_background() {
         let registry = LiveRegistry::default();
         let stop = CancellationToken::new();
-        assert_eq!(
-            registry.background("missing", None).await.unwrap_err().code,
-            crate::protocol::ErrorCode::InvalidState
+        assert!(
+            registry
+                .foreground_for_run("missing", "run")
+                .await
+                .is_none()
         );
         let slot = registry
             .register_or_nudge_driver("thread", "run".into(), &stop)
             .await
             .unwrap();
-        assert_eq!(
-            registry.background("thread", None).await.unwrap_err().code,
-            crate::protocol::ErrorCode::InvalidState
-        );
+        assert!(slot.foreground.release_target(Some("execution")).is_none());
         let mut call = slot.foreground.register("execution");
         assert!(
             registry
@@ -907,7 +796,8 @@ mod tests {
             slot.foreground.waiting_execution().as_deref() == Some("execution"),
             "quiet kick nudges without releasing foreground"
         );
-        registry.background("thread", None).await.unwrap();
+        let target = slot.foreground.release_target(Some("execution")).unwrap();
+        assert!(target.signal());
         assert_eq!(
             crate::test_watchdog::watchdog("explicit Background release", call.recv())
                 .await

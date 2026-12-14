@@ -29,6 +29,7 @@ args!(HistoryWindowArgs { thread_id: String,
     #[serde(default = "window_side")] after: u32,
     #[serde(default = "history_excerpt_chars")] excerpt_chars: u32
 });
+args!(HistoryPendingCohortArgs { thread_id: String });
 args!(SelectedDisplayArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")] anchor_offset: Option<u64>
 });

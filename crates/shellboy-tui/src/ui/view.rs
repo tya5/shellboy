@@ -762,6 +762,32 @@ impl<H: Host> ThreadView<H> {
         }
     }
 
+    pub(super) fn install_pending_hold(
+        &mut self,
+        read_sequence: u64,
+        items: Vec<shellboy_protocol::event_reply::PendingHoldDisposition>,
+    ) -> bool {
+        if read_sequence < self.pending_read_revision {
+            return true;
+        }
+        let pending = &mut self.pending_messages;
+        if pending.total != items.len() as u64
+            || pending.items.len() != items.len()
+            || !pending
+                .items
+                .iter()
+                .zip(&items)
+                .all(|(prior, next)| prior.message_id == next.message_id)
+        {
+            return false;
+        }
+        for (prior, next) in pending.items.iter_mut().zip(items) {
+            prior.held_by = next.held_by;
+        }
+        self.pending_read_revision = read_sequence;
+        true
+    }
+
     pub(super) fn install_pending(
         &mut self,
         read_revision: u64,
@@ -2480,6 +2506,50 @@ mod completion_notice_tests {
                 .join("\n");
         assert!(text.contains("Loading history"), "{text}");
     }
+    #[test]
+    fn pending_hold_requires_the_exact_cohort_and_keeps_newer_readback() {
+        use crate::queue_model::PendingMessage;
+        use shellboy_protocol::{
+            event_reply::PendingHoldDisposition, history_reply::MessageHeldBy,
+        };
+
+        let mut view =
+            crate::ui::new_thread_view::<TestHost>(&Facts::default(), std::env::temp_dir());
+        let foreground = MessageHeldBy::ForegroundShell {
+            execution_id: "execution".into(),
+        };
+        view.pending_messages.items.push(PendingMessage {
+            held_by: Some(foreground.clone()),
+            message_id: "pending".into(),
+            operation_id: "operation".into(),
+            sender_thread: None,
+            sender_kind: shellboy_protocol::sender::SenderKind::Human,
+            completion_scheduled: false,
+            created_at: String::new(),
+            held: true,
+            uncertain: false,
+            excerpt: "queued input".into(),
+            excerpt_truncated: false,
+            attachment_count: 0,
+            expect_reply: false,
+        });
+        view.pending_messages.total = 1;
+        let offer = |message_id: &str, held_by| {
+            vec![PendingHoldDisposition {
+                message_id: message_id.into(),
+                held_by,
+            }]
+        };
+        let original = view.pending_messages.clone();
+        assert!(!view.install_pending_hold(5, offer("other", None)));
+        assert_eq!(view.pending_messages, original);
+        assert!(view.install_pending_hold(6, offer("pending", None)));
+        assert!(view.install_pending_hold(4, offer("pending", Some(foreground))));
+        let mut expected = original;
+        expected.items[0].held_by = None;
+        assert_eq!(view.pending_messages, expected);
+    }
+
     #[test]
     fn cached_rows_remain_navigable_during_a_pending_read() {
         let mut view =

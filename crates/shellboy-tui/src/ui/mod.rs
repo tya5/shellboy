@@ -1332,6 +1332,48 @@ impl<H: Host> UiState<H> {
             }
             return;
         }
+        if let UiUpdate::SelectedPendingHold {
+            thread_id,
+            generation,
+            read_sequence,
+            items,
+            applied,
+        } = update
+        {
+            let accepted = self
+                .view_for(&thread_id, generation)
+                .is_some_and(|view| view.install_pending_hold(read_sequence, items));
+            self.dirty |= accepted;
+            if let Some(applied) = applied.lock().expect("pending hold receipt mutex").take() {
+                let _ = applied.send(accepted);
+            }
+            return;
+        }
+        if let UiUpdate::SelectedPendingCut {
+            thread_id,
+            generation,
+            read_revision,
+            pending,
+        } = update
+        {
+            if let Some(view) = self.view_for(&thread_id, generation)
+                && view.pending_read_revision <= read_revision
+            {
+                let mut next = view.pending_messages.clone();
+                next.items = pending
+                    .items
+                    .iter()
+                    .map(crate::queue_model::pending_message)
+                    .collect();
+                next.total = pending.total;
+                self.bind_saved_history(&thread_id, generation, &next);
+                if let Some(view) = self.view_for(&thread_id, generation) {
+                    view.install_pending(read_revision, next);
+                    self.dirty = true;
+                }
+            }
+            return;
+        }
         if let UiUpdate::SelectedPending {
             thread_id,
             generation,
@@ -1719,7 +1761,10 @@ impl<H: Host> UiState<H> {
                     }
                 }
             }
-            UiUpdate::SelectedPreview { .. } | UiUpdate::SelectedPending { .. } => {
+            UiUpdate::SelectedPreview { .. }
+            | UiUpdate::SelectedPending { .. }
+            | UiUpdate::SelectedPendingCut { .. }
+            | UiUpdate::SelectedPendingHold { .. } => {
                 unreachable!("handled before view updates")
             }
             UiUpdate::CurrentView { .. } => unreachable!("handled as atomic current view"),

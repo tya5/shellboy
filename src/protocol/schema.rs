@@ -134,6 +134,10 @@ fn operation_result_schemas(
         shellboy_protocol::history_reply::HistoryWindowResult
     );
     result!(
+        "history.pending_cohort",
+        shellboy_protocol::history_reply::HistoryPendingCut
+    );
+    result!(
         "conversation.observe",
         shellboy_protocol::history_reply::ConversationObservation
     );
