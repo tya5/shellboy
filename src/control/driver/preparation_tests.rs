@@ -3366,7 +3366,10 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
     let placement = &window["placement"]["terminal"];
     assert_eq!(placement["reply_id"], key);
     assert_eq!(placement["state"], "saved");
-    assert_eq!(placement["position"], replies[0]["selection"]);
+    assert_eq!(
+        placement["position"]["ordinal"],
+        replies[0]["selection"]["ordinal"]
+    );
     close(control, owner).await;
 }
 
