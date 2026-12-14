@@ -2407,3 +2407,127 @@ async fn schema47_owner_startup_processes_first_message_and_keeps_another_thread
     owner.shutdown().await.unwrap();
     server.abort();
 }
+
+#[derive(Clone, Copy)]
+enum RejectedSuffix {
+    ResponsesImage,
+    MessagesSize,
+    SwitchedModel,
+    Unknown400,
+    NoSuccess,
+    ReplacementFails,
+    ResponsesPolicy,
+    MessagesPolicy,
+    ChatPolicy,
+}
+
+impl RejectedSuffix {
+    fn api(self) -> &'static str {
+        match self {
+            Self::MessagesSize | Self::MessagesPolicy => "anthropic_messages",
+            Self::ChatPolicy => "chat_completions",
+            _ => "responses",
+        }
+    }
+
+    fn answer(self, text: &str) -> Value {
+        if self.api() != "anthropic_messages" {
+            return answer(text);
+        }
+        json!(format!("event: message_start\ndata: {{\"type\":\"message_start\",\"message\":{{\"id\":\"msg_fixture\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}}}\n\nevent: content_block_start\ndata: {{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{{\"type\":\"text\",\"text\":{}}}}}\n\nevent: content_block_stop\ndata: {{\"type\":\"content_block_stop\",\"index\":0}}\n\nevent: message_delta\ndata: {{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"end_turn\"}}}}\n\nevent: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n", json!(text)))
+    }
+
+    fn rejection(self) -> (u16, Value) {
+        match self {
+            Self::MessagesSize => (413, json!({"type":"error","error":{"type":"request_too_large","message":"fixture input was too large"}})),
+            Self::Unknown400 => (400, json!({"error":{"code":"unlisted_reason","message":"fixture input was too large"}})),
+            Self::ResponsesPolicy => (400, json!({"error":{"code":"image_content_policy_violation","message":"fixture policy rejection"}})),
+            Self::MessagesPolicy => (200, json!(concat!(
+                "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_refusal\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+                "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n\n",
+                "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+            ))),
+            Self::ChatPolicy => (200, json!({"id":"chatcmpl-fixture","choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"content_filter"}]})),
+            _ => (400, json!({"error":{"code":"image_too_large","message":"fixture input was too large"}})),
+        }
+    }
+}
+
+async fn rejected_suffix_witness(case: RejectedSuffix) {
+    let root = tempfile::tempdir().unwrap();
+    let (url, mut receive, server) = proxy().await;
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\napi={:?}\nbase_url={url:?}\nresponse_max_retries=0\n", case.api())).unwrap();
+    let owner = DataOwner::start(Some(config), Some(root.path().join("data")), root.path().into()).await.unwrap();
+    let control = Control::new(&owner, root.path().into());
+    let created = request(&control, Command::ThreadCreate(defaults())).await;
+    let thread = created["thread_id"].as_str().unwrap();
+    if !matches!(case, RejectedSuffix::NoSuccess | RejectedSuffix::MessagesPolicy | RejectedSuffix::ChatPolicy) {
+        send(&control, thread, "retained user text").await;
+        let baseline = incoming(&control, thread, &mut receive).await;
+        baseline.reply.send((200, case.answer("retained provider answer"))).unwrap();
+        settled(&control, thread).await;
+    }
+    if matches!(case, RejectedSuffix::SwitchedModel) {
+        request(&control, Command::ThreadSet(Box::new(ThreadSetArgs {
+            thread_id: Some(thread.into()), model: Some("other-model".into()), connection: None, effort: None, agents: None, cwd: None, title: None, parent_thread_id: None,
+            auto_compact_target_percent: None, summary_max_chars: None, max_tokens: None, spill: None, auto_compact_at: None,
+        }))).await;
+    }
+    let path = root.path().join("new.png");
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\nsynthetic bytes").unwrap();
+    let accepted = control.send_draft(operation(&control), defaults(), Some(thread.into()), "keep the new user text".into(), vec![AttachmentInput { path, kind: AttachmentKind::Image }]).await.unwrap();
+    let rejected = incoming(&control, thread, &mut receive).await;
+    let wire = rejected.body.to_string();
+    assert!(wire.contains(if case.api() == "anthropic_messages" { "image/png" } else if case.api() == "chat_completions" { "image_url" } else { "input_image" }), "{wire}");
+    rejected.reply.send(case.rejection()).unwrap();
+    let replacement = matches!(case, RejectedSuffix::ResponsesImage | RejectedSuffix::MessagesSize | RejectedSuffix::ReplacementFails);
+    let success = matches!(case, RejectedSuffix::ResponsesImage | RejectedSuffix::MessagesSize);
+    if replacement {
+        let second = incoming(&control, thread, &mut receive).await;
+        let wire = second.body.to_string();
+        for text in ["retained user text", "retained provider answer", "keep the new user text", "[Shellboy omitted content]", "fixture input was too large"] {
+            assert!(wire.contains(text), "replacement lost {text}: {wire}");
+        }
+        assert!(!wire.contains("image/png"), "replacement still contains the image");
+        let manifest = manifest(&control, thread).await;
+        assert!(manifest["replaces_rejected_attempt"].is_string());
+        let history = request(&control, Command::HistoryWindow(HistoryWindowArgs {
+            thread_id: thread.into(), include_placement: false, outstanding_operation_ids: vec![], terminal_reply_id: None,
+            include_observation: false, observe_node_ids: vec![], items: true, node_id: None, ordinal: None, expect_node_id: None,
+            before: 6, after: 0, excerpt_chars: 256,
+        })).await;
+        assert!(history.to_string().contains("fixture input was too large"), "provider reason must be durable before HTTP: {history}");
+        second.reply.send(if success { (200, case.answer("accepted replacement")) } else { case.rejection() }).unwrap();
+    }
+    settled(&control, thread).await;
+    assert!(receive.try_recv().is_err(), "provider received an unapproved extra request");
+    let turn = request(&control, Command::TurnGet(TurnTarget { turn_id: accepted["turn_id"].as_str().unwrap().into() })).await;
+    assert_eq!(turn["state"], if success { "completed" } else { "recovery_wait" }, "{turn}");
+    if success {
+        send(&control, thread, "follow-up after replacement").await;
+        let next = incoming(&control, thread, &mut receive).await;
+        let wire = next.body.to_string();
+        assert!(wire.contains("[Shellboy omitted content]") && wire.contains("fixture input was too large"), "{wire}");
+        assert!(!wire.contains("image/png"), "replayed replacement restored the rejected image");
+        next.reply.send((200, case.answer("accepted follow-up"))).unwrap();
+        settled(&control, thread).await;
+    }
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+    server.abort();
+}
+
+#[tokio::test]
+async fn request_replacement_handles_only_documented_content_errors() {
+    for case in [RejectedSuffix::ResponsesImage, RejectedSuffix::MessagesSize, RejectedSuffix::SwitchedModel, RejectedSuffix::Unknown400, RejectedSuffix::NoSuccess, RejectedSuffix::ReplacementFails] {
+        rejected_suffix_witness(case).await;
+    }
+}
+
+#[tokio::test]
+async fn request_replacement_never_resends_on_policy_stops() {
+    for case in [RejectedSuffix::ResponsesPolicy, RejectedSuffix::MessagesPolicy, RejectedSuffix::ChatPolicy] {
+        rejected_suffix_witness(case).await;
+    }
+}

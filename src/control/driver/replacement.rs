@@ -39,7 +39,7 @@ impl Cut {
     }
 }
 
-pub(super) struct Baseline(Option<Cut>);
+pub(super) struct Baseline(Cut);
 impl Baseline {
     pub(super) async fn read(control: &Control, thread: &str) -> Result<Option<Self>, ApiError> {
         let thread = thread.to_owned();
@@ -51,29 +51,27 @@ impl Baseline {
                  ORDER BY started_at DESC,rowid DESC LIMIT 1", [&thread], |r| r.get(0),
             ).optional()?;
             Ok(match raw {
-                None => Some(Self(None)),
-                Some(Some(cut)) => Some(Self(Some(serde_json::from_str(&cut).map_err(|e| crate::storage::StorageError::Schema(e.to_string()))?))),
-                Some(None) => None,
+                Some(Some(cut)) => Some(Self(serde_json::from_str(&cut).map_err(|e| crate::storage::StorageError::Schema(e.to_string()))?)),
+                _ => None,
             })
         }).await.map_err(storage_error)
     }
 
     pub(super) fn candidates(&self, cut: &Cut, request: &Value, prepared: &PreparedAttachments) -> Option<Candidates> {
         let input = request["input"].as_array()?;
-        let prefix = if let Some(previous) = &self.0 {
-            if cut.parameters != previous.parameters || hash(&input.get(..previous.input_items)?) != previous.input_hash {
-                return None;
-            }
-            previous.input_items
-        } else { 0 };
+        let previous = &self.0;
+        let prefix = previous.input_items;
+        if cut.parameters != previous.parameters || hash(&input.get(..prefix)?) != previous.input_hash {
+            return None;
+        }
         let mut replacements = Vec::new();
         for entry in &prepared.manifest {
             let Some(index) = entry.api_item_index.filter(|index| *index >= prefix) else { continue };
             if entry.state != "ready" { continue }
             let part = entry.api_content_index?;
-            replacements.push((index, part, entry.attachment_id.clone(), json!({
+            replacements.push((index, part..part + entry.api_content_count, entry.attachment_id.clone(), json!({
                 "reason":"provider_request_rejection", "ref":{"attachment_id":entry.attachment_id,"path":entry.path,"filename":entry.path.file_name().map(|v|v.to_string_lossy()),"kind":entry.kind,"bytes":entry.raw_size},
-                "retained":false,
+                "retained":false, "read":"Use shellboy attach PATH --kind KIND to send this content as a new attachment.",
             })));
         }
         if replacements.is_empty() { return None }
@@ -83,7 +81,7 @@ impl Baseline {
             if let Some(parts) = item["content"].as_array() {
                 for (part, data) in parts.iter().enumerate() {
                     let text = matches!(data["type"].as_str(), Some("input_text" | "output_text" | "refusal"));
-                    if !text && !replacements.iter().any(|(i,p,_,_)| *i == index && (*p..=*p+1).contains(&part)) { return None }
+                    if !text && !replacements.iter().any(|(i,p,_,_)| *i == index && p.contains(&part)) { return None }
                 }
             } else if !matches!(item["type"].as_str(), Some("function_call" | "function_call_output"))
                 || item["type"] == "function_call_output" && !item["output"].is_string() { return None }
