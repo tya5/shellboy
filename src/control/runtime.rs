@@ -2757,6 +2757,16 @@ base_url="http://127.0.0.1:1"
             Command::EventsWait(args)
         };
         let after_crossing = rpc(&control, create()).await;
+        // The owner publishes on its own after this fixture's shell has started (the
+        // foreground start notice), so the head can move between any two reads. A
+        // contract is stated against reads that bracket it, never one read's equality
+        // with another.
+        let seq = |page: &Value| {
+            EventCursor::decode(page["change_cursor"].as_str().unwrap())
+                .unwrap()
+                .seq
+        };
+        let head_before_join = baseline().await;
         let joined = crate::test_watchdog::watchdog(
             "native join does not wait for another mutation",
             rpc(&control, join(&page, &between, Some(unit))),
@@ -2773,7 +2783,9 @@ base_url="http://127.0.0.1:1"
         );
         let advanced = baseline().await;
         assert_ne!(joined["change_cursor"], page["change_cursor"]);
-        assert_eq!(joined["change_cursor"], advanced["change_cursor"]);
+        // The join page ends no earlier than the head the join began from, and no later
+        // than the head read after it.
+        assert!((seq(&head_before_join)..=seq(&advanced)).contains(&seq(&joined)));
         assert!(
             joined["changes"]
                 .as_array()
@@ -2784,7 +2796,8 @@ base_url="http://127.0.0.1:1"
         let mut unenrolled = wait(&between, "reviewer", 0);
         unenrolled.named_request_recipient = None;
         let unenrolled = rpc(&control, Command::EventsWait(unenrolled)).await;
-        assert_eq!(unenrolled["change_cursor"], joined["change_cursor"]);
+        // The unenrolled wait reads the head after the join did.
+        assert!(seq(&unenrolled) >= seq(&joined));
         assert!(unenrolled.get("named_request_changes").is_none());
         assert!(unenrolled.get("named_request_unit_cursor").is_none());
         let missed = rpc(&control, join(&unenrolled, &between, None)).await;
