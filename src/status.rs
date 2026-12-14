@@ -997,60 +997,151 @@ pub fn snapshot(
 mod response_node_tests {
     use super::*;
 
-    // The candidate bound: each stream reads its index in page order and stops
-    // at the page limit, so no stream sorts the saved history of a state.
-    #[test]
-    fn every_candidate_stream_seeks_its_index_in_page_order() {
-        let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','2026-11-24T00:00:00Z');").unwrap();
-        let position = PagePosition {
-            activity: vec![0x80; 12],
-            kind: WorkKind::Run,
-            id: "r".into(),
-            watermark: vec![0x80; 12],
+    fn seed_candidates(db: &Connection, count: u32, prefix: &str, time: &str, terminal: bool) {
+        let (run, turn, attempt, shell, message) = if terminal {
+            ("completed", "completed", "completed", "exited", "applied")
+        } else {
+            ("live", "running", "inflight", "running", "held")
         };
-        let filters = [
-            StatusArgs::default(),
-            StatusArgs {
-                all: true,
-                ..Default::default()
-            },
-            StatusArgs {
-                state: vec!["completed".into(), "exited".into(), "applied".into()],
-                ..Default::default()
-            },
-            StatusArgs {
-                ended_after: Some("2026-11-24T00:00:00Z".into()),
-                ..Default::default()
-            },
-            StatusArgs {
-                thread_id: Some("t".into()),
-                since: Some("2026-11-23T00:00:00Z".into()),
-                ..Default::default()
-            },
+        db.execute_batch(&format!(
+            r#"CREATE TEMP TABLE candidate_seed(id TEXT, at TEXT);
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<{count})
+            INSERT INTO candidate_seed SELECT printf('{prefix}-%05d',i),'{time}' FROM n;
+            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+                SELECT id,'/','','p','m',at FROM candidate_seed;
+            INSERT INTO run(id,thread_id,state,created_at,ended_at)
+                SELECT id,id,'{run}',at,CASE WHEN '{run}'='completed' THEN at END FROM candidate_seed;
+            INSERT INTO turn(id,thread_id,run_id,state,created_at)
+                SELECT id,id,id,'{turn}',at FROM candidate_seed;
+            INSERT INTO model_attempt(id,thread_id,turn_id,kind,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)
+                SELECT id,id,id,'conversation',0,0,'p','m',0,'{attempt}','{{}}',at FROM candidate_seed;
+            INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
+                SELECT id,id,id,id,'{shell}','/','{{}}','utf-8','utf-8','closed',at FROM candidate_seed;
+            INSERT INTO node(id,kind,created_at)
+                SELECT id,'message',at FROM candidate_seed;
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at)
+                SELECT id,id,'null',id,id,'{message}',at FROM candidate_seed;
+            DROP TABLE candidate_seed;"#
+        ))
+        .unwrap();
+    }
+
+    #[test]
+    fn candidate_work_does_not_grow_with_older_history() {
+        const RECENT: &str = "2026-11-25T00:00:00Z";
+        const OLD: &str = "2026-11-23T00:00:00Z";
+        let cases = [
+            ("default", StatusArgs::default()),
+            (
+                "terminal",
+                StatusArgs {
+                    state: vec!["completed".into(), "exited".into(), "applied".into()],
+                    ..Default::default()
+                },
+            ),
+            (
+                "ended-after",
+                StatusArgs {
+                    ended_after: Some("2026-11-24T00:00:00Z".into()),
+                    ..Default::default()
+                },
+            ),
         ];
-        for args in &filters {
-            let scope = check_scope(&db, args).unwrap();
-            for cursor in [None, Some(&position)] {
-                let streams = candidates(args, &scope, cursor);
-                assert!(!streams.pages.is_empty());
-                for stream in streams.pages.iter().chain(&streams.watermarks) {
-                    let mut plan = db.prepare(&format!("EXPLAIN QUERY PLAN {stream}")).unwrap();
-                    let mut rows = plan.raw_query();
-                    let mut plan = Vec::new();
-                    while let Some(row) = rows.next().unwrap() {
-                        plan.push(row.get::<_, String>(3).unwrap());
-                    }
-                    assert!(
-                        !plan
-                            .iter()
-                            .any(|step| step.starts_with("USE TEMP B-TREE FOR ORDER BY")),
-                        "{plan:?}"
-                    );
+        for (name, args) in cases {
+            let db = Connection::open_in_memory().unwrap();
+            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            // Do not combine independent residual predicates here (#662).
+            let terminal = name != "default";
+            seed_candidates(&db, 32, "recent", RECENT, terminal);
+            let scope = check_scope(&db, &args).unwrap();
+            let streams = candidates(&args, &scope, None);
+            let cutoff = scope.ended_after.map(time_key);
+            let measure = |sql: &str| {
+                let mut stmt = db.prepare(sql).unwrap();
+                if let Some(i) = stmt.parameter_index(":since").unwrap() {
+                    stmt.raw_bind_parameter(i, Vec::<u8>::new()).unwrap();
+                }
+                if let Some(i) = stmt.parameter_index(":ended_after").unwrap() {
+                    stmt.raw_bind_parameter(i, &cutoff).unwrap();
+                }
+                if let Some(i) = stmt.parameter_index(":lim").unwrap() {
+                    stmt.raw_bind_parameter(i, 9).unwrap();
+                }
+                let mut rows = stmt.raw_query();
+                let mut keys = Vec::new();
+                while let Some(row) = rows.next().unwrap() {
+                    keys.push((
+                        row.get::<_, String>(0).unwrap(),
+                        row.get::<_, String>(1).unwrap(),
+                        row.get::<_, Vec<u8>>(2).unwrap(),
+                    ));
+                }
+                drop(rows);
+                (keys, stmt.get_status(rusqlite::StatementStatus::VmStep))
+            };
+            let queries = streams
+                .pages
+                .iter()
+                .map(|sql| format!("SELECT kind,id,activity FROM ({sql})"))
+                .chain(
+                    streams
+                        .watermarks
+                        .iter()
+                        .map(|sql| format!("SELECT 'watermark','',source FROM ({sql})")),
+                )
+                .collect::<Vec<_>>();
+            let short = queries.iter().map(|sql| measure(sql)).collect::<Vec<_>>();
+            let full_streams = short.iter().filter(|(keys, _)| keys.len() == 9).count();
+            assert_eq!(full_streams, if name == "ended-after" { 1 } else { 5 });
+            seed_candidates(&db, 2_048, "old", OLD, terminal);
+            for (sql, (short_keys, short_steps)) in queries.iter().zip(short) {
+                let (long_keys, long_steps) = measure(sql);
+                assert_eq!(long_keys, short_keys, "{name}: {sql}");
+                if long_steps > short_steps * 2 {
+                    let plan = db
+                        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                        .unwrap()
+                        .raw_query()
+                        .mapped(|row| row.get::<_, String>(3))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .unwrap();
+                    panic!("{name}: candidate work grew with history ({short_steps} -> {long_steps}): {plan:?}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn fresh_and_upgraded_status_return_the_same_pages() {
+        let fresh = Connection::open_in_memory().unwrap();
+        fresh.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        let version = crate::storage::MIGRATION_NAMES
+            .iter()
+            .position(|(_, name)| name.ends_with("status_candidate_indexes"))
+            .unwrap();
+        let upgraded = crate::storage::historical_memory(version);
+        for db in [&fresh, &upgraded] {
+            seed_candidates(db, 2, "same", "2026-11-24T00:00:00.25Z", true);
+        }
+        upgraded
+            .execute_batch(include_str!("../migrations/next_status_candidate_indexes.sql"))
+            .unwrap();
+        let args = StatusArgs {
+            all: true,
+            limit: 3,
+            ..Default::default()
+        };
+        let first = snapshot(&fresh, &args, "fixture", "fixture.0").unwrap();
+        let migrated = snapshot(&upgraded, &args, "fixture", "fixture.0").unwrap();
+        assert_eq!(first.page, migrated.page);
+        let args = StatusArgs {
+            cursor: Some(first.page.next_cursor.unwrap()),
+            ..args
+        };
+        assert_eq!(
+            snapshot(&fresh, &args, "fixture", "fixture.0").unwrap().page,
+            snapshot(&upgraded, &args, "fixture", "fixture.0").unwrap().page,
+        );
     }
 
     #[test]
