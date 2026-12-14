@@ -2937,10 +2937,9 @@ base_url="http://127.0.0.1:1"
             "cancelled",
         );
 
-        // Arm at the accepted prefix, then read More at a later cut before a
-        // real close commits. The held close must apply to that older More.
-        ask(None).await;
-        ask(None).await;
+        // Keep the enrolled wait pending while the ordinary commit advances
+        // the clock and More takes its own cut before the close.
+        let added = [ask(None).await, ask(None).await];
         let all = baseline().await;
         let limit = if all["items"][1]["message_id"] == deleted["message_id"] {
             2
@@ -2948,8 +2947,26 @@ base_url="http://127.0.0.1:1"
             1
         };
         let prefix = paged(None, limit, true).await;
-        let (admitted, crossing) = arm(wait(&prefix, "reviewer", ARMED_NAMED_WAIT_MS));
-        crate::test_watchdog::watchdog("native wait armed before More", admitted)
+        let crossing = wait(&prefix, "reviewer", ARMED_NAMED_WAIT_MS);
+        let (admitted, ready) = tokio::sync::oneshot::channel();
+        let (release, resume) = tokio::sync::oneshot::channel();
+        assert!(
+            control
+                .events_wait_admission
+                .lock()
+                .unwrap()
+                .replace(super::super::EventsWaitAdmission {
+                    args: crossing.clone(),
+                    admitted,
+                    resume: Some(resume),
+                })
+                .is_none()
+        );
+        let crossing = tokio::spawn({
+            let control = control.clone();
+            async move { rpc(&control, Command::EventsWait(crossing)).await }
+        });
+        crate::test_watchdog::watchdog("native wait armed before More", ready)
             .await
             .unwrap()
             .unwrap();
@@ -2973,6 +2990,7 @@ base_url="http://127.0.0.1:1"
             }),
         )
         .await;
+        release.send(()).unwrap();
         let crossed = crate::test_watchdog::watchdog("native close after More", crossing)
             .await
             .unwrap()
@@ -3006,6 +3024,19 @@ base_url="http://127.0.0.1:1"
             covered["named_request_fence"],
             json!({"position":"at","coverage":"covered"})
         );
+
+        for extra in added
+            .iter()
+            .filter(|extra| extra["message_id"] != closing["message_id"])
+        {
+            rpc(
+                &control,
+                Command::MessageIgnore(MessageIgnoreArgs {
+                    message_id: message_id(extra),
+                }),
+            )
+            .await;
+        }
 
         rpc(
             &control,
