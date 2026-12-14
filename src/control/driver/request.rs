@@ -98,7 +98,9 @@ pub(super) async fn prepare_attempt(
     model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
     let cut = replacement::Cut::for_request(snapshot, client, &request);
     if let Some((replacement, _)) = replacement
-        && !cut.as_ref().is_some_and(|cut| replacement.preserves_prefix(cut, &request))
+        && !cut
+            .as_ref()
+            .is_some_and(|cut| replacement.preserves_prefix(cut, &request))
     {
         return Ok(None);
     }
