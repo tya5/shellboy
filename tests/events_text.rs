@@ -1137,37 +1137,72 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
             })
         };
         let piece = "a".repeat(32 * 1024);
-        for n in 0..24 {
+        // Leave one delivery-sized chunk below the documented 1 MiB source limit.
+        for n in 0..31 {
             provider.delta(&piece);
             read_text(&control, &mut at, &thread, n * piece.len() as u64, &piece).await;
         }
-        let tail = "PAINTED END";
-        provider.delta(tail);
-        read_text(&control, &mut at, &thread, 24 * piece.len() as u64, tail).await;
+        let prefix = piece.repeat(31);
+        let crossing = format!("{}STREAMED OVERFLOW", "boundary-".repeat(4096));
+        assert!(prefix.len() + crossing.len() > 1024 * 1024);
+        let signal = "after crossing the source boundary";
+        provider.delta(&crossing);
+        // The same SSE stream delivers this after the crossing delta, before completion.
+        provider.reasoning(signal);
+        let mut published = String::new();
+        loop {
+            let Command::EventsWait(mut wait) = wait_command(Some(&at), &[&thread], 30_000, true)
+            else {
+                unreachable!();
+            };
+            wait.include_reasoning_activity = true;
+            let page = request(&control, Command::EventsWait(wait)).await;
+            assert_ne!(page["status"], "timeout", "missing ordered provider signal");
+            at = cursor(&page);
+            if let Some(live) = entry(&page, &thread) {
+                assert_eq!(live["gap"], false);
+                for delta in live["deltas"].as_array().unwrap() {
+                    assert_eq!(delta["offset"], prefix.len() + published.len());
+                    published.push_str(delta["text"].as_str().unwrap());
+                }
+            }
+            if page["reasoning_activity"]
+                .as_array()
+                .is_some_and(|activity| {
+                    activity.iter().any(|item| {
+                        item["thread_id"] == thread && item["received_bytes"] == signal.len()
+                    })
+                })
+            {
+                assert!(page["attempt_ends"].as_array().is_none_or(Vec::is_empty));
+                break;
+            }
+        }
+        assert!(crossing.starts_with(&published));
+        assert!(
+            published.len() < crossing.len(),
+            "live publication crossed the source limit"
+        );
+        let painted_prefix = format!("{prefix}{published}");
+        let end = painted_prefix.len();
+        let start = end - 64;
+        let tail = &painted_prefix[start..end];
         let live = request(&control, observe(None, None)).await;
         let reply_id = live["live"]["reply_id"].as_str().unwrap().to_owned();
         let painted = PaintedReply {
             instance_id: live["instance_id"].as_str().unwrap().to_owned(),
             thread_id: thread.clone(),
             reply_id: reply_id.clone(),
-            start: 24 * piece.len() as u64,
-            end: (24 * piece.len() + tail.len()) as u64,
+            start: start as u64,
+            end: end as u64,
             sha256: Sha256::digest(tail)
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect(),
         };
-        provider.complete(&format!(
-            "{}{tail}{}OVERFLOW END",
-            piece.repeat(24),
-            "z".repeat(384 * 1024)
-        ));
+        provider.complete(&format!("{prefix}{crossing} TERMINAL END"));
         settled(&control, &thread).await;
-        let committed = request(
-            &control,
-            observe(Some(painted), Some(24 * piece.len() as u64)),
-        )
-        .await;
+        let committed = request(&control, observe(Some(painted), Some(start as u64))).await;
         assert_eq!(committed["painted"]["state"], "saved");
         let rows = committed["window"]["items"].as_array().unwrap();
         let index = rows
@@ -1181,7 +1216,7 @@ async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overfl
             display[index + 1]["text"]
                 .as_str()
                 .unwrap()
-                .ends_with("OVERFLOW END")
+                .ends_with("STREAMED OVERFLOW TERMINAL END")
         );
         fixture.close().await;
     })
