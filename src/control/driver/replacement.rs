@@ -119,9 +119,12 @@ impl Replacement {
         true
     }
 
-    pub(super) fn append_notice(&self, request: &mut Value, tags: &mut Vec<ItemTag>) {
-        request["input"].as_array_mut().expect("canonical request input array").push(self.notice.clone());
-        tags.push(ItemTag::new(Category::Notice));
+    pub(super) fn insert_notice(&self, request: &mut Value, tags: &mut Vec<ItemTag>, suffix: usize) {
+        let input = request["input"].as_array_mut().expect("canonical request input array");
+        // Persistence places the event after replay, before adoption saves its suffix.
+        let index = input.len() - suffix;
+        input.insert(index, self.notice.clone());
+        tags.insert(index, ItemTag::new(Category::Notice));
     }
 
     pub(super) fn persist(&self, tx: &rusqlite::Transaction<'_>, snapshot: &Snapshot, row: &mut model::request_path::AttemptAdmission) -> Result<(), crate::storage::StorageError> {
