@@ -74,11 +74,53 @@ pub struct SelectedReplyDemand {
     painted: AppliedReply,
     pub(crate) viewport: ReplyViewport,
     pub(crate) history_fence: Option<(String, u64)>,
+    recovery: Option<(String, Option<String>, Option<String>)>,
+    compose_after: Option<u64>,
 }
 
 impl SelectedReplyDemand {
     pub(crate) fn wake(&mut self) {
         self.requested = self.requested.wrapping_add(1);
+    }
+
+    /// A newly observed recovery requires a History read started after it.
+    /// Preview-only replies never satisfy this demand.
+    pub(crate) fn observe_recovery<F>(&mut self, activity: &ActivitySnapshot<F>) -> bool {
+        use shellboy_protocol::activity::ActivityPhase;
+        let recovery = if activity.phase == ActivityPhase::Recovery {
+            activity.run_id.as_ref().map(|run| {
+                (
+                    run.clone(),
+                    activity.turn_id.clone(),
+                    activity.attempt_id.clone(),
+                )
+            })
+        } else {
+            None
+        };
+        if self.recovery == recovery {
+            return false;
+        }
+        self.recovery = recovery;
+        if self.recovery.is_none() {
+            return false;
+        }
+        self.wake();
+        self.compose_after = Some(self.requested);
+        true
+    }
+
+    pub(crate) fn compose_waiting(&self) -> bool {
+        self.compose_after.is_some()
+    }
+
+    pub(crate) fn cover_history(&mut self, ticket: u64) {
+        if self
+            .compose_after
+            .is_some_and(|required| ticket >= required)
+        {
+            self.compose_after = None;
+        }
     }
 
     pub(crate) fn ticket(&self) -> (u64, AppliedReply, ReplyViewport) {

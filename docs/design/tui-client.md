@@ -316,6 +316,13 @@ Starting and stopping shells are counted but not listed. No activity read uses a
 
 ### Draft save and selected view
 
+Recovery Activity can be displayed before its History refresh is installed.
+When a new recovery is observed, the selected-view owner requests a current
+History cut and keeps the draft editable but not submittable until that cut is
+installed. An older cut or a preview-only reply does not release the composer.
+The next explicit send uses the installed selection revision; it does not
+replay Enter or bypass the owner's draft precondition.
+
 `draft.save` checks the live Thread and editing draft revision, then commits
 the draft and view in one transaction. A history append does not invalidate
 a save. A follow-tail view needs no selected node; a named reading anchor
