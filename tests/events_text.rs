@@ -24,8 +24,10 @@ impl Provider {
         ));
     }
     fn complete(self, text: &str) {
+        let mut response = answer(text);
+        response["output"][0]["id"] = json!("fixture-message");
         self.raw(sse(
-            &json!({"type":"response.completed","response":answer(text)}),
+            &json!({"type":"response.completed","response":response}),
         ));
     }
 }
@@ -433,7 +435,7 @@ async fn deltas_arrive_in_order_with_offsets_then_the_attempt_ends_and_saved_out
 
 #[test]
 fn sse_decoder_reassembles_a_split_multibyte_character() {
-    let event = json!({"type":"response.output_text.delta","delta":"日本語😀"});
+    let event = json!({"type":"response.output_text.delta","item_id":"fixture-message","content_index":0,"delta":"日本語😀"});
     let body = sse(&event);
     let split = body
         .iter()
@@ -454,7 +456,7 @@ async fn a_multibyte_delta_arrives_whole_end_to_end() {
         send(&control, &t, "go").await;
         let provider = fixture.next_request().await;
         let mut at = cursor(&poll(&control, None, &[&t], 0).await);
-        let body = sse(&json!({"type":"response.output_text.delta","delta":"日本語😀"}));
+        let body = sse(&json!({"type":"response.output_text.delta","item_id":"fixture-message","content_index":0,"delta":"日本語😀"}));
         let split = body
             .iter()
             .position(|byte| *byte == "本".as_bytes()[0])
@@ -595,9 +597,8 @@ async fn a_slow_reader_gets_an_explicit_gap_and_the_retained_tail() {
             let slow = cursor(&poll(&control, None, &[&t], 0).await);
             let piece = "あ".repeat(341); // 1023 bytes, 341 characters.
             let mut tracking = slow.clone();
-            // Keep the published body below the saved-reply cap while the
-            // delta records and their overhead exceed the live-event ring.
-            let pieces = 63u64;
+            // Overrun the delivery ring without approaching writer admission.
+            let pieces = 100u64;
             for _ in 0..pieces {
                 provider.delta(&piece);
             }
@@ -1032,9 +1033,10 @@ async fn published_reply_settles_as_same_id_commentary_after_tool_call() {
         assert!(!saved.to_string().contains("Not public commentary"));
         // The one-item live rule resets at the next attempt, not at the Turn.
         let mut after_tool = cursor(&poll(&control, None, &[&thread], 0).await);
-        let final_text = "Tool finished";
-        next.raw(sse(&json!({"type":"response.output_text.delta","item_id":"answer-item","delta":final_text})));
-        next.raw(sse(&json!({"type":"response.output_text.delta","item_id":"later-item","delta":"Later public item"})));
+        let final_text = "Tool finished with status: ok";
+        next.raw(sse(&json!({"type":"response.output_text.delta","item_id":"answer-item","content_index":0,"delta":"Tool finished with status: "})));
+        next.raw(sse(&json!({"type":"response.output_text.delta","item_id":"answer-item","content_index":1,"delta":"ok"})));
+        next.raw(sse(&json!({"type":"response.output_text.delta","item_id":"later-item","content_index":0,"delta":"Later public item"})));
         read_text(&control, &mut after_tool, &thread, 0, final_text).await;
         let live_after_tool = request(&control, observe(None)).await;
         let next_id = live_after_tool["live"]["reply_id"].as_str().unwrap();
@@ -1049,7 +1051,8 @@ async fn published_reply_settles_as_same_id_commentary_after_tool_call() {
             sha256: Sha256::digest(final_text).iter().map(|byte| format!("{byte:02x}")).collect(),
         };
         let extended = format!("{final_text} successfully");
-        let mut result = answer(&extended);
+        let mut result = answer("Contradictory terminal first part");
+        result["output"][0]["content"].as_array_mut().unwrap().push(json!({"type":"output_text","text":"ok successfully"}));
         result["output"][0]["id"] = json!("answer-item");
         let mut later = answer("Later public item")["output"][0].clone();
         later["id"] = json!("later-item");
@@ -1075,6 +1078,36 @@ async fn published_reply_settles_as_same_id_commentary_after_tool_call() {
             assert_eq!(evidence["painted"]["state"], "saved");
             assert_eq!(evidence["painted"]["window_matches"], true, "{evidence}");
         }
+        fixture.close().await;
+    }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unqualified_responses_text_waits_for_terminal_history() {
+    bounded("unqualified Responses text stays out of the live row", async {
+        let mut fixture = Fixture::new().await;
+        let control = fixture.control.clone();
+        let thread = thread(&control).await;
+        send(&control, &thread, "go").await;
+        let provider = fixture.next_request().await;
+        let at = cursor(&poll(&control, None, &[&thread], 0).await);
+        provider.raw(sse(&json!({"type":"response.output_text.delta","delta":"unqualified"})));
+        provider.raw(sse(&json!({"type":"response.output_text.delta","item_id":"fixture-message","delta":"missing part index"})));
+        provider.reasoning("ordered barrier");
+        let Command::EventsWait(mut wait) = wait_command(Some(&at), &[&thread], 30_000, true) else { unreachable!() };
+        wait.include_reasoning_activity = true;
+        loop {
+            let page = crate::runtime_features::request(&control, Command::EventsWait(wait.clone())).await;
+            assert_ne!(page["status"], "timeout");
+            assert!(entry(&page, &thread).is_none_or(|live| joined(live).is_empty()));
+            if page["reasoning_activity"].as_array().is_some_and(|activity| activity.iter().any(|item| item["received_bytes"] == 15)) { break; }
+            wait.change_cursor = Some(cursor(&page));
+        }
+        provider.complete("terminal-only answer");
+        settled(&control, &thread).await;
+        let history = saved(&control, &thread).await;
+        assert!(history.contains("terminal-only answer"));
+        assert!(!history.contains("unqualified") && !history.contains("missing part index"));
         fixture.close().await;
     }).await;
 }

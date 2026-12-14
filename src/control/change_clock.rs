@@ -57,8 +57,35 @@ pub(crate) struct ReplySettlement<'a> {
     attempt: String,
     turn: String,
     pub(super) node: String,
-    pub(super) text: String,
-    pub(super) item: Option<crate::model::PublicItem>,
+    pub(super) parts: Vec<PublishedPart>,
+}
+
+#[derive(Clone)]
+pub(super) struct PublishedPart {
+    pub item: crate::model::PublicItem,
+    pub text: String,
+}
+
+// This budget reserves space for the saved commentary envelope and per-part
+// bookkeeping, independently of the smaller, evictable wire delivery ring.
+const LIVE_REPLY_SOURCE_BYTES: usize = crate::history::items::NODE_SOURCE_BYTES;
+const LIVE_REPLY_ENVELOPE_BYTES: usize = 1024;
+const LIVE_REPLY_PART_BYTES: usize = 1280;
+
+fn admitted_prefix(text: &str, room: usize) -> (usize, usize) {
+    let mut bytes = 0;
+    for (offset, ch) in text.char_indices() {
+        let encoded = match ch {
+            '\\' | '"' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+            '\u{0}'..='\u{1f}' => 6,
+            _ => ch.len_utf8(),
+        };
+        if bytes + encoded > room {
+            return (offset, bytes);
+        }
+        bytes += encoded;
+    }
+    (text.len(), bytes)
 }
 
 impl Drop for ReplySettlement<'_> {
@@ -189,8 +216,39 @@ struct Delta {
     offset: u64,
     reasoning: bool,
     public_offset: u64,
-    text: Box<str>,
+    text: DeltaText,
 }
+
+enum DeltaText {
+    Published {
+        part: usize,
+        start: usize,
+        end: usize,
+    },
+    Owned(Box<str>),
+}
+
+impl DeltaText {
+    fn len(&self) -> usize {
+        match self {
+            Self::Published { start, end, .. } => end - start,
+            Self::Owned(text) => text.len(),
+        }
+    }
+
+    fn get<'a>(&'a self, permit: Option<&'a ReplyPermit>) -> &'a str {
+        match self {
+            Self::Published { part, start, end } => {
+                &permit
+                    .expect("published delta has its reply permit")
+                    .published_parts[*part]
+                    .text[*start..*end]
+            }
+            Self::Owned(text) => text,
+        }
+    }
+}
+
 const DELTA_RECORD_BYTES: usize = std::mem::size_of::<Delta>();
 
 struct AttemptText {
@@ -280,8 +338,8 @@ struct ReplyPermit {
     admitted_seq: u64,
     placement_seq: u64,
     placement: Option<(shellboy_protocol::history_reply::ReplyPosition, u64)>,
-    published_text: String,
-    public_item: Option<crate::model::PublicItem>,
+    published_parts: Vec<PublishedPart>,
+    published_charge: usize,
     text_closed: bool,
     sealed: bool,
 }
@@ -1104,8 +1162,8 @@ impl ChangeClock {
                 admitted_seq: seq,
                 placement_seq: seq,
                 placement,
-                published_text: String::new(),
-                public_item: None,
+                published_parts: Vec::new(),
+                published_charge: LIVE_REPLY_ENVELOPE_BYTES,
                 text_closed: false,
                 sealed: false,
             },
@@ -1149,8 +1207,7 @@ impl ChangeClock {
             attempt: permit.attempt.clone(),
             turn: permit.turn.clone(),
             node: permit.id.clone(),
-            text: permit.published_text.clone(),
-            item: permit.public_item.clone(),
+            parts: permit.published_parts.clone(),
         })
     }
 
@@ -1226,10 +1283,15 @@ impl ChangeClock {
         let Some(settlement) = self.seal_reply(thread, attempt, run, turn) else {
             return Ok(None);
         };
-        let append = if settlement.text.is_empty() {
+        let append = if settlement.parts.is_empty() {
             None
         } else {
-            let payload = serde_json::json!({"output":[super::driver::published_commentary(&settlement.text)],"unadopted_attempt_id":settlement.attempt});
+            let text: String = settlement
+                .parts
+                .iter()
+                .map(|part| part.text.as_str())
+                .collect();
+            let payload = serde_json::json!({"output":[super::driver::published_commentary(&text)],"unadopted_attempt_id":settlement.attempt});
             Some(crate::history::append_node_with_cut(
                 tx,
                 thread,
@@ -1337,7 +1399,7 @@ impl ChangeClock {
             reply.end = entry.public_end;
             reply.start = public.peek().map_or(reply.end, |delta| delta.public_offset);
             for delta in public {
-                reply.text.push_str(&delta.text);
+                reply.text.push_str(delta.text.get(Some(permit)));
             }
         }
         Some(reply)
@@ -1653,6 +1715,7 @@ impl ChangeClock {
         {
             return false;
         }
+        let mut published = None;
         let text = if let Some(permit) = inner
             .replies
             .get_mut(thread)
@@ -1664,26 +1727,31 @@ impl ChangeClock {
             if reasoning {
                 text
             } else {
-                if permit
-                    .public_item
-                    .as_ref()
-                    .zip(item.as_ref())
-                    .is_some_and(|(leading, item)| leading != item)
-                {
-                    return false;
-                }
-                // Never publish a byte the reserved row cannot keep. Once
-                // capacity is exhausted, subsequent deltas cannot fill a gap.
-                let room = (MAX_ATTEMPT_TEXT_BYTES - DELTA_RECORD_BYTES)
-                    .saturating_sub(permit.published_text.len());
-                let end = text.floor_char_boundary(room.min(text.len()));
+                let item = item.expect("public text has proved provenance");
+                let next = match permit.published_parts.last() {
+                    Some(part) if part.item == item => false,
+                    Some(part) if !item.follows(&part.item) => return false,
+                    _ => true,
+                };
+                let charge = if next { LIVE_REPLY_PART_BYTES } else { 0 };
+                let room = LIVE_REPLY_SOURCE_BYTES.saturating_sub(permit.published_charge + charge);
+                let (end, bytes) = admitted_prefix(text, room);
                 permit.text_closed = end != text.len();
                 if end == 0 {
                     return false;
                 }
+                if next {
+                    permit.published_parts.push(PublishedPart {
+                        item,
+                        text: String::new(),
+                    });
+                }
                 let text = &text[..end];
-                permit.public_item = item;
-                permit.published_text.push_str(text);
+                permit.published_charge += charge + bytes;
+                let index = permit.published_parts.len() - 1;
+                let part = &mut permit.published_parts[index].text;
+                published = Some((index, part.len()));
+                part.push_str(text);
                 text
             }
         } else {
@@ -1738,7 +1806,14 @@ impl ChangeClock {
             offset,
             reasoning,
             public_offset,
-            text: kept.into(),
+            text: published.map_or_else(
+                || DeltaText::Owned(kept.into()),
+                |(part, beginning)| DeltaText::Published {
+                    part,
+                    start: beginning + start,
+                    end: beginning + text.len(),
+                },
+            ),
         });
         while entry.charged > MAX_ATTEMPT_TEXT_BYTES {
             let Some(oldest) = entry.deltas.pop_front() else {
@@ -2472,6 +2547,10 @@ impl Inner {
                 .replies
                 .get(thread)
                 .filter(|permit| permit.attempt == entry.attempt && permit.admitted_seq <= upto);
+            let source = self
+                .replies
+                .get(thread)
+                .filter(|reply| reply.attempt == entry.attempt);
             let declared = permit.is_some_and(|permit| {
                 permit.placement.is_some()
                     && (permit.admitted_seq > after
@@ -2505,12 +2584,12 @@ impl Inner {
                 }
                 match deltas.last_mut() {
                     Some(last) if last.reasoning == delta.reasoning => {
-                        last.text.push_str(&delta.text);
+                        last.text.push_str(delta.text.get(source));
                     }
                     _ => deltas.push(EventTextDelta {
                         offset: delta.offset,
                         reasoning: delta.reasoning,
-                        text: delta.text.as_ref().to_owned(),
+                        text: delta.text.get(source).to_owned(),
                     }),
                 }
             }
@@ -3028,6 +3107,31 @@ mod tests {
 
         drop(producer);
         assert!(clock.snapshot(&[], true, false).1.is_empty());
+    }
+
+    #[test]
+    fn public_prefix_uses_the_writer_source_budget_not_the_delivery_ring() {
+        let clock = ChangeClock::new(Wakes::default());
+        clock.reserve_reply("thread", "run", "turn", "attempt", "reply".into());
+        let producer = clock.live_text_guard("thread", "attempt");
+        let first = "A".repeat(MAX_ATTEMPT_TEXT_BYTES * 2);
+        assert!(producer.record(0, &first, false));
+        let room = LIVE_REPLY_SOURCE_BYTES
+            - LIVE_REPLY_ENVELOPE_BYTES
+            - LIVE_REPLY_PART_BYTES
+            - first.len();
+        assert!(producer.record(first.len() as u64, &"B".repeat(room + 1), false));
+        assert!(!producer.record((first.len() + room) as u64, "C", false));
+        let terminal = clock
+            .seal_reply("thread", Some("attempt"), None, None)
+            .unwrap();
+        assert_eq!(terminal.parts[0].text.len(), first.len() + room);
+        assert!(terminal.parts[0].text.starts_with(&first));
+        assert!(
+            terminal.parts[0].text[first.len()..]
+                .bytes()
+                .all(|byte| byte == b'B')
+        );
     }
 
     #[test]

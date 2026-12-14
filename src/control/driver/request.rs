@@ -360,9 +360,13 @@ pub(super) async fn stream_observer<'a>(
         .await;
     let mut stream_chars = 0usize;
     Box::new(move |event| {
-        let (event, observed_at) = match event {
-            model::http::ObservedEvent::Received(at) => (None, at),
-            model::http::ObservedEvent::Model { value, received_at } => (Some(value), received_at),
+        let (event, item, observed_at) = match event {
+            model::http::ObservedEvent::Received(at) => (None, None, at),
+            model::http::ObservedEvent::Model {
+                value,
+                public_part,
+                received_at,
+            } => (Some(value), public_part, received_at),
         };
         live_text.received(observed_at);
         let Some(event) = event else {
@@ -375,12 +379,10 @@ pub(super) async fn stream_observer<'a>(
             model::StreamEventKind::TextDelta | model::StreamEventKind::ReasoningDelta
         ) && let Some(delta) = event.get("delta").and_then(Value::as_str)
         {
-            let stream_char_offset = stream_chars;
-            if live_text.record_item(
-                stream_char_offset as u64,
-                delta,
-                (!reasoning).then(|| model::PublicItem::delta(&event)),
-            ) {
+            if !reasoning && item.is_none() {
+                return;
+            }
+            if live_text.record_item(stream_chars as u64, delta, item) {
                 stream_chars += delta.chars().count();
             }
         }

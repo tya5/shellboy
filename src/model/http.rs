@@ -53,6 +53,7 @@ pub(crate) enum ObservedEvent {
     Received(std::time::Instant),
     Model {
         value: Value,
+        public_part: Option<super::PublicItem>,
         received_at: std::time::Instant,
     },
 }
@@ -1028,12 +1029,15 @@ mod observation_tests {
         events.received(after);
         let model = json!({"type":"response.output_text.delta","delta":"ok"});
         let cancel = CancellationToken::new();
-        let send = send_event(&events, model.clone(), &cancel, after);
+        let send = send_event(&events, None, model.clone(), &cancel, after);
         let receive = async {
             assert!(
                 matches!(receiver.recv().await, Some(ObservedEvent::Received(at)) if at == before)
             );
-            let Some(ObservedEvent::Model { value, received_at }) = receiver.recv().await else {
+            let Some(ObservedEvent::Model {
+                value, received_at, ..
+            }) = receiver.recv().await
+            else {
                 panic!("model event lost")
             };
             assert_eq!(value, model);

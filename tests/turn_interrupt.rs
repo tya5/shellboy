@@ -279,7 +279,7 @@ async fn interrupted_stream_is_saved_without_retry_and_empty_run_completes() {
             kind: "text/event-stream",
             body: format!(
                 "data: {}\n\n",
-                json!({"type":"response.output_text.delta","delta":"saved partial output"})
+                json!({"type":"response.output_text.delta","item_id":"fixture-message","content_index":0,"delta":"saved partial output"})
             )
             .into_bytes(),
             keep_open: true,
@@ -675,7 +675,7 @@ async fn later_stream_interruption_is_not_misclassified_by_an_earlier_completed_
             keep_open: true,
             body: format!(
                 "data: {}\n\n",
-                json!({"type":"response.output_text.delta","delta":"later response partial"})
+                json!({"type":"response.output_text.delta","item_id":"fixture-message","content_index":0,"delta":"later response partial"})
             )
             .into_bytes(),
         })
@@ -750,7 +750,7 @@ async fn background_completion_after_interruption_starts_new_turn_and_completes_
     let execution = launched["execution_id"].as_str().unwrap().to_owned();
     assert_eq!(launched["status"], "running");
     stream.reply.send(Reply{status:200,kind:"text/event-stream",keep_open:true,
-        body:format!("data: {}\n\n",json!({"type":"response.output_text.delta","delta":"interrupted while background work continues"})).into_bytes(),
+        body:format!("data: {}\n\n",json!({"type":"response.output_text.delta","item_id":"fixture-message","content_index":0,"delta":"interrupted while background work continues"})).into_bytes(),
     }).ok().unwrap();
     crate::test_watchdog::watchdog("tests/turn_interrupt.rs: background_completion_after_interruption_starts_new_turn_and_completes_same_run", async {
         wait_for_live_text(&control, &accepted.thread_id, "background work continues").await;

@@ -324,35 +324,58 @@ pub struct ToolCall {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PublicItem {
     MessagesBlock(u64),
-    ResponsesItem(String),
-    ResponsesPosition(u64),
+    ResponsesPart { item: String, index: u64 },
     ChatSegment { choice: u64, segment: u64 },
     Delegated,
 }
 
 impl PublicItem {
-    pub(crate) fn delta(event: &Value) -> Self {
-        if let Some(index) = event["messages_block_index"].as_u64() {
-            Self::MessagesBlock(index)
-        } else if let Some(segment) = event["chat_segment"].as_u64() {
-            Self::ChatSegment { choice: 0, segment }
-        } else if let Some(id) = event["item_id"].as_str() {
-            Self::ResponsesItem(id.to_owned())
-        } else {
-            Self::ResponsesPosition(event["output_index"].as_u64().unwrap_or(0))
+    pub(crate) fn delta(api: crate::config::Api, event: &Value) -> Option<Self> {
+        use crate::config::Api;
+        if classify_stream_event(event) != StreamEventKind::TextDelta {
+            return None;
+        }
+        match api {
+            Api::AnthropicMessages => {
+                Some(Self::MessagesBlock(event["messages_block_index"].as_u64()?))
+            }
+            Api::ChatCompletions => Some(Self::ChatSegment {
+                choice: 0,
+                segment: event["chat_segment"].as_u64()?,
+            }),
+            Api::Responses => {
+                let item = event["item_id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 1024)?;
+                Some(Self::ResponsesPart {
+                    item: item.into(),
+                    index: event["content_index"].as_u64()?,
+                })
+            }
         }
     }
 
-    pub(crate) fn matches(&self, output_index: usize, item: &Value, part: &Value) -> bool {
+    pub(crate) fn follows(&self, previous: &Self) -> bool {
+        matches!((previous, self), (Self::ResponsesPart { item: a, index: first }, Self::ResponsesPart { item: b, index: next }) if a == b && first.checked_add(1) == Some(*next))
+    }
+
+    pub(crate) fn matches(
+        &self,
+        output_index: usize,
+        content_index: usize,
+        item: &Value,
+        part: &Value,
+    ) -> bool {
         match self {
             Self::MessagesBlock(index) => part["messages_block_index"].as_u64() == Some(*index),
-            Self::ResponsesItem(id) => item["id"].as_str() == Some(id),
-            Self::ResponsesPosition(index) => output_index as u64 == *index,
+            Self::ResponsesPart { item: id, index } => {
+                item["id"].as_str() == Some(id) && content_index as u64 == *index
+            }
             Self::ChatSegment { choice: 0, segment } => {
                 part["chat_segment"].as_u64() == Some(*segment)
             }
             Self::ChatSegment { .. } => false,
-            Self::Delegated => output_index == 0,
+            Self::Delegated => output_index == 0 && content_index == 0,
         }
     }
 }

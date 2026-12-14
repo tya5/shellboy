@@ -50,21 +50,31 @@ pub(super) struct DelegatedToolResult {
 
 fn reconcile_published_item(
     output: &mut Vec<Value>,
-    key: &model::PublicItem,
-    published: &str,
+    captured: &super::super::change_clock::PublishedPart,
+    may_extend: bool,
 ) -> usize {
+    let key = &captured.item;
+    let published = captured.text.as_str();
     let matched = output.iter().enumerate().find_map(|(position, item)| {
         if item["type"] != "message" || item["role"] != "assistant" {
             return None;
         }
-        let part = item["content"].as_array()?.iter().position(|part| {
-            model::public_reply_part(part).is_some() && key.matches(position, item, part)
-        })?;
+        let part = item["content"]
+            .as_array()?
+            .iter()
+            .enumerate()
+            .find_map(|(index, part)| {
+                (model::public_reply_part(part).is_some()
+                    && key.matches(position, index, item, part))
+                .then_some(index)
+            })?;
         Some((position, part))
     });
     if let Some((position, part)) = matched {
         let part = &mut output[position]["content"][part];
-        if !model::public_reply_part(part).is_some_and(|text| text.starts_with(published)) {
+        if !model::public_reply_part(part)
+            .is_some_and(|text| text == published || (may_extend && text.starts_with(published)))
+        {
             let field = if part["type"] == "refusal" {
                 "refusal"
             } else {
@@ -284,7 +294,6 @@ pub(super) async fn adopt_answer(
                 return Ok((rejected.then_some(EventAttemptOutcome::NotAdopted),false));
             };
             let node = settlement.node.clone();
-            let published_text = &settlement.text;
             if let Some((finish, digest, raw)) = &delegated {
                 let changed = tx.execute(
                     "UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.agent_finish',json_object('operation',?5,'digest',?6)) WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND kind='conversation' AND state='inflight'",
@@ -303,7 +312,7 @@ pub(super) async fn adopt_answer(
             if let Some((finish, _, _)) = &delegated && let Some(session) = &finish.backend_session {
                 tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
             }
-            let leading = settlement.item.as_ref().map(|item| reconcile_published_item(&mut output, item, published_text));
+            let leading = settlement.parts.iter().rev().enumerate().map(|(index, part)| reconcile_published_item(&mut output, part, index == 0)).last();
             strip_item_provenance(&mut output);
             save_partial_attempts(&tx,&current,&partial_attempts)?;
             let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
