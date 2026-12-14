@@ -601,7 +601,9 @@ fn page_marks(db: &Connection, thread: &str, nodes: &[String]) -> Result<Value, 
             .map_err(sql_error)?;
         let fork = match &parent {
             Some(parent) => own
-                .query_row(params![node, parent, ordinal, thread], |r| r.get::<_, bool>(0))
+                .query_row(params![node, parent, ordinal, thread], |r| {
+                    r.get::<_, bool>(0)
+                })
                 .map_err(sql_error)?,
             None => false,
         };
