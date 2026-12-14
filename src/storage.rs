@@ -206,6 +206,8 @@ pub enum StorageError {
     Schema(String),
     #[error("database configuration: {0}")]
     Configuration(String),
+    #[error("Storage observation cancelled")]
+    ObservationCancelled,
     #[error("database worker has shut down")]
     Closed,
     #[error("database worker queue is full; operation was not accepted")]
@@ -235,10 +237,14 @@ impl StorageError {
         use crate::protocol::{ApiError, ErrorCode};
         match self {
             Self::Operation(error) => *error,
+            Self::Sqlite(error) => sqlite_api_error(&error, format!("SQLite: {error}"))
+                .hint("Check storage capacity and permissions; existing data was preserved"),
             Self::InvalidInput(message) => ApiError::new(ErrorCode::InvalidState, message),
             Self::QueueFull => ApiError::new(ErrorCode::InvalidState, self.to_string())
                 .details(serde_json::json!({"reason": "database_queue_full", "transient": true})),
-            error @ Self::Closed => ApiError::new(ErrorCode::InvalidState, error.to_string()),
+            error @ (Self::Closed | Self::ObservationCancelled) => {
+                ApiError::new(ErrorCode::InvalidState, error.to_string())
+            }
             error => save_error(error.to_string())
                 .hint("Check storage capacity and permissions; existing data was preserved"),
         }
@@ -249,6 +255,56 @@ impl StorageError {
 /// responsibility for diagnostic context and redaction of the message.
 pub(crate) fn save_error(message: impl Into<String>) -> crate::protocol::ApiError {
     crate::protocol::ApiError::new(crate::protocol::ErrorCode::SaveFailed, message)
+}
+
+fn sqlite_interrupted(error: &rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted)
+}
+
+pub(crate) fn sqlite_api_error(
+    error: &rusqlite::Error,
+    message: impl Into<String>,
+) -> crate::protocol::ApiError {
+    let mut api = save_error(message);
+    api.sqlite_interrupted = sqlite_interrupted(error);
+    api
+}
+
+#[derive(Clone)]
+struct ObservationInterrupt {
+    cancel: tokio_util::sync::CancellationToken,
+    fired: Arc<AtomicBool>,
+}
+
+impl ObservationInterrupt {
+    fn new(cancel: tokio_util::sync::CancellationToken) -> Self {
+        Self {
+            cancel,
+            fired: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn progress(&self) -> bool {
+        if self.cancel.is_cancelled() {
+            self.fired.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn classify(&self, error: StorageError) -> StorageError {
+        let interrupted = match &error {
+            StorageError::Sqlite(error) => sqlite_interrupted(error),
+            StorageError::Operation(error) => error.sqlite_interrupted,
+            _ => false,
+        };
+        if interrupted && self.fired.swap(false, Ordering::Relaxed) {
+            StorageError::ObservationCancelled
+        } else {
+            error
+        }
+    }
 }
 
 /// Step budget of one background unit while a foreground job waits: the
@@ -968,10 +1024,38 @@ impl DbWorker {
         requester: Option<&'static str>,
         operation: impl FnOnce(&mut Connection) -> T,
     ) -> T {
-        self.observe_inspection_with_cancel(connection, kind, queued_at, requester, None, operation)
+        self.observe_inspection_progress(connection, kind, queued_at, requester, None, operation)
     }
 
     pub(crate) fn observe_inspection_with_cancel<T>(
+        &self,
+        connection: &mut Connection,
+        kind: &str,
+        queued_at: Instant,
+        requester: Option<&'static str>,
+        cancel: Option<tokio_util::sync::CancellationToken>,
+        operation: impl FnOnce(&mut Connection) -> Result<T, crate::protocol::ApiError>,
+    ) -> Result<T, crate::protocol::ApiError> {
+        let signal = cancel.map(ObservationInterrupt::new);
+        if signal
+            .as_ref()
+            .is_some_and(|signal| signal.cancel.is_cancelled())
+        {
+            return Err(StorageError::ObservationCancelled.into_api_error());
+        }
+        let progress = signal
+            .clone()
+            .map(|signal| Box::new(move || signal.progress()) as Box<dyn Fn() -> bool + Send>);
+        self.observe_inspection_progress(
+            connection, kind, queued_at, requester, progress, operation,
+        )
+        .map_err(|error| match signal {
+            Some(signal) => signal.classify(error.into()).into_api_error(),
+            None => error,
+        })
+    }
+
+    fn observe_inspection_progress<T>(
         &self,
         connection: &mut Connection,
         kind: &str,
@@ -1303,29 +1387,22 @@ impl DbWorker {
         const QUEUED: usize = 0;
         const RUNNING: usize = 1;
         const CANCELLED: usize = 2;
-        fn cancelled() -> StorageError {
-            crate::protocol::ApiError::new(
-                crate::protocol::ErrorCode::InvalidState,
-                "Storage observation cancelled",
-            )
-            .into()
-        }
         let phase = Arc::new(AtomicUsize::new(QUEUED));
         let worker = phase.clone();
-        let progress = cancel.clone();
-        let before_start = cancel.clone();
+        let signal = ObservationInterrupt::new(cancel.clone());
+        let progress = signal.clone();
         let (mut command, reply) = make_job_with_progress(
             move |db| {
                 if worker
                     .compare_exchange(QUEUED, RUNNING, Ordering::AcqRel, Ordering::Acquire)
                     .is_err()
-                    || before_start.is_cancelled()
+                    || signal.cancel.is_cancelled()
                 {
-                    return Err(cancelled());
+                    return Err(StorageError::ObservationCancelled);
                 }
-                operation(db)
+                operation(db).map_err(|error| signal.classify(error))
             },
-            move || progress.is_cancelled() || budget(),
+            move || progress.progress() || budget(),
         );
         if let Command::Run {
             requester: slot,
@@ -1338,7 +1415,7 @@ impl DbWorker {
         }
         tokio::select! {
             biased;
-            _ = cancel.cancelled() => return Err(cancelled()),
+            _ = cancel.cancelled() => return Err(StorageError::ObservationCancelled),
             result = self.admit(Lane::Foreground, command) => result?,
         }
         Ok(async move {
@@ -1347,15 +1424,13 @@ impl DbWorker {
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => {
-                    if phase.compare_exchange(QUEUED, CANCELLED, Ordering::AcqRel, Ordering::Acquire).is_err() {
-                        let _ = receive.await;
+                    if phase.compare_exchange(QUEUED, CANCELLED, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                        Err(StorageError::ObservationCancelled)
+                    } else {
+                        receive.await
                     }
-                    Err(cancelled())
                 }
-                result = &mut receive => {
-                    // SQLite may observe cancellation during this result poll.
-                    if cancel.is_cancelled() { Err(cancelled()) } else { result }
-                },
+                result = &mut receive => result,
             }
         })
     }
@@ -3041,6 +3116,43 @@ mod slow_job_tests {
         assert_eq!(event["db_job_slow"]["lane"], "foreground");
     }
 
+    #[test]
+    fn observation_interrupt_preserves_unrelated_sqlite_faults() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let signal = ObservationInterrupt::new(cancel.clone());
+        let sql = |code| rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+        cancel.cancel();
+        assert!(matches!(
+            signal.classify(sql(rusqlite::ffi::SQLITE_INTERRUPT).into()),
+            StorageError::Sqlite(_)
+        ));
+        assert!(signal.progress());
+        for code in [rusqlite::ffi::SQLITE_IOERR, rusqlite::ffi::SQLITE_CORRUPT] {
+            let fault = sql(code);
+            let api = sqlite_api_error(&fault, "observation fault");
+            assert!(
+                signal
+                    .classify(api.into())
+                    .into_api_error()
+                    .is_storage_failure()
+            );
+            assert!(matches!(
+                signal.classify(fault.into()),
+                StorageError::Sqlite(_)
+            ));
+        }
+        let interrupted = sql(rusqlite::ffi::SQLITE_INTERRUPT);
+        assert!(matches!(
+            signal.classify(sqlite_api_error(&interrupted, "interrupted").into()),
+            StorageError::ObservationCancelled
+        ));
+        assert!(signal.progress());
+        assert!(matches!(
+            signal.classify(interrupted.into()),
+            StorageError::ObservationCancelled
+        ));
+    }
+
     #[tokio::test]
     async fn cancelled_running_observation_interrupts_sql_before_releasing() {
         let root = tempfile::tempdir().unwrap();
@@ -3072,12 +3184,12 @@ mod slow_job_tests {
         let pending = futures_util::poll!(&mut read).is_pending();
         release.send(()).unwrap();
         assert!(pending, "a running read still owns admission inside SQLite");
-        assert!(
+        assert!(matches!(
             crate::test_watchdog::watchdog("writer observation acknowledged interruption", read)
                 .await
-                .unwrap()
-                .is_err()
-        );
+                .unwrap(),
+            Err(StorageError::ObservationCancelled)
+        ));
         assert!(
             interrupted.load(Ordering::Acquire),
             "SQLite must report interruption before capacity is released"

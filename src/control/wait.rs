@@ -466,15 +466,17 @@ async fn observe_inner(
                 if persist {
                     let caller=origin.as_ref().map(|origin|json!({"thread_id":origin.thread_id,"run_id":origin.run_id,"turn_id":origin.turn_id,"execution_id":origin.execution_id}));
                     let body=json!({"operation_id":durable_id,"caller":caller,"conditions":query.conditions,"timeout_ms":query.timeout_ms,"after_cursor":observation.as_ref().ok().and_then(|o|o.cursor.as_ref()),"accepted_at":chrono::Utc::now().to_rfc3339()}).to_string();
-                    if body.len().saturating_add(WAIT_BINDING_BYTES)>MAX_FRAME_BYTES{return Ok(Err(ApiError::new(ErrorCode::InputLimit,"Wait observation metadata exceeds the public frame bound")));}
+                    if body.len().saturating_add(WAIT_BINDING_BYTES)>MAX_FRAME_BYTES{return Err(ApiError::new(ErrorCode::InputLimit,"Wait observation metadata exceeds the public frame bound").into());}
                     tx.execute("INSERT INTO app_meta(key,value)VALUES(?1,?2)",rusqlite::params![WaitKeys::new(&durable_id).pending(),body])?;
                 }
                 tx.commit()?;
-                Ok(observation)
+                observation.map_err(crate::storage::StorageError::from)
             })
         .await;
-        if observation.is_err()
-            && let Some(status) = lifetime.status()
+        if matches!(
+            observation,
+            Err(crate::storage::StorageError::ObservationCancelled)
+        ) && let Some(status) = lifetime.status()
         {
             return outcome(
                 &args,
@@ -491,7 +493,6 @@ async fn observe_inner(
             .ok_or_else(|| invalid("wait cancellation did not produce a result"));
         }
         let observation = observation.map_err(crate::app::storage_error)?;
-        let observation = observation?;
         if observation.cursor.is_some() {
             thread_after = observation.cursor.clone();
         }
@@ -563,8 +564,10 @@ async fn observe_inner(
                     Ok::<_,rusqlite::Error>(changed > 0)
                 }).unwrap_or(Ok(false))?)
             }).await;
-            if changed.is_err()
-                && let Some(status) = lifetime.status()
+            if matches!(
+                changed,
+                Err(crate::storage::StorageError::ObservationCancelled)
+            ) && let Some(status) = lifetime.status()
             {
                 return outcome(&args, &observation, Some(status))?
                     .ok_or_else(|| invalid("wait cancellation did not produce a result"));
@@ -859,7 +862,7 @@ fn invalid(message: &str) -> ApiError {
     ApiError::new(ErrorCode::InvalidArgument, message)
 }
 fn sql_error(error: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("wait database observation failed: {error}"))
+    crate::storage::sqlite_api_error(&error, format!("wait database observation failed: {error}"))
 }
 
 #[cfg(test)]

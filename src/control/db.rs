@@ -773,7 +773,7 @@ impl Store {
                         &kind,
                         queued_at,
                         requester,
-                        Some(Box::new(move || interrupted.is_cancelled())),
+                        Some(interrupted),
                         |db| {
                             let tx = db.transaction().map_err(sql_error)?;
                             let value = store.dispatch(
@@ -4362,7 +4362,7 @@ fn error(code: ErrorCode, message: impl Into<String>) -> ApiError {
     ApiError::new(code, message)
 }
 fn sql_error(error: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("database operation failed: {error}"))
+    crate::storage::sqlite_api_error(&error, format!("database operation failed: {error}"))
 }
 
 /// Receipt completion describes the command, not the asynchronous work it queued.
@@ -7322,9 +7322,7 @@ pub(crate) async fn read_only_with_cancel<T: Send + 'static>(
     let path = database.path().to_path_buf();
     let observer = database.clone();
     let queued_at = std::time::Instant::now();
-    let progress = cancel
-        .clone()
-        .map(|signal| Box::new(move || signal.is_cancelled()) as Box<dyn Fn() -> bool + Send>);
+    let interrupted = cancel.clone();
     #[cfg(test)]
     let queued = (kind == "ThreadSize")
         .then(|| database.thread_size_queued_probe().lock().unwrap().take())
@@ -7341,7 +7339,7 @@ pub(crate) async fn read_only_with_cancel<T: Send + 'static>(
                 kind,
                 queued_at,
                 None,
-                progress,
+                interrupted,
                 |db| {
                     let tx = db.transaction().map_err(sql_error)?;
                     let value = read(&tx).map_err(StorageError::into_api_error)?;
@@ -7395,7 +7393,7 @@ async fn inspection_work_until<T: Send + 'static>(
     } else {
         admission.await
     }.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
-    finish_inspection(cancel, move || {
+    finish_inspection(move || {
         let _permit = permit;
         work()
     })
@@ -7403,18 +7401,11 @@ async fn inspection_work_until<T: Send + 'static>(
 }
 
 async fn finish_inspection<T: Send + 'static>(
-    cancel: Option<&tokio_util::sync::CancellationToken>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T> {
-    let completed = tokio::task::spawn_blocking(work)
+    tokio::task::spawn_blocking(work)
         .await
-        .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?;
-    // The SQL progress handler may have interrupted the query before the
-    // awaiting task sees cancellation. Classify only after the worker exits.
-    if cancel.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
-        return Err(error(ErrorCode::InvalidState, "Inspection cancelled"));
-    }
-    Ok(completed)
+        .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))
 }
 
 #[derive(Clone, Copy)]

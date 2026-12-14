@@ -200,8 +200,8 @@ struct Cursor {
     last_activity: String,
 }
 type Result<T> = std::result::Result<T, ApiError>;
-fn sql(_: rusqlite::Error) -> ApiError {
-    crate::storage::save_error("Cannot read recorded work status")
+fn sql(error: rusqlite::Error) -> ApiError {
+    crate::storage::sqlite_api_error(&error, "Cannot read recorded work status")
 }
 fn cursor_error() -> ApiError {
     ApiError::new(

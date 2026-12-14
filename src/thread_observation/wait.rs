@@ -26,7 +26,7 @@ fn expired() -> ApiError {
     )
 }
 fn sql(error: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("Thread observation failed: {error}"))
+    crate::storage::sqlite_api_error(&error, format!("Thread observation failed: {error}"))
 }
 
 pub(crate) fn validate(conditions: &[WaitCondition], after: Option<&str>) -> Result<()> {

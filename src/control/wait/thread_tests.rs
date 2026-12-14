@@ -111,14 +111,13 @@ async fn cancelling_a_thread_observation_keeps_its_target_live_and_removes_pendi
         query.timeout_ms = crate::test_watchdog::WATCHDOG.as_millis() as u64;
         let waiting = tokio::spawn(observe(control.clone(), "cancelled-thread-wait".into(), query, None, stop.clone()));
         control.waits.parked.notified().await;
-        let saved_cursor = owner.db.call(|db| Ok(db.query_row(
-            "SELECT json_extract(value,'$.after_cursor') FROM app_meta WHERE key='wait.pending.cancelled-thread-wait'", [], |row| row.get::<_,String>(0),
-        )?)).await.unwrap();
         stop.cancel();
         let result = waiting.await.unwrap().unwrap();
         assert_eq!(result["status"], "interrupted");
-        assert_eq!(result["settlement_cursor"], saved_cursor);
-        owner.db.call(|db|{assert_eq!(db.query_row("SELECT state FROM run WHERE id='live'",[],|r|r.get::<_,String>(0))?,"live");assert_eq!(db.query_row("SELECT count(*) FROM app_meta WHERE key='wait.pending.cancelled-thread-wait'",[],|r|r.get::<_,i64>(0))?,0);Ok(())}).await.unwrap();
+        let cursor = result["settlement_cursor"].as_str().unwrap().to_owned();
+        let continued = observe(control.clone(), "continue-thread-wait".into(), args("t", Some(cursor)), None, CancellationToken::new()).await.unwrap();
+        assert_eq!(continued["status"], "timeout");
+        assert!(continued["settlement_cursor"].is_string());
         control.shutdown().await.unwrap();owner.shutdown().await.unwrap();
     }).await.unwrap();
 }

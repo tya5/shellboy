@@ -1000,7 +1000,7 @@ fn expired_output_for(db: &Connection, execution: &str, generation: u64) -> Resu
     Ok(error.details(serde_json::json!({"execution_id":execution,"retention_generation":generation,"oldest_sequence":oldest})))
 }
 fn sql_error(error: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("output database operation failed: {error}"))
+    crate::storage::sqlite_api_error(&error, format!("output database operation failed: {error}"))
 }
 
 fn require_shell_owner(
