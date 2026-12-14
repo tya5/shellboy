@@ -511,10 +511,30 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
         Ok(())
     }).await.unwrap();
     let control = Control::new(&owner, root.path().into());
-    let (rpc, receive) = tokio::sync::mpsc::channel(8);
+    let (rpc, mut calls) = tokio::sync::mpsc::channel::<shellboy::ipc::Invocation>(8);
     let server = LocalServer::bind(&owner, rpc).await.unwrap();
+    let (dispatch, receive) = tokio::sync::mpsc::channel(8);
     tokio::spawn(control.clone().serve(receive));
     let db = owner.db.clone();
+    let (arm_fault, mut fault) = tokio::sync::oneshot::channel();
+    let relay = tokio::spawn(async move {
+        while let Some(call) = calls.recv().await {
+            if matches!(&call.request.command, Command::ThreadGet(args)
+                if args.display && args.thread_id.as_deref() == Some("a"))
+                && fault.try_recv().is_ok()
+            {
+                db.call(|db| {
+                    db.execute_batch("ALTER TABLE model_attempt RENAME TO hidden_attempt")?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            }
+            if dispatch.send(call).await.is_err() {
+                break;
+            }
+        }
+    });
     let (send, receive) = tokio::sync::mpsc::channel(16);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
     let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
@@ -555,14 +575,21 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
     )
     .await;
     assert!(baseline.turn_in_progress);
-    // Temporarily hide one required table in this disposable DB. The real
-    // activity worker must return its read failure, not retain a live clock.
-    db.call(|db| {
-        db.execute_batch("ALTER TABLE model_attempt RENAME TO hidden_attempt")?;
-        Ok(())
-    })
+    // A saved change, not an idle polling tick, must start the next facts read.
+    arm_fault.send(()).unwrap();
+    let changed = shellboy::ipc::call(
+        &root.path().join("data"),
+        Command::ThreadSet(Box::new(shellboy::protocol::ThreadSetArgs {
+            thread_id: Some("a".into()),
+            title: Some("Refresh selected Activity".into()),
+            ..Default::default()
+        })),
+        None,
+        None,
+    )
     .await
     .unwrap();
+    assert!(changed.ok, "{changed:?}");
     crate::test_watchdog::receive_until(
         "selected Activity becomes unavailable after its read fails",
         &incoming,
@@ -601,6 +628,7 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
         .unwrap();
     assert!(attached.close().await.unwrap_err().is_storage_failure());
     assert!(send.is_closed());
+    relay.await.unwrap();
 }
 
 #[tokio::test]
