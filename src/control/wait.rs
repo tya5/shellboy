@@ -287,10 +287,14 @@ pub(super) async fn observe_cancellable(
     lifetime: &mut Lifetime,
 ) -> Result<Value> {
     let foreground = if let Some(origin) = &caller {
-        control
-            .live
-            .foreground_for_run(&origin.thread_id, &origin.run_id)
-            .await
+        tokio::select! {
+            biased;
+            _ = lifetime.cancelled() => {
+                lifetime.finish();
+                return unobserved_cancellation(&args, args.settlement_cursor.clone(), lifetime.status());
+            }
+            slot = control.live.foreground_for_run(&origin.thread_id, &origin.run_id) => slot,
+        }
     } else {
         None
     };
@@ -478,19 +482,7 @@ async fn observe_inner(
             Err(crate::storage::StorageError::ObservationCancelled)
         ) && let Some(status) = lifetime.status()
         {
-            return outcome(
-                &args,
-                &Observation {
-                    matched: Vec::new(),
-                    snapshot: json!({"conditions": []}),
-                    recovery: false,
-                    unavailable: false,
-                    interrupted: false,
-                    cursor: thread_after,
-                },
-                Some(status),
-            )?
-            .ok_or_else(|| invalid("wait cancellation did not produce a result"));
+            return unobserved_cancellation(&args, thread_after, Some(status));
         }
         let observation = observation.map_err(crate::app::storage_error)?;
         if observation.cursor.is_some() {
@@ -587,6 +579,26 @@ async fn observe_inner(
         }
     }
 }
+fn unobserved_cancellation(
+    args: &WaitArgs,
+    cursor: Option<String>,
+    status: Option<WaitStatus>,
+) -> Result<Value> {
+    outcome(
+        args,
+        &Observation {
+            matched: Vec::new(),
+            snapshot: json!({"conditions": []}),
+            recovery: false,
+            unavailable: false,
+            interrupted: false,
+            cursor,
+        },
+        status,
+    )?
+    .ok_or_else(|| invalid("wait cancellation did not produce a result"))
+}
+
 fn outcome(
     args: &WaitArgs,
     observation: &Observation,
@@ -1782,6 +1794,103 @@ mod tests {
             .await
         })
     }
+    #[tokio::test]
+    async fn cancelled_shell_wait_returns_admission_while_foreground_registry_is_held() {
+        let (_directory, owner, control, _foreground, _receive) = foreground_fixture().await;
+        let registry = control.live.test_drivers().lock().await;
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let permit = slots.clone().try_acquire_owned().unwrap();
+        let cancel = CancellationToken::new();
+        let mut lifetime =
+            Lifetime::new(CancellationToken::new(), Some(cancel.clone()), Some(permit));
+        let mut wait = std::pin::pin!(observe_cancellable(
+            control.clone(),
+            "blocked".into(),
+            args(
+                WaitCondition::ShellEnded {
+                    execution_id: "sa2".into()
+                },
+                30000
+            ),
+            Some(origin("a", "ra", "ta", "sa")),
+            &mut lifetime,
+        ));
+        tokio::select! { biased; result = &mut wait => panic!("Wait finished under the held registry: {result:?}"), _ = std::future::ready(()) => {} }
+        cancel.cancel();
+        let result = crate::test_watchdog::watchdog("cancel before foreground lookup", wait)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result["status"], "cancelled");
+        assert_eq!(slots.available_permits(), 1);
+        drop(registry);
+        pending_count(&control, 0).await;
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn disconnected_duplicate_wait_returns_only_its_own_admission() {
+        use crate::protocol::{Command, Request};
+        let (_directory, owner, control) = fixture().await;
+        let request = Request::new(
+            owner.operation_epoch.mint(),
+            Command::Wait(args(
+                WaitCondition::ShellEnded {
+                    execution_id: "sb".into(),
+                },
+                30000,
+            )),
+        );
+        let slots = Arc::new(tokio::sync::Semaphore::new(2));
+        let original_signal = CancellationToken::new();
+        let original = tokio::spawn({
+            let (control, request, signal, permit) = (
+                control.clone(),
+                request.clone(),
+                original_signal.clone(),
+                slots.clone().try_acquire_owned().unwrap(),
+            );
+            async move {
+                control
+                    .runtime_request(request, None, signal, Some(permit))
+                    .await
+            }
+        });
+        pending_count(&control, 1).await;
+        let duplicate_signal = CancellationToken::new();
+        let mut duplicate = std::pin::pin!(control.runtime_request(
+            request.clone(),
+            None,
+            duplicate_signal.clone(),
+            Some(slots.clone().try_acquire_owned().unwrap()),
+        ));
+        tokio::select! { biased; result = &mut duplicate => panic!("Duplicate did not join pending Wait: {result:?}"), _ = std::future::ready(()) => {} }
+        assert_eq!(slots.available_permits(), 0);
+        duplicate_signal.cancel();
+        let error =
+            crate::test_watchdog::watchdog("duplicate disconnect returns admission", duplicate)
+                .await
+                .unwrap()
+                .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidState);
+        assert_eq!(slots.available_permits(), 1);
+        assert!(!original.is_finished());
+        original_signal.cancel();
+        let result = crate::test_watchdog::watchdog("original Wait settles separately", original)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(result["status"], "interrupted");
+        assert_eq!(slots.available_permits(), 2);
+        let saved = control
+            .runtime_request(request, None, CancellationToken::new(), None)
+            .await
+            .unwrap();
+        assert_eq!(saved, result);
+        owner.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn last_foreground_wait_restores_running_but_human_and_background_observers_do_not_change_it()
      {
