@@ -666,9 +666,6 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
             "model_attempt a JOIN turn t ON t.id=a.turn_id",
             "t.thread_id",
             "t.run_id",
-            "a.started_at",
-            "a.ended_at",
-            "NULL",
         ),
         (
             "m",
@@ -676,58 +673,31 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
             "receipt m",
             "m.target_thread_id",
             "m.run_id",
-            "m.created_at",
-            "NULL",
-            "NULLIF(m.updated_at,'')",
         ),
-        (
-            "r",
-            "r.id",
-            "run r",
-            "r.thread_id",
-            "r.id",
-            "r.created_at",
-            "r.ended_at",
-            "NULL",
-        ),
+        ("r", "r.id", "run r", "r.thread_id", "r.id"),
         (
             "s",
             "s.id",
             "shell_execution s JOIN run r ON r.id=s.owner_run_id",
             "r.thread_id",
             "s.owner_run_id",
-            "s.started_at",
-            "s.ended_at",
-            "NULL",
         ),
-        (
-            "t",
-            "t.id",
-            "turn t",
-            "t.thread_id",
-            "t.run_id",
-            "t.created_at",
-            "t.ended_at",
-            "NULL",
-        ),
+        ("t", "t.id", "turn t", "t.thread_id", "t.run_id"),
     ];
     let pending_only = scope.states.is_empty() && !args.all && scope.ended_after.is_none();
     let mut pages = Vec::new();
     let mut watermarks = Vec::new();
     let mut invalid = Vec::new();
-    for (kind, (alias, id, from, thread, run, created, ended, updated)) in
-        kinds.into_iter().zip(sources)
-    {
+    for (kind, (alias, id, from, thread, run)) in kinds.into_iter().zip(sources) {
         if scope.ended_after.is_some() && kind != WorkKind::Run {
             continue;
         }
-        let secondary = if ended == "NULL" { updated } else { ended };
-        let source = keys::time(created);
-        let activity = keys::activity(&source, &keys::time(secondary));
+        // Saved-time keys are VIRTUAL columns (src/status/keys.rs), indexed per state.
+        let source = format!("{alias}.status_source_key");
+        let activity = format!("{alias}.status_activity_key");
         let mut predicate = String::new();
         if scope.ended_after.is_some() {
-            let ended = keys::time(ended);
-            predicate.push_str(&format!(" AND r.ended_at IS NOT NULL AND {ended}>:ended_after AND EXISTS (SELECT 1 FROM thread WHERE id=r.thread_id AND deleted_at IS NULL)"));
+            predicate.push_str(" AND r.ended_at IS NOT NULL AND r.status_secondary_key>:ended_after AND EXISTS (SELECT 1 FROM thread WHERE id=r.thread_id AND deleted_at IS NULL)");
         }
         if args.thread_id.is_some() {
             predicate.push_str(&format!(" AND {thread}=:thread"));
@@ -1108,8 +1078,9 @@ mod response_node_tests {
             let saved = schema[start..][..schema[start..].find(')').unwrap()]
                 .split(',')
                 .map(|state| state.trim().trim_matches('\''))
-                .collect::<Vec<_>>();
-            assert_eq!(kind.states(), saved.as_slice(), "{table}");
+                .collect::<std::collections::BTreeSet<_>>();
+            let streams = kind.states().iter().copied().collect();
+            assert_eq!(saved, streams, "{table}");
         }
     }
 
