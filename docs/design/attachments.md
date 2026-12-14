@@ -167,7 +167,7 @@ file.
 Attachment registration reads the file through the bounded file workers and
 records its absolute path and SHA-256 at the original ordered source slot.
 An unreadable file has an explicit null hash and its slot carries a placeholder.
-The one-time `next_attachment_source_hash` migration stamps old slots from
+The one-time `0094_attachment_source_hash` migration stamps old slots from
 an earliest adopted successful send. A historical slot without a recorded
 hash can still send readable current bytes, since comparison is impossible.
 

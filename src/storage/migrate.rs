@@ -492,7 +492,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 94,
-        sql: include_str!("../../migrations/next_attachment_source_hash.sql"),
+        sql: include_str!("../../migrations/0094_attachment_source_hash.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
 ];
@@ -570,7 +570,7 @@ pub(super) fn run(
                 summary_attempts::convert(&transaction)?;
                 transaction.execute_batch(include_str!("migrate/retire_summary_ledger.sql"))?;
             }
-            if super::MIGRATION_NAMES.contains(&(migration.version, "next_attachment_source_hash"))
+            if super::MIGRATION_NAMES.contains(&(migration.version, "0094_attachment_source_hash"))
             {
                 attachment_source_hash::backfill(&transaction)?;
             }

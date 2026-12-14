@@ -116,7 +116,7 @@ pub(crate) const MIGRATION_NAMES: &[(i64, &str)] = &[
     (91, "0091_thread_backend_session"),
     (92, "0092_interrupted_work_indexes"),
     (93, "0093_thread_detail_revision"),
-    (94, "next_attachment_source_hash"),
+    (94, "0094_attachment_source_hash"),
 ];
 pub const SCHEMA_VERSION: i64 = MIGRATION_NAMES.len() as i64;
 pub const DEFAULT_QUEUE_CAPACITY: usize = 128;
