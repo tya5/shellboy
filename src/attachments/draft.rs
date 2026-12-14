@@ -36,7 +36,7 @@ impl DraftContent {
         self.build_elements(files.len(), |index| files[index].source_element(&id()))
     }
     #[cfg(test)]
-    fn elements(&self, attachments: &[String]) -> Result<Vec<Value>, ApiError> {
+    pub(crate) fn elements(&self, attachments: &[String]) -> Result<Vec<Value>, ApiError> {
         self.build_elements(
             attachments.len(),
             |index| json!({"type":"attachment_ref","attachment_id":attachments[index]}),
