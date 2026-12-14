@@ -85,7 +85,7 @@ pub(super) async fn prepare_attempt(
     };
     // Final before admission, so the measured body is the one sent.
     model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
-    let cut = replacement::Cut::for_request(snapshot, client, &request);
+    let mut cut = replacement::Cut::for_request(snapshot, client, &request);
     *candidates = None;
     if let Some(replacement) = replacement {
         if !cut.as_ref().is_some_and(|cut| replacement.apply(cut, &mut prepared)) {
@@ -94,10 +94,10 @@ pub(super) async fn prepare_attempt(
         (request, tags) = prepare_request(snapshot, instruction_body, &mut prepared, tail)?;
         model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
         replacement.append_notice(&mut request, &mut tags);
+        cut = replacement::Cut::for_request(snapshot, client, &request);
     } else if prepared.manifest.iter().any(|entry| entry.state == "ready") && let Some(cut) = &cut && let Some(baseline) = replacement::Baseline::read(control, &snapshot.thread).await? {
         *candidates = baseline.candidates(cut, &request, &prepared);
     }
-    let cut = replacement::Cut::for_request(snapshot, client, &request);
     // Count the actual serialized input, including system/developer instructions
     // and attachment projections. This is a Unicode scalar count, not UTF-8
     // bytes or a tokenizer claim.
