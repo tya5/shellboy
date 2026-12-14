@@ -319,7 +319,11 @@ pub(super) async fn acknowledge_with_report(
         }
         tx.execute("UPDATE thread SET revision=revision+1,updated_at=?2 WHERE id=?1",params![thread,at])?;
         let mutation = super::change_clock::HistoryMutation::rewritten(&tx, &thread);
-        tx.commit()?;
+        if let Some(attempt) = interrupted_attempt.as_deref() {
+            clock.commit_terminal_attempt(tx, &thread, attempt)?;
+        } else {
+            tx.commit()?;
+        }
         clock.record_effects(
             [thread.as_str()], |id| super::db::committed_summary(db, id), None,
             Some(super::change_clock::SelectedPathMutation::saved(&thread, mutation)),

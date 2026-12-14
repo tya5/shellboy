@@ -548,6 +548,16 @@ impl ReadEndpoint {
     }
 
     async fn relay_call(&self, mut request: Request) -> Response<Value> {
+        let response = self.relay_once(request.clone()).await;
+        let Some(delay) = pre_admission_delay(&response) else {
+            return response;
+        };
+        tokio::time::sleep(delay).await;
+        request.operation_id = response.operation_id;
+        self.relay_once(request).await
+    }
+
+    async fn relay_once(&self, mut request: Request) -> Response<Value> {
         let connected = async {
             let mut stream = open_transport(&self.0, true)
                 .await?
@@ -629,7 +639,7 @@ pub(crate) async fn call_selected_operation(
 /// selected `instance`, return `ProtocolMismatch` before sending the request.
 /// With no `operation_id`, mint one from this connection's Welcome epoch.
 /// If supplied, `announce` receives the chosen ID before the request is sent.
-/// This call does not retry.
+/// Only a definite pre-admission refusal may be retried with the same ID.
 pub async fn call_selected(
     data_dir: &Path,
     instance: &str,
@@ -656,17 +666,18 @@ impl Client {
         origin: Option<Origin>,
     ) -> Result<Response<Value>, ApiError> {
         let endpoint = self.endpoint().await?;
-        // Without a caller ID the first handshake mints one in the owner's current
-        // operation epoch; definite admission refusals reuse that ID.
-        retry_cli_wait(args, operation_id, |args, operation| {
-            connect(
-                endpoint.clone(),
-                Command::Wait(args),
-                operation,
-                origin.clone(),
-            )
-        })
+        let budget = std::time::Duration::from_millis(args.timeout_ms);
+        connect_request(
+            endpoint,
+            Command::Wait(args),
+            operation_id,
+            origin,
+            None,
+            None,
+            Some(budget),
+        )
         .await
+        .map(|(_, response)| response)
     }
 }
 
@@ -683,61 +694,6 @@ fn pre_admission_delay(response: &Response<Value>) -> Option<std::time::Duration
         .as_u64()
         .filter(|delay| (1..=1000).contains(delay))
         .map(std::time::Duration::from_millis)
-}
-
-async fn retry_cli_wait<F, Fut>(
-    mut args: crate::protocol::WaitArgs,
-    mut operation: Option<String>,
-    mut attempt: F,
-) -> Result<Response<Value>, ApiError>
-where
-    F: FnMut(crate::protocol::WaitArgs, Option<String>) -> Fut,
-    Fut: std::future::Future<Output = Result<Response<Value>, ApiError>>,
-{
-    use std::time::Duration;
-    use tokio::time::{Instant, sleep};
-
-    let budget = Duration::from_millis(args.timeout_ms);
-    let started = Instant::now();
-    let mut refusals = 0_u64;
-    loop {
-        let elapsed = started.elapsed();
-        let remaining = budget.saturating_sub(elapsed);
-        if let (Some(operation), true) = (&operation, refusals != 0 && remaining.is_zero()) {
-            let result = crate::protocol::WaitResult {
-                status: crate::protocol::WaitStatus::Timeout,
-                matched: Vec::new(),
-                snapshot: serde_json::json!({"conditions": []}),
-                settlement_cursor: args.settlement_cursor,
-                reason: Some(crate::protocol::wait_timeout_reason(
-                    budget.as_millis() as u64
-                )),
-                hint: None,
-                admission_wait_ms: Some(budget.as_millis() as u64),
-                admission_refusals: Some(refusals),
-            };
-            return Ok(Response::success(operation, serde_json::json!(result)));
-        }
-        let admission_wait_ms = if refusals == 0 {
-            0
-        } else {
-            elapsed.as_millis() as u64
-        };
-        if refusals != 0 {
-            args.timeout_ms = remaining.as_millis() as u64;
-        }
-        let mut response = attempt(args.clone(), operation.clone()).await?;
-        operation.get_or_insert_with(|| response.operation_id.clone());
-        let Some(backoff) = pre_admission_delay(&response) else {
-            if let Some(Value::Object(result)) = response.result.as_mut() {
-                result.insert("admission_wait_ms".into(), admission_wait_ms.into());
-                result.insert("admission_refusals".into(), refusals.into());
-            }
-            return Ok(response);
-        };
-        refusals += 1;
-        sleep(backoff.min(budget.saturating_sub(started.elapsed()))).await;
-    }
 }
 
 impl Client {
@@ -874,41 +830,96 @@ async fn connect_with_capability(
     required_capability: Option<&str>,
     announce: Option<&mut (dyn FnMut(&str) + Send)>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
-    let stream = open_transport(&endpoint, true)
-        .await?
-        .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
-    let wait_command = server::is_wait(&command);
-    let (welcome, response) = call_stream_requiring_capability(
-        stream,
-        endpoint.clone(),
-        command.clone(),
-        operation_id,
-        origin.clone(),
-        required_capability,
-        announce,
-    )
-    .await?;
-    if wait_command {
-        return Ok((welcome, response));
-    }
-    let Some(delay) = pre_admission_delay(&response) else {
-        return Ok((welcome, response));
-    };
-    // Only an explicit pre-admission refusal is safe to retry automatically.
-    tokio::time::sleep(delay).await;
-    let stream = open_transport(&endpoint, true)
-        .await?
-        .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
-    call_stream_requiring_capability(
-        stream,
+    connect_request(
         endpoint,
         command,
-        Some(response.operation_id),
+        operation_id,
         origin,
         required_capability,
+        announce,
         None,
     )
     .await
+}
+
+async fn connect_request(
+    endpoint: Endpoint,
+    mut command: Command,
+    mut operation: Option<String>,
+    origin: Option<Origin>,
+    required_capability: Option<&str>,
+    mut announce: Option<&mut (dyn FnMut(&str) + Send)>,
+    cli_wait_budget: Option<std::time::Duration>,
+) -> Result<(Welcome, Response<Value>), ApiError> {
+    let started = tokio::time::Instant::now();
+    let mut refusals = 0_u64;
+    loop {
+        let stream = open_transport(&endpoint, true)
+            .await?
+            .ok_or_else(|| io_error(std::io::ErrorKind::NotFound.into()))?;
+        let elapsed = started.elapsed();
+        let (welcome, mut response) = call_stream_requiring_capability(
+            stream,
+            endpoint.clone(),
+            command.clone(),
+            operation.take(),
+            origin.clone(),
+            required_capability,
+            announce.take(),
+        )
+        .await?;
+        let Some(delay) = pre_admission_delay(&response) else {
+            if cli_wait_budget.is_some()
+                && let Some(Value::Object(result)) = response.result.as_mut()
+            {
+                result.insert(
+                    "admission_wait_ms".into(),
+                    if refusals == 0 {
+                        0
+                    } else {
+                        elapsed.as_millis() as u64
+                    }
+                    .into(),
+                );
+                result.insert("admission_refusals".into(), refusals.into());
+            }
+            return Ok((welcome, response));
+        };
+        // Reuse only the ID from a definite refusal; a transport error is never retried.
+        if let Some(budget) = cli_wait_budget {
+            refusals += 1;
+            tokio::time::sleep(delay.min(budget.saturating_sub(started.elapsed()))).await;
+            let remaining = budget.saturating_sub(started.elapsed());
+            if let Command::Wait(args) = &mut command {
+                if remaining.is_zero() {
+                    let result = crate::protocol::WaitResult {
+                        status: crate::protocol::WaitStatus::Timeout,
+                        matched: Vec::new(),
+                        snapshot: serde_json::json!({"conditions": []}),
+                        settlement_cursor: args.settlement_cursor.take(),
+                        reason: Some(crate::protocol::wait_timeout_reason(
+                            budget.as_millis() as u64
+                        )),
+                        hint: None,
+                        admission_wait_ms: Some(budget.as_millis() as u64),
+                        admission_refusals: Some(refusals),
+                    };
+                    return Ok((
+                        welcome,
+                        Response::success(response.operation_id, serde_json::json!(result)),
+                    ));
+                }
+                args.timeout_ms = remaining.as_millis() as u64;
+            }
+        } else {
+            if refusals != 0 {
+                return Ok((welcome, response));
+            }
+            refusals += 1;
+            tokio::time::sleep(delay).await;
+        }
+        operation = Some(response.operation_id);
+    }
 }
 
 pub(crate) async fn probe_selected(data_dir: &Path) -> Result<Option<Welcome>, ApiError> {

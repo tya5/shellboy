@@ -19,9 +19,26 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
         Ok(())
     }).await.unwrap();
     let control = Control::new(&owner, root.path().into());
-    let (send, receive) = mpsc::channel(32);
+    let (send, mut incoming) = mpsc::channel::<Invocation>(32);
     let server = crate::ipc::LocalServer::bind(&owner, send).await.unwrap();
+    let (dispatch, receive) = mpsc::channel(32);
     let dispatcher = tokio::spawn(control.clone().serve(receive));
+    let retry_id = format!("{}:retry", owner.operation_epoch.current());
+    let expected = retry_id.clone();
+    let (retried, admitted_retry) = oneshot::channel();
+    let relay = tokio::spawn(async move {
+        let mut retried = Some(retried);
+        while let Some(call) = incoming.recv().await {
+            if call.request.operation_id == expected
+                && let Some(retried) = retried.take()
+            {
+                retried.send(()).unwrap();
+            }
+            if dispatch.send(call).await.is_err() {
+                break;
+            }
+        }
+    });
     let mut clients = Vec::new();
     for number in 0..32 {
         let data = owner.loaded.data_dir.clone();
@@ -81,62 +98,123 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
         })
         .unwrap();
     ready.await.unwrap();
-    let disconnect = CancellationToken::new();
-    let observed = control
-        .store
-        .admit_conversation(
-            serde_json::from_value(json!({"thread_id":"thread","before":1,"after":0})).unwrap(),
-            control.message_holds(),
-            "cancelled-history",
-            false,
-            disconnect.clone(),
+    let history_id = format!("{}:placed-history", owner.operation_epoch.current());
+    let history_read = tokio::spawn({
+        let data = owner.loaded.data_dir.clone();
+        let id = history_id.clone();
+        async move {
+            crate::ipc::call(
+                &data,
+                Command::ConversationObserve(
+                    serde_json::from_value(json!({"thread_id":"thread","before":1,"after":0}))
+                        .unwrap(),
+                ),
+                Some(id),
+                None,
+            )
+            .await
+            .unwrap()
+        }
+    });
+    crate::test_watchdog::watchdog("native History registered behind the writer", async {
+        loop {
+            if control
+                .runtime_operations
+                .lock()
+                .await
+                .contains_key(&history_id)
+            {
+                break;
+            }
+            assert!(!history_read.is_finished());
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let cancel = |operation_id| {
+        crate::ipc::call(
+            &owner.loaded.data_dir,
+            Command::OperationCancel(crate::protocol::OperationTarget { operation_id }),
+            None,
+            None,
+        )
+    };
+    assert!(cancel(history_id).await.unwrap().ok);
+    assert!(
+        !crate::test_watchdog::watchdog(
+            "cancelled native History returns before writer release",
+            history_read
         )
         .await
-        .unwrap();
-    let mut observed = std::pin::pin!(observed);
-    assert!(
-        futures_util::poll!(&mut observed).is_pending(),
-        "History is behind the held writer"
+        .unwrap()
+        .unwrap()
+        .ok
     );
-    disconnect.cancel();
-    let error = crate::test_watchdog::watchdog(
-        "History cancellation before releasing its writer",
-        observed,
+    let retry = tokio::spawn({
+        let data = owner.loaded.data_dir.clone();
+        async move {
+            crate::ipc::Client::published(data)
+                .call_cli_wait(
+                    WaitArgs {
+                        conditions: vec![WaitCondition::RunEnded {
+                            run_id: "run".into(),
+                        }],
+                        timeout_ms: 600000,
+                        settlement_cursor: None,
+                    },
+                    Some(retry_id),
+                    None,
+                )
+                .await
+                .unwrap()
+        }
+    });
+    crate::test_watchdog::watchdog("native Wait refused before admission", async {
+        loop {
+            let status = crate::ipc::call(
+                &owner.loaded.data_dir,
+                Command::Status(StatusArgs::default()),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            if status.result.unwrap()["ipc_admission"]["wait"]["refused"]
+                .as_u64()
+                .unwrap()
+                > 0
+            {
+                break;
+            }
+            assert!(!retry.is_finished());
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        cancel(format!("{}:wait-0", owner.operation_epoch.current()))
+            .await
+            .unwrap()
+            .ok
+    );
+    let cancelled = crate::test_watchdog::watchdog(
+        "admitted Wait returns before writer cleanup",
+        clients.remove(0),
     )
     .await
     .unwrap()
-    .expect_err("the cancelled read must not return a History snapshot");
-    assert_eq!(error.code, ErrorCode::InvalidState);
-    assert_eq!(error.message, "Storage observation cancelled");
-    let cancel_wait = CancellationToken::new();
-    let queued_wait = wait::observe_cancellable(
-        control.clone(),
-        "cancelled-wait".into(),
-        WaitArgs {
-            conditions: vec![WaitCondition::RunEnded {
-                run_id: "run".into(),
-            }],
-            timeout_ms: 600000,
-            settlement_cursor: None,
-        },
-        None,
-        CancellationToken::new(),
-        Some(cancel_wait.clone()),
-    );
-    let mut queued_wait = std::pin::pin!(queued_wait);
-    assert!(
-        futures_util::poll!(&mut queued_wait).is_pending(),
-        "Wait is behind the held writer"
-    );
-    cancel_wait.cancel();
-    let cancelled = crate::test_watchdog::watchdog(
-        "Wait cancellation before releasing its writer",
-        queued_wait,
+    .unwrap()
+    .unwrap();
+    assert_eq!(cancelled.result.unwrap()["status"], "cancelled");
+    crate::test_watchdog::watchdog(
+        "native retry reaches dispatch under its original ID with writer held",
+        admitted_retry,
     )
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(cancelled["status"], "cancelled");
     let history = crate::test_watchdog::watchdog(
         "bounded History while saved waits and the writer are held",
         crate::ipc::call(
@@ -167,21 +245,6 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
     assert!(status.ok, "{status:?}");
     release.send(()).unwrap();
     writer.receive().await.unwrap();
-    let still_pending = owner
-        .db
-        .call(|db| {
-            Ok(db.query_row(
-                "SELECT count(*) FROM app_meta WHERE key LIKE 'wait.pending.%'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        still_pending, 32,
-        "status must bypass live waiters, not wait for their expiry"
-    );
     let mutation = crate::test_watchdog::watchdog(
         "src/control/ipc_admission_tests.rs: ordinary mutation with 32 parked waits",
         crate::ipc::call(
@@ -246,6 +309,13 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
                 .ok
         );
     }
+    let retried = crate::test_watchdog::watchdog("retried Wait observes its settled Run", retry)
+        .await
+        .unwrap()
+        .unwrap();
+    let result = retried.result.unwrap();
+    assert_eq!(result["status"], "satisfied");
+    assert!(result["admission_refusals"].as_u64().unwrap() > 0);
     let state = owner
         .db
         .call(|db| {
@@ -259,6 +329,7 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
         .unwrap();
     assert_eq!(state, "stopped");
     server.shutdown().await.unwrap();
+    relay.await.unwrap();
     dispatcher.await.unwrap();
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
