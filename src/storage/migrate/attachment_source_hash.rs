@@ -5,17 +5,19 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 pub(super) fn backfill(tx: &Transaction<'_>) -> Result<(), StorageError> {
-    let hashes: HashMap<String, String> = tx
-        .prepare(
-            "SELECT s.attachment_id,s.content_hash FROM attachment_send s
-             JOIN model_attempt m ON m.id=s.attempt_id
-             WHERE s.state='sent' AND s.content_hash IS NOT NULL
-               AND m.state='completed'
-               AND json_extract(m.input_manifest_json,'$.adoption.outcome')='adopted'
-             ORDER BY m.started_at DESC,m.rowid DESC,s.ordinal DESC",
-        )?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let mut query = tx.prepare(
+        "SELECT s.attachment_id,s.content_hash FROM attachment_send s
+         JOIN model_attempt m ON m.id=s.attempt_id
+         WHERE s.state='sent' AND s.content_hash IS NOT NULL
+           AND m.state='completed'
+           AND json_extract(m.input_manifest_json,'$.adoption.outcome')='adopted'
+         ORDER BY m.started_at,m.rowid,s.ordinal",
+    )?;
+    let mut hashes = HashMap::<String, String>::new();
+    for row in query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))? {
+        let (id, hash) = row?;
+        hashes.entry(id).or_insert(hash);
+    }
     tx.execute_batch(
         "UPDATE attachment_selection AS selection SET reason='context_replacement_reported'
          FROM attachment_send AS send JOIN model_attempt AS attempt ON attempt.id=send.attempt_id
