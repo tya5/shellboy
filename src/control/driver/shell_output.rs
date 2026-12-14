@@ -136,7 +136,80 @@ pub(in crate::control) fn cli_environment(
     env
 }
 
-type CompletionReceiver = tokio::sync::oneshot::Receiver<Result<ShellCompletion, ApiError>>;
+type CompletionResult = Result<ShellCompletion, ApiError>;
+
+/// Who receives a Run shell's completion. Chosen when the shell is installed:
+/// a background shell always wakes its Run; a foreground call gets the result
+/// directly until it is released, after which the Run is woken instead.
+enum Disposition {
+    Foreground(tokio::sync::oneshot::Sender<CompletionResult>),
+    Background,
+    Delivered,
+}
+
+/// The awaited completion of one foreground Run shell call. Dropping it without
+/// reading the result releases the shell to background through the same owner.
+pub(in crate::control) struct ForegroundCompletion {
+    receive: tokio::sync::oneshot::Receiver<CompletionResult>,
+    disposition: Arc<std::sync::Mutex<Disposition>>,
+    nudge: Arc<tokio::sync::Notify>,
+}
+impl ForegroundCompletion {
+    pub(in crate::control) async fn completed(
+        &mut self,
+    ) -> Result<CompletionResult, tokio::sync::oneshot::error::RecvError> {
+        (&mut self.receive).await
+    }
+}
+impl Drop for ForegroundCompletion {
+    fn drop(&mut self) {
+        let mut disposition = self.disposition.lock().expect("shell disposition poisoned");
+        match *disposition {
+            Disposition::Foreground(_) => *disposition = Disposition::Background,
+            // Delivered while the waiter chose release or cancellation: the
+            // Run has not seen this completion, so wake it now.
+            Disposition::Delivered if self.receive.try_recv().is_ok() => self.nudge.notify_one(),
+            Disposition::Delivered | Disposition::Background => {}
+        }
+    }
+}
+
+/// The collector's side of the same disposition.
+struct RunCompletion {
+    disposition: Arc<std::sync::Mutex<Disposition>>,
+    nudge: Arc<tokio::sync::Notify>,
+}
+impl RunCompletion {
+    fn new(
+        nudge: Arc<tokio::sync::Notify>,
+        background: bool,
+    ) -> (Self, Option<ForegroundCompletion>) {
+        if background {
+            let disposition = Arc::new(std::sync::Mutex::new(Disposition::Background));
+            return (Self { disposition, nudge }, None);
+        }
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let disposition = Arc::new(std::sync::Mutex::new(Disposition::Foreground(send)));
+        let waiter = ForegroundCompletion {
+            receive,
+            disposition: disposition.clone(),
+            nudge: nudge.clone(),
+        };
+        (Self { disposition, nudge }, Some(waiter))
+    }
+
+    /// A foreground waiter takes its result directly; every other disposition
+    /// wakes the Run, which then delivers the saved shell_ended.
+    fn deliver(self, result: CompletionResult) {
+        let mut disposition = self.disposition.lock().expect("shell disposition poisoned");
+        match std::mem::replace(&mut *disposition, Disposition::Delivered) {
+            // An open waiter keeps its receiver until its Drop has switched
+            // the disposition, so this send reaches it.
+            Disposition::Foreground(send) => drop(send.send(result)),
+            Disposition::Background | Disposition::Delivered => self.nudge.notify_one(),
+        }
+    }
+}
 
 pub(in crate::control) async fn install_shell(
     control: &Arc<Control>,
@@ -144,7 +217,7 @@ pub(in crate::control) async fn install_shell(
     run_observer: Option<(&DriverSlot, String, bool)>,
     execution: &str,
     spawned: crate::shell::ShellExecution,
-) -> Result<(Option<CompletionReceiver>, Option<ForegroundReceiver>), ApiError> {
+) -> Result<(Option<ForegroundCompletion>, Option<ForegroundReceiver>), ApiError> {
     let handle = spawned.handle.clone();
     control
         .live
@@ -160,14 +233,12 @@ pub(in crate::control) async fn install_shell(
     let thread = owner.thread().to_owned();
     let mut current = owner;
     let execution_copy = execution.to_owned();
-    let (run_done, done_receive) = if let Some((slot, token, _)) = &run_observer {
-        let (send, receive) = tokio::sync::oneshot::channel();
-        (
-            Some((slot.nudge.clone(), token.clone(), send)),
-            Some(receive),
-        )
-    } else {
-        (None, None)
+    let (run_done, completion) = match &run_observer {
+        Some((slot, token, background)) => {
+            let (owner, waiter) = RunCompletion::new(slot.nudge.clone(), *background);
+            (Some((token.clone(), owner)), waiter)
+        }
+        None => (None, None),
     };
     tokio::spawn(async move {
         let result = collect_shell(&collector, &mut current, &execution_copy, spawned).await;
@@ -181,13 +252,9 @@ pub(in crate::control) async fn install_shell(
                 error: error.clone(),
             });
         }
-        // Foreground completion uses its direct result. Only an absent observer
-        // needs a separate background completion wakeup.
-        if let Some((nudge, token, done_send)) = run_done {
+        if let Some((token, owner)) = run_done {
             collector.retire_execution_origin(&token).await;
-            if done_send.send(result).is_err() {
-                nudge.notify_one();
-            }
+            owner.deliver(result);
         }
         if current.run().is_none() {
             collector
@@ -229,7 +296,7 @@ pub(in crate::control) async fn install_shell(
         .change_clock
         .record_active_preserving_notice(&thread);
     control.notify_thread_changed(&thread, false);
-    Ok((done_receive, release))
+    Ok((completion, release))
 }
 
 pub(in crate::control) async fn collect_shell(
@@ -575,6 +642,9 @@ mod output_batch_tests {
 
 #[cfg(all(test, unix))]
 mod completion_tests;
+
+#[cfg(test)]
+mod disposition_tests;
 
 #[cfg(all(test, unix))]
 mod drain_tests;
