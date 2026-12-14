@@ -1727,12 +1727,15 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     .await
     .unwrap();
     let finished = crate::test_watchdog::watchdog(
-        "owner settles disconnected Wait",
+        "owner rejects Wait disconnected before dispatch",
         observer.request_cancellable(invocation.request, invocation.disconnected),
     )
     .await
     .unwrap();
-    assert!(finished.ok, "{:?}", finished.error);
+    assert_eq!(
+        finished.error.unwrap().code,
+        shellboy::protocol::ErrorCode::InvalidState
+    );
     let receipt = shellboy::ipc::call(
         &data,
         Command::OperationGet(OperationTarget { operation_id }),
@@ -1741,10 +1744,10 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     )
     .await
     .unwrap();
-    assert!(receipt.ok, "{:?}", receipt.error);
-    let receipt = receipt.result.unwrap();
-    assert_eq!(receipt["state"], "completed");
-    assert_eq!(receipt["outcome"]["result"]["status"], "interrupted");
+    assert_eq!(
+        receipt.error.unwrap().code,
+        shellboy::protocol::ErrorCode::OperationNotFound
+    );
     // A subsequent operation invalidates the previous History detail identity.
     send.send(UiAction::Manage(Command::RunGet(RunTarget {
         run_id: "observed-run".into(),
