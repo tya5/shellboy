@@ -963,6 +963,9 @@ impl AttachmentService {
                         .notices
                         .push(part["text"].as_str().expect("text placeholder").to_owned());
                     content.push(part);
+                } else if let Some(fact) = s.reason.as_deref().and_then(|reason| reason.strip_prefix("provider_rejection:")) {
+                    let fact: Value = serde_json::from_str(fact).map_err(|_| io_error("Invalid saved provider rejection placeholder"))?;
+                    content.push(crate::omitted_content::render(&fact));
                 } else if manifest.state == "excluded" {
                     content.push(json!({"type":"input_text","text":format!("Attachment excluded from sending: {}", s.path.display())}));
                 } else {

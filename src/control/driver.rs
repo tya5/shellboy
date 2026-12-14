@@ -8,6 +8,7 @@ mod notification_admission;
 mod overflow;
 pub(super) mod proactive;
 mod request;
+mod replacement;
 mod retry;
 pub(super) mod shell_output;
 mod tools;
@@ -348,11 +349,13 @@ async fn drive_inner(
             instruction: instructions.body(),
             output_limit: None,
             context_tail: None,
+            candidates: None,
+            replacement: None,
             context_start_gate: turn_binding.start_gate.clone(),
             boundary: crate::compaction::boundary::Boundary::new(&boundary, boundary_guard),
         };
         let mut partial_attempts = Vec::new();
-        let result = execute_request(
+        let mut result = execute_request(
             RequestScope {
                 database: &control.store.database,
                 client: &rate_client,
@@ -368,6 +371,35 @@ async fn drive_inner(
             &mut partial_attempts,
         )
         .await;
+        if let Ok(Execution::Finished { attempt, outcome, .. }) = &result
+            && let Err(failure) = outcome.as_ref()
+            && model::dialect::request_rejection::classify(connection.api, &failure.error)
+                == Some(model::dialect::request_rejection::Rejection::Content)
+            && let Some(candidates) = caller.candidates.take()
+            && !turn_binding.cancel.is_cancelled()
+        {
+            caller.replacement = Some(replacement::Replacement::new(candidates, attempt, &failure.error));
+            let replaced = execute_request(
+                RequestScope {
+                    database: &control.store.database,
+                    client: &rate_client,
+                    connection,
+                    kind: AttemptKind::Conversation,
+                    run: Some(&slot.run_id),
+                    adapt_after_transient: false,
+                },
+                &mut caller,
+                &mut retry::RetryBudget::default(),
+                &turn_binding.cancel,
+                &mut partial_attempts,
+            ).await;
+            if matches!(replaced, Ok(Execution::Finished { .. })) {
+                result = replaced;
+            } else if let Err(error) = replaced && error.code != ErrorCode::OperationConflict {
+                return Err(error);
+            }
+        }
+        let replacement_sent = caller.replacement.is_some();
         let output_limit = caller.output_limit;
         let snapshot = caller.snapshot;
         let mut request_boundary = caller.boundary;
@@ -513,6 +545,14 @@ async fn drive_inner(
                     &attempt,
                     &failure.error,
                 );
+                if replacement_sent || model::dialect::request_rejection::classify(connection.api, &failure.error).is_some() {
+                    recover_with_observation(
+                        &control, &snapshot,
+                        ApiError::new(ErrorCode::IoFailed, failure.error.message.clone()).details(json!(failure.error)),
+                        Some(attempt), None, partial_attempts, None,
+                    ).await?;
+                    continue;
+                }
                 {
                     retry::retry_or_recover(
                         &control,
@@ -571,12 +611,16 @@ struct ConversationCaller<'a, 'b> {
     instruction: Option<&'a crate::instructions::CapturedHead>,
     output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
     context_tail: Option<Option<Value>>,
+    candidates: Option<replacement::Candidates>,
+    replacement: Option<replacement::Replacement>,
     context_start_gate: Arc<Mutex<bool>>,
     boundary: crate::compaction::boundary::Boundary<'b>,
 }
 
 impl RequestCaller for ConversationCaller<'_, '_> {
     type Context = Arc<crate::attachments::PreparedAttachments>;
+
+    fn replacement_only(&self) -> bool { self.replacement.is_some() }
 
     fn reply_clock(&self) -> Option<Arc<super::ChangeClock>> {
         Some(self.control.change_clock.clone())
@@ -649,6 +693,8 @@ impl RequestCaller for ConversationCaller<'_, '_> {
             self.instruction,
             self.client,
             self.context_tail.as_ref().and_then(Option::as_ref),
+            self.replacement.as_ref(),
+            &mut self.candidates,
         )
         .await
     }

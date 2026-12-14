@@ -586,7 +586,7 @@ impl Messages {
             .ok_or_else(|| protocol("Messages stream has no stop_reason"))?;
         let (status, complete) = match reason {
             "end_turn" | "stop_sequence" | "tool_use" => ("completed", true),
-            "max_tokens" | "model_context_window_exceeded" => ("incomplete", false),
+            "max_tokens" | "model_context_window_exceeded" | "refusal" => ("incomplete", false),
             other => {
                 return Err(ModelError::new(
                     "protocol",
