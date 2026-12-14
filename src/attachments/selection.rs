@@ -65,7 +65,9 @@ pub(super) fn snapshot_selection_tx(
     let mut selected = Vec::new();
     let mut detached_count = 0;
     for row in statement.query_map([thread], SelectionRow::from_row)? {
-        if cancel.is_cancelled() { return Err(cancelled().into()); }
+        if cancel.is_cancelled() {
+            return Err(cancelled().into());
+        }
         let SelectionRow {
             id,
             path,
@@ -102,16 +104,30 @@ pub(super) fn snapshot_selection_tx(
                 StorageError::InvalidInput(format!("Invalid attachment source payload: {e}"))
             })?;
         let mut position = None;
-        for (index, part) in payload.get("content").and_then(Value::as_array).into_iter().flatten().enumerate() {
-            if cancel.is_cancelled() { return Err(cancelled().into()); }
+        for (index, part) in payload
+            .get("content")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if cancel.is_cancelled() {
+                return Err(cancelled().into());
+            }
             if part.get("type").and_then(Value::as_str) == Some("attachment_ref")
                 && part.get("attachment_id").and_then(Value::as_str) == Some(id.as_str())
                 && position.replace((index, part)).is_some()
             {
-                return Err(StorageError::InvalidInput(format!("Attachment {id} must have exactly one ordered source reference")));
+                return Err(StorageError::InvalidInput(format!(
+                    "Attachment {id} must have exactly one ordered source reference"
+                )));
             }
         }
-        let (source_element_index, part) = position.ok_or_else(|| StorageError::InvalidInput(format!("Attachment {id} must have exactly one ordered source reference")))?;
+        let (source_element_index, part) = position.ok_or_else(|| {
+            StorageError::InvalidInput(format!(
+                "Attachment {id} must have exactly one ordered source reference"
+            ))
+        })?;
         if !in_path && !detached {
             let pending_human:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM receipt r JOIN node n ON n.id=r.message_node_id WHERE r.target_thread_id=?1 AND r.message_node_id=?2 AND r.state IN ('accepted','held') AND n.kind='user')",params![thread,source_node_id],|r|r.get(0))?;
             if pending_human {
@@ -172,10 +188,20 @@ pub(super) fn pin_managed_tx(
     if tx.execute(
         "INSERT INTO runtime_pin(id,instance_id,resource_kind,resource_id,generation,created_at)
          SELECT ?1,?2,'managed_file',id,?4,?5 FROM managed_file WHERE id=?3 AND state='ready'",
-        params![crate::runtime_pin::pin_id(pins, 0),instance,managed,revision,now()],
-    )? != 1 {
-        return Err(ApiError::new(ErrorCode::InvalidState,
-            "Managed attachment is not ready; retry after preparation or remove it").into());
+        params![
+            crate::runtime_pin::pin_id(pins, 0),
+            instance,
+            managed,
+            revision,
+            now()
+        ],
+    )? != 1
+    {
+        return Err(ApiError::new(
+            ErrorCode::InvalidState,
+            "Managed attachment is not ready; retry after preparation or remove it",
+        )
+        .into());
     }
     Ok(())
 }
