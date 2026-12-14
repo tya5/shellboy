@@ -257,7 +257,7 @@ impl RegistrationBasis {
         Ok(())
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Selected {
     id: String,
     managed_id: Option<String>,
@@ -284,32 +284,17 @@ impl Selected {
         }
         leaf
     }
-
-    fn disposition(&self, observation: Option<&Observation>) -> SlotDisposition {
-        let Some(value) = observation.filter(|_| !self.unreadable_at_attach) else {
-            return SlotDisposition::Unavailable;
-        };
-        if self
-            .attach_hash
-            .as_ref()
-            .is_some_and(|hash| hash != &value.hash)
-        {
-            SlotDisposition::Changed
-        } else if value.mime.is_none() {
-            SlotDisposition::Unsupported
-        } else {
-            SlotDisposition::Ready
-        }
-    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum SlotDisposition {
-    Ready,
+    Eligible,
     Changed,
     Unsupported,
-    Unavailable,
+    Unavailable(Option<Arc<str>>),
+    SavedExclusion,
+    BudgetExclusion,
 }
+
 pub use shellboy_protocol::attachment_reply::AttachmentManifest;
 #[derive(Clone, Debug)]
 pub struct PreparedPlacement {
@@ -765,17 +750,24 @@ impl AttachmentService {
         // Group duplicate slots without letting path spelling reorder reads.
         let mut groups = Vec::<(&Path, Vec<usize>)>::new();
         let mut by_path = std::collections::HashMap::<&Path, usize>::new();
-        for (index, slot) in selected
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| slot.active && !slot.unreadable_at_attach)
-        {
-            let path = slot.path.as_path();
-            let group = *by_path.entry(path).or_insert_with(|| {
-                groups.push((path, Vec::new()));
-                groups.len() - 1
-            });
-            groups[group].1.push(index);
+        let mut dispositions = Vec::with_capacity(selected.len());
+        for (index, slot) in selected.iter().enumerate() {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            if !slot.active {
+                dispositions.push(Some(SlotDisposition::SavedExclusion));
+            } else if slot.unreadable_at_attach {
+                dispositions.push(Some(SlotDisposition::Unavailable(None)));
+            } else {
+                dispositions.push(None);
+                let path = slot.path.as_path();
+                let group = *by_path.entry(path).or_insert_with(|| {
+                    groups.push((path, Vec::new()));
+                    groups.len() - 1
+                });
+                groups[group].1.push(index);
+            }
         }
         let mut pins = Vec::new();
         let mut observed = BTreeMap::new();
@@ -785,17 +777,18 @@ impl AttachmentService {
         let mut protected = 0u64;
         let mut total = 0u64;
         for (path, slots) in groups {
-            let read_path = path.to_owned();
-            let cache = self.cache.clone();
-            let observe = observe.clone();
             if cancel.is_cancelled() {
                 return Err(cancelled());
             }
-            let candidates: Vec<_> = slots.iter().map(|&i| selected[i].clone()).collect();
+            let read_path = path.to_owned();
+            let cache = self.cache.clone();
+            let observe = observe.clone();
             let evidence = if Instant::now() >= deadline {
-                Err("File preparation timed out before observation".into())
+                Err(Arc::<str>::from(
+                    "File preparation timed out before observation",
+                ))
             } else {
-                let pin = if let Some(managed) = candidates[0].managed_id.clone() {
+                let pin = if let Some(managed) = selected[slots[0]].managed_id.clone() {
                     let lease = self
                         .pin_for_observation(thread_id, revision, managed, &cancel)
                         .await?;
@@ -804,40 +797,54 @@ impl AttachmentService {
                 } else {
                     None
                 };
+                let hashes: Vec<_> = slots
+                    .iter()
+                    .map(|&i| selected[i].attach_hash.clone())
+                    .collect();
                 self.workers
                     .execute(deadline, cancel.clone(), move || {
                         let _pin = pin;
                         let evidence = observe(&read_path, file_limit, force_reload, &cache)?;
                         let observation = evidence.observation().clone();
-                        let retained = candidates
-                            .iter()
-                            .any(|slot| {
-                                slot.disposition(Some(&observation)) == SlotDisposition::Ready
+                        let mut eligible = false;
+                        let slots: Vec<_> = hashes
+                            .into_iter()
+                            .map(|hash| {
+                                if hash.is_some_and(|hash| hash != observation.hash) {
+                                    SlotDisposition::Changed
+                                } else if observation.mime.is_none() {
+                                    SlotDisposition::Unsupported
+                                } else {
+                                    eligible = true;
+                                    SlotDisposition::Eligible
+                                }
                             })
-                            .then_some(evidence);
-                        Ok((observation, retained))
+                            .collect();
+                        Ok((observation, slots, eligible.then_some(evidence)))
                     })
                     .await
-                    .map_err(|e| e.message)
+                    .map_err(|e| Arc::<str>::from(e.message))
             };
             if cancel.is_cancelled() {
                 return Err(cancelled());
             }
-            observed.insert(
-                path.to_owned(),
-                evidence
-                    .as_ref()
-                    .map(|(observation, _)| observation.clone())
-                    .map_err(Clone::clone),
-            );
-            let Ok((observation, Some(evidence))) = evidence else {
-                continue;
+            let (observation, outcomes, evidence) = match evidence {
+                Ok(value) => value,
+                Err(error) => {
+                    for index in slots {
+                        dispositions[index] =
+                            Some(SlotDisposition::Unavailable(Some(error.clone())));
+                    }
+                    continue;
+                }
             };
             let bytes = observation.raw_size;
+            observed.insert(path.to_owned(), observation);
             let mut refs = 0;
-            for index in slots {
+            for (index, disposition) in slots.into_iter().zip(outcomes) {
                 let slot = &selected[index];
-                if slot.disposition(Some(&observation)) != SlotDisposition::Ready {
+                if !matches!(disposition, SlotDisposition::Eligible) {
+                    dispositions[index] = Some(disposition);
                     continue;
                 }
                 if slot.protected {
@@ -845,10 +852,12 @@ impl AttachmentService {
                         .checked_add(bytes)
                         .ok_or_else(|| io_error("Attachment size overflow"))?;
                 } else if cutoff.is_some_and(|before| index <= before) {
+                    dispositions[index] = Some(SlotDisposition::BudgetExclusion);
                     continue;
                 } else {
                     past.insert(index, (path, bytes));
                 }
+                dispositions[index] = Some(disposition);
                 total = total
                     .checked_add(bytes)
                     .ok_or_else(|| io_error("Attachment size overflow"))?;
@@ -858,13 +867,17 @@ impl AttachmentService {
                 return Err(protected_over_limit(protected, limit));
             }
             if refs > 0 {
-                kept.insert(path, (evidence, refs));
+                kept.insert(
+                    path,
+                    (evidence.expect("eligible slots retain byte evidence"), refs),
+                );
             }
             // Capacity only gets tighter as candidates arrive. Once an old slot
             // falls outside the retained suffix, it can never qualify again.
             while total > limit {
                 let (index, (path, bytes)) = past.pop_first().expect("protected fits");
                 cutoff = Some(index);
+                dispositions[index] = Some(SlotDisposition::BudgetExclusion);
                 total -= bytes;
                 let (_, refs) = kept.get_mut(path).expect("retained path");
                 *refs -= 1;
@@ -873,22 +886,6 @@ impl AttachmentService {
                 }
             }
         }
-        let excluded: Vec<_> = selected
-            .iter()
-            .enumerate()
-            .filter(|(index, slot)| {
-                slot.active
-                    && !slot.protected
-                    && cutoff.is_some_and(|before| *index <= before)
-                    && slot.disposition(
-                        observed
-                            .get(&slot.path)
-                            .and_then(|result| result.as_ref().ok()),
-                    ) == SlotDisposition::Ready
-            })
-            .map(|(_, slot)| slot.id.clone())
-            .collect();
-        let excluded_set: HashSet<_> = excluded.iter().map(String::as_str).collect();
         let mut encoded = BTreeMap::new();
         for (path, (evidence, _)) in kept {
             if cancel.is_cancelled() {
@@ -906,7 +903,7 @@ impl AttachmentService {
             notices: Vec::new(),
             status: Vec::new(),
             sent_suffix: Vec::new(),
-            excluded_ids: excluded.clone(),
+            excluded_ids: Vec::new(),
             manifest: Vec::new(),
             _pins: pins,
             _resources: Vec::new(),
@@ -915,7 +912,11 @@ impl AttachmentService {
             .unwrap()
             .len();
         let mut notice_content_count = 0;
-        for s in selected {
+        for (s, disposition) in selected.into_iter().zip(dispositions) {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            let disposition = disposition.expect("every selected slot has an observation outcome");
             let notice_start = result.notices.len();
             let kind = if s.kind == AttachmentKind::Image {
                 "image"
@@ -923,7 +924,6 @@ impl AttachmentService {
                 "file"
             };
             let mut expansion = Vec::new();
-            let mut disposition = SlotDisposition::Ready;
             let mut manifest = AttachmentManifest {
                 attachment_id: s.id.clone(),
                 source_node_id: s.source_node_id.clone(),
@@ -965,79 +965,77 @@ impl AttachmentService {
                 result.manifest.push(manifest);
                 continue;
             }
-            if !s.active || excluded_set.contains(s.id.as_str()) {
-                manifest.state = "excluded".into();
-                let reason = if excluded_set.contains(s.id.as_str()) {
-                    "request raw-byte limit"
-                } else {
-                    match s.reason.as_deref() {
-                        Some("context_replacement_reported") => "context_replacement",
-                        Some(reason) => reason,
-                        None => "previously excluded",
-                    }
-                };
-                let notice = if s.detached {
-                    format!(
-                        "Shellboy attachment exclusion v1: {}",
-                        exclusion_notice(&s, thread_id, reason)
-                    )
-                } else {
-                    format!(
-                        "Attachment excluded from sending: {} ({reason}); reattach its path to include it again",
-                        s.path.display()
-                    )
-                };
-                result.notices.push(notice.clone());
-                if s.detached {
-                    expansion.push(json!({"type":"input_text","text":notice}));
-                } else if excluded_set.contains(s.id.as_str()) {
-                    result.status.push((None, format!(
+            match &disposition {
+                SlotDisposition::SavedExclusion | SlotDisposition::BudgetExclusion => {
+                    manifest.state = "excluded".into();
+                    let budget = matches!(disposition, SlotDisposition::BudgetExclusion);
+                    let reason = if budget {
+                        result.excluded_ids.push(s.id.clone());
+                        "request raw-byte limit"
+                    } else {
+                        match s.reason.as_deref() {
+                            Some("context_replacement_reported") => "context_replacement",
+                            Some(reason) => reason,
+                            None => "previously excluded",
+                        }
+                    };
+                    let notice = if s.detached {
+                        format!(
+                            "Shellboy attachment exclusion v1: {}",
+                            exclusion_notice(&s, thread_id, reason)
+                        )
+                    } else {
+                        format!(
+                            "Attachment excluded from sending: {} ({reason}); reattach its path to include it again",
+                            s.path.display()
+                        )
+                    };
+                    result.notices.push(notice.clone());
+                    if s.detached {
+                        expansion.push(json!({"type":"input_text","text":notice}));
+                    } else if budget {
+                        result.status.push((None, format!(
                         "Attachment excluded from sending: id={} source={} ({reason}); reattach its path to include it again",
                         s.id, s.source_node_id
-                    )));
+                    ));
+                    }
                 }
-            } else {
-                let evidence = observed.get(&s.path);
-                let observation = evidence.and_then(|result| result.as_ref().ok());
-                disposition = s.disposition(observation);
-                match disposition {
-                    SlotDisposition::Ready | SlotDisposition::Changed => {
-                        let content = observation.expect("observed slot");
-                        manifest.raw_size = Some(content.raw_size);
-                        manifest.content_hash = Some(content.hash.clone());
-                        manifest.mime_type = content.mime.map(str::to_owned);
-                        if disposition == SlotDisposition::Changed {
-                            manifest.omission_reason = Some(OmissionReason::AttachmentChanged);
-                            manifest.state = "observed".into();
-                            manifest.changed = true;
+                SlotDisposition::Eligible | SlotDisposition::Changed => {
+                    let content = &observed[&s.path];
+                    manifest.raw_size = Some(content.raw_size);
+                    manifest.content_hash = Some(content.hash.clone());
+                    manifest.mime_type = content.mime.map(str::to_owned);
+                    if matches!(disposition, SlotDisposition::Changed) {
+                        manifest.state = "observed".into();
+                        manifest.changed = true;
+                        manifest.omission_reason = Some(OmissionReason::AttachmentChanged);
+                    } else {
+                        let content_bytes = &encoded[&s.path];
+                        let data = format!("data:{};base64,{}", content.mime.expect("sendable format"), content_bytes.base64);
+                        expansion.push(if s.kind == AttachmentKind::Image {
+                            json!({"type":"input_image","image_url":data,"detail":"auto"})
                         } else {
-                            let content_bytes = &encoded[&s.path];
-                            let data = format!(
-                                "data:{};base64,{}",
-                                content.mime.expect("sendable format"),
-                                content_bytes.base64
-                            );
-                            expansion.push(if s.kind==AttachmentKind::Image{json!({"type":"input_image","image_url":data,"detail":"auto"})}else{json!({"type":"input_file","filename":s.filename(),"file_data":data})});
-                            result._resources.push(content_bytes.clone());
-                        }
+                            json!({"type":"input_file","filename":s.filename(),"file_data":data})
+                        });
+                        result._resources.push(content_bytes.clone());
                     }
-                    SlotDisposition::Unsupported | SlotDisposition::Unavailable => {
-                        let error = if disposition == SlotDisposition::Unsupported {
-                            UNSUPPORTED_FORMAT_ERROR
-                        } else {
-                            evidence
-                                .filter(|_| !s.unreadable_at_attach)
-                                .and_then(|result| result.as_ref().err())
-                                .map_or("Attachment was unreadable when attached", String::as_str)
-                        };
-                        manifest.state = "unavailable".into();
-                        manifest.omission_reason = Some(OmissionReason::AttachmentUnavailable);
-                        manifest.error = Some(error.to_owned());
-                        result.notices.push(format!(
-                            "Attachment unavailable: {} ({error}); inspect the saved selection with shellboy attachment list --thread {thread_id}",
-                            s.path.display()
-                        ));
-                    }
+                }
+                SlotDisposition::Unsupported | SlotDisposition::Unavailable(_) => {
+                    let error = match &disposition {
+                        SlotDisposition::Unsupported => UNSUPPORTED_FORMAT_ERROR,
+                        SlotDisposition::Unavailable(error) => error
+                            .as_deref()
+                            .unwrap_or("Attachment was unreadable when attached"),
+                        _ => unreachable!("unavailable disposition"),
+                    };
+                    manifest.state = "unavailable".into();
+                    manifest.omission_reason = Some(OmissionReason::AttachmentUnavailable);
+                    manifest.error = Some(error.to_owned());
+                    let notice = format!(
+                        "Attachment unavailable: {} ({error}); inspect the saved selection with shellboy attachment list --thread {thread_id}",
+                        s.path.display()
+                    );
+                    result.notices.push(notice);
                 }
             }
             if manifest.first_inclusion && !s.detached {

@@ -1092,6 +1092,53 @@ async fn references_require_provenance_and_preserve_order_before_preparation() {
 }
 
 #[tokio::test]
+async fn replay_preserves_order_and_omissions_for_slots_from_one_source() {
+    let f = Fixture::new(Config::default()).await;
+    let names = ["last.txt", "first.txt", "middle.txt"];
+    for name in names {
+        std::fs::write(f.path.join(name), name).unwrap();
+    }
+    let plan = f
+        .service
+        .plan_add(
+            "thread",
+            names
+                .into_iter()
+                .map(|name| AttachmentInput {
+                    path: name.into(),
+                    kind: AttachmentKind::File,
+                })
+                .collect(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let added = f.register(plan).await.unwrap();
+    std::fs::write(f.path.join(names[0]), b"changed").unwrap();
+    std::fs::remove_file(f.path.join(names[1])).unwrap();
+    let prepared = f.prepare().await;
+    assert!(prepared.excluded_ids.is_empty());
+    assert_eq!(prepared.placements.len(), names.len());
+    for (index, (placement, attachment)) in prepared.placements.iter().zip(added).enumerate() {
+        assert_eq!(placement.attachment_id, attachment.attachment_id);
+        assert_eq!(placement.source_node_id, attachment.source_node_id);
+        assert_eq!(placement.source_element_index, index + 1);
+        assert_eq!(
+            placement
+                .content
+                .iter()
+                .any(|part| part["type"] == "input_file"),
+            index == 2
+        );
+    }
+    assert!(prepared.manifest[0].changed);
+    assert_eq!(prepared.manifest[1].state, "unavailable");
+    assert_eq!(prepared.manifest[2].state, "ready");
+    drop(prepared);
+    f.db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn same_path_new_id_records_new_bytes_before_either_slot_sends() {
     let f = Fixture::new(Config::default()).await;
     f.add("same.txt", b"first").await;
