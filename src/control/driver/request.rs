@@ -93,7 +93,7 @@ pub(super) async fn prepare_attempt(
         }
         (request, tags) = prepare_request(snapshot, instruction_body, &mut prepared, tail)?;
         model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
-        replacement.append_notice(&mut request, &mut tags);
+        replacement.insert_notice(&mut request, &mut tags, prepared.sent_suffix.len() + usize::from(tail.is_some()));
         cut = replacement::Cut::for_request(snapshot, client, &request);
     } else if prepared.manifest.iter().any(|entry| entry.state == "ready") && let Some(cut) = &cut && let Some(baseline) = replacement::Baseline::read(control, &snapshot.thread).await? {
         *candidates = baseline.candidates(cut, &request, &prepared);
