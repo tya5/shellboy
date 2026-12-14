@@ -20,7 +20,7 @@ SELECT substr(COALESCE(json_extract(CASE WHEN c.type='object' THEN c.value ELSE 
  AND json_extract(CASE WHEN c.type='object' THEN c.value ELSE '{}' END,'$.type') IN ('output_text','refusal') LIMIT 64";
 
 fn error(e: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("Latest Thread message observation failed: {e}"))
+    crate::storage::sqlite_api_error(&e, format!("Latest Thread message observation failed: {e}"))
 }
 // Canonical wrappers use unlimited source/scalar bounds. Display callers share
 // one finite allowance for both payload walks and the copied sender JSON.

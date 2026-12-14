@@ -36,7 +36,7 @@ fn invalid(message: &str) -> ApiError {
     ApiError::new(ErrorCode::InvalidArgument, message)
 }
 fn error(e: rusqlite::Error) -> ApiError {
-    crate::storage::save_error(format!("saved readback failed: {e}"))
+    crate::storage::sqlite_api_error(&e, format!("saved readback failed: {e}"))
 }
 fn limit(n: u32) -> Result<(), ApiError> {
     if (1..=200).contains(&n) {
