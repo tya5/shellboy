@@ -1105,7 +1105,11 @@ async fn recover_with_observation(
                 save_received_failure(&tx, &snapshot.turn, &body)?;
             }
             let kept = reply_clock.keep_commentary(&tx, &snapshot.thread, None, Some(&snapshot.run), Some(&snapshot.turn))?;
-            tx.commit()?;
+            if let Some(attempt) = settled_delegated.as_deref() {
+                reply_clock.commit_terminal_attempt(tx, &snapshot.thread, attempt)?;
+            } else {
+                tx.commit()?;
+            }
             let kept: Vec<_> = kept.into_iter().collect();
             reply_clock.publish_terminal(db, [snapshot.thread.as_str()], None, None, vec![snapshot.thread.as_str()], Some(&snapshot.thread), &kept,
                 settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None);
