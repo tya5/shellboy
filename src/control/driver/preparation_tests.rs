@@ -272,6 +272,7 @@ async fn human_acceptance_between_next_and_prepare_refreshes_source_before_http(
         &mut prepared,
         &mut input,
         &mut Vec::new(),
+        None,
     )
     .unwrap();
     let manifest = prepared.manifest.clone();
@@ -649,6 +650,7 @@ async fn adoption_selection_conflict_rolls_back_without_entering_recovery() {
         &mut prepared,
         &mut input,
         &mut Vec::new(),
+        None,
     )
     .unwrap();
     let thread = accepted.thread_id.clone();
@@ -2105,7 +2107,7 @@ async fn admitted_attempt_records_the_exact_sent_body_bytes_by_source() {
         ..Default::default()
     };
     let (mut request, tags) =
-        super::request::prepare_request(&snapshot, Some(&instructions), &mut prepared, None)
+        super::request::prepare_request(&snapshot, Some(&instructions), &mut prepared, None, None)
             .unwrap();
     model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
     let client = HttpModelClient::new(control.store.config.connections["fixture"].clone()).unwrap();
