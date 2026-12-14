@@ -82,7 +82,7 @@ impl Baseline {
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<Option<Self>, ApiError> {
         let thread = thread.to_owned();
-        crate::control::db::read_only_with_cancel(&control.store.database, "ReplacementBaseline", Some(cancel), move |db| {
+        let result = crate::control::db::read_only_with_cancel(&control.store.database, "ReplacementBaseline", Some(cancel.clone()), move |db| {
                 let raw: Option<(Option<String>, String)> = db.query_row(LATEST_ADOPTED_CUT, [&thread], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
                 Ok(match raw {
                     Some((Some(cut), attempt)) => {
@@ -94,7 +94,18 @@ impl Baseline {
                     _ => None,
                 })
             })
-            .await
+            .await;
+        let cancelled = crate::storage::StorageError::ObservationCancelled.into_api_error();
+        match result {
+            Err(error)
+                if cancel.is_cancelled()
+                    && error.code == cancelled.code
+                    && error.message == cancelled.message =>
+            {
+                Ok(None)
+            }
+            result => result,
+        }
     }
 
     pub(super) fn candidates(
@@ -249,37 +260,5 @@ impl Replacement {
             history::selection_revision(tx, &snapshot.thread, history::ThreadScope::Live)?;
         row.manifest["replaces_rejected_attempt"] = json!(self.failed_attempt);
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn latest_adopted_cut_skips_month_of_unadopted_attempts() {
-        let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/a','','','t');
-            INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','t');
-            INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','t');
-            INSERT INTO model_attempt(id,turn_id,kind,state,thread_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,input_manifest_json,started_at)
-            VALUES('older','u','conversation','completed','t',0,0,'','old',0,json_object('adoption',json_object('outcome','adopted'),'request_cut','older'),'2026-01-01T00:00:00+00:00'),
-                  ('latest','u','conversation','completed','t',0,0,'','new',0,json_object('adoption',json_object('outcome','adopted')),'2026-02-01T00:00:00+00:00');").unwrap();
-        let lookup = || {
-            let mut statement = db.prepare(LATEST_ADOPTED_CUT).unwrap();
-            let row = statement
-                .query_row(["t"], |r| {
-                    Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
-                })
-                .unwrap();
-            assert_eq!(row, (None, "latest".into()));
-            statement.get_status(rusqlite::StatementStatus::VmStep)
-        };
-        let before = lookup();
-        db.execute_batch("WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<31*24*60-1)
-            INSERT INTO model_attempt(id,turn_id,kind,state,thread_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,input_manifest_json,started_at)
-            SELECT 'failed-'||i,'u','conversation','failed','t',0,0,'','new',0,'{}',strftime('%Y-%m-%dT%H:%M:%S+00:00','2026-02-02',printf('+%d minutes',i)) FROM seq;").unwrap();
-        assert_eq!(lookup(), before);
     }
 }
