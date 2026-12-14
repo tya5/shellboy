@@ -88,6 +88,8 @@ fn deliver(
     assert!(sender.try_send_batch(actions).is_empty());
 }
 // The real UI keeps consuming bounded updates while the model is in flight.
+// A missing request is reported with what the UI was told and what the owner
+// had saved, so a failure names the stalled step instead of only the wait.
 async fn request_with_ui(
     requests: &mut mpsc::Receiver<Request>,
     incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
@@ -95,15 +97,19 @@ async fn request_with_ui(
     sender: &shellboy_tui::action_channel::ActionSender<
         shellboy::client_operation::ClientOperation,
     >,
+    control: &Control,
 ) -> Request {
     let mut recent = std::collections::VecDeque::new();
     let result = crate::test_watchdog::wait_for_condition("request with ui", async || {
         while let Ok(update) = incoming.try_recv() {
-            if let UiUpdate::Status { text, .. } = &update {
+            // Activity snapshots are polled and carry no outcome of a command.
+            if !matches!(update, UiUpdate::Activity { .. }) {
                 if recent.len() == 8 {
                     recent.pop_front();
                 }
-                recent.push_back(text.clone());
+                let mut text = format!("{update:?}");
+                text.truncate(240);
+                recent.push_back(text);
             }
             ui.apply(update);
             deliver(sender, ui.take_deferred_actions());
@@ -116,9 +122,24 @@ async fn request_with_ui(
         None
     })
     .await;
-    result.unwrap_or_else(|_| {
-        panic!("missing model request while UI stayed active; recent status: {recent:?}")
-    })
+    let Ok(request) = result else {
+        let saved = control
+            .store
+            .database
+            .call(|db| {
+                let mut statement = db.prepare(
+                    "SELECT u.state||' generation '||u.generation||' of Run '||r.state FROM turn u JOIN run r ON r.id=u.run_id",
+                )?;
+                Ok(statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?)
+            })
+            .await;
+        panic!(
+            "missing model request while UI stayed active; recent non-Activity updates: {recent:?}; saved Turns: {saved:?}"
+        );
+    };
+    request
 }
 async fn phase(
     incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
@@ -314,7 +335,8 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                 );
             }
             RecoveryRoute::Retry | RecoveryRoute::NewInstruction => {
-                let mut next = request_with_ui(&mut requests, &incoming, &mut ui, &sender).await;
+                let mut next =
+                    request_with_ui(&mut requests, &incoming, &mut ui, &sender, &control).await;
                 let (failure_note, last_reason) = if matches!(route, RecoveryRoute::Retry) {
                     next.reply.send((500,json!({"error":{"code":"fixture_again","message":"second recovery failure"}}))).unwrap();
                     let again =
@@ -327,7 +349,8 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                     ui.insert("/retry", false);
                     let actions = enter(&mut ui);
                     deliver(&sender, actions);
-                    next = request_with_ui(&mut requests, &incoming, &mut ui, &sender).await;
+                    next =
+                        request_with_ui(&mut requests, &incoming, &mut ui, &sender, &control).await;
                     match ui_config.ui.language {
                         shellboy::shared::startup::UiLanguage::Ja => {
                             ("記録したモデル失敗2件", "second recovery failure")
@@ -503,7 +526,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     ui.insert("three ordered tool calls", false);
     let actions = enter(&mut ui);
     deliver(&sender, actions);
-    let first = request_with_ui(&mut requests, &incoming, &mut ui, &sender).await;
+    let first = request_with_ui(&mut requests, &incoming, &mut ui, &sender, &control).await;
     let calls=[("one","printf one"),("two","tail -f /dev/null"),("three","printf MUST_NOT_RUN")].into_iter().map(|(id,command)|json!({"type":"function_call","id":format!("item-{id}"),"call_id":id,"name":"shell","arguments":json!({"command":command}).to_string()})).collect::<Vec<_>>();
     first
         .reply
@@ -554,7 +577,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
             execution_id,
         }],
     );
-    let next = request_with_ui(&mut requests, &incoming, &mut ui, &sender).await;
+    let next = request_with_ui(&mut requests, &incoming, &mut ui, &sender, &control).await;
     assert!(next.body.to_string().contains("cancelled"));
     let outputs = next.body["input"]
         .as_array()
