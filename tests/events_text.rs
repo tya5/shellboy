@@ -1050,9 +1050,7 @@ async fn published_reply_settles_as_same_id_commentary_after_tool_call() {
             end: final_text.chars().count() as u64,
             sha256: Sha256::digest(final_text).iter().map(|byte| format!("{byte:02x}")).collect(),
         };
-        let extended = format!("{final_text} successfully");
-        let mut result = answer("Contradictory terminal first part");
-        result["output"][0]["content"].as_array_mut().unwrap().push(json!({"type":"output_text","text":"ok successfully"}));
+        let mut result = answer("Tool finished with status: "); // Terminal omitted the second painted part.
         result["output"][0]["id"] = json!("answer-item");
         let mut later = answer("Later public item")["output"][0].clone();
         later["id"] = json!("later-item");
@@ -1067,7 +1065,7 @@ async fn published_reply_settles_as_same_id_commentary_after_tool_call() {
         let position = items.iter().position(|node| node["node_id"] == next_id).unwrap();
         let later_id = items[position + 1]["node_id"].as_str().unwrap();
         assert_eq!(later_id, committed["tail_node_id"]);
-        for (id, text) in [(next_id, extended.as_str()), (later_id, "Later public item")] {
+        for (id, text) in [(next_id, final_text), (later_id, "Later public item")] {
             let painted = PaintedReply {
                 instance_id: live_after_tool["instance_id"].as_str().unwrap().to_owned(),
                 thread_id: thread.clone(), reply_id: id.to_owned(), start: 0,
@@ -1110,6 +1108,84 @@ async fn unqualified_responses_text_waits_for_terminal_history() {
         assert!(!history.contains("unqualified") && !history.contains("missing part index"));
         fixture.close().await;
     }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn long_published_reply_retains_a_readable_same_id_row_and_terminal_overflow() {
+    use crate::runtime_features::request;
+    use sha2::{Digest, Sha256};
+    use shellboy::protocol::{ConversationObserveArgs, PaintedReply};
+
+    bounded("long published reply retains same-id display", async {
+        let mut fixture = Fixture::new().await;
+        let control = fixture.control.clone();
+        let thread = thread(&control).await;
+        send(&control, &thread, "go").await;
+        let provider = fixture.next_request().await;
+        let mut at = cursor(&poll(&control, None, &[&thread], 0).await);
+        let observe = |painted: Option<PaintedReply>, anchor_offset| {
+            Command::ConversationObserve(ConversationObserveArgs {
+                display: Some(shellboy::protocol::SelectedDisplayArgs { anchor_offset }),
+                thread_id: thread.clone(),
+                observe_node_ids: Vec::new(),
+                ordinal: None,
+                node_id: painted.as_ref().map(|painted| painted.reply_id.clone()),
+                expect_node_id: None,
+                before: 3,
+                after: if painted.is_some() { 1 } else { 0 },
+                painted,
+            })
+        };
+        let piece = "a".repeat(32 * 1024);
+        for n in 0..24 {
+            provider.delta(&piece);
+            read_text(&control, &mut at, &thread, n * piece.len() as u64, &piece).await;
+        }
+        let tail = "PAINTED END";
+        provider.delta(tail);
+        read_text(&control, &mut at, &thread, 24 * piece.len() as u64, tail).await;
+        let live = request(&control, observe(None, None)).await;
+        let reply_id = live["live"]["reply_id"].as_str().unwrap().to_owned();
+        let painted = PaintedReply {
+            instance_id: live["instance_id"].as_str().unwrap().to_owned(),
+            thread_id: thread.clone(),
+            reply_id: reply_id.clone(),
+            start: 24 * piece.len() as u64,
+            end: (24 * piece.len() + tail.len()) as u64,
+            sha256: Sha256::digest(tail)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        };
+        provider.complete(&format!(
+            "{}{tail}{}OVERFLOW END",
+            piece.repeat(24),
+            "z".repeat(384 * 1024)
+        ));
+        settled(&control, &thread).await;
+        let committed = request(
+            &control,
+            observe(Some(painted), Some(24 * piece.len() as u64)),
+        )
+        .await;
+        assert_eq!(committed["painted"]["state"], "saved");
+        let rows = committed["window"]["items"].as_array().unwrap();
+        let index = rows
+            .iter()
+            .position(|item| item["node_id"] == reply_id)
+            .unwrap();
+        assert_eq!(rows[index + 1]["node_id"], committed["tail_node_id"]);
+        let display = committed["display"].as_array().unwrap();
+        assert!(display[index]["text"].as_str().unwrap().contains(tail));
+        assert!(
+            display[index + 1]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("OVERFLOW END")
+        );
+        fixture.close().await;
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

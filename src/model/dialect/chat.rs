@@ -385,46 +385,22 @@ impl Chat {
         if self.order.is_empty() && self.usage_chunks_without_choices > 0 {
             output.push(json!({"type":"message","role":"assistant","status":status,"content":[],"chat_completions":facts}));
         }
-        for boundary in &self.order {
-            let index = match boundary {
-                OutputBoundary::Text(segment) => {
-                    output.push(json!({"type":"message","role":"assistant","status":status,"content":[self.content[*segment]],"chat_completions":facts}));
-                    continue;
+        let mut order = self.order.iter().peekable();
+        let mut tools = Vec::new();
+        while let Some(boundary) = order.next() {
+            if let OutputBoundary::Tool(index) = boundary {
+                tools.push(*index);
+                while let Some(OutputBoundary::Tool(index)) = order.peek() {
+                    tools.push(*index);
+                    order.next();
                 }
-                OutputBoundary::Tool(index) => index,
-            };
-            let call = &self.calls[index];
-            if call.name.is_empty() {
-                return Err(protocol("Incomplete Chat tool identity"));
+                tools.sort_unstable();
+                for index in tools.drain(..) {
+                    emit_chat_tool(self, index, status, &facts, id_seed.as_deref(), &mut output)?;
+                }
+            } else if let OutputBoundary::Text(segment) = boundary {
+                output.push(json!({"type":"message","role":"assistant","status":status,"content":[self.content[*segment]],"chat_completions":facts}));
             }
-            let synthesized = call.id.is_empty();
-            let id = if synthesized {
-                let mut seed = id_seed
-                    .as_ref()
-                    .expect("missing-id seed")
-                    .as_bytes()
-                    .to_vec();
-                seed.extend_from_slice(&index.to_be_bytes());
-                format!("call_sb_{}", &crate::digest::sha256_hex(seed)[..48])
-            } else {
-                call.id.clone()
-            };
-            let mut call_facts = facts.clone();
-            call_facts["index"] = json!(index);
-            call_facts["id_synthesized"] = json!(synthesized);
-            call_facts["original_id"] = if call.id_reported {
-                json!(call.id)
-            } else {
-                Value::Null
-            };
-            call_facts["id_reported"] = json!(call.id_reported);
-            call_facts["id_source"] = json!(if synthesized {
-                "sha256_response_id_index"
-            } else {
-                "provider"
-            });
-            call_facts["repeated_full_name_deltas"] = json!(call.repeated_full_names);
-            output.push(json!({"type":"function_call","status":status,"call_id":id,"name":call.name,"arguments":call.arguments,"chat_completions":call_facts}));
         }
         let mut raw = json!({"status":if matches!(reason,"stop"|"tool_calls"){"completed"}else{"incomplete"},"output":output,"api":"chat_completions","finish_reason":reason,"chat_completions":facts});
         if let Some(id) = &self.id {
@@ -435,6 +411,45 @@ impl Chat {
         }
         Ok(raw)
     }
+}
+
+fn emit_chat_tool(
+    chat: &Chat,
+    index: u64,
+    status: &str,
+    facts: &Value,
+    id_seed: Option<&str>,
+    output: &mut Vec<Value>,
+) -> Result<(), ModelError> {
+    let call = &chat.calls[&index];
+    if call.name.is_empty() {
+        return Err(protocol("Incomplete Chat tool identity"));
+    }
+    let synthesized = call.id.is_empty();
+    let id = if synthesized {
+        let mut seed = id_seed.expect("missing-id seed").as_bytes().to_vec();
+        seed.extend_from_slice(&index.to_be_bytes());
+        format!("call_sb_{}", &crate::digest::sha256_hex(seed)[..48])
+    } else {
+        call.id.clone()
+    };
+    let mut call_facts = facts.clone();
+    call_facts["index"] = json!(index);
+    call_facts["id_synthesized"] = json!(synthesized);
+    call_facts["original_id"] = if call.id_reported {
+        json!(call.id)
+    } else {
+        Value::Null
+    };
+    call_facts["id_reported"] = json!(call.id_reported);
+    call_facts["id_source"] = json!(if synthesized {
+        "sha256_response_id_index"
+    } else {
+        "provider"
+    });
+    call_facts["repeated_full_name_deltas"] = json!(call.repeated_full_names);
+    output.push(json!({"type":"function_call","status":status,"call_id":id,"name":call.name,"arguments":call.arguments,"chat_completions":call_facts}));
+    Ok(())
 }
 
 pub(super) fn decode_json(raw: Value) -> Result<Value, ModelError> {

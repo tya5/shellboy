@@ -1936,10 +1936,25 @@ mod cancel_tests {
             .unwrap()
             .unwrap();
         provider.send(json!({"status":"failed", "error":{"code":"invalid_request_error", "message":"synthetic recovery"}})).unwrap();
-        let recovery = watchdog("selected execution exposes committed recovery", pending)
-            .await
-            .unwrap()
-            .unwrap();
+        let execution_page = |pending: tokio::task::JoinHandle<Value>| async {
+            let mut page = pending.await.unwrap();
+            // An ordinary change can win the first wait before the writer commits recovery.
+            while page.get("execution_change").is_none() {
+                assert_eq!(page["status"], "changed", "{page}");
+                page = rpc(
+                    &control,
+                    wait(&page["change_cursor"], WATCHDOG.as_secs() * 2_000),
+                )
+                .await;
+            }
+            page
+        };
+        let recovery = watchdog(
+            "selected execution exposes committed recovery",
+            execution_page(pending),
+        )
+        .await
+        .unwrap();
         let recovering = &recovery["execution_change"]["execution"];
         assert_eq!(recovering["run_id"], running["run_id"], "{recovery}");
         assert_eq!(recovering["turn_id"], running["turn_id"]);
@@ -2053,9 +2068,8 @@ mod cancel_tests {
             .unwrap()
             .unwrap();
         provider.send(json!({"status":"failed", "error":{"code":"invalid_request_error", "message":"x".repeat(12 * 1024)}})).unwrap();
-        let lost = watchdog("oversize recovery is a scoped gap", pending)
+        let lost = watchdog("oversize recovery is a scoped gap", execution_page(pending))
             .await
-            .unwrap()
             .unwrap();
         assert_eq!(
             lost["execution_change"],

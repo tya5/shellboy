@@ -1344,6 +1344,10 @@ pub(super) fn published_commentary(text: &str) -> Value {
     json!({"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":text}]})
 }
 
+pub(super) fn adopted_reply_payload(text: &str, epoch: i64) -> Value {
+    json!({"output":[published_commentary(text)],"reasoning_epoch":epoch})
+}
+
 fn publish_saved_tail(
     clock: &super::ChangeClock,
     db: &rusqlite::Connection,

@@ -66,13 +66,15 @@ pub(super) struct PublishedPart {
     pub text: String,
 }
 
-// This budget reserves space for the saved commentary envelope and per-part
-// bookkeeping, independently of the smaller, evictable wire delivery ring.
-const LIVE_REPLY_SOURCE_BYTES: usize = crate::history::items::NODE_SOURCE_BYTES;
-const LIVE_REPLY_ENVELOPE_BYTES: usize = 1024;
-const LIVE_REPLY_PART_BYTES: usize = 1280;
+// Charge text against the same canonical payload used by the writer. The
+// wider of the two concrete envelopes covers either terminal disposition.
+pub(super) fn reply_source_room(attempt: &str) -> usize {
+    let kept = serde_json::json!({"output":[super::driver::published_commentary("")],"unadopted_attempt_id":attempt});
+    let adopted = super::driver::adopted_reply_payload("", i64::MIN);
+    crate::history::items::NODE_SOURCE_BYTES - kept.to_string().len().max(adopted.to_string().len())
+}
 
-fn admitted_prefix(text: &str, room: usize) -> (usize, usize) {
+pub(super) fn admitted_prefix(text: &str, room: usize) -> (usize, usize) {
     let mut bytes = 0;
     for (offset, ch) in text.char_indices() {
         let encoded = match ch {
@@ -1163,7 +1165,7 @@ impl ChangeClock {
                 placement_seq: seq,
                 placement,
                 published_parts: Vec::new(),
-                published_charge: LIVE_REPLY_ENVELOPE_BYTES,
+                published_charge: 0,
                 text_closed: false,
                 sealed: false,
             },
@@ -1733,8 +1735,7 @@ impl ChangeClock {
                     Some(part) if !item.follows(&part.item) => return false,
                     _ => true,
                 };
-                let charge = if next { LIVE_REPLY_PART_BYTES } else { 0 };
-                let room = LIVE_REPLY_SOURCE_BYTES.saturating_sub(permit.published_charge + charge);
+                let room = reply_source_room(attempt).saturating_sub(permit.published_charge);
                 let (end, bytes) = admitted_prefix(text, room);
                 permit.text_closed = end != text.len();
                 if end == 0 {
@@ -1747,7 +1748,7 @@ impl ChangeClock {
                     });
                 }
                 let text = &text[..end];
-                permit.published_charge += charge + bytes;
+                permit.published_charge += bytes;
                 let index = permit.published_parts.len() - 1;
                 let part = &mut permit.published_parts[index].text;
                 published = Some((index, part.len()));
@@ -3107,31 +3108,6 @@ mod tests {
 
         drop(producer);
         assert!(clock.snapshot(&[], true, false).1.is_empty());
-    }
-
-    #[test]
-    fn public_prefix_uses_the_writer_source_budget_not_the_delivery_ring() {
-        let clock = ChangeClock::new(Wakes::default());
-        clock.reserve_reply("thread", "run", "turn", "attempt", "reply".into());
-        let producer = clock.live_text_guard("thread", "attempt");
-        let first = "A".repeat(MAX_ATTEMPT_TEXT_BYTES * 2);
-        assert!(producer.record(0, &first, false));
-        let room = LIVE_REPLY_SOURCE_BYTES
-            - LIVE_REPLY_ENVELOPE_BYTES
-            - LIVE_REPLY_PART_BYTES
-            - first.len();
-        assert!(producer.record(first.len() as u64, &"B".repeat(room + 1), false));
-        assert!(!producer.record((first.len() + room) as u64, "C", false));
-        let terminal = clock
-            .seal_reply("thread", Some("attempt"), None, None)
-            .unwrap();
-        assert_eq!(terminal.parts[0].text.len(), first.len() + room);
-        assert!(terminal.parts[0].text.starts_with(&first));
-        assert!(
-            terminal.parts[0].text[first.len()..]
-                .bytes()
-                .all(|byte| byte == b'B')
-        );
     }
 
     #[test]

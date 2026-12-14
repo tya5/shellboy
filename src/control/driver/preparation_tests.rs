@@ -3807,6 +3807,10 @@ async fn selected_reply_adoption_cut(limited: bool, large: bool) {
         " answer".into()
     };
     let mut raw = json!({"id":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"vi"},{"type":"output_text","text":"si"}]},{"type":"function_call","name":"shell","call_id":"call-proof","arguments":"{\"command\":\"echo proof\"}"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":format!("ble{suffix}")}]}]});
+    if large {
+        raw["output"][0]["content"] =
+            json!([{"type":"output_text","text":format!("visible{suffix}")}]);
+    }
     let response = if limited {
         raw["status"] = json!("incomplete");
         let mut failure =
