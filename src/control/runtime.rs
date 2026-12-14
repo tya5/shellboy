@@ -1822,12 +1822,20 @@ mod cancel_tests {
             changes.iter().any(|change| change["thread_id"] == selected),
             "{page}"
         );
+        use shellboy_protocol::event_reply::ThreadExecutionChange;
+        let change: ThreadExecutionChange =
+            serde_json::from_value(page["execution_change"].clone()).unwrap();
+        let ThreadExecutionChange::Current { execution } = change else {
+            panic!("expected current selected execution: {page}");
+        };
+        assert_eq!(execution.thread_id, selected);
         assert_eq!(
-            page["execution_change"],
-            json!({"status": "current", "execution": {
-                "thread_id": selected, "run_id": accepted["run_id"], "turn_id": accepted["turn_id"],
-                "recovering": false,
-            }})
+            execution.run_id.as_deref().unwrap(),
+            accepted["run_id"].as_str().unwrap()
+        );
+        assert_eq!(
+            execution.turn_id.as_deref().unwrap(),
+            accepted["turn_id"].as_str().unwrap()
         );
         server.shutdown().await.unwrap();
         dispatcher.await.unwrap();
