@@ -333,32 +333,69 @@ impl PreparedAttachments {
 
     pub(crate) fn status_parts(&self) -> Vec<Value> {
         let mut result = StatusNotice::default();
-        for (_, text) in &self.status { result.push(text.clone()); }
+        for (_, text) in &self.status {
+            result.push(text.clone());
+        }
         result.finish()
     }
 
     /// Project a provider rejection from the same qualified bytes and pins.
     /// No file is observed or reclassified between the rejected send and this cut.
     pub(crate) fn project_rejection(&self, rejected: &[(String, Value)]) -> Self {
-        let fact = |id: &str| rejected.iter().find_map(|(key, fact)| (key == id).then_some(fact));
-        let placements = self.placements.iter().map(|p| {
-            if let Some(omission) = fact(&p.attachment_id) {
-                PreparedPlacement { attachment_id: p.attachment_id.clone(), source_node_id: p.source_node_id.clone(), source_element_index: p.source_element_index, content: vec![crate::omitted_content::render(omission)], detached: p.detached }
-            } else { p.clone() }
-        }).collect();
-        let manifest = self.manifest.iter().cloned().map(|mut row| {
-            if fact(&row.attachment_id).is_some() {
-                row.state = "excluded".into();
-                row.first_inclusion = false;
-            }
-            row.api_item_index = None;
-            row.api_content_index = None;
-            row.api_content_count = 0;
-            row
-        }).collect();
-        Self { thread_id: self.thread_id.clone(), selection_revision: self.selection_revision, placements,
-            notices: self.notices.clone(), status: self.status.iter().filter(|(id, _)| id.as_deref().is_none_or(|id| fact(id).is_none())).cloned().collect(),
-            sent_suffix: Vec::new(), excluded_ids: self.excluded_ids.clone(), manifest, _pins: self._pins.clone(), _resources: self._resources.clone() }
+        let fact = |id: &str| {
+            rejected
+                .iter()
+                .find_map(|(key, fact)| (key == id).then_some(fact))
+        };
+        let placements = self
+            .placements
+            .iter()
+            .map(|p| {
+                if let Some(omission) = fact(&p.attachment_id) {
+                    PreparedPlacement {
+                        attachment_id: p.attachment_id.clone(),
+                        source_node_id: p.source_node_id.clone(),
+                        source_element_index: p.source_element_index,
+                        content: vec![crate::omitted_content::render(omission)],
+                        detached: p.detached,
+                    }
+                } else {
+                    p.clone()
+                }
+            })
+            .collect();
+        let manifest = self
+            .manifest
+            .iter()
+            .cloned()
+            .map(|mut row| {
+                if fact(&row.attachment_id).is_some() {
+                    row.state = "excluded".into();
+                    row.first_inclusion = false;
+                }
+                row.api_item_index = None;
+                row.api_content_index = None;
+                row.api_content_count = 0;
+                row
+            })
+            .collect();
+        Self {
+            thread_id: self.thread_id.clone(),
+            selection_revision: self.selection_revision,
+            placements,
+            notices: self.notices.clone(),
+            status: self
+                .status
+                .iter()
+                .filter(|(id, _)| id.as_deref().is_none_or(|id| fact(id).is_none()))
+                .cloned()
+                .collect(),
+            sent_suffix: Vec::new(),
+            excluded_ids: self.excluded_ids.clone(),
+            manifest,
+            _pins: self._pins.clone(),
+            _resources: self._resources.clone(),
+        }
     }
 }
 impl std::fmt::Debug for PreparedAttachments {
@@ -628,13 +665,8 @@ impl AttachmentService {
         force_reload: bool,
         expected_revision: i64,
     ) -> Result<PreparedAttachments, ApiError> {
-        self.prepare_selected(
-            thread_id,
-            cancel,
-            force_reload,
-            Some(expected_revision),
-        )
-        .await
+        self.prepare_selected(thread_id, cancel, force_reload, Some(expected_revision))
+            .await
     }
     async fn prepare_selected(
         &self,
@@ -985,10 +1017,13 @@ impl AttachmentService {
                 }
             }
             if manifest.first_inclusion && !s.detached {
-                result.status.push((Some(s.id.clone()), format!(
-                    "Shellboy attachment first inclusion: id={} source={}",
-                    s.id, s.source_node_id
-                )));
+                result.status.push((
+                    Some(s.id.clone()),
+                    format!(
+                        "Shellboy attachment first inclusion: id={} source={}",
+                        s.id, s.source_node_id
+                    ),
+                ));
             }
             let mut content = Vec::new();
             if !s.detached {

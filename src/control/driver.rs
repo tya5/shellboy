@@ -373,7 +373,10 @@ async fn drive_inner(
         )
         .await;
         if let Ok(Execution::Finished {
-            attempt, outcome, context, ..
+            attempt,
+            outcome,
+            context,
+            ..
         }) = &result
             && let Err(failure) = outcome.as_ref()
             && model::dialect::request_rejection::classify(connection.api, &failure.error)
@@ -710,7 +713,9 @@ impl RequestCaller for ConversationCaller<'_, '_> {
             self.context_tail = Some(tail?);
         }
         let replacement_input = self.replacement_input.take();
-        if self.replacement.is_some() && replacement_input.is_none() { return Ok(None); }
+        if self.replacement.is_some() && replacement_input.is_none() {
+            return Ok(None);
+        }
         prepare_attempt(
             self.control,
             &mut self.snapshot,
