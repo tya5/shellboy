@@ -595,10 +595,6 @@ impl AttachmentService {
             return Err(cancelled());
         }
         let thread = thread_id.to_owned();
-        let instance = self.instance_id.clone();
-        // The lease exists before its rows: a failed or cancelled preparation releases them.
-        let pins = PinLease::new(&self.database);
-        let (prefix, insert) = (pins.prefix().to_owned(), pins.clone());
         let path = self.database.path().to_owned();
         let inspected_thread = thread.clone();
         let snapshot = crate::control::db::inspection_work_until(
@@ -620,8 +616,13 @@ impl AttachmentService {
             .filter(|slot| slot.active)
             .filter_map(|slot| slot.managed_id.clone())
             .collect();
-        let pinned = !managed.is_empty();
-        if pinned {
+        let pins = if managed.is_empty() {
+            None
+        } else {
+            // Hold the lease across writer admission and file observation.
+            let pins = PinLease::new(&self.database);
+            let (prefix, insert) = (pins.prefix().to_owned(), pins.clone());
+            let instance = self.instance_id.clone();
             self.database
                 .call(move |db| {
                     let _insert = insert;
@@ -634,8 +635,9 @@ impl AttachmentService {
                 })
                 .await
                 .map_err(storage_error)?;
-        }
-        let pins = Arc::new(pinned.then_some(pins));
+            Some(pins)
+        };
+        let pins = Arc::new(pins);
         self.prepare_snapshot(
             thread_id,
             cancel,
