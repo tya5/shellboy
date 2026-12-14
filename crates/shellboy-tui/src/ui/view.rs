@@ -777,9 +777,6 @@ impl<H: Host> ThreadView<H> {
     pub(super) fn draft_selection_revision(
         &self,
     ) -> Result<u64, crate::ui_update::ComposeHistoryRefusal> {
-        if self.thread_id.is_none() {
-            return Ok(0); // A new Thread has no saved selection precondition.
-        }
         self.reply_demand
             .lock()
             .expect("reply demand mutex")
@@ -787,7 +784,29 @@ impl<H: Host> ThreadView<H> {
     }
 
     pub fn draft_history_ready(&self) -> bool {
-        self.draft_selection_revision().is_ok()
+        self.thread_id.is_none() || self.draft_selection_revision().is_ok()
+    }
+
+    pub(super) fn qualifies_draft_basis(
+        &self,
+        read_revision: u64,
+        selection_revision: u64,
+    ) -> bool {
+        read_revision >= self.delivery_read_revision
+            && selection_revision >= self.selection_revision
+    }
+
+    pub(super) fn finish_draft_basis_read(
+        &self,
+        read_revision: u64,
+        selection_revision: u64,
+        ticket: Option<u64>,
+    ) {
+        if self.qualifies_draft_basis(read_revision, selection_revision) {
+            self.install_draft_basis(selection_revision, ticket);
+        } else {
+            self.fail_draft_basis(ticket);
+        }
     }
 
     pub(super) fn install_draft_basis(&self, revision: u64, ticket: Option<u64>) {
