@@ -3331,22 +3331,24 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
                     thread_id: thread,
                     reply_id: key.clone(),
                     start: 0,
-                    end: 1,
-                    sha256: crate::digest::sha256_hex(b"n"),
+                    end: "not selected".len() as u64,
+                    sha256: crate::digest::sha256_hex(b"not selected"),
                 }),
             }),
         ))
         .await
         .result
         .unwrap();
-    assert_eq!(cut["painted"]["state"], "not_kept");
-    assert!(
-        cut["window"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row["node_id"] != key && row["kind"] != "assistant_response")
-    );
+    assert_eq!(cut["painted"]["state"], "saved");
+    assert_eq!(cut["painted"]["window_matches"], true);
+    let replies: Vec<_> = cut["window"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["kind"] == "assistant_response")
+        .collect();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["node_id"], key);
     let window = control
         .request(Request::new(
             format!("{}:{}", owner.operation_epoch.current(), id()),
@@ -3361,10 +3363,10 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
         .await
         .result
         .unwrap();
-    assert_eq!(
-        window["placement"]["terminal"],
-        json!({"reply_id": key, "state": "not_kept"})
-    );
+    let placement = &window["placement"]["terminal"];
+    assert_eq!(placement["reply_id"], key);
+    assert_eq!(placement["state"], "saved");
+    assert_eq!(placement["position"], replies[0]["selection"]);
     close(control, owner).await;
 }
 
