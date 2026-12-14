@@ -1123,17 +1123,35 @@ async fn replay_preserves_order_and_omissions_for_slots_from_one_source() {
         assert_eq!(placement.attachment_id, attachment.attachment_id);
         assert_eq!(placement.source_node_id, attachment.source_node_id);
         assert_eq!(placement.source_element_index, index + 1);
-        assert_eq!(
-            placement
-                .content
-                .iter()
-                .any(|part| part["type"] == "input_file"),
-            index == 2
-        );
+        let files: Vec<_> = placement
+            .content
+            .iter()
+            .filter(|part| part["type"] == "input_file")
+            .collect();
+        if index == 2 {
+            assert_eq!(files.len(), 1);
+            assert_eq!(files[0]["filename"], names[index]);
+            assert_eq!(
+                files[0]["file_data"],
+                "data:text/plain;base64,bWlkZGxlLnR4dA=="
+            );
+        } else {
+            assert!(files.is_empty());
+            let fact: serde_json::Value = serde_json::from_str(
+                placement.content[0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("[Shellboy omitted content] ")
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(fact["ref"]["attachment_id"], attachment.attachment_id);
+            assert_eq!(
+                fact["reason"],
+                ["attachment_changed", "attachment_unavailable"][index]
+            );
+        }
     }
-    assert!(prepared.manifest[0].changed);
-    assert_eq!(prepared.manifest[1].state, "unavailable");
-    assert_eq!(prepared.manifest[2].state, "ready");
     drop(prepared);
     f.db.shutdown().await.unwrap();
 }
