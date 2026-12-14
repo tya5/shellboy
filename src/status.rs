@@ -258,6 +258,32 @@ impl WorkKind {
             Self::Turn => "turn",
         }
     }
+    fn states(self) -> &'static [&'static str] {
+        match self {
+            Self::Attempt => &[
+                "preparing",
+                "inflight",
+                "completed",
+                "failed",
+                "incomplete",
+                "cancelled",
+            ],
+            Self::Message => &["accepted", "held", "applied", "cancelled"],
+            Self::Run => &["live", "stopping", "completed", "stopped", "failed"],
+            Self::Shell => &[
+                "starting", "running", "stopping", "exited", "failed", "stopped",
+            ],
+            Self::Turn => &[
+                "preparing",
+                "running",
+                "waiting",
+                "recovery_wait",
+                "completed",
+                "stopped",
+                "failed",
+            ],
+        }
+    }
     fn terminal_states(self) -> &'static [&'static str] {
         match self {
             Self::Run | Self::Turn => &["completed", "stopped", "failed"],
@@ -615,6 +641,8 @@ fn encode_cursor(cursor: &Cursor) -> String {
     URL_SAFE_NO_PAD.encode(serde_json::to_vec(cursor).expect("status cursor"))
 }
 
+mod keys;
+
 /// The caller supplies an already-open read transaction. No DB/filesystem/API
 /// mutations, process liveness inspection, or other store observations occur.
 pub fn snapshot(
@@ -625,19 +653,6 @@ pub fn snapshot(
 ) -> Result<StatusSnapshot> {
     let scope = check_scope(db, args)?;
     let cursor = decode_cursor(args, instance, &scope.filter)?;
-    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8
-        | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
-    db.create_scalar_function("status_time_key", 1, flags, |ctx| {
-        let time: Option<String> = ctx.get(0)?;
-        time.as_deref()
-            .map(stamp)
-            .transpose()
-            .map(|time| time.map(time_key).unwrap_or_default())
-            .map_err(|err| {
-                rusqlite::Error::UserFunctionError(Box::new(std::io::Error::other(err.message)))
-            })
-    })
-    .map_err(sql)?;
     let kinds = [
         WorkKind::Attempt,
         WorkKind::Message,
@@ -698,16 +713,22 @@ pub fn snapshot(
         ),
     ];
     let pending_only = scope.states.is_empty() && !args.all && scope.ended_after.is_none();
-    let mut sources_sql = Vec::new();
+    let mut pages = Vec::new();
+    let mut watermarks = Vec::new();
+    let mut invalid = Vec::new();
     for (kind, (alias, id, from, thread, run, created, ended, updated)) in
         kinds.into_iter().zip(sources)
     {
+        if scope.ended_after.is_some() && kind != WorkKind::Run {
+            continue;
+        }
+        let secondary = if ended == "NULL" { updated } else { ended };
+        let source = keys::time(created);
+        let activity = keys::activity(&source, &keys::time(secondary));
         let mut predicate = String::new();
         if scope.ended_after.is_some() {
-            if kind != WorkKind::Run {
-                continue;
-            }
-            predicate.push_str(" AND r.ended_at IS NOT NULL AND status_time_key(r.ended_at) > :ended_after AND EXISTS (SELECT 1 FROM thread WHERE id=r.thread_id AND deleted_at IS NULL)");
+            let ended = keys::time(ended);
+            predicate.push_str(&format!(" AND r.ended_at IS NOT NULL AND {ended}>:ended_after AND EXISTS (SELECT 1 FROM thread WHERE id=r.thread_id AND deleted_at IS NULL)"));
         }
         if args.thread_id.is_some() {
             predicate.push_str(&format!(" AND {thread}=:thread"));
@@ -715,53 +736,102 @@ pub fn snapshot(
         if args.run_id.is_some() {
             predicate.push_str(&format!(" AND {run}=:run"));
         }
-        if !scope.states.is_empty() {
-            predicate.push_str(&format!(
-                " AND {alias}.state IN (SELECT value FROM json_each(:states))"
+        let kind_name = kind.as_str();
+        let indexed = |order: &str| {
+            let (table, related) = from.split_once(" JOIN ").unwrap_or((from, ""));
+            let mut result = format!("{table} INDEXED BY status_{kind_name}_{order}");
+            if !related.is_empty() {
+                result.push_str(" CROSS JOIN ");
+                result.push_str(related);
+            }
+            result
+        };
+        for state in kind.states().iter().copied().filter(|state| {
+            if !scope.states.is_empty() {
+                scope.states.iter().any(|requested| requested == state)
+            } else {
+                !pending_only || !kind.terminal_states().contains(state)
+            }
+        }) {
+            let filter = format!("{alias}.state='{state}'{predicate}");
+            let activity_from = indexed("activity");
+            let invalid_key = keys::INVALID;
+            invalid.push(format!(
+                "SELECT 1 FROM {activity_from} WHERE {filter} AND {activity}={invalid_key}"
             ));
-        } else if pending_only {
-            predicate.push_str(&format!(
-                " AND {alias}.state NOT IN ({})",
-                kind.terminal_states()
-                    .iter()
-                    .map(|state| format!("'{state}'"))
-                    .collect::<Vec<_>>()
-                    .join(",")
+            let lower = if scope.ended_after.is_some() {
+                format!(" AND {activity}>:ended_after")
+            } else {
+                String::new()
+            };
+            let seek = match cursor.as_ref().map(|c| kind.cmp(&c.kind)) {
+                Some(std::cmp::Ordering::Less) => format!(" AND {activity}<:after"),
+                Some(std::cmp::Ordering::Greater) => format!(" AND {activity}<=:after"),
+                Some(std::cmp::Ordering::Equal) => {
+                    format!(" AND {activity}<=:after AND ({activity}<:after OR {id}>:id)")
+                }
+                None => String::new(),
+            };
+            let ceiling = if cursor.is_some() {
+                format!(" AND {source}<=:watermark")
+            } else {
+                String::new()
+            };
+            // Every stream takes its top keys only after exact eligibility.
+            // Merge those bounded prefixes before hydrating any Work row.
+            pages.push(format!("SELECT * FROM (SELECT '{kind_name}' kind,{id} id,{alias}.rowid rid,{activity} activity FROM {activity_from} WHERE {filter} AND {activity}>=:since{lower}{seek}{ceiling} ORDER BY {activity} DESC,{id} LIMIT :lim)"));
+            if cursor.is_none() {
+                let source_from = indexed("source");
+                watermarks.push(format!("SELECT * FROM (SELECT {source} source FROM {source_from} WHERE {filter} AND {activity}>=:since ORDER BY {source} DESC LIMIT 1)"));
+            }
+        }
+    }
+    let pages = if pages.is_empty() {
+        "SELECT NULL kind,NULL id,NULL rid,NULL activity WHERE 0".into()
+    } else {
+        pages.join(" UNION ALL ")
+    };
+    let watermark = if watermarks.is_empty() {
+        ":watermark".into()
+    } else {
+        format!(
+            "(SELECT max(source) FROM ({}))",
+            watermarks.join(" UNION ALL ")
+        )
+    };
+    if !invalid.is_empty() {
+        let bad = format!("SELECT EXISTS({})", invalid.join(" UNION ALL "));
+        let mut statement = db.prepare(&bad).map_err(sql)?;
+        for (name, value) in [
+            (":thread", &args.thread_id as &dyn rusqlite::ToSql),
+            (":run", &args.run_id),
+            (":ended_after", &scope.ended_after.map(time_key)),
+        ] {
+            if let Some(index) = statement.parameter_index(name).map_err(sql)? {
+                statement.raw_bind_parameter(index, value).map_err(sql)?;
+            }
+        }
+        if statement
+            .raw_query()
+            .next()
+            .map_err(sql)?
+            .expect("EXISTS returns a row")
+            .get::<_, bool>(0)
+            .map_err(sql)?
+        {
+            return Err(ApiError::new(
+                ErrorCode::InvalidState,
+                "Recorded work timestamp is invalid",
             ));
         }
-        // Start at the partial index. Driving through the owner/Turn join first
-        // would still walk terminal Runs and Turns before reaching pending work.
-        let from = if pending_only {
-            let (table, related) = from.split_once(" JOIN ").unwrap_or((from, ""));
-            let mut indexed = format!("{table} INDEXED BY status_{}_pending", kind.as_str());
-            if !related.is_empty() {
-                indexed.push_str(" CROSS JOIN ");
-                indexed.push_str(related);
-            }
-            indexed
-        } else {
-            from.to_owned()
-        };
-        let source = format!("status_time_key({created})");
-        let activity = format!("max({source},status_time_key({ended}),status_time_key({updated}))");
-        sources_sql.push(format!("SELECT '{}' kind,{id} id,{alias}.rowid rid,{source} source,{activity} activity FROM {from} WHERE 1{predicate}", kind.as_str()));
     }
-    // Only sort/filter identity keys. The five detail branches seek by rowid
-    // after the bounded page is chosen, so non-page work is never projected.
-    let sources_sql = sources_sql.join(" UNION ALL ");
     let turn_recovery = turn_recovery_fields("t");
     let query = format!(
-        r#"WITH input(thread,run,states,since,after,key_kind,key_id,watermark,lim,ended_after) AS (
-        VALUES (:thread,:run,:states,:since,:after,:kind,:id,:watermark,:lim,:ended_after)
-    ), candidates AS NOT MATERIALIZED ({sources_sql}),
-    page_keys AS MATERIALIZED (
-        SELECT c.kind,c.id,c.rid,c.activity,
-               coalesce(input.watermark,(SELECT max(source) FROM candidates WHERE activity>=:since)) watermark
-        FROM candidates c CROSS JOIN input
-        WHERE c.activity>=input.since AND (input.watermark IS NULL OR c.source<=input.watermark)
-          AND (input.after IS NULL OR c.activity<input.after OR
-               (c.activity=input.after AND (c.kind,c.id)>(input.key_kind,input.key_id)))
-        ORDER BY c.activity DESC,c.kind,c.id LIMIT (SELECT lim FROM input)
+        r#"WITH input(thread,run,since,after,key_id,watermark,lim,ended_after) AS (
+        VALUES (:thread,:run,:since,:after,:id,:watermark,:lim,:ended_after)
+    ), page_keys AS MATERIALIZED (
+        SELECT kind,id,rid,activity,{watermark} watermark FROM ({pages})
+        ORDER BY activity DESC,kind,id LIMIT (SELECT lim FROM input)
     ),
     work(kind,id,state,thread_id,run_id,turn_id,owner_run_id,created_at,started_at,ended_at,updated_at,operation_id,answer_node_id,attempt_connection,attempt_model,reason,message,hint) AS (
       SELECT 'run',r.id,r.state,r.thread_id,r.id,(SELECT id FROM turn WHERE run_id=r.id ORDER BY created_at DESC,id DESC LIMIT 1),NULL,r.created_at,NULL,r.ended_at,NULL,NULL,(SELECT answer_node_id FROM turn WHERE run_id=r.id ORDER BY created_at DESC,id DESC LIMIT 1),NULL,NULL,r.stop_reason,NULL,NULL FROM run r WHERE r.rowid IN (SELECT rid FROM page_keys WHERE kind='run')
@@ -792,11 +862,9 @@ pub fn snapshot(
     let mut rows = statement
         .query(rusqlite::named_params! {
             ":thread": args.thread_id, ":run": args.run_id,
-            ":states": serde_json::to_string(&scope.states).expect("status states"),
             ":since": scope.since.map(time_key).unwrap_or_default(),
             ":ended_after": scope.ended_after.map(time_key),
             ":after": cursor.as_ref().map(|cursor| &cursor.activity),
-            ":kind": cursor.as_ref().map(|cursor| cursor.kind.as_str()),
             ":id": cursor.as_ref().map(|cursor| &cursor.id),
             ":watermark": cursor.as_ref().map(|cursor| &cursor.watermark),
             ":lim": i64::from(args.limit) + 1,
