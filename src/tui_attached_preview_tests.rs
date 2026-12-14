@@ -630,8 +630,27 @@ async fn selected_reply_handoff(
         if miss_offer {
             assert!(settled_owner.header_barrier.lock().unwrap().replace((thread.clone(), header_arrived, header_release)).is_none());
         }
+        use shellboy_protocol::history_reply::{HistoryReplyTerminalState, HistoryWindowResult};
+        let placement = |reply_id: Option<String>| {
+            let thread = &thread;
+            let data_dir = &data_dir;
+            async move {
+            let args = serde_json::from_value(json!({
+                "thread_id": thread, "include_placement": true,
+                "terminal_reply_id": reply_id,
+            })).unwrap();
+            let response = crate::ipc::call(data_dir, Command::HistoryWindow(args), None, None).await.unwrap();
+            assert!(response.ok, "{response:?}");
+            serde_json::from_value::<HistoryWindowResult>(response.result.unwrap()).unwrap()
+            }
+        };
+        let mut expected_tail = None;
         if failed_attachment {
-            assert!(provider.body["input"].to_string().contains("Shellboy attachment first inclusion"));
+            let before = placement(None).await;
+            let live = before.placement.unwrap().live.unwrap();
+            expected_tail = Some(before.window.total);
+            assert_eq!(Some(&live.reply_id), reply.as_ref());
+            assert!(live.position.ordinal > before.window.total, "a notice slot precedes the live reply");
             provider.raw(sse(&json!({"type":"response.failed","response":{
                 "id":"native-reply", "status":"failed", "error":{"code":"invalid_request_error","message":"fixture failure"}
             }})));
@@ -705,7 +724,14 @@ async fn selected_reply_handoff(
                 }
             }
         }
-        if failed_attachment {
+        if let Some(expected_tail) = expected_tail {
+            let saved = placement(reply.clone()).await;
+            let terminal = saved.placement.unwrap().terminal.unwrap();
+            assert_eq!(Some(&terminal.reply_id), reply.as_ref());
+            let HistoryReplyTerminalState::Saved { position: Some(position) } = terminal.state else {
+                panic!("the published reply was not saved at a selected position");
+            };
+            assert_eq!(position.ordinal, expected_tail);
             assert_eq!(ui.view().nodes().iter().map(|node| node.node_id.clone()).collect::<Vec<_>>(),
                 retained.into_iter().chain(reply).collect::<Vec<_>>(),
                 "the unsaved attachment notice must not leave a visible row or replace the live ID");

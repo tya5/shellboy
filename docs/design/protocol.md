@@ -1143,6 +1143,26 @@ adopted live reply settles in the same clock cut as its append; for a wait that
 includes text, the delivered append page also covers that attempt disposition.
 Closing the producer stops new input; the terminal cut removes the published
 reasoning activity.
+
+Core captures the provider's typed source-item identity and order when it admits
+public reply text. Use the Anthropic content-block index, the OpenAI Responses
+item ID, or the Chat Completions choice and its text/tool-call boundaries. An
+adapter without explicit item IDs derives item identity from its block or
+tool-call boundaries, not from a comparison of the entire terminal output.
+These identities are internal to Core and do not change the wire format. The
+single live reply row streams only the leading public item of its attempt.
+Later items from that attempt wait for terminal adoption. A new attempt after
+a tool result reserves a fresh reply ID and streams its own leading item
+normally.
+
+The terminal writer reconciles each item independently. The committed successor
+of a published item keeps its reserved row ID and may extend the visible text
+in place (for example, `A` becomes `AB`), but must not retract or duplicate it.
+Text after a tool belongs to a different item and is appended in provider order
+as its own row. Unrelated terminal output is left intact. On failure,
+interruption, or cancellation, the writer saves the text already published as
+commentary under the same ID before retiring the reply. The selected tail only
+grows during settlement; deliberate History removal is separate.
 Initial
 selection, reconnect, scope change, oversize and unproved continuity use the
 existing bounded read. The source and encoded row admission derive from the
