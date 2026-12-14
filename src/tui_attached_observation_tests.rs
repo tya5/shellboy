@@ -157,6 +157,7 @@ async fn normal_refresh_retires_only_the_observed_submission() {
         };
         *gate.lock().unwrap() = Some(Vec::new());
         send("first-draft", 1, selection_revision);
+        let mut committed = Vec::new();
         let mut replies = Vec::new();
         let mut second_request = None;
         let mut parked_model = None;
@@ -218,14 +219,21 @@ async fn normal_refresh_retires_only_the_observed_submission() {
             }
             let (_, submitted) =
                 await_refresh(&mut incoming, &mut ui, generation, Some(&operation)).await;
+            committed.push(shellboy_tui::queue_model::SubmittedMessage {
+                operation_id: operation,
+                source_draft_id: draft.into(),
+                revision,
+                message_id: message,
+            });
+            // Concurrent bounded reads may repeat evidence for a committed
+            // operation. They must never retire the held, uncommitted send.
+            assert!(submitted.iter().all(|item| committed.contains(item)));
             assert_eq!(
-                submitted,
-                vec![shellboy_tui::queue_model::SubmittedMessage {
-                    operation_id: operation,
-                    source_draft_id: draft.into(),
-                    revision,
-                    message_id: message,
-                }]
+                submitted
+                    .iter()
+                    .filter(|item| Some(*item) == committed.last())
+                    .count(),
+                1
             );
         }
         for (reply, saved) in replies {
