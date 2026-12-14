@@ -271,8 +271,20 @@ impl Control {
             }
             _ => None,
         };
+        let observation = matches!(request.command, Command::Wait(_))
+            .then(|| wait::Lifetime::new(disconnected.clone(), None, wait_admission));
+        let disconnected_wait =
+            || ApiError::new(ErrorCode::InvalidState, "Wait caller disconnected");
         let fingerprint = json!({"command":request.command,"caller":caller});
-        let mut operations = self.runtime_operations.lock().await;
+        let mut operations = if let Some(observation) = &observation {
+            tokio::select! {
+                biased;
+                _ = observation.cancelled() => return Err(disconnected_wait()),
+                operations = self.runtime_operations.lock() => operations,
+            }
+        } else {
+            self.runtime_operations.lock().await
+        };
         let (mut receive, join) = if let Some(operation) = operations.get(&request.operation_id) {
             if operation.fingerprint != fingerprint {
                 return Err(ApiError::new(
@@ -280,13 +292,10 @@ impl Control {
                     "Operation ID is already in use with different arguments",
                 ));
             }
-            let join = matches!(request.command, Command::Wait(_))
-                .then(|| wait::Lifetime::new(disconnected.clone(), None, wait_admission));
-            (operation.receive.clone(), join)
+            (operation.receive.clone(), observation)
         } else {
             let (send, receive) = tokio::sync::watch::channel(None);
-            let cancel_observation =
-                matches!(request.command, Command::Wait(_)).then(CancellationToken::new);
+            let cancel_observation = observation.as_ref().map(|_| CancellationToken::new());
             operations.insert(
                 request.operation_id.clone(),
                 RuntimeOperation {
@@ -305,9 +314,9 @@ impl Control {
                 let operation_id = request.operation_id.clone();
                 let mut owns_stop = false;
                 let mut settlement = None;
-                let mut observation = cancel_observation.map(|cancel| {
-                    wait::Lifetime::new(disconnected.clone(), Some(cancel), wait_admission)
-                });
+                let mut observation = observation
+                    .zip(cancel_observation)
+                    .map(|(lifetime, cancel)| lifetime.with_explicit(cancel));
                 let reservation = control
                     .store
                     .reserve_runtime(request.clone(), caller.clone());
@@ -450,7 +459,7 @@ impl Control {
                 tokio::select! {
                     biased;
                     result = receive.changed() => result,
-                    _ = join.cancelled() => return Err(ApiError::new(ErrorCode::InvalidState, "Wait caller disconnected")),
+                    _ = join.cancelled() => return Err(disconnected_wait()),
                 }
             } else {
                 receive.changed().await
