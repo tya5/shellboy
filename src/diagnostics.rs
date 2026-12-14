@@ -1597,6 +1597,7 @@ mod ui_history_tests {
                 thread_id: "fixture-thread".into(),
                 generation: 0,
                 view_revision: 0,
+                compose_ticket: None,
                 nodes: vec![node.clone()],
                 pending: Default::default(),
                 read_revision: read * 2 + 1,

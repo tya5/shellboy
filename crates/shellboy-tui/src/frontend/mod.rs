@@ -2051,6 +2051,11 @@ where
                         let sender = updates.worker();
                         let target = thread_id.clone();
                         let known = known_submissions.get(&thread_id).cloned().unwrap_or_default();
+                        let compose_ticket = (selection.active_thread.as_deref() == Some(&thread_id)
+                            && selection.generations.get(&thread_id) == Some(&generation))
+                            .then(|| reply_scope.upgrade())
+                            .flatten()
+                            .map(|scope| scope.lock().expect("reply demand mutex").ticket().0);
                         if !spawn_read(
                             &mut read_workers,
                             &read_slots,
@@ -2059,7 +2064,7 @@ where
                                 let reply = WindowReply::new(target, generation, view_revision);
                                 if let Err(error) = HistoryReader::new(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, render_width)
                                     .with_submissions(known)
-                                    .rebase(&reply, anchor)
+                                    .rebase(&reply, anchor, compose_ticket)
                                     .await
                                 {
                                     reply.failed::<H>(&sender, error).await;

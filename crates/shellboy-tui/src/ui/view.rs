@@ -50,7 +50,7 @@ pub struct ThreadView<H: Host> {
     pub first_ordinal: u64,
     pub selection_revision: u64,
     // Current saved path for append admission; the viewport may remain on an older cut.
-    pub(super) current_draft_basis: Option<u64>,
+    pub(super) current_draft_basis: u64,
     // Same-path retries add audit nodes without changing selection_revision.
     // Retain only the last accepted existing DB root-revision watermark.
     pub(super) received_revision: u64,
@@ -436,7 +436,7 @@ impl<H: Host> ThreadView<H> {
             before_cursor: None,
             first_ordinal: 0,
             selection_revision: 0,
-            current_draft_basis: None,
+            current_draft_basis: 0,
             received_revision: 0,
             received_window_revision: None,
             total_nodes: 0,
@@ -778,8 +778,6 @@ impl<H: Host> ThreadView<H> {
 
     pub(super) fn draft_selection_revision(&self) -> u64 {
         self.current_draft_basis
-            .unwrap_or_default()
-            .max(self.selection_revision)
     }
 
     pub(super) fn draft_history_refusal(&self) -> Option<crate::ui_update::ComposeHistoryRefusal> {
@@ -800,12 +798,18 @@ impl<H: Host> ThreadView<H> {
         tail: Option<String>,
         ticket: Option<u64>,
     ) {
-        self.current_draft_basis = Some(revision);
+        self.install_draft_basis(revision, ticket);
         if self.selection_revision == revision {
             self.install_history_fence(fence, tail);
         }
-        if let Some(ticket) = ticket {
-            self.settle_draft_history(ticket, true);
+    }
+
+    pub(super) fn install_draft_basis(&mut self, revision: u64, ticket: Option<u64>) {
+        if revision >= self.current_draft_basis {
+            self.current_draft_basis = revision;
+            if let Some(ticket) = ticket {
+                self.settle_draft_history(ticket, true);
+            }
         }
     }
 
@@ -890,6 +894,7 @@ impl<H: Host> ThreadView<H> {
         } else {
             self.navigation.set_unseen(true);
         }
+        self.install_draft_basis(append.revision, None);
         self.selection_revision = append.revision;
         self.total_nodes = append.total;
         self.saved_tail = Some((append.revision, append.total, Some(id)));
@@ -3062,6 +3067,7 @@ mod received_tests {
             thread_id: "t".into(),
             generation,
             view_revision: revision,
+            compose_ticket: None,
             nodes: vec![node("anchor", "assistant"), node("next", "assistant")],
             first_ordinal: 0,
             selection_revision,
@@ -3538,6 +3544,7 @@ mod retention_regressions {
             thread_id: "thread".into(),
             generation: 0,
             view_revision: 0,
+            compose_ticket: None,
             nodes: vec![node("n", "old body", 10)],
             pending: Default::default(),
             read_revision: 10,

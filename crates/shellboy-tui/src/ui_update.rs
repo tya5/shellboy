@@ -479,6 +479,7 @@ pub enum UiUpdate<E, F> {
         thread_id: String,
         generation: u64,
         view_revision: u64,
+        compose_ticket: Option<u64>,
         nodes: Vec<UiNode>,
         pending: PendingMessages,
         read_revision: u64,

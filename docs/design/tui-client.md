@@ -322,9 +322,11 @@ History cut and keeps the draft editable but not submittable until that cut is
 installed. A paused or rebasing viewport may keep its older display cut;
 append admission uses the accepted current History basis instead. An older
 cut or a preview-only reply does not release the composer. A failed current
-read shows the failure and keeps the draft blocked until a valid cut arrives.
-The next explicit send uses the installed basis; it does not replay Enter or
-bypass the owner's draft precondition.
+read shows the failure and retains the draft. Enter can request the existing
+History rebase to restore the basis without sending. A rebase that reads the
+current selection can settle the demand; navigating within a viewport cut
+cannot change the draft basis. The next explicit send uses the restored basis;
+it does not replay Enter or bypass the owner's draft precondition.
 
 `draft.save` checks the live Thread and editing draft revision, then commits
 the draft and view in one transaction. A history append does not invalidate
