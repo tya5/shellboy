@@ -1220,7 +1220,7 @@ async fn unavailable_designations_become_past_only_after_a_successful_request() 
         std::fs::write(f.path.join("old"), b"123456").unwrap();
         f.add("new", b"123456").await;
         let restored = f.prepare().await;
-        assert_eq!(restored.excluded_ids, [old.clone()]);
+        assert_eq!(restored.excluded_ids, std::slice::from_ref(&old));
         assert_eq!(restored.manifest[0].attachment_id, old);
         assert_eq!(restored.manifest[0].state, "excluded");
         assert!(
