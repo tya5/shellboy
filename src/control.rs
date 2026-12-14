@@ -216,6 +216,8 @@ pub struct Control {
     #[cfg(test)]
     events_wait_admission: std::sync::Mutex<Option<EventsWaitAdmission>>,
     #[cfg(test)]
+    observation_admitted: std::sync::Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
+    #[cfg(test)]
     interrupt_settlement_barrier: std::sync::Mutex<
         Option<(
             tokio::sync::oneshot::Sender<()>,
@@ -535,6 +537,8 @@ impl Control {
             #[cfg(test)]
             events_wait_admission: std::sync::Mutex::new(None),
             #[cfg(test)]
+            observation_admitted: std::sync::Mutex::new(None),
+            #[cfg(test)]
             interrupt_settlement_barrier: std::sync::Mutex::new(None),
             store,
             attachments,
@@ -718,7 +722,12 @@ impl Control {
             tokio::spawn(async move {
                 // Capture the admission field explicitly: disjoint closure capture
                 // must not drop it with the transport/dispatcher iteration.
-                let _admission = invocation.admission;
+                let (wait_admission, admission) =
+                    if matches!(invocation.request.command, Command::Wait(_)) {
+                        (Some(invocation.admission), None)
+                    } else {
+                        (None, Some(invocation.admission))
+                    };
                 let _guard = match control.admit_request(&invocation.request.command) {
                     Ok(guard) => guard,
                     Err(error) => {
@@ -745,7 +754,11 @@ impl Control {
                     None
                 };
                 let (reply, effects) = control
-                    .evaluate(invocation.request, invocation.disconnected)
+                    .evaluate_with_admission(
+                        invocation.request,
+                        invocation.disconnected,
+                        wait_admission,
+                    )
                     .await;
                 #[cfg(test)]
                 if let Some((_, arrived, release)) = header_barrier {
@@ -761,7 +774,7 @@ impl Control {
                 let _ = invocation.reply.send(reply);
                 if shutdown {
                     drop(_guard);
-                    drop(_admission);
+                    drop(admission);
                 }
                 // A self-stop receipt is handed to the transport before killing
                 // its caller. The finite grace also handles disconnected clients.
@@ -1335,6 +1348,15 @@ impl Control {
         request: Request,
         disconnected: CancellationToken,
     ) -> (Response<Value>, Option<MutationResult>) {
+        Box::pin(self.evaluate_with_admission(request, disconnected, None)).await
+    }
+
+    async fn evaluate_with_admission(
+        self: &Arc<Self>,
+        request: Request,
+        disconnected: CancellationToken,
+        wait_admission: Option<tokio::sync::OwnedSemaphorePermit>,
+    ) -> (Response<Value>, Option<MutationResult>) {
         let operation = request.operation_id.clone();
         let receipt_free = !request.command.requires_receipt();
         let read_only = request.command.is_read_only();
@@ -1397,6 +1419,15 @@ impl Control {
                     }
                 }
                 registered = Some(sender);
+                #[cfg(test)]
+                {
+                    let mut probe = self.observation_admitted.lock().unwrap();
+                    if probe.as_ref().is_some_and(|(id, _)| id == &operation)
+                        && let Some((_, admitted)) = probe.take()
+                    {
+                        let _ = admitted.send(());
+                    }
+                }
                 cancel
             } else {
                 disconnected
@@ -1407,7 +1438,8 @@ impl Control {
                         self.runtime_observation(request, origin, disconnected)
                             .await
                     } else {
-                        self.runtime_request(request, origin, disconnected).await
+                        self.runtime_request(request, origin, disconnected, wait_admission)
+                            .await
                     };
                     result.map(|result| MutationResult {
                         result,

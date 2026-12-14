@@ -7395,12 +7395,25 @@ async fn inspection_work_until<T: Send + 'static>(
     } else {
         admission.await
     }.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
-    tokio::task::spawn_blocking(move || {
+    let mut worker = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         work()
-    })
-    .await
-    .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))
+    });
+    let result = if let Some(signal) = cancel {
+        tokio::select! {
+            biased;
+            _ = signal.cancelled() => {
+                // Join the worker before releasing admission. An interrupted SQL
+                // result is not evidence that persistence failed.
+                worker.await.map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?;
+                return Err(error(ErrorCode::InvalidState, "Inspection cancelled"));
+            }
+            result = &mut worker => result,
+        }
+    } else {
+        worker.await
+    };
+    result.map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))
 }
 
 #[derive(Clone, Copy)]

@@ -201,16 +201,82 @@ pub(super) async fn observe(
     caller: Option<Origin>,
     disconnected: CancellationToken,
 ) -> Result<Value> {
-    observe_cancellable(
-        control,
-        operation_id,
-        args,
-        caller,
-        disconnected,
-        None,
-        None,
-    )
-    .await
+    let mut observation = Lifetime::new(disconnected, None, None);
+    observe_cancellable(control, operation_id, args, caller, &mut observation).await
+}
+
+pub(super) struct Lifetime {
+    disconnected: CancellationToken,
+    explicit: Option<CancellationToken>,
+    admission: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl Lifetime {
+    pub(super) fn new(
+        disconnected: CancellationToken,
+        explicit: Option<CancellationToken>,
+        admission: Option<tokio::sync::OwnedSemaphorePermit>,
+    ) -> Self {
+        Self {
+            disconnected,
+            explicit,
+            admission,
+        }
+    }
+
+    pub(super) async fn cancelled(&self) {
+        tokio::select! {
+            _ = self.disconnected.cancelled() => {},
+            _ = async {
+                match &self.explicit {
+                    Some(token) => token.cancelled().await,
+                    None => std::future::pending().await,
+                }
+            } => {},
+        }
+    }
+
+    fn status(&self) -> Option<WaitStatus> {
+        if self
+            .explicit
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+        {
+            Some(WaitStatus::Cancelled)
+        } else if self.disconnected.is_cancelled() {
+            Some(WaitStatus::Interrupted)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn finish(&mut self) {
+        self.admission.take();
+    }
+
+    async fn storage<T: Send + 'static>(
+        &self,
+        database: &crate::storage::DbWorker,
+        operation: impl FnOnce(
+            &mut rusqlite::Connection,
+        ) -> std::result::Result<T, crate::storage::StorageError>
+        + Send
+        + 'static,
+    ) -> std::result::Result<T, crate::storage::StorageError> {
+        let cancel = self.disconnected.child_token();
+        let observed = async {
+            database
+                .admit_observation(None, cancel.clone(), operation)
+                .await?
+                .await
+        };
+        tokio::pin!(observed);
+        tokio::select! {
+            biased;
+            _ = self.cancelled() => { cancel.cancel(); observed.await }
+            result = &mut observed => result,
+        }
+    }
 }
 
 pub(super) async fn observe_cancellable(
@@ -218,9 +284,7 @@ pub(super) async fn observe_cancellable(
     operation_id: String,
     args: WaitArgs,
     caller: Option<Origin>,
-    disconnected: CancellationToken,
-    explicit_cancel: Option<CancellationToken>,
-    release: Option<&super::runtime::RuntimeResultSender>,
+    lifetime: &mut Lifetime,
 ) -> Result<Value> {
     let foreground = if let Some(origin) = &caller {
         control
@@ -231,24 +295,17 @@ pub(super) async fn observe_cancellable(
         None
     };
     let cleanup_id = operation_id.clone();
-    let abandoned = disconnected.clone();
-    let cancelled = explicit_cancel.clone();
     let result = observe_inner(
         control.clone(),
         operation_id,
         args,
         caller.clone(),
         foreground.clone(),
-        (disconnected, explicit_cancel),
+        lifetime,
     )
     .await;
-    // The runtime worker still owns durable cleanup and receipt publication.
-    // At this point queued reads cannot start and running reads have acknowledged interruption.
-    if let Some(release) = release
-        && (abandoned.is_cancelled() || cancelled.is_some_and(|cancel| cancel.is_cancelled()))
-    {
-        let _ = release.send(Some(result.clone()));
-    }
+    // Storage acknowledged the end of observation; the runtime still owns settlement.
+    lifetime.finish();
     let cleanup_caller = caller.clone();
     let changed_thread = caller.as_ref().map(|origin| origin.thread_id.clone());
     let clock = control.change_clock.clone();
@@ -285,15 +342,8 @@ async fn observe_inner(
     args: WaitArgs,
     caller: Option<Origin>,
     foreground: Option<Arc<ForegroundSlot>>,
-    cancellation: (CancellationToken, Option<CancellationToken>),
+    lifetime: &Lifetime,
 ) -> Result<Value> {
-    let (disconnected, explicit_cancel) = cancellation;
-    let explicit = || async {
-        match &explicit_cancel {
-            Some(cancel) => cancel.cancelled().await,
-            None => std::future::pending().await,
-        }
-    };
     if args.conditions.is_empty() {
         return Err(invalid("wait requires at least one condition"));
     }
@@ -381,10 +431,8 @@ async fn observe_inner(
                 reads.push(control.waits.keyed.publications(key));
             }
         }
-        let read_cancel = disconnected.child_token();
         let first = initial;
-        let read = async {
-            control.store.database.admit_observation(None, read_cancel.clone(), move |db| {
+        let observation = lifetime.storage(&control.store.database, move |db| {
                 if first {
                     // Install the parent dependency before taking the predicate snapshot.
                     for condition in &query.conditions {
@@ -424,24 +472,10 @@ async fn observe_inner(
                 tx.commit()?;
                 Ok(observation)
             })
-            .await?.await
-        };
-        tokio::pin!(read);
-        let observation = tokio::select! {
-            result = &mut read => result,
-            _ = explicit() => {
-                read_cancel.cancel(); read.await
-            }
-        };
-        if observation.is_err() && read_cancel.is_cancelled() {
-            let status = if explicit_cancel
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
-            {
-                WaitStatus::Cancelled
-            } else {
-                WaitStatus::Interrupted
-            };
+        .await;
+        if observation.is_err()
+            && let Some(status) = lifetime.status()
+        {
             return outcome(
                 &args,
                 &Observation {
@@ -497,15 +531,8 @@ async fn observe_inner(
             control.changed(&origin.thread_id);
         }
         initial = false;
-        if explicit_cancel
-            .as_ref()
-            .is_some_and(CancellationToken::is_cancelled)
-        {
-            return outcome(&args, &observation, Some(WaitStatus::Cancelled))?
-                .ok_or_else(|| invalid("wait cancellation did not produce a result"));
-        }
-        if disconnected.is_cancelled() {
-            return outcome(&args, &observation, Some(WaitStatus::Interrupted))?
+        if let Some(status) = lifetime.status() {
+            return outcome(&args, &observation, Some(status))?
                 .ok_or_else(|| invalid("wait cancellation did not produce a result"));
         }
         if started.elapsed() >= duration {
@@ -518,9 +545,7 @@ async fn observe_inner(
             let foreground = foreground.clone();
             let durable_id = operation_id.clone();
             let clock = control.change_clock.clone();
-            let park_cancel = disconnected.child_token();
-            let park = async {
-                control.store.database.admit_observation(None, park_cancel.clone(), move |db| {
+            let changed = lifetime.storage(&control.store.database, move |db| {
                 Ok(foreground.with_current(&origin.execution_id, || {
                     let tx = db.transaction()?;
                     let generation: Option<i64> = tx.query_row(
@@ -537,19 +562,10 @@ async fn observe_inner(
                     }
                     Ok::<_,rusqlite::Error>(changed > 0)
                 }).unwrap_or(Ok(false))?)
-                }).await?.await
-            };
-            tokio::pin!(park);
-            let changed = tokio::select! {
-                result = &mut park => result,
-                _ = explicit() => { park_cancel.cancel(); park.await }
-            };
-            if changed.is_err() && park_cancel.is_cancelled() {
-                let status = if disconnected.is_cancelled() {
-                    WaitStatus::Interrupted
-                } else {
-                    WaitStatus::Cancelled
-                };
+            }).await;
+            if changed.is_err()
+                && let Some(status) = lifetime.status()
+            {
                 return outcome(&args, &observation, Some(status))?
                     .ok_or_else(|| invalid("wait cancellation did not produce a result"));
             }
@@ -562,8 +578,7 @@ async fn observe_inner(
         control.waits.parked.notify_one();
         tokio::select! {
             _=keyed=>{},
-            _=explicit()=>{},
-            _=disconnected.cancelled()=>{},
+            _=lifetime.cancelled()=>{},
             _=tokio::time::sleep(duration.saturating_sub(started.elapsed()).min(Duration::from_secs(86_400)))=>{},
             _=control.stop.cancelled()=>return outcome(&args,&observation,Some(WaitStatus::Interrupted))?.ok_or_else(||invalid("shutdown wait result missing")),
         }
