@@ -318,6 +318,7 @@ pub struct PreparedPlacement {
     pub source_element_index: usize,
     pub content: Vec<Value>,
     pub(crate) detached: bool,
+    unsupported_format: bool,
 }
 /// Keep this value alive throughout the HTTP attempt: it owns managed read/send pins.
 pub struct PreparedAttachments {
@@ -1099,6 +1100,7 @@ impl AttachmentService {
                 source_element_index: s.source_element_index,
                 content,
                 detached: s.detached,
+                unsupported_format: disposition == SlotDisposition::Unsupported,
             });
             result.manifest.push(manifest);
         }
@@ -1471,13 +1473,31 @@ pub fn record_prepared_tx(
     attempt_id: &str,
 ) -> Result<(), ApiError> {
     for (ordinal, m) in prepared.manifest.iter().enumerate() {
+        let placement = prepared
+            .placements
+            .get(ordinal)
+            .filter(|placement| placement.attachment_id == m.attachment_id)
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::InvalidState,
+                    "Attachment manifest is missing its prepared placement",
+                )
+            })?;
+        let error_json = m.error.as_ref().map(|message| {
+            if placement.unsupported_format {
+                json!({"kind":"unsupported_format", "message":message})
+            } else {
+                json!({"message":message})
+            }
+            .to_string()
+        });
         if m.api_item_index.is_none() || m.api_content_index.is_none() || m.api_content_count == 0 {
             return Err(ApiError::new(
                 ErrorCode::InvalidState,
                 "Attachment expansion must be bound to its API source before attempt admission",
             ));
         }
-        tx.execute("INSERT INTO attachment_send(attempt_id,ordinal,attachment_id,state,raw_size,content_hash,mime_type,error_json,omission_reason)VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![attempt_id,ordinal as i64,m.attachment_id,m.state,m.raw_size.map(|v|i64::try_from(v).unwrap_or(i64::MAX)),m.content_hash,m.mime_type,m.error.as_ref().map(|e|json!({"message":e}).to_string()),match m.omission_reason {
+        tx.execute("INSERT INTO attachment_send(attempt_id,ordinal,attachment_id,state,raw_size,content_hash,mime_type,error_json,omission_reason)VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![attempt_id,ordinal as i64,m.attachment_id,m.state,m.raw_size.map(|v|i64::try_from(v).unwrap_or(i64::MAX)),m.content_hash,m.mime_type,error_json,match m.omission_reason {
             Some(OmissionReason::AttachmentChanged) => Some("attachment_changed"),
             Some(OmissionReason::AttachmentUnavailable) => Some("attachment_unavailable"),
             Some(OmissionReason::Spilled) => return Err(ApiError::new(ErrorCode::InvalidState, "Attachment cannot own a spill omission")),
@@ -1650,7 +1670,7 @@ fn cache_encoding(path: &Path, cache: &Mutex<Cache>, encoded: Encoded) -> Arc<En
     }
     encoded
 }
-pub(crate) const UNSUPPORTED_FORMAT_ERROR: &str = "Unsupported attachment format; the file was not sent. Convert it to a supported text, image, or PDF format";
+const UNSUPPORTED_FORMAT_ERROR: &str = "Unsupported attachment format; the file was not sent. Convert it to a supported text, image, or PDF format";
 
 #[derive(Clone, Copy)]
 pub(crate) enum ImageFormat {
