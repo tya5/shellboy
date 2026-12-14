@@ -244,7 +244,13 @@ impl<W: Write> Backend for HyperlinkBackend<W> {
         self.inner.hide_cursor()
     }
     fn show_cursor(&mut self) -> io::Result<()> {
-        self.inner.show_cursor()
+        // A lost terminal has no cursor to restore. Ratatui reports a failed
+        // restore from its own Drop with eprintln!, and that panics (exit 101)
+        // when stderr is the same lost terminal.
+        match self.inner.show_cursor() {
+            Err(error) if crate::terminal_session::output_closed(&error) => Ok(()),
+            result => result,
+        }
     }
     fn get_cursor_position(&mut self) -> io::Result<Position> {
         self.inner.get_cursor_position()
@@ -320,6 +326,42 @@ mod marker_tests {
                     url: Arc::clone(&targets[0])
                 },
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod closed_output_tests {
+    use super::*;
+
+    struct Failing(io::ErrorKind);
+    impl Write for Failing {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(self.0))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::from(self.0))
+        }
+    }
+    fn backend(kind: io::ErrorKind) -> HyperlinkBackend<Failing> {
+        HyperlinkBackend::new(
+            Failing(kind),
+            Rc::new(RefCell::new(LinkSnapshot::default())),
+        )
+    }
+
+    #[test]
+    fn a_lost_terminal_has_no_cursor_to_restore_but_other_failures_are_reported() {
+        assert!(
+            backend(io::ErrorKind::BrokenPipe).show_cursor().is_ok(),
+            "ratatui's Drop would otherwise eprintln! to the lost terminal and panic"
+        );
+        assert_eq!(
+            backend(io::ErrorKind::PermissionDenied)
+                .show_cursor()
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
         );
     }
 }
