@@ -1020,7 +1020,7 @@ async fn attachment_replay_uses_the_source_hash_before_and_after_restart() {
     let (thread, accepted) =
         ordered_draft_before_first_request(&control, root.path(), &mut receive, |path| {
             let modified = std::fs::metadata(path).unwrap().modified().unwrap();
-            std::fs::write(path, b"synthetic-image-B").unwrap();
+            std::fs::write(path, b"synthetic-image-\xff").unwrap();
             std::fs::File::options()
                 .write(true)
                 .open(path)
