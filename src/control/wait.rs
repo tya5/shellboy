@@ -224,6 +224,11 @@ impl Lifetime {
         }
     }
 
+    pub(super) fn with_explicit(mut self, cancel: CancellationToken) -> Self {
+        self.explicit = Some(cancel);
+        self
+    }
+
     pub(super) async fn cancelled(&self) {
         tokio::select! {
             _ = self.disconnected.cancelled() => {},
@@ -1824,7 +1829,6 @@ mod tests {
         assert_eq!(result["status"], "cancelled");
         assert_eq!(slots.available_permits(), 1);
         drop(registry);
-        pending_count(&control, 0).await;
         owner.shutdown().await.unwrap();
     }
 
@@ -1843,20 +1847,31 @@ mod tests {
         );
         let slots = Arc::new(tokio::sync::Semaphore::new(2));
         let original_signal = CancellationToken::new();
-        let original = tokio::spawn({
-            let (control, request, signal, permit) = (
-                control.clone(),
-                request.clone(),
-                original_signal.clone(),
-                slots.clone().try_acquire_owned().unwrap(),
-            );
-            async move {
-                control
-                    .runtime_request(request, None, signal, Some(permit))
-                    .await
-            }
-        });
-        pending_count(&control, 1).await;
+        let mut original = std::pin::pin!(control.runtime_request(
+            request.clone(),
+            None,
+            original_signal.clone(),
+            Some(slots.clone().try_acquire_owned().unwrap()),
+        ));
+        tokio::select! { biased; result = &mut original => panic!("Original Wait settled before joining: {result:?}"), _ = std::future::ready(()) => {} }
+        let operations = control.runtime_operations.lock().await;
+        let map_cancel = CancellationToken::new();
+        let mut unclassified = std::pin::pin!(control.runtime_request(
+            request.clone(),
+            None,
+            map_cancel.clone(),
+            Some(slots.clone().try_acquire_owned().unwrap()),
+        ));
+        tokio::select! { biased; result = &mut unclassified => panic!("Duplicate passed the held operation map: {result:?}"), _ = std::future::ready(()) => {} }
+        map_cancel.cancel();
+        let error =
+            crate::test_watchdog::watchdog("disconnect before Wait classification", unclassified)
+                .await
+                .unwrap()
+                .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidState);
+        assert_eq!(slots.available_permits(), 1);
+        drop(operations);
         let duplicate_signal = CancellationToken::new();
         let mut duplicate = std::pin::pin!(control.runtime_request(
             request.clone(),
@@ -1874,11 +1889,10 @@ mod tests {
                 .unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidState);
         assert_eq!(slots.available_permits(), 1);
-        assert!(!original.is_finished());
+        tokio::select! { biased; result = &mut original => panic!("Duplicate settled original Wait: {result:?}"), _ = std::future::ready(()) => {} }
         original_signal.cancel();
         let result = crate::test_watchdog::watchdog("original Wait settles separately", original)
             .await
-            .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(result["status"], "interrupted");

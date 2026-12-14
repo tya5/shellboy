@@ -7495,27 +7495,35 @@ async fn inspection_work_until<T: Send + 'static>(
     } else {
         admission.await
     }.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
-    finish_inspection(permit, cancel, work).await.map_err(StorageError::from)
+    finish_inspection(permit, cancel, |permit| {
+        let _permit = permit;
+        work()
+    })
+    .await
+    .map_err(StorageError::from)
 }
 
 async fn finish_inspection<T: Send + 'static>(
     permit: tokio::sync::OwnedSemaphorePermit,
     cancel: Option<&tokio_util::sync::CancellationToken>,
-    work: impl FnOnce() -> T + Send + 'static,
+    work: impl FnOnce(tokio::sync::OwnedSemaphorePermit) -> T + Send + 'static,
 ) -> Result<T> {
     // Cancelling before the worker takes this handoff drops both the permit
     // and any pinned snapshot. Once running, join through SQLite cleanup.
     let queued = Arc::new(std::sync::Mutex::new(Some((permit, work))));
     let start = queued.clone();
     let mut task = tokio::task::spawn_blocking(move || {
-        let (_permit, work) = start.lock().unwrap().take()?;
-        Some(work())
+        let (permit, work) = start.lock().unwrap().take()?;
+        Some(work(permit))
     });
     let settled = if let Some(cancel) = cancel {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => {
-                if queued.lock().unwrap().take().is_some() {
+                let abandoned = queued.lock().unwrap().take();
+                if let Some((permit, work)) = abandoned {
+                    drop(work);
+                    drop(permit);
                     task.abort();
                     return Err(error(ErrorCode::InvalidState, "Inspection cancelled before starting"));
                 }
@@ -7587,10 +7595,9 @@ mod inspection_isolation_tests {
             crate::test_watchdog::watchdog("occupy the blocking worker", ready).await.unwrap().unwrap();
             let slots = Arc::new(tokio::sync::Semaphore::new(1));
             let cancel = tokio_util::sync::CancellationToken::new();
-            let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let mut observation = std::pin::pin!(finish_inspection(slots.clone().try_acquire_owned().unwrap(), Some(&cancel), {
-                let ran = ran.clone();
-                move || ran.store(true, std::sync::atomic::Ordering::Relaxed)
+            let (entered, ran) = tokio::sync::oneshot::channel();
+            let mut observation = std::pin::pin!(finish_inspection(slots.clone().try_acquire_owned().unwrap(), Some(&cancel), move |_permit| {
+                entered.send(()).unwrap();
             }));
             tokio::select! { biased; result = &mut observation => panic!("Inspection ran on the held worker: {result:?}"), _ = std::future::ready(()) => {} }
             assert_eq!(slots.available_permits(), 0);
@@ -7598,11 +7605,9 @@ mod inspection_isolation_tests {
             let error = crate::test_watchdog::watchdog("cancel queued inspection before worker release", observation).await.unwrap().unwrap_err();
             assert_eq!(error.code, ErrorCode::InvalidState);
             assert_eq!(slots.available_permits(), 1);
+            assert!(ran.await.is_err(), "cancelled inspection entered storage");
             release.send(()).unwrap();
             blocker.await.unwrap();
-            // Drain the earlier blocking submission before proving no storage entry.
-            tokio::task::spawn_blocking(|| {}).await.unwrap();
-            assert!(!ran.load(std::sync::atomic::Ordering::Relaxed));
         });
     }
 
