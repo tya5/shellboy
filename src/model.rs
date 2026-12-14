@@ -542,11 +542,29 @@ fn output_limit_error(raw: &Value) -> Option<ModelError> {
 fn policy_stop(raw: &Value) -> Option<ModelError> {
     match raw["api"].as_str() {
         // https://platform.openai.com/docs/api-reference/chat/object
-        Some("chat_completions") if raw["finish_reason"] == "content_filter" => Some(ModelError::new("provider_policy", "The provider stopped the response with its content filter")),
+        Some("chat_completions") if raw["finish_reason"] == "content_filter" => {
+            Some(ModelError::new(
+                "provider_policy",
+                "The provider stopped the response with its content filter",
+            ))
+        }
         // https://docs.anthropic.com/en/api/handling-stop-reasons
-        Some("anthropic_messages") if raw["stop_reason"] == "refusal" => Some(ModelError::new("provider_policy", "The provider refused the request")),
+        Some("anthropic_messages") if raw["stop_reason"] == "refusal" => Some(ModelError::new(
+            "provider_policy",
+            "The provider refused the request",
+        )),
         // https://platform.openai.com/docs/api-reference/responses/object
-        None | Some("responses") if raw.pointer("/incomplete_details/reason").and_then(Value::as_str) == Some("content_filter") => Some(ModelError::new("provider_policy", "The provider stopped the response with its content filter")),
+        None | Some("responses")
+            if raw
+                .pointer("/incomplete_details/reason")
+                .and_then(Value::as_str)
+                == Some("content_filter") =>
+        {
+            Some(ModelError::new(
+                "provider_policy",
+                "The provider stopped the response with its content filter",
+            ))
+        }
         _ => None,
     }
 }
@@ -599,7 +617,8 @@ impl ModelResponse {
         crate::usage::normalize_response(&mut raw);
         cache_diagnostics::normalize_response(&mut raw);
         if raw.get("status").and_then(Value::as_str) != Some("completed") {
-            return Err(policy_stop(&raw).or_else(|| output_limit_error(&raw))
+            return Err(policy_stop(&raw)
+                .or_else(|| output_limit_error(&raw))
                 .unwrap_or_else(|| ModelError::new("incomplete", "Response was not completed")));
         }
         let output = raw
@@ -1063,9 +1082,11 @@ impl ResponseStream {
                     } else if event.get("type").and_then(Value::as_str)
                         == Some("response.incomplete")
                     {
-                        policy_stop(response).or_else(|| output_limit_error(response)).unwrap_or_else(|| {
-                            ModelError::new("incomplete", "Proxy did not complete response")
-                        })
+                        policy_stop(response)
+                            .or_else(|| output_limit_error(response))
+                            .unwrap_or_else(|| {
+                                ModelError::new("incomplete", "Proxy did not complete response")
+                            })
                     } else {
                         ModelError::new("incomplete", "Proxy did not complete response")
                     };

@@ -505,7 +505,9 @@ pub(crate) type Observer<'a> = Box<dyn FnMut(super::http::ObservedEvent) + Send 
 
 pub(crate) trait RequestCaller: Send {
     type Context: Send;
-    fn replacement_only(&self) -> bool { false }
+    fn replacement_only(&self) -> bool {
+        false
+    }
     fn pause<'a, T: Send + 'a>(
         &'a mut self,
         cancel: &'a CancellationToken,
@@ -773,16 +775,26 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 failure_decision: None,
             });
         };
-        let stop_retry = caller.replacement_only() || (scope.kind == AttemptKind::Conversation
-            && crate::model::dialect::request_rejection::classify(scope.connection.api, &failure.error).is_some());
-        let (policy, delay) = if stop_retry { (RetryPolicy::Ineligible, None) } else { budget.decision(scope.kind, scope.connection, failure) };
+        let stop_retry = caller.replacement_only()
+            || (scope.kind == AttemptKind::Conversation
+                && crate::model::dialect::request_rejection::classify(
+                    scope.connection.api,
+                    &failure.error,
+                )
+                .is_some());
+        let (policy, delay) = if stop_retry {
+            (RetryPolicy::Ineligible, None)
+        } else {
+            budget.decision(scope.kind, scope.connection, failure)
+        };
         let can_retry = !cancel.is_cancelled()
             && facts
                 .http_observation
                 .is_some_and(|http| http.network_started);
         let delay = delay.filter(|_| can_retry);
         let limit = scope.connection.response_max_retries;
-        let binding = !stop_retry && scope.kind == AttemptKind::Conversation
+        let binding = !stop_retry
+            && scope.kind == AttemptKind::Conversation
             && can_retry
             && failure.error.is_thinking_binding()
             && !budget.thinking_binding_retried

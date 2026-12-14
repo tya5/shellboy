@@ -78,24 +78,34 @@ pub(super) async fn prepare_attempt(
         }
     };
     snapshot.cache_diagnostics_enabled = client.cache_diagnostics_enabled();
-    let (mut request, mut tags) = match prepare_request(snapshot, instruction_body, &mut prepared, tail)
-    {
-        Ok(prepared) => prepared,
-        Err(error) => return fail_turn(control, snapshot, error).await,
-    };
+    let (mut request, mut tags) =
+        match prepare_request(snapshot, instruction_body, &mut prepared, tail) {
+            Ok(prepared) => prepared,
+            Err(error) => return fail_turn(control, snapshot, error).await,
+        };
     // Final before admission, so the measured body is the one sent.
     model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
     let mut cut = replacement::Cut::for_request(snapshot, client, &request);
     *candidates = None;
     if let Some(replacement) = replacement {
-        if !cut.as_ref().is_some_and(|cut| replacement.apply(cut, &mut prepared)) {
+        if !cut
+            .as_ref()
+            .is_some_and(|cut| replacement.apply(cut, &mut prepared))
+        {
             return Ok(None);
         }
         (request, tags) = prepare_request(snapshot, instruction_body, &mut prepared, tail)?;
         model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
-        replacement.insert_notice(&mut request, &mut tags, prepared.sent_suffix.len() + usize::from(tail.is_some()));
+        replacement.insert_notice(
+            &mut request,
+            &mut tags,
+            prepared.sent_suffix.len() + usize::from(tail.is_some()),
+        );
         cut = replacement::Cut::for_request(snapshot, client, &request);
-    } else if prepared.manifest.iter().any(|entry| entry.state == "ready") && let Some(cut) = &cut && let Some(baseline) = replacement::Baseline::read(control, &snapshot.thread).await? {
+    } else if prepared.manifest.iter().any(|entry| entry.state == "ready")
+        && let Some(cut) = &cut
+        && let Some(baseline) = replacement::Baseline::read(control, &snapshot.thread).await?
+    {
         *candidates = baseline.candidates(cut, &request, &prepared);
     }
     // Count the actual serialized input, including system/developer instructions
@@ -146,9 +156,15 @@ pub(super) async fn prepare_attempt(
                 digest,
             )?;
             if admitted {
-                if let Some(item) = tail { row.manifest["context_tail"] = item; }
-                if let Some(cut) = cut { row.manifest["request_cut"] = json!(cut); }
-                if let Some(replacement) = replacement { replacement.persist(tx, &current, row)?; }
+                if let Some(item) = tail {
+                    row.manifest["context_tail"] = item;
+                }
+                if let Some(cut) = cut {
+                    row.manifest["request_cut"] = json!(cut);
+                }
+                if let Some(replacement) = replacement {
+                    replacement.persist(tx, &current, row)?;
+                }
             }
             Ok(admitted)
         },
