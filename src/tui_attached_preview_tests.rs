@@ -364,7 +364,12 @@ async fn attached_failed_reply_with_unsaved_attachment_notice_stays_visible() {
     selected_reply_handoff(false, false, false, true).await;
 }
 
-async fn selected_reply_handoff(scrolled: bool, miss_offer: bool, hold_replacement: bool, failed_attachment: bool) {
+async fn selected_reply_handoff(
+    scrolled: bool,
+    miss_offer: bool,
+    hold_replacement: bool,
+    failed_attachment: bool,
+) {
     use crate::{
         ipc::{Invocation, LocalServer},
         protocol::{
@@ -496,10 +501,18 @@ async fn selected_reply_handoff(scrolled: bool, miss_offer: bool, hold_replaceme
     if failed_attachment {
         let file = root.path().join("first-inclusion.txt");
         std::fs::write(&file, "attachment fixture").unwrap();
-        let attached = crate::ipc::call(&data_dir, Command::AttachmentAdd(crate::protocol::AttachmentAddArgs {
-            thread_id: Some(thread.clone()), paths: vec![file.to_string_lossy().into_owned()],
-            kind: crate::protocol::AttachmentKind::File,
-        }), None, None).await.unwrap();
+        let attached = crate::ipc::call(
+            &data_dir,
+            Command::AttachmentAdd(crate::protocol::AttachmentAddArgs {
+                thread_id: Some(thread.clone()),
+                paths: vec![file.to_string_lossy().into_owned()],
+                kind: crate::protocol::AttachmentKind::File,
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
         assert!(attached.ok, "{attached:?}");
     }
     // Finish setup before the bridge's non-waiting named-pipe probe.

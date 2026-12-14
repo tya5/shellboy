@@ -741,7 +741,9 @@ async fn watching_text_keeps_change_hints_and_a_plain_poll_never_sees_text() {
 async fn the_entry_is_freed_when_the_attempt_is_stopped_or_interrupted() {
     use crate::runtime_features::request;
     use sha2::{Digest, Sha256};
-    use shellboy::protocol::{AttachmentAddArgs, AttachmentKind, ConversationObserveArgs, PaintedReply};
+    use shellboy::protocol::{
+        AttachmentAddArgs, AttachmentKind, ConversationObserveArgs, PaintedReply,
+    };
 
     bounded(
         "the_entry_is_freed_when_the_attempt_is_stopped_or_interrupted",
