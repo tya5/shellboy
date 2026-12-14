@@ -1278,10 +1278,10 @@ impl<H: Host> UiState<H> {
             let history_fence = cut.history_fence.take();
             view.finish_reply_cut(*cut);
             view.publish_reply_viewport();
-            if let Some((fence, tail)) = history_fence {
-                if view.selection_revision == draft_basis {
-                    view.install_history_fence(fence, tail);
-                }
+            if let Some((fence, tail)) = history_fence
+                && view.selection_revision == draft_basis
+            {
+                view.install_history_fence(fence, tail);
             }
             if let Some(ticket) = ticket {
                 view.reply_demand
@@ -2301,11 +2301,11 @@ impl<H: Host> UiState<H> {
             } => {
                 let language = H::language(&self.config);
                 let selected = self.view().matches(&thread_id, generation);
-                if let Some(view) = self.view_for(&thread_id, generation) {
-                    if history_ticket.is_some() || view_revision.is_none() {
-                        view.fail_draft_basis(history_ticket);
-                        self.dirty = true;
-                    }
+                if (history_ticket.is_some() || view_revision.is_none())
+                    && let Some(view) = self.view_for(&thread_id, generation)
+                {
+                    view.fail_draft_basis(history_ticket);
+                    self.dirty = true;
                 }
                 if let Some(view) = self.view_for(&thread_id, generation).filter(|v| {
                     view_revision.is_none_or(|revision| revision == v.navigation.view_revision)
@@ -8241,7 +8241,9 @@ mod tool_refresh_tests {
         ui.view_mut().navigation.request_tail();
         let nodes = vec![reply_node("anchor", &"A long reply\n".repeat(80))];
         history(&mut ui, nodes.clone());
-        let activity = crate::activity_model::ActivitySnapshot {
+        let activity = crate::activity_model::ActivitySnapshot::<
+            <TestHost as crate::host::Host>::ContentFilterFacts,
+        > {
             phase: shellboy_protocol::activity::ActivityPhase::Recovery,
             run_id: Some("run".into()),
             ..Default::default()
