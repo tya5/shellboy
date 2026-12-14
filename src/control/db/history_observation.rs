@@ -219,7 +219,8 @@ impl Store {
             .map_err(StorageError::into_api_error)?;
         let operation = operation.to_owned();
         Ok(async move {
-            let (mut reply, proof, anchor_index, display_rows) = cut.await.map_err(StorageError::into_api_error)?;
+            let (mut reply, proof, anchor_index, display_rows) =
+                cut.await.map_err(StorageError::into_api_error)?;
             if let (Some(ReplyDisposition::Saved { window_matches, .. }), Some((json, painted))) =
                 (&mut reply.painted, proof)
             {
