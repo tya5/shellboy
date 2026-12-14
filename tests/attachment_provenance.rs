@@ -1015,8 +1015,12 @@ async fn attachment_replay_uses_the_source_hash_before_and_after_restart() {
     let initial_owner = owner(root.path(), &url).await;
     let control = Control::new(&initial_owner, root.path().into());
     let original_bytes = b"synthetic-image-A";
-    let fingerprint = json!(<sha2::Sha256 as sha2::Digest>::digest(original_bytes)
-        .iter().map(|byte| format!("{byte:02x}")).collect::<String>());
+    let fingerprint = json!(
+        <sha2::Sha256 as sha2::Digest>::digest(original_bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
     let (thread, accepted) =
         ordered_draft_before_first_request(&control, root.path(), &mut receive, |path| {
             let modified = std::fs::metadata(path).unwrap().modified().unwrap();

@@ -525,7 +525,8 @@ impl AttachmentService {
                     if path.as_os_str().is_empty() {
                         return Err(io_error("Attachment path is empty"));
                     }
-                    let planned = PlannedAttachment::observe_file(path, file.kind, file_limit, explicit_add)?;
+                    let planned =
+                        PlannedAttachment::observe_file(path, file.kind, file_limit, explicit_add)?;
                     total = total
                         .checked_add(planned.observed_bytes.unwrap_or(0))
                         .ok_or_else(|| io_error("Attachment byte count overflow"))?;
@@ -608,28 +609,52 @@ impl AttachmentService {
             "AttachmentSelection",
             Some(cancel.clone()),
             move |tx| snapshot_selection_tx(tx, &thread, expected_revision, &projection),
-        ).await;
+        )
+        .await;
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
-        self.prepare_snapshot(thread_id, cancel, force_reload, snapshot?, observe_attachment).await
+        self.prepare_snapshot(
+            thread_id,
+            cancel,
+            force_reload,
+            snapshot?,
+            observe_attachment,
+        )
+        .await
     }
 
     async fn pin_for_observation(
-        &self, thread: &str, revision: i64, managed: String, cancel: &CancellationToken,
+        &self,
+        thread: &str,
+        revision: i64,
+        managed: String,
+        cancel: &CancellationToken,
     ) -> Result<PinLease, ApiError> {
         let lease = PinLease::new(&self.database);
         let insert = lease.clone();
         let thread = thread.to_owned();
         let instance = self.instance_id.clone();
         let cancel = cancel.clone();
-        self.database.call(move |db| {
-            if cancel.is_cancelled() { return Err(cancelled().into()); }
-            let tx = db.transaction()?;
-            selection::pin_managed_tx(&tx, &thread, &instance, revision, insert.prefix(), &managed)?;
-            tx.commit()?;
-            Ok(())
-        }).await.map_err(storage_error)?;
+        self.database
+            .call(move |db| {
+                if cancel.is_cancelled() {
+                    return Err(cancelled().into());
+                }
+                let tx = db.transaction()?;
+                selection::pin_managed_tx(
+                    &tx,
+                    &thread,
+                    &instance,
+                    revision,
+                    insert.prefix(),
+                    &managed,
+                )?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await
+            .map_err(storage_error)?;
         Ok(lease)
     }
 
@@ -676,13 +701,17 @@ impl AttachmentService {
             let read_path = path.to_owned();
             let cache = self.cache.clone();
             let observe = observe.clone();
-            if cancel.is_cancelled() { return Err(cancelled()); }
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
             let candidates: Vec<_> = slots.iter().map(|&i| selected[i].clone()).collect();
             let evidence = if Instant::now() >= deadline {
                 Err("File preparation timed out before observation".into())
             } else {
                 let pin = if let Some(managed) = candidates[0].managed_id.clone() {
-                    let lease = self.pin_for_observation(thread_id, revision, managed, &cancel).await?;
+                    let lease = self
+                        .pin_for_observation(thread_id, revision, managed, &cancel)
+                        .await?;
                     pins.push(lease.clone());
                     Some(lease)
                 } else {
