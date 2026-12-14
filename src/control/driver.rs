@@ -400,7 +400,10 @@ async fn drive_inner(
                 &mut partial_attempts,
             )
             .await;
-            if matches!(replaced, Ok(Execution::Finished { .. })) {
+            if matches!(
+                replaced,
+                Ok(Execution::Finished { .. } | Execution::RunCeilingReached)
+            ) {
                 result = replaced;
             } else if let Err(error) = replaced
                 && error.code != ErrorCode::OperationConflict
@@ -554,10 +557,7 @@ async fn drive_inner(
                     &attempt,
                     &failure.error,
                 );
-                if replacement_sent
-                    || model::dialect::request_rejection::classify(connection.api, &failure.error)
-                        .is_some()
-                {
+                if replacement_sent {
                     recover_with_observation(
                         &control,
                         &snapshot,
