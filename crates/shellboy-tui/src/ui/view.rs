@@ -49,6 +49,8 @@ pub struct ThreadView<H: Host> {
     pub before_cursor: Option<String>,
     pub first_ordinal: u64,
     pub selection_revision: u64,
+    // Current saved path for append admission; the viewport may remain on an older cut.
+    pub(super) current_draft_basis: Option<u64>,
     // Same-path retries add audit nodes without changing selection_revision.
     // Retain only the last accepted existing DB root-revision watermark.
     pub(super) received_revision: u64,
@@ -434,6 +436,7 @@ impl<H: Host> ThreadView<H> {
             before_cursor: None,
             first_ordinal: 0,
             selection_revision: 0,
+            current_draft_basis: None,
             received_revision: 0,
             received_window_revision: None,
             total_nodes: 0,
@@ -771,6 +774,46 @@ impl<H: Host> ThreadView<H> {
             self.pending_messages = pending;
             self.reconcile_saved_inputs();
         }
+    }
+
+    pub(super) fn draft_selection_revision(&self) -> u64 {
+        self.current_draft_basis
+            .unwrap_or_default()
+            .max(self.selection_revision)
+    }
+
+    pub(super) fn draft_history_refusal(&self) -> Option<crate::ui_update::ComposeHistoryRefusal> {
+        self.reply_demand
+            .lock()
+            .expect("reply demand mutex")
+            .compose_history_refusal()
+    }
+
+    pub fn draft_history_ready(&self) -> bool {
+        self.draft_history_refusal().is_none()
+    }
+
+    pub(super) fn install_current_history(
+        &mut self,
+        revision: u64,
+        fence: String,
+        tail: Option<String>,
+        ticket: Option<u64>,
+    ) {
+        self.current_draft_basis = Some(revision);
+        if self.selection_revision == revision {
+            self.install_history_fence(fence, tail);
+        }
+        if let Some(ticket) = ticket {
+            self.settle_draft_history(ticket, true);
+        }
+    }
+
+    pub(super) fn settle_draft_history(&self, ticket: u64, accepted: bool) {
+        self.reply_demand
+            .lock()
+            .expect("reply demand mutex")
+            .settle_compose_history(ticket, accepted);
     }
 
     pub(super) fn install_history_fence(&mut self, fence: String, tail: Option<String>) {
