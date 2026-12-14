@@ -565,6 +565,7 @@ fn history_page_before_the_oldest_cached_node_is_requested_and_keeps_the_anchor(
         thread_id: THREAD.into(),
         generation,
         view_revision,
+        compose_ticket: None,
         nodes: older,
         pending: Default::default(),
         read_revision: 0,

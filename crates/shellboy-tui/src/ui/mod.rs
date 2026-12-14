@@ -1147,6 +1147,7 @@ impl<H: Host> UiState<H> {
         };
         let history_trace = self.history_trace_before(&history);
         if *read_revision < view.delivery_read_revision
+            || *selection_revision < view.selection_revision
             || *selection_revision < view.draft_selection_revision()
         {
             if let Some(facts) = tool_facts
@@ -2099,6 +2100,9 @@ impl<H: Host> UiState<H> {
                 ) {
                     return;
                 }
+                if !append {
+                    view.install_draft_basis(selection_revision, None);
+                }
                 view.delivery_read_revision = read_revision;
                 view.install_pending(read_revision, pending);
             }
@@ -2325,6 +2329,7 @@ impl<H: Host> UiState<H> {
                 thread_id,
                 generation,
                 view_revision,
+                compose_ticket,
                 nodes,
                 pending,
                 read_revision,
@@ -2341,6 +2346,9 @@ impl<H: Host> UiState<H> {
                                 && selection_revision == v.selection_revision))
                 }) {
                     if read_revision >= view.delivery_read_revision {
+                        if let Some(ticket) = compose_ticket {
+                            view.install_draft_basis(selection_revision, Some(ticket));
+                        }
                         view.delivery_read_revision = read_revision;
                         view.install_pending(read_revision, pending);
                     }
@@ -3235,7 +3243,7 @@ impl<H: Host> UiState<H> {
         let view = self.active_view_mut();
         view.generation = generation;
         view.reply_demand = Arc::default();
-        view.current_draft_basis = None;
+        view.current_draft_basis = 0;
         view.reply_demand.lock().expect("reply demand mutex").wake();
         view.activity = Default::default();
         view.live_work.accept(None, Instant::now());
@@ -3505,6 +3513,26 @@ impl<H: Host> UiState<H> {
         }
     }
     fn send_current(&mut self) -> Vec<UiAction<H::ClientOperation>> {
+        if self.view().composer.reply.is_none() {
+            match self.view().draft_history_refusal() {
+                Some(crate::ui_update::ComposeHistoryRefusal::Pending) => return vec![],
+                Some(crate::ui_update::ComposeHistoryRefusal::Failed) => {
+                    let view = self.active_view_mut();
+                    let Some(thread) = view.thread_id.clone() else {
+                        return vec![];
+                    };
+                    return view
+                        .on_history_invalidated(
+                            thread,
+                            view.generation,
+                            Some(view.navigation.view_revision),
+                        )
+                        .into_iter()
+                        .collect();
+                }
+                None => {}
+            }
+        }
         self.refresh_connection_defaults();
         // The next submission ends the "right after the rewind" undo offer.
         self.rewind_undo = None;
@@ -3526,9 +3554,6 @@ impl<H: Host> UiState<H> {
         let text = self.view().draft.text.clone();
 
         let view = self.active_view_mut();
-        if !view.draft_history_ready() {
-            return vec![];
-        }
         if view
             .pending
             .values()
@@ -5518,8 +5543,8 @@ fn draw_input<H: Host>(
             ),
             crate::ui_update::ComposeHistoryRefusal::Failed => i18n::local!(
                 language,
-                "履歴を確認できません・本文は保持されます",
-                "History unavailable; draft kept"
+                "履歴を確認できません・Enterで再取得",
+                "History unavailable; Enter to restore"
             ),
         });
     }
@@ -8098,9 +8123,7 @@ mod tool_refresh_tests {
         assert!(ui.submit().is_empty());
         assert_eq!(ui.view().draft.text, "new instruction");
 
-        for (sequence, ticket, saved) in
-            [(1, old_ticket, true), (2, ticket, false), (3, ticket, true)]
-        {
+        for (sequence, ticket, saved) in [(1, old_ticket, true), (2, ticket, false)] {
             let mut update = reply_frame(
                 &ui,
                 sequence,
@@ -8132,27 +8155,61 @@ mod tool_refresh_tests {
                     cut,
                 });
             }
-            if sequence != 3 {
-                assert!(render(&mut ui).contains("Updating history; draft kept"));
-                assert!(ui.submit().is_empty());
-            }
-            if sequence == 2 {
-                ui.apply(UiUpdate::LoadFailed {
-                    thread_id: "t".into(),
-                    generation: ui.view().generation,
-                    view_revision: None,
-                    history_ticket: Some(ticket),
-                    message: "Fixture history read failed".into(),
-                });
-                let screen = render(&mut ui);
-                assert!(screen.contains("History unavailable; draft kept"));
-                assert!(screen.contains("Fixture history read failed"));
-                assert!(ui.submit().is_empty());
-                assert_eq!(ui.view().draft.text, "new instruction");
-            }
+            assert!(render(&mut ui).contains("Updating history; draft kept"));
+            assert!(ui.submit().is_empty());
         }
+        ui.rewind_undo = Some(rewind::RewindUndo {
+            thread_id: "t".into(),
+            branch_id: "undo".into(),
+            base_revision: 0,
+        });
+        let generation = ui.view().generation;
+        ui.apply(UiUpdate::LoadFailed {
+            thread_id: "t".into(),
+            generation,
+            view_revision: None,
+            history_ticket: Some(ticket),
+            message: "Fixture history read failed".into(),
+        });
         let screen = render(&mut ui);
-        assert!(!screen.contains("History unavailable; draft kept"));
+        assert!(screen.contains("History unavailable; Enter to restore"));
+        assert!(screen.contains("Fixture history read failed"));
+        let recovery = ui.submit();
+        let [
+            UiAction::RebaseHistory {
+                view_revision,
+                anchor: requested,
+                ..
+            },
+        ] = recovery.as_slice()
+        else {
+            panic!("Enter must restore History before sending");
+        };
+        assert_eq!(requested, &anchor);
+        assert!(ui.rewind_undo.is_some());
+        assert_eq!(ui.view().draft.text, "new instruction");
+        let history_window = |view_revision, read_revision, selection_revision, compose_ticket| {
+            UiUpdate::HistoryWindow {
+                thread_id: "t".into(),
+                generation,
+                view_revision,
+                compose_ticket,
+                nodes: vec![reply_node("anchor", "Paused at the earlier reply")],
+                pending: Default::default(),
+                read_revision,
+                first_ordinal: 0,
+                selection_revision,
+                total_nodes: 1,
+                anchor: anchor.clone(),
+            }
+        };
+        ui.apply(history_window(*view_revision, 3, 3, Some(ticket)));
+        assert!(ui.view().draft_history_ready());
+        let navigation = ui.view().navigation.view_revision;
+        ui.apply(history_window(navigation, 4, 4, None));
+        assert_eq!(ui.view().draft_selection_revision(), 3);
+        let screen = render(&mut ui);
+        assert!(!screen.contains("History unavailable; Enter to restore"));
         assert!(screen.contains("Paused at the earlier reply"));
         assert_eq!(ui.view().navigation.anchor, anchor);
         assert!(!ui.view().navigation.follow());
@@ -8735,6 +8792,7 @@ mod tool_refresh_tests {
                 thread_id: "t".into(),
                 generation: view.generation,
                 view_revision: view.navigation.view_revision,
+                compose_ticket: None,
                 nodes: vec![cancelled("old"), cancelled("new")],
                 pending: Default::default(),
                 read_revision: 2,
@@ -9312,6 +9370,7 @@ mod stale_rebase_retry_tests {
             thread_id: "thread".into(),
             generation,
             view_revision: revision,
+            compose_ticket: None,
             nodes: vec![node("rejected intermediate snapshot", 10)],
             pending: Default::default(),
             read_revision: 10,
@@ -9333,6 +9392,7 @@ mod stale_rebase_retry_tests {
             thread_id: "thread".into(),
             generation,
             view_revision: revision,
+            compose_ticket: None,
             nodes: vec![node(&text, 21)],
             pending: crate::queue_model::PendingMessages {
                 total: 2,
@@ -9364,6 +9424,7 @@ mod stale_rebase_retry_tests {
                 thread_id: "thread".into(),
                 generation: g,
                 view_revision: r,
+                compose_ticket: None,
                 nodes: vec![node("obsolete", 10)],
                 pending: Default::default(),
                 read_revision: 10,

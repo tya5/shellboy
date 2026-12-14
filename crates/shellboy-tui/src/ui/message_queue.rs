@@ -522,6 +522,7 @@ mod tests {
             thread_id: "thread".into(),
             generation: view.generation,
             view_revision: view.navigation.view_revision,
+            compose_ticket: None,
             nodes: vec![selected("stale-window")],
             pending: PendingMessages {
                 items: vec![queued("q")],
@@ -824,6 +825,7 @@ mod tests {
                         thread_id: thread.into(),
                         generation: embedded_generation,
                         view_revision: ui.view().navigation.view_revision,
+                        compose_ticket: None,
                         nodes: vec![],
                         pending: PendingMessages::default(),
                         read_revision: 2,

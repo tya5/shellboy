@@ -77,6 +77,7 @@ impl WindowReply {
         updates: &dyn UpdateTarget<E, F>,
         page: Page,
         anchor: ViewAnchor,
+        compose_ticket: Option<u64>,
     ) {
         let Page { nodes, info, .. } = page;
         update(
@@ -85,6 +86,7 @@ impl WindowReply {
                 thread_id: self.target.thread.clone(),
                 generation: self.target.generation,
                 view_revision: self.view_revision,
+                compose_ticket,
                 nodes,
                 pending: info.pending,
                 read_revision: info.read_revision,
@@ -430,6 +432,7 @@ impl<'a, H: Host> HistoryReader<'a, H> {
         &self,
         reply: &WindowReply,
         anchor: ViewAnchor,
+        compose_ticket: Option<u64>,
     ) -> Result<(), H::Error> {
         let thread = &reply.target.thread;
         let wanted_offset = anchor.char_offset;
@@ -476,7 +479,9 @@ impl<'a, H: Host> HistoryReader<'a, H> {
         };
         let anchor = page.anchor.clone().unwrap_or_default();
         let received = received::read_native(&self.owner, &page, self.width, self.language).await?;
-        reply.deliver(self.updates, page, anchor).await;
+        reply
+            .deliver(self.updates, page, anchor, compose_ticket)
+            .await;
         update(
             self.updates,
             UiUpdate::IncompleteResponses {
@@ -540,7 +545,7 @@ impl<'a, H: Host> HistoryReader<'a, H> {
             )
         })?;
         let received = received::read_native(&self.owner, &page, self.width, self.language).await?;
-        reply.deliver(self.updates, page, anchor).await;
+        reply.deliver(self.updates, page, anchor, None).await;
         update(
             self.updates,
             UiUpdate::IncompleteResponses {

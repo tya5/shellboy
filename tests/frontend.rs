@@ -1930,6 +1930,7 @@ async fn stale_history_navigation_recovers_after_path_change(remove_anchor: bool
     next_update(&mut incoming, |update| match update {
         UiUpdate::HistoryWindow {
             pending: _,
+            compose_ticket: _,
             read_revision: _,
             thread_id,
             generation,
