@@ -1,4 +1,5 @@
 //! Shared Responses attempt persistence and transport handoff.
+use super::http::UsageLimitAdmission;
 use super::{
     ModelError, ModelResponse,
     http::{AttemptFailure, RateAdmission, ResponseFacts, ResponseReceived},
@@ -463,7 +464,7 @@ pub(crate) async fn resolve_rate_reservation(
     client: &super::http::HttpModelClient,
     reservation: Result<super::http::RateReservation, ModelError>,
     cancel: &CancellationToken,
-    bypass: Option<crate::shared::usage_limit::UsageLimit>,
+    bypass: UsageLimitAdmission,
 ) -> Result<(RateAdmission, u64), ModelError> {
     use super::http::RateReservation;
     match reservation? {
@@ -562,6 +563,7 @@ pub(crate) struct RequestScope<'a> {
     pub connection: &'a crate::config::Connection,
     pub kind: AttemptKind,
     pub adapt_after_transient: bool,
+    pub human_retry: bool,
     pub run: Option<&'a str>,
 }
 
@@ -600,7 +602,14 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 return Ok(Execution::InputChanged);
             }
         }
-        let bypass = charge.budget.usage_limit_retry_bypass();
+        let bypass = if scope.human_retry && original.is_none() {
+            UsageLimitAdmission::HumanRetry
+        } else {
+            charge.budget.usage_limit_retry_bypass().map_or(
+                UsageLimitAdmission::RespectSaved,
+                UsageLimitAdmission::Scheduled,
+            )
+        };
         let reservation = scope.client.reserve_rate_admission(bypass);
         let waited = !matches!(&reservation, Ok(RateReservation::Ready(_)));
         if waited {
@@ -1099,7 +1108,7 @@ mod ownership_tests {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let connection = Connection { base_url:format!("http://{}/v1",listener.local_addr().unwrap()), response_max_retries: u32::from(kind == AttemptKind::Conversation), response_retry_max_delay_ms:1, ..Default::default() };
             let client = HttpModelClient::for_connection("fixture",connection.clone()).unwrap();
-            let scope = || RequestScope { database:&db, client:&client, connection:&connection, kind, adapt_after_transient:false, run:None };
+            let scope = || RequestScope { database:&db, client:&client, connection:&connection, kind, adapt_after_transient:false, human_retry:false, run:None };
             let mut caller = Caller(kind,json!({"model":"fixture","input":[{"role":"user","content":"full"}]}), None);
             let cancel = CancellationToken::new();
             let mut budget = RetryBudget::default();

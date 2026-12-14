@@ -18,8 +18,18 @@ pub(super) fn consumed(reason: &Value) -> Option<i64> {
     reason[CONSUMED].as_i64()
 }
 
-pub(super) fn consumed_only(at: i64) -> String {
-    serde_json::json!({CONSUMED: at}).to_string()
+pub(super) fn admitted_metadata(
+    reset: Option<i64>,
+    human_generation: Option<i64>,
+) -> Option<String> {
+    let mut metadata = serde_json::Map::new();
+    if let Some(at) = reset {
+        metadata.insert(CONSUMED.into(), at.into());
+    }
+    if let Some(generation) = human_generation {
+        metadata.insert("human_retry_generation".into(), generation.into());
+    }
+    (!metadata.is_empty()).then(|| Value::Object(metadata).to_string())
 }
 
 pub(super) fn mark_consumed(reason: &mut Value, at: i64) {
@@ -116,7 +126,7 @@ pub(super) fn retained_reset(db: &Connection, turn: &str) -> rusqlite::Result<Op
 pub(super) fn public_reason(reason: Option<String>) -> Option<String> {
     reason.filter(|text| {
         !serde_json::from_str::<Value>(text)
-            .is_ok_and(|value| crate::context::is_consumed_reset_only(&value))
+            .is_ok_and(|value| crate::context::is_retry_metadata_only(&value))
     })
 }
 

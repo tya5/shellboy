@@ -2163,7 +2163,7 @@ async fn admitted_attempt_records_the_exact_sent_body_bytes_by_source() {
             client.prepare_response(request, Some(&accepted.thread_id)),
             CancellationToken::new(),
             None,
-            None,
+            model::http::UsageLimitAdmission::RespectSaved,
         ),
     )
     .await

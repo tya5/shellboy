@@ -89,6 +89,29 @@ struct ClientPool {
     generation: u64,
     issued: u64,
 }
+#[derive(Clone, Copy, Default)]
+pub(crate) enum UsageLimitAdmission {
+    #[default]
+    RespectSaved,
+    Scheduled(crate::shared::usage_limit::UsageLimit),
+    HumanRetry,
+}
+
+impl UsageLimitAdmission {
+    fn permits(self, active: crate::shared::usage_limit::UsageLimit) -> bool {
+        match self {
+            Self::RespectSaved => false,
+            Self::HumanRetry => true,
+            Self::Scheduled(expected) => {
+                active.kind == expected.kind
+                    && active.resets_at == expected.resets_at
+                    && active.limit_window_minutes == expected.limit_window_minutes
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct TimedUsageLimit {
     fact: crate::shared::usage_limit::UsageLimit,
     observed: tokio::time::Instant,
@@ -213,23 +236,18 @@ impl HttpModelClient {
     }
     fn blocking_usage_limit(
         &self,
-        bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
+        policy: UsageLimitAdmission,
     ) -> Option<crate::shared::usage_limit::UsageLimit> {
-        self.active_usage_limit().filter(|active| {
-            !bypass_usage_limit.is_some_and(|expected| {
-                active.kind == expected.kind
-                    && active.resets_at == expected.resets_at
-                    && active.limit_window_minutes == expected.limit_window_minutes
-            })
-        })
+        self.active_usage_limit()
+            .filter(|active| !policy.permits(*active))
     }
 
     pub(crate) fn reserve_rate_admission(
         &self,
-        bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
+        policy: UsageLimitAdmission,
     ) -> Result<RateReservation, ModelError> {
         // Preserve #76: a local quota rejection must not wait behind the gate.
-        if let Some(active) = self.blocking_usage_limit(bypass_usage_limit) {
+        if let Some(active) = self.blocking_usage_limit(policy) {
             return Ok(RateReservation::Ready(RateAdmission::QuotaBlocked(active)));
         }
         Ok(match self.rate_gate.reserve()? {
@@ -246,12 +264,12 @@ impl HttpModelClient {
     pub(crate) fn admission_after_wait(
         &self,
         result: Result<RateLease, ModelError>,
-        bypass_usage_limit: Option<crate::shared::usage_limit::UsageLimit>,
+        policy: UsageLimitAdmission,
     ) -> Result<RateAdmission, ModelError> {
         match result {
             Ok(lease) => Ok(RateAdmission::Lease(lease)),
             Err(error) if error.kind == "rate_limit_deferred" => {
-                match self.blocking_usage_limit(bypass_usage_limit) {
+                match self.blocking_usage_limit(policy) {
                     Some(active) => Ok(RateAdmission::QuotaBlocked(active)),
                     None => Err(error),
                 }
@@ -260,7 +278,7 @@ impl HttpModelClient {
         }
     }
 
-    fn active_usage_limit(&self) -> Option<crate::shared::usage_limit::UsageLimit> {
+    fn observed_usage_limit(&self) -> Option<TimedUsageLimit> {
         let mut slot = self.usage_limit.lock().expect("usage limit lock poisoned");
         if slot
             .as_ref()
@@ -268,31 +286,37 @@ impl HttpModelClient {
         {
             *slot = None;
         }
-        slot.as_ref().map(|timed| {
+        *slot
+    }
+    fn active_usage_limit(&self) -> Option<crate::shared::usage_limit::UsageLimit> {
+        self.observed_usage_limit().map(|timed| {
             let mut fact = timed.fact;
             fact.locally_blocked = true;
             fact
         })
     }
-    fn clear_usage_limit_if(&self, expected: crate::shared::usage_limit::UsageLimit) {
-        let mut slot = self.usage_limit.lock().expect("usage limit lock poisoned");
-        if slot.as_ref().is_some_and(|timed| timed.fact == expected) {
-            *slot = None;
-        }
-    }
-    fn remember_usage_limit(&self, fact: crate::shared::usage_limit::UsageLimit) {
-        let Some(at) = chrono::DateTime::from_timestamp(fact.resets_at, 0) else {
-            return;
-        };
-        let Ok(wait) = at.signed_duration_since(chrono::Utc::now()).to_std() else {
-            return;
-        };
+    fn clear_usage_limit_if(&self, expected: TimedUsageLimit) {
         let mut slot = self.usage_limit.lock().expect("usage limit lock poisoned");
         if slot
             .as_ref()
-            .is_none_or(|old| wait >= old.wait.saturating_sub(old.observed.elapsed()))
+            .is_some_and(|timed| timed.observed == expected.observed && timed.fact == expected.fact)
         {
-            *slot = Some(TimedUsageLimit {
+            *slot = None;
+        }
+    }
+    fn remember_usage_limit(&self, fact: crate::shared::usage_limit::UsageLimit, replace: bool) {
+        let Some(at) = chrono::DateTime::from_timestamp(fact.resets_at, 0) else {
+            return;
+        };
+        let wait = at.signed_duration_since(chrono::Utc::now()).to_std();
+        let mut slot = self.usage_limit.lock().expect("usage limit lock poisoned");
+        if replace
+            || wait.as_ref().is_ok_and(|wait| {
+                slot.as_ref()
+                    .is_none_or(|old| *wait >= old.wait.saturating_sub(old.observed.elapsed()))
+            })
+        {
+            *slot = wait.ok().map(|wait| TimedUsageLimit {
                 fact,
                 observed: tokio::time::Instant::now(),
                 wait,
@@ -1078,7 +1102,7 @@ mod observation_tests {
             });
             let (send, mut receive) = mpsc::channel(4);
             let response = tokio::spawn(async move {
-                client.response_observed(client.prepare_response(json!({"model":"fixture"}), Some("fixture-thread")), CancellationToken::new(), Some(send), None).await
+                client.response_observed(client.prepare_response(json!({"model":"fixture"}), Some("fixture-thread")), CancellationToken::new(), Some(send), UsageLimitAdmission::RespectSaved).await
             });
             // Headers and the first partial error-body bytes are distinct
             // transport facts, even though neither is an assistant delta.
