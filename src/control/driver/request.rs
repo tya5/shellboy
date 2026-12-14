@@ -55,7 +55,10 @@ pub(super) async fn prepare_attempt(
     instruction_body: Option<&CapturedHead>,
     client: &HttpModelClient,
     tail: Option<&Value>,
-    replacement: Option<(&replacement::Replacement, &crate::attachments::PreparedAttachments)>,
+    replacement: Option<(
+        &replacement::Replacement,
+        &crate::attachments::PreparedAttachments,
+    )>,
     candidates: &mut Option<replacement::Candidates>,
 ) -> Result<
     Option<model::request_path::PreparedInput<Arc<crate::attachments::PreparedAttachments>>>,
@@ -63,34 +66,46 @@ pub(super) async fn prepare_attempt(
 > {
     let mut prepared = if let Some((replacement, original)) = replacement {
         replacement.project(original)
-    } else { match control
-        .attachments
-        .prepare_at_revision(
-            &snapshot.thread,
-            slot.stop.clone(),
-            false,
-            snapshot.selection,
-        )
-        .await
-    {
-        Ok(value) => value,
-        Err(error) if error.code == ErrorCode::OperationConflict => return Ok(None),
-        Err(error) => {
-            return fail_turn(control, snapshot, error).await;
+    } else {
+        match control
+            .attachments
+            .prepare_at_revision(
+                &snapshot.thread,
+                slot.stop.clone(),
+                false,
+                snapshot.selection,
+            )
+            .await
+        {
+            Ok(value) => value,
+            Err(error) if error.code == ErrorCode::OperationConflict => return Ok(None),
+            Err(error) => {
+                return fail_turn(control, snapshot, error).await;
+            }
         }
-    }};
+    };
     snapshot.cache_diagnostics_enabled = client.cache_diagnostics_enabled();
-    let (mut request, tags) =
-        match prepare_request(snapshot, instruction_body, &mut prepared, tail, replacement.map(|(replacement, _)| &replacement.notice)) {
-            Ok(prepared) => prepared,
-            Err(error) => return fail_turn(control, snapshot, error).await,
-        };
+    let (mut request, tags) = match prepare_request(
+        snapshot,
+        instruction_body,
+        &mut prepared,
+        tail,
+        replacement.map(|(replacement, _)| &replacement.notice),
+    ) {
+        Ok(prepared) => prepared,
+        Err(error) => return fail_turn(control, snapshot, error).await,
+    };
     // Final before admission, so the measured body is the one sent.
     model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
     let cut = replacement::Cut::for_request(snapshot, client, &request);
     *candidates = None;
     if let Some((replacement, _)) = replacement {
-        if !cut.as_ref().is_some_and(|cut| replacement.preserves_prefix(cut, &request)) { return Ok(None); }
+        if !cut
+            .as_ref()
+            .is_some_and(|cut| replacement.preserves_prefix(cut, &request))
+        {
+            return Ok(None);
+        }
     } else if prepared.manifest.iter().any(|entry| entry.state == "ready")
         && let Some(cut) = &cut
         && let Some(baseline) = replacement::Baseline::read(control, &snapshot.thread).await?
@@ -358,7 +373,13 @@ pub(super) fn prepare_request(
     }
     // The context line is saved history (#183), so the replay already holds it.
     if let Some(replay) = &snapshot.input {
-        crate::control::attachment_input::bind(replay, prepared, &mut input, &mut tags, replacement_notice)?;
+        crate::control::attachment_input::bind(
+            replay,
+            prepared,
+            &mut input,
+            &mut tags,
+            replacement_notice,
+        )?;
     }
     if let Some(item) = tail {
         input.push(item.clone());

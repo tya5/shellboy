@@ -212,7 +212,11 @@ impl Replacement {
 
     pub(super) fn preserves_prefix(&self, cut: &Cut, request: &Value) -> bool {
         let prior = &self.candidates.previous;
-        cut.parameters == prior.parameters && request["input"].as_array().and_then(|input| input.get(..prior.input_items)).is_some_and(|prefix| hash(&prefix) == prior.input_hash)
+        cut.parameters == prior.parameters
+            && request["input"]
+                .as_array()
+                .and_then(|input| input.get(..prior.input_items))
+                .is_some_and(|prefix| hash(&prefix) == prior.input_hash)
     }
 
     pub(super) fn persist(
