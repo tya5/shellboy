@@ -1725,6 +1725,118 @@ mod cancel_tests {
     };
 
     #[tokio::test]
+    async fn unfiltered_native_wait_delivers_ordinary_changes_and_selected_execution() {
+        use super::super::model_fixture::{fixture, rpc};
+        use crate::test_watchdog::{WATCHDOG, watchdog};
+        use tokio::sync::oneshot;
+
+        let (_root, owner, control, _provider, model) = fixture().await;
+        let (send, receive) = mpsc::channel(8);
+        let server = crate::ipc::LocalServer::bind(&owner, send).await.unwrap();
+        let dispatcher = tokio::spawn(control.clone().serve(receive));
+        let create = || Command::ThreadCreate(serde_json::from_value(json!({})).unwrap());
+        let selected = rpc(&control, create()).await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let other = rpc(&control, create()).await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let baseline = rpc(
+            &control,
+            Command::ThreadGet(
+                serde_json::from_value(json!({
+                    "thread_id": selected, "include_execution": true,
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        let args: EventsWaitArgs = serde_json::from_value(json!({
+            "execution_thread_id": selected, "change_cursor": baseline["change_cursor"],
+            "timeout_ms": WATCHDOG.as_secs() * 2_000,
+        }))
+        .unwrap();
+        let (admitted, ready) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        assert!(
+            control
+                .events_wait_admission
+                .lock()
+                .unwrap()
+                .replace(EventsWaitAdmission {
+                    args: args.clone(),
+                    admitted,
+                    resume: Some(resume),
+                })
+                .is_none()
+        );
+        let data = owner.loaded.data_dir.clone();
+        let page = tokio::spawn(async move {
+            crate::ipc::call(&data, Command::EventsWait(args), None, None)
+                .await
+                .unwrap()
+        });
+        watchdog("unfiltered native execution wait is armed", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        // Put both commits inside one real page without racing the first response.
+        rpc(
+            &control,
+            Command::ThreadSet(
+                serde_json::from_value(json!({
+                    "thread_id": other, "title": "Unrelated saved change",
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        let accepted = rpc(
+            &control,
+            Command::MessageSend(
+                serde_json::from_value(json!({
+                    "thread_id": selected, "text": "selected execution fixture",
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        release.send(()).unwrap();
+        let response = watchdog(
+            "ordinary changes and selected execution arrive on one page",
+            page,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(response.ok, "{:?}", response.error);
+        let page = response.result.unwrap();
+        let changes = page["changes"].as_array().unwrap();
+        assert!(
+            changes.iter().any(|change| change["thread_id"] == other),
+            "{page}"
+        );
+        assert!(
+            changes.iter().any(|change| change["thread_id"] == selected),
+            "{page}"
+        );
+        assert_eq!(
+            page["execution_change"],
+            json!({"status": "current", "execution": {
+                "thread_id": selected, "run_id": accepted["run_id"], "turn_id": accepted["turn_id"],
+                "recovering": false,
+            }})
+        );
+        server.shutdown().await.unwrap();
+        dispatcher.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        model.abort();
+    }
+
+    #[tokio::test]
     async fn selected_execution_wait_replaces_the_saved_run_and_turn() {
         use crate::control::model_fixture::{fixture, incoming, rpc};
         use crate::test_watchdog::{WATCHDOG, watchdog};

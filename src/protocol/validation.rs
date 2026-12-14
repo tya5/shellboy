@@ -726,7 +726,7 @@ impl ValidateArgument for EventsWaitArgs {
         }
         if let Some(id) = &self.execution_thread_id {
             nonempty(id, "execution_thread_id")?;
-            if !self.thread_ids.contains(id) {
+            if !self.thread_ids.is_empty() && !self.thread_ids.contains(id) {
                 return Err(invalid(
                     "Execution Thread must be included in the wait scope",
                 ));
