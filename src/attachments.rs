@@ -1011,7 +1011,11 @@ impl AttachmentService {
                         manifest.omission_reason = Some(OmissionReason::AttachmentChanged);
                     } else {
                         let content_bytes = &encoded[&s.path];
-                        let data = format!("data:{};base64,{}", content.mime.expect("sendable format"), content_bytes.base64);
+                        let data = format!(
+                            "data:{};base64,{}",
+                            content.mime.expect("sendable format"),
+                            content_bytes.base64
+                        );
                         expansion.push(if s.kind == AttachmentKind::Image {
                             json!({"type":"input_image","image_url":data,"detail":"auto"})
                         } else {
