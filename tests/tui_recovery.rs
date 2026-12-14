@@ -293,6 +293,35 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                 .to_string()
                 .contains("original-recovery-request-唯一")
         );
+        // Keep the selected refresh lane occupied with a pre-recovery completion.
+        // Its apply receipt prevents the next full refresh from starting.
+        let mut pre_recovery_cut = None;
+        if matches!(route, RecoveryRoute::NewInstruction) {
+            let deadline = crate::test_watchdog::deadline::Deadline::new(
+                "scrollable saved History and pre-recovery refresh",
+            );
+            while pre_recovery_cut.is_none()
+                || !ui
+                    .view()
+                    .nodes()
+                    .iter()
+                    .any(|node| node.role == "user" && node.text.lines().count() > 28)
+            {
+                let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
+                    .expect("History completion while the provider reply is held");
+                let holds_lane = matches!(&update, UiUpdate::CurrentView { thread_id, generation, reply: Some(cut), .. }
+                    if ui.view().thread_id.as_ref() == Some(thread_id) && ui.view().generation == *generation
+                    && cut.history_fence.is_some() && cut.applied.is_some());
+                if holds_lane {
+                    assert!(pre_recovery_cut.replace(update).is_none());
+                } else {
+                    ui.apply(update);
+                    deliver(&sender, ui.take_deferred_actions());
+                }
+            }
+            screen(&mut ui);
+            assert!(ui.view().navigation.follow());
+        }
         first
             .reply
             .send((
@@ -341,41 +370,51 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         });
         ui.event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         assert!(screen(&mut ui).contains("fixture recovery failure"));
-        if matches!(route, RecoveryRoute::NewInstruction) {
+        if let Some(ordinary_cut) = pre_recovery_cut {
+            assert!(!ui.view().draft_history_ready());
+            // Retire the older completion only after recovery requested proof.
+            // The next full cut on this lane now necessarily answers that demand.
+            let ordinary_ticket = match &ordinary_cut {
+                UiUpdate::CurrentView {
+                    reply: Some(cut), ..
+                } => cut.ticket.unwrap(),
+                _ => unreachable!(),
+            };
+            ui.apply(ordinary_cut);
+            deliver(&sender, ui.take_deferred_actions());
+            assert!(!ui.view().draft_history_ready());
             let deadline =
-                crate::test_watchdog::deadline::Deadline::new("recovery History installed");
-            loop {
+                crate::test_watchdog::deadline::Deadline::new("recovery History completion");
+            let recovery_cut = loop {
                 let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
-                    .expect("selected History update after visible recovery");
-                let current_history = matches!(&update, UiUpdate::CurrentView { thread_id, generation, .. }
-                    if ui.view().thread_id.as_ref() == Some(thread_id) && ui.view().generation == *generation);
-                if current_history {
-                    screen(&mut ui);
-                    let before = ui.view().navigation.anchor.clone();
-                    deliver(
-                        &sender,
-                        ui.event(Event::Key(KeyEvent::new(
-                            KeyCode::PageUp,
-                            KeyModifiers::NONE,
-                        ))),
-                    );
-                    assert_ne!(
-                        ui.view().navigation.anchor,
-                        before,
-                        "scroll before applying the completed read"
-                    );
-                    let scrolled = ui.view().navigation.anchor.clone();
-                    ui.apply(update);
-                    assert_eq!(ui.view().navigation.anchor, scrolled);
-                    deliver(&sender, ui.take_deferred_actions());
-                    if ui.view().draft_history_ready() {
-                        break;
-                    }
-                } else {
-                    ui.apply(update);
-                    deliver(&sender, ui.take_deferred_actions());
+                    .expect("selected recovery History completion");
+                if matches!(&update, UiUpdate::CurrentView { thread_id, generation, reply: Some(cut), .. }
+                    if thread_id == &thread && ui.view().generation == *generation
+                    && cut.history_fence.is_some() && cut.applied.is_some()
+                    && cut.ticket.is_some_and(|ticket| ticket > ordinary_ticket))
+                {
+                    break update;
                 }
-            }
+                ui.apply(update);
+                deliver(&sender, ui.take_deferred_actions());
+            };
+            assert!(!ui.view().draft_history_ready());
+            screen(&mut ui);
+            let before = ui.view().navigation.anchor.clone();
+            deliver(
+                &sender,
+                ui.event(Event::Key(KeyEvent::new(
+                    KeyCode::PageUp,
+                    KeyModifiers::NONE,
+                ))),
+            );
+            let scrolled = ui.view().navigation.anchor.clone();
+            assert_ne!(scrolled, before, "one scroll moves the loaded History");
+            assert!(!ui.view().draft_history_ready());
+            ui.apply(recovery_cut);
+            assert_eq!(ui.view().navigation.anchor, scrolled);
+            assert!(ui.view().draft_history_ready());
+            deliver(&sender, ui.take_deferred_actions());
         }
         ui.insert(
             match route {
@@ -390,6 +429,8 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         if matches!(route, RecoveryRoute::Reselect) {
             deliver(&sender, ui.new_chat());
             deliver(&sender, ui.select_thread(thread.clone()));
+            // Staged on the UI thread: no update is applied between selection and Enter.
+            assert!(!ui.view().draft_history_ready());
             deliver(&sender, enter(&mut ui));
             assert!(screen(&mut ui).contains("new-recovery-instruction-追加"));
             assert!(requests.try_recv().is_err());
