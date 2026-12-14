@@ -1152,12 +1152,10 @@ impl<H: Host> UiState<H> {
             && cut.history_fence.is_some()
             && self.view().matches(&thread, generation)
         {
-            view.install_draft_basis(*selection_revision, cut.ticket);
+            view.finish_draft_basis_read(*read_revision, *selection_revision, cut.ticket);
             self.dirty = true;
         }
-        if *read_revision < view.delivery_read_revision
-            || *selection_revision < view.selection_revision
-        {
+        if !view.qualifies_draft_basis(*read_revision, *selection_revision) {
             if let Some(facts) = tool_facts
                 && let Some(view) = self.view_for(&thread, generation)
                 && view.tool_refresh == Some(facts.revision)
@@ -2098,7 +2096,7 @@ impl<H: Host> UiState<H> {
                     return;
                 };
                 if standalone && !append {
-                    view.install_draft_basis(selection_revision, None);
+                    view.finish_draft_basis_read(read_revision, selection_revision, None);
                 }
                 if read_revision < view.delivery_read_revision {
                     return;
@@ -2354,8 +2352,11 @@ impl<H: Host> UiState<H> {
                 if let Some(ticket) = compose_ticket
                     && self.view().matches(&thread_id, generation)
                 {
-                    self.view()
-                        .install_draft_basis(selection_revision, Some(ticket));
+                    self.view().finish_draft_basis_read(
+                        read_revision,
+                        selection_revision,
+                        Some(ticket),
+                    );
                     self.dirty = true;
                 }
                 if let Some(view) = self.view_for(&thread_id, generation).filter(|v| {
@@ -3529,28 +3530,29 @@ impl<H: Host> UiState<H> {
         }
     }
     fn send_current(&mut self) -> Vec<UiAction<H::ClientOperation>> {
-        let selection_revision = if self.view().composer.reply.is_none() {
-            match self.view().draft_selection_revision() {
-                Err(crate::ui_update::ComposeHistoryRefusal::Pending) => return vec![],
-                Err(crate::ui_update::ComposeHistoryRefusal::Failed) => {
-                    let view = self.active_view_mut();
-                    let Some(thread) = view.thread_id.clone() else {
-                        return vec![];
-                    };
-                    return view
-                        .on_history_invalidated(
-                            thread,
-                            view.generation,
-                            Some(view.navigation.view_revision),
-                        )
-                        .into_iter()
-                        .collect();
+        let selection_revision =
+            if self.view().thread_id.is_some() && self.view().composer.reply.is_none() {
+                match self.view().draft_selection_revision() {
+                    Err(crate::ui_update::ComposeHistoryRefusal::Pending) => return vec![],
+                    Err(crate::ui_update::ComposeHistoryRefusal::Failed) => {
+                        let view = self.active_view_mut();
+                        let Some(thread) = view.thread_id.clone() else {
+                            return vec![];
+                        };
+                        return view
+                            .on_history_invalidated(
+                                thread,
+                                view.generation,
+                                Some(view.navigation.view_revision),
+                            )
+                            .into_iter()
+                            .collect();
+                    }
+                    Ok(revision) => revision,
                 }
-                Ok(revision) => revision,
-            }
-        } else {
-            0 // Reply commands do not use the draft selection precondition.
-        };
+            } else {
+                0 // New conversations and reply commands have no draft selection precondition.
+            };
         self.refresh_connection_defaults();
         // The next submission ends the "right after the rewind" undo offer.
         self.rewind_undo = None;
@@ -5549,7 +5551,8 @@ fn draw_input<H: Host>(
         .borders(Borders::ALL)
         .border_set(text_width::glyphs::border(popup::ASCII_BORDER))
         .border_style(Style::default().fg(state.palette.muted()));
-    if state.view().composer.reply.is_none()
+    if state.view().thread_id.is_some()
+        && state.view().composer.reply.is_none()
         && let Err(refusal) = state.view().draft_selection_revision()
     {
         let language = H::language(&state.config);
@@ -8176,6 +8179,19 @@ mod tool_refresh_tests {
             assert!(render(&mut ui).contains("Updating history; draft kept"));
             assert!(ui.submit().is_empty());
         }
+        // The matching read finished after a newer saved cut was accepted.
+        let mut stale = reply_frame(&ui, 0, None, None, None, vec![]);
+        let UiUpdate::CurrentView {
+            reply: Some(cut), ..
+        } = &mut stale
+        else {
+            unreachable!();
+        };
+        cut.ticket = Some(ticket);
+        cut.history_fence = Some(("stale".into(), None));
+        ui.apply(stale);
+        assert!(render(&mut ui).contains("History unavailable; Enter to restore"));
+
         ui.rewind_undo = Some(rewind::RewindUndo {
             thread_id: "t".into(),
             branch_id: "undo".into(),
@@ -8232,88 +8248,6 @@ mod tool_refresh_tests {
         assert_eq!(ui.view().navigation.anchor, anchor);
         assert!(!ui.view().navigation.follow());
         assert!(!ui.submit().is_empty());
-    }
-
-    #[test]
-    fn recovery_basis_survives_scrolling_while_history_is_in_flight() {
-        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
-        ui.select_thread("t".into());
-        ui.view_mut().navigation.request_tail();
-        let nodes = vec![reply_node("anchor", &"A long reply\n".repeat(80))];
-        history(&mut ui, nodes.clone());
-        let activity = crate::activity_model::ActivitySnapshot::<
-            <TestHost as crate::host::Host>::ContentFilterFacts,
-        > {
-            phase: shellboy_protocol::activity::ActivityPhase::Recovery,
-            run_id: Some("run".into()),
-            ..Default::default()
-        };
-        let ticket = {
-            let mut demand = ui.view().reply_demand.lock().unwrap();
-            demand.observe_recovery(&activity);
-            demand.ticket().0
-        };
-        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
-        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-        let before = ui.view().reply_viewport();
-        let generation = ui.view().generation;
-        let mut update = reply_frame(&ui, 1, None, None, None, nodes);
-        let UiUpdate::CurrentView { reply, history, .. } = &mut update else {
-            unreachable!()
-        };
-        let cut = reply.as_mut().unwrap();
-        cut.ticket = Some(ticket);
-        cut.history_fence = Some(("current".into(), None));
-        assert_eq!(cut.viewport, before);
-        let UiUpdate::History {
-            selection_revision, ..
-        } = history.as_mut()
-        else {
-            unreachable!()
-        };
-        *selection_revision = 7;
-        ui.scroll(-3);
-        let scrolled = ui.view().reply_viewport();
-        assert_ne!(scrolled, before);
-        ui.insert("new instruction", false);
-        assert!(ui.submit().is_empty());
-        ui.apply(update);
-        assert_eq!(ui.view().reply_viewport(), scrolled);
-        assert!(ui.submit().iter().any(|action| matches!(action, UiAction::Send { generation: sent, selection_revision: 7, .. } if *sent == generation)));
-    }
-
-    #[test]
-    fn reselect_does_not_send_before_the_selected_history_basis_arrives() {
-        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
-        ui.select_thread("t".into());
-        let saved = |generation, selection_revision| UiUpdate::History {
-            thread_id: "t".into(),
-            generation,
-            selection_revision,
-            pending: Default::default(),
-            read_revision: selection_revision,
-            nodes: vec![],
-            before_cursor: None,
-            append: false,
-            first_ordinal: 0,
-            total_nodes: 0,
-        };
-        let old_generation = ui.view().generation;
-        ui.apply(saved(old_generation, 7));
-        ui.insert("keep this draft", false);
-        ui.select_thread("other".into());
-        ui.select_thread("t".into());
-        assert!(ui.submit().is_empty());
-        ui.apply(saved(old_generation, 7));
-        assert!(ui.submit().is_empty());
-        ui.apply(saved(ui.view().generation, 8));
-        assert!(ui.submit().iter().any(|action| matches!(
-            action,
-            UiAction::Send {
-                selection_revision: 8,
-                ..
-            }
-        )));
     }
 
     #[test]

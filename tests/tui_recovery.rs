@@ -229,6 +229,7 @@ fn screen(ui: &mut UiState<shellboy::tui_terminal::Native>) -> String {
 enum RecoveryRoute {
     Retry,
     NewInstruction,
+    Reselect,
     Stop,
 }
 
@@ -237,6 +238,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
     for route in [
         RecoveryRoute::Retry,
         RecoveryRoute::NewInstruction,
+        RecoveryRoute::Reselect,
         RecoveryRoute::Stop,
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -270,7 +272,12 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
             updates,
         )
         .await;
+        assert!(ui.view().thread_id.is_none());
         ui.insert("original-recovery-request-唯一", false);
+        if matches!(route, RecoveryRoute::NewInstruction) {
+            ui.insert(&"\nScroll fixture line".repeat(100), false);
+        }
+        assert!(!screen(&mut ui).contains("履歴を確認中"));
         let actions = enter(&mut ui);
         deliver(&sender, actions);
         let first = crate::test_watchdog::watchdog(
@@ -297,6 +304,27 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         assert!(screen(&mut ui).contains("fixture recovery failure"));
         let run = failed.run_id.clone().unwrap();
         let turn = failed.turn_id.clone().unwrap();
+        let thread = ui
+            .view()
+            .thread_id
+            .clone()
+            .expect("Enter created and selected the Thread");
+        let reply = control
+            .request(shellboy::protocol::Request::new(
+                format!(
+                    "{}:{}",
+                    control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                shellboy::protocol::Command::ThreadGet(shellboy::protocol::ThreadGetArgs {
+                    thread_id: Some(thread.clone()),
+                    display: false,
+                    include_execution: false,
+                }),
+            ))
+            .await;
+        assert!(reply.ok, "{:?}", reply.error);
+        assert_eq!(reply.result.unwrap()["thread_id"], thread);
         ui.apply(UiUpdate::StructuredManagement {
             work_status: false,
             request_id: 999,
@@ -321,21 +349,60 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                     .expect("selected History update after visible recovery");
                 let current_history = matches!(&update, UiUpdate::CurrentView { thread_id, generation, .. }
                     if ui.view().thread_id.as_ref() == Some(thread_id) && ui.view().generation == *generation);
-                ui.apply(update);
-                deliver(&sender, ui.take_deferred_actions());
-                if current_history && ui.view().draft_history_ready() {
-                    break;
+                if current_history {
+                    screen(&mut ui);
+                    let before = ui.view().navigation.anchor.clone();
+                    deliver(
+                        &sender,
+                        ui.event(Event::Key(KeyEvent::new(
+                            KeyCode::PageUp,
+                            KeyModifiers::NONE,
+                        ))),
+                    );
+                    assert_ne!(
+                        ui.view().navigation.anchor,
+                        before,
+                        "scroll before applying the completed read"
+                    );
+                    let scrolled = ui.view().navigation.anchor.clone();
+                    ui.apply(update);
+                    assert_eq!(ui.view().navigation.anchor, scrolled);
+                    deliver(&sender, ui.take_deferred_actions());
+                    if ui.view().draft_history_ready() {
+                        break;
+                    }
+                } else {
+                    ui.apply(update);
+                    deliver(&sender, ui.take_deferred_actions());
                 }
             }
         }
         ui.insert(
             match route {
                 RecoveryRoute::Retry => "/retry",
-                RecoveryRoute::NewInstruction => "new-recovery-instruction-追加",
+                RecoveryRoute::NewInstruction | RecoveryRoute::Reselect => {
+                    "new-recovery-instruction-追加"
+                }
                 RecoveryRoute::Stop => "/stop",
             },
             false,
         );
+        if matches!(route, RecoveryRoute::Reselect) {
+            deliver(&sender, ui.new_chat());
+            deliver(&sender, ui.select_thread(thread.clone()));
+            deliver(&sender, enter(&mut ui));
+            assert!(screen(&mut ui).contains("new-recovery-instruction-追加"));
+            assert!(requests.try_recv().is_err());
+            let deadline = crate::test_watchdog::deadline::Deadline::new(
+                "reselected Thread History installed",
+            );
+            while !ui.view().draft_history_ready() {
+                let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
+                    .expect("reselected History update");
+                ui.apply(update);
+                deliver(&sender, ui.take_deferred_actions());
+            }
+        }
         let actions = enter(&mut ui);
         deliver(&sender, actions);
         match route {
@@ -349,7 +416,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                     "stop must not create another model request"
                 );
             }
-            RecoveryRoute::Retry | RecoveryRoute::NewInstruction => {
+            RecoveryRoute::Retry | RecoveryRoute::NewInstruction | RecoveryRoute::Reselect => {
                 let mut next =
                     request_with_ui(&mut requests, &incoming, &mut ui, &sender, &control).await;
                 let (failure_note, last_reason) = if matches!(route, RecoveryRoute::Retry) {
@@ -395,7 +462,10 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                     next.body
                         .to_string()
                         .contains("new-recovery-instruction-追加"),
-                    matches!(route, RecoveryRoute::NewInstruction)
+                    matches!(
+                        route,
+                        RecoveryRoute::NewInstruction | RecoveryRoute::Reselect
+                    )
                 );
                 next.reply.send((200,json!({"id":"fixture-recovered","object":"response","status":"completed","output":[{"id":"answer","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"recovered answer","annotations":[]}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}))).unwrap();
                 let completed = phase(&incoming, &mut ui, &sender, ActivityPhase::Completed).await;
