@@ -210,9 +210,8 @@ pub(super) struct DelegatedStep {
     pub(super) results: Vec<DelegatedToolResult>,
     pub(super) approvals:
         std::collections::BTreeMap<String, shellboy_protocol::agent::PolicyDecision>,
-    pub(super) appends: std::collections::HashMap<String, String>,
     pub(super) positioned: bool,
-    pub(super) notices: Vec<Value>,
+    pub(super) attachments: Option<Arc<crate::attachments::PreparedAttachments>>,
 }
 
 pub(super) async fn settle_delegated_step(
@@ -243,10 +242,14 @@ pub(super) async fn settle_delegated_step(
         let node = settlement.as_ref().map_or_else(id, |settlement| settlement.node.clone());
         let group = (!step.results.is_empty()).then(id);
         let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
-        for notice in &step.notices { appends.append(&id(), "event", notice)?; }
+        if let Some(prepared) = &step.attachments {
+            crate::attachments::acknowledge_delegated_step_tx(&tx, prepared, &attempt)
+                .map_err(crate::storage::StorageError::from)?;
+            for notice in &prepared.sent_suffix { appends.append(&id(), "event", notice)?; }
+        }
         appends.append(&node, "assistant_response", &json!({
             "output": step.items, "reasoning_epoch": current.epoch, "group_id": group,
-            "agent_step_appends": step.appends,
+            "delegated_step": true,
         }))?;
         tx.execute("UPDATE node SET cwd=?2 WHERE id=?1", params![node,current.cwd.to_string_lossy()])?;
         let start: i64 = tx.query_row("SELECT COALESCE(MAX(ordinal)+1,0) FROM output_item WHERE attempt_id=?1", [&attempt], |row| row.get(0))?;
@@ -279,7 +282,7 @@ pub(super) async fn finish_delegated_steps(
     attempt: &str,
     finish: DelegatedFinish,
     raw: Value,
-    prepared: Arc<crate::attachments::PreparedAttachments>,
+    prepared: Option<Arc<crate::attachments::PreparedAttachments>>,
 ) -> Result<bool, ApiError> {
     let current = current.clone();
     let thread = current.thread.clone();
@@ -297,7 +300,7 @@ pub(super) async fn finish_delegated_steps(
         if let Some(session) = &finish.backend_session {
             tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
         }
-        let answer: Option<String> = tx.query_row("SELECT p.node_id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND json_type(n.payload_json,'$.agent_step_appends')='object' ORDER BY p.ordinal DESC LIMIT 1", params![current.thread,current.turn], |r|r.get(0)).optional()?;
+        let answer: Option<String> = tx.query_row("SELECT p.node_id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND json_extract(n.payload_json,'$.delegated_step')=1 ORDER BY p.ordinal DESC LIMIT 1", params![current.thread,current.turn], |r|r.get(0)).optional()?;
         let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
         if finish.session_started_fresh && finish.had_continuity {
             appends.append(&id(), "event", &json!({"kind":"agent_session_started_fresh"}))?;
@@ -309,7 +312,10 @@ pub(super) async fn finish_delegated_steps(
         } else {
             tx.execute("UPDATE turn SET state='completed',ended_at=?2 WHERE id=?1 AND state='running' AND NOT EXISTS(SELECT 1 FROM receipt WHERE turn_id=?1 AND state='accepted')", params![current.turn,now()])? == 1
         };
-        crate::attachments::mark_success_tx(&tx,&prepared,&attempt).map_err(crate::storage::StorageError::from)?;
+        if let Some(prepared) = &prepared {
+            crate::attachments::mark_success_tx(&tx,prepared,&attempt).map_err(crate::storage::StorageError::from)?;
+            for notice in &prepared.sent_suffix { appends.append(&id(), "event", notice)?; }
+        }
         let append = appends.single();
         clock.commit_terminal_attempt(tx, &current.thread, &attempt)?;
         super::publish_saved_tail(&clock,db,&current.thread,answer.as_deref().unwrap_or(""),append,Some(crate::control::change_clock::SavedReplyEnd { attempt: &attempt, outcome: shellboy_protocol::event_reply::EventAttemptOutcome::Adopted, output_limit: None }),completed);

@@ -24,6 +24,26 @@ pub(super) fn mark_success_rows_tx(
     if !valid {
         return Err(stale());
     }
+    acknowledge_rows_tx(tx, thread, attempt, ids)
+}
+
+// The delegated writer has already checked its in-flight attempt and Turn
+// generation inside this same transaction.
+pub(crate) fn acknowledge_delegated_step_tx(
+    tx: &Transaction<'_>,
+    prepared: &PreparedAttachments,
+    attempt: &str,
+) -> Result<(), ApiError> {
+    let ids: Vec<_> = prepared.manifest.iter().map(|m| m.attachment_id.clone()).collect();
+    acknowledge_rows_tx(tx, &prepared.thread_id, attempt, &ids)
+}
+
+fn acknowledge_rows_tx(
+    tx: &Transaction<'_>,
+    thread: &str,
+    attempt: &str,
+    ids: &[String],
+) -> Result<(), ApiError> {
     for id in ids {
         tx.execute(
             "UPDATE attachment_selection SET reason='context_replacement_reported'

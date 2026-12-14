@@ -255,14 +255,23 @@ calls AS MATERIALIZED (
  LEFT JOIN tool_result r ON r.group_id=c.group_id AND r.call_id=c.call_id
  LEFT JOIN shell_execution s ON s.id=c.operation_id AND s.turn_id=g.turn_id
  LEFT JOIN run owner ON owner.id=s.owner_run_id
-), attempts AS MATERIALIZED (SELECT DISTINCT attempt_id FROM calls),
-item_calls AS MATERIALIZED (
- SELECT o.attempt_id,o.ordinal,CAST(json_extract(o.payload_json,'$.call_id') AS TEXT) AS call_id
- FROM attempts JOIN output_item o ON o.attempt_id=attempts.attempt_id
- WHERE o.item_type='function_call' AND json_valid(o.payload_json)
-), first_items AS MATERIALIZED (
+), requested_groups AS MATERIALIZED (
+ SELECT DISTINCT group_id FROM calls
+), delegated_owners AS MATERIALIZED (
+ SELECT g.group_id,
+   (SELECT n.id FROM node n INDEXED BY tool_call_owner_group
+    WHERE n.kind='assistant_response' AND json_valid(n.payload_json)
+      AND json_extract(n.payload_json,'$.delegated_step')=1
+      AND json_extract(n.payload_json,'$.group_id')=g.group_id) AS node_id
+ FROM requested_groups g
+), model_calls AS MATERIALIZED (
+ SELECT c.* FROM calls c LEFT JOIN delegated_owners d USING(group_id)
+ WHERE d.node_id IS NULL
+), model_items AS MATERIALIZED (
  SELECT c.group_id,c.call_id,MIN(o.ordinal) AS ordinal
- FROM calls c JOIN item_calls o ON o.attempt_id=c.attempt_id AND o.call_id=c.call_id
+ FROM model_calls c JOIN output_item o ON o.attempt_id=c.attempt_id
+ WHERE o.item_type='function_call' AND json_valid(o.payload_json)
+   AND CAST(json_extract(o.payload_json,'$.call_id') AS TEXT)=c.call_id
  GROUP BY c.group_id,c.call_id
 ), priors AS MATERIALIZED (
  SELECT c.group_id,c.call_id,
@@ -276,11 +285,12 @@ item_calls AS MATERIALIZED (
 )
 SELECT requested.node_id,c.call_id,c.ordinal,c.command,
  c.result_state,c.shell_state,c.result_node_id IS NOT NULL,c.group_id,c.exit_code,c.operation_id,
- o.node_id,c.result_node_id,c.elapsed_ms,priors.reason,c.started_at,c.background,c.output_sequence,c.output_complete,c.description,c.retention_generation,c.has_output,c.owner_run_id,c.owner_thread_id
+ COALESCE(delegated.node_id,o.node_id),c.result_node_id,c.elapsed_ms,priors.reason,c.started_at,c.background,c.output_sequence,c.output_complete,c.description,c.retention_generation,c.has_output,c.owner_run_id,c.owner_thread_id
 FROM requested JOIN calls c ON c.group_id=requested.group_id AND c.call_id=requested.call_id
 LEFT JOIN node source ON source.id=requested.node_id
-LEFT JOIN first_items first ON first.group_id=c.group_id AND first.call_id=c.call_id
-LEFT JOIN output_item o ON o.attempt_id=c.attempt_id AND o.ordinal=first.ordinal
+LEFT JOIN delegated_owners delegated ON delegated.group_id=c.group_id
+LEFT JOIN model_items model ON model.group_id=c.group_id AND model.call_id=c.call_id
+LEFT JOIN output_item o ON o.attempt_id=c.attempt_id AND o.ordinal=model.ordinal
 LEFT JOIN priors ON priors.group_id=c.group_id AND priors.call_id=c.call_id
 WHERE c.result_node_id=requested.node_id
  OR (source.kind='spill' AND json_valid(source.payload_json)

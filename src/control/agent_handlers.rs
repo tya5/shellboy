@@ -38,8 +38,42 @@ impl Slot {
 }
 
 #[derive(Default)]
+struct Entries {
+    slots: HashMap<Slot, Handler>,
+    capabilities: HashMap<String, Slot>,
+}
+
+impl Entries {
+    fn install(&mut self, handler: Handler) {
+        let slot = handler.slot.clone();
+        assert!(!self.slots.contains_key(&slot));
+        assert!(!self.capabilities.contains_key(&handler.token));
+        self.capabilities.insert(handler.token.clone(), slot.clone());
+        self.slots.insert(slot, handler);
+    }
+
+    fn remove(&mut self, slot: &Slot) -> Option<Handler> {
+        let handler = self.slots.remove(slot)?;
+        self.capabilities.remove(&handler.token);
+        Some(handler)
+    }
+
+    fn get_mut(&mut self, slot: &Slot) -> Option<&mut Handler> {
+        self.slots.get_mut(slot)
+    }
+}
+
+impl std::ops::Deref for Entries {
+    type Target = HashMap<Slot, Handler>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.slots
+    }
+}
+
+#[derive(Default)]
 pub(super) struct AgentHandlers {
-    entries: Mutex<HashMap<Slot, Handler>>,
+    entries: Mutex<Entries>,
     // A retired handler leaves `entries` at once; only the next use of its
     // slot waits for its cleanup, outside the entries lock.
     retiring: Arc<Mutex<HashMap<Slot, watch::Receiver<Option<ShellCompletion>>>>>,
@@ -235,7 +269,7 @@ impl AgentHandlers {
             handler.handle.stop();
         }
         let mut clean = true;
-        for handler in entries.into_values() {
+        for handler in entries.slots.into_values() {
             clean &= confirm_cleanup(handler.completion.clone()).await;
             control.retire_handler_processes(handler).await;
         }
@@ -308,7 +342,7 @@ impl Control {
 
     async fn ensure_agent_handler<'a>(
         &self,
-        entries: &'a mut HashMap<Slot, Handler>,
+        entries: &'a mut Entries,
         slot: &Slot,
         generation: AgentGeneration,
     ) -> Result<&'a mut Handler, SpawnRefusal> {
@@ -382,9 +416,7 @@ impl Control {
                     );
                 }
             });
-            entries.insert(
-                slot.clone(),
-                Handler {
+            entries.install(Handler {
                     slot: slot.clone(),
                     generation,
                     token,
@@ -393,8 +425,7 @@ impl Control {
                     turns: Vec::new(),
                     retired: RetiredTurns::default(),
                     processes: HashMap::new(),
-                },
-            );
+            });
         }
         Ok(entries.get_mut(slot).expect("handler installed"))
     }
@@ -601,7 +632,7 @@ impl Control {
     }
 
     // Entries serializes both removal and publication of the cleanup marker.
-    async fn retire_slot(&self, entries: &mut HashMap<Slot, Handler>, slot: &Slot) {
+    async fn retire_slot(&self, entries: &mut Entries, slot: &Slot) {
         let Some(handler) = entries.remove(slot) else {
             return;
         };
@@ -615,7 +646,7 @@ impl Control {
         &self,
         slot: &Slot,
         generation: &AgentGeneration,
-    ) -> Result<tokio::sync::MutexGuard<'_, HashMap<Slot, Handler>>, ApiError> {
+    ) -> Result<tokio::sync::MutexGuard<'_, Entries>, ApiError> {
         loop {
             let mut entries = self.agent_handlers.entries.lock().await;
             self.require_agent_generation(&slot.connection, generation)?;
@@ -911,11 +942,6 @@ impl Control {
             if let Some(retired) = handler.retired.exact(attempt) {
                 let terminal = retired.terminal.clone();
                 drop(entries);
-                if let Some(saved) =
-                    driver::delegated::replay_settled_append(self, attempt, &call).await?
-                {
-                    return Ok(saved);
-                }
                 return terminal.as_ref().map_or_else(
                     || Err(failure("Agent Turn retired without a finish receipt")),
                     |finished| finished.reply(call),
@@ -928,11 +954,6 @@ impl Control {
                 .ok_or_else(|| failure("Agent Turn was not granted to this handler"))?;
             if let Some(finished) = turn.terminal.get().cloned() {
                 drop(entries);
-                if let Some(saved) =
-                    driver::delegated::replay_settled_append(self, attempt, &call).await?
-                {
-                    return Ok(saved);
-                }
                 return finished.reply(call);
             }
             (turn.commands.clone(), turn.terminal.clone())
@@ -941,11 +962,6 @@ impl Control {
         if result.is_err()
             && let Some(finished) = terminal.get()
         {
-            if let Some(saved) =
-                driver::delegated::replay_settled_append(self, attempt, &call).await?
-            {
-                return Ok(saved);
-            }
             return finished.reply(call);
         }
         result
@@ -1213,13 +1229,13 @@ fn check_grant(check: &Check) -> Value {
 }
 
 fn exact_handler<'a>(
-    entries: &'a mut HashMap<Slot, Handler>,
+    entries: &'a mut Entries,
     key: &HandlerKey,
 ) -> Result<&'a mut Handler, ApiError> {
-    let handler = entries
-        .values_mut()
-        .find(|handler| handler.slot.connection == key.connection && handler.token == key.token)
+    let slot = entries.capabilities.get(&key.token)
+        .filter(|slot| slot.connection == key.connection)
         .ok_or_else(|| failure("Agent handler is not current"))?;
+    let handler = entries.slots.get_mut(slot).expect("indexed handler installed");
     if handler.completion.borrow().is_some() || handler.completion.has_changed().is_err() {
         return Err(failure("Agent handler is not current"));
     }
@@ -1555,30 +1571,8 @@ mod tests {
                     let text = append(Update::Text {
                         delta: "delegated answer".into(),
                     });
-                    let acknowledged = invoke(text.clone(), None).await.unwrap();
+                    let acknowledged = invoke(text, None).await.unwrap();
                     assert_eq!(acknowledged.result.unwrap()["kind"], "accepted");
-                    assert_eq!(
-                        invoke(text.clone(), Some(acknowledged.operation_id.clone()))
-                            .await
-                            .unwrap()
-                            .result
-                            .unwrap()["kind"],
-                        "accepted"
-                    );
-                    assert_eq!(
-                        invoke(
-                            append(Update::Text {
-                                delta: "changed".into()
-                            }),
-                            Some(acknowledged.operation_id.clone())
-                        )
-                        .await
-                        .unwrap()
-                        .error
-                        .unwrap()
-                        .code,
-                        ErrorCode::OperationConflict
-                    );
                     use shellboy_protocol::agent::PolicyDecision;
                     let approval = |call_id: &str, decision| Update::ToolApproval {
                         call_id: call_id.into(),
@@ -1606,31 +1600,6 @@ mod tests {
                         let approved = append(approval(call_id, decision));
                         let receipt = invoke(approved.clone(), None).await.unwrap();
                         assert_eq!(receipt.result.unwrap()["kind"], "accepted");
-                        assert_eq!(
-                            invoke(approved.clone(), Some(receipt.operation_id.clone()))
-                                .await
-                                .unwrap()
-                                .result
-                                .unwrap()["kind"],
-                            "accepted"
-                        );
-                        let changed = if decision == PolicyDecision::Allowed {
-                            PolicyDecision::Denied
-                        } else {
-                            PolicyDecision::Allowed
-                        };
-                        assert_eq!(
-                            invoke(
-                                append(approval(call_id, changed)),
-                                Some(receipt.operation_id)
-                            )
-                            .await
-                            .unwrap()
-                            .error
-                            .unwrap()
-                            .code,
-                            ErrorCode::OperationConflict
-                        );
                         assert_eq!(
                             invoke(approved, None).await.unwrap().error.unwrap().code,
                             ErrorCode::InvalidArgument
@@ -2211,6 +2180,15 @@ mod tests {
             assert_eq!(wait_run(run).await, "satisfied");
             assert_eq!(turn(turn_id).await["state"], "stopped");
             assert_eq!(step_ids().await, completed);
+            let observation = invoke(Command::ConversationObserve(crate::protocol::ConversationObserveArgs {
+                display: None, thread_id: thread.clone(), ordinal: Some(0), node_id: None,
+                expect_node_id: None, before: 0, after: 40, observe_node_ids: Vec::new(), painted: None,
+            })).await;
+            let links = observation["window"]["tools"]["calls"].as_array().unwrap();
+            let first = links.iter().find(|call| call["call_id"] == "fixture-step-0" && call["result_node_id"] == call["node_id"]).unwrap();
+            let call_owner = first["call_node_id"].as_str().unwrap();
+            assert!(first.get("execution_id").is_none());
+            assert!(links.iter().any(|call| call["call_id"] == "fixture-step-0" && call["node_id"] == call_owner));
             drop(held);
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();

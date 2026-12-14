@@ -886,7 +886,7 @@ impl Control {
                 self.update_agent_turn(
                     args.handler,
                     &args.attempt_id,
-                    driver::delegated::TurnCall::Append(request.operation_id, args.update),
+                    driver::delegated::TurnCall::Append(args.update),
                 )
                 .await
             }
