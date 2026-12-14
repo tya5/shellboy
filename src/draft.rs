@@ -233,11 +233,14 @@ mod tests {
         let records = vec![attachment("a", None), attachment("b", None)];
         let (text, ordered) = restore(&payload, records.clone(), false).unwrap();
         let (content, ordered) = decode(&text, ordered).unwrap();
+        assert_eq!(content.text, format!("前{MARKER}中後"));
         assert_eq!(
-            content
-                .elements(&ordered.iter().map(|a| a.id.clone()).collect::<Vec<_>>())
-                .unwrap(),
-            payload["content"].as_array().unwrap().clone()
+            content.positions,
+            [format!("前{MARKER}").len(), format!("前{MARKER}中").len()]
+        );
+        assert_eq!(
+            ordered.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["b", "a"]
         );
         let mut selected = records.clone();
         selected[0].state = "excluded".into();
