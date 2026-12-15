@@ -289,7 +289,7 @@ pub trait Host: Sized {
         data_dir: &Path,
         instance: &str,
         command: Command,
-        announce: &mut (dyn FnMut(&str) + Send),
+        announce: &mut (dyn FnMut(&str) -> Option<tokio::sync::oneshot::Receiver<()>> + Send),
     ) -> impl Future<Output = Result<serde_json::Value, Self::Error>> + Send;
 
     fn check_compose_connection(

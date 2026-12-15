@@ -276,6 +276,7 @@ enum BackgroundResult<E, F> {
     SendStarted {
         thread: Option<String>,
         submission: crate::queue_model::KnownSubmission,
+        registered: tokio::sync::oneshot::Sender<()>,
     },
     Sent {
         generation: u64,
@@ -2864,13 +2865,14 @@ where
                     }
                     selection::publish_activity(&mut selection, &updates, thread_id, generation, epoch, *result).await;
                 }
-                Some(BackgroundResult::SendStarted { thread, submission }) => {
+                Some(BackgroundResult::SendStarted { thread, submission, registered }) => {
                     if !actions.is_closing() {
                         update(&updates, UiUpdate::SendOperation { draft_id: submission.draft_id.clone(), revision: submission.revision, operation_id: submission.operation_id.clone() }).await;
                     }
                     if let Some(thread) = thread {
                         crate::queue_model::remember(known_submissions.entry(thread).or_default(), submission);
                     }
+                    let _ = registered.send(());
                 },
                 Some(BackgroundResult::Sent {
                     generation, projection,
@@ -3491,9 +3493,12 @@ async fn submit_announced<H: Host>(
     let (announce, mut announced) = tokio::sync::oneshot::channel();
     let mut announce = Some(announce);
     let mut report_id = |id: &str| {
-        if let Some(announce) = announce.take() {
-            let _ = announce.send(id.to_owned());
-        }
+        let announce = announce.take()?;
+        let (registered, ready) = tokio::sync::oneshot::channel();
+        announce
+            .send((id.to_owned(), registered))
+            .ok()
+            .map(|()| ready)
     };
     let dispatch = H::submit_announced(data, instance, command, &mut report_id);
     tokio::pin!(dispatch);
@@ -3502,7 +3507,7 @@ async fn submit_announced<H: Host>(
         id = &mut announced => id.ok(),
         reply = &mut dispatch => { complete = Some(reply); announced.try_recv().ok() },
     };
-    let trace = if let Some(operation_id) = id {
+    let trace = if let Some((operation_id, registered)) = id {
         let submission = crate::queue_model::KnownSubmission {
             operation_id,
             draft_id: draft_id.into(),
@@ -3520,6 +3525,7 @@ async fn submit_announced<H: Host>(
             .send(BackgroundResult::SendStarted {
                 thread: thread.map(str::to_owned),
                 submission: submission.clone(),
+                registered,
             })
             .await;
         H::record_client_send(
