@@ -165,8 +165,8 @@ impl Control {
             } = match next {
                 Ok(Some(next)) => next,
                 Ok(None) => break,
-                Err(_) => {
-                    self.fail_storage().await;
+                Err(error) => {
+                    self.fail_storage(error.sqlite_primary_code()).await;
                     break;
                 }
             };
@@ -186,6 +186,10 @@ impl Control {
                 .as_ref()
                 .err()
                 .is_some_and(ApiError::is_storage_failure);
+            let sqlite_code = result
+                .as_ref()
+                .err()
+                .and_then(|error| error.sqlite_primary_code);
             let outcome = match &result {
                 Ok(value) => json!({"result":value}),
                 Err(error) => json!({"error":error}),
@@ -199,7 +203,14 @@ impl Control {
                 Ok(())
             }).await;
             if saved.is_err() || save_failed {
-                self.fail_storage().await;
+                self.fail_storage(
+                    saved
+                        .as_ref()
+                        .err()
+                        .and_then(crate::storage::StorageError::sqlite_primary_code)
+                        .or(sqlite_code),
+                )
+                .await;
                 break;
             }
             drop(guard);

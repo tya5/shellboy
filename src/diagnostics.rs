@@ -390,6 +390,8 @@ struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     rate_limit: Option<RateLimitTrace>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    sqlite_primary_code: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     agent_handler_exit: Option<AgentHandlerExitTrace>,
 }
 #[derive(Clone, Serialize)]
@@ -492,6 +494,7 @@ struct Record {
     shell_unknown_parameter: Option<String>,
     config_fields: Option<Vec<String>>,
     rate_limit: Option<RateLimitTrace>,
+    sqlite_primary_code: Option<i32>,
     agent_handler_exit: Option<AgentHandlerExitTrace>,
 }
 struct Health {
@@ -572,6 +575,7 @@ impl Diagnostics {
                     shell_unknown_parameter,
                     config_fields,
                     rate_limit,
+                    sqlite_primary_code,
                     agent_handler_exit,
                 }) = receiver.recv()
                 {
@@ -603,6 +607,7 @@ impl Diagnostics {
                         shell_unknown_parameter,
                         config_fields,
                         rate_limit,
+                        sqlite_primary_code,
                         agent_handler_exit,
                     };
                     let mut line = match serde_json::to_vec(&entry) {
@@ -704,6 +709,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -732,6 +738,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -766,6 +773,7 @@ impl Diagnostics {
             shell_unknown_parameter: Some(name),
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -796,6 +804,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: Some(AgentHandlerExitTrace {
                 connection: connection.into(),
                 exit_code,
@@ -832,6 +841,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: Some(fields),
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -867,6 +877,31 @@ impl Diagnostics {
                     .map(|d| d.as_millis().min(u64::MAX as u128) as u64),
                 applied_wait_ms: None,
             }),
+            sqlite_primary_code: None,
+            agent_handler_exit: None,
+        });
+    }
+    pub(crate) fn record_database_failure(&self, sqlite_primary_code: Option<i32>) {
+        self.enqueue_record(Record {
+            event: DiagnosticEvent::DatabaseFailure,
+            ids: DiagnosticIds::default(),
+            failure: None,
+            stream_difference: None,
+            send: None,
+            shutdown: None,
+            tool_repair: None,
+            usage_slow: None,
+            ui_history: None,
+            lineage_slow: None,
+            db_job: None,
+            index_discard: None,
+            automatic_compaction_counts: None,
+            compaction_outcome: None,
+            startup_stage: None,
+            shell_unknown_parameter: None,
+            config_fields: None,
+            rate_limit: None,
+            sqlite_primary_code,
             agent_handler_exit: None,
         });
     }
@@ -997,6 +1032,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -1025,6 +1061,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -1057,6 +1094,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -1110,6 +1148,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -1150,6 +1189,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -1203,6 +1243,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -1279,6 +1320,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
             startup_stage: Some(StartupStageTrace {
                 stage,
@@ -1328,6 +1370,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -1390,6 +1433,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            sqlite_primary_code: None,
             agent_handler_exit: None,
         });
     }
@@ -1413,6 +1457,7 @@ impl Diagnostics {
             shell_unknown_parameter,
             config_fields,
             rate_limit,
+            sqlite_primary_code,
             agent_handler_exit,
         } = record;
         // IDs come from owned records, but keep even accidental callers bounded.
@@ -1453,6 +1498,7 @@ impl Diagnostics {
                     shell_unknown_parameter,
                     config_fields,
                     rate_limit,
+                    sqlite_primary_code,
                     agent_handler_exit,
                 })
                 .is_err()

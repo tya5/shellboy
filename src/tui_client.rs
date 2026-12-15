@@ -84,12 +84,10 @@ async fn checked_storage<T>(
     control: &crate::control::Control,
     result: Result<T, ApiError>,
 ) -> Result<T, ApiError> {
-    if result
-        .as_ref()
-        .err()
-        .is_some_and(|error| error.is_storage_failure())
+    if let Err(error) = &result
+        && error.is_storage_failure()
     {
-        control.fail_storage().await;
+        control.fail_storage(error.sqlite_primary_code).await;
     }
     result
 }

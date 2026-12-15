@@ -884,8 +884,10 @@ pub(super) fn spawn_background(
         .catch_unwind()
         .await
         .unwrap_or_else(|_| Err(invalid("background proactive compaction task panicked")));
-        if matches!(&result, Err(error) if error.is_storage_failure()) {
-            control.fail_storage().await;
+        if let Err(error) = &result
+            && error.is_storage_failure()
+        {
+            control.fail_storage(error.sqlite_primary_code).await;
         }
         control_for_cleanup
             .live

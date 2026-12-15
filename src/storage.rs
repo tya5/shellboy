@@ -137,6 +137,14 @@ impl From<crate::protocol::ApiError> for StorageError {
 }
 
 impl StorageError {
+    pub(crate) fn sqlite_primary_code(&self) -> Option<i32> {
+        match self {
+            Self::Sqlite(error) => sqlite_primary_code(error),
+            Self::Operation(error) => error.sqlite_primary_code,
+            _ => None,
+        }
+    }
+
     /// Preserve domain failures across DB work without turning them into fatal
     /// persistence failures. Missing rows are classified at their query site.
     pub fn into_api_error(self) -> crate::protocol::ApiError {
@@ -163,8 +171,11 @@ pub(crate) fn save_error(message: impl Into<String>) -> crate::protocol::ApiErro
     crate::protocol::ApiError::new(crate::protocol::ErrorCode::SaveFailed, message)
 }
 
-fn sqlite_interrupted(error: &rusqlite::Error) -> bool {
-    error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted)
+fn sqlite_primary_code(error: &rusqlite::Error) -> Option<i32> {
+    match error {
+        rusqlite::Error::SqliteFailure(code, _) => Some(code.extended_code & 0xff),
+        _ => None,
+    }
 }
 
 pub(crate) fn sqlite_api_error(
@@ -172,7 +183,7 @@ pub(crate) fn sqlite_api_error(
     message: impl Into<String>,
 ) -> crate::protocol::ApiError {
     let mut api = save_error(message);
-    api.sqlite_interrupted = sqlite_interrupted(error);
+    api.sqlite_primary_code = sqlite_primary_code(error);
     api
 }
 
@@ -200,11 +211,7 @@ impl ObservationInterrupt {
     }
 
     fn classify(&self, error: StorageError) -> StorageError {
-        let interrupted = match &error {
-            StorageError::Sqlite(error) => sqlite_interrupted(error),
-            StorageError::Operation(error) => error.sqlite_interrupted,
-            _ => false,
-        };
+        let interrupted = error.sqlite_primary_code() == Some(rusqlite::ffi::SQLITE_INTERRUPT);
         if interrupted && self.fired.swap(false, Ordering::Relaxed) {
             StorageError::ObservationCancelled
         } else {
