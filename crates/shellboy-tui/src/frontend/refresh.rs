@@ -609,6 +609,43 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn native_metadata_page_keeps_selected_history_without_requesting_preview() {
+        use crate::ui::test_host::TestHost;
+        use shellboy_protocol::{event_reply::EventsWaitResult, startup::UiLanguage};
+
+        // Captured by the native attached fixture after unrelated live text
+        // and a selected Thread title change; only opaque identities are normalized.
+        let page: EventsWaitResult =
+            serde_json::from_str(include_str!("testdata/selected-metadata-page.json")).unwrap();
+        let cursor = page.change_cursor.clone();
+        let revision = 7;
+        let (updates, incoming) = std::sync::mpsc::sync_channel(8);
+        let result = apply_event_page::<TestHost>(
+            &updates,
+            "selected",
+            1,
+            UiLanguage::En,
+            80,
+            page,
+            revision,
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(matches!(result.history, HistoryPage::Accepted {
+            cursor: next, more: false, revision: accepted,
+        } if next == cursor && accepted == revision));
+        assert!(!result.preview_changed);
+        assert!(
+            !result.facts_changed,
+            "ordinary metadata belongs to the saved-facts lane"
+        );
+        assert!(matches!(
+            incoming.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+    }
+
+    #[tokio::test]
     async fn oversized_paused_scope_is_rejected_before_any_owner_read() {
         use crate::ui::test_host::{Facts, TestHost};
 

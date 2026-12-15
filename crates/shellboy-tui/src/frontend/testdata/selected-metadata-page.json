@@ -1,0 +1,17 @@
+{
+  "attempt_ends": [],
+  "change_cursor": "selected-metadata-cut",
+  "changes": [
+    {
+      "seq": 15,
+      "thread_id": "selected"
+    }
+  ],
+  "config_changed": false,
+  "index_changed": false,
+  "live_text": [],
+  "more": false,
+  "reasoning_activity": [],
+  "retention_changed": false,
+  "status": "changed"
+}
