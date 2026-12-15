@@ -244,7 +244,7 @@ WITH requested AS MATERIALIZED (
         json_extract(value,'$[2]') AS call_id FROM json_each(?1)
 ), keys AS MATERIALIZED (SELECT DISTINCT group_id,call_id FROM requested),
 calls AS MATERIALIZED (
- SELECT c.group_id,c.call_id,c.ordinal,c.operation_id,g.attempt_id,g.turn_id,
+ SELECT c.group_id,c.call_id,c.ordinal,c.operation_id,g.attempt_id,g.turn_id,g.call_owner_node_id,
         CASE WHEN json_valid(c.arguments_json) THEN substr(json_extract(c.arguments_json,'$.command'),1,512) END AS command,
         COALESCE(r.status,c.state) AS result_state,r.node_id AS result_node_id,
         s.state AS shell_state,s.exit_code,
@@ -260,16 +260,18 @@ calls AS MATERIALIZED (
  LEFT JOIN tool_result r ON r.group_id=c.group_id AND r.call_id=c.call_id
  LEFT JOIN shell_execution s ON s.id=c.operation_id AND s.turn_id=g.turn_id
  LEFT JOIN run owner ON owner.id=s.owner_run_id
-), attempts AS MATERIALIZED (SELECT DISTINCT attempt_id FROM calls),
+), model_calls AS MATERIALIZED (
+ SELECT group_id,call_id,attempt_id FROM calls WHERE call_owner_node_id IS NULL
+), attempts AS MATERIALIZED (SELECT DISTINCT attempt_id FROM model_calls),
 item_calls AS MATERIALIZED (
  SELECT o.attempt_id,o.ordinal,CAST(json_extract(o.payload_json,'$.call_id') AS TEXT) AS call_id
  FROM attempts JOIN output_item o ON o.attempt_id=attempts.attempt_id
  WHERE ",
     crate::history::tool_request_item!("o"),
     r" AND json_valid(o.payload_json)
-), first_items AS MATERIALIZED (
+), model_items AS MATERIALIZED (
  SELECT c.group_id,c.call_id,MIN(o.ordinal) AS ordinal
- FROM calls c JOIN item_calls o ON o.attempt_id=c.attempt_id AND o.call_id=c.call_id
+ FROM model_calls c JOIN item_calls o ON o.attempt_id=c.attempt_id AND o.call_id=c.call_id
  GROUP BY c.group_id,c.call_id
 ), priors AS MATERIALIZED (
  SELECT c.group_id,c.call_id,
@@ -283,17 +285,18 @@ item_calls AS MATERIALIZED (
 )
 SELECT requested.node_id,c.call_id,c.ordinal,c.command,
  c.result_state,c.shell_state,c.result_node_id IS NOT NULL,c.group_id,c.exit_code,c.operation_id,
- o.node_id,c.result_node_id,c.elapsed_ms,priors.reason,c.started_at,c.background,c.output_sequence,c.output_complete,c.description,c.retention_generation,c.has_output,c.owner_run_id,c.owner_thread_id
+ COALESCE(c.call_owner_node_id,o.node_id),c.result_node_id,c.elapsed_ms,priors.reason,c.started_at,c.background,c.output_sequence,c.output_complete,c.description,c.retention_generation,c.has_output,c.owner_run_id,c.owner_thread_id
 FROM requested JOIN calls c ON c.group_id=requested.group_id AND c.call_id=requested.call_id
 LEFT JOIN node source ON source.id=requested.node_id
-LEFT JOIN first_items first ON first.group_id=c.group_id AND first.call_id=c.call_id
-LEFT JOIN output_item o ON o.attempt_id=c.attempt_id AND o.ordinal=first.ordinal
+LEFT JOIN model_items model ON model.group_id=c.group_id AND model.call_id=c.call_id
+LEFT JOIN output_item o ON o.attempt_id=c.attempt_id AND o.ordinal=model.ordinal
 LEFT JOIN priors ON priors.group_id=c.group_id AND priors.call_id=c.call_id
 WHERE c.result_node_id=requested.node_id
  OR (source.kind='spill' AND json_valid(source.payload_json)
      AND EXISTS(SELECT 1 FROM json_each(source.payload_json,'$.source_node_ids') s WHERE s.value=c.result_node_id))
  OR (source.kind='assistant_response' AND json_valid(source.payload_json)
-     AND json_extract(source.payload_json,'$.group_id')=c.group_id)
+     AND json_extract(source.payload_json,'$.group_id')=c.group_id
+     AND (c.call_owner_node_id IS NULL OR c.call_owner_node_id=source.id))
 ORDER BY requested.position"
 );
 

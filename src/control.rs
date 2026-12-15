@@ -1731,7 +1731,10 @@ impl Control {
             self.live
                 .cancel_join_proactive_job_for_deleted_thread(&thread)
                 .await;
+            self.retire_agent_thread(&thread).await;
         }
+        self.retire_changed_agent_handlers(&effects.changed_threads)
+            .await;
         for thread in effects.changed_threads {
             self.notify_thread_changed(&thread, false);
         }

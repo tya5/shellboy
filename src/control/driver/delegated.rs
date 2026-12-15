@@ -4,19 +4,33 @@ use crate::model::http::AgentGeneration;
 use shellboy_protocol::agent::{
     AgentFailureReason, AttemptUsage, Outcome, PolicyDecision, ReportedSelection, Update,
 };
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::OnceLock,
-};
+use std::{collections::BTreeMap, sync::OnceLock};
 use tokio::sync::oneshot;
 
-const MAX_UPDATES: usize = 512;
-const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+// Charge only the open step.
+const MAX_HELD_BYTES: usize = 1024 * 1024;
+
+/// Why Core ended a delegated Turn itself, saved with its recovery reason.
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum AgentStop {
+    OutputLimit {
+        limit_bytes: usize,
+    },
+    HandlerExited {
+        exit_code: Option<i32>,
+        exit_signal: Option<i32>,
+    },
+}
+
+fn stopped(message: &str, stop: AgentStop) -> ApiError {
+    invalid(message).details(json!({ "agent_stop": stop }))
+}
 
 #[derive(Clone)]
 pub(in crate::control) enum TurnCall {
     Grant(String),
-    Append(String, Update),
+    Append(Update),
     Finish(
         String,
         Outcome,
@@ -43,7 +57,6 @@ pub(in crate::control) struct TurnLane {
 
 pub(in crate::control) struct Terminal {
     finish: String,
-    appends: HashMap<String, String>,
     result: Value,
 }
 impl Terminal {
@@ -57,14 +70,7 @@ impl Terminal {
             {
                 Ok(self.result.clone())
             }
-            TurnCall::Append(operation, update) => match self
-                .appends
-                .get(&crate::digest::sha256_hex(&operation))
-            {
-                Some(previous) if previous == &digest(&update) => Ok(json!({"kind":"accepted"})),
-                Some(_) => Err(conflict("Agent append changed on replay")),
-                None => Ok(json!({"kind":"cancelled"})),
-            },
+            TurnCall::Append(_) => Ok(json!({"kind":"cancelled"})),
             _ => Err(conflict("Agent finish changed on replay")),
         }
     }
@@ -132,61 +138,165 @@ fn reported_failure(reason: Option<AgentFailureReason>) -> ApiError {
     }
 }
 
-fn digest(value: &Update) -> String {
-    crate::digest::sha256_hex(serde_json::to_vec(value).expect("serializable agent update"))
+#[derive(Default, PartialEq, Eq)]
+enum StepKind {
+    #[default]
+    Empty,
+    Text,
+    Tools {
+        pending: usize,
+    },
+}
+
+enum StepInput {
+    Append(Update),
+    Finish,
+}
+
+enum StepAdvance {
+    Append {
+        update: Update,
+        held: usize,
+        close_text: bool,
+        paint_text: bool,
+    },
+    Finish {
+        close_text: bool,
+    },
+}
+
+enum StepRefusal {
+    Invalid(ApiError),
+    Recover(ApiError),
 }
 
 #[derive(Default)]
 struct Output {
+    kind: StepKind,
     items: Vec<Value>,
     tool_results: Vec<adoption::DelegatedToolResult>,
     tool_approvals: BTreeMap<String, PolicyDecision>,
-    appends: HashMap<String, String>,
-    byte_count: usize,
+    held_bytes: usize,
     text_chars: u64,
 }
 impl Output {
-    fn append(
+    fn has_tools(&self) -> bool {
+        matches!(self.kind, StepKind::Tools { .. })
+    }
+
+    fn tools_complete(&self) -> bool {
+        self.kind == (StepKind::Tools { pending: 0 })
+    }
+
+    async fn settle(
         &mut self,
-        operation: String,
-        update: Update,
-        live: &change_clock::LiveTextGuard<'_>,
-    ) -> Reply {
-        let operation = crate::digest::sha256_hex(operation);
-        let body = digest(&update);
-        if let Some(previous) = self.appends.get(&operation) {
-            return if previous == &body {
-                Ok(json!({"kind":"accepted"}))
+        control: &Control,
+        snapshot: &Snapshot,
+        attempt: &str,
+        positioned: bool,
+        attachments: Option<Arc<crate::attachments::PreparedAttachments>>,
+    ) -> Result<bool, ApiError> {
+        let output = std::mem::take(self);
+        adoption::settle_delegated_step(
+            control,
+            snapshot,
+            attempt,
+            adoption::DelegatedStep {
+                items: output.items,
+                results: output.tool_results,
+                approvals: output.tool_approvals,
+                positioned,
+                attachments,
+            },
+        )
+        .await
+    }
+
+    fn plan(&self, input: StepInput) -> Result<StepAdvance, StepRefusal> {
+        let StepInput::Append(update) = input else {
+            return if self.has_tools() {
+                Err(StepRefusal::Recover(invalid(
+                    "Agent finished with an open tool step",
+                )))
             } else {
-                Err(conflict("Agent append changed on replay"))
+                Ok(StepAdvance::Finish {
+                    close_text: self.kind == StepKind::Text,
+                })
             };
+        };
+        let called = |call_id: &str| self.items.iter().any(|item| item["call_id"] == call_id);
+        let answered = |call_id: &str| {
+            self.tool_results
+                .iter()
+                .any(|result| result.call_id == call_id)
+        };
+        let valid = match &update {
+            Update::Text { .. } => true,
+            Update::ToolCall {
+                call_id,
+                name,
+                arguments,
+            } => {
+                !call_id.is_empty()
+                    && !name.is_empty()
+                    && !called(call_id)
+                    && serde_json::from_str::<Value>(arguments).is_ok()
+            }
+            Update::ToolApproval { call_id, .. } => {
+                called(call_id) && !answered(call_id) && !self.tool_approvals.contains_key(call_id)
+            }
+            Update::ToolResult { call_id, .. } => called(call_id) && !answered(call_id),
+        };
+        if !valid {
+            return Err(StepRefusal::Invalid(ApiError::new(
+                ErrorCode::InvalidArgument,
+                "Invalid agent tool update",
+            )));
         }
-        let bytes = serde_json::to_vec(&update)
+        let held = serde_json::to_vec(&update)
             .expect("serializable agent update")
             .len();
-        if self.appends.len() >= MAX_UPDATES
-            || self.byte_count.saturating_add(bytes) > MAX_OUTPUT_BYTES
-        {
-            return Err(ApiError::new(
-                ErrorCode::InvalidArgument,
-                "Agent output exceeds attempt limit",
-            ));
+        let close_text = self.kind == StepKind::Text && matches!(update, Update::ToolCall { .. });
+        let bytes = if close_text { 0 } else { self.held_bytes };
+        if bytes.saturating_add(held) > MAX_HELD_BYTES {
+            return Err(StepRefusal::Recover(stopped(
+                "Agent output exceeded the open step memory limit",
+                AgentStop::OutputLimit {
+                    limit_bytes: MAX_HELD_BYTES,
+                },
+            )));
         }
-        let invalid_update =
-            || ApiError::new(ErrorCode::InvalidArgument, "Invalid agent tool update");
+        let paint_text = matches!(update, Update::Text { .. }) && !self.has_tools();
+        Ok(StepAdvance::Append {
+            update,
+            held,
+            close_text,
+            paint_text,
+        })
+    }
+
+    fn advance(
+        &mut self,
+        held: usize,
+        update: Update,
+        live: Option<&change_clock::LiveTextGuard<'_>>,
+    ) {
         match update {
             Update::Text { delta } => {
-                live.received(std::time::Instant::now());
-                live.record(self.text_chars, &delta, false);
+                if self.kind == StepKind::Empty {
+                    self.kind = StepKind::Text;
+                }
+                if let Some(live) = live {
+                    live.received(std::time::Instant::now());
+                    live.record(self.text_chars, &delta, false);
+                }
                 self.text_chars += delta.chars().count() as u64;
-                if let Some(text) = self
+                if let Some(Value::String(text)) = self
                     .items
                     .last_mut()
                     .and_then(|item| item.pointer_mut("/content/0/text"))
                 {
-                    let mut combined = text.take().as_str().expect("text item").to_owned();
-                    combined.push_str(&delta);
-                    *text = Value::String(combined);
+                    text.push_str(&delta);
                 } else {
                     self.items.push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":delta}]}));
                 }
@@ -196,44 +306,59 @@ impl Output {
                 name,
                 arguments,
             } => {
-                if call_id.is_empty()
-                    || name.is_empty()
-                    || self.items.iter().any(|item| item["call_id"] == call_id)
-                    || serde_json::from_str::<Value>(&arguments).is_err()
-                {
-                    return Err(invalid_update());
+                if let StepKind::Tools { pending } = &mut self.kind {
+                    *pending += 1;
+                } else {
+                    self.kind = StepKind::Tools { pending: 1 };
                 }
                 self.items.push(json!({"type":"function_call","call_id":call_id,"name":name,"arguments":arguments}));
             }
             Update::ToolApproval { call_id, decision } => {
-                if !self.items.iter().any(|item| item["call_id"] == call_id)
-                    || self.tool_approvals.contains_key(&call_id)
-                    || self
-                        .tool_results
-                        .iter()
-                        .any(|result| result.call_id == call_id)
-                {
-                    return Err(invalid_update());
-                }
                 self.tool_approvals.insert(call_id, decision);
             }
             Update::ToolResult { call_id, output } => {
-                if !self.items.iter().any(|item| item["call_id"] == call_id)
-                    || self
-                        .tool_results
-                        .iter()
-                        .any(|result| result.call_id == call_id)
-                {
-                    return Err(invalid_update());
-                }
+                let StepKind::Tools { pending } = &mut self.kind else {
+                    unreachable!("validated call belongs to a tool step");
+                };
+                *pending -= 1;
                 self.tool_results
                     .push(adoption::DelegatedToolResult { call_id, output });
             }
         }
-        self.byte_count += bytes;
-        self.appends.insert(operation, body);
-        Ok(json!({"kind":"accepted"}))
+        self.held_bytes += held;
     }
+}
+
+async fn reserve_next_text(
+    control: &Control,
+    snapshot: &Snapshot,
+    attempt: &str,
+) -> Result<bool, ApiError> {
+    let snapshot = snapshot.clone();
+    let attempt = attempt.to_owned();
+    let clock = control.change_clock.clone();
+    control
+        .store
+        .database
+        .call(move |db| {
+            let tx = db.transaction()?;
+            if !live_outcome_generation(&tx, &snapshot)? {
+                return Ok(false);
+            }
+            let position = history::next_reply_position(&tx, &snapshot.thread, 0)?;
+            tx.commit()?;
+            clock.reserve_positioned_reply(
+                &snapshot.thread,
+                &snapshot.run,
+                &snapshot.turn,
+                &attempt,
+                id(),
+                Some((position, 0)),
+            );
+            Ok(true)
+        })
+        .await
+        .map_err(storage_error)
 }
 
 pub(super) async fn drive(
@@ -245,6 +370,7 @@ pub(super) async fn drive(
 ) -> Result<(), ApiError> {
     let attempt = id();
     let connection = &snapshot.profile;
+    let slot = super::super::agent_handlers::Slot::turn(connection, &snapshot.thread);
     let (send, mut receive) = mpsc::channel(8);
     let terminal = Arc::new(OnceLock::new());
     let mut prepared = match control
@@ -252,7 +378,20 @@ pub(super) async fn drive(
         .prepare_at_revision(&snapshot.thread, cancel.clone(), false, snapshot.selection)
         .await
     {
-        Ok(prepared) => prepared,
+        Ok(mut prepared) => {
+            let detached = prepared
+                .placements
+                .iter()
+                .filter(|placement| placement.detached)
+                .flat_map(|placement| placement.content.iter().cloned())
+                .collect::<Vec<_>>();
+            prepared.sent_suffix = [detached, prepared.status_parts.clone()]
+                .into_iter()
+                .filter(|content| !content.is_empty())
+                .map(|content| json!({"role":"developer","content":content}))
+                .collect();
+            prepared
+        }
         Err(error) if error.code == ErrorCode::OperationConflict || cancel.is_cancelled() => {
             return Ok(());
         }
@@ -281,23 +420,40 @@ pub(super) async fn drive(
                 }
                 input.push(serde_json::from_str::<Value>(raw).map_err(|_| invalid("Agent input is not JSON"))?);
             }
-            Ok((session, had_continuity, input))
+            let mut steps = db.prepare("SELECT n.id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND json_extract(n.payload_json,'$.delegated_step')=1 ORDER BY p.ordinal")?;
+            let mut rows = steps.query(params![thread, turn])?;
+            let mut settled = Vec::new();
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                bytes = bytes.saturating_add(id.len() + 3);
+                if bytes > crate::protocol::MAX_FRAME_BYTES {
+                    return Err(ApiError::new(ErrorCode::InputLimit,"Agent Turn grant exceeds the assembly limit").into());
+                }
+                settled.push(id);
+            }
+            // A prior attempt in this Turn could have opened a replacement backend
+            // session that had not yet been bound. Never hand out the older Thread reference.
+            let retried: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM model_attempt WHERE turn_id=?1 AND kind='conversation')", [&turn], |row| row.get(0))?;
+            Ok((if retried { None } else { session }, had_continuity, input, settled))
         }).await
     };
-    let (session, had_continuity, input) = match loaded {
+    let (session, had_continuity, mut input, settled) = match loaded {
         Ok(input) => input,
         Err(error) => return fail_turn(control, snapshot, error).await,
     };
     let session = session.and_then(|raw| {
         crate::config::AgentSession::recover(&raw, connection, &generation.definition)
     });
+    if !prepared.status_parts.is_empty() {
+        input.push(json!({"role":"developer","content":prepared.status_parts}));
+    }
     let attachments = prepared.placements_with_manifest_mut().enumerate().map(|(index, (part, manifest))| {
         manifest.api_item_index = Some(index);
         manifest.api_content_index = Some(0);
         json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content})
     }).collect::<Vec<_>>();
     let prepared = Arc::new(prepared);
-    let grant = json!({"kind":"turn","attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"backend_session":session,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens});
+    let grant = json!({"kind":"turn","attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"backend_session":session,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens,"settled_steps":{"count":settled.len(),"ids":settled}});
     let admitted_grant = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let lane = TurnLane {
         attempt: attempt.clone(),
@@ -313,7 +469,7 @@ pub(super) async fn drive(
         terminal: terminal.clone(),
     };
     let mut completion = match control
-        .publish_agent_turn(connection, generation.clone(), lane)
+        .publish_agent_turn(&slot, generation.clone(), lane)
         .await
     {
         Ok(completion) => completion,
@@ -324,19 +480,25 @@ pub(super) async fn drive(
         let mut output = Output::default();
         let mut live = None;
         let mut interrupted = false;
+        let mut first_attachments = Some(prepared.clone());
+        let mut next_text = false;
         loop {
             let (request, reply) = tokio::select! { biased;
                 _ = async { let _ = completion.wait_for(Option::is_some).await; } => {
                     if interrupted || cancel.is_cancelled() {
                         return if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) } else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await };
                     }
-                    let error = invalid("Agent handler stopped before finishing the Turn");
+                    let status = completion.borrow().clone();
+                    let error = stopped("Agent handler stopped before finishing the Turn", AgentStop::HandlerExited {
+                        exit_code: status.as_ref().and_then(|status| status.exit_code),
+                        exit_signal: status.as_ref().and_then(|status| status.exit_signal),
+                    });
                     return recover(control, snapshot, error, live.is_some().then(|| attempt.clone())).await;
                 },
                 _ = cancel.cancelled(), if !interrupted => {
                     if live.is_none() { return Ok(()); }
                     interrupted = true;
-                    control.waits.keyed.publish([super::super::agent_handlers::wake(connection)]);
+                    control.waits.keyed.publish([super::super::agent_handlers::wake(&slot)]);
                     continue;
                 },
                 request = receive.recv() => request.ok_or_else(|| invalid("Agent Turn lane retired"))?,
@@ -395,17 +557,34 @@ pub(super) async fn drive(
                         Ok(grant.clone())
                     }
                 }
-                TurnCall::Append(operation, update) => {
-                    if let Some(previous) = output.appends.get(&operation) {
-                        if previous == &digest(&update) {
-                            Ok(json!({"kind":"accepted"}))
-                        } else {
-                            Err(conflict("Agent append changed on replay"))
-                        }
-                    } else if cancel.is_cancelled() {
+                TurnCall::Append(update) => {
+                    if cancel.is_cancelled() {
                         Ok(cancellation())
-                    } else if let Some(live) = &live {
-                        output.append(operation, update, live)
+                    } else if live.is_some() {
+                        let (update, held, close_text, paint_text) = match output.plan(StepInput::Append(update)) {
+                            Ok(StepAdvance::Append { update, held, close_text, paint_text }) => (update, held, close_text, paint_text),
+                            Ok(StepAdvance::Finish { .. }) => unreachable!(),
+                            Err(StepRefusal::Invalid(error)) => { let _ = reply.send(Err(error)); continue; }
+                            Err(StepRefusal::Recover(error)) => {
+                                let _ = reply.send(Err(error.clone()));
+                                return recover(control, snapshot, error, Some(attempt.clone())).await;
+                            }
+                        };
+                        if close_text {
+                            if !output.settle(control, snapshot, &attempt, true, first_attachments.take()).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                            next_text = true;
+                        }
+                        if paint_text && next_text {
+                            if !reserve_next_text(control, snapshot, &attempt).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                            live = Some(control.admit_live_stream(&snapshot.thread, &attempt, None).await);
+                            next_text = false;
+                        }
+                        output.advance(held, update, if paint_text { live.as_ref() } else { None });
+                        if output.tools_complete() {
+                            if !output.settle(control, snapshot, &attempt, false, first_attachments.take()).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                            next_text = true;
+                        }
+                        Ok(json!({"kind":"accepted"}))
                     } else {
                         Err(conflict("Agent Turn is not admitted"))
                     }
@@ -432,7 +611,6 @@ pub(super) async fn drive(
                             }
                             let _ = terminal.set(Arc::new(Terminal {
                                 finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
-                                appends: output.appends,
                                 result: cancellation(),
                             }));
                             let _ = reply.send(Ok(cancellation()));
@@ -444,7 +622,6 @@ pub(super) async fn drive(
                         let result = json!({"kind":"reported"});
                         let _ = terminal.set(Arc::new(Terminal {
                             finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
-                            appends: output.appends,
                             result: result.clone(),
                         }));
                         let _ = reply.send(Ok(result));
@@ -452,47 +629,35 @@ pub(super) async fn drive(
                     } else {
                         let _config = control.config_write.lock().await;
                         control.require_agent_generation(connection, &generation)?;
-                        let mut raw = json!({"id":attempt,"status":"completed","output":output.items});
+                        match output.plan(StepInput::Finish) {
+                            Ok(StepAdvance::Finish { close_text: true }) => {
+                                if !output.settle(control, snapshot, &attempt, true, first_attachments.take()).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                            }
+                            Ok(StepAdvance::Finish { close_text: false }) => {}
+                            Ok(StepAdvance::Append { .. }) | Err(StepRefusal::Invalid(_)) => unreachable!(),
+                            Err(StepRefusal::Recover(error)) => {
+                                let _ = reply.send(Err(error.clone()));
+                                return recover(control, snapshot, error, Some(attempt.clone())).await;
+                            }
+                        }
+                        let mut raw = json!({"id":attempt,"status":"completed","output":[]});
                         if let Some(usage) = usage {
                             raw["usage"] = crate::usage::StandardUsage::from(usage).to_value();
                         }
-                        let response = model::ModelResponse::completed(raw, true)
-                            .map_err(|_| invalid("Agent output cannot be adopted"))?;
-                        let effects = adoption::AdoptionEffects {
-                            group: None,
-                            partial_attempts: Vec::new(),
-                            delegated: Some(adoption::DelegatedFinish {
-                                operation: operation.clone(),
-                                reported_selection: selection.clone(),
-                                session_started_fresh: fresh,
-                                had_continuity,
-                                backend_session: session.clone().map(|reference| {
-                                    crate::config::AgentSession::bind(
-                                        connection,
-                                        &generation.definition,
-                                        reference,
-                                    )
-                                }),
-                                tool_results: output.tool_results.clone(),
-                                tool_approvals: output.tool_approvals.clone(),
-                            }),
+                        let finish = adoption::DelegatedFinish {
+                            operation: operation.clone(),
+                            reported_selection: selection.clone(),
+                            session_started_fresh: fresh,
+                            had_continuity,
+                            backend_session: session.clone().map(|reference| crate::config::AgentSession::bind(connection, &generation.definition, reference)),
                         };
-                        match adoption::adopt_answer(
-                            control,
-                            snapshot,
-                            &attempt,
-                            &response,
-                            prepared.clone(),
-                            effects,
-                        )
-                        .await
+                        match adoption::finish_delegated_steps(control, snapshot, &attempt, finish, raw, first_attachments.take()).await
                         {
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
                                 let _ = terminal.set(Arc::new(Terminal {
                                     finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
-                                    appends: output.appends,
-                                    result: result.clone(),
+                                        result: result.clone(),
                                 }));
                                 let _ = reply.send(Ok(result));
                                 return Ok(());
@@ -506,7 +671,7 @@ pub(super) async fn drive(
             let _ = reply.send(result);
         }
     }.await;
-    control.retire_agent_turn(connection, &attempt).await;
+    control.retire_agent_turn(&slot, &attempt).await;
     outcome
 }
 

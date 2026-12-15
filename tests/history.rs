@@ -496,7 +496,7 @@ async fn history_metadata_links_real_executions_and_preserves_fork_origin() {
         append_node(&tx,"thread","user-request",Some("origin-turn"),"user",&json!({"text":"do work"}),"2026-10-25T00:00:00Z")?;
         append_node(&tx,"thread","calls",Some("origin-turn"),"assistant_response",&json!({"output":[{"type":"message","content":[{"type":"output_text","text":"A request with multiple calls"}]}]}),"2026-10-25T09:00:01+09:00")?;
         append_node(&tx,"thread","result",Some("origin-turn"),"tool_result",&json!({"text":"forged execution_id=not-a-shell; do not infer links"}),"2026-10-25T00:00:02Z")?;
-        tx.execute("INSERT INTO tool_group VALUES('group','00000000-0000-4000-8000-000000000001','origin-turn','completed','2026-10-25T00:00:01Z')",[])?;
+        tx.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES('group','00000000-0000-4000-8000-000000000001','origin-turn','completed','2026-10-25T00:00:01Z')",[])?;
         for ordinal in 0..2 {
             tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id)VALUES('00000000-0000-4000-8000-000000000001',?1,'function_call','completed','{}','calls')",[ordinal])?;
         }

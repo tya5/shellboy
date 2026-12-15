@@ -440,7 +440,7 @@ mod tests {
             INSERT INTO run(id,thread_id,state,created_at) VALUES('bad-run','bad-thread','stopped','old');
             INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('bad-turn','bad-thread','bad-run','stopped','old');
             INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at) VALUES('conversation',(SELECT thread_id FROM turn WHERE id='bad-turn'),'bad-attempt','bad-turn',0,0,'p','m',0,'completed','{}','old');
-            INSERT INTO tool_group VALUES('aaa-bad','bad-attempt','bad-turn','running','old');
+            INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES('aaa-bad','bad-attempt','bad-turn','running','old');
             INSERT INTO tool_call VALUES('aaa-bad','first',0,'shell','{}','running','bad-exec');
             INSERT INTO tool_call VALUES('aaa-bad','missing',1,'shell','{}','pending',NULL);
             INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at) VALUES('bad-exec','bad-run','bad-turn','bad-exec','stopped','/','{}','UTF-8','UTF-8','closed','old');
