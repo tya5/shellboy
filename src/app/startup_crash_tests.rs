@@ -123,7 +123,7 @@ async fn failed_core_shutdown_does_not_clear_the_next_startup_check() {
     }));
     let record = std::fs::read_to_string(marker).unwrap();
     assert_ne!(record, "shellboy-owner-clean-v1\n");
-    abort_owner(root.path(), "after_check_before_migration").await;
+    abort_owner(root.path(), "after_dirty_startup_check").await;
 }
 
 #[tokio::test]
