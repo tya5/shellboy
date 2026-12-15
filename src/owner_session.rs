@@ -43,7 +43,7 @@ pub(crate) async fn close(
         Some(server) => server.shutdown().await,
         None => Ok(()),
     };
-    let database = owner.shutdown().await;
+    let database = owner.shutdown_after_core(core.is_ok()).await;
     transport.and(core).and(database)
 }
 

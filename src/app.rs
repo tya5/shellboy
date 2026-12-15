@@ -836,6 +836,10 @@ impl DataOwner {
 
     /// Control must stop/reap all owned executions before calling this method.
     pub async fn shutdown(self) -> Result<(), ApiError> {
+        self.shutdown_after_core(true).await
+    }
+
+    pub(crate) async fn shutdown_after_core(self, core_clean: bool) -> Result<(), ApiError> {
         use crate::diagnostics::{ShutdownBoundary as Edge, ShutdownScope, ShutdownStage as Stage};
         let started = std::time::Instant::now();
         let trace = |stage, boundary| {
@@ -878,7 +882,9 @@ impl DataOwner {
         let lock = self._lock.clone();
         let directory = self.loaded.data_dir.clone();
         tokio::task::spawn_blocking(move || {
-            lock.finish_session()?;
+            if core_clean {
+                lock.finish_session()?;
+            }
             let _ = startup_stage::clear(&directory);
             Ok(())
         })

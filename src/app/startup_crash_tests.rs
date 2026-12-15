@@ -60,7 +60,26 @@ async fn startup_crash_child() {
     )
     .await
     .unwrap();
-    owner.shutdown().await.unwrap();
+    if crash_selected("failed_core_shutdown") {
+        let control = crate::control::Control::new(&owner, owner.loaded.data_dir.clone());
+        let native = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR_WRITE),
+            None,
+        );
+        let error = crate::storage::sqlite_api_error(&native, "injected SQLite write fault");
+        control.fail_storage(error.sqlite_primary_code).await;
+        let error = crate::owner_session::close(owner, Some(control), None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, crate::protocol::ErrorCode::SaveFailed);
+        assert_eq!(
+            error.details.unwrap()["sqlite_primary_code"],
+            rusqlite::ffi::SQLITE_IOERR
+        );
+        crash_at("failed_core_shutdown");
+    } else {
+        owner.shutdown().await.unwrap();
+    }
     panic!("startup missed the crash point");
 }
 
@@ -74,6 +93,27 @@ fn fixture() -> tempfile::TempDir {
         .unwrap();
     crate::storage::bootstrap_current(&db).unwrap();
     root
+}
+
+#[tokio::test]
+async fn failed_core_shutdown_does_not_clear_the_next_startup_check() {
+    let root = fixture();
+    let data = root.path().join("data");
+    let marker = data.join("owner.lock");
+    let lock = OwnerLock::acquire(&data).unwrap();
+    lock.finish_session().unwrap();
+    drop(lock);
+
+    abort_owner(root.path(), "failed_core_shutdown").await;
+    let logs = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
+    assert!(logs.lines().any(|line| {
+        let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+        entry["event"] == "database_failure"
+            && entry["sqlite_primary_code"] == rusqlite::ffi::SQLITE_IOERR
+    }));
+    let record = std::fs::read_to_string(marker).unwrap();
+    assert_ne!(record, "shellboy-owner-clean-v1\n");
+    abort_owner(root.path(), "after_check_before_migration").await;
 }
 
 #[tokio::test]

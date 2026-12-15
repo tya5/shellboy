@@ -89,7 +89,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicI32, Ordering},
     },
 };
 use tokio::sync::{Mutex, Notify, broadcast, mpsc};
@@ -252,6 +252,7 @@ pub struct Control {
     stop: CancellationToken,
     diagnostics: crate::diagnostics::Diagnostics,
     storage_failed: AtomicBool,
+    storage_sqlite_code: AtomicI32,
     admission: Arc<request_admission::RequestAdmission>,
     waits: wait::WaitRegistry,
     runtime_operations: Mutex<HashMap<String, RuntimeOperation>>,
@@ -295,8 +296,8 @@ async fn maintenance_loop(
                     owner.kick_quiet(thread).await;
                     usage_due = Some(chrono::Utc::now());
                 }
-                Err(_) => {
-                    owner.fail_storage().await;
+                Err(error) => {
+                    owner.fail_storage(error.sqlite_primary_code()).await;
                     return;
                 }
             }
@@ -315,8 +316,8 @@ async fn maintenance_loop(
                 Ok(None)
             } {
                 Ok(next) => schedule_due = next,
-                Err(_) => {
-                    owner.fail_storage().await;
+                Err(error) => {
+                    owner.fail_storage(error.sqlite_primary_code()).await;
                     return;
                 }
             }
@@ -329,7 +330,7 @@ async fn maintenance_loop(
             match schedule::dispatch(&owner).await {
                 Ok(next) => schedule_due = next,
                 Err(error) if error.is_storage_failure() => {
-                    owner.fail_storage().await;
+                    owner.fail_storage(error.sqlite_primary_code).await;
                     return;
                 }
                 Err(_) => schedule_due = None,
@@ -405,8 +406,8 @@ async fn maintenance_loop(
                         }
                     }
                     Ok(crate::storage::Background::Deferred) => {}
-                    Err(_) => {
-                        strong.fail_storage().await;
+                    Err(error) => {
+                        strong.fail_storage(error.sqlite_primary_code()).await;
                         return;
                     }
                 }
@@ -424,7 +425,7 @@ async fn maintenance_loop(
                         }
                     }
                     Err(error) if error.is_storage_failure() => {
-                        strong.fail_storage().await;
+                        strong.fail_storage(error.sqlite_primary_code).await;
                         return;
                     }
                     Err(_) => {}
@@ -439,7 +440,7 @@ async fn maintenance_loop(
             }) {
                 tokio::select! {biased;_=stop.cancelled()=>return,result=gc.collect_kinds(set,chrono::Utc::now())=>{
                     match result {
-                        Err(error) if error.is_storage_failure() => {if let Some(control)=control.upgrade(){control.fail_storage().await;}return;}
+                        Err(error) if error.is_storage_failure() => {if let Some(control)=control.upgrade(){control.fail_storage(error.sqlite_primary_code).await;}return;}
                         Ok(report) => {
                             // Reply outcomes are committed in the GC batch before
                             // these bounded, post-commit driver kicks are emitted.
@@ -567,6 +568,7 @@ impl Control {
             stop: owner_lifetime,
             diagnostics: owner.diagnostics.clone(),
             storage_failed: AtomicBool::new(false),
+            storage_sqlite_code: AtomicI32::new(0),
             admission: request_admission::RequestAdmission::new(changed),
             waits,
             runtime_operations: Mutex::new(HashMap::new()),
@@ -636,7 +638,7 @@ impl Control {
                         && error.is_storage_failure()
                     {
                         if let Some(control) = control.upgrade() {
-                            control.fail_storage().await;
+                            control.fail_storage(error.sqlite_primary_code).await;
                         }
                         return;
                     }
@@ -867,7 +869,7 @@ impl Control {
             }
             Err(error) => {
                 if error.is_storage_failure() {
-                    self.fail_storage().await;
+                    self.fail_storage(error.sqlite_primary_code).await;
                 }
                 Err(error)
             }
@@ -968,15 +970,13 @@ impl Control {
                 let value=effects.result.clone();control.apply_effects(Some(effects)).await;Ok(value)
             }.await;
             control.store.finalize_internal(operation_id,outcome.clone()).await?;
-            if outcome.as_ref().err().is_some_and(|error|error.is_storage_failure()){control.fail_storage().await;}
+            if let Err(error)=&outcome && error.is_storage_failure(){control.fail_storage(error.sqlite_primary_code).await;}
             outcome
         }).await.map_err(|_|ApiError::new(ErrorCode::InvalidState,"Edit worker failed; inspect its receipt"))?;
-        if outcome
-            .as_ref()
-            .err()
-            .is_some_and(|error| error.is_storage_failure())
+        if let Err(error) = &outcome
+            && error.is_storage_failure()
         {
-            self.fail_storage().await;
+            self.fail_storage(error.sqlite_primary_code).await;
         }
         outcome
     }
@@ -1213,7 +1213,7 @@ impl Control {
             }
             Err(error) => {
                 if error.is_storage_failure() {
-                    self.fail_storage().await;
+                    self.fail_storage(error.sqlite_primary_code).await;
                 }
                 Err(error)
             }
@@ -1708,7 +1708,7 @@ impl Control {
             }
             Err(error) => {
                 if error.is_storage_failure() {
-                    self.fail_storage().await;
+                    self.fail_storage(error.sqlite_primary_code).await;
                 }
                 (Response::failure(operation, error), None)
             }
@@ -1807,15 +1807,21 @@ impl Control {
         }).await {
             Ok(Some(thread)) => self.changed(&thread),
             Ok(None) => {},
-            Err(_) => self.fail_storage().await,
+            Err(error) => self.fail_storage(error.sqlite_primary_code()).await,
         }
     }
 
-    pub(crate) async fn fail_storage(&self) {
-        self.diagnostics.record(
-            crate::diagnostics::DiagnosticEvent::DatabaseFailure,
-            crate::diagnostics::DiagnosticIds::default(),
-        );
+    pub(crate) async fn fail_storage(&self, sqlite_primary_code: Option<i32>) {
+        if let Some(code) = sqlite_primary_code {
+            let _ = self.storage_sqlite_code.compare_exchange(
+                0,
+                code,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+        self.diagnostics
+            .record_database_failure(sqlite_primary_code);
         self.storage_failed.store(true, Ordering::Release);
         self.begin_shutdown();
         self.index.cancel();
@@ -1884,8 +1890,8 @@ impl Control {
             {
                 Ok(Some(slot)) => slot,
                 Ok(None) => return,
-                Err(_) => {
-                    control.fail_storage().await;
+                Err(error) => {
+                    control.fail_storage(error.sqlite_primary_code()).await;
                     return;
                 }
             };
@@ -1894,7 +1900,7 @@ impl Control {
                     driver::drive(control.clone(), thread_id.clone(), slot.clone()).await
                 {
                     if error.is_storage_failure() {
-                        control.fail_storage().await;
+                        control.fail_storage(error.sqlite_primary_code).await;
                     }
                     control.publish_event(EngineEvent::Error {
                         thread_id: thread_id.clone(),
@@ -1929,7 +1935,7 @@ impl Control {
             let pending=self.store.database.call(move|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM turn t JOIN run r ON r.id=t.run_id WHERE t.thread_id=?1 AND r.state='live' AND (t.state IN ('preparing','running','waiting') OR (t.state='recovery_wait' AND t.interrupt_requested_at IS NOT NULL)))",[thread],|row|row.get::<_,bool>(0))?)).await;
             match pending {
                 Ok(true) => self.kick_quiet(thread_id).await,
-                Err(_) => self.fail_storage().await,
+                Err(error) => self.fail_storage(error.sqlite_primary_code()).await,
                 _ => {}
             }
         }
@@ -1974,12 +1980,10 @@ impl Control {
             })
             .await
             .clone();
-        if result
-            .as_ref()
-            .err()
-            .is_some_and(ApiError::is_storage_failure)
+        if let Err(error) = &result
+            && error.is_storage_failure()
         {
-            self.fail_storage().await;
+            self.fail_storage(error.sqlite_primary_code).await;
         }
         self.begin_shutdown();
         result
@@ -2085,10 +2089,15 @@ impl Control {
             .map_err(storage_error)?;
         context_result.and(agent_cleanup)?;
         if self.storage_failed.load(Ordering::Acquire) {
-            return Err(ApiError::new(
+            let mut error = ApiError::new(
                 ErrorCode::SaveFailed,
                 "A persistence failure stopped execution; shutdown completed with unsaved source data",
-            ));
+            );
+            let code = self.storage_sqlite_code.load(Ordering::Acquire);
+            if code != 0 {
+                error = error.details(json!({"sqlite_primary_code": code}));
+            }
+            return Err(error);
         }
         Ok(())
     }
@@ -2514,7 +2523,7 @@ mod failure_tests {
         let held = control.live.test_shells().lock().await;
         let failure_control = control.clone();
         let failure = tokio::spawn(async move {
-            failure_control.fail_storage().await;
+            failure_control.fail_storage(None).await;
         });
         crate::test_watchdog::watchdog(
             "cancelled failure observer still stops a shell after the map unlocks",

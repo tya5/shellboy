@@ -668,7 +668,7 @@ mod storage_failure_tests {
             },
         ));
         drop(requests);
-        control.fail_storage().await;
+        control.fail_storage(None).await;
         assert!(
             !crate::test_watchdog::watchdog("serve reports fatal storage stop", task)
                 .await

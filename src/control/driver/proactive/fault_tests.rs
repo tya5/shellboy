@@ -1849,7 +1849,14 @@ async fn direct_boundary_case(
     drop(boundary.into_guard());
     let storage_failure = matches!(&result, Err(error) if error.is_storage_failure());
     if storage_failure {
-        control.fail_storage().await;
+        control
+            .fail_storage(
+                result
+                    .as_ref()
+                    .err()
+                    .and_then(|error| error.sqlite_primary_code),
+            )
+            .await;
     }
     let shutdown = control.shutdown().await;
     if storage_failure {

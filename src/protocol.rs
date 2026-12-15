@@ -96,7 +96,7 @@ pub struct ApiError {
     // Internal SQLite classification; not carried on the wire.
     #[serde(skip)]
     #[schemars(skip)]
-    pub(crate) sqlite_interrupted: bool,
+    pub(crate) sqlite_primary_code: Option<i32>,
     // In-memory capability only: provider JSON and persisted errors cannot mint it.
     #[serde(skip)]
     #[schemars(skip)]
@@ -115,7 +115,7 @@ impl ApiError {
             hint: None,
             details: None,
             compaction_cause: None,
-            sqlite_interrupted: false,
+            sqlite_primary_code: None,
         }
     }
     pub(crate) fn protocol_mismatch(client: u32, owner: u32, may_have_applied: bool) -> Self {

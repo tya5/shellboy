@@ -379,12 +379,10 @@ impl Control {
                             {
                                 operation.observation_cancel = ObservationCancel::Ended;
                             }
-                            if result
-                                .as_ref()
-                                .err()
-                                .is_some_and(|error| error.is_storage_failure())
+                            if let Err(error) = &result
+                                && error.is_storage_failure()
                             {
-                                control.fail_storage().await;
+                                control.fail_storage(error.sqlite_primary_code).await;
                             }
                             // Pure read results can exceed the frame; store an explicit
                             // bound error rather than an untransportable success. Runtime
@@ -401,7 +399,7 @@ impl Control {
                                 Ok(()) => result,
                                 Err(error) => {
                                     if error.is_storage_failure() {
-                                        control.fail_storage().await;
+                                        control.fail_storage(error.sqlite_primary_code).await;
                                     }
                                     Err(error)
                                 }
@@ -409,12 +407,10 @@ impl Control {
                         }
                     }
                 };
-                if result
-                    .as_ref()
-                    .err()
-                    .is_some_and(|error| error.is_storage_failure())
+                if let Err(error) = &result
+                    && error.is_storage_failure()
                 {
-                    control.fail_storage().await;
+                    control.fail_storage(error.sqlite_primary_code).await;
                 }
                 let stop_self = owns_stop && result.is_ok();
                 let _ = send.send(Some(result));
@@ -512,7 +508,7 @@ impl Control {
             Ok(thread) => Settlement(thread.into_iter().collect()),
             Err(error) => {
                 if error.is_storage_failure() {
-                    self.fail_storage().await;
+                    self.fail_storage(error.sqlite_primary_code).await;
                 }
                 Settlement(Vec::new())
             }
