@@ -368,6 +368,7 @@ impl PreparedAttachments {
                         source_element_index: p.source_element_index,
                         content: vec![crate::omitted_content::render(omission)],
                         detached: p.detached,
+                        unsupported_format: false,
                     }
                 } else {
                     p.clone()
@@ -959,6 +960,7 @@ impl AttachmentService {
                     source_element_index: s.source_element_index,
                     content: vec![crate::omitted_content::render(fact)],
                     detached: s.detached,
+                    unsupported_format: false,
                 });
                 result.manifest.push(manifest);
                 continue;
