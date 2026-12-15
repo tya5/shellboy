@@ -5,7 +5,7 @@
 //! walked through `thread.parent_thread_id`; a child's divergence point (the
 //! last node its selected path still shares with its parent's) is the
 //! writer-maintained `thread_divergence` row ([`super::divergence`]), which the
-//! listing and the page marks both read.
+//! listing reads. Page marks join bounded path ranges to the settled mark keys.
 //!
 //! Bounds (all documented in the CLI reference):
 //! - ancestors followed upward: [`ANCESTOR_LIMIT`];
@@ -28,8 +28,8 @@ use serde_json::Value;
 
 use super::sql_error;
 use crate::protocol::{
-    ApiError, ErrorCode, MAX_LIST_LIMIT, PageCursor, RecordPage, ThreadBranchesArgs,
-    ThreadScopeFilter,
+    ApiError, BranchMarkSpan, ErrorCode, MAX_LIST_LIMIT, PageCursor, RecordPage,
+    ThreadBranchesArgs, ThreadScopeFilter,
 };
 
 /// Ancestors followed upward from the requested Thread.
@@ -427,8 +427,8 @@ pub fn branches(
             "branch limit must be in 1..=200",
         ));
     }
-    if let Some(nodes) = &args.node_ids {
-        return page_marks(db, requested, nodes);
+    if let (Some(spans), Some(revision)) = (&args.spans, args.revision) {
+        return page_marks(db, requested, revision, spans);
     }
     let family = family(db, requested)?;
     let revision = fingerprint(&family);
@@ -493,11 +493,12 @@ pub fn branches(
     })
     .map_err(|_| ApiError::new(ErrorCode::InvalidState, "branches are not serializable"))
 }
-/// Nodes one page-scoped branch read may name: one History window page.
-pub const PAGE_NODES: usize = 200;
+/// Use the existing History window tool-fact work budget (nodes × calls).
+pub(crate) const MAX_MARK_PATH_ROWS: u64 =
+    (super::window_facts::tools::MAX_NODES * super::window_facts::tools::MAX_GROUP_CALLS) as u64;
 
 #[derive(Serialize, JsonSchema)]
-pub(crate) struct PageMark {
+struct PageMark {
     node_id: String,
     /// Threads that leave the viewed path at this node.
     alternatives_count: u32,
@@ -506,47 +507,89 @@ pub(crate) struct PageMark {
     role: &'static str,
 }
 
-/// Branch marks for the named nodes of one History page.
 #[derive(Serialize, JsonSchema)]
-pub(crate) struct PageMarks {
-    thread_id: String,
-    /// One entry per named node where a Thread leaves the path, in request order.
+pub(crate) struct MarkedSpan {
+    first_ordinal: u64,
+    last_ordinal: u64,
     marks: Vec<PageMark>,
 }
 
-/// The page marks return the stored scalar at the (viewed Thread, node) key,
-/// settled with the divergence relation by its writers.
-fn page_marks(db: &Connection, thread: &str, nodes: &[String]) -> Result<Value, ApiError> {
-    live_thread(db, thread)?.ok_or_else(not_found)?;
-    let mut stored = db
-        .prepare_cached("SELECT children,own FROM branch_mark WHERE thread_id=?1 AND node_id=?2")
-        .map_err(sql_error)?;
-    let mut seen = HashSet::new();
-    let mut marks = Vec::new();
-    for node in nodes {
-        if !seen.insert(node.as_str()) {
-            continue;
+/// Marks for represented History spans, or the current revision if stale.
+#[derive(Serialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub(crate) enum PageMarks {
+    Current {
+        thread_id: String,
+        revision: u64,
+        /// One entry per requested span, in request order, even if unmarked.
+        spans: Vec<MarkedSpan>,
+    },
+    Stale {
+        thread_id: String,
+        revision: u64,
+    },
+}
+
+fn page_marks(
+    db: &Connection,
+    thread: &str,
+    expected_revision: u64,
+    spans: &[BranchMarkSpan],
+) -> Result<Value, ApiError> {
+    let (_, _, _, revision) = live_thread(db, thread)?.ok_or_else(not_found)?;
+    let result = if revision != expected_revision {
+        PageMarks::Stale {
+            thread_id: thread.into(),
+            revision,
         }
-        let Some((children, own)) = stored
-            .query_row(params![thread, node], |r| {
-                Ok((r.get::<_, u32>(0)?, r.get::<_, bool>(1)?))
-            })
-            .optional()
-            .map_err(sql_error)?
-        else {
-            continue;
-        };
-        marks.push(PageMark {
-            node_id: node.clone(),
-            alternatives_count: children + u32::from(own),
-            role: if own { "fork" } else { "child" },
-        });
-    }
-    serde_json::to_value(PageMarks {
-        thread_id: thread.into(),
-        marks,
-    })
-    .map_err(|_| ApiError::new(ErrorCode::InvalidState, "branch marks are not serializable"))
+    } else {
+        let total = super::divergence::path_len(db, thread).map_err(sql_error)? as u64;
+        // Read the bounded selected-path range, looking up only the mark key for each row.
+        let mut stored = db
+            .prepare_cached(
+                "SELECT p.node_id,m.children,m.own FROM thread_path p CROSS JOIN branch_mark m
+             WHERE p.thread_id=?1 AND p.ordinal BETWEEN ?2 AND ?3
+               AND m.thread_id=p.thread_id AND m.node_id=p.node_id ORDER BY p.ordinal",
+            )
+            .map_err(sql_error)?;
+        let mut marked = Vec::with_capacity(spans.len());
+        for span in spans {
+            if span.last_ordinal >= total {
+                return Err(ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "branch span is outside the selected path",
+                ));
+            }
+            let marks = stored
+                .query_map(
+                    params![thread, span.first_ordinal, span.last_ordinal],
+                    |r| {
+                        let children: u32 = r.get(1)?;
+                        let own: bool = r.get(2)?;
+                        Ok(PageMark {
+                            node_id: r.get(0)?,
+                            alternatives_count: children + u32::from(own),
+                            role: if own { "fork" } else { "child" },
+                        })
+                    },
+                )
+                .map_err(sql_error)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(sql_error)?;
+            marked.push(MarkedSpan {
+                first_ordinal: span.first_ordinal,
+                last_ordinal: span.last_ordinal,
+                marks,
+            });
+        }
+        PageMarks::Current {
+            thread_id: thread.into(),
+            revision,
+            spans: marked,
+        }
+    };
+    serde_json::to_value(result)
+        .map_err(|_| ApiError::new(ErrorCode::InvalidState, "branch marks are not serializable"))
 }
 
 fn expired() -> ApiError {

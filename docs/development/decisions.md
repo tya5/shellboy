@@ -3751,17 +3751,16 @@ node's `created_at`.
 
 ## D-237-1: Branch view reads fork relations; no storage, bounded family (2026-11-06)
 
-Decision: `thread branches` and the TUI branch marker/panel (#237) add no table,
-event, worker, queue or migration (branches are Threads, user decision). The
-divergence node is found by bisection over `thread_path` point lookups instead of
-storing a fork node; payload bytes are not summed (`bytes` null); the family is
-capped at 256 Threads with the ancestor chain always kept; the cursor is an offset
-bound to a fingerprint of the listed tree (not `root_revision`, which every append bumps). Reason: the bounded reads are the whole cost of the view,
-and a stored fork point would need a migration for data (the shared prefix) that the
-paths already hold. Impact: the shown divergence can be the bisection's boundary
-after a compaction rewrote a path before it (documented in History; only when both paths were separately compacted over the same range); a family above
-256 Threads is shown in part with `family_truncated`; a tip's last request is
-searched only 256 path rows back. TUI choices: the inline marker reuses the
+Decision: `thread branches` and the TUI branch marker/panel (#237) add no
+worker or queue (branches are Threads). #669 supersedes the original read-side
+bisection: writers settle the divergence and its mark keys with the path; the
+family listing reads the settled result. Bisection now runs at write time and
+retains its documented path-rewrite limitation. Payload bytes are not summed
+(`bytes` is null). The family is capped at 256 Threads, always keeping the
+ancestor chain, and its cursor is bound to the tree fingerprint, not the append
+revision. A tip's last request is searched only 256 path rows back. #691 uses
+revision-checked ordinal spans for page marks; read cost grows with the bounded
+sum of span lengths, without a family read or new schema. TUI choices: the inline marker reuses the
 `compaction_note` slot pattern rather than a new item kind, so Enter on a node with
 a previewed non-current alternative opens that Thread and otherwise keeps its usual
 meaning; prune from the panel opens the existing form (dry run selected) rather than
