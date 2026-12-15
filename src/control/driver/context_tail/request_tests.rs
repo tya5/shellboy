@@ -3,10 +3,10 @@ use crate::control::driver::preparation_tests::{close, fixture, ready};
 use crate::test_watchdog::watchdog;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
 };
 
-async fn exchange(listener: &TcpListener, status: u16, reply: Value) -> Vec<u8> {
+async fn receive_request(listener: &TcpListener) -> (TcpStream, Vec<u8>) {
     let (mut socket, _) = listener.accept().await.unwrap();
     let mut request = Vec::new();
     let mut chunk = [0; 8192];
@@ -28,8 +28,17 @@ async fn exchange(listener: &TcpListener, status: u16, reply: Value) -> Vec<u8> 
             }
         }
     };
+    (socket, body)
+}
+
+async fn respond(mut socket: TcpStream, status: u16, reply: Value) {
     let reply = reply.to_string();
     socket.write_all(format!("HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",reply.len()).as_bytes()).await.unwrap();
+}
+
+async fn exchange(listener: &TcpListener, status: u16, reply: Value) -> Vec<u8> {
+    let (socket, body) = receive_request(listener).await;
+    respond(socket, status, reply).await;
     body
 }
 
@@ -124,9 +133,11 @@ async fn retry_reuses_tail_next_step_replaces_it_and_inspect_does_not_execute() 
         define(&control,&accepted.thread_id,"failure", "exit 7", 10_000).await;
         define(&control,&accepted.thread_id,"ordinal", r#"printf '%s' "$SHELLBOY_REQUEST_INDEX""#, 10_000).await;
         control.kick_quiet(accepted.thread_id.clone()).await;
-        let first = exchange(&listener, 503, json!({"error":{"code":"server_error","message":"fixture retry"}})).await;
+        let (first_socket, first) = receive_request(&listener).await;
+        // The first attempt is admitted, but the provider has not released the response.
         let ids = attempt_ids(&control, &accepted.thread_id).await;
         let [first_attempt]: [String; 1] = ids.try_into().expect("one admitted attempt before continuation");
+        respond(first_socket, 503, json!({"error":{"code":"server_error","message":"fixture retry"}})).await;
         let retry = exchange(&listener, 200, completed(json!([{"type":"function_call","name":"shell","call_id":"next-step","arguments":"{\"command\":\"printf tool\"}"}]))).await;
         assert_eq!(retry, first, "the retry must send the identical body");
         let first: Value = serde_json::from_slice(&first).unwrap();
