@@ -1959,6 +1959,7 @@ mod cancel_tests {
             results.push(native_outputs_rpc(&writer, action).await);
             let page = watchdog("committed Outputs arrived", pending)
                 .await
+                .unwrap()
                 .unwrap();
             assert_eq!(page["changes"].as_array().unwrap().len(), 1, "{page}");
             assert_eq!(page["changes"][0]["thread_id"], thread);
@@ -1996,6 +1997,7 @@ mod cancel_tests {
         .await;
         let page = watchdog("committed deselection arrived", pending)
             .await
+            .unwrap()
             .unwrap();
         let delta = &page["changes"][0]["outputs"]["attachments"][0];
         assert_eq!(delta["kind"], "upsert", "{page}");
@@ -2013,6 +2015,7 @@ mod cancel_tests {
         .await;
         let page = watchdog("removal and boundary refill arrived", pending)
             .await
+            .unwrap()
             .unwrap();
         let rows = page["changes"][0]["outputs"]["artifacts"]
             .as_array()
