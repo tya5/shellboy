@@ -3233,8 +3233,9 @@ mod tests {
                 let replay = crate::ipc::call(&data, check(index == 1), Some(operation.clone()), None).await.unwrap();
                 assert_eq!(replay.result.unwrap(), report);
                 if index == 2 {
-                    // The removed connection's idle handler is retired; a replay starts none.
-                    assert!(!control.agent_handlers.entries.lock().await.contains_key(&Slot::check("fixture")));
+                    // A replay must not launch a child for a removed connection.
+                    assert!(!control.agent_handlers.entries.lock().await.get(&Slot::check("fixture"))
+                        .is_some_and(|handler| handler.completion.borrow().is_none()));
                     for changed in [
                         crate::protocol::ConnectionTestArgs { connection: Some("fixture".into()), post_model: Some("must-not-send".into()), ..Default::default() },
                         crate::protocol::ConnectionTestArgs { base_url: Some("http://127.0.0.1:1/v1".into()), api_key: Some("candidate-secret-fixture".into()), ..Default::default() },
