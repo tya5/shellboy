@@ -1632,6 +1632,7 @@ impl Validate for Command {
             Self::HistoryList(a) => a.validate(),
             Self::HistoryWindow(a) => a.validate(),
             Self::HistoryPendingCohort(a) => optional_nonempty(Some(&a.thread_id), "thread_id"),
+            Self::OutputsWindow(a) => nonempty(&a.thread_id, "thread_id"),
             Self::ConversationObserve(a) => a.validate(),
             Self::HistoryReceived(a) => {
                 optional_nonempty(Some(&a.thread_id), "thread_id")?;

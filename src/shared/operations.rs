@@ -3082,6 +3082,7 @@ impl OperationId {
             | Command::DraftRestore(_)
             | Command::EventsWait(_)
             | Command::HistoryPendingCohort(_)
+            | Command::OutputsWindow(_)
             | Command::DocsSourceGet(_)
             | Command::DocsSourceList(_)
             | Command::ConfigGet(_)
