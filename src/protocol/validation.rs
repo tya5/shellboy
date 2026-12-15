@@ -761,6 +761,19 @@ impl ValidateArgument for EventsWaitArgs {
                 ));
             }
         }
+        if self.outputs_thread_ids.len() > MAX_EVENT_THREAD_FILTER {
+            return Err(invalid(format!(
+                "events.wait accepts at most {MAX_EVENT_THREAD_FILTER} Outputs filters"
+            )));
+        }
+        for id in &self.outputs_thread_ids {
+            nonempty(id, "outputs_thread_ids")?;
+            if !self.thread_ids.is_empty() && !self.thread_ids.contains(id) {
+                return Err(invalid(
+                    "Outputs filters must be included in the wait scope",
+                ));
+            }
+        }
         if let Some(name) = &self.named_request_recipient {
             validate_recipient_name(name)?;
         }

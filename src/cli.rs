@@ -3091,6 +3091,7 @@ impl Cli {
                 include_reasoning_activity: a.reasoning_activity,
                 include_output: a.output,
                 history_thread_ids: Vec::new(),
+                outputs_thread_ids: Vec::new(),
                 history_display: false,
                 named_request_recipient: None,
                 named_request_fence: None,

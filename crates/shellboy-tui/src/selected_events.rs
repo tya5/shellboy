@@ -42,6 +42,7 @@ pub async fn wait_scoped<H: Host>(
             include_output,
             history_display: thread.is_some(),
             history_thread_ids: thread.into_iter().collect(),
+            outputs_thread_ids: Vec::new(),
             named_request_recipient: None,
             named_request_fence: None,
         }),

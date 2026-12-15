@@ -1270,6 +1270,7 @@ impl Control {
                             }
                             _ => None,
                         },
+                        outputs: None,
                         history_coverage_lost: matches!(
                             page.history_notices.get(seq),
                             Some(super::change_clock::HistoryMutation::CoverageLost)
@@ -2358,6 +2359,7 @@ base_url="http://127.0.0.1:1"
             include_reasoning_activity: false,
             include_output: false,
             history_thread_ids: Vec::new(),
+            outputs_thread_ids: Vec::new(),
             history_display: false,
             named_request_recipient: None,
             named_request_fence: None,
@@ -2436,6 +2438,7 @@ base_url="http://127.0.0.1:1"
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                outputs_thread_ids: Vec::new(),
                 history_display: false,
                 named_request_recipient: None,
                 named_request_fence: None,
@@ -2531,6 +2534,7 @@ base_url="http://127.0.0.1:1"
             include_reasoning_activity: false,
             include_output: false,
             history_thread_ids: vec![],
+            outputs_thread_ids: Vec::new(),
         }
     }
 
@@ -2788,6 +2792,7 @@ base_url="http://127.0.0.1:1"
             include_reasoning_activity: false,
             include_output: false,
             history_thread_ids: vec![],
+            outputs_thread_ids: Vec::new(),
             history_display: false,
             named_request_recipient: Some(name.into()),
             named_request_fence: None,
@@ -3489,6 +3494,7 @@ base_url="http://127.0.0.1:1"
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                outputs_thread_ids: Vec::new(),
                 history_display: false,
                 named_request_recipient: None,
                 named_request_fence: None,
@@ -3622,6 +3628,7 @@ base_url="http://127.0.0.1:1"
             include_reasoning_activity: true,
             include_output: false,
             history_thread_ids: vec![thread.clone()],
+            outputs_thread_ids: Vec::new(),
             history_display: false,
             named_request_recipient: None,
             named_request_fence: None,
