@@ -18363,7 +18363,7 @@
     "StatusSnapshot": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": true,
-      "description": "A resumable owner record list. Readers own selection and cursor issuance;\nthis envelope owns the public page fields.",
+      "description": "Status Thread continuations may return short or empty items with next_cursor when the candidate work budget is reached. Follow next_cursor with the same filters; only its absence ends the list.",
       "properties": {
         "activity_counts": {
           "anyOf": [
