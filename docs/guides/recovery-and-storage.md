@@ -580,12 +580,14 @@ successfully isolated conversation defect.
 
 ## Manual database integrity check
 
-Stop the owner, then run `shellboy storage check` with the same `--data-dir`
-and configuration. The command acquires the owner lock and runs SQLite
-`quick_check` and `foreign_key_check` without creating or migrating a database.
-It requires write access to open SQLite in read-write mode, but enables
-`query_only` before checking; SQLite may recover existing WAL state on open.
-Use it after suspected storage corruption or when a full manual check is needed.
+Stop the owner and preserve the original data directory. Copy the entire
+stopped directory, including the SQLite sidecars and managed files, to another
+volume with enough free space. Run `shellboy --data-dir COPY storage check`
+against the copy only, with the matching configuration. Do not run it on the
+original. The command takes the copy's owner lock and runs SQLite `quick_check`
+and `foreign_key_check` without creating or migrating a database. It opens
+SQLite read-write, so SQLite may recover WAL state even though the checks use
+`query_only`.
 Normal startup checks foreign keys after migrations and runs `quick_check` after
 an unclean or unknown previous shutdown; a clean restart skips those scans.
 A successful check does not prove that every application-level invariant holds.
