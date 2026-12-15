@@ -256,9 +256,22 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         let mut ui_config = control.store.config.as_ref().clone();
         ui_config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
         let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&ui_config, root.path().into());
-        let (rpc, receive) = mpsc::channel(16);
+        let (rpc, mut receive) = mpsc::channel::<shellboy::ipc::Invocation>(16);
         let server = LocalServer::bind(&owner, rpc).await.unwrap();
-        tokio::spawn(control.clone().serve(receive));
+        let (forward, requests_for_owner) = mpsc::channel(16);
+        tokio::spawn(control.clone().serve(requests_for_owner));
+        let (submitted, mut submissions) = mpsc::unbounded_channel();
+        let observe_submissions = tokio::spawn(async move {
+            while let Some(invocation) = receive.recv().await {
+                if let shellboy::protocol::Command::DraftSubmit(args) = &invocation.request.command
+                {
+                    submitted.send(args.draft.text.clone()).unwrap();
+                }
+                if forward.send(invocation).await.is_err() {
+                    break;
+                }
+            }
+        });
         let (sender, receiver) = shellboy_tui::action_channel::channel::<
             shellboy::client_operation::ClientOperation,
         >(64);
@@ -429,20 +442,54 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         if matches!(route, RecoveryRoute::Reselect) {
             deliver(&sender, ui.new_chat());
             deliver(&sender, ui.select_thread(thread.clone()));
-            // Staged on the UI thread: no update is applied between selection and Enter.
-            assert!(!ui.view().draft_history_ready());
-            deliver(&sender, enter(&mut ui));
-            assert!(screen(&mut ui).contains("new-recovery-instruction-追加"));
-            assert!(requests.try_recv().is_err());
+            let generation = ui.view().generation;
             let deadline = crate::test_watchdog::deadline::Deadline::new(
-                "reselected Thread History installed",
+                "reselected History at the apply boundary",
             );
-            while !ui.view().draft_history_ready() {
+            let held_cut = loop {
                 let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
                     .expect("reselected History update");
+                let reselected =
+                    |id: &str, cut_generation| id == thread && cut_generation == generation;
+                let completes_history = match &update {
+                    UiUpdate::History {
+                        thread_id,
+                        generation,
+                        append: false,
+                        ..
+                    } => reselected(thread_id, *generation),
+                    UiUpdate::CurrentView {
+                        thread_id,
+                        generation,
+                        reply: Some(cut),
+                        ..
+                    } => reselected(thread_id, *generation) && cut.history_fence.is_some(),
+                    _ => false,
+                };
+                if completes_history {
+                    break update;
+                }
+                ui.apply(update);
+                deliver(&sender, ui.take_deferred_actions());
+            };
+            assert!(!ui.view().draft_history_ready());
+            assert_eq!(
+                submissions.try_recv().unwrap(),
+                "original-recovery-request-唯一"
+            );
+            deliver(&sender, enter(&mut ui));
+            assert!(screen(&mut ui).contains("new-recovery-instruction-追加"));
+            ui.apply(held_cut);
+            deliver(&sender, ui.take_deferred_actions());
+            while !ui.view().draft_history_ready() {
+                let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
+                    .expect("qualified reselection History");
                 ui.apply(update);
                 deliver(&sender, ui.take_deferred_actions());
             }
+            // Give the second Enter a distinguishable body. The drained IPC trace
+            // catches a submission from the first Enter even if it arrived late.
+            ui.insert(" after History", false);
         }
         let actions = enter(&mut ui);
         deliver(&sender, actions);
@@ -508,6 +555,13 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                         RecoveryRoute::NewInstruction | RecoveryRoute::Reselect
                     )
                 );
+                if matches!(route, RecoveryRoute::Reselect) {
+                    assert!(
+                        next.body
+                            .to_string()
+                            .contains("new-recovery-instruction-追加 after History")
+                    );
+                }
                 next.reply.send((200,json!({"id":"fixture-recovered","object":"response","status":"completed","output":[{"id":"answer","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"recovered answer","annotations":[]}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}))).unwrap();
                 let completed = phase(&incoming, &mut ui, &sender, ActivityPhase::Completed).await;
                 assert_eq!(completed.run_id.as_deref(), Some(run.as_str()));
@@ -583,7 +637,21 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         .await
         .unwrap();
         bridge.await.unwrap().unwrap();
+        if matches!(route, RecoveryRoute::Reselect) {
+            assert_eq!(
+                submissions.try_recv().unwrap(),
+                "new-recovery-instruction-追加 after History"
+            );
+            assert!(
+                matches!(
+                    submissions.try_recv(),
+                    Err(mpsc::error::TryRecvError::Empty)
+                ),
+                "only the Enter after installing selected History may reach DraftSubmit"
+            );
+        }
         attached.shutdown().await;
+        observe_submissions.abort();
         proxy.abort();
     }
 }
