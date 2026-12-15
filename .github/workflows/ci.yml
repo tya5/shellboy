@@ -92,10 +92,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: native-v1
           cache-on-failure: true
+      - name: Check generated database schema
+        run: python3 scripts/schema_files.py --ci
       - name: Verify exact source, generate schema and test real-schema parity
         shell: bash
         run: |
@@ -162,6 +165,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
       - uses: Swatinem/rust-cache@v2
@@ -170,6 +174,8 @@ jobs:
           cache-on-failure: true
       - name: Check release dependency licenses
         run: sh scripts/generate-third-party-notices.sh "$RUNNER_TEMP/THIRD-PARTY-NOTICES.html"
+      - name: Check generated database schema
+        run: python3 scripts/schema_files.py --ci
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -189,6 +195,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install 1.99.1 --profile minimal
@@ -211,6 +218,8 @@ jobs:
           }
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+      - name: Prepare pending schema inputs for branch checks
+        run: python scripts/schema_files.py --ci
       - name: Check language classification consistency
         run: python scripts/dev/language-audit.py --classifications scripts/dev/language-classifications.json --summary
       - name: Synthetic Windows ConPTY send observation
@@ -298,12 +307,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.99.1 --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: native-db-observation-v1
           cache-on-failure: true
+      - name: Prepare pending schema inputs for branch checks
+        run: python3 scripts/schema_files.py --ci
       - name: Verify integration DB observation build
         run: cargo test --locked --features test-db-observation --test db_observation_feature
   measure:

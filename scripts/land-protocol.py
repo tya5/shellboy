@@ -16,13 +16,9 @@ but dropping title fragments. An in-file `Protocol next` heading is numbered
 in place, not moved; its issue numbers go into the commit subject. Other
 `Protocol next` prose under docs/ becomes `Protocol N`; code is left alone.
 
-Migrations (#359): a patch adds `migrations/next_<slug>.sql` and registers it
-under the name `next_<slug>` with a provisional number. In batch commit order
-each one gets the next free number N: the file becomes `NNNN_<slug>.sql`, the
-number in its ledger line, the following `PRAGMA user_version` line (in the
-file and in src/storage/current.sql), its MIGRATION_NAMES entry and its
-MIGRATIONS `version:` becomes N, and the token `next_<slug>` becomes
-`NNNN_<slug>` in every tracked text file.
+Migrations (#359, #685): number pending migrations in batch commit order,
+materialize their upgrade SQL and metadata names, and regenerate the embedded
+schema artifacts from the same inputs as local branch preparation.
 
 Both land in one commit, "Protocol N: #A, #B / Migrations M-K". Running it
 again changes nothing; inconsistent or half-numbered states are refused
@@ -32,8 +28,11 @@ import json
 from pathlib import Path
 import posixpath
 import re
+import sqlite3
 import subprocess
 import sys
+
+from schema_files import BOOTSTRAP, generate, inventory
 
 RUST = 'src/protocol.rs'
 SCHEMA = 'docs/reference/protocol.schema.json'
@@ -53,17 +52,6 @@ HEADING = re.compile(r'^(#{1,6})[ \t]')
 FENCE = re.compile(r'^[ \t]{0,3}(```|~~~)')
 LINK = re.compile(r'(\]\()([^)\s]+)(\))')
 TITLE = re.compile(r'^# Protocol (\d+)(?: \(([^)\n]*)\))?\n')
-
-REGISTRY = 'src/storage.rs'
-EXECUTOR = 'src/storage/migrate.rs'
-CURRENT = 'src/storage/current.sql'
-NUMBERED_FILE = re.compile(r'^migrations/(\d{4})_(\w+)\.sql$')
-NEXT_FILE = re.compile(r'^migrations/next_(\w+)\.sql$')
-NEXT_REFERENCES = (  # a `next_` migration named in a list must have its file
-    (REGISTRY, re.compile(r'\(\d+, "next_(\w+)"\)')),
-    (EXECUTOR, re.compile(r'migrations/next_(\w+)\.sql')),
-    (CURRENT, re.compile(r"VALUES\(\d+,'next_(\w+)'\)")),
-)
 
 
 def fail(message):
@@ -299,109 +287,42 @@ def plan_protocol(tree):
     return subject
 
 
-def numbered(paths, where):
-    found = {}
-    for path in paths:
-        match = NUMBERED_FILE.match(path)
-        if match:
-            number = int(match.group(1))
-            if number in found:
-                fail(f'{where}: migrations {found[number]} and {path} share number {number}')
-            found[number] = path
-    return found
-
-
-def replace_one(tree, name, pattern, number, what):
-    text = tree.text(name)
-    if text is None:
-        fail(f'{name} is missing; cannot number {what}')
-    text, count = pattern.subn(lambda m: f'{m.group(1)}{number}{m.group(2)}', text)
-    if count != 1:
-        fail(f'{name}: expected exactly one {what}, found {count}; fix the patch to the '
-             'next-migration convention in docs/development/setup.md')
-    tree.texts[name] = text
-
-
 def plan_migrations(tree):
-    """Number every `next_` migration in memory; return the commit subject part or None."""
-    base, root = tree.base, str(tree.root)
-    base_paths = [n for n in git('-C', root, 'ls-tree', '-r', '-z', '--name-only', base, '--',
-                                 'migrations').decode().split('\0') if n]
-    if any(NEXT_FILE.match(n) for n in base_paths):
-        fail(f'{base} itself has an unnumbered migrations/next_*.sql; land it first')
-    base_numbered = numbered(base_paths, base)
-    base_max = max(base_numbered, default=0)
-    for path in sorted(set(tree.names) - set(base_paths)):
-        match = NUMBERED_FILE.match(path)
-        if match and int(match.group(1)) <= base_max:
-            fail(f'{path} collides with {base_numbered.get(int(match.group(1)), "a migration")} on {base}; '
-                 f'rename it to migrations/next_<slug>.sql and register it as next_<slug>')
-    head_numbered = numbered(tree.names, 'HEAD')
-    head_max = max(head_numbered, default=0)
-    if sorted(head_numbered) != list(range(1, head_max + 1)):
-        fail(f'numbered migrations are not contiguous from 1 to {head_max}')
+    """Number and render a composed batch without changing its source on failure."""
+    if BOOTSTRAP not in tree.names:
+        fail(f'missing {BOOTSTRAP}')
+    migrations = inventory(tree.root, set(tree.names), tree.text, tree.base)
+    pending = [m for m in migrations if m.pending]
 
-    slugs = [NEXT_FILE.match(n).group(1) for n in tree.names if NEXT_FILE.match(n)]
-    for name, pattern in NEXT_REFERENCES:
-        text = tree.text(name) if name in tree.names else None
-        for slug in pattern.findall(text or ''):
-            if slug not in slugs:
-                fail(f'{name} names next_{slug} but migrations/next_{slug}.sql is missing '
-                     '(half-numbered batch?)')
-    if not slugs:
+    landed = [m for m in migrations if not m.pending]
+    for path, expected in generate(landed, tree.text).items():
+        if tree.text(path) != expected:
+            fail(f'{path} is stale or hand-edited; commit migration inputs only')
+
+    if not pending:
         return None
-
-    numbered_slugs = {NUMBERED_FILE.match(p).group(2) for p in head_numbered.values()}
-    registry = tree.text(REGISTRY) or ''
-    order = []
-    commits = git('-C', root, 'rev-list', '--reverse', f'{base}..HEAD').decode().split()
-    for slug in slugs:
-        if slug in numbered_slugs:
-            fail(f'migrations/next_{slug}.sql and a numbered *_{slug}.sql both exist (half-numbered batch?)')
-        token = f'next_{slug}'
-        if git('-C', root, 'grep', '-q', '-w', '-F', token, base, '--', check=False).returncode == 0:
-            fail(f'{token} already appears on {base}; choose a slug whose next_<slug> token is new')
-        added = git('-C', root, 'log', '--format=%H', '--diff-filter=A', f'{base}..HEAD', '--',
-                    f'migrations/{token}.sql').decode().split()
-        position = commits.index(added[-1]) if added and added[-1] in commits else len(commits)
-        provisional = re.search(r'\((\d+), "' + token + r'"\)', registry)
-        order.append((position, int(provisional.group(1)) if provisional else 0, slug))
-
-    assigned = []
-    for offset, (_, _, slug) in enumerate(sorted(order), start=1):
-        number = head_max + offset
-        old, new = f'next_{slug}', f'{number:04d}_{slug}'
-        pair = re.compile(r"(VALUES\()\d+(,'" + old + r"'\);[ \t]*\r?\nPRAGMA user_version=)\d+(?=;)")
-
-        def both(m, number=number):
-            return f'{m.group(1)}{number}{m.group(2)}{number}'
-
-        for name in (f'migrations/{old}.sql', CURRENT):
-            text = tree.text(name)
-            if text is None:
-                fail(f'{name} is missing; cannot number {old}')
-            text, count = pair.subn(both, text)
-            if count != 1:
-                fail(f"{name}: expected exactly one ledger line VALUES(N,'{old}') followed by "
-                     f'PRAGMA user_version=N, found {count}; see docs/development/setup.md')
-            tree.texts[name] = text
-        replace_one(tree, REGISTRY, re.compile(r'(\()\d+(, "' + old + r'"\))'), number,
-                    f'MIGRATION_NAMES entry ({old})')
-        replace_one(tree, EXECUTOR, re.compile(
-            r'(version: )\d+(,\s*sql: include_str!\("\.\./\.\./migrations/' + old + r'\.sql"\))'),
-            number, f'MIGRATIONS entry for {old}.sql')
+    for migration in pending:
+        old, new = migration.name, migration.landed_name
+        if git('-C', str(tree.root), 'grep', '-q', '-w', '-F', old, tree.base, '--', check=False).returncode == 0:
+            fail(f'{old} already appears on {tree.base}; use a new slug')
+        tree.renames.append((migration.path, f'migrations/{new}.sql'))
+        metadata = f'migrations/{old}.json'
+        if metadata in tree.names:
+            tree.renames.append((metadata, f'migrations/{new}.json'))
         token = re.compile(r'(?<!\w)' + old + r'(?!\w)')
         for name, text in tree.all_texts():
             tree.texts[name] = token.sub(new, text)
-        tree.renames.append((f'migrations/{old}.sql', f'migrations/{new}.sql'))
-        assigned.append(number)
 
-    names = tree.texts[REGISTRY].split('MIGRATION_NAMES', 1)[-1].split('];', 1)[0]
-    registered = [int(n) for n in re.findall(r'\((\d+), "', names)]
-    if registered != list(range(1, assigned[-1] + 1)):
-        fail('MIGRATION_NAMES would not be 1..N in order after numbering; keep the next '
-             'entries in batch commit order')
-    first, last = assigned[0], assigned[-1]
+    # Re-read rewritten metadata before generating; the pending SQL body still
+    # has no bookkeeping footer and serves as the default fresh change.
+    migrations = inventory(tree.root, set(tree.names), tree.text, tree.base)
+    for path, text in generate(migrations, tree.text).items():
+        tree.text(path)
+        tree.texts[path] = text
+    for m in migrations:
+        if m.pending:
+            tree.texts[m.path] = m.sql(tree.text, m.landed_name)
+    first, last = pending[0].version, pending[-1].version
     return f'Migration {first}' if first == last else f'Migrations {first}-{last}'
 
 
@@ -413,7 +334,10 @@ def main():
     if git('-C', str(root), 'status', '--porcelain', '--untracked-files=no').strip():
         fail('tracked files have uncommitted changes; commit or stash them first')
     tree = Tree(root, base)
-    parts = [part for part in (plan_protocol(tree), plan_migrations(tree)) if part]
+    try:
+        parts = [part for part in (plan_protocol(tree), plan_migrations(tree)) if part]
+    except (ValueError, OSError, sqlite3.Error) as error:
+        fail(str(error))
     if not parts or not tree.apply():
         print('land-protocol: nothing to do')
         return

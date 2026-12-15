@@ -1,13 +1,18 @@
-"""Landing numbers `next_` migrations once per batch, in batch commit order (#359)."""
+"""Witness migration composition through landing and both SQLite paths."""
+from contextlib import closing
+import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'scripts/land-protocol.py'
-PROTOCOL = 'pub const PROTOCOL_VERSION: u32 = 11;\n'
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+from schema_files import BOOTSTRAP, CURRENT, EXECUTOR, LEDGER, NAMES, generate, repository_inventory
+
+SCRIPT = SCRIPTS / 'land-protocol.py'
 SCHEMA = '''{
   "$id": "https://shellboy.dev/schema/protocol-v11.json",
   "definitions": {},
@@ -15,56 +20,38 @@ SCHEMA = '''{
   "title": "Shellboy local RPC protocol v11"
 }
 '''
-NAMES = '''pub(crate) const MIGRATION_NAMES: &[(i64, &str)] = &[
-    (1, "0001_initial"),
-    (2, "0002_two"),
-];
-pub const SCHEMA_VERSION: i64 = MIGRATION_NAMES.len() as i64;
-'''
-EXECUTOR = '''pub(super) const MIGRATIONS: &[Migration] = &[
-    Migration {
-        version: 2,
-        sql: include_str!("../../migrations/0002_two.sql"),
-        foreign_keys: None,
-    },
-];
-'''
-CURRENT = '''CREATE TABLE one(x);
-INSERT INTO schema_migration(version,name) VALUES(1,'0001_initial');
-INSERT INTO schema_migration(version,name) VALUES(2,'0002_two');
-PRAGMA user_version=2;
+BOOTSTRAP_BODY = '''CREATE TABLE schema_migration(version INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE original(x);
+CREATE INDEX original_x ON original(x);
 '''
 
 
-def ledger(name, number):
-    return f"INSERT INTO schema_migration(version,name) VALUES({number},'{name}');\nPRAGMA user_version={number};\n"
+def write_bootstrap(root, write, read):
+    seed = BOOTSTRAP_BODY + LEDGER.format(1, '0001_initial', 1)
+    write(BOOTSTRAP, seed)
+    write('migrations/0001_initial.sql', seed)
+    for path, content in generate(repository_inventory(root), read).items():
+        write(path, content)
 
 
 class LandMigrationTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.root = Path(self.directory.name)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
         self.git('init', '-q', '-b', 'main')
         for key, value in (('user.name', 'Test'), ('user.email', 'test@example.invalid'),
                            ('commit.gpgsign', 'false'), ('core.autocrlf', 'false')):
             self.git('config', key, value)
-        self.write('src/protocol.rs', PROTOCOL)
+        self.write('src/protocol.rs', 'pub const PROTOCOL_VERSION: u32 = 11;\n')
         self.write('docs/reference/protocol.schema.json', SCHEMA)
-        self.write('src/storage.rs', NAMES)
-        self.write('src/storage/migrate.rs', EXECUTOR)
-        self.write('src/storage/current.sql', CURRENT)
-        self.write('migrations/0001_initial.sql', 'CREATE TABLE one(x);\n')
-        self.write('migrations/0002_two.sql', 'CREATE INDEX one_x ON one(x);\n' + ledger('0002_two', 2))
-        self.write('tests/rewind.sql', 'PRAGMA user_version=2;\n')
+        write_bootstrap(self.root, self.write, self.read)
         self.commit('base')
         self.git('switch', '-q', '-c', 'batch')
 
-    def tearDown(self):
-        self.directory.cleanup()
-
     def git(self, *args):
         return subprocess.run(['git', *args], cwd=self.root, check=True,
-                              capture_output=True, text=True).stdout
+                              capture_output=True, text=True).stdout.strip()
 
     def write(self, name, text):
         path = self.root / name
@@ -72,12 +59,7 @@ class LandMigrationTests(unittest.TestCase):
         path.write_bytes(text.encode('utf-8'))
 
     def read(self, name):
-        return (self.root / name).read_bytes().decode('utf-8')
-
-    def replace(self, name, old, new):
-        text = self.read(name)
-        self.assertIn(old, text)
-        self.write(name, text.replace(old, new, 1))
+        return (self.root / name).read_text(encoding='utf-8')
 
     def commit(self, message):
         self.git('add', '-A')
@@ -87,111 +69,98 @@ class LandMigrationTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(SCRIPT), 'main'], cwd=self.root,
                               capture_output=True, text=True, timeout=30)
 
-    def head(self):
-        return self.git('rev-parse', 'HEAD').strip()
+    def migration(self, slug, sql, **metadata):
+        self.write(f'migrations/next_{slug}.sql', sql)
+        if metadata:
+            self.write(f'migrations/next_{slug}.json', json.dumps(metadata) + '\n')
 
-    def add_next(self, slug, provisional=3):
-        """One patch as composed into the batch: both patches registered main + 1."""
-        name = f'next_{slug}'
-        self.write(f'migrations/{name}.sql', f'CREATE TABLE {slug}(x);\n' + ledger(name, provisional))
-        self.replace('src/storage.rs', '];\npub const', f'    ({provisional}, "{name}"),\n];\npub const')
-        self.replace('src/storage/migrate.rs', '];\n', f'''    Migration {{
-        version: {provisional},
-        sql: include_str!("../../migrations/{name}.sql"),
-        foreign_keys: None,
-    }},
-];
-''')
-        self.write('src/storage/current.sql', self.read('src/storage/current.sql')
-                   + f'CREATE TABLE {slug}(x);\n' + ledger(name, provisional))
-        self.write('tests/rewind.sql', f"DROP TABLE {slug};\nDELETE FROM schema_migration WHERE name='{name}';\n"
-                   + self.read('tests/rewind.sql'))
-        self.write(f'docs/{slug}.md', f'Migration `{name}` adds `{slug}`; see migrations/{name}.sql.\n')
-        self.commit(f'patch {slug}')
-
-    def test_two_next_migrations_get_consecutive_numbers_in_commit_order(self):
-        self.add_next('zeta')
-        self.add_next('alpha')
+    def assert_rejected(self, reason):
+        before = self.git('rev-parse', 'HEAD')
         result = self.land()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.git('log', '-1', '--format=%s').strip(), 'Migrations 3-4')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(reason, result.stderr)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), before)
         self.assertEqual(self.git('status', '--porcelain'), '')
-        files = self.git('ls-files', 'migrations').split()
-        self.assertEqual(files, ['migrations/0001_initial.sql', 'migrations/0002_two.sql',
-                                 'migrations/0003_zeta.sql', 'migrations/0004_alpha.sql'])
-        self.assertEqual(self.read('migrations/0003_zeta.sql'), 'CREATE TABLE zeta(x);\n' + ledger('0003_zeta', 3))
-        self.assertEqual(self.read('migrations/0004_alpha.sql'), 'CREATE TABLE alpha(x);\n' + ledger('0004_alpha', 4))
-        self.assertEqual(self.read('src/storage.rs'), NAMES.replace(
-            '];\npub const', '    (3, "0003_zeta"),\n    (4, "0004_alpha"),\n];\npub const'))
-        executor = self.read('src/storage/migrate.rs')
-        self.assertIn('version: 3,\n        sql: include_str!("../../migrations/0003_zeta.sql")', executor)
-        self.assertIn('version: 4,\n        sql: include_str!("../../migrations/0004_alpha.sql")', executor)
-        self.assertEqual(self.read('src/storage/current.sql'), CURRENT + 'CREATE TABLE zeta(x);\n'
-                         + ledger('0003_zeta', 3) + 'CREATE TABLE alpha(x);\n' + ledger('0004_alpha', 4))
-        self.assertIn("WHERE name='0004_alpha'", self.read('tests/rewind.sql'))
-        self.assertEqual(self.read('docs/zeta.md'),
-                         'Migration `0003_zeta` adds `zeta`; see migrations/0003_zeta.sql.\n')
-        self.assertIn('= 11;', self.read('src/protocol.rs'))
 
-    def test_nothing_to_do_without_next_migrations(self):
-        self.write('docs/prose.md', 'Prose only; next_steps stays.\n')
-        self.commit('prose')
-        before = self.head()
+    def test_independent_branches_land_in_commit_order_and_preserve_both_bootstraps(self):
+        self.git('switch', '-q', '-c', 'first', 'main')
+        self.migration('zeta', 'DROP INDEX original_x;\nCREATE TABLE zeta(y);\n',
+                       fresh_sql='DROP INDEX original_x;\nCREATE TABLE zeta(y);\n'
+                                 'INSERT INTO zeta VALUES(7);\n', foreign_keys='index-only')
+        self.commit('first branch')
+        self.git('switch', '-q', '-c', 'second', 'main')
+        self.migration('alpha', 'CREATE TABLE alpha(z);\n')
+        self.write('docs/alpha.md', 'Migration `next_alpha`.\n')
+        self.commit('second branch')
+        self.git('switch', '-q', 'batch')
+        self.git('cherry-pick', 'first', 'second')
+        self.assertEqual(self.git('diff', '--name-only', 'main', '--', 'src/storage'), '')
+        preview = generate(repository_inventory(self.root), self.read, preview=True)
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.executescript(preview[CURRENT])
+            self.assertEqual(db.execute('SELECT name FROM schema_migration ORDER BY version').fetchall(),
+                             [('0001_initial',), ('next_zeta',), ('next_alpha',)])
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.head(), before)
-        self.assertIn('nothing to do', result.stdout)
-
-    def test_second_run_is_a_no_op(self):
-        self.add_next('zeta')
-        self.assertEqual(self.land().returncode, 0)
-        landed = self.head()
-        self.assertEqual(self.git('log', '-1', '--format=%s').strip(), 'Migration 3')
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'Migrations 2-3')
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertEqual(self.read('docs/alpha.md'), 'Migration `0003_alpha`.\n')
+        self.assertIn('Some(Impact::IndexOnly)', self.read(EXECUTOR))
+        with closing(sqlite3.connect(':memory:')) as fresh, closing(sqlite3.connect(':memory:')) as upgraded:
+            fresh.executescript(self.read(CURRENT))
+            upgraded.executescript(self.read(BOOTSTRAP) + 'INSERT INTO original VALUES(42);')
+            for m in repository_inventory(self.root)[1:]:
+                upgraded.executescript(m.sql(self.read))
+            for db in (fresh, upgraded):
+                self.assertEqual(db.execute('PRAGMA user_version').fetchone(), (3,))
+                self.assertEqual(db.execute('SELECT name FROM schema_migration ORDER BY version').fetchall(),
+                                 [('0001_initial',), ('0002_zeta',), ('0003_alpha',)])
+                self.assertEqual(db.execute('PRAGMA index_list(original)').fetchall(), [])
+                db.execute('INSERT INTO alpha VALUES(10)')
+            self.assertEqual(fresh.execute('SELECT * FROM zeta').fetchall(), [(7,)])
+            self.assertEqual(upgraded.execute('SELECT * FROM zeta').fetchall(), [])
+            self.assertEqual(upgraded.execute('SELECT * FROM original').fetchall(), [(42,)])
+        for path, content in generate(repository_inventory(self.root), self.read).items():
+            self.assertEqual(self.read(path), content)
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.head(), landed)
         self.assertIn('nothing to do', result.stdout)
 
-    def test_protocol_and_migrations_share_one_commit(self):
+    def test_same_commit_preserves_explicit_tie_order_and_protocol_commit(self):
         self.write('docs/wire.md', '## Protocol next (#7)\n')
-        self.commit('wire')
-        self.add_next('zeta')
+        self.migration('zeta', 'CREATE TABLE zeta(x);', order=1)
+        self.migration('alpha', 'CREATE TABLE alpha(x);', order=2)
+        self.commit('two migrations and wire')
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.git('log', '-1', '--format=%s').strip(), 'Protocol 12: #7 / Migration 3')
-        self.assertEqual(self.git('rev-list', '--count', 'main..HEAD').strip(), '3')
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'Protocol 12: #7 / Migrations 2-3')
+        self.assertIn('(2, "0002_zeta")', self.read(NAMES))
+        self.assertIn('(3, "0003_alpha")', self.read(NAMES))
 
-    def test_hard_numbered_collision_with_base_is_refused(self):
-        self.write('migrations/0002_other.sql', 'CREATE TABLE other(x);\n' + ledger('0002_other', 2))
-        self.commit('old-style patch')
-        before = self.head()
-        result = self.land()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('0002_other.sql collides with migrations/0002_two.sql', result.stderr)
-        self.assertEqual(self.head(), before)
+    def test_collision_is_rejected_before_writing(self):
+        self.write('migrations/0001_duplicate.sql', 'CREATE TABLE duplicate(x);')
+        self.commit('collision')
+        self.assert_rejected('collides with')
 
-    def test_half_numbered_batch_is_refused_before_writing(self):
-        self.add_next('zeta')
-        self.git('mv', 'migrations/next_zeta.sql', 'migrations/0003_zeta.sql')
-        self.commit('renamed by hand only')
-        before = self.head()
-        result = self.land()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('names next_zeta but migrations/next_zeta.sql is missing', result.stderr)
-        self.assertEqual(self.head(), before)
-        self.assertEqual(self.git('status', '--porcelain'), '')
+    def test_version_gap_is_rejected_before_writing(self):
+        self.write('migrations/0003_gap.sql', 'CREATE TABLE gap(x);')
+        self.commit('migration gap')
+        self.assert_rejected('numbered migrations must be contiguous from 1')
 
-    def test_missing_ledger_line_is_refused_before_writing(self):
-        self.add_next('zeta')
-        self.replace('src/storage/current.sql', "VALUES(3,'next_zeta')", "VALUES(3,'zeta')")
-        self.commit('broken current.sql')
-        before = self.head()
-        result = self.land()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("src/storage/current.sql: expected exactly one ledger line VALUES(N,'next_zeta')",
-                      result.stderr)
-        self.assertEqual(self.head(), before)
-        self.assertEqual(self.git('status', '--porcelain'), '')
+    def test_half_numbered_batch_is_rejected_before_writing(self):
+        self.write('migrations/0002_partial.sql', 'CREATE TABLE partial(x);')
+        self.commit('manually numbered SQL without generated footer')
+        self.assert_rejected('expected generated migration footer')
+
+    def test_generated_drift_is_rejected_before_writing(self):
+        self.write(CURRENT, self.read(CURRENT) + '-- hand edit\n')
+        self.commit('hand edit')
+        self.assert_rejected('stale or hand-edited')
+
+    def test_invalid_fresh_sql_is_rejected_before_writing(self):
+        self.migration('broken', 'CREATE TABLE sound(x);', fresh_sql='DROP TABLE missing;')
+        self.commit('invalid fresh path')
+        self.assert_rejected('no such table: missing')
 
 
 if __name__ == '__main__':
