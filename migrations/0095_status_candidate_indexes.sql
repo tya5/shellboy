@@ -62,5 +62,5 @@ ALTER TABLE turn ADD COLUMN status_secondary_key BLOB GENERATED ALWAYS AS (CASE 
 ALTER TABLE turn ADD COLUMN status_activity_key BLOB GENERATED ALWAYS AS (max(status_source_key,status_secondary_key)) VIRTUAL;
 CREATE INDEX status_turn_activity ON turn(state,status_activity_key DESC,id);
 CREATE INDEX status_turn_source ON turn(state,status_source_key DESC);
-INSERT INTO schema_migration(version,name) VALUES(95,'next_status_candidate_indexes');
+INSERT INTO schema_migration(version,name) VALUES(95,'0095_status_candidate_indexes');
 PRAGMA user_version=95;

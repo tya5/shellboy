@@ -497,7 +497,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 95,
-        sql: include_str!("../../migrations/next_status_candidate_indexes.sql"),
+        sql: include_str!("../../migrations/0095_status_candidate_indexes.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
 ];

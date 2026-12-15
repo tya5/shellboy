@@ -1224,5 +1224,5 @@ CREATE INDEX status_shell_activity ON shell_execution(state,status_activity_key 
 CREATE INDEX status_shell_source ON shell_execution(state,status_source_key DESC);
 CREATE INDEX status_turn_activity ON turn(state,status_activity_key DESC,id);
 CREATE INDEX status_turn_source ON turn(state,status_source_key DESC);
-INSERT INTO schema_migration(version,name) VALUES(95,'next_status_candidate_indexes');
+INSERT INTO schema_migration(version,name) VALUES(95,'0095_status_candidate_indexes');
 PRAGMA user_version=95;
