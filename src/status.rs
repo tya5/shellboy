@@ -1026,11 +1026,8 @@ mod response_node_tests {
         .unwrap();
     }
 
-    #[test]
-    fn candidate_work_does_not_grow_with_older_history() {
-        const RECENT: &str = "2026-11-25T00:00:00Z";
-        const OLD: &str = "2026-11-23T00:00:00Z";
-        let cases = [
+    fn candidate_cases() -> [(&'static str, StatusArgs); 3] {
+        [
             ("default", StatusArgs::default()),
             (
                 "terminal",
@@ -1046,8 +1043,54 @@ mod response_node_tests {
                     ..Default::default()
                 },
             ),
-        ];
-        for (name, args) in cases {
+        ]
+    }
+
+    #[test]
+    fn older_history_preserves_public_status_page_keys_and_cursor() {
+        let recent = ["recent-00001", "recent-00002"];
+        for (name, mut args) in candidate_cases() {
+            let db = Connection::open_in_memory().unwrap();
+            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            let terminal = name != "default";
+            seed_candidates(&db, 2, "recent", "2026-11-25T00:00:00Z", terminal);
+            let expected = if name == "ended-after" {
+                vec![("run", recent[0])]
+            } else {
+                ["attempt", "message", "run", "shell", "turn"]
+                    .into_iter()
+                    .flat_map(|kind| recent.map(|id| (kind, id)))
+                    .take(9)
+                    .collect::<Vec<_>>()
+            };
+            args.limit = u32::try_from(expected.len()).unwrap();
+            let public_page = || {
+                let page = snapshot(&db, &args, "fixture", "fixture.0").unwrap().page;
+                let keys = page
+                    .items
+                    .into_iter()
+                    .map(|item| (item.kind, item.id))
+                    .collect::<Vec<_>>();
+                (keys, page.next_cursor)
+            };
+            let short = public_page();
+            let keys = short
+                .0
+                .iter()
+                .map(|(kind, id)| (kind.as_str(), id.as_str()))
+                .collect::<Vec<_>>();
+            assert_eq!(keys, expected, "{name}");
+            assert!(short.1.is_some(), "{name}");
+            seed_candidates(&db, 3, "old", "2026-11-23T00:00:00Z", terminal);
+            assert_eq!(public_page(), short, "{name}");
+        }
+    }
+
+    #[test]
+    fn candidate_work_does_not_grow_with_older_history() {
+        const RECENT: &str = "2026-11-25T00:00:00Z";
+        const OLD: &str = "2026-11-23T00:00:00Z";
+        for (name, args) in candidate_cases() {
             let db = Connection::open_in_memory().unwrap();
             db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
             // Do not combine independent residual predicates here (#662).
@@ -1091,8 +1134,6 @@ mod response_node_tests {
                 )
                 .collect::<Vec<_>>();
             let short = queries.iter().map(|sql| measure(sql)).collect::<Vec<_>>();
-            let full_streams = short.iter().filter(|(keys, _)| keys.len() == 9).count();
-            assert_eq!(full_streams, if name == "ended-after" { 1 } else { 5 });
             seed_candidates(&db, 2_048, "old", OLD, terminal);
             for (sql, (short_keys, short_steps)) in queries.iter().zip(short) {
                 let (long_keys, long_steps) = measure(sql);
