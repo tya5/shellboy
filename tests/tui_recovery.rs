@@ -313,24 +313,34 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
             let deadline = crate::test_watchdog::deadline::Deadline::new(
                 "scrollable saved History and pre-recovery refresh",
             );
-            while pre_recovery_cut.is_none()
-                || !ui
-                    .view()
-                    .nodes()
-                    .iter()
-                    .any(|node| node.role == "user" && node.text.lines().count() > 28)
+            // Applying the first full cut can be what installs the saved prompt.
+            // Do not hold its apply receipt while waiting for that same prompt.
+            while !ui
+                .view()
+                .nodes()
+                .iter()
+                .any(|node| node.role == "user" && node.text.lines().count() > 28)
             {
                 let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
-                    .expect("History completion while the provider reply is held");
-                let holds_lane = matches!(&update, UiUpdate::CurrentView { thread_id, generation, reply: Some(cut), .. }
+                    .expect("install scrollable History while the provider reply is held");
+                ui.apply(update);
+                deliver(&sender, ui.take_deferred_actions());
+            }
+            // A render-width notification requests another ordinary selected cut,
+            // independent of whether owner changes were coalesced into the first.
+            deliver(&sender, vec![UiAction::RenderWidth { width: 110 }]);
+            loop {
+                let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
+                    .expect("ordinary History completion while the provider reply is held");
+                if matches!(&update, UiUpdate::CurrentView { thread_id, generation, reply: Some(cut), .. }
                     if ui.view().thread_id.as_ref() == Some(thread_id) && ui.view().generation == *generation
-                    && cut.history_fence.is_some() && cut.applied.is_some());
-                if holds_lane {
-                    assert!(pre_recovery_cut.replace(update).is_none());
-                } else {
-                    ui.apply(update);
-                    deliver(&sender, ui.take_deferred_actions());
+                    && cut.history_fence.is_some() && cut.applied.is_some())
+                {
+                    pre_recovery_cut = Some(update);
+                    break;
                 }
+                ui.apply(update);
+                deliver(&sender, ui.take_deferred_actions());
             }
             screen(&mut ui);
             assert!(ui.view().navigation.follow());
