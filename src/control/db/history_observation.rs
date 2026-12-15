@@ -1080,6 +1080,99 @@ mod metadata_tests {
     use super::*;
     use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
+    fn branch_thread(db: &Connection, id: &str, parent: Option<&str>, nodes: &[&str]) {
+        db.execute(
+            "INSERT INTO thread(id,parent_thread_id,cwd,agents_path,profile_id,model_id,updated_at) VALUES(?1,?2,'/','','p','m','now')",
+            rusqlite::params![id, parent],
+        )
+        .unwrap();
+        for (ordinal, node) in nodes.iter().enumerate() {
+            let kind = if node.starts_with("u:") {
+                "user"
+            } else {
+                "assistant"
+            };
+            let payload = serde_json::json!({"role": kind, "content": [{"type": "input_text", "text": node}]}).to_string();
+            db.execute(
+                "INSERT OR IGNORE INTO node(id,kind,created_at,payload_json,payload_bytes) VALUES(?1,?2,?3,?4,?5)",
+                rusqlite::params![node, kind, format!("2026-11-01T00:00:{ordinal:02}Z"), payload, payload.len() as i64],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO thread_path(thread_id,ordinal,node_id) VALUES(?1,?2,?3)",
+                rusqlite::params![id, ordinal as i64, node],
+            )
+            .unwrap();
+        }
+        crate::history::divergence::settle(db, id).unwrap();
+    }
+
+    /// A popular fork point does not make an ordinary History read enumerate
+    /// its membership: the group that exceeds the inline bound is omitted, the
+    /// rows and a smaller marker on the same page stay, and the stored count
+    /// at the key (the page-mark scalar) is unchanged.
+    #[test]
+    fn a_popular_fork_point_keeps_the_ordinary_rows_and_omits_its_inline_marker() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        let trunk = ["u:1", "a:2", "u:3", "a:4", "u:5"];
+        branch_thread(&db, "T", None, &trunk);
+        let popular = crate::history::branches::INLINE_MARKER_THREADS;
+        for i in 0..popular {
+            let tip = format!("c{i}");
+            branch_thread(&db, &tip, Some("T"), &["u:1", "a:2", tip.as_str()]);
+        }
+        branch_thread(
+            &db,
+            "near",
+            Some("T"),
+            &["u:1", "a:2", "u:3", "a:4", "near:5"],
+        );
+        let args = HistoryWindowArgs {
+            include_placement: false,
+            outstanding_operation_ids: Vec::new(),
+            terminal_reply_id: None,
+            thread_id: "T".into(),
+            include_observation: true,
+            observe_node_ids: Vec::new(),
+            items: false,
+            ordinal: None,
+            node_id: Some("a:2".into()),
+            expect_node_id: None,
+            before: 0,
+            after: 2,
+            excerpt_chars: 0,
+        };
+        let window = read_observed_window(&mut db, &args, &MessageHolds::fixture()).unwrap();
+        assert_eq!(
+            window
+                .items
+                .iter()
+                .map(|item| item.node_id.as_str())
+                .collect::<Vec<_>>(),
+            ["a:2", "u:3", "a:4"]
+        );
+        let branches = window.observation.unwrap().branches;
+        assert_eq!(branches.len(), 1, "{branches:?}");
+        assert_eq!(branches[0].anchor_node_id, "a:4");
+        assert_eq!(
+            branches[0]
+                .alternatives
+                .iter()
+                .map(|a| a.thread_id.as_str())
+                .collect::<Vec<_>>(),
+            ["T", "near"]
+        );
+        let stored: i64 = db
+            .query_row(
+                "SELECT children FROM branch_mark WHERE thread_id='T' AND node_id='a:2'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored as usize, popular);
+    }
+
     #[test]
     fn selected_failed_tool_observation_does_not_read_raw_output() {
         let mut db = Connection::open_in_memory().unwrap();
