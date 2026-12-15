@@ -580,7 +580,13 @@ impl Control {
         self: &Arc<Self>,
         command: &Command,
     ) -> Result<request_admission::RequestGuard, ApiError> {
-        self.admit(command.changes_context())
+        self.admit(command.changes_context()).map_err(|error| {
+            if matches!(command, Command::Status(_) | Command::StorageStatus(_)) {
+                self.with_storage_failure_status(error)
+            } else {
+                error
+            }
+        })
     }
     fn admit(&self, changes_context: bool) -> Result<request_admission::RequestGuard, ApiError> {
         self.admission.admit(&self.stop, changes_context)
@@ -1811,6 +1817,15 @@ impl Control {
         }
     }
 
+    fn with_storage_failure_status(&self, error: ApiError) -> ApiError {
+        let code = self.storage_sqlite_code.load(Ordering::Acquire);
+        if code != 0 {
+            error.details(json!({"sqlite_primary_code": code}))
+        } else {
+            error
+        }
+    }
+
     pub(crate) async fn fail_storage(&self, sqlite_primary_code: Option<i32>) {
         if let Some(code) = sqlite_primary_code {
             let _ = self.storage_sqlite_code.compare_exchange(
@@ -2089,15 +2104,10 @@ impl Control {
             .map_err(storage_error)?;
         context_result.and(agent_cleanup)?;
         if self.storage_failed.load(Ordering::Acquire) {
-            let mut error = ApiError::new(
+            return Err(self.with_storage_failure_status(ApiError::new(
                 ErrorCode::SaveFailed,
                 "A persistence failure stopped execution; shutdown completed with unsaved source data",
-            );
-            let code = self.storage_sqlite_code.load(Ordering::Acquire);
-            if code != 0 {
-                error = error.details(json!({"sqlite_primary_code": code}));
-            }
-            return Err(error);
+            )));
         }
         Ok(())
     }
