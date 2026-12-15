@@ -51,6 +51,27 @@ impl Batch {
         Ok(result)
     }
 
+    pub(crate) fn source(
+        &mut self,
+        db: &Connection,
+        thread: &str,
+        source: &str,
+    ) -> rusqlite::Result<()> {
+        let mut stmt = db.prepare(
+            "SELECT a.id FROM attachment_ref a INDEXED BY attachment_source
+             CROSS JOIN attachment_selection s ON s.thread_id=?1 AND s.attachment_id=a.id
+             WHERE a.source_node_id=?2 LIMIT ?3",
+        )?;
+        let ids = stmt.query_map(
+            rusqlite::params![thread, source, (MAX_EVENT_CHANGES + 1) as i64],
+            |row| row.get(0),
+        )?;
+        for id in ids {
+            self.attachment(thread, id?);
+        }
+        Ok(())
+    }
+
     pub(super) fn artifact(&mut self, thread: &str, id: String) {
         self.record(thread, id, true);
     }

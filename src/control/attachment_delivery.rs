@@ -47,7 +47,17 @@ pub fn has_pending_tx(tx: &Transaction<'_>, thread: &str) -> Result<bool, ApiErr
 
 /// Append immutable accepted attachment source nodes to this Thread's selected
 /// path. The caller serializes this with Turn/model admission in its transaction.
+#[allow(dead_code)] // Fixtures and immediate registration can discard these effects.
 pub fn apply_pending_tx(tx: &Transaction<'_>, thread: &str, now: &str) -> Result<usize, ApiError> {
+    apply_pending_with_outputs(tx, thread, now, &mut Default::default())
+}
+
+pub(super) fn apply_pending_with_outputs(
+    tx: &Transaction<'_>,
+    thread: &str,
+    now: &str,
+    outputs: &mut super::outputs::Batch,
+) -> Result<usize, ApiError> {
     let blocked:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM run r LEFT JOIN turn u ON u.run_id=r.id WHERE r.thread_id=?1 AND (r.state='stopping' OR (r.state='live' AND u.state='recovery_wait'))) OR EXISTS(SELECT 1 FROM model_attempt a JOIN turn u ON u.id=a.turn_id WHERE u.thread_id=?1 AND a.state IN ('preparing','inflight')) OR EXISTS(SELECT 1 FROM tool_group g JOIN turn u ON u.id=g.turn_id WHERE u.thread_id=?1 AND g.state<>'completed' AND u.state IN ('preparing','running','waiting'))",[thread],|r|r.get(0)).map_err(sql)?;
     if blocked {
         return Ok(0);
@@ -108,10 +118,14 @@ pub fn apply_pending_tx(tx: &Transaction<'_>, thread: &str, now: &str) -> Result
         if !plan.admitted_callers.contains(node) {
             continue;
         }
-        applied+=tx.execute(
+        let changed = tx.execute(
             "UPDATE attachment_delivery SET status='applied' WHERE node_id=?1 AND thread_id=?2 AND status IN ('accepted','held')",
             params![node, thread],
         ).map_err(sql)?;
+        if changed > 0 {
+            outputs.source(tx, thread, node).map_err(sql)?;
+            applied += changed;
+        }
     }
     Ok(applied)
 }
