@@ -32,7 +32,8 @@ import sqlite3
 import subprocess
 import sys
 
-from schema_files import BOOTSTRAP, generate, inventory
+from schema_files import (CURRENT, HISTORICAL, batch_inputs, landing_outputs, numbered_output,
+                          paths_at, rust_files)
 
 RUST = 'src/protocol.rs'
 SCHEMA = 'docs/reference/protocol.schema.json'
@@ -289,39 +290,40 @@ def plan_protocol(tree):
 
 def plan_migrations(tree):
     """Number and render a composed batch without changing its source on failure."""
-    if BOOTSTRAP not in tree.names:
-        fail(f'missing {BOOTSTRAP}')
-    migrations = inventory(tree.root, set(tree.names), tree.text, tree.base)
-    pending = [m for m in migrations if m.pending]
-
-    landed = [m for m in migrations if not m.pending]
-    for path, expected in generate(landed, tree.text).items():
+    paths = {p for p in tree.names if p.startswith('migrations/')}
+    if not any(p.startswith('migrations/next_') for p in paths):
+        if paths != paths_at(tree.root, tree.base, 'migrations'):
+            numbered_output(tree.root, paths, tree.text, tree.base)
+            return None
+    migration_inputs = paths | ({HISTORICAL} if HISTORICAL in tree.names else set())
+    migrations, snapshot = batch_inputs(tree.root, migration_inputs, tree.text, tree.base)
+    if tree.text(CURRENT) != snapshot:
+        fail(f'{CURRENT} differs from the landed snapshot')
+    for path, expected in rust_files([m for m in migrations if not m.pending], False).items():
         if tree.text(path) != expected:
-            fail(f'{path} is stale or hand-edited; commit migration inputs only')
-
+            fail(f'{path} differs from generated output')
+    pending = [m for m in migrations if m.pending]
     if not pending:
         return None
+
+    inputs, outputs = landing_outputs(migrations, tree.text, snapshot, paths)
     for migration in pending:
         old, new = migration.name, migration.landed_name
         if git('-C', str(tree.root), 'grep', '-q', '-w', '-F', old, tree.base, '--', check=False).returncode == 0:
             fail(f'{old} already appears on {tree.base}; use a new slug')
-        tree.renames.append((migration.path, f'migrations/{new}.sql'))
-        metadata = f'migrations/{old}.json'
-        if metadata in tree.names:
-            tree.renames.append((metadata, f'migrations/{new}.json'))
+        for suffix in ('.sql', '.json'):
+            old_path, new_path = f'migrations/{old}{suffix}', f'migrations/{new}{suffix}'
+            if old_path in paths:
+                tree.renames.append((old_path, new_path))
         token = re.compile(r'(?<!\w)' + old + r'(?!\w)')
         for name, text in tree.all_texts():
-            tree.texts[name] = token.sub(new, text)
-
-    # Re-read rewritten metadata before generating; the pending SQL body still
-    # has no bookkeeping footer and serves as the default fresh change.
-    migrations = inventory(tree.root, set(tree.names), tree.text, tree.base)
-    for path, text in generate(migrations, tree.text).items():
+            if name not in paths:
+                tree.texts[name] = token.sub(new, text)
+    for old_path, new_path in tree.renames:
+        tree.texts[old_path] = inputs[new_path]
+    for path, text in outputs.items():
         tree.text(path)
         tree.texts[path] = text
-    for m in migrations:
-        if m.pending:
-            tree.texts[m.path] = m.sql(tree.text, m.landed_name)
     first, last = pending[0].version, pending[-1].version
     return f'Migration {first}' if first == last else f'Migrations {first}-{last}'
 

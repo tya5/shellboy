@@ -1,31 +1,35 @@
-use std::{collections::BTreeSet, fs};
+use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=migrations");
+    println!("cargo:rerun-if-changed=src/storage/current.sql");
+    println!("cargo:rerun-if-changed=src/storage/historical_migration_impact.json");
     println!("cargo:rerun-if-changed=src/storage/migration_names.rs");
-    let expected: BTreeSet<_> = fs::read_dir("migrations")
-        .expect("read migrations directory")
-        .map(|entry| entry.expect("read migration entry").file_name())
-        .filter_map(|name| {
-            name.into_string()
-                .expect("UTF-8 migration filename")
-                .strip_suffix(".sql")
-                .map(str::to_owned)
-        })
-        .collect();
-    let names = fs::read_to_string("src/storage/migration_names.rs").expect("read migration names");
-    let actual: BTreeSet<_> = names
-        .lines()
-        .filter_map(|line| {
-            line.split_once(", \"")?
-                .1
-                .split_once('"')
-                .map(|(name, _)| name)
-        })
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(
-        actual, expected,
-        "migration registry is stale; run python3 scripts/schema_files.py --prepare"
-    );
+    println!("cargo:rerun-if-changed=src/storage/migration_executor.rs");
+    println!("cargo:rerun-if-changed=scripts/schema_files.py");
+    println!("cargo:rerun-if-env-changed=PYTHON");
+    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
+    let pending = fs::read_dir(root.join("migrations"))
+        .expect("read migrations")
+        .any(|entry| {
+            let name = entry.expect("read migration entry").file_name();
+            let name = name.to_str().expect("UTF-8 migration name");
+            name.starts_with("next_") && name.ends_with(".sql")
+        });
+    let schema = if pending {
+        let output = PathBuf::from(env::var_os("OUT_DIR").expect("build output directory"));
+        let python = env::var_os("PYTHON")
+            .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
+        let result = Command::new(python)
+            .arg(root.join("scripts/schema_files.py"))
+            .arg("--preview")
+            .arg(&output)
+            .status()
+            .expect("start schema generator for pending migration");
+        assert!(result.success(), "schema generator failed");
+        output
+    } else {
+        root.join("src/storage")
+    };
+    println!("cargo:rustc-env=SHELLBOY_SCHEMA_DIR={}", schema.display());
 }

@@ -14,13 +14,12 @@ NEXT = re.compile(r'next_([a-z0-9_]+)')
 NAMES = 'src/storage/migration_names.rs'
 EXECUTOR = 'src/storage/migration_executor.rs'
 CURRENT = 'src/storage/current.sql'
-BOOTSTRAP = 'src/storage/bootstrap_checkpoint.sql'
-PREVIEW = 'src/storage/.schema-preview'
+HISTORICAL = 'src/storage/historical_migration_impact.json'
 LEDGER = 'INSERT INTO schema_migration(version,name) VALUES({},\'{}\');\nPRAGMA user_version={};\n'
 
 
 def git(root, *args):
-    return subprocess.check_output(['git', '-C', str(root), *args], encoding='utf-8')
+    return subprocess.check_output(['git', '-C', str(root), *args]).decode('utf-8')
 
 
 @dataclass(frozen=True)
@@ -45,9 +44,10 @@ class Migration:
         return sql.rstrip() + '\n\n' + LEDGER.format(self.version, name or self.name, self.version)
 
 
-def inventory(root, paths, read, base=None):
+def inventory(root, paths, read, base=None, head='HEAD'):
     """Keep commit-of-addition order and the same-commit provisional-order tie breaker."""
     numbered, pending, slugs, metadata_paths = {}, [], set(), set()
+    historical = json.loads(read(HISTORICAL)) if HISTORICAL in paths else {}
     for path in sorted(paths):
         file = Path(path)
         if file.parent.as_posix() != 'migrations' or file.suffix != '.sql':
@@ -62,6 +62,10 @@ def inventory(root, paths, read, base=None):
         meta_path = file.with_suffix('.json').as_posix()
         metadata_paths.add(meta_path)
         meta = json.loads(read(meta_path)) if meta_path in paths else {}
+        if file.stem in historical:
+            if meta:
+                raise ValueError(f'{path}: duplicate historical migration metadata')
+            meta = {'foreign_keys': historical.pop(file.stem)}
         if not isinstance(meta, dict) or meta.keys() - {'foreign_keys', 'order', 'fresh_sql'}:
             raise ValueError(f'{meta_path}: unexpected migration metadata')
         order = meta.get('order', 0)
@@ -83,6 +87,8 @@ def inventory(root, paths, read, base=None):
                          read(path), re.IGNORECASE | re.MULTILINE):
                 raise ValueError(f'{path}: omit generated ledger and user_version statements')
             pending.append((slug, path, meta))
+    if historical:
+        raise ValueError('historical integrity metadata without matching migrations')
     orphans = {path for path in paths if re.fullmatch(r'migrations/[^/]+\.json', path)} - metadata_paths
     if orphans:
         raise ValueError(f'migration metadata without SQL: {", ".join(sorted(orphans))}')
@@ -90,7 +96,7 @@ def inventory(root, paths, read, base=None):
         raise ValueError('numbered migrations must be contiguous from 1')
     result = [numbered[i] for i in sorted(numbered)]
     if pending:
-        revisions = f'{base}..HEAD' if base else 'HEAD'
+        revisions = f'{base}..{head}' if base else head
         positions = {sha: i for i, sha in enumerate(git(root, 'rev-list', '--reverse', revisions).splitlines())}
         keys = []
         for slug, path, meta in pending:
@@ -104,7 +110,7 @@ def inventory(root, paths, read, base=None):
 
 
 def repository_inventory(root=ROOT):
-    paths = {path.relative_to(root).as_posix() for path in (root / 'migrations').iterdir() if path.is_file()}
+    paths = repository_files(root)
     return inventory(root, paths, lambda path: (root / path).read_text(encoding='utf-8'))
 
 
@@ -117,7 +123,8 @@ def rust_files(migrations, preview):
         names.append(f'    ({m.version}, "{name}"),')
         if m.version == 1:
             continue  # Historical schema 1 is bootstrap-only.
-        path = (f'.schema-preview/{name}.sql' if preview and m.pending else f'../../migrations/{name}.sql')
+        path = (f'"{name}.sql"' if preview and m.pending else
+                f'concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/{name}.sql")')
         impact = m.metadata.get('foreign_keys')
         if impact == 'index-only':
             impact = 'Some(Impact::IndexOnly)'
@@ -129,7 +136,7 @@ def rust_files(migrations, preview):
         else:
             impact = 'None'
         executor += ['    Migration {', f'        version: {m.version},',
-                     f'        sql: include_str!("{path}"),', f'        foreign_keys: {impact},', '    },']
+                     f'        sql: include_str!({path}),', f'        foreign_keys: {impact},', '    },']
     return {NAMES: '\n'.join(names + ['];', '']), EXECUTOR: '\n'.join(executor + ['];', ''])}
 
 
@@ -137,24 +144,20 @@ def ident(name):
     return '"' + name.replace('"', '""') + '"'
 
 
-def render_snapshot(migrations, read, preview):
+def render_snapshot(migrations, read, preview, snapshot):
+    landed = [m for m in migrations if not m.pending]
+    pending = [m for m in migrations if m.pending]
+    if not pending:
+        return snapshot
     with closing(sqlite3.connect(':memory:')) as db:
-        db.executescript(read(BOOTSTRAP))
-        anchor, = db.execute('PRAGMA user_version').fetchone()
+        db.executescript(snapshot)
+        version, = db.execute('PRAGMA user_version').fetchone()
         ledger = db.execute('SELECT version,name FROM schema_migration ORDER BY version').fetchall()
-        if not anchor or ledger != [(m.version, m.name) for m in migrations[:anchor]] or len(ledger) != anchor:
-            raise ValueError('bootstrap checkpoint ledger disagrees with shipped migrations')
-        for m in migrations[anchor:]:
+        if version != len(landed) or ledger != [(m.version, m.name) for m in landed]:
+            raise ValueError('base snapshot ledger disagrees with shipped migrations')
+        for m in pending:
             name = m.name if preview else m.landed_name
-            fresh_sql = m.metadata.get('fresh_sql')
-            if fresh_sql is None and not m.pending:
-                sql = read(m.path)
-                footer = LEDGER.format(m.version, name, m.version)
-                if not sql.endswith(footer):
-                    raise ValueError(f'{m.path}: expected generated migration footer')
-                fresh_sql = sql[:-len(footer)]
-            if fresh_sql is None:
-                fresh_sql = read(m.path)
+            fresh_sql = m.metadata['fresh_sql'] if 'fresh_sql' in m.metadata else read(m.path)
             db.executescript(fresh_sql + '\n' + LEDGER.format(m.version, name, m.version))
         expected = [(m.version, m.name if preview else m.landed_name) for m in migrations]
         if db.execute('SELECT version,name FROM schema_migration ORDER BY version').fetchall() != expected:
@@ -184,37 +187,128 @@ def render_snapshot(migrations, read, preview):
     return rendered
 
 
-def generate(migrations, read, preview=False):
+def generate(migrations, read, snapshot, preview=False):
     outputs = rust_files(migrations, preview)
-    outputs[CURRENT] = render_snapshot(migrations, read, preview)
-    if preview:
-        outputs.update({f'{PREVIEW}/{m.name}.sql': m.sql(read) for m in migrations if m.pending})
+    outputs[CURRENT] = render_snapshot(migrations, read, preview, snapshot)
     return outputs
+
+
+def paths_at(root, ref, *paths):
+    return set(git(root, 'ls-tree', '-r', '-z', '--name-only', ref, '--', *paths).rstrip('\0').split('\0')) - {''}
+
+
+def read_at(root, ref, path):
+    return git(root, 'show', f'{ref}:{path}')
+
+
+def batch_inputs(root, paths, read, base, head='HEAD'):
+    """Only pending files may extend the immutable migration prefix from base."""
+    base_paths = paths_at(root, base, 'migrations')
+    current_paths = {p for p in paths if p.startswith('migrations/') and not p.startswith('migrations/next_')}
+    if current_paths != base_paths:
+        raise ValueError('numbered migration paths differ from landing base; add next_ inputs only')
+    for path in sorted(base_paths):
+        if read(path) != read_at(root, base, path):
+            raise ValueError(f'shipped migration input changed: {path}')
+    if HISTORICAL in paths_at(root, base, HISTORICAL):
+        if HISTORICAL not in paths or read(HISTORICAL) != read_at(root, base, HISTORICAL):
+            raise ValueError('shipped historical integrity metadata changed')
+    elif HISTORICAL in paths and any(p.startswith('migrations/next_') for p in paths):
+        raise ValueError('land historical metadata cutover separately from migration inputs')
+    migrations = inventory(root, paths, read, base, head)
+    return migrations, read_at(root, base, CURRENT)
+
+
+def numbered_output(root, paths, read, base, head='HEAD'):
+    """Verify an already-materialized landing by reconstructing its parent batch."""
+    parent = f'{head}^'
+    parent_paths = paths_at(root, parent, 'migrations', HISTORICAL)
+    parent_read = lambda path: read_at(root, parent, path)
+    migrations, snapshot = batch_inputs(root, parent_paths, parent_read, base, parent)
+    if not any(m.pending for m in migrations):
+        raise ValueError('numbered output has no parent batch of next_ inputs')
+    if HISTORICAL in parent_paths and read(HISTORICAL) != parent_read(HISTORICAL):
+        raise ValueError('historical integrity metadata differs from the parent batch')
+    expected_inputs, expected_outputs = landing_outputs(migrations, parent_read, snapshot, parent_paths)
+    if set(expected_inputs) != {p for p in paths if p.startswith('migrations/')}:
+        raise ValueError('numbered paths do not match the parent batch')
+    for path, contents in (expected_inputs | expected_outputs).items():
+        if read(path) != contents:
+            raise ValueError(f'{path} differs from generated landing output')
+
+
+def landing_outputs(migrations, read, snapshot, paths):
+    """Return exact input bytes under final names, then derived build files."""
+    renames = {m.name: m.landed_name for m in migrations if m.pending}
+    def rewrite(text):
+        for old, new in renames.items():
+            text = re.sub(r'(?<!\w)' + old + r'(?!\w)', new, text)
+        return text
+
+    rewritten = [Migration(m.version, m.name, m.path,
+                 json.loads(rewrite(json.dumps(m.metadata)))) if m.pending else m for m in migrations]
+    def body(path):
+        return rewrite(read(path))
+
+    inputs = {}
+    for m in rewritten:
+        inputs[f'migrations/{m.landed_name}.sql'] = m.sql(body, m.landed_name) if m.pending else read(m.path)
+        meta_path = str(Path(m.path).with_suffix('.json').as_posix())
+        if meta_path in paths:
+            inputs[f'migrations/{m.landed_name}.json'] = body(meta_path) if m.pending else read(meta_path)
+    return inputs, generate(rewritten, body, snapshot)
+
+
+def repository_files(root):
+    paths = {path.relative_to(root).as_posix() for path in (root / 'migrations').iterdir() if path.is_file()}
+    return paths | ({HISTORICAL} if (root / HISTORICAL).is_file() else set())
+
+
+def review_base(root):
+    return git(root, 'merge-base', 'HEAD', 'origin/main').strip()
+
+
+def verify_or_preview(root, base, output=None):
+    paths = repository_files(root)
+    read = lambda name: (root / name).read_bytes().decode('utf-8')
+    base_paths = paths_at(root, base, 'migrations')
+    if not any(path.startswith('migrations/next_') for path in paths) and {p for p in paths if p.startswith('migrations/')} != base_paths:
+        numbered_output(root, paths, read, base)
+        return
+    migrations, snapshot = batch_inputs(root, paths, read, base)
+    if read(CURRENT) != snapshot:
+        raise ValueError(f'{CURRENT} differs from the landed snapshot')
+    for path, text in rust_files([m for m in migrations if not m.pending], False).items():
+        if read(path) != text:
+            raise ValueError(f'{path} differs from generated output')
+    if output is not None or any(m.pending for m in migrations):
+        outputs = generate(migrations, read, snapshot, preview=True)
+        if output is None:
+            return
+        outputs.update({m.path: m.sql(read) for m in migrations if m.pending})
+        output.mkdir(parents=True, exist_ok=True)
+        for name, text in outputs.items():
+            (output / Path(name).name).write_text(text, encoding='utf-8', newline='\n')
+
+
+def current_sql(root=ROOT):
+    paths = repository_files(root)
+    read = lambda name: (root / name).read_bytes().decode('utf-8')
+    if not any(path.startswith('migrations/next_') for path in paths):
+        return read(CURRENT)
+    migrations, snapshot = batch_inputs(root, paths, read, review_base(root))
+    return render_snapshot(migrations, read, True, snapshot)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--base', help='numbered landing base (default: merge base with origin/main)')
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--check', action='store_true', help='require the tracked numbered artifacts to be current')
-    mode.add_argument('--ci', action='store_true', help='check tracked artifacts and prepare any pending inputs')
-    mode.add_argument('--prepare', action='store_true', help='materialize the artifacts for local/branch checks')
+    mode.add_argument('--check', action='store_true', help='verify the tracked artifacts against the base')
+    mode.add_argument('--preview', type=Path, help='generate one Cargo preview from current contents')
     args = parser.parse_args()
-    read = lambda name: (ROOT / name).read_text(encoding='utf-8')
     try:
-        migrations = repository_inventory()
-        preview = any(m.pending for m in migrations)
-        if preview and args.check:
-            raise ValueError('unnumbered migrations present; use --prepare for branch checks')
-        if args.check or args.ci:
-            for name, text in generate([m for m in migrations if not m.pending], read).items():
-                actual = git(ROOT, 'show', f'HEAD:{name}') if args.ci and preview else read(name)
-                if actual != text:
-                    raise ValueError(f'{name} differs from generated output')
-        if args.prepare or (args.ci and preview):
-            for name, text in generate(migrations, read, preview).items():
-                path = ROOT / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding='utf-8', newline='\n')
+        verify_or_preview(ROOT, args.base or review_base(ROOT), args.preview)
     except (OSError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as error:
         parser.exit(1, f'schema-files: {error}\n')
 

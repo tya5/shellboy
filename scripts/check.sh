@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 cd "$(dirname "$0")/.."
-python3 scripts/schema_files.py --ci
+python3 scripts/schema_files.py --check
 python3 scripts/check-test-layout.py
 python3 -m unittest discover -s scripts/tests
 cargo fmt --all -- --check

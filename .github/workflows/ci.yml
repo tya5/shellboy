@@ -98,7 +98,7 @@ jobs:
           shared-key: native-v1
           cache-on-failure: true
       - name: Check generated database schema
-        run: python3 scripts/schema_files.py --ci
+        run: python3 scripts/schema_files.py --check
       - name: Verify exact source, generate schema and test real-schema parity
         shell: bash
         run: |
@@ -175,7 +175,7 @@ jobs:
       - name: Check release dependency licenses
         run: sh scripts/generate-third-party-notices.sh "$RUNNER_TEMP/THIRD-PARTY-NOTICES.html"
       - name: Check generated database schema
-        run: python3 scripts/schema_files.py --ci
+        run: python3 scripts/schema_files.py --check
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -219,7 +219,7 @@ jobs:
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Prepare pending schema inputs for branch checks
-        run: python scripts/schema_files.py --ci
+        run: python scripts/schema_files.py --check
       - name: Check language classification consistency
         run: python scripts/dev/language-audit.py --classifications scripts/dev/language-classifications.json --summary
       - name: Synthetic Windows ConPTY send observation
@@ -315,7 +315,7 @@ jobs:
           shared-key: native-db-observation-v1
           cache-on-failure: true
       - name: Prepare pending schema inputs for branch checks
-        run: python3 scripts/schema_files.py --ci
+        run: python3 scripts/schema_files.py --check
       - name: Verify integration DB observation build
         run: cargo test --locked --features test-db-observation --test db_observation_feature
   measure:

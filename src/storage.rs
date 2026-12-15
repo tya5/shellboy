@@ -22,7 +22,7 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 pub(crate) const MAX_VECTOR_DIMENSIONS: usize = 8192;
 
-include!("storage/migration_names.rs");
+include!(concat!(env!("SHELLBOY_SCHEMA_DIR"), "/migration_names.rs"));
 pub const SCHEMA_VERSION: i64 = MIGRATION_NAMES.len() as i64;
 pub const DEFAULT_QUEUE_CAPACITY: usize = 128;
 
@@ -91,7 +91,8 @@ pub use vacuum::vacuum;
 #[path = "storage/migration_startup_tests.rs"]
 mod migration_startup_tests;
 pub(crate) mod statement_observation;
-pub(crate) const CURRENT_SCHEMA: &str = include_str!("storage/current.sql");
+pub(crate) const CURRENT_SCHEMA: &str =
+    include_str!(concat!(env!("SHELLBOY_SCHEMA_DIR"), "/current.sql"));
 #[cfg(test)]
 pub(crate) use schema42_test_fixture::{build_historical_schema, copy_schema_snapshot};
 

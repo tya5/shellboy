@@ -240,19 +240,18 @@ If needed, add `migrations/next_<slug>.json` with only the applicable fields:
   added in the same commit. Commit order remains primary; ties use `order`
   then slug. Prefer one migration per commit.
 
-Run `python3 scripts/schema_files.py --prepare` after committing a new input
-and before building or testing it. This materializes an unnumbered local
-preview; never stage the preview or hand-edit the generated files. Running
-`--check` on a numbered checkout verifies the checked-in artifacts.
+Commit the new inputs before building so the generator can determine their
+order. Cargo generates an isolated preview under its build directory when
+there are pending inputs. It uses the same generator as landing and never
+changes the tracked schema files. Use a Python build whose SQLite supports
+the current schema for this work. `python3 scripts/schema_files.py --check`
+verifies the tracked artifacts against the landing base.
 
-Landing runs the same generator in batch order, assigns the next contiguous
-numbers, adds the upgrade ledger and version footer, renames the SQL and its
-metadata together, and rewrites `next_<slug>` references. It commits the
-registry, executor and resulting fresh schema together. The generator uses
-`src/storage/bootstrap_checkpoint.sql`, the landed schema at this conversion,
-as its offline seed and applies only later reviewed fresh changes. Use a
-Python build whose SQLite supports the current schema. An empty database is
-still bootstrapped from final DDL and seed rows, not by running upgrades.
+Landing assigns the next contiguous numbers, adds the upgrade ledger and
+version footer, renames SQL and metadata together, and rewrites `next_<slug>`
+references. It applies only this batch's fresh changes to the landed snapshot
+and commits the derived files together. An empty database is still bootstrapped
+from final DDL and seed rows, not by running upgrades.
 Historical upgrade fixtures still build forward to a pinned schema; do not
 add inverse DDL or change a shipped migration.
 
