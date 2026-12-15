@@ -83,7 +83,7 @@ async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
             // The prune survives the crash as the Branches fact for the Thread.
             let tx = db.unchecked_transaction()?;
             let args = crate::protocol::ThreadBranchesArgs { thread_id: None, limit: 50, cursor: None, revision: None, range: None };
-            let family = crate::history::branches::branches(&tx, "live", &args).unwrap();
+            let family = crate::history::branches::branches(&tx, "live", &args, "branches").unwrap();
             assert_eq!(family["items"][0]["pruned_originals"], true, "{family}");
             Ok(())
         }).await.unwrap();

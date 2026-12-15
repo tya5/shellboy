@@ -132,7 +132,8 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
   in one inclusive ordinal range, in path order, with its exact ordinal and
   anchor. It scans the parent/ordinal divergence index and looks up the viewed
   Thread's own fork by primary key. Work grows with the child divergences in
-  range, not the number of path positions. The marker detail
+  range, not the number of path positions. If the complete encoded reply exceeds
+  8 MiB, Core returns `input_limit` rather than partial marks. The marker detail
   (`markers()`, History observation) groups, for a
   member of the viewed lineage (the viewed Thread and its live ancestors), the
   members of its (owner, node) key in the same relation: the owner and the
