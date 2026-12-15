@@ -452,7 +452,7 @@ pub(super) async fn drive(
     let slot = super::super::agent_handlers::Slot::turn(connection, &snapshot.thread);
     let (send, mut receive) = mpsc::channel(8);
     let terminal = Arc::new(OnceLock::new());
-    let mut prepared = match control
+    let (mut prepared, status_parts) = match control
         .attachments
         .prepare_at_revision(&snapshot.thread, cancel.clone(), false, snapshot.selection)
         .await
@@ -464,12 +464,13 @@ pub(super) async fn drive(
                 .filter(|placement| placement.detached)
                 .flat_map(|placement| placement.content.iter().cloned())
                 .collect::<Vec<_>>();
-            prepared.sent_suffix = [detached, prepared.status_parts.clone()]
+            let status_parts = prepared.status_parts();
+            prepared.sent_suffix = [detached, status_parts.clone()]
                 .into_iter()
                 .filter(|content| !content.is_empty())
                 .map(|content| json!({"role":"developer","content":content}))
                 .collect();
-            prepared
+            (prepared, status_parts)
         }
         Err(error) if error.code == ErrorCode::OperationConflict || cancel.is_cancelled() => {
             return Ok(());
@@ -523,8 +524,8 @@ pub(super) async fn drive(
     let session = session.and_then(|raw| {
         crate::config::AgentSession::recover(&raw, connection, &generation.definition)
     });
-    if !prepared.status_parts.is_empty() {
-        input.push(json!({"role":"developer","content":prepared.status_parts}));
+    if !status_parts.is_empty() {
+        input.push(json!({"role":"developer","content":status_parts}));
     }
     let attachments = prepared.placements_with_manifest_mut().enumerate().map(|(index, (part, manifest))| {
         manifest.api_item_index = Some(index);
