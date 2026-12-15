@@ -2295,6 +2295,7 @@ impl AttachmentService {
             }
         }
         for (id, path) in candidates {
+            let saved_path = path.to_string_lossy().into_owned();
             let owned = self.data_dir.join("managed").join("clipboard");
             let filename = path.file_name().and_then(|s| s.to_str());
             if path.parent() != Some(owned.as_path())
@@ -2334,7 +2335,7 @@ impl AttachmentService {
                     let signal = availability_changed.clone();
                     // Unlink already tolerates NotFound, so a deferred mark is
                     // retried by the next pass from the saved `deleting` row.
-                    let path = path.to_string_lossy().into_owned();
+                    let path = saved_path;
                     let marked = requester.unit(ONE_ROW, move|db, _|{
                         let tx = db.transaction()?;
                         let changed = tx.execute("UPDATE managed_file SET state='deleted' WHERE id=?1 AND state='deleting'",[row])?;
