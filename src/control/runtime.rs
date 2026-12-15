@@ -1882,6 +1882,177 @@ mod cancel_tests {
     };
 
     #[tokio::test]
+    async fn outputs_native_wait_applies_committed_rows_without_list_reads() {
+        use crate::control::model_fixture::{fixture, rpc};
+        use crate::test_watchdog::{WATCHDOG, watchdog};
+        use shellboy_protocol::outputs_reply::OUTPUTS_WINDOW_LIMIT;
+        let (root, owner, control, _provider, model) = fixture().await;
+        let (send, receive) = mpsc::channel(8);
+        let server = crate::ipc::LocalServer::bind(&owner, send).await.unwrap();
+        let dispatcher = tokio::spawn(control.clone().serve(receive));
+        let create = || Command::ThreadCreate(serde_json::from_value(json!({})).unwrap());
+        let thread = rpc(&control, create()).await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let other = rpc(&control, create()).await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let reader = crate::ipc::Client::published(owner.loaded.data_dir.clone());
+        let writer = crate::ipc::Client::published(owner.loaded.data_dir.clone());
+        let window = || {
+            Command::OutputsWindow(serde_json::from_value(json!({"thread_id": thread})).unwrap())
+        };
+        let artifact = |thread: &str, ordinal| {
+            Command::ArtifactAdd(serde_json::from_value(json!({
+            "thread_id": thread, "title": format!("Output {ordinal}"), "uri": format!("https://example.invalid/{ordinal}"),
+        })).unwrap())
+        };
+        for ordinal in 0..OUTPUTS_WINDOW_LIMIT {
+            rpc(&control, artifact(&thread, ordinal)).await;
+        }
+        let baseline = native_outputs_rpc(&reader, window()).await;
+        let mut cursor = baseline["change_cursor"].clone();
+        assert_eq!(
+            baseline["artifacts"].as_array().unwrap().len(),
+            OUTPUTS_WINDOW_LIMIT as usize
+        );
+        let add = artifact(&thread, OUTPUTS_WINDOW_LIMIT);
+        let file = root.path().join("saved-output.txt");
+        std::fs::write(&file, "saved").unwrap();
+        let actions = [
+            add,
+            Command::AttachmentAdd(
+                serde_json::from_value(json!({
+                    "thread_id": thread, "paths": [file], "kind": "file",
+                }))
+                .unwrap(),
+            ),
+        ];
+        let wait_args = |cursor: &Value, timeout| {
+            serde_json::from_value::<EventsWaitArgs>(json!({
+            "thread_ids": [thread], "outputs_thread_ids": [thread], "change_cursor": cursor, "timeout_ms": timeout,
+        })).unwrap()
+        };
+        let subscribe = |cursor: &Value| {
+            let args = wait_args(cursor, WATCHDOG.as_secs() * 2_000);
+            let ready = control.observe_events_wait_admission(args.clone());
+            let data = owner.loaded.data_dir.clone();
+            let pending = tokio::spawn(async move {
+                let client = crate::ipc::Client::published(data);
+                native_outputs_rpc(&client, Command::EventsWait(args)).await
+            });
+            (ready, pending)
+        };
+        let mut results = Vec::new();
+        let mut pages = Vec::new();
+        for (index, action) in actions.into_iter().enumerate() {
+            let (ready, pending) = subscribe(&cursor);
+            watchdog("Outputs Wait armed", ready)
+                .await
+                .unwrap()
+                .unwrap();
+            if index == 0 {
+                native_outputs_rpc(&writer, artifact(&other, 0)).await;
+            }
+            results.push(native_outputs_rpc(&writer, action).await);
+            let page = watchdog("committed Outputs arrived", pending)
+                .await
+                .unwrap();
+            assert_eq!(page["changes"].as_array().unwrap().len(), 1, "{page}");
+            assert_eq!(page["changes"][0]["thread_id"], thread);
+            assert_eq!(
+                page["changes"][0]["outputs"]["coverage"], "complete",
+                "{page}"
+            );
+            cursor = page["change_cursor"].clone();
+            pages.push(page);
+        }
+        let id = results[0]["artifact_id"].as_str().unwrap();
+        assert_eq!(
+            pages[0]["changes"][0]["outputs"]["artifacts"][0]["item"]["artifact_id"],
+            id
+        );
+        let attachment = results[1][0]["attachment_id"].as_str().unwrap();
+        assert_eq!(
+            pages[1]["changes"][0]["outputs"]["attachments"][0]["item"]["delivery_status"],
+            "applied"
+        );
+        let (ready, pending) = subscribe(&cursor);
+        watchdog("Outputs deselection Wait armed", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        native_outputs_rpc(
+            &writer,
+            Command::AttachmentRemove(
+                serde_json::from_value(json!({
+                    "thread_id": thread, "attachment_id": attachment,
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        let page = watchdog("committed deselection arrived", pending)
+            .await
+            .unwrap();
+        let delta = &page["changes"][0]["outputs"]["attachments"][0];
+        assert_eq!(delta["kind"], "upsert", "{page}");
+        assert_eq!(delta["item"]["selected"], false);
+        cursor = page["change_cursor"].clone();
+        let (ready, pending) = subscribe(&cursor);
+        watchdog("Outputs removal Wait armed", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        native_outputs_rpc(
+            &writer,
+            Command::ArtifactRemove(serde_json::from_value(json!({"artifact_id": id})).unwrap()),
+        )
+        .await;
+        let page = watchdog("removal and boundary refill arrived", pending)
+            .await
+            .unwrap();
+        let rows = page["changes"][0]["outputs"]["artifacts"]
+            .as_array()
+            .unwrap();
+        assert!(
+            rows.contains(&json!({"kind":"remove","artifact_id":id})),
+            "{page}"
+        );
+        let boundary = &baseline["artifacts"][OUTPUTS_WINDOW_LIMIT as usize - 1];
+        assert!(
+            rows.contains(&json!({"kind":"upsert","item":boundary})),
+            "{page}"
+        );
+        cursor = page["change_cursor"].clone();
+        native_outputs_rpc(&writer, artifact(&thread, OUTPUTS_WINDOW_LIMIT + 1)).await;
+        let gap = native_outputs_rpc(&reader, Command::EventsWait(wait_args(&cursor, 0))).await;
+        assert_eq!(
+            gap["changes"][0]["outputs"],
+            json!({"coverage":"lost"}),
+            "{gap}"
+        );
+        let recovery = native_outputs_rpc(&reader, window()).await;
+        assert_eq!(
+            recovery["artifacts"].as_array().unwrap().len(),
+            OUTPUTS_WINDOW_LIMIT as usize
+        );
+        server.shutdown().await.unwrap();
+        dispatcher.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        model.abort();
+    }
+
+    async fn native_outputs_rpc(client: &crate::ipc::Client, command: Command) -> Value {
+        let response = client.call(command, None, None).await.unwrap();
+        assert!(response.ok, "{:?}", response.error);
+        response.result.unwrap()
+    }
+
+    #[tokio::test]
     async fn unfiltered_native_wait_delivers_ordinary_changes_and_selected_execution() {
         use super::super::model_fixture::{fixture, rpc};
         use crate::test_watchdog::{WATCHDOG, watchdog};
