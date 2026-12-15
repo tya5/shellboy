@@ -1547,6 +1547,8 @@ impl<H: Host> UiState<H> {
         };
         let mut retry_window = false;
         match update {
+            #[cfg(any(test, feature = "attached-test-support"))]
+            UiUpdate::SelectedPathDrained { .. } => {}
             UiUpdate::SendOperation {
                 draft_id,
                 revision,
