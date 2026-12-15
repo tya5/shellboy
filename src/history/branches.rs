@@ -1,19 +1,19 @@
 //! `thread branches` (#237): the branch tree of a Thread, read from existing facts.
 //!
 //! Branches are Threads. A branch is a child Thread made by fork, `/edit` or
-//! `thread rewind` that shares a path prefix with its parent. Nothing is stored
-//! for the tree: the family is walked through `thread.parent_thread_id`, and a
-//! child's divergence point is the last node its selected path still shares with
-//! its parent's, found by bisection over `(thread_id, ordinal)` point lookups.
+//! `thread rewind` that shares a path prefix with its parent. The family is
+//! walked through `thread.parent_thread_id`; a child's divergence point (the
+//! last node its selected path still shares with its parent's) is the
+//! writer-maintained `thread_divergence` row ([`super::divergence`]), which the
+//! listing and the page marks both read.
 //!
 //! Bounds (all documented in the CLI reference):
 //! - ancestors followed upward: [`ANCESTOR_LIMIT`];
 //! - Threads in one family: [`FAMILY_LIMIT`] (the ancestor chain always stays);
 //! - items per page: 1..=200 (default 50);
 //! - last-request search: [`SCAN_ROWS`] path rows back from the tip;
-//! - bisection: about `2 * log2(path length)` point lookups per branch.
 //!
-//! Bisection assumes the paths agree up to the divergence and disagree after it.
+//! The writer's bisection assumes the paths agree up to the divergence and disagree after it.
 //! A wrong point is possible only when a stretch of disagreement is followed by
 //! ordinals that agree again, which needs a replacement that keeps later ordinals
 //! in place (for example both paths separately compacted the same range into
@@ -239,51 +239,10 @@ fn family(db: &Connection, thread: &str, scope: Scope) -> Result<Family, ApiErro
 }
 
 fn path_len(db: &Connection, thread: &str) -> Result<i64, ApiError> {
-    db.prepare_cached("SELECT COALESCE(MAX(ordinal)+1,0) FROM thread_path WHERE thread_id=?1")
-        .map_err(sql_error)?
-        .query_row([thread], |r| r.get(0))
-        .map_err(sql_error)
+    super::divergence::path_len(db, thread).map_err(sql_error)
 }
 fn node_at(db: &Connection, thread: &str, ordinal: i64) -> Result<Option<String>, ApiError> {
-    db.prepare_cached("SELECT node_id FROM thread_path WHERE thread_id=?1 AND ordinal=?2")
-        .map_err(sql_error)?
-        .query_row(params![thread, ordinal], |r| r.get(0))
-        .optional()
-        .map_err(sql_error)
-}
-/// Ordinal of the last node both paths share, or None when they share none.
-fn shared_end(
-    db: &Connection,
-    child: &str,
-    parent: &str,
-    child_len: i64,
-    parent_len: i64,
-) -> Result<Option<i64>, ApiError> {
-    let common = child_len.min(parent_len);
-    if common == 0 {
-        return Ok(None);
-    }
-    let same = |ordinal: i64| -> Result<bool, ApiError> {
-        Ok(
-            match (node_at(db, child, ordinal)?, node_at(db, parent, ordinal)?) {
-                (Some(a), Some(b)) => a == b,
-                _ => false,
-            },
-        )
-    };
-    if !same(0)? {
-        return Ok(None);
-    }
-    let (mut low, mut high) = (0, common - 1);
-    while low < high {
-        let middle = (low + high + 1) / 2;
-        if same(middle)? {
-            low = middle;
-        } else {
-            high = middle - 1;
-        }
-    }
-    Ok(Some(low))
+    super::divergence::node_at(db, thread, ordinal).map_err(sql_error)
 }
 fn excerpt_of(node_id: String, payload: Option<String>) -> Excerpt {
     let text = payload
@@ -342,23 +301,28 @@ struct Point {
     parent_continues: bool,
 }
 type Located = (Option<Point>, Option<&'static str>);
-fn locate(db: &Connection, member: &Member, length: i64) -> Result<Located, ApiError> {
+/// The divergence is the writer-maintained relation row (`super::divergence`).
+fn locate(db: &Connection, member: &Member) -> Result<Located, ApiError> {
     let Some((parent, parent_selection_revision)) = &member.parent else {
         return Ok((None, None));
     };
-    let parent_len = path_len(db, parent)?;
-    let Some(end) = shared_end(db, &member.id, parent, length, parent_len)? else {
+    let row: Option<(String, i64)> = db
+        .prepare_cached(
+            "SELECT node_id,ordinal FROM thread_divergence WHERE thread_id=?1 AND parent_thread_id=?2",
+        )
+        .map_err(sql_error)?
+        .query_row(params![member.id, parent], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(sql_error)?;
+    let Some((node_id, ordinal)) = row else {
         return Ok((None, Some("no_shared_prefix")));
     };
-    let node_id = node_at(db, &member.id, end)?.ok_or_else(|| {
-        ApiError::new(ErrorCode::InvalidState, "branch divergence node is missing")
-    })?;
     Ok((
         Some(Point {
             parent_selection_revision: *parent_selection_revision,
             node_id,
-            ordinal: end,
-            parent_continues: parent_len > end + 1,
+            ordinal,
+            parent_continues: path_len(db, parent)? > ordinal + 1,
         }),
         None,
     ))
@@ -391,7 +355,7 @@ fn item(
     } else {
         None
     };
-    let (point, unknown) = locate(db, member, length)?;
+    let (point, unknown) = locate(db, member)?;
     let divergence = match point {
         Some(point) => Some(Divergence {
             parent_selection_revision: point.parent_selection_revision,
@@ -562,52 +526,34 @@ pub(crate) struct PageMarks {
     marks: Vec<PageMark>,
 }
 
-// A Thread leaves the viewed path at node X (ordinal ?3 there) when its saved
-// path holds X at the same ordinal and its next node is not the viewed
-// Thread's next node. Candidates come from the node key: only Threads whose
-// path holds X, never every child or the family.
-const LEAVING_CHILDREN: &str = "SELECT count(*) FROM thread_path cp INDEXED BY thread_path_node JOIN thread c ON c.id=cp.thread_id WHERE cp.node_id=?1 AND cp.ordinal=?3 AND c.parent_thread_id=?2 AND c.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM thread_path cn, thread_path vn WHERE cn.thread_id=c.id AND cn.ordinal=?3+1 AND vn.thread_id=?2 AND vn.ordinal=?3+1 AND cn.node_id=vn.node_id)";
-const LEAVES_PARENT: &str = "SELECT EXISTS(SELECT 1 FROM thread_path pp WHERE pp.thread_id=?2 AND pp.ordinal=?3 AND pp.node_id=?1) AND NOT EXISTS(SELECT 1 FROM thread_path tn, thread_path pn WHERE tn.thread_id=?4 AND tn.ordinal=?3+1 AND pn.thread_id=?2 AND pn.ordinal=?3+1 AND tn.node_id=pn.node_id)";
-
-/// The Local marker owner for one History page (#669): every mark is found
-/// from the requested node keys with point lookups, so the read costs the
-/// page, not the history size or the number of children.
+/// The page marks answer from the same divergence relation as the listing:
+/// direct children leaving the viewed path at a node, keyed by
+/// (parent, node), and the viewed Thread's own row for its fork point.
 fn page_marks(db: &Connection, thread: &str, nodes: &[String]) -> Result<Value, ApiError> {
-    let (_, parent, _, _) = live_thread(db, thread)?.ok_or_else(not_found)?;
-    let parent = match parent.filter(|parent| parent != thread) {
-        Some(parent) if live_thread(db, &parent)?.is_some() => Some(parent),
-        _ => None,
-    };
-    let mut position = db
-        .prepare_cached("SELECT ordinal FROM thread_path INDEXED BY thread_path_node WHERE node_id=?1 AND thread_id=?2")
+    live_thread(db, thread)?.ok_or_else(not_found)?;
+    let mut children = db
+        .prepare_cached(
+            "SELECT count(*) FROM thread_divergence WHERE parent_thread_id=?1 AND node_id=?2",
+        )
         .map_err(sql_error)?;
-    let mut leaving = db.prepare_cached(LEAVING_CHILDREN).map_err(sql_error)?;
-    let mut own = db.prepare_cached(LEAVES_PARENT).map_err(sql_error)?;
+    let mut own = db
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM thread_divergence WHERE thread_id=?1 AND node_id=?2)",
+        )
+        .map_err(sql_error)?;
     let mut seen = HashSet::new();
     let mut marks = Vec::new();
     for node in nodes {
         if !seen.insert(node.as_str()) {
             continue;
         }
-        let Some(ordinal) = position
-            .query_row(params![node, thread], |r| r.get::<_, i64>(0))
-            .optional()
-            .map_err(sql_error)?
-        else {
-            continue;
-        };
-        let children: u32 = leaving
-            .query_row(params![node, thread, ordinal], |r| r.get(0))
+        let leaving: u32 = children
+            .query_row(params![thread, node], |r| r.get(0))
             .map_err(sql_error)?;
-        let fork = match &parent {
-            Some(parent) => own
-                .query_row(params![node, parent, ordinal, thread], |r| {
-                    r.get::<_, bool>(0)
-                })
-                .map_err(sql_error)?,
-            None => false,
-        };
-        let count = children + u32::from(fork);
+        let fork: bool = own
+            .query_row(params![thread, node], |r| r.get(0))
+            .map_err(sql_error)?;
+        let count = leaving + u32::from(fork);
         if count > 0 {
             marks.push(PageMark {
                 node_id: node.clone(),
@@ -674,8 +620,7 @@ pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Ma
         if !family.chain.contains(parent) {
             continue;
         }
-        let length = path_len(db, &member.id)?;
-        let (Some(point), _) = locate(db, member, length)? else {
+        let (Some(point), _) = locate(db, member)? else {
             continue;
         };
         if !wanted.contains(point.node_id.as_str()) {

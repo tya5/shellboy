@@ -102,6 +102,7 @@ fn finish(
         params![thread, current],
     )
     .map_err(sql_error)?;
+    crate::history::divergence::record(tx, thread).map_err(sql_error)?;
     super::super::context::record(
         tx,
         thread,

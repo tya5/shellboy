@@ -4,6 +4,7 @@ use rusqlite::Connection;
 
 mod a_state_scope;
 mod attachment_source_hash;
+mod branch_divergence;
 mod summary_attempts;
 
 pub(super) struct Migration {
@@ -588,6 +589,9 @@ pub(super) fn run(
             if super::MIGRATION_NAMES.contains(&(migration.version, "0094_attachment_source_hash"))
             {
                 attachment_source_hash::backfill(&transaction)?;
+            }
+            if super::MIGRATION_NAMES.contains(&(migration.version, "next_branch_read_keys")) {
+                branch_divergence::backfill(&transaction)?;
             }
             if migration.rebuilds_tables() {
                 super::migration_integrity::Check::for_migration(Some(migration))

@@ -4208,6 +4208,7 @@ pub(super) fn delete_targets_effects(
     }
     for id in targets {
         tx.execute("UPDATE thread SET deleted_at=?2,revision=revision+1,selection_revision=selection_revision+1,cursor_node_id=NULL,updated_at=?2 WHERE id=?1",params![id,now]).map_err(sql_error)?;
+        crate::history::divergence::forget(tx, id).map_err(sql_error)?;
     }
     for id in targets {
         tx.execute("DELETE FROM draft WHERE thread_id=?1", [id])

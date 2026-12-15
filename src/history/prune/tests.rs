@@ -80,9 +80,11 @@ async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
         owner.db.call(move |db| {
             let observed = db.query_row("SELECT state,(SELECT count(*) FROM node WHERE id='original' AND payload_json IS NOT NULL) FROM gc_job WHERE id=?1", [&job], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
             assert_eq!(observed, ("done".into(), 0));
-            // The prune transition records the fact on the Thread's link.
-            let pruned: bool = db.query_row("SELECT pruned FROM thread_replacement WHERE thread_id='live' AND replacement_id='r'", [], |r| r.get(0))?;
-            assert!(pruned);
+            // The prune survives the crash as the Branches fact for the Thread.
+            let tx = db.unchecked_transaction()?;
+            let args = crate::protocol::ThreadBranchesArgs { thread_id: None, limit: 50, cursor: None, node_ids: None };
+            let family = crate::history::branches::branches(&tx, "live", &args).unwrap();
+            assert_eq!(family["items"][0]["pruned_originals"], true, "{family}");
             Ok(())
         }).await.unwrap();
         control.shutdown().await.unwrap();

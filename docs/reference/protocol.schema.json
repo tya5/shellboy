@@ -1155,6 +1155,65 @@
       ],
       "type": "object"
     },
+    "BranchListResult": {
+      "description": "A resumable owner record list. Readers own selection and cursor issuance;\nthis envelope owns the public page fields.",
+      "properties": {
+        "ancestors_truncated": {
+          "type": "boolean"
+        },
+        "family_threads": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "family_truncated": {
+          "type": "boolean"
+        },
+        "filters": {
+          "$ref": "#/definitions/ThreadScopeFilter"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/definitions/BranchItem"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limits": true,
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root_parent_unavailable": {
+          "type": "boolean"
+        },
+        "root_thread_id": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items",
+        "limit",
+        "filters",
+        "thread_id",
+        "root_thread_id",
+        "family_threads",
+        "family_truncated",
+        "ancestors_truncated",
+        "root_parent_unavailable",
+        "limits"
+      ],
+      "type": "object"
+    },
     "Capabilities": {
       "additionalProperties": false,
       "properties": {
@@ -11951,6 +12010,49 @@
       "title": "PageCursor",
       "type": "object"
     },
+    "PageMark": {
+      "properties": {
+        "alternatives_count": {
+          "description": "Threads that leave the viewed path at this node.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "role": {
+          "description": "`fork`: the viewed Thread itself leaves its parent here (direct children\nmay too); `child`: only direct children of the viewed Thread do.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "alternatives_count",
+        "role"
+      ],
+      "type": "object"
+    },
+    "PageMarks": {
+      "description": "Branch marks for the named nodes of one History page.",
+      "properties": {
+        "marks": {
+          "description": "One entry per named node where a Thread leaves the path, in request order.",
+          "items": {
+            "$ref": "#/definitions/PageMark"
+          },
+          "type": "array"
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "marks"
+      ],
+      "type": "object"
+    },
     "PaintedReply": {
       "additionalProperties": false,
       "properties": {
@@ -19003,6 +19105,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "node_ids": {
+          "description": "Branch marks for these nodes of the Thread's path only, instead of the\nfamily listing: at most one History page (200 nodes), never with\n`cursor`. An empty list reads no marks.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "thread_id": {
           "default": null,
           "type": [
@@ -25023,64 +25136,15 @@
     },
     "thread.branches": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "A resumable owner record list. Readers own selection and cursor issuance;\nthis envelope owns the public page fields.",
-      "properties": {
-        "ancestors_truncated": {
-          "type": "boolean"
+      "anyOf": [
+        {
+          "$ref": "#/definitions/BranchListResult"
         },
-        "family_threads": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "family_truncated": {
-          "type": "boolean"
-        },
-        "filters": {
-          "$ref": "#/definitions/ThreadScopeFilter"
-        },
-        "items": {
-          "items": {
-            "$ref": "#/definitions/BranchItem"
-          },
-          "type": "array"
-        },
-        "limit": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "limits": true,
-        "next_cursor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "root_parent_unavailable": {
-          "type": "boolean"
-        },
-        "root_thread_id": {
-          "type": "string"
-        },
-        "thread_id": {
-          "type": "string"
+        {
+          "$ref": "#/definitions/PageMarks"
         }
-      },
-      "required": [
-        "items",
-        "limit",
-        "filters",
-        "thread_id",
-        "root_thread_id",
-        "family_threads",
-        "family_truncated",
-        "ancestors_truncated",
-        "root_parent_unavailable",
-        "limits"
       ],
-      "title": "BranchListResult",
-      "type": "object"
+      "title": "ThreadBranchesResult"
     },
     "thread.create": true,
     "thread.cwds": {
