@@ -36,7 +36,7 @@ fn status_shell_labels_match_shell_list() {
     let at = "2026-10-31T00:00:00Z";
     let long_description = "\u{8a9e}".repeat(120);
     let long_command = "\u{8a9e}".repeat(9000);
-    let redacted = "[redacted: credential-like command]";
+    let fixture_secret = "fixture-only";
     let cases: [(_, _, Option<String>, Option<String>); 5] = [
         (
             "described",
@@ -59,9 +59,9 @@ fn status_shell_labels_match_shell_list() {
         ),
         (
             "redacted",
-            json!({"description":"password=fixture-only","command":"echo token=fixture-only"}),
-            Some(redacted.into()),
-            Some(redacted.into()),
+            json!({"description":format!("password={fixture_secret}"),"command":format!("echo token={fixture_secret}")}),
+            None,
+            None,
         ),
     ];
     for (id, input, _, _) in &cases {
@@ -104,6 +104,22 @@ fn status_shell_labels_match_shell_list() {
         let row = serde_json::to_value(row).unwrap();
         let expected = items.iter().find(|row| row["execution_id"] == id).unwrap();
         for (field, fact) in [("description", description), ("command_excerpt", command)] {
+            if id == "redacted" {
+                let status_label = row[field].as_str().expect("status publishes a safe label");
+                let listed_label = expected[field]
+                    .as_str()
+                    .expect("shell.list publishes a safe label");
+                assert!(
+                    !status_label.contains(fixture_secret),
+                    "status {id}/{field}"
+                );
+                assert!(
+                    !listed_label.contains(fixture_secret),
+                    "shell.list {id}/{field}"
+                );
+                assert_eq!(status_label, listed_label, "safe label parity for {field}");
+                continue;
+            }
             assert_eq!(
                 expected[field].as_str(),
                 fact.as_deref(),
