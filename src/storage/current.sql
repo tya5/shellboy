@@ -1298,3 +1298,8 @@ CREATE TABLE turn_foreground_hold(
 
 INSERT INTO schema_migration(version,name) VALUES(101,'0101_committed_foreground_hold');
 PRAGMA user_version=101;
+
+CREATE INDEX thread_divergence_parent_ordinal ON thread_divergence(parent_thread_id, ordinal);
+
+INSERT INTO schema_migration(version,name) VALUES(102,'0102_thread_divergence_parent_ordinal');
+PRAGMA user_version=102;

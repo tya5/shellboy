@@ -101,4 +101,5 @@ pub(crate) const MIGRATION_NAMES: &[(i64, &str)] = &[
     (99, "0099_attempts_thread_adopted_cut"),
     (100, "0100_status_owner_indexes"),
     (101, "0101_committed_foreground_hold"),
+    (102, "0102_thread_divergence_parent_ordinal"),
 ];

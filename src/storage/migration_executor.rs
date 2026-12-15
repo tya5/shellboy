@@ -500,4 +500,9 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/0101_committed_foreground_hold.sql")),
         foreign_keys: Some(Impact::Tables(&["turn_foreground_hold"])),
     },
+    Migration {
+        version: 102,
+        sql: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/0102_thread_divergence_parent_ordinal.sql")),
+        foreign_keys: Some(Impact::IndexOnly),
+    },
 ];
