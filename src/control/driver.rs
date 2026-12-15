@@ -413,6 +413,7 @@ async fn drive_inner(
                     kind: AttemptKind::Conversation,
                     run: Some(&slot.run_id),
                     adapt_after_transient: false,
+                    human_retry: caller.snapshot.human_retry,
                 },
                 &mut caller,
                 &mut retry::RetryBudget::default(),
