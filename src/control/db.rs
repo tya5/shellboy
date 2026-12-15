@@ -916,7 +916,8 @@ impl Store {
                         bump_roots(tx)?;
                         store.index.authorize_new_tx(tx,std::slice::from_ref(&source))?;
                         let live:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[&target_id],|r|r.get(0)).map_err(sql_error)?;
-                        if !live && !held { super::attachment_delivery::apply_pending_tx(tx,&target_id,now)?; }
+                        let mut outputs = super::outputs::Batch::default();
+                        if !live && !held { super::attachment_delivery::apply_pending_with_outputs(tx,&target_id,now,&mut outputs)?; }
                         for attachment in &mut attached {
                             attachment.delivery_status = crate::attachments::delivery_status(
                                 tx,
@@ -925,7 +926,6 @@ impl Store {
                             )
                             .map_err(sql_error)?;
                         }
-                        let mut outputs = super::outputs::Batch::default();
                         for item in &attached {
                             outputs.attachment(&target_id, item.attachment_id.clone());
                         }
@@ -4074,6 +4074,7 @@ fn stop_run(tx: &Transaction<'_>, id: &str, now: &str) -> Result<MutationResult>
             tx,
             id,
             super::state::RunStopAdmission::Explicit { at: now },
+            &mut result.outputs,
         )
         .map_err(StorageError::into_api_error)?;
         if retired {

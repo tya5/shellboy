@@ -677,14 +677,15 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                             // commit it for a request that will never be admitted.
                             tx.rollback()?;
                             let tx = db.transaction()?;
-                            let retired = state::admit_run_stop_tx(&tx, &run, RunStopAdmission::ModelRequestCeilingReached)?;
+                            let mut outputs = crate::control::outputs::Batch::default();
+                            let retired = state::admit_run_stop_tx(&tx, &run, RunStopAdmission::ModelRequestCeilingReached, &mut outputs)?;
                             let kept: Vec<_> = if let Some(clock) = &reply_clock {
                                 clock.keep_commentary(&tx, &reply_thread, None, Some(&run), None)?.into_iter().collect()
                             } else { Vec::new() };
                             tx.commit()?;
                             if let Some(clock) = &reply_clock {
                                 let holds: &[&str] = if retired { &[reply_thread.as_str()] } else { &[] };
-                                clock.publish_terminal(db, [reply_thread.as_str()], None, None, vec![], None, &kept, None, None, holds);
+                                clock.publish_terminal_with_outputs(db, [reply_thread.as_str()], None, None, vec![], None, &kept, None, None, holds, Some(&outputs));
                             }
                             return Ok(Admission::RunCeilingReached);
                         }
