@@ -187,7 +187,7 @@ async fn activity_uses_recorded_run_turn_attempt_priority_and_remains_read_only(
     assert_eq!(prepared.snapshot.run_id.as_deref(), Some("r"));
     assert_eq!(prepared.snapshot.turn_id.as_deref(), Some("u"));
     assert!(prepared.poll_running);
-    change(&db,"UPDATE turn SET state='running'; INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='u'),'a','u',0,0,'p','m',0,'inflight','{}','2026-10-25T00:00:00Z'); INSERT INTO tool_group VALUES('g','a','u','running','2026-10-25T00:00:00Z');").await;
+    change(&db,"UPDATE turn SET state='running'; INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='u'),'a','u',0,0,'p','m',0,'inflight','{}','2026-10-25T00:00:00Z'); INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES('g','a','u','running','2026-10-25T00:00:00Z');").await;
     let waiting = projection(&db).await;
     assert_eq!(
         waiting.snapshot.phase,

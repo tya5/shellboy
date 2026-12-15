@@ -1231,3 +1231,8 @@ CREATE INDEX activity_conversation_attempt ON model_attempt(turn_id,generation) 
 
 INSERT INTO schema_migration(version,name) VALUES(96,'0096_activity_conversation_attempt');
 PRAGMA user_version=96;
+
+ALTER TABLE tool_group ADD COLUMN call_owner_node_id TEXT REFERENCES node(id) ON DELETE SET NULL;
+CREATE INDEX tool_group_call_owner_node ON tool_group(call_owner_node_id) WHERE call_owner_node_id IS NOT NULL;
+INSERT INTO schema_migration(version,name) VALUES(97,'next_tool_group_call_owner');
+PRAGMA user_version=97;

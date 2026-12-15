@@ -44,6 +44,8 @@ pub enum DiagnosticEvent {
     MessageSend,
     ShellFailure,
     ShellUnknownArgumentsIgnored,
+    /// An agent handler child exited; its stderr is not retained.
+    AgentHandlerExited,
     /// `config.set` replaced the file; records field names, never values.
     ConfigChanged,
     StorageLimit,
@@ -387,6 +389,15 @@ struct Entry {
     config_fields: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rate_limit: Option<RateLimitTrace>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_handler_exit: Option<AgentHandlerExitTrace>,
+}
+#[derive(Clone, Serialize)]
+struct AgentHandlerExitTrace {
+    connection: String,
+    exit_code: Option<i32>,
+    exit_signal: Option<i32>,
+    forced: bool,
 }
 #[derive(Clone, Serialize)]
 struct RateLimitTrace {
@@ -481,6 +492,7 @@ struct Record {
     shell_unknown_parameter: Option<String>,
     config_fields: Option<Vec<String>>,
     rate_limit: Option<RateLimitTrace>,
+    agent_handler_exit: Option<AgentHandlerExitTrace>,
 }
 struct Health {
     failed: AtomicBool,
@@ -560,6 +572,7 @@ impl Diagnostics {
                     shell_unknown_parameter,
                     config_fields,
                     rate_limit,
+                    agent_handler_exit,
                 }) = receiver.recv()
                 {
                     if let Some(DbJobTrace::Slow(trace)) = db_job.as_mut()
@@ -590,6 +603,7 @@ impl Diagnostics {
                         shell_unknown_parameter,
                         config_fields,
                         rate_limit,
+                        agent_handler_exit,
                     };
                     let mut line = match serde_json::to_vec(&entry) {
                         Ok(value) => value,
@@ -690,6 +704,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
         });
     }
     /// Log only a bounded parameter name, never its value.
@@ -717,6 +732,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
         });
     }
     /// Log only a bounded parameter name, never its value.
@@ -750,6 +766,42 @@ impl Diagnostics {
             shell_unknown_parameter: Some(name),
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
+        });
+    }
+    pub(crate) fn record_agent_handler_exit(
+        &self,
+        ids: DiagnosticIds,
+        connection: &str,
+        exit_code: Option<i32>,
+        exit_signal: Option<i32>,
+        forced: bool,
+    ) {
+        self.enqueue_record(Record {
+            event: DiagnosticEvent::AgentHandlerExited,
+            ids,
+            failure: None,
+            stream_difference: None,
+            send: None,
+            shutdown: None,
+            tool_repair: None,
+            usage_slow: None,
+            ui_history: None,
+            lineage_slow: None,
+            db_job: None,
+            index_discard: None,
+            automatic_compaction_counts: None,
+            compaction_outcome: None,
+            startup_stage: None,
+            shell_unknown_parameter: None,
+            config_fields: None,
+            rate_limit: None,
+            agent_handler_exit: Some(AgentHandlerExitTrace {
+                connection: connection.into(),
+                exit_code,
+                exit_signal,
+                forced,
+            }),
         });
     }
     /// Who replaced the configuration file and which fields changed; never a value.
@@ -780,6 +832,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: Some(fields),
             rate_limit: None,
+            agent_handler_exit: None,
         });
     }
     pub(crate) fn record_rate_limit(
@@ -814,6 +867,7 @@ impl Diagnostics {
                     .map(|d| d.as_millis().min(u64::MAX as u128) as u64),
                 applied_wait_ms: None,
             }),
+            agent_handler_exit: None,
         });
     }
     pub fn record(&self, event: DiagnosticEvent, ids: DiagnosticIds) {
@@ -943,6 +997,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
         });
     }
     pub(crate) fn record_tool_repair_failure(&self, mut failure: ToolRepairFailure) {
@@ -970,6 +1025,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
         });
     }
     /// No fast-path diagnostic at any level; only fixed non-content fields enter the writer.
@@ -1001,6 +1057,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
         });
     }
     #[cfg(test)]
@@ -1053,6 +1110,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
         });
     }
     /// An active DB job crossed the display threshold. Fixed fields only;
@@ -1092,6 +1150,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
         });
     }
 
@@ -1144,6 +1203,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
         });
     }
     pub(crate) fn with_startup_instance(mut self, instance: uuid::Uuid) -> Self {
@@ -1219,6 +1279,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
             startup_stage: Some(StartupStageTrace {
                 stage,
                 elapsed_ms: millis(elapsed),
@@ -1267,6 +1328,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
         });
     }
     /// Caller supplies monotonic elapsed time; writer latency is not included.
@@ -1328,6 +1390,7 @@ impl Diagnostics {
             shell_unknown_parameter: None,
             config_fields: None,
             rate_limit: None,
+            agent_handler_exit: None,
         });
     }
     fn enqueue_record(&self, record: Record) {
@@ -1350,6 +1413,7 @@ impl Diagnostics {
             shell_unknown_parameter,
             config_fields,
             rate_limit,
+            agent_handler_exit,
         } = record;
         // IDs come from owned records, but keep even accidental callers bounded.
         for id in [
@@ -1389,6 +1453,7 @@ impl Diagnostics {
                     shell_unknown_parameter,
                     config_fields,
                     rate_limit,
+                    agent_handler_exit,
                 })
                 .is_err()
         }) {

@@ -145,7 +145,7 @@ mod tests {
             INSERT INTO node(id,kind,created_at) VALUES('n','assistant_response','t');
             INSERT INTO model_attempt(id,turn_id,kind,state,thread_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,input_manifest_json,started_at) VALUES('a','u','conversation','completed','t',0,0,'','',0,'{}','t');
             INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id) VALUES('a',0,'function_call','completed','{}','n');
-            INSERT INTO tool_group VALUES('g','a','u','completed','t');
+            INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES('g','a','u','completed','t');
             WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<9999)
             INSERT INTO tool_call(group_id, call_id, ordinal, tool_name, arguments_json, state) SELECT 'g','c'||i,i,'shell','{}','completed' FROM seq;").unwrap();
         let found = scan(&db, "n").unwrap();

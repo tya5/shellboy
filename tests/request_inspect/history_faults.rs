@@ -119,7 +119,7 @@ async fn diagnosis_284_active_incomplete_and_settled_corrupt_groups() {
             json!({"replay":{"nodes":0,"sha256":sha256(b"")},"history_characters":2}).to_string();
         tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='turn'),'attempt','turn',0,0,'fixture','synthetic',0,'completed',?1,'now')", [&manifest]).unwrap();
         tx.execute(
-            "INSERT INTO tool_group VALUES('group','attempt','turn',?1,'now')",
+            "INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES('group','attempt','turn',?1,'now')",
             [group_state],
         )
         .unwrap();
