@@ -2534,48 +2534,15 @@ async fn assert_background_notice(has_remaining_call: bool) {
         &updates_receive,
         crate::test_watchdog::WATCHDOG,
         |update| {
-            let baseline = match &update {
-                UiUpdate::CurrentView {
-                    thread_id,
-                    generation: actual,
-                    history,
-                    ..
-                } if *thread_id == accepted.thread_id && *actual == generation => {
-                    match history.as_ref() {
-                        UiUpdate::History {
-                            nodes,
-                            first_ordinal,
-                            selection_revision,
-                            total_nodes,
-                            ..
-                        } if first_ordinal + nodes.len() as u64 == *total_nodes => nodes
-                            .last()
-                            .filter(|node| {
-                                node.role == "user" && node.node_id == accepted.message_id
-                            })
-                            .map(|node| (*selection_revision, node.node_id.clone())),
-                        _ => None,
-                    }
-                }
-                UiUpdate::LoadFailed {
-                    thread_id,
-                    generation: actual,
-                    message,
-                    ..
-                } if *thread_id == accepted.thread_id && *actual == generation => {
-                    panic!("selected History baseline failed: {message}");
-                }
-                _ => None,
-            };
             ui.apply(update);
-            baseline.filter(|(revision, node_id)| {
-                ui.view().selection_revision == *revision
-                    && ui
-                        .view()
-                        .nodes()
-                        .iter()
-                        .any(|node| node.node_id == *node_id)
-            })
+            let view = ui.view();
+            (view.thread_id.as_deref() == Some(accepted.thread_id.as_str())
+                && view.generation == generation
+                && view
+                    .nodes()
+                    .last()
+                    .is_some_and(|node| node.role == "user" && node.node_id == accepted.message_id))
+            .then_some(())
         },
     )
     .await;
@@ -2638,27 +2605,18 @@ async fn assert_background_notice(has_remaining_call: bool) {
     if has_remaining_call {
         assert_eq!(results[1]["status"], "cancelled");
     }
-    control
-        .store
-        .database
-        .call(|db| {
-            assert_eq!(
-                db.query_row("SELECT count(*) FROM shell_execution", [], |r| r
-                    .get::<_, i64>(0))?,
-                1
-            );
-            assert_eq!(
-                db.query_row("SELECT state FROM shell_execution", [], |r| r
-                    .get::<_, String>(0))?,
-                "running"
-            );
-            Ok(())
-        })
-        .await
-        .unwrap();
+    let shell = command(
+        &control,
+        Command::ShellGet(ExecutionTarget {
+            execution_id: execution_id.clone(),
+        }),
+    )
+    .await;
+    assert_eq!(shell["state"], "running");
+    assert_eq!(shell["foreground"], false);
     // This next model boundary is reached only after all group results and
     // the completion notice were published. No sleep can turn absence into success.
-    let mut notices = Vec::new();
+    let mut notices = 0;
     while let Ok(event) = events.try_recv() {
         if let shellboy::control::EngineEvent::Notice {
             thread_id,
@@ -2675,30 +2633,13 @@ async fn assert_background_notice(has_remaining_call: bool) {
                     shellboy::control::ForegroundRelease::Background
                 ))
             );
-            let remaining = if cancelled_calls == 0 {
-                "後続の未実行呼出しはありません".to_owned()
-            } else {
-                format!("未実行のツール呼出しを{cancelled_calls}件取り消しました")
-            };
-            notices.push(format!(
-                "背景移行の要求でshell {}の待機を解除し背景へ移しました。{remaining}",
-                results[0]["execution_id"].as_str().unwrap()
-            ));
+            notices += 1;
         }
     }
     assert_eq!(
-        notices.len(),
-        1,
+        notices, 1,
         "background release must notify even without later calls"
     );
-    assert!(notices[0].contains("背景"));
-    assert!(notices[0].contains(results[0]["execution_id"].as_str().unwrap()));
-    if has_remaining_call {
-        assert!(notices[0].contains("1件"));
-    } else {
-        assert!(notices[0].contains("後続の未実行呼出しはありません"));
-        assert!(!notices[0].contains("取消") && !notices[0].contains("取り消"));
-    }
     assert_eq!(
         control.store.config.ui.language,
         shellboy::shared::startup::UiLanguage::En
