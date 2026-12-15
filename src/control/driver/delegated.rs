@@ -168,6 +168,7 @@ enum StepAdvance {
 enum StepRefusal {
     Invalid(ApiError),
     Recover(ApiError),
+    Storage(ApiError),
 }
 
 #[derive(Default)]
@@ -329,6 +330,84 @@ impl Output {
     }
 }
 
+enum TextPosition {
+    Reserved,
+    NeedsReservation,
+}
+
+struct Steps<'a> {
+    control: &'a Control,
+    snapshot: &'a Snapshot,
+    attempt: &'a str,
+    output: Output,
+    text_position: TextPosition,
+    live: change_clock::LiveTextGuard<'a>,
+    attachments: Option<Arc<crate::attachments::PreparedAttachments>>,
+}
+
+impl Steps<'_> {
+    async fn settle(&mut self, positioned: bool) -> Result<bool, StepRefusal> {
+        let saved = self
+            .output
+            .settle(
+                self.control,
+                self.snapshot,
+                self.attempt,
+                positioned,
+                self.attachments.clone(),
+            )
+            .await
+            .map_err(StepRefusal::Storage)?;
+        if saved {
+            self.attachments = None;
+            self.text_position = TextPosition::NeedsReservation;
+        }
+        Ok(saved)
+    }
+
+    async fn apply(&mut self, input: StepInput) -> Result<bool, StepRefusal> {
+        match self.output.plan(input)? {
+            StepAdvance::Finish { close_text } => {
+                if close_text {
+                    self.settle(true).await
+                } else {
+                    Ok(true)
+                }
+            }
+            StepAdvance::Append {
+                update,
+                held,
+                close_text,
+                paint_text,
+            } => {
+                if close_text && !self.settle(true).await? {
+                    return Ok(false);
+                }
+                if paint_text && matches!(self.text_position, TextPosition::NeedsReservation) {
+                    if !reserve_next_text(self.control, self.snapshot, self.attempt)
+                        .await
+                        .map_err(StepRefusal::Storage)?
+                    {
+                        return Ok(false);
+                    }
+                    self.live = self
+                        .control
+                        .admit_live_stream(&self.snapshot.thread, self.attempt, None)
+                        .await;
+                    self.text_position = TextPosition::Reserved;
+                }
+                self.output
+                    .advance(held, update, paint_text.then_some(&self.live));
+                if self.output.tools_complete() {
+                    self.settle(false).await
+                } else {
+                    Ok(true)
+                }
+            }
+        }
+    }
+}
+
 async fn reserve_next_text(
     control: &Control,
     snapshot: &Snapshot,
@@ -477,11 +556,8 @@ pub(super) async fn drive(
     };
     let outcome = async {
         let cancellation = || json!({"kind":"cancelled","attempt_id":attempt});
-        let mut output = Output::default();
-        let mut live = None;
+        let mut steps = None;
         let mut interrupted = false;
-        let mut first_attachments = Some(prepared.clone());
-        let mut next_text = false;
         loop {
             let (request, reply) = tokio::select! { biased;
                 _ = async { let _ = completion.wait_for(Option::is_some).await; } => {
@@ -493,10 +569,10 @@ pub(super) async fn drive(
                         exit_code: status.as_ref().and_then(|status| status.exit_code),
                         exit_signal: status.as_ref().and_then(|status| status.exit_signal),
                     });
-                    return recover(control, snapshot, error, live.is_some().then(|| attempt.clone())).await;
+                    return recover(control, snapshot, error, steps.is_some().then(|| attempt.clone())).await;
                 },
                 _ = cancel.cancelled(), if !interrupted => {
-                    if live.is_none() { return Ok(()); }
+                    if steps.is_none() { return Ok(()); }
                     interrupted = true;
                     control.waits.keyed.publish([super::super::agent_handlers::wake(&slot)]);
                     continue;
@@ -507,7 +583,7 @@ pub(super) async fn drive(
                 TurnCall::Grant(pull) => {
                     if cancel.is_cancelled() {
                         Ok(cancellation())
-                    } else if live.is_some() {
+                    } else if steps.is_some() {
                         Ok(grant.clone())
                     } else {
                         let _config = control.config_write.lock().await;
@@ -548,11 +624,12 @@ pub(super) async fn drive(
                             .input
                             .as_ref()
                             .and_then(|lease| lease.selected_tail());
-                        live = Some(
-                            control
-                                .admit_live_stream(&snapshot.thread, &attempt, boundary)
-                                .await,
-                        );
+                        steps = Some(Steps {
+                            control, snapshot, attempt: &attempt,
+                            output: Output::default(), text_position: TextPosition::Reserved,
+                            live: control.admit_live_stream(&snapshot.thread, &attempt, boundary).await,
+                            attachments: Some(prepared.clone()),
+                        });
                         admitted_grant.store(true, std::sync::atomic::Ordering::Release);
                         Ok(grant.clone())
                     }
@@ -560,37 +637,23 @@ pub(super) async fn drive(
                 TurnCall::Append(update) => {
                     if cancel.is_cancelled() {
                         Ok(cancellation())
-                    } else if live.is_some() {
-                        let (update, held, close_text, paint_text) = match output.plan(StepInput::Append(update)) {
-                            Ok(StepAdvance::Append { update, held, close_text, paint_text }) => (update, held, close_text, paint_text),
-                            Ok(StepAdvance::Finish { .. }) => unreachable!(),
-                            Err(StepRefusal::Invalid(error)) => { let _ = reply.send(Err(error)); continue; }
+                    } else if let Some(steps) = &mut steps {
+                        match steps.apply(StepInput::Append(update)).await {
+                            Ok(true) => Ok(json!({"kind":"accepted"})),
+                            Ok(false) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                            Err(StepRefusal::Invalid(error)) => Err(error),
                             Err(StepRefusal::Recover(error)) => {
                                 let _ = reply.send(Err(error.clone()));
                                 return recover(control, snapshot, error, Some(attempt.clone())).await;
                             }
-                        };
-                        if close_text {
-                            if !output.settle(control, snapshot, &attempt, true, first_attachments.take()).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
-                            next_text = true;
+                            Err(StepRefusal::Storage(error)) => return Err(error),
                         }
-                        if paint_text && next_text {
-                            if !reserve_next_text(control, snapshot, &attempt).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
-                            live = Some(control.admit_live_stream(&snapshot.thread, &attempt, None).await);
-                            next_text = false;
-                        }
-                        output.advance(held, update, if paint_text { live.as_ref() } else { None });
-                        if output.tools_complete() {
-                            if !output.settle(control, snapshot, &attempt, false, first_attachments.take()).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
-                            next_text = true;
-                        }
-                        Ok(json!({"kind":"accepted"}))
                     } else {
                         Err(conflict("Agent Turn is not admitted"))
                     }
                 }
                 TurnCall::Finish(operation, outcome, session, usage, reason, selection, fresh) => {
-                    if live.is_none() {
+                    if steps.is_none() {
                         Err(conflict("Agent Turn is not admitted"))
                     } else if cancel.is_cancelled() {
                         if outcome != Outcome::Cancelled {
@@ -629,16 +692,16 @@ pub(super) async fn drive(
                     } else {
                         let _config = control.config_write.lock().await;
                         control.require_agent_generation(connection, &generation)?;
-                        match output.plan(StepInput::Finish) {
-                            Ok(StepAdvance::Finish { close_text: true }) => {
-                                if !output.settle(control, snapshot, &attempt, true, first_attachments.take()).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
-                            }
-                            Ok(StepAdvance::Finish { close_text: false }) => {}
-                            Ok(StepAdvance::Append { .. }) | Err(StepRefusal::Invalid(_)) => unreachable!(),
+                        let steps = steps.as_mut().expect("admitted Turn");
+                        match steps.apply(StepInput::Finish).await {
+                            Ok(true) => {}
+                            Ok(false) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                            Err(StepRefusal::Invalid(_)) => unreachable!(),
                             Err(StepRefusal::Recover(error)) => {
                                 let _ = reply.send(Err(error.clone()));
                                 return recover(control, snapshot, error, Some(attempt.clone())).await;
                             }
+                            Err(StepRefusal::Storage(error)) => return Err(error),
                         }
                         let mut raw = json!({"id":attempt,"status":"completed","output":[]});
                         if let Some(usage) = usage {
@@ -651,7 +714,7 @@ pub(super) async fn drive(
                             had_continuity,
                             backend_session: session.clone().map(|reference| crate::config::AgentSession::bind(connection, &generation.definition, reference)),
                         };
-                        match adoption::finish_delegated_steps(control, snapshot, &attempt, finish, raw, first_attachments.take()).await
+                        match adoption::finish_delegated_steps(control, snapshot, &attempt, finish, raw, steps.attachments.clone()).await
                         {
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
