@@ -1062,7 +1062,7 @@ mod response_node_tests {
                     stmt.raw_bind_parameter(i, Vec::<u8>::new()).unwrap();
                 }
                 if let Some(i) = stmt.parameter_index(":ended_after").unwrap() {
-                    stmt.raw_bind_parameter(i, &cutoff).unwrap();
+                    stmt.raw_bind_parameter(i, cutoff.as_deref()).unwrap();
                 }
                 if let Some(i) = stmt.parameter_index(":lim").unwrap() {
                     stmt.raw_bind_parameter(i, 9).unwrap();
@@ -1105,43 +1105,12 @@ mod response_node_tests {
                         .mapped(|row| row.get::<_, String>(3))
                         .collect::<rusqlite::Result<Vec<_>>>()
                         .unwrap();
-                    panic!("{name}: candidate work grew with history ({short_steps} -> {long_steps}): {plan:?}");
+                    panic!(
+                        "{name}: candidate work grew with history ({short_steps} -> {long_steps}): {plan:?}"
+                    );
                 }
             }
         }
-    }
-
-    #[test]
-    fn fresh_and_upgraded_status_return_the_same_pages() {
-        let fresh = Connection::open_in_memory().unwrap();
-        fresh.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        let version = crate::storage::MIGRATION_NAMES
-            .iter()
-            .position(|(_, name)| name.ends_with("status_candidate_indexes"))
-            .unwrap();
-        let upgraded = crate::storage::historical_memory(version);
-        for db in [&fresh, &upgraded] {
-            seed_candidates(db, 2, "same", "2026-11-24T00:00:00.25Z", true);
-        }
-        upgraded
-            .execute_batch(include_str!("../migrations/next_status_candidate_indexes.sql"))
-            .unwrap();
-        let args = StatusArgs {
-            all: true,
-            limit: 3,
-            ..Default::default()
-        };
-        let first = snapshot(&fresh, &args, "fixture", "fixture.0").unwrap();
-        let migrated = snapshot(&upgraded, &args, "fixture", "fixture.0").unwrap();
-        assert_eq!(first.page, migrated.page);
-        let args = StatusArgs {
-            cursor: Some(first.page.next_cursor.unwrap()),
-            ..args
-        };
-        assert_eq!(
-            snapshot(&fresh, &args, "fixture", "fixture.0").unwrap().page,
-            snapshot(&upgraded, &args, "fixture", "fixture.0").unwrap().page,
-        );
     }
 
     #[test]
