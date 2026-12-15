@@ -25,5 +25,5 @@ CREATE TABLE branch_mark(
  thread_id TEXT NOT NULL REFERENCES thread(id), node_id TEXT NOT NULL,
  children INTEGER NOT NULL CHECK(children>=0), own INTEGER NOT NULL CHECK(own IN (0,1)),
  PRIMARY KEY(thread_id,node_id)) WITHOUT ROWID;
-INSERT INTO schema_migration(version,name) VALUES(97,'next_branch_read_keys');
+INSERT INTO schema_migration(version,name) VALUES(97,'0097_branch_read_keys');
 PRAGMA user_version=97;

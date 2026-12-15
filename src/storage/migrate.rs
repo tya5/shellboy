@@ -508,7 +508,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 97,
-        sql: include_str!("../../migrations/next_branch_read_keys.sql"),
+        sql: include_str!("../../migrations/0097_branch_read_keys.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
 ];
@@ -590,7 +590,7 @@ pub(super) fn run(
             {
                 attachment_source_hash::backfill(&transaction)?;
             }
-            if super::MIGRATION_NAMES.contains(&(migration.version, "next_branch_read_keys")) {
+            if super::MIGRATION_NAMES.contains(&(migration.version, "0097_branch_read_keys")) {
                 branch_divergence::backfill(&transaction)?;
             }
             if migration.rebuilds_tables() {
