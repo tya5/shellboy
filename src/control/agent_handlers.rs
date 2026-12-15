@@ -619,7 +619,7 @@ impl Control {
         tokio::spawn(async move {
             let status = tokio::select! {
                 biased;
-                _ = terminal.wait_for(Option::is_some) => {
+                () = async { let _ = terminal.wait_for(Option::is_some).await; } => {
                     control.retire_stale_check_slot(&check_slot).await;
                     return;
                 },
