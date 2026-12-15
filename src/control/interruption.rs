@@ -1027,7 +1027,7 @@ mod tool_snapshot_tests {
             INSERT INTO run(id,thread_id,state,created_at,ended_at,stop_reason) VALUES('r','t','stopped','before','before',NULL);
             INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','stopped','before');
             INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at) VALUES('conversation',(SELECT thread_id FROM turn WHERE id='u'),'a','u',0,0,'p','m',0,'completed','{}','before');
-            INSERT INTO tool_group VALUES('g','a','u','running','before');
+            INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES('g','a','u','running','before');
             INSERT INTO tool_call VALUES('g','not-started',0,'shell','{"command":"private command"}','pending',NULL);
             INSERT INTO tool_call VALUES('g','uncertain',1,'shell','{}','running','s');
             INSERT INTO tool_call VALUES('g','saved',2,'shell','{}','completed',NULL);
@@ -1035,12 +1035,12 @@ mod tool_snapshot_tests {
             INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at) VALUES('s','r','u','s','stopped','/','{}','UTF-8','UTF-8','closed','before');
             INSERT INTO node(id,kind,created_at,payload_json) VALUES('result','tool_result','before','{}');
             INSERT INTO tool_result VALUES('g','saved','result','completed');
-            INSERT INTO tool_group VALUES('done','a','u','completed','before');
+            INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES('done','a','u','completed','before');
             INSERT INTO tool_call VALUES('done','finished',0,'shell','{}','completed',NULL);
             INSERT INTO node(id,kind,created_at,payload_json) VALUES('done-result','tool_result','before','{}');
             INSERT INTO tool_result VALUES('done','finished','done-result','completed');
             WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<256)
-                INSERT INTO tool_group SELECT printf('bulk-%03d',x),'a','u','completed','before' FROM n;
+                INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) SELECT printf('bulk-%03d',x),'a','u','completed','before' FROM n;
             INSERT INTO tool_call SELECT id,'finished',0,'shell','{}','completed',NULL FROM tool_group WHERE id GLOB 'bulk-*';
             INSERT INTO node(id,kind,created_at,payload_json) SELECT 'bulk-result-'||id,'tool_result','before','{}' FROM tool_group WHERE id GLOB 'bulk-*';
             INSERT INTO tool_result SELECT id,'finished','bulk-result-'||id,'completed' FROM tool_group WHERE id GLOB 'bulk-*';
