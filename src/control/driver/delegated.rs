@@ -548,7 +548,7 @@ pub(super) async fn drive(
         terminal: terminal.clone(),
     };
     let mut completion = match control
-        .publish_agent_turn(&slot, generation.clone(), lane)
+        .publish_agent_turn(&slot, snapshot.profile_revision, generation.clone(), lane)
         .await
     {
         Ok(completion) => completion,
