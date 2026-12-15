@@ -490,14 +490,39 @@ async fn branch_modes_hold_over_ipc() {
         repeated["marks"],
         serde_json::json!([{"node_id": "n3", "alternatives_count": 1, "role": "child"}])
     );
-    let over = call(branches(
-        Some((0..201).map(|i| format!("n{i}")).collect()),
-        None,
-    ))
-    .await;
-    assert_eq!(over.error.unwrap().code, ErrorCode::InvalidArgument);
-    let cursor = call(branches(Some(vec!["n3".into()]), Some("token".into()))).await;
-    assert_eq!(cursor.error.unwrap().code, ErrorCode::InvalidArgument);
+    // The typed IPC client validates before sending a frame. Send the invalid
+    // commands directly so this also exercises the owner's wire admission.
+    let endpoint: Value =
+        serde_json::from_slice(&std::fs::read(data.join("endpoint.json")).unwrap()).unwrap();
+    let address = endpoint["address"].as_str().unwrap();
+    for command in [
+        branches(Some((0..201).map(|i| format!("n{i}")).collect()), None),
+        branches(Some(vec!["n3".into()]), Some("token".into())),
+    ] {
+        use shellboy::protocol::{PROTOCOL_VERSION, Response, read_frame, write_frame};
+        crate::test_watchdog::watchdog("native Branches admission", async {
+            #[cfg(unix)]
+            let mut stream = tokio::net::UnixStream::connect(address).await.unwrap();
+            #[cfg(windows)]
+            let mut stream = tokio::net::windows::named_pipe::ClientOptions::new()
+                .open(address)
+                .unwrap();
+            write_frame(
+                &mut stream,
+                &serde_json::json!({"protocol_version": PROTOCOL_VERSION}),
+            )
+            .await
+            .unwrap();
+            let _: ipc::Welcome = read_frame(&mut stream).await.unwrap().unwrap();
+            let request = Request::new("invalid-branches", command);
+            write_frame(&mut stream, &request).await.unwrap();
+            let response: Response<Value> = read_frame(&mut stream).await.unwrap().unwrap();
+            assert_eq!(response.operation_id, request.operation_id);
+            assert_eq!(response.error.unwrap().code, ErrorCode::InvalidArgument);
+        })
+        .await
+        .unwrap();
+    }
 
     server.shutdown().await.unwrap();
     serve.await.unwrap();
