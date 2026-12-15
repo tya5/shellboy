@@ -40,9 +40,20 @@ pub(super) fn scan(db: &Connection, node: &str) -> Result<Links, ApiError> {
     // for an admitted attempt. Result candidates are independent of request candidates.
     let (mut outputs, mut groups, mut calls, mut results) =
         (CANDIDATES, CANDIDATES, CANDIDATES, CANDIDATES);
-    let attempts: BTreeSet<String> = candidates(db,
-        "SELECT attempt_id FROM output_item INDEXED BY output_item_node WHERE node_id=?1 ORDER BY rowid LIMIT ?2",
-        node, &mut outputs, &mut exact, |r| r.get(0))?.into_iter().collect();
+    let attempts: BTreeSet<String> = candidates(
+        db,
+        concat!(
+            "SELECT attempt_id FROM output_item INDEXED BY output_item_node WHERE node_id=?1 AND ",
+            crate::history::tool_request_item!(),
+            " ORDER BY rowid LIMIT ?2"
+        ),
+        node,
+        &mut outputs,
+        &mut exact,
+        |r| r.get(0),
+    )?
+    .into_iter()
+    .collect();
     let mut keys: BTreeSet<(String, String)> = candidates(db,
         "SELECT group_id,call_id FROM tool_result INDEXED BY tool_result_node WHERE node_id=?1 ORDER BY rowid LIMIT ?2",
         node, &mut results, &mut exact, |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect();
@@ -95,7 +106,11 @@ pub(super) fn scan(db: &Connection, node: &str) -> Result<Links, ApiError> {
         let mut remaining = CANDIDATES;
         let nodes: BTreeSet<String> = candidates::<Option<String>>(
             db,
-            "SELECT node_id FROM output_item WHERE attempt_id=?1 ORDER BY ordinal LIMIT ?2",
+            concat!(
+                "SELECT node_id FROM output_item WHERE attempt_id=?1 AND ",
+                crate::history::tool_request_item!(),
+                " ORDER BY ordinal LIMIT ?2"
+            ),
             &attempt,
             &mut remaining,
             &mut complete,

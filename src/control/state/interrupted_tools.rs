@@ -81,7 +81,7 @@ pub(crate) fn repair_interrupted_tool_groups(
                 if !matches!(state.as_str(), "running" | "completed") {
                     return Err(RepairError::Structural(ToolRepairReason::UnknownGroupState));
                 }
-                let bad_cursor: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM output_item o JOIN thread_path p ON p.node_id=o.node_id JOIN thread t ON t.id=p.thread_id WHERE o.attempt_id=?1 AND o.item_type='function_call' AND t.deleted_at IS NULL AND t.cursor_node_id IS NOT (SELECT tail.node_id FROM thread_path tail WHERE tail.thread_id=t.id ORDER BY tail.ordinal DESC LIMIT 1))", [&attempt], |r|r.get(0))?;
+                let bad_cursor: bool = tx.query_row(concat!("SELECT EXISTS(SELECT 1 FROM output_item o JOIN thread_path p ON p.node_id=o.node_id JOIN thread t ON t.id=p.thread_id WHERE o.attempt_id=?1 AND ", crate::history::tool_request_item!("o"), " AND t.deleted_at IS NULL AND t.cursor_node_id IS NOT (SELECT tail.node_id FROM thread_path tail WHERE tail.thread_id=t.id ORDER BY tail.ordinal DESC LIMIT 1))"), [&attempt], |r|r.get(0))?;
                 if bad_cursor {
                     return Err(RepairError::Structural(ToolRepairReason::CursorMismatch));
                 }
@@ -132,12 +132,18 @@ fn collected_source_group(
     if !owner_deleted {
         return Ok(false);
     }
-    let invalid: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM output_item o LEFT JOIN node n ON n.id=o.node_id WHERE o.attempt_id=?1 AND o.item_type='function_call' AND NOT COALESCE(n.payload_json IS NULL AND n.deleted_reason='thread_deleted_unreachable' AND json_extract(o.payload_json,'$.type')='shellboy_tombstone' AND json_extract(o.payload_json,'$.reason')='thread_deleted_unreachable' AND json_extract(o.payload_json,'$.node_id')=o.node_id,0))", [attempt], |r|r.get(0))?;
+    let invalid: bool = tx.query_row(concat!("SELECT EXISTS(SELECT 1 FROM output_item o LEFT JOIN node n ON n.id=o.node_id WHERE o.attempt_id=?1 AND ", crate::history::tool_request_item!("o"), " AND NOT COALESCE(n.payload_json IS NULL AND n.deleted_reason='thread_deleted_unreachable' AND json_extract(o.payload_json,'$.type')='shellboy_tombstone' AND json_extract(o.payload_json,'$.reason')='thread_deleted_unreachable' AND json_extract(o.payload_json,'$.node_id')=o.node_id,0))"), [attempt], |r|r.get(0))?;
     if invalid {
         return Ok(false);
     }
-    let sources = tx.prepare_cached("SELECT DISTINCT node_id FROM output_item WHERE attempt_id=?1 AND item_type='function_call' LIMIT 2")?
-        .query_map([attempt], |r|r.get::<_,Option<String>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let sources = tx
+        .prepare_cached(concat!(
+            "SELECT DISTINCT node_id FROM output_item WHERE attempt_id=?1 AND ",
+            crate::history::tool_request_item!(),
+            " LIMIT 2"
+        ))?
+        .query_map([attempt], |r| r.get::<_, Option<String>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let [Some(source)] = sources.as_slice() else {
         return Ok(false);
     };
@@ -165,7 +171,18 @@ fn repair_calls(
                 return Err(RepairError::Structural(ToolRepairReason::UnknownCallState));
             }
             if saved_result.is_none() {
-                let source: Option<String> = tx.query_row("SELECT node_id FROM output_item WHERE attempt_id=?1 AND item_type='function_call' AND json_extract(payload_json,'$.call_id')=?2", params![attempt,call], |r|r.get::<_,Option<String>>(0)).optional()?.flatten();
+                let source: Option<String> = tx
+                    .query_row(
+                        concat!(
+                            "SELECT node_id FROM output_item WHERE attempt_id=?1 AND ",
+                            crate::history::tool_request_item!(),
+                            " AND json_extract(payload_json,'$.call_id')=?2"
+                        ),
+                        params![attempt, call],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .optional()?
+                    .flatten();
                 if source.is_none() {
                     return Err(RepairError::Structural(ToolRepairReason::MissingCallSource));
                 }
@@ -222,7 +239,14 @@ fn splice_results(
     if !any_new {
         return Ok(());
     }
-    let sources = tx.prepare_cached("SELECT DISTINCT node_id FROM output_item WHERE attempt_id=?1 AND item_type='function_call' AND node_id IS NOT NULL LIMIT 2")?.query_map([attempt], |r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let sources = tx
+        .prepare_cached(concat!(
+            "SELECT DISTINCT node_id FROM output_item WHERE attempt_id=?1 AND ",
+            crate::history::tool_request_item!(),
+            " AND node_id IS NOT NULL LIMIT 2"
+        ))?
+        .query_map([attempt], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let [source] = sources.as_slice() else {
         return Err(RepairError::Structural(
             ToolRepairReason::AmbiguousCallSource,

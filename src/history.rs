@@ -5,6 +5,20 @@ use std::collections::HashSet;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 
+/// The one rule for every ledger reader that resolves a tool request (#661):
+/// the request node of an attempt's calls is the row owning its
+/// `function_call` ledger items. A display row (the painted reply) can own
+/// other ledger items of the same attempt and is never a request node.
+macro_rules! tool_request_item {
+    () => {
+        "item_type='function_call'"
+    };
+    ($alias:literal) => {
+        concat!($alias, ".item_type='function_call'")
+    };
+}
+pub(crate) use tool_request_item;
+
 mod append;
 pub use append::append_existing_nodes;
 pub(crate) mod export;
@@ -744,11 +758,16 @@ fn validate_group_boundary(
 
 // A request node can contain many output items and calls. EXISTS preserves one
 // history row, and the validated ledger relation never reads IDs from text.
-const EXECUTION_RELATION: &str = "FROM (SELECT c.group_id,c.call_id FROM output_item o JOIN tool_group g ON g.attempt_id=o.attempt_id JOIN tool_call c ON c.group_id=g.id WHERE o.node_id=?1 UNION SELECT tr.group_id,tr.call_id FROM tool_result tr WHERE tr.node_id=?1) links JOIN tool_call c ON c.group_id=links.group_id AND c.call_id=links.call_id JOIN tool_group g ON g.id=c.group_id JOIN turn u ON u.id=g.turn_id JOIN shell_execution s ON s.id=c.operation_id AND s.turn_id=g.turn_id AND s.owner_run_id=u.run_id WHERE 1";
+const EXECUTION_RELATION: &str = concat!(
+    "FROM (SELECT c.group_id,c.call_id FROM output_item o JOIN tool_group g ON g.attempt_id=o.attempt_id JOIN tool_call c ON c.group_id=g.id WHERE o.node_id=?1 AND ",
+    tool_request_item!("o"),
+    " UNION SELECT tr.group_id,tr.call_id FROM tool_result tr WHERE tr.node_id=?1) links JOIN tool_call c ON c.group_id=links.group_id AND c.call_id=links.call_id JOIN tool_group g ON g.id=c.group_id JOIN turn u ON u.id=g.turn_id JOIN shell_execution s ON s.id=c.operation_id AND s.turn_id=g.turn_id AND s.owner_run_id=u.run_id WHERE 1"
+);
 #[doc(hidden)]
 pub fn execution_links_statement_for_tests() -> String {
     format!(
-        "SELECT c.group_id,c.call_id,c.ordinal,c.state,s.id,s.state,s.cwd,substr(COALESCE(json_extract(s.shell_json,'$.command'),''),1,81),(SELECT tr.node_id FROM tool_result tr WHERE tr.group_id=c.group_id AND tr.call_id=c.call_id),(SELECT CASE WHEN COUNT(DISTINCT o.node_id)=1 THEN MIN(o.node_id) END FROM output_item o WHERE o.attempt_id=g.attempt_id),CASE WHEN json_valid(s.shell_json) THEN CASE WHEN json_type(s.shell_json,'$.description')='text' THEN substr(json_extract(s.shell_json,'$.description'),1,80) END END {EXECUTION_RELATION} ORDER BY g.rowid,c.ordinal LIMIT 8"
+        "SELECT c.group_id,c.call_id,c.ordinal,c.state,s.id,s.state,s.cwd,substr(COALESCE(json_extract(s.shell_json,'$.command'),''),1,81),(SELECT tr.node_id FROM tool_result tr WHERE tr.group_id=c.group_id AND tr.call_id=c.call_id),(SELECT CASE WHEN COUNT(DISTINCT o.node_id)=1 THEN MIN(o.node_id) END FROM output_item o WHERE o.attempt_id=g.attempt_id AND {request}),CASE WHEN json_valid(s.shell_json) THEN CASE WHEN json_type(s.shell_json,'$.description')='text' THEN substr(json_extract(s.shell_json,'$.description'),1,80) END END {EXECUTION_RELATION} ORDER BY g.rowid,c.ordinal LIMIT 8",
+        request = tool_request_item!("o"),
     )
 }
 fn execution_links(
