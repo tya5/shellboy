@@ -24,6 +24,7 @@ pub mod json_pointer;
 pub mod layer;
 pub mod notification;
 pub mod origin;
+pub mod outputs_reply;
 pub mod payload;
 pub mod plain_text;
 pub mod receipt;
