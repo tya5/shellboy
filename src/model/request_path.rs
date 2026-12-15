@@ -460,26 +460,6 @@ pub(crate) fn admit_attempt(
     Ok(())
 }
 
-pub(crate) async fn resolve_rate_reservation(
-    client: &super::http::HttpModelClient,
-    reservation: Result<super::http::RateReservation, ModelError>,
-    cancel: &CancellationToken,
-    bypass: UsageLimitAdmission,
-) -> Result<(RateAdmission, u64), ModelError> {
-    use super::http::RateReservation;
-    match reservation? {
-        RateReservation::Ready(lease) => Ok((lease, 0)),
-        RateReservation::Waiting(waiter) => {
-            let start = tokio::time::Instant::now();
-            let admission = client.wait_rate_admission(waiter, cancel, bypass).await?;
-            Ok((
-                admission,
-                start.elapsed().as_millis().min(u64::MAX as u128) as u64,
-            ))
-        }
-    }
-}
-
 pub(crate) type Qualify = Box<
     dyn FnOnce(&rusqlite::Transaction<'_>, &mut AttemptAdmission) -> Result<bool, StorageError>
         + Send,
@@ -610,11 +590,13 @@ pub(crate) async fn execute_request<C: RequestCaller>(
             UsageLimitAdmission::Scheduled,
         );
         let reservation = scope.client.reserve_rate_admission(bypass);
-        let waited = !matches!(&reservation, Ok(RateReservation::Ready(_)));
+        let waited = matches!(&reservation, Ok(RateReservation::Waiting(_)));
         if waited {
             caller.release_pins();
         }
-        let wait = resolve_rate_reservation(scope.client, reservation, cancel, bypass);
+        let wait = scope
+            .client
+            .resolve_rate_reservation(reservation, cancel, bypass);
         let rate = if waited {
             let Some(result) = caller.pause(cancel, wait).await else {
                 return Ok(Execution::InputChanged);

@@ -95,35 +95,37 @@ fn object(error: &Value, now: DateTime<Utc>) -> Option<UsageLimit> {
         locally_blocked: false,
     })
 }
-pub(crate) fn retry_after_header(text: &str, now: DateTime<Utc>) -> Option<UsageLimit> {
+pub(crate) fn parse_retry_after(
+    text: &str,
+    now: DateTime<Utc>,
+) -> Option<(std::time::Duration, Option<UsageLimit>)> {
+    use std::time::Duration;
     let text = text.trim();
-    let at = if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
-        let seconds = text.parse::<i64>().ok()?;
-        if seconds <= 600 {
-            return None;
-        }
-        DateTime::from_timestamp(
-            now.timestamp()
-                .checked_add(seconds)?
-                .checked_add(i64::from(now.timestamp_subsec_nanos() > 0))?,
-            0,
-        )?
+    let (delay, reset) = if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
+        // Preserve oversized delays for transport rather than retrying early.
+        let seconds = text.parse::<u64>().unwrap_or(u64::MAX);
+        let reset = i64::try_from(seconds)
+            .ok()
+            .and_then(|seconds| now.timestamp().checked_add(seconds))
+            .and_then(|at| at.checked_add(i64::from(now.timestamp_subsec_nanos() > 0)))
+            .and_then(|at| DateTime::from_timestamp(at, 0));
+        (Duration::from_secs(seconds), reset)
     } else {
         let at = DateTime::parse_from_rfc2822(text).ok()?.with_timezone(&Utc);
-        if at.signed_duration_since(now) <= chrono::Duration::seconds(600) {
-            return None;
-        }
-        at
+        (
+            at.signed_duration_since(now).to_std().unwrap_or_default(),
+            Some(at),
+        )
     };
-    if at.year() > 9999 {
-        return None;
-    }
-    Some(UsageLimit {
-        kind: LimitKind::RateLimitRetryAfter,
-        resets_at: at.timestamp(),
-        limit_window_minutes: None,
-        locally_blocked: false,
-    })
+    let quota = reset
+        .filter(|at| delay > Duration::from_secs(600) && at.year() <= 9999)
+        .map(|at| UsageLimit {
+            kind: LimitKind::RateLimitRetryAfter,
+            resets_at: at.timestamp(),
+            limit_window_minutes: None,
+            locally_blocked: false,
+        });
+    Some((delay, quota))
 }
 pub(crate) fn details(fact: &UsageLimit) -> Value {
     let mut value = serde_json::to_value(fact).expect("fixed facts serialize");
@@ -249,11 +251,16 @@ mod tests {
             .is_some()
         );
         assert_eq!(
-            retry_after_header("601", now).unwrap().resets_at,
+            parse_retry_after("601", now).unwrap().1.unwrap().resets_at,
             now.timestamp() + 601
         );
-        assert!(retry_after_header("600", now).is_none());
-        assert!(retry_after_header("999999999999999999999", now).is_none());
+        assert!(parse_retry_after("600", now).unwrap().1.is_none());
+        assert!(
+            parse_retry_after("999999999999999999999", now)
+                .unwrap()
+                .1
+                .is_none()
+        );
         let fractional = now + chrono::Duration::milliseconds(500);
         assert!(
             parse(
@@ -272,11 +279,18 @@ mod tests {
             now.timestamp() + 2
         );
         assert_eq!(
-            retry_after_header("601", fractional).unwrap().resets_at,
+            parse_retry_after("601", fractional)
+                .unwrap()
+                .1
+                .unwrap()
+                .resets_at,
             now.timestamp() + 602
         );
         assert!(text("litellm.RateLimitErrorExample {}", now).is_none());
         let date = (now + chrono::Duration::seconds(3600)).to_rfc2822();
-        assert_eq!(retry_after_header(&date, now).unwrap().resets_at, at);
+        assert_eq!(
+            parse_retry_after(&date, now).unwrap().1.unwrap().resets_at,
+            at
+        );
     }
 }

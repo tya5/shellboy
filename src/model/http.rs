@@ -260,7 +260,26 @@ impl HttpModelClient {
         })
     }
 
-    pub(crate) async fn wait_rate_admission(
+    pub(crate) async fn resolve_rate_reservation(
+        &self,
+        reservation: Result<RateReservation, ModelError>,
+        cancel: &CancellationToken,
+        bypass: UsageLimitAdmission,
+    ) -> Result<(RateAdmission, u64), ModelError> {
+        match reservation? {
+            RateReservation::Ready(lease) => Ok((lease, 0)),
+            RateReservation::Waiting(waiter) => {
+                let start = tokio::time::Instant::now();
+                let admission = self.wait_rate_admission(waiter, cancel, bypass).await?;
+                Ok((
+                    admission,
+                    start.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                ))
+            }
+        }
+    }
+
+    async fn wait_rate_admission(
         &self,
         waiter: rate_gate::Waiter,
         cancel: &CancellationToken,

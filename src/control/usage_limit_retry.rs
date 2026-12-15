@@ -3,6 +3,7 @@ use chrono::{DateTime, Datelike, Utc};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
+const HUMAN_GENERATION: &str = "human_retry_generation";
 const CONSUMED: &str = "consumed_usage_limit_reset";
 
 pub(super) fn reset(reason: &Value) -> Option<DateTime<Utc>> {
@@ -27,9 +28,35 @@ pub(super) fn admitted_metadata(
         metadata.insert(CONSUMED.into(), at.into());
     }
     if let Some(generation) = human_generation {
-        metadata.insert("human_retry_generation".into(), generation.into());
+        metadata.insert(HUMAN_GENERATION.into(), generation.into());
     }
     (!metadata.is_empty()).then(|| Value::Object(metadata).to_string())
+}
+
+pub(super) fn is_human_retry(raw: Option<&str>, generation: i64) -> bool {
+    raw.and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .is_some_and(|value| value[HUMAN_GENERATION].as_i64() == Some(generation))
+}
+
+pub(super) fn end_human_retry(
+    db: &Connection,
+    turn: &str,
+    generation: i64,
+) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE turn SET recovery_reason_json=NULLIF(json_remove(recovery_reason_json,?3),'{}') WHERE id=?1 AND generation=?2",
+        rusqlite::params![turn, generation, format!("$.{HUMAN_GENERATION}")],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn is_retry_metadata_only(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        !object.is_empty()
+            && object
+                .keys()
+                .all(|key| matches!(key.as_str(), CONSUMED | HUMAN_GENERATION))
+    })
 }
 
 pub(super) fn mark_consumed(reason: &mut Value, at: i64) {
@@ -125,8 +152,7 @@ pub(super) fn retained_reset(db: &Connection, turn: &str) -> rusqlite::Result<Op
 
 pub(super) fn public_reason(reason: Option<String>) -> Option<String> {
     reason.filter(|text| {
-        !serde_json::from_str::<Value>(text)
-            .is_ok_and(|value| crate::context::is_retry_metadata_only(&value))
+        !serde_json::from_str::<Value>(text).is_ok_and(|value| is_retry_metadata_only(&value))
     })
 }
 
