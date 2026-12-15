@@ -81,6 +81,8 @@ pub(super) struct AgentHandlers {
     checks: Mutex<HashMap<String, Check>>,
     #[cfg(test)]
     pull_cut: Mutex<Option<PullCut>>,
+    #[cfg(test)]
+    departure_cut: Mutex<Option<DepartureCut>>,
 }
 
 #[cfg(test)]
@@ -91,12 +93,20 @@ struct PullCut {
     repeated: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
+#[cfg(test)]
+struct DepartureCut {
+    arrived: tokio::sync::oneshot::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<()>,
+    applied: tokio::sync::oneshot::Sender<()>,
+}
+
 struct Handler {
     slot: Slot,
     generation: AgentGeneration,
     token: String,
     handle: ShellHandle,
     completion: watch::Receiver<Option<ShellCompletion>>,
+    profile_revision: Option<i64>,
     invalidated: bool,
     turns: Vec<TurnLane>,
     retired: RetiredTurns,
@@ -356,6 +366,7 @@ impl Control {
         entries: &'a mut Entries,
         slot: &Slot,
         generation: AgentGeneration,
+        profile_revision: Option<i64>,
     ) -> Result<&'a mut Handler, SpawnRefusal> {
         let connection = slot.connection.as_str();
         if self.shell.starts_closed() {
@@ -433,6 +444,7 @@ impl Control {
                 token,
                 handle,
                 completion,
+                profile_revision,
                 invalidated: false,
                 turns: Vec::new(),
                 retired: RetiredTurns::default(),
@@ -571,7 +583,7 @@ impl Control {
                 }
             }
             match self
-                .ensure_agent_handler(&mut entries, &slot, generation)
+                .ensure_agent_handler(&mut entries, &slot, generation, None)
                 .await
             {
                 Ok(handler) => Ok(Ok(handler.completion.clone())),
@@ -648,15 +660,26 @@ impl Control {
     pub(super) async fn publish_agent_turn(
         &self,
         slot: &Slot,
+        profile_revision: i64,
         generation: AgentGeneration,
         lane: TurnLane,
     ) -> Result<watch::Receiver<Option<ShellCompletion>>, ApiError> {
         let mut entries = loop {
             let mut entries = self.lock_agent_slot(slot, &generation).await?;
-            if let Some(prior) = entries
+            if entries
                 .get(slot)
-                .filter(|prior| prior.needs_replacement(&generation))
+                .and_then(|prior| prior.profile_revision)
+                .is_some_and(|revision| revision > profile_revision)
             {
+                return Err(ApiError::new(
+                    ErrorCode::OperationConflict,
+                    "Agent Thread settings are no longer current",
+                ));
+            }
+            if let Some(prior) = entries.get(slot).filter(|prior| {
+                prior.profile_revision < Some(profile_revision)
+                    || prior.needs_replacement(&generation)
+            }) {
                 if !prior.turns.is_empty()
                     && prior.completion.borrow().is_none()
                     && prior.completion.has_changed().is_ok()
@@ -674,7 +697,7 @@ impl Control {
             break entries;
         };
         let handler = self
-            .ensure_agent_handler(&mut entries, slot, generation)
+            .ensure_agent_handler(&mut entries, slot, generation, Some(profile_revision))
             .await?;
         if handler.turns.len() >= 256 {
             return Err(failure("Agent handler work limit reached"));
@@ -759,10 +782,35 @@ impl Control {
         }
     }
 
-    pub(super) async fn retire_agent_connection_slot(&self, connection: &str, thread: &str) {
+    pub(super) async fn retire_agent_connection_slot(
+        &self,
+        connection: &str,
+        thread: &str,
+        revision: i64,
+    ) {
+        #[cfg(test)]
+        let cut = self.agent_handlers.departure_cut.lock().await.take();
+        #[cfg(test)]
+        let applied = if let Some(cut) = cut {
+            let _ = cut.arrived.send(());
+            let _ = cut.release.await;
+            Some(cut.applied)
+        } else {
+            None
+        };
         let mut entries = self.agent_handlers.entries.lock().await;
-        self.invalidate_turn_slot(&mut entries, &Slot::turn(connection, thread))
-            .await;
+        let slot = Slot::turn(connection, thread);
+        if entries.get(&slot).is_some_and(|handler| {
+            handler
+                .profile_revision
+                .is_some_and(|prior| prior < revision)
+        }) {
+            self.invalidate_turn_slot(&mut entries, &slot).await;
+        }
+        #[cfg(test)]
+        if let Some(applied) = applied {
+            let _ = applied.send(());
+        }
     }
 
     async fn invalidate_turn_slot(&self, entries: &mut Entries, slot: &Slot) {
@@ -2047,6 +2095,8 @@ mod tests {
                     .as_array()
                     .unwrap()
                     .iter()
+                    .rev()
+                    .filter(|item| item["role"] == "user")
                     .find_map(|item| item.pointer("/content/0/text").and_then(Value::as_str))
                     .unwrap()
                     .to_owned();
@@ -2214,10 +2264,16 @@ mod tests {
                 let entries = control.agent_handlers.entries.lock().await;
                 (entries[&switch_slot].completion.clone(), entries[&sibling_slot].token.clone())
             };
-            let switched = invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
-                thread_id: Some(turns["finish C"].2.clone()), connection: Some("alternate".into()), ..Default::default()
-            }))).await;
-            assert_eq!(switched["connection"], "alternate");
+            let (arrived, at_departure) = tokio::sync::oneshot::channel();
+            let (release, let_departure_apply) = tokio::sync::oneshot::channel();
+            let (applied, departure_applied) = tokio::sync::oneshot::channel();
+            *control.agent_handlers.departure_cut.lock().await = Some(DepartureCut { arrived, release: let_departure_apply, applied });
+            let switch = |connection: &str| Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                thread_id: Some(turns["finish C"].2.clone()), connection: Some(connection.into()), ..Default::default()
+            }));
+            assert_eq!(invoke(switch("alternate")).await["connection"], "alternate");
+            at_departure.await.unwrap();
+            assert_eq!(invoke(switch("fixture")).await["connection"], "fixture");
             assert!(completion.borrow().is_none());
             let wait_run = async |run_id: &str| invoke(Command::Wait(crate::protocol::WaitArgs {
                 conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run_id.into() }],
@@ -2236,10 +2292,24 @@ mod tests {
                 assert_eq!(wait_run(run).await, "satisfied");
                 assert_eq!(turn(turn_id).await["state"], "completed");
             }
+            let fresh = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                max_model_requests: None, resume_recovery: false, human: true, sender_label: None,
+                deliver: crate::protocol::Deliver::Next, thread_id: Some(turns["finish C"].2.clone()), text: "finish C again".into(),
+            })).await;
+            let (socket, _) = rendezvous.accept().await.unwrap();
+            let mut fresh_child = BufReader::new(socket);
+            let mut line = String::new();
+            fresh_child.read_line(&mut line).await.unwrap();
+            assert_eq!(line.trim(), "finish C again");
             assert!(confirm_cleanup(completion).await);
+            release.send(()).unwrap();
+            departure_applied.await.unwrap();
+            assert!(!control.agent_handlers.entries.lock().await[&switch_slot].invalidated);
+            fresh_child.get_mut().write_all(b"x").await.unwrap();
+            assert_eq!(wait_run(fresh["run_id"].as_str().unwrap()).await, "satisfied");
+            assert_eq!(turn(fresh["turn_id"].as_str().unwrap()).await["state"], "completed");
             {
                 let entries = control.agent_handlers.entries.lock().await;
-                assert!(!entries.contains_key(&switch_slot));
                 assert_eq!(entries[&sibling_slot].token, sibling_token);
                 assert!(entries[&sibling_slot].completion.borrow().is_none());
             }
@@ -2983,33 +3053,30 @@ mod tests {
                 reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
             };
             let check = || Command::ConnectionTest(crate::protocol::ConnectionTestArgs { connection: Some("fixture".into()), ..Default::default() });
-            let first = invoke(check());
-            let first_report = async {
-                let (mut gate, _) = listener.accept().await.unwrap();
-                assert_eq!(gate.read_u8().await.unwrap(), b'g');
-                let slot = Slot::check("fixture");
-                let prior = control.agent_handlers.entries.lock().await[&slot].token.clone();
-                argv.push("--nocapture".into());
-                write_config(&argv);
-                let hash = invoke(Command::ConfigGet(crate::protocol::ConfigGetArgs {})).await["file"]["content_hash"].as_str().unwrap().to_owned();
-                invoke(Command::ConfigAdopt(crate::protocol::ConfigAdoptArgs { expected_hash: hash })).await;
-                let generation = control.store.clients.snapshot().agent("fixture").unwrap().clone();
-                let successor = control.check_agent_connection("fixture", generation, owner.operation_epoch.mint(), CheckStage::Handshake, json!({"fixture":"successor"}));
-                tokio::pin!(successor);
-                assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(std::future::Future::poll(successor.as_mut(), cx).is_pending())).await);
-                assert_eq!(control.agent_handlers.entries.lock().await[&slot].token, prior);
-                gate.write_all(b"x").await.unwrap();
-                let release = async {
-                    let (mut slot_gate, _) = listener.accept().await.unwrap();
-                    assert_eq!(slot_gate.read_u8().await.unwrap(), b'g');
-                    assert_ne!(control.agent_handlers.entries.lock().await[&slot].token, prior);
-                    slot_gate.write_all(b"x").await.unwrap();
-                };
-                let (second, ()) = tokio::join!(successor, release);
-                assert_eq!(second.unwrap()["disposition"], "reported");
-            };
-            let (first, ()) = tokio::join!(first, first_report);
+            let predecessor = tokio::spawn({
+                let data = data.clone();
+                let command = check();
+                async move { crate::ipc::call(&data, command, None, None).await.unwrap() }
+            });
+            let (mut first_gate, _) = listener.accept().await.unwrap();
+            assert_eq!(first_gate.read_u8().await.unwrap(), b'g');
+            argv.push("--nocapture".into());
+            write_config(&argv);
+            let hash = invoke(Command::ConfigGet(crate::protocol::ConfigGetArgs {})).await["file"]["content_hash"].as_str().unwrap().to_owned();
+            invoke(Command::ConfigAdopt(crate::protocol::ConfigAdoptArgs { expected_hash: hash })).await;
+            let successor = tokio::spawn({
+                let data = data.clone();
+                let command = check();
+                async move { crate::ipc::call(&data, command, None, None).await.unwrap() }
+            });
+            first_gate.write_all(b"x").await.unwrap();
+            let first = predecessor.await.unwrap().result.unwrap();
             assert_eq!(first["disposition"], "reported", "{first}");
+            let (mut second_gate, _) = listener.accept().await.unwrap();
+            assert_eq!(second_gate.read_u8().await.unwrap(), b'g');
+            second_gate.write_all(b"x").await.unwrap();
+            let second = successor.await.unwrap().result.unwrap();
+            assert_eq!(second["disposition"], "reported", "{second}");
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();

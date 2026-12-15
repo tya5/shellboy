@@ -1733,8 +1733,8 @@ impl Control {
                 .await;
             self.retire_agent_thread(&thread).await;
         }
-        if let Some((connection, thread)) = effects.departed_agent_slot {
-            self.retire_agent_connection_slot(&connection, &thread)
+        if let Some((connection, thread, revision)) = effects.departed_agent_slot {
+            self.retire_agent_connection_slot(&connection, &thread, revision)
                 .await;
         }
         for thread in effects.changed_threads {

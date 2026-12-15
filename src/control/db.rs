@@ -126,7 +126,7 @@ pub struct MutationResult {
     pub result: Value,
     /// Publish committed metadata without starting or resuming a driver.
     pub changed_threads: Vec<String>,
-    pub(super) departed_agent_slot: Option<(String, String)>,
+    pub(super) departed_agent_slot: Option<(String, String, i64)>,
     /// Additional keys affected by child membership, independent of driver effects.
     pub(super) summary_parents: Vec<String>,
     /// Notify a driver without interrupting its foreground shell/tool group.
@@ -2644,7 +2644,7 @@ impl Store {
             crate::compaction::a_state::scope_tx(tx, &id, profile, model)
                 .map_err(StorageError::into_api_error)?;
         }
-        tx.execute("UPDATE thread SET cwd=?2,profile_id=?3,backend_session=CASE WHEN profile_id<>?3 THEN NULL ELSE backend_session END,model_id=?4,effort=?5,detail_revision=detail_revision+(profile_id IS NOT ?3 OR model_id IS NOT ?4 OR effort IS NOT ?5),revision=revision+1,profile_revision=profile_revision+1,reasoning_epoch=reasoning_epoch+?6,updated_at=?7,title=COALESCE(?8,title) WHERE id=?1",params![id,cwd.to_string_lossy(),profile,model,effort,i64::from(changed),now,title]).map_err(sql_error)?;
+        let committed_revision: i64 = tx.query_row("UPDATE thread SET cwd=?2,profile_id=?3,backend_session=CASE WHEN profile_id<>?3 THEN NULL ELSE backend_session END,model_id=?4,effort=?5,detail_revision=detail_revision+(profile_id IS NOT ?3 OR model_id IS NOT ?4 OR effort IS NOT ?5),revision=revision+1,profile_revision=profile_revision+1,reasoning_epoch=reasoning_epoch+?6,updated_at=?7,title=COALESCE(?8,title) WHERE id=?1 RETURNING profile_revision",params![id,cwd.to_string_lossy(),profile,model,effort,i64::from(changed),now,title], |row| row.get(0)).map_err(sql_error)?;
         if let Some(path) = &args.agents {
             self.set_agents_tx(tx, &id, path, caller, now)?;
         }
@@ -2677,7 +2677,7 @@ impl Store {
                 .is_some_and(|connection| connection.agent.is_some());
         let mut result = MutationResult::value(after)?;
         if departed {
-            result.departed_agent_slot = Some((current.connection, id.clone()));
+            result.departed_agent_slot = Some((current.connection, id.clone(), committed_revision));
         }
         result.changed_threads.push(id.clone());
         if let Some(moved) = &moved {
