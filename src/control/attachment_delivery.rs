@@ -7,8 +7,18 @@ use rusqlite::{Transaction, params};
 const ELIGIBLE_PENDING: &str = "d.status IN ('accepted','held') AND ((d.status='accepted' AND d.target_run_id IS NULL) OR EXISTS(SELECT 1 FROM run r WHERE r.id=d.target_run_id AND r.thread_id=d.thread_id AND r.state='live')) AND NOT EXISTS(SELECT 1 FROM run origin_run WHERE d.status='held' AND json_extract(d.origin_json,'$.kind')='shell' AND origin_run.id=json_extract(d.origin_json,'$.run_id') AND origin_run.state NOT IN ('live','stopping') AND NOT EXISTS(SELECT 1 FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id JOIN tool_group g ON g.id=c.group_id WHERE s.id=json_extract(d.origin_json,'$.execution_id') AND g.state='completed'))";
 
 /// Freeze both destinations and operations produced by a stopping Run.
-pub fn hold_run_tx(tx: &Transaction<'_>, run: &str) -> Result<(), ApiError> {
-    tx.execute("UPDATE attachment_delivery SET status='held' WHERE status='accepted' AND (target_run_id=?1 OR (json_extract(origin_json,'$.kind')='shell' AND json_extract(origin_json,'$.run_id')=?1))",[run]).map_err(sql)?;
+pub(super) fn hold_run_tx(
+    tx: &Transaction<'_>,
+    run: &str,
+    outputs: &mut super::outputs::Batch,
+) -> Result<(), ApiError> {
+    let mut stmt = tx.prepare("UPDATE attachment_delivery SET status='held' WHERE status='accepted' AND (target_run_id=?1 OR (json_extract(origin_json,'$.kind')='shell' AND json_extract(origin_json,'$.run_id')=?1)) RETURNING thread_id,node_id").map_err(sql)?;
+    let mut rows = stmt.query([run]).map_err(sql)?;
+    while let Some(row) = rows.next().map_err(sql)? {
+        let thread: String = row.get(0).map_err(sql)?;
+        let node: String = row.get(1).map_err(sql)?;
+        outputs.source(tx, &thread, &node).map_err(sql)?;
+    }
     Ok(())
 }
 

@@ -2754,7 +2754,7 @@ mod tests {
             let run = stopped_run.clone();
             owner.db.call(move |db| {
                 let tx = db.transaction()?;
-                super::super::state::admit_run_stop_tx(&tx, &run, super::super::state::RunStopAdmission::Explicit { at: &super::super::state::now() })?;
+                super::super::state::admit_run_stop_tx(&tx, &run, super::super::state::RunStopAdmission::Explicit { at: &super::super::state::now() }, &mut Default::default())?;
                 tx.commit()?;
                 Ok(())
             }).await.unwrap();

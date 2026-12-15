@@ -1565,7 +1565,7 @@ impl ChangeClock {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn publish_terminal_with_outputs<'a>(
+    pub(crate) fn publish_terminal_with_outputs<'a>(
         &self,
         db: &rusqlite::Connection,
         threads: impl IntoIterator<Item = &'a str>,

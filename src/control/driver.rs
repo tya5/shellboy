@@ -1350,12 +1350,14 @@ async fn try_drain_and_stop(
                 .query_map([run_id], |row| Ok((row.get(0)?, row.get(1)?)))?
                 .collect::<Result<_, _>>()?;
             let mut commentary = Vec::new();
+            let mut outputs = super::outputs::Batch::default();
             let mut retired = Vec::new();
             for (run, thread) in &owned {
                 if super::state::admit_run_stop_tx(
                     &tx,
                     run,
                     super::state::RunStopAdmission::DriverDrain,
+                    &mut outputs,
                 )? {
                     retired.push(thread.as_str());
                 }
@@ -1368,7 +1370,7 @@ async fn try_drain_and_stop(
                 )?);
             }
             tx.commit()?;
-            reply_clock.publish_terminal(
+            reply_clock.publish_terminal_with_outputs(
                 db,
                 owned.iter().map(|(_, thread)| thread.as_str()),
                 None,
@@ -1379,6 +1381,7 @@ async fn try_drain_and_stop(
                 None,
                 None,
                 &retired,
+                Some(&outputs),
             );
             Ok(owned)
         })

@@ -259,6 +259,7 @@ impl Fixture {
                     &tx,
                     &run,
                     super::super::state::RunStopAdmission::Explicit { at: "stop" },
+                    &mut Default::default(),
                 )?;
                 tx.commit()?;
                 Ok(())
