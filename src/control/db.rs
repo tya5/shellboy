@@ -2112,6 +2112,7 @@ impl Store {
                 let mut result = if let Some(run) = args.recovery_run_id.as_deref() {
                     recovery_rewind_tx(tx, &id, run, args, &branch, now)?
                 } else {
+                    let mut outputs = super::outputs::Batch::default();
                     let value = history::rewind::rewind_thread(
                         tx,
                         &id,
@@ -2120,8 +2121,11 @@ impl Store {
                         args.dry_run,
                         &branch,
                         now,
+                        &mut outputs,
                     )?;
-                    MutationResult::value(value)?
+                    let mut result = MutationResult::value(value)?;
+                    result.outputs = outputs;
+                    result
                 };
                 let stored: String = tx
                     .query_row("SELECT title FROM thread WHERE id=?1", [&id], |r| r.get(0))
@@ -3558,6 +3562,7 @@ pub(crate) fn recovery_rewind_tx(
         false,
         branch,
         now,
+        &mut result.outputs,
     )?;
     result.result = serde_json::to_value(value)
         .map_err(|_| error(ErrorCode::InvalidState, "cannot encode rewind result"))?;

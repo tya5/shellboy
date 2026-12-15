@@ -14,14 +14,14 @@ struct Keys {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct Batch(BTreeMap<String, Keys>);
+pub(crate) struct Batch(BTreeMap<String, Keys>);
 
 impl Batch {
     pub(super) fn artifact(&mut self, thread: &str, id: String) {
         self.record(thread, id, true);
     }
 
-    pub(super) fn attachment(&mut self, thread: &str, id: String) {
+    pub(crate) fn attachment(&mut self, thread: &str, id: String) {
         self.record(thread, id, false);
     }
 
@@ -41,6 +41,16 @@ impl Batch {
                 ..Keys::default()
             };
         }
+    }
+
+    pub(crate) fn lose(&mut self, thread: &str) {
+        self.0.insert(
+            thread.into(),
+            Keys {
+                lost: true,
+                ..Keys::default()
+            },
+        );
     }
 
     pub(super) fn threads(&self) -> impl Iterator<Item = &str> {
