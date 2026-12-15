@@ -122,6 +122,10 @@ fn operation_result_schemas(
     result!("turn.interrupt", TurnInterruptResult);
     result!("wait", WaitResult);
     result!("events.wait", EventsWaitResult);
+    result!(
+        "outputs.window",
+        shellboy_protocol::outputs_reply::OutputsWindow
+    );
     opaque!("agent.turn.wait");
     opaque!("agent.turn.append");
     opaque!("agent.turn.finish");

@@ -1140,6 +1140,25 @@ audience; its cap is per page. Offers share rows by key and are pruned against
 the delivered page. Final bulk shutdown repair invalidates coverage at commit.
 No old state is captured and no membership edge is replayed.
 
+### Saved Outputs after-images (#698)
+
+`outputs.window` reads a bounded first window of each list and an event cursor
+at one writer-selected cut. `events.wait` with `outputs_thread_ids` requests
+saved Outputs coverage for exact Threads. A complete change contains typed
+artifact and attachment upserts or removals, including any row entering a full
+window because an item departed. Attachment deselection is an upsert; deleting
+the selection is a removal. The same saved projection supplies both the baseline
+and the event. Live path checks belong to the existing enriched detail read.
+
+The owner records explicit transaction-local effects, including rewind and
+managed-file retention. Retention resolves affected keys for armed exact-Thread
+readers only, by bounded indexed lookups. The key budget is the existing
+`MAX_EVENT_CHANGES`. If the unit or encoded frame budget cannot prove and carry
+every required row, the owner reports Outputs coverage loss for that scope;
+it never labels a partial delta complete. Loss, a gap, and reconnect each require
+one bounded window read. Keep the last shown content until that read commits.
+Covered changes require no list read. There is no replay cache or separate clock.
+
 ### Selected History after-images (#642 slice 1)
 
 The Studio follow-tail path uses the same ordered `events.wait` publication as
