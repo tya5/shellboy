@@ -562,7 +562,7 @@ fn page_marks(
             }
             let marks = stored
                 .query_map(
-                    params![thread, span.first_ordinal, span.last_ordinal],
+                    params![thread, span.first_ordinal as i64, span.last_ordinal as i64],
                     |r| {
                         let children: u32 = r.get(1)?;
                         let own: bool = r.get(2)?;
