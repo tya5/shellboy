@@ -31,7 +31,7 @@ pub(crate) mod submission_retention;
 #[cfg(test)]
 mod thread_settings_tests;
 mod turn_interrupt;
-mod usage_limit_retry;
+pub(crate) mod usage_limit_retry;
 pub use foreground::ForegroundRelease;
 
 fn background_refusal(reason: &'static str) -> ApiError {

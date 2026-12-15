@@ -34,20 +34,9 @@ pub(crate) fn prepare_reason(raw: Option<&str>) -> Result<Option<Value>> {
                 .map_err(|_| ApiError::new(ErrorCode::InvalidState, "invalid saved context reason"))
         })
         .transpose()?;
-    Ok(parsed.filter(|value| !value.is_null() && !is_retry_metadata_only(value)))
-}
-
-// Private retry admission metadata is not a recovery reason.
-pub(crate) fn is_retry_metadata_only(value: &Value) -> bool {
-    value.as_object().is_some_and(|object| {
-        !object.is_empty()
-            && object.keys().all(|key| {
-                matches!(
-                    key.as_str(),
-                    "consumed_usage_limit_reset" | "human_retry_generation"
-                )
-            })
-    })
+    Ok(parsed.filter(|value| {
+        !value.is_null() && !crate::control::usage_limit_retry::is_retry_metadata_only(value)
+    }))
 }
 
 pub fn for_thread(db: &Connection, id: &str) -> Result<ExecutionContext> {

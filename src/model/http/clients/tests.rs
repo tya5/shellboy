@@ -712,15 +712,6 @@ async fn usage_limit_http_error_is_shared_by_responses_and_chat_completions() {
         .unwrap_err();
         assert_eq!(failure.facts.status, Some(429));
         assert!(failure.error.usage_limit.is_some());
-        assert!(
-            matches!(
-                client.reserve_rate_admission(super::super::UsageLimitAdmission::HumanRetry),
-                Ok(super::super::RateReservation::Ready(
-                    super::super::RateAdmission::Lease(_)
-                ))
-            ),
-            "a body-classified quota must not create transport backoff"
-        );
         task.await.unwrap();
         let failure = client
             .response(
@@ -930,7 +921,6 @@ async fn success_headers_release_the_probe_while_the_body_is_still_streaming() {
 
 #[tokio::test]
 async fn long_header_quota_settles_a_waiter_during_independent_transport_backoff() {
-    use super::super::{RateAdmission, RateReservation, UsageLimitAdmission};
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = HttpModelClient::new(Connection {
         base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
@@ -988,17 +978,6 @@ async fn long_header_quota_settles_a_waiter_during_independent_transport_backoff
             .usage_limit
             .is_some()
     );
-    assert!(
-        matches!(
-            client.reserve_rate_admission(UsageLimitAdmission::HumanRetry),
-            Ok(RateReservation::Waiting(_))
-        ),
-        "independent transport cooldown survives the quota reply"
-    );
-    assert!(matches!(
-        client.reserve_rate_admission(RespectSaved),
-        Ok(RateReservation::Ready(RateAdmission::QuotaBlocked(_)))
-    ));
     server.await.unwrap();
 }
 

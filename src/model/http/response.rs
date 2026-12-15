@@ -148,19 +148,10 @@ impl HttpModelClient {
         if cancel.is_cancelled() {
             return Err(cancelled().into());
         }
-        match self.reserve_rate_admission(UsageLimitAdmission::RespectSaved)? {
-            RateReservation::Ready(admission) => Ok((admission, 0)),
-            RateReservation::Waiting(waiter) => {
-                let started = tokio::time::Instant::now();
-                let admission = self
-                    .wait_rate_admission(waiter, cancel, UsageLimitAdmission::RespectSaved)
-                    .await?;
-                Ok((
-                    admission,
-                    started.elapsed().as_millis().min(u64::MAX as u128) as u64,
-                ))
-            }
-        }
+        let policy = UsageLimitAdmission::RespectSaved;
+        Ok(self
+            .resolve_rate_reservation(self.reserve_rate_admission(policy), cancel, policy)
+            .await?)
     }
     #[allow(clippy::result_large_err)]
     async fn response_with_admission(
@@ -577,9 +568,12 @@ impl HttpModelClient {
         facts.received = ResponseReceived::Metadata;
         let retry_after = response.headers().get(reqwest::header::RETRY_AFTER);
         facts.retry_after_present = retry_after.is_some();
-        facts.retry_after = retry_after
+        let parsed = retry_after
             .and_then(|value| value.to_str().ok())
-            .and_then(parse_retry_after);
+            .and_then(|value| {
+                crate::model::usage_limit::parse_retry_after(value, chrono::Utc::now())
+            });
+        facts.retry_after = parsed.map(|(delay, _)| delay);
         if status.as_u16() == 429
             && let Some(diagnostics) = self.diagnostics.get()
         {
@@ -587,12 +581,7 @@ impl HttpModelClient {
         }
         if !status.is_success() {
             if status.as_u16() == 429
-                && let Some(fact) =
-                    retry_after
-                        .and_then(|value| value.to_str().ok())
-                        .and_then(|value| {
-                            crate::model::usage_limit::retry_after_header(value, chrono::Utc::now())
-                        })
+                && let Some((_, Some(fact))) = parsed
             {
                 // A long header is definitive without waiting for the body.
                 let mut error = crate::model::usage_limit::error(fact);
@@ -886,19 +875,7 @@ pub(super) async fn send_event(
     }
 }
 pub(super) fn parse_retry_after(value: &str) -> Option<std::time::Duration> {
-    use std::time::Duration;
-    let value = value.trim();
-    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        // Preserve long waits so the driver can decline rather than retry early.
-        return Some(Duration::from_secs(value.parse().unwrap_or(u64::MAX)));
-    }
-    chrono::DateTime::parse_from_rfc2822(value)
-        .ok()
-        .map(|date| {
-            date.signed_duration_since(chrono::Utc::now())
-                .to_std()
-                .unwrap_or_default()
-        })
+    crate::model::usage_limit::parse_retry_after(value, chrono::Utc::now()).map(|(delay, _)| delay)
 }
 
 #[cfg(test)]

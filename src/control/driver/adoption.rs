@@ -338,7 +338,7 @@ pub(super) async fn adopt_answer(
             }
             // Adoption ends the resumed request; any later tool continuation has its own cause.
             if current.human_retry {
-                tx.execute("UPDATE turn SET recovery_reason_json=NULLIF(json_remove(recovery_reason_json,'$.human_retry_generation'),'{}') WHERE id=?1 AND generation=?2", params![current.turn,current.generation])?;
+                crate::control::usage_limit_retry::end_human_retry(&tx, &current.turn, current.generation)?;
             }
             // A session belongs to the connection cut that produced the answer.
             // A later settings edit may still permit History adoption, but not retarget that session.
