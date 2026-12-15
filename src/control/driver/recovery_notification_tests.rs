@@ -739,6 +739,79 @@ async fn usage_limit_retry_admission_uses_one_saved_reset() {
 }
 
 #[tokio::test]
+async fn human_message_consumes_the_saved_usage_limit_reset() {
+    use crate::control::usage_limit_retry::{Step, drive};
+    use crate::protocol::Deliver;
+
+    for held in [0, 129] {
+        // Only the explicit evaluations below can run owner maintenance.
+        let (_root, owner, control, accepted) =
+            preparation_tests::fixture("http://127.0.0.1:9/v1").await;
+        let snapshot = preparation_tests::ready(&control, &accepted).await;
+        let at = chrono::DateTime::from_timestamp(2_000_000_000, 0).unwrap();
+        let before = at - chrono::Duration::nanoseconds(1);
+        let limit = || {
+            ApiError::new(ErrorCode::IoFailed, "synthetic limit").details(json!({
+                "usage_limit": {"kind":"usage_limit_reached", "resets_at":at.timestamp()}
+            }))
+        };
+        recover(&control, &snapshot, limit(), None).await.unwrap();
+        assert!(matches!(
+            drive(&control, move || before).await.unwrap(),
+            Step::Waiting(Some(saved)) if saved == at
+        ));
+
+        let send = |human, text| {
+            control.store.execute(
+                Request::new(
+                    format!("{}:{}", owner.operation_epoch.current(), id()),
+                    Command::MessageSend(MessageSendArgs {
+                        max_model_requests: None,
+                        resume_recovery: false,
+                        human,
+                        sender_label: None,
+                        deliver: Deliver::Next,
+                        thread_id: Some(accepted.thread_id.clone()),
+                        text,
+                    }),
+                ),
+                None,
+            )
+        };
+        for index in 0..held {
+            let reply = send(false, format!("Held input {index}")).await.unwrap();
+            let queued: MessageAccepted = serde_json::from_value(reply.result).unwrap();
+            assert_eq!(
+                queued.delivery_status,
+                crate::protocol::DeliveryStatus::Held
+            );
+        }
+        send(true, "Resume before reset".into()).await.unwrap();
+
+        if held == 0 {
+            let resumed = preparation_tests::ready(&control, &accepted).await;
+            recover(&control, &resumed, limit(), None).await.unwrap();
+        } else {
+            let turn = snapshot.turn.clone();
+            owner.db.call(move |db| {
+                let (state, remaining): (String, i64) = db.query_row(
+                    "SELECT state, (SELECT count(*) FROM receipt WHERE turn_id=?1 AND state='held' AND hold_reason='recovery_wait') FROM turn WHERE id=?1",
+                    [turn],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert_eq!((state.as_str(), remaining), ("recovery_wait", 1));
+                Ok(())
+            }).await.unwrap();
+        }
+        assert!(matches!(
+            drive(&control, move || at).await.unwrap(),
+            Step::Waiting(None)
+        ));
+        preparation_tests::close(control, owner).await;
+    }
+}
+
+#[tokio::test]
 async fn owner_usage_limit_evaluation_respects_opt_out_after_reset() {
     use crate::control::usage_limit_retry::{Step, drive, next};
     let (_root, owner, control, accepted) = preparation_tests::fixture_with_config(
