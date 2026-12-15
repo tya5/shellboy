@@ -47,6 +47,7 @@ pub use list::list_nodes;
 mod raw_witness;
 pub(crate) use node_row::NodeRow;
 pub mod branches;
+pub(crate) mod divergence;
 pub mod prune;
 pub(crate) mod reachability;
 pub mod rewind;
@@ -325,6 +326,7 @@ pub fn select_path(
         "UPDATE thread SET cursor_node_id=?2,selection_revision=selection_revision+1,revision=revision+1,updated_at=?3 WHERE id=?1 AND selection_revision=?4",
         params![thread_id,path.last(),now,revision],
     )?;
+    divergence::settle(tx, thread_id)?;
     bump_root_revision(tx)
 }
 
@@ -641,6 +643,7 @@ pub fn fork_thread_kind(
         "INSERT INTO thread_path(thread_id,ordinal,node_id) SELECT ?1,ordinal,node_id FROM thread_path WHERE thread_id=?2 AND ordinal<=?3 ORDER BY ordinal",
         params![new_thread_id,args.thread_id,ordinal],
     ).map_err(sql_error)?;
+    divergence::settle(tx, new_thread_id).map_err(sql_error)?;
     // #182: the fork shares the parent's epoch, so it shares its kept set.
     tx.execute(
         "INSERT INTO history_reasoning_keep(thread_id,epoch,node_id) SELECT ?1,k.epoch,k.node_id FROM history_reasoning_keep k WHERE k.thread_id=?2 AND k.epoch=?3",

@@ -90,8 +90,9 @@ fork node) is after it, each as count plus up to 20 items, and unanswered replie
 
 **Branches are Threads.** A branch is a child Thread (`thread.parent_thread_id`)
 made by fork, `/edit` or `thread rewind` that shares a `thread_path` prefix with
-its parent. `thread branches` and the TUI branch view add no table, event, worker
-or queue; they read what exists (`src/history/branches.rs`, one DB-worker read).
+its parent. `thread branches` and the TUI branch view add no event, worker or
+queue; they read one DB-worker transaction (`src/history/branches.rs`). The one
+table is the writer-maintained divergence relation (`thread_divergence`, #669).
 
 - **Family.** Walk `parent_thread_id` upward from the requested Thread (at most
   32 ancestors; a missing or deleted parent, or a cycle, ends the walk and the
@@ -99,9 +100,12 @@ or queue; they read what exists (`src/history/branches.rs`, one DB-worker read).
   first walk of live children, capped at 256 Threads (`family_truncated`). The
   chain is never cut, so the requested Thread is always listed.
 - **Divergence.** For a child C of P the divergence node is the last node both
-  selected paths share. Paths are prefixes of each other until they diverge, so it
-  is found by bisection over `(thread_id, ordinal)` point lookups (about
-  2 log2 N lookups). The probe at ordinal 0 must agree first, otherwise
+  selected paths share. It is stored as C's `thread_divergence` row, settled in the
+  transaction that forks C, replaces either path (compaction, rewind), splices a
+  recovered result into it, reparents C or deletes C or P (`src/history/divergence.rs`);
+  a tail append never moves it. The listing, the inline markers and the page marks
+  read that row. The writer finds the node by bisection over `(thread_id, ordinal)`
+  point lookups (about 2 log2 N lookups). The probe at ordinal 0 must agree first, otherwise
   `divergence_unknown = no_shared_prefix`. Bisection assumes agree-then-disagree. A
   wrong point is possible only when a stretch of disagreement is followed by
   ordinals that agree again, which needs a replacement that keeps later ordinals in

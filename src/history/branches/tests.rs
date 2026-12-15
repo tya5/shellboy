@@ -49,6 +49,8 @@ fn path(db: &Connection, thread: &str, nodes: &[&str]) {
         )
         .unwrap();
     }
+    // The path writer settles the divergence relation in the same change.
+    crate::history::divergence::settle(db, thread).unwrap();
 }
 fn path_extend(db: &Connection, thread: &str, id: &str) {
     node(
@@ -198,6 +200,10 @@ fn deleted_parent_roots_its_own_family_and_deleted_children_are_skipped() {
         [],
     )
     .unwrap();
+    // The deletion writer forgets their divergence rows in the same change.
+    for gone in ["gone", "dead"] {
+        crate::history::divergence::forget(&db, gone).unwrap();
+    }
     let value = read(&db, "kid");
     assert_eq!(value["root_thread_id"], "orphan");
     assert_eq!(value["root_parent_unavailable"], true);
@@ -506,99 +512,4 @@ fn markers_ignore_points_that_are_not_on_the_page() {
     db.execute_batch("DROP TABLE run").unwrap();
     assert!(markers(&db, "r", &["u:2".to_string()]).unwrap().is_empty());
     assert!(markers(&db, "r", &["a:1".to_string()]).is_err());
-}
-
-// Parent P; T forks from P at len/2; T's children C1 and C2 leave T at len/4,
-// C3 at len/8. Every path is `len` long and every node carries `payload` bytes.
-fn page_family(len: i64, payload: usize) -> Connection {
-    let db = db();
-    for (id, parent) in [
-        ("p", None),
-        ("t", Some("p")),
-        ("c1", Some("t")),
-        ("c2", Some("t")),
-        ("c3", Some("t")),
-    ] {
-        thread(&db, id, parent, id);
-    }
-    let body =
-        json!({"role":"assistant","content":[{"type":"output_text","text":"x".repeat(payload)}]})
-            .to_string();
-    db.execute_batch("CREATE TEMP TABLE layout(thread TEXT, shared_with TEXT, until INTEGER)")
-        .unwrap();
-    for (thread, shared, until) in [
-        ("p", "", -1),
-        ("t", "p", len / 2),
-        ("c1", "t", len / 4),
-        ("c2", "t", len / 4),
-        ("c3", "t", len / 8),
-    ] {
-        db.execute(
-            "INSERT INTO layout VALUES(?1,?2,?3)",
-            params![thread, shared, until],
-        )
-        .unwrap();
-    }
-    for thread in ["p", "t", "c1", "c2", "c3"] {
-        db.execute(
-            "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i+1<?2)
-             INSERT INTO node(id,kind,created_at,payload_json,payload_bytes)
-             SELECT ?1||':'||i,'assistant','2026-11-01T00:00:00Z',?3,length(?3) FROM n",
-            params![thread, len, body],
-        )
-        .unwrap();
-        db.execute(
-            "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i+1<?2)
-             INSERT INTO thread_path(thread_id,ordinal,node_id)
-             SELECT ?1,i,CASE WHEN i<=(SELECT until FROM layout WHERE thread=?1)
-                 THEN (SELECT node_id FROM thread_path WHERE thread_id=(SELECT shared_with FROM layout WHERE thread=?1) AND ordinal=i)
-                 ELSE ?1||':'||i END FROM n",
-            params![thread, len],
-        )
-        .unwrap();
-    }
-    db
-}
-
-fn page_read(db: &Connection, nodes: &[String]) -> Value {
-    let args = ThreadBranchesArgs {
-        node_ids: Some(nodes.to_vec()),
-        ..args(50, None)
-    };
-    read_branches(db, "t", &args).unwrap()
-}
-
-// Studio marks a page from this read: the viewed Thread's own fork point and
-// its direct children's divergence points, only for the nodes named (#669).
-#[test]
-fn page_read_marks_own_fork_and_direct_children_on_the_named_nodes() {
-    let db = page_family(64, 16);
-    let at = |thread: &str, ordinal: i64| -> String {
-        db.query_row(
-            "SELECT node_id FROM thread_path WHERE thread_id=?1 AND ordinal=?2",
-            params![thread, ordinal],
-            |r| r.get(0),
-        )
-        .unwrap()
-    };
-    let (fork, children, outside) = (at("t", 32), at("t", 16), at("t", 8));
-    let value = page_read(&db, &[children.clone(), fork.clone(), at("t", 40)]);
-    assert_eq!(
-        value["marks"],
-        json!([
-            {"node_id": children, "alternatives_count": 2, "role": "child"},
-            {"node_id": fork, "alternatives_count": 1, "role": "fork"},
-        ])
-    );
-    // A repeated node is one mark; an explicitly empty page reads no marks.
-    let repeated = page_read(&db, &[children.clone(), children.clone()]);
-    assert_eq!(repeated["marks"].as_array().unwrap().len(), 1);
-    assert_eq!(page_read(&db, &[])["marks"], json!([]));
-    assert!(
-        !value["marks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|mark| mark["node_id"] == outside)
-    );
 }

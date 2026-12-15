@@ -344,6 +344,7 @@ fn splice_thread(
         params![thread, shifted_threshold, shift, count],
     )?;
     tx.execute("UPDATE thread SET cursor_node_id=(SELECT node_id FROM thread_path WHERE thread_id=?1 ORDER BY ordinal DESC LIMIT 1),selection_revision=selection_revision+1,revision=revision+1,updated_at=?2 WHERE id=?1", params![thread,at])?;
+    crate::history::divergence::settle(tx, thread)?;
     if tx.execute(
         "UPDATE app_meta SET value=CAST(value AS INTEGER)+1 WHERE key='root_revision'",
         [],

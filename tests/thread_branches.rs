@@ -403,17 +403,6 @@ async fn page_read_marks_the_named_nodes_from_real_forks() {
         f.page_marks(&grandchild, &["n2"]).await.unwrap()["marks"][0]["role"],
         "fork"
     );
-    let too_many: Vec<String> = (0..=200).map(|i| format!("n{i}")).collect();
-    let refused = f
-        .run(Command::ThreadBranches(ThreadBranchesArgs {
-            thread_id: Some("T".into()),
-            limit: 50,
-            cursor: None,
-            node_ids: Some(too_many),
-        }))
-        .await
-        .unwrap_err();
-    assert_eq!(refused.code, ErrorCode::InvalidArgument);
 }
 
 // A month of history: a long selected path whose visible page holds fork
@@ -435,4 +424,83 @@ async fn page_read_on_a_month_scale_path_marks_the_visible_page() {
             {"node_id": "n3990", "alternatives_count": 1, "role": "child"},
         ])
     );
+}
+
+// The published request modes over the serialized IPC boundary (#669):
+// absent node_ids reads the family, an explicit empty list reads no marks,
+// repeated IDs give one mark, more than one page or a cursor is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn branch_modes_hold_over_ipc() {
+    use shellboy::{app::DataOwner, control::Control, ipc};
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    let data = root.path().join("data");
+    std::fs::write(
+        &config,
+        "default_connection='fixture'\ndefault_model='mock'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n[indexing]\nauto_history=false\n",
+    )
+    .unwrap();
+    let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
+        .await
+        .unwrap();
+    owner
+        .db
+        .call(|db| {
+            db.execute_batch(
+                "INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('T','Keep me','/','','fixture','mock','now');",
+            )?;
+            db.execute_batch(BASE)?;
+            db.execute_batch(&[conversation(6), n_path(6)].concat())?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    control.start().await.unwrap();
+    let (send, receive) = tokio::sync::mpsc::channel(16);
+    let server = ipc::LocalServer::bind(&owner, send).await.unwrap();
+    let serve = tokio::spawn(control.clone().serve(receive));
+    let call = async |command| ipc::call(&data, command, None, None).await.unwrap();
+    let branches = |node_ids: Option<Vec<String>>, cursor: Option<String>| {
+        Command::ThreadBranches(ThreadBranchesArgs {
+            thread_id: Some("T".into()),
+            limit: 50,
+            cursor,
+            node_ids,
+        })
+    };
+    let forked = call(Command::ThreadFork(ThreadForkArgs {
+        agents: None,
+        thread_id: "T".into(),
+        node_id: "n3".into(),
+        cwd: None,
+    }))
+    .await;
+    assert!(forked.ok, "{:?}", forked.error);
+
+    let family = call(branches(None, None)).await.result.unwrap();
+    assert_eq!(family["family_threads"], 2, "{family}");
+    let empty = call(branches(Some(Vec::new()), None)).await.result.unwrap();
+    assert_eq!(empty, serde_json::json!({"thread_id": "T", "marks": []}));
+    let repeated = call(branches(Some(vec!["n3".into(), "n3".into()]), None))
+        .await
+        .result
+        .unwrap();
+    assert_eq!(
+        repeated["marks"],
+        serde_json::json!([{"node_id": "n3", "alternatives_count": 1, "role": "child"}])
+    );
+    let over = call(branches(
+        Some((0..201).map(|i| format!("n{i}")).collect()),
+        None,
+    ))
+    .await;
+    assert_eq!(over.error.unwrap().code, ErrorCode::InvalidArgument);
+    let cursor = call(branches(Some(vec!["n3".into()]), Some("token".into()))).await;
+    assert_eq!(cursor.error.unwrap().code, ErrorCode::InvalidArgument);
+
+    server.shutdown().await.unwrap();
+    serve.await.unwrap();
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
 }
