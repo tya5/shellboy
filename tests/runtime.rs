@@ -2540,8 +2540,11 @@ async fn assert_background_notice(has_remaining_call: bool) {
                 && view.generation == generation
                 && view
                     .nodes()
-                    .last()
-                    .is_some_and(|node| node.role == "user" && node.node_id == accepted.message_id))
+                    .iter()
+                    .rev()
+                    // The first provider request can append saved context after the prompt.
+                    .find(|node| node.role == "user")
+                    .is_some_and(|node| node.node_id == accepted.message_id))
             .then_some(())
         },
     )
