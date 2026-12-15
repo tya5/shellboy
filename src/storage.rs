@@ -4008,7 +4008,12 @@ mod integrity_policy_tests {
             error.details.unwrap()["startup_stage"],
             "database_quick_check"
         );
-        assert!(error.hint.unwrap().contains("shellboy storage check"));
+        assert!(
+            error
+                .hint
+                .unwrap()
+                .contains("shellboy --data-dir COPY storage check")
+        );
     }
 
     #[test]

@@ -1406,9 +1406,7 @@ async fn already_admitted_tool_calls_cannot_create_an_execution_or_spawn_again()
         );
         assert!(!marker.exists());
         assert!(
-            !control
-                .storage_failed
-                .load(std::sync::atomic::Ordering::Acquire),
+            control.storage_failure.get().is_none(),
             "an existing completed result must not become a storage failure"
         );
         let expected_state = saved.to_owned();
