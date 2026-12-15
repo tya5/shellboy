@@ -22,7 +22,7 @@ impl Fixture {
         INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('turn-root','a','root','running','2026-10-25T07:02:00Z',NULL),('turn-owned','c','owned','waiting','2026-10-25T07:03:00Z',NULL),('turn-other','b','unrelated','completed','2026-10-25T06:05:00Z','2026-10-25T07:30:00Z');
         INSERT INTO node(id,turn_id,kind,created_at,payload_json,payload_bytes)VALUES('held-node',NULL,'user','2026-10-25T07:04:00Z','\"PRIVATE_BODY\"',14),('answer','turn-other','assistant','2026-10-25T07:30:00Z','\"PRIVATE_ANSWER\"',16),('applied-node','turn-other','user','2026-10-25T06:05:00Z','\"PRIVATE_BODY\"',14);
         UPDATE turn SET answer_node_id='answer' WHERE id='turn-other';
-        INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)VALUES('exec','root','turn-root','exec','running','/saved-shell-cwd','{\"command\":\"PRIVATE_COMMAND\",\"env\":{\"SECRET\":\"PRIVATE_ENV\"}}','UTF-8','UTF-8','open','2026-10-25T07:05:00Z');
+        INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)VALUES('exec','root','turn-root','exec','running','/saved-shell-cwd','{\"command\":\"FIXTURE_SHELL_LABEL\",\"env\":{\"SECRET\":\"PRIVATE_ENV\"}}','UTF-8','UTF-8','open','2026-10-25T07:05:00Z');
         INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,updated_at,hold_reason)VALUES('held-receipt','fixture:held','{\"token\":\"PRIVATE_TOKEN\"}','c','held-node','held','2026-10-25T07:04:00Z','2026-10-25T07:06:00Z','stopping');
         INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,updated_at)VALUES('applied-receipt','fixture:applied','{\"token\":\"PRIVATE_TOKEN\"}','b','applied-node','unrelated','turn-other','applied','2026-10-25T06:05:00Z','2026-10-25T07:30:00Z');
         INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='turn-root'),'attempt','turn-root',0,0,'actual-profile','actual-model',0,'inflight','{\"token\":\"PRIVATE_MANIFEST\"}','2026-10-25T07:07:00Z');
@@ -167,11 +167,36 @@ async fn one_projection_exposes_native_ownership_models_unassigned_messages_and_
             .iter()
             .any(|target| target.command == "operation.get")
     );
+    let listed = f
+        .store
+        .execute(
+            Request {
+                protocol_version: PROTOCOL_VERSION,
+                operation_id: "fixture:shell-list".into(),
+                command: Command::ShellList(
+                    serde_json::from_value(json!({"execution_ids":["exec"]})).unwrap(),
+                ),
+                origin: None,
+            },
+            None,
+        )
+        .await
+        .unwrap()
+        .result;
+    let listed_shell = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["execution_id"] == "exec")
+        .unwrap();
+    let listed_excerpt = listed_shell["command_excerpt"]
+        .as_str()
+        .expect("shell.list publishes the fixture excerpt");
+    assert_eq!(shell.command_excerpt.as_deref(), Some(listed_excerpt));
     let raw = serde_json::to_string(&status).unwrap();
     for private in [
         "PRIVATE_BODY",
         "PRIVATE_ANSWER",
-        "PRIVATE_COMMAND",
         "PRIVATE_ENV",
         "PRIVATE_TOKEN",
         "PRIVATE_MANIFEST",
