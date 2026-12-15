@@ -769,26 +769,27 @@ impl Store {
                 None,
                 move || {
                     let mut db = open_inspection(&path)?;
-                    observer.observe_inspection_with_cancel(
-                        &mut db,
-                        &kind,
-                        queued_at,
-                        requester,
-                        Some(interrupted),
-                        |db| {
-                            let tx = db.transaction().map_err(sql_error)?;
-                            let value = store.dispatch(
-                                &tx,
-                                &request.command,
-                                caller.as_ref(),
-                                &request.operation_id,
-                                &chrono::Utc::now().to_rfc3339(),
-                            );
-                            tx.commit().map_err(sql_error)?;
-                            value
-                        },
-                    )
-                    .map_err(StorageError::into_api_error)
+                    observer
+                        .observe_inspection_with_cancel(
+                            &mut db,
+                            &kind,
+                            queued_at,
+                            requester,
+                            Some(interrupted),
+                            |db| {
+                                let tx = db.transaction().map_err(sql_error)?;
+                                let value = store.dispatch(
+                                    &tx,
+                                    &request.command,
+                                    caller.as_ref(),
+                                    &request.operation_id,
+                                    &chrono::Utc::now().to_rfc3339(),
+                                );
+                                tx.commit().map_err(sql_error)?;
+                                value
+                            },
+                        )
+                        .map_err(StorageError::into_api_error)
                 },
             )
             .await
@@ -7436,7 +7437,8 @@ async fn inspection_work_until<T: Send + 'static>(
         }
     } else {
         admission.await
-    }.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
+    }
+    .map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
     finish_inspection(move || {
         let _permit = permit;
         work()
