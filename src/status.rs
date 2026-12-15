@@ -165,6 +165,7 @@ pub struct LaunchInputStatus {
     pub docs_sources: Vec<crate::protocol::DocsSourceEntry>,
 }
 
+/// Status Thread continuations may return short or empty items with next_cursor when the candidate work budget is reached. Follow next_cursor with the same filters; only its absence ends the list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StatusSnapshot {
     pub owner_version: String,
@@ -518,7 +519,7 @@ fn decode_cursor(args: &StatusArgs, instance: &str, filter: &str) -> Result<Opti
         }
         let bytes = URL_SAFE_NO_PAD.decode(token).map_err(|_| cursor_error())?;
         let cursor: Cursor = serde_json::from_slice(&bytes).map_err(|_| cursor_error())?;
-        if cursor.version != 3
+        if !matches!(cursor.version, 3 | 4)
             || cursor.instance != instance
             || cursor.scope != "durable_only"
             || cursor.filter != filter
@@ -534,8 +535,19 @@ fn decode_cursor(args: &StatusArgs, instance: &str, filter: &str) -> Result<Opti
         if watermark.len() != 12 {
             return Err(cursor_error());
         }
+        let activity = if cursor.version == 4 {
+            let key = URL_SAFE_NO_PAD
+                .decode(cursor.last_activity)
+                .map_err(|_| cursor_error())?;
+            if key.len() != 12 || !bounded_thread_scope(args) {
+                return Err(cursor_error());
+            }
+            key
+        } else {
+            time_key(stamp(&cursor.last_activity).map_err(|_| cursor_error())?)
+        };
         Some(PagePosition {
-            activity: time_key(stamp(&cursor.last_activity).map_err(|_| cursor_error())?),
+            activity,
             kind: WorkKind::parse(&cursor.last.0).map_err(|_| cursor_error())?,
             id: cursor.last.1,
             watermark,
@@ -672,6 +684,7 @@ struct Candidates {
 }
 
 fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -> Candidates {
+    let bounded = bounded_thread_next(args, cursor);
     let kinds = [
         WorkKind::Attempt,
         WorkKind::Message,
@@ -775,15 +788,19 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
             } else {
                 String::new()
             };
-            let ceiling = if cursor.is_some() {
+            let ceiling = if cursor.is_some() && !bounded {
                 format!(" AND {source}<=:watermark")
             } else {
                 String::new()
             };
-            // Every stream takes its top keys only after exact eligibility.
-            // Merge those bounded prefixes before hydrating any Work row.
+            // Thread continuation bounds each ordered prefix before testing the watermark.
+            let source_column = if bounded {
+                format!(",{source} source")
+            } else {
+                String::new()
+            };
             let mut push_page = |seek: &str| {
-                pages.push(format!("SELECT * FROM (SELECT '{kind_name}' kind,{id} id,{alias}.rowid rid,{activity} activity FROM {activity_from} WHERE {filter} AND {activity}>=:since{lower}{seek}{ceiling} ORDER BY {activity} DESC,{id} LIMIT :lim)"));
+                pages.push(format!("SELECT * FROM (SELECT '{kind_name}' kind,{id} id,{alias}.rowid rid,{activity} activity{source_column} FROM {activity_from} WHERE {filter} AND {activity}>=:since{lower}{seek}{ceiling} ORDER BY {activity} DESC,{id} LIMIT :lim)"));
             };
             match cursor.map(|c| kind.cmp(&c.kind)) {
                 Some(std::cmp::Ordering::Less) => push_page(&format!(" AND {activity}<:after")),
@@ -808,6 +825,97 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
     }
 }
 
+fn bounded_thread_next(args: &StatusArgs, cursor: Option<&PagePosition>) -> bool {
+    cursor.is_some() && bounded_thread_scope(args)
+}
+
+fn bounded_thread_scope(args: &StatusArgs) -> bool {
+    args.thread_id.is_some() && args.run_id.is_none() && args.ended_after.is_none()
+}
+
+struct ThreadPrefix {
+    keys: Vec<(&'static str, i64, String, String)>,
+    next: Option<String>,
+    #[cfg(test)]
+    examined: usize,
+    #[cfg(test)]
+    vm_steps: i32,
+}
+
+fn thread_prefix(
+    db: &Connection,
+    pages: &str,
+    args: &StatusArgs,
+    scope: &Scope,
+    cursor: &PagePosition,
+    instance: &str,
+) -> Result<ThreadPrefix> {
+    let limit = args.limit as usize;
+    let budget = 4 * (limit + 1);
+    // At most a fixed number of streams each supply budget + 1 keys. The
+    // global prefix can never need a key beyond that in any individual stream.
+    let query = format!(
+        "SELECT kind,id,rid,activity,source,hex(activity) FROM ({pages}) ORDER BY activity DESC,kind,id LIMIT :lim"
+    );
+    let mut statement = db.prepare(&query).map_err(sql)?;
+    let mut rows = statement
+        .query(rusqlite::named_params! {
+            ":thread": args.thread_id,
+            ":since": scope.since.map(time_key).unwrap_or_default(),
+            ":after": cursor.activity,
+            ":id": cursor.id,
+            ":lim": (budget + 1) as i64,
+        })
+        .map_err(sql)?;
+    let mut keys = Vec::new();
+    let mut last = None;
+    let mut examined = 0;
+    let mut more = false;
+    while let Some(row) = rows.next().map_err(sql)? {
+        if examined == budget || keys.len() == limit {
+            more = true;
+            break;
+        }
+        examined += 1;
+        let source: Vec<u8> = row.get(4).map_err(sql)?;
+        let eligible = source <= cursor.watermark;
+        let kind = WorkKind::parse(&row.get::<_, String>(0).map_err(sql)?)?.as_str();
+        let id: String = row.get(1).map_err(sql)?;
+        if eligible {
+            keys.push((
+                kind,
+                row.get(2).map_err(sql)?,
+                id.clone(),
+                row.get(5).map_err(sql)?,
+            ));
+        }
+        last = Some((kind, id, row.get::<_, Vec<u8>>(3).map_err(sql)?));
+    }
+    drop(rows);
+    let next = if more {
+        let (kind, id, activity) = last.expect("continuation consumed a key");
+        Some(encode_cursor(&Cursor {
+            version: 4,
+            instance: instance.into(),
+            scope: "durable_only".into(),
+            filter: scope.filter.clone(),
+            watermark: URL_SAFE_NO_PAD.encode(&cursor.watermark),
+            last: (kind.into(), id),
+            last_activity: URL_SAFE_NO_PAD.encode(activity),
+        }))
+    } else {
+        None
+    };
+    Ok(ThreadPrefix {
+        keys,
+        next,
+        #[cfg(test)]
+        examined,
+        #[cfg(test)]
+        vm_steps: statement.get_status(rusqlite::StatementStatus::VmStep),
+    })
+}
+
 /// The caller supplies an already-open read transaction. No DB/filesystem/API
 /// mutations, process liveness inspection, or other store observations occur.
 pub fn snapshot(
@@ -825,7 +933,7 @@ pub fn snapshot(
         invalid,
     } = candidates(args, &scope, cursor.as_ref());
     let pages = if pages.is_empty() {
-        "SELECT NULL kind,NULL id,NULL rid,NULL activity WHERE 0".into()
+        "SELECT NULL kind,NULL id,NULL rid,NULL activity,NULL source WHERE 0".into()
     } else {
         pages.join(" UNION ALL ")
     };
@@ -863,6 +971,26 @@ pub fn snapshot(
             ));
         }
     }
+    let prefix = if bounded_thread_next(args, cursor.as_ref()) {
+        Some(thread_prefix(
+            db,
+            &pages,
+            args,
+            &scope,
+            cursor.as_ref().unwrap(),
+            instance,
+        )?)
+    } else {
+        None
+    };
+    let chosen = prefix
+        .as_ref()
+        .map(|p| serde_json::to_string(&p.keys).expect("serialize candidate keys"));
+    let pages = if prefix.is_some() {
+        "SELECT value->>0 kind,value->>2 id,value->>1 rid,value->>3 activity FROM json_each(:chosen)"
+    } else {
+        &pages
+    };
     let turn_recovery = turn_recovery_fields("t");
     let shell_description = crate::readback::SHELL_DESCRIPTION_SQL;
     let shell_command = crate::readback::shell_command_prefix_sql();
@@ -870,8 +998,8 @@ pub fn snapshot(
     // state arm. Keep the source cut outside that compound as well as out of
     // the activity seek, so SQLite prepares and evaluates it only once.
     let query = format!(
-        r#"WITH input(thread,run,since,after,key_id,watermark,lim,ended_after) AS (
-        VALUES (:thread,:run,:since,:after,:id,:watermark,:lim,:ended_after)
+        r#"WITH input(thread,run,since,after,key_id,watermark,lim,ended_after,chosen) AS (
+        VALUES (:thread,:run,:since,:after,:id,:watermark,:lim,:ended_after,:chosen)
     ), source_cut AS MATERIALIZED (
         SELECT {watermark} watermark
     ), page_keys AS MATERIALIZED (
@@ -913,6 +1041,7 @@ pub fn snapshot(
             ":id": cursor.as_ref().map(|cursor| &cursor.id),
             ":watermark": cursor.as_ref().map(|cursor| &cursor.watermark),
             ":lim": i64::from(args.limit) + 1,
+            ":chosen": chosen,
         })
         .map_err(sql)?;
     let mut selected = Vec::new();
@@ -927,7 +1056,9 @@ pub fn snapshot(
         selected.push(item);
     }
     let page_len = args.limit as usize;
-    let next_cursor = if selected.len() > page_len {
+    let next_cursor = if let Some(prefix) = prefix {
+        prefix.next
+    } else if selected.len() > page_len {
         selected.truncate(page_len);
         let last = selected.last().expect("nonzero page");
         Some(encode_cursor(&Cursor {
@@ -1264,6 +1395,84 @@ mod response_node_tests {
         assert_eq!(page(), short);
         let long_work = measure();
         eprintln!("Thread candidate VM steps (short -> long): {short_work} -> {long_work}");
+    }
+
+    #[test]
+    fn thread_next_bounds_rejected_keys_and_resumes_across_a_tie() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        seed_candidates(&db, 1, "selected", "2026-11-01T00:00:00Z", true);
+        let insert = |id: &str, created: &str, ended: &str| {
+            db.execute("INSERT INTO run(id,thread_id,state,created_at,ended_at) VALUES(?1,'selected-00001','completed',?2,?3)", params![id, created, ended]).unwrap();
+        };
+        let old = "2026-11-02T00:00:00Z";
+        let tied = "2026-11-20T00:00:00Z";
+        insert("first", old, "2026-11-25T00:00:00Z");
+        insert("a-tie", old, tied);
+        insert("z-tie", old, tied);
+        let args = StatusArgs {
+            thread_id: Some("selected-00001".into()),
+            state: vec!["completed".into()],
+            limit: 1,
+            ..Default::default()
+        };
+        let page = |args: &StatusArgs| snapshot(&db, args, "fixture", "fixture.0").unwrap().page;
+        let first = page(&args);
+        assert_eq!(first.items[0].id, "first");
+        let first_next = StatusArgs {
+            limit: 2,
+            cursor: first.next_cursor,
+            ..args
+        };
+        let cut = |args: &StatusArgs| {
+            let scope = check_scope(&db, args).unwrap();
+            let position = decode_cursor(args, "fixture", &scope.filter)
+                .unwrap()
+                .unwrap();
+            let pages = candidates(args, &scope, Some(&position))
+                .pages
+                .join(" UNION ALL ");
+            thread_prefix(&db, &pages, args, &scope, &position, "fixture").unwrap()
+        };
+        let add_rejected = |start, end| {
+            for i in start..end {
+                insert(&format!("m-{i:03}"), "2026-11-19T00:00:00Z", tied);
+            }
+        };
+        add_rejected(0, 24);
+        let short = cut(&first_next);
+        add_rejected(24, 144);
+        let long = cut(&first_next);
+        assert_eq!((short.examined, long.examined), (12, 12));
+        assert_eq!(short.keys, long.keys);
+        assert_eq!(short.next, long.next);
+        // Same index probes and bounded merge despite six times as many rejections.
+        assert_eq!(short.vm_steps, long.vm_steps);
+        let mut args = first_next;
+        let mut observed = Vec::new();
+        let mut saw_empty = false;
+        for _ in 0..20 {
+            let result = page(&args);
+            saw_empty |= result.items.is_empty() && result.next_cursor.is_some();
+            observed.extend(result.items.into_iter().map(|item| (item.kind, item.id)));
+            if result.next_cursor.is_none() {
+                assert!(saw_empty);
+                assert_eq!(
+                    observed,
+                    [
+                        ("run".into(), "a-tie".into()),
+                        ("run".into(), "z-tie".into()),
+                        ("attempt".into(), "selected-00001".into()),
+                        ("run".into(), "selected-00001".into()),
+                        ("turn".into(), "selected-00001".into()),
+                    ]
+                );
+                return;
+            }
+            assert_ne!(result.next_cursor, args.cursor);
+            args.cursor = result.next_cursor;
+        }
+        panic!("bounded continuation did not reach the end");
     }
 
     #[test]

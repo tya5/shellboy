@@ -544,7 +544,14 @@ The fingerprint describes the normalized query and durable rows on the returned
 page, not unreturned work. Default `status` scans pending keys using partial
 indexes; `--all` and terminal-state filters still scan matching keys. This is
 live pagination: keep the filters when following `next_cursor`, even for an
-empty page. Pre-v19 `status` cursors expire.
+empty page. For a Thread-scoped continuation without a Run or `ended_after`
+filter, the Status owner bounds the activity-key prefix examined in one
+request. It preserves the initial source watermark and resumes past the last
+key consumed, not necessarily the last displayed row. A short or empty page
+with `next_cursor` can mean the work budget was reached, not that another
+matching row has been proved. Follow that cursor with the same filters;
+only its absence ends the list. The first page is unchanged.
+Pre-v19 `status` cursors expire.
 
 
 ## Index operation additions (#42/#43/#55)
