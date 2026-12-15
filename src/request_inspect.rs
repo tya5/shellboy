@@ -263,30 +263,7 @@ fn attempt_plan(tx: &Connection, thread: &str, attempt: &str) -> Result<Plan> {
     };
     let manifest: Value = serde_json::from_str(&manifest)
         .map_err(|_| fail("invalid_state", "Saved input manifest is not JSON"))?;
-    let (run, agents): (String, String) = tx.query_row(
-        "SELECT u.run_id,t.agents_path FROM turn u JOIN thread t ON t.id=u.thread_id WHERE u.id=?1 AND u.thread_id=?2",
-        params![turn, thread],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    let observed = manifest["instruction_snapshot_id"].as_str().map(|id| {
-        tx.query_row(
-            "SELECT source_path,body,content_hash,observed_size FROM instruction_snapshot WHERE id=?1",
-            [id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i64>>(3)?)),
-        ).optional()
-    }).transpose()?.flatten();
-    let (agents, instructions) = match observed {
-        Some((source, body, hash, size)) => (
-            source,
-            Some(crate::instructions::CapturedHead::decode(
-                body,
-                &hash,
-                size.is_some(),
-            )?),
-        ),
-        None => (agents, None),
-    };
-    let agents = PathBuf::from(agents);
+    let (run, agents, instructions) = turn_row(tx, thread, &turn)?;
     let path = serde_json::from_value::<PathWitness>(manifest["replay"].clone())
         .map_err(|_| cannot_reconstruct("replay_path_unavailable"))?;
     let characters = manifest["history_characters"]

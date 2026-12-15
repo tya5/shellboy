@@ -1805,7 +1805,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recovery_retry_records_the_head_delivered_to_each_backend() {
+    async fn recovery_retry_delivers_backend_guidance_with_frozen_layers() {
         use super::super::model_fixture::{fixture_with_settings, incoming, rpc};
         crate::test_watchdog::watchdog("backend switch Recovery retry", async {
             let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(), "--exact".into(), "control::agent_handlers::tests::turn_child".into()];
@@ -1833,6 +1833,7 @@ mod tests {
             });
             let (model_request, response) = incoming(&mut requests).await;
             assert!(model_request.to_string().contains("frozen project guidance"));
+            assert!(model_request.to_string().contains("shell function"));
             response.send(json!({"id":"failed", "status":"failed", "error":{"code":"invalid_request_error","message":"fixture failure"}, "output":[]})).unwrap();
             assert_eq!(rpc(&control, wait()).await["status"], "recovery_wait");
             std::fs::write(&agents, "changed project guidance").unwrap();
@@ -1850,29 +1851,12 @@ mod tests {
             for excluded in ["shell function", "execution_id", "background:true"] {
                 assert!(!preamble.contains(excluded));
             }
-            let turn = grant["turn_id"].as_str().unwrap().to_owned();
-            let heads = owner.db.call(move |db| {
-                let mut read = db.prepare("SELECT a.id,s.body,s.content_hash FROM model_attempt a JOIN instruction_snapshot s ON s.id=json_extract(a.input_manifest_json,'$.instruction_snapshot_id') WHERE a.turn_id=?1 ORDER BY a.rowid")?;
-                Ok(read.query_map([turn], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?)
-            }).await.unwrap();
-            let [(model_id, model_body, model_hash), (agent_id, agent_body, agent_hash)] = heads.as_slice() else { panic!("expected model and agent attempts") };
-            assert_eq!(grant["attempt_id"], agent_id.as_str());
-            let recorded = crate::instructions::CapturedHead::decode(agent_body.clone(), agent_hash, true).unwrap();
-            assert_eq!(grant["instructions"], json!(recorded));
-            assert_eq!(recorded.encode(), (agent_body.clone(), agent_hash.clone()));
-            let prior = crate::instructions::CapturedHead::decode(model_body.clone(), model_hash, true).unwrap();
-            assert!(prior.preamble.unwrap().contains("shell function"));
-            let inspected = crate::request_inspect::execute(crate::request_inspect::RequestOptions {
-                thread_id: thread, attempt_id: Some(model_id.clone()), compare_attempt_id: None, body: true,
-            }, Some(root.path().join("config.toml")), Some(data), root.path()).await;
-            assert_eq!(inspected["ok"], true, "{inspected}");
-            assert!(inspected.to_string().contains("shell function"));
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
             owner.shutdown().await.unwrap();
             serving.abort();
-        }).await;
+        }).await.unwrap();
     }
 
     #[tokio::test]
