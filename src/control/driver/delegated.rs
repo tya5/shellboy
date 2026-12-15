@@ -30,11 +30,11 @@ fn stopped(message: &str, stop: AgentStop) -> ApiError {
 #[derive(Clone)]
 pub(in crate::control) enum TurnCall {
     Grant(String),
+    BindSession(String),
     Append(Update),
     Finish(
         String,
         Outcome,
-        Option<String>,
         Option<AttemptUsage>,
         Option<AgentFailureReason>,
         Option<ReportedSelection>,
@@ -62,11 +62,9 @@ pub(in crate::control) struct Terminal {
 impl Terminal {
     pub(in crate::control) fn reply(&self, call: TurnCall) -> Reply {
         match call {
-            TurnCall::Finish(operation, outcome, session, usage, reason, selection, fresh)
+            TurnCall::Finish(operation, outcome, usage, reason, selection, fresh)
                 if self.finish
-                    == finish_digest(
-                        &operation, outcome, &session, usage, reason, &selection, fresh,
-                    ) =>
+                    == finish_digest(&operation, outcome, usage, reason, &selection, fresh) =>
             {
                 Ok(self.result.clone())
             }
@@ -97,23 +95,18 @@ fn conflict(message: &str) -> ApiError {
 fn finish_digest(
     operation: &str,
     outcome: Outcome,
-    session: &Option<String>,
     usage: Option<AttemptUsage>,
     reason: Option<AgentFailureReason>,
     selection: &Option<ReportedSelection>,
     fresh: bool,
 ) -> String {
     let bytes = match (reason, selection, fresh) {
-        (_, _, true) => {
-            serde_json::to_vec(&(operation, outcome, session, usage, reason, selection, fresh))
-        }
+        (_, _, true) => serde_json::to_vec(&(operation, outcome, usage, reason, selection, fresh)),
         (_, Some(selection), false) => {
-            serde_json::to_vec(&(operation, outcome, session, usage, reason, selection))
+            serde_json::to_vec(&(operation, outcome, usage, reason, selection))
         }
-        (Some(reason), None, false) => {
-            serde_json::to_vec(&(operation, outcome, session, usage, reason))
-        }
-        (None, None, false) => serde_json::to_vec(&(operation, outcome, session, usage)),
+        (Some(reason), None, false) => serde_json::to_vec(&(operation, outcome, usage, reason)),
+        (None, None, false) => serde_json::to_vec(&(operation, outcome, usage)),
     };
     crate::digest::sha256_hex(bytes.expect("serializable agent finish"))
 }
@@ -510,10 +503,7 @@ pub(super) async fn drive(
                 }
                 settled.push(id);
             }
-            // A prior attempt in this Turn could have opened a replacement backend
-            // session that had not yet been bound. Never hand out the older Thread reference.
-            let retried: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM model_attempt WHERE turn_id=?1 AND kind='conversation')", [&turn], |row| row.get(0))?;
-            Ok((if retried { None } else { session }, had_continuity, input, settled))
+            Ok((session, had_continuity, input, settled))
         }).await
     };
     let (session, had_continuity, mut input, settled) = match loaded {
@@ -634,6 +624,19 @@ pub(super) async fn drive(
                         Ok(grant.clone())
                     }
                 }
+                TurnCall::BindSession(reference) => {
+                    let _config = control.config_write.lock().await;
+                    if cancel.is_cancelled() {
+                        Ok(cancellation())
+                    } else if steps.is_none() {
+                        Err(conflict("Agent Turn is not admitted"))
+                    } else if let Err(error) = control.require_agent_generation(connection, &generation) {
+                        Err(error)
+                    } else {
+                        let bound = crate::config::AgentSession::bind(connection, &generation.definition, reference);
+                        adoption::bind_delegated_session(control, snapshot, &attempt, bound, cancel).await
+                    }
+                }
                 TurnCall::Append(update) => {
                     if cancel.is_cancelled() {
                         Ok(cancellation())
@@ -652,7 +655,7 @@ pub(super) async fn drive(
                         Err(conflict("Agent Turn is not admitted"))
                     }
                 }
-                TurnCall::Finish(operation, outcome, session, usage, reason, selection, fresh) => {
+                TurnCall::Finish(operation, outcome, usage, reason, selection, fresh) => {
                     let Some(steps) = &mut steps else {
                         let _ = reply.send(Err(conflict("Agent Turn is not admitted")));
                         continue;
@@ -675,7 +678,7 @@ pub(super) async fn drive(
                                 }
                             }
                             let _ = terminal.set(Arc::new(Terminal {
-                                finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
+                                finish: finish_digest(&operation, outcome, usage, reason, &selection, fresh),
                                 result: cancellation(),
                             }));
                             let _ = reply.send(Ok(cancellation()));
@@ -686,7 +689,7 @@ pub(super) async fn drive(
                         recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason, reported_selection: selection.clone() })).await?;
                         let result = json!({"kind":"reported"});
                         let _ = terminal.set(Arc::new(Terminal {
-                            finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
+                            finish: finish_digest(&operation, outcome, usage, reason, &selection, fresh),
                             result: result.clone(),
                         }));
                         let _ = reply.send(Ok(result));
@@ -713,14 +716,13 @@ pub(super) async fn drive(
                             reported_selection: selection.clone(),
                             session_started_fresh: fresh,
                             had_continuity,
-                            backend_session: session.clone().map(|reference| crate::config::AgentSession::bind(connection, &generation.definition, reference)),
                         };
                         match adoption::finish_delegated_steps(control, snapshot, &attempt, finish, raw, steps.attachments.clone()).await
                         {
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
                                 let _ = terminal.set(Arc::new(Terminal {
-                                    finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
+                                    finish: finish_digest(&operation, outcome, usage, reason, &selection, fresh),
                                         result: result.clone(),
                                 }));
                                 let _ = reply.send(Ok(result));

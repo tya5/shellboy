@@ -3093,6 +3093,7 @@ impl OperationId {
             | Command::CredentialsClear(_)
             | Command::ConnectionTest(_)
             | Command::AgentTurnWait(_)
+            | Command::AgentSessionBind(_)
             | Command::AgentTurnAppend(_)
             | Command::AgentTurnFinish(_)
             | Command::AgentCheckFinish(_)

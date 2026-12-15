@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 pub enum Command {
     #[serde(rename = "agent.turn.wait")]
     AgentTurnWait(crate::agent::WaitArgs),
+    #[serde(rename = "agent.session.bind")]
+    AgentSessionBind(crate::agent::SessionBindArgs),
     #[serde(rename = "agent.turn.append")]
     AgentTurnAppend(crate::agent::AppendArgs),
     #[serde(rename = "agent.turn.finish")]
@@ -298,6 +300,7 @@ impl Command {
             Self::AgentCheckFinish(_) => "agent.check.finish",
             Self::AgentProcessIssue(_) => "agent.process.issue",
             Self::AgentProcessRetire(_) => "agent.process.retire",
+            Self::AgentSessionBind(_) => "agent.session.bind",
             Self::AgentTurnAppend(_) => "agent.turn.append",
             Self::AgentTurnFinish(_) => "agent.turn.finish",
             Self::ThreadList(_) => "thread.list",
@@ -430,6 +433,7 @@ impl Command {
             | Self::AgentCheckFinish(_)
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
+            | Self::AgentSessionBind(_)
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => false,
             Self::ThreadPrune(args) => args.dry_run,

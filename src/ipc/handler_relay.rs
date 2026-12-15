@@ -103,6 +103,7 @@ pub(crate) async fn relay_line(
     if !matches!(
         request.command,
         Command::AgentTurnWait(_)
+            | Command::AgentSessionBind(_)
             | Command::AgentTurnAppend(_)
             | Command::AgentTurnFinish(_)
             | Command::AgentCheckFinish(_)

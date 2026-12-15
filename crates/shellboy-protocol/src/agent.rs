@@ -42,6 +42,14 @@ pub struct ProcessRetireArgs {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct SessionBindArgs {
+    pub handler: HandlerKey,
+    pub attempt_id: String,
+    pub backend_session: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AppendArgs {
     pub handler: HandlerKey,
     pub attempt_id: String,
@@ -85,7 +93,6 @@ pub struct FinishArgs {
     pub outcome: Outcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<AgentFailureReason>,
-    pub backend_session: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub session_started_fresh: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

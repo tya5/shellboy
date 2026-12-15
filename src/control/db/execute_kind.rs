@@ -79,7 +79,7 @@ named_jobs! {
     LayerAdd => layer_add, LayerList => layer_list, LayerGet => layer_get, LayerRead => layer_read, LayerUpdate => layer_update, LayerRemove => layer_remove,
     StorageCollect => storage_collect, ConfigGet => config_get, ConfigSet => config_set, ConfigAdopt => config_adopt,
     DocsSourceList => docs_source_list, DocsSourceGet => docs_source_get, DocsSourceAdd => docs_source_add, DocsSourceUpdate => docs_source_update, DocsSourceRemove => docs_source_remove,
-    CredentialsSet => credentials_set, CredentialsClear => credentials_clear, ConnectionTest => connection_test, AgentTurnWait => agent_turn_wait, AgentTurnAppend => agent_turn_append, AgentTurnFinish => agent_turn_finish, AgentCheckFinish => agent_check_finish, AgentProcessIssue => agent_process_issue, AgentProcessRetire => agent_process_retire,
+    CredentialsSet => credentials_set, CredentialsClear => credentials_clear, ConnectionTest => connection_test, AgentTurnWait => agent_turn_wait, AgentSessionBind => agent_session_bind, AgentTurnAppend => agent_turn_append, AgentTurnFinish => agent_turn_finish, AgentCheckFinish => agent_check_finish, AgentProcessIssue => agent_process_issue, AgentProcessRetire => agent_process_retire,
 }
 
 // Existing mutations awaiting the bounds audit in #200. This list must only shrink.
@@ -244,6 +244,7 @@ impl Kind {
             | Kind::ThreadSize
             | Kind::ConnectionTest
             | Kind::AgentTurnWait
+            | Kind::AgentSessionBind
             | Kind::AgentTurnAppend
             | Kind::AgentTurnFinish
             | Kind::AgentCheckFinish

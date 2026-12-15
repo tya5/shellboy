@@ -1318,6 +1318,22 @@
         {
           "properties": {
             "args": {
+              "$ref": "#/definitions/SessionBindArgs"
+            },
+            "command": {
+              "const": "agent.session.bind",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
               "$ref": "#/definitions/AppendArgs"
             },
             "command": {
@@ -5843,12 +5859,6 @@
       "properties": {
         "attempt_id": {
           "type": "string"
-        },
-        "backend_session": {
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "failure_reason": {
           "anyOf": [
@@ -12492,6 +12502,35 @@
           "additionalProperties": false,
           "properties": {
             "args": {
+              "$ref": "#/definitions/SessionBindArgs"
+            },
+            "command": {
+              "const": "agent.session.bind",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
               "$ref": "#/definitions/AppendArgs"
             },
             "command": {
@@ -17044,6 +17083,26 @@
       },
       "required": [
         "service_id"
+      ],
+      "type": "object"
+    },
+    "SessionBindArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "backend_session": {
+          "type": "string"
+        },
+        "handler": {
+          "$ref": "#/definitions/HandlerKey"
+        }
+      },
+      "required": [
+        "handler",
+        "attempt_id",
+        "backend_session"
       ],
       "type": "object"
     },

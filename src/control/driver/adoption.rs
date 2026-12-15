@@ -5,7 +5,6 @@ pub(super) struct DelegatedFinish {
     pub(super) reported_selection: Option<shellboy_protocol::agent::ReportedSelection>,
     pub(super) session_started_fresh: bool,
     pub(super) had_continuity: bool,
-    pub(super) backend_session: Option<crate::config::AgentSession>,
 }
 
 /// An external tool observation has no native shell execution identity.
@@ -310,6 +309,34 @@ pub(super) async fn settle_delegated_step(
     Ok(saved)
 }
 
+pub(super) async fn bind_delegated_session(
+    control: &Control,
+    current: &Snapshot,
+    attempt: &str,
+    session: crate::config::AgentSession,
+    cancel: &CancellationToken,
+) -> Result<Value, ApiError> {
+    let current = current.clone();
+    let attempt = attempt.to_owned();
+    let session = session.encode();
+    let cancel = cancel.clone();
+    control.store.database.call(move |db| {
+        let tx = db.transaction()?;
+        if cancel.is_cancelled() || !live_outcome_generation(&tx, &current)? {
+            return Ok(json!({"kind":"cancelled"}));
+        }
+        let bound = tx.execute(
+            "UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL AND (backend_session IS NULL OR backend_session=?2) AND EXISTS(SELECT 1 FROM model_attempt WHERE id=?5 AND thread_id=?1 AND turn_id=?6 AND generation=?7 AND state='inflight')",
+            params![current.thread,session,current.profile,current.epoch,attempt,current.turn,current.generation],
+        )?;
+        if bound != 1 {
+            return Err(ApiError::new(ErrorCode::OperationConflict, "Agent session binding no longer matches the live Turn").into());
+        }
+        tx.commit()?;
+        Ok(json!({"kind":"bound"}))
+    }).await.map_err(storage_error)
+}
+
 pub(super) async fn finish_delegated_steps(
     control: &Control,
     current: &Snapshot,
@@ -326,16 +353,13 @@ pub(super) async fn finish_delegated_steps(
     let saved = control.store.database.call(move |db| {
         let tx = db.transaction()?;
         if !live_outcome_generation(&tx, &current)? { return Ok(false); }
-        let digest = crate::digest::sha256_hex(json!({"response":raw,"backend_session":finish.backend_session,"selection":finish.reported_selection,"fresh":finish.session_started_fresh}).to_string());
+        let digest = crate::digest::sha256_hex(json!({"response":raw,"selection":finish.reported_selection,"fresh":finish.session_started_fresh}).to_string());
         if tx.execute("UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.agent_finish',json_object('operation',?5,'digest',?6)) WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND state='inflight'", params![attempt,current.thread,current.turn,current.generation,finish.operation,digest])? != 1 { return Ok(false); }
         model::request_path::complete_delegated_attempt(&tx, &attempt, &raw, &now())?;
         model::request_path::save_reported_selection(&tx, &attempt, finish.reported_selection.as_ref())?;
         if state::adopt_attempt(&tx, &attempt)? != state::AttemptTransition::Applied { return Ok(false); }
         if current.human_retry {
             crate::control::usage_limit_retry::end_human_retry(&tx, &current.turn, current.generation)?;
-        }
-        if let Some(session) = &finish.backend_session {
-            tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
         }
         let answer: Option<String> = tx.query_row("SELECT p.node_id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND json_extract(n.payload_json,'$.delegated_step')=1 ORDER BY p.ordinal DESC LIMIT 1", params![current.thread,current.turn], |r|r.get(0)).optional()?;
         let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };

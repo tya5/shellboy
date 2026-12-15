@@ -158,6 +158,7 @@ impl CommandPolicy for Command {
             | Self::AgentCheckFinish(_)
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
+            | Self::AgentSessionBind(_)
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => CommandRoute::Runtime,
         }
@@ -171,6 +172,7 @@ impl CommandPolicy for Command {
             | Self::AgentCheckFinish(_)
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
+            | Self::AgentSessionBind(_)
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => false,
             Self::DraftImage(args) => matches!(args.action, super::DraftImageAction::Commit { .. }),
@@ -191,6 +193,7 @@ impl CommandPolicy for Command {
             Self::AgentCheckFinish(_)
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
+            | Self::AgentSessionBind(_)
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
@@ -324,6 +327,7 @@ impl CommandPolicy for Command {
             | Self::AgentCheckFinish(_)
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
+            | Self::AgentSessionBind(_)
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
@@ -456,6 +460,7 @@ impl CommandPolicy for Command {
             | Self::AgentCheckFinish(_)
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
+            | Self::AgentSessionBind(_)
             | Self::AgentTurnAppend(_)
             | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => false,

@@ -195,12 +195,13 @@ backend switch, and records the effective head before handing it to the
 consumer. The fake grant checks native CLI reply guidance and the absence of
 model-only tool instructions.
 
-Binding, admission, and live-claim authority remain design-only in this slice.
-Their fake-handler and native-peer witnesses must cover session survival after
-handler loss before Finish, first-session delivery once and omission on
-reattach, a native follow-up without another prompt, live-Run admission and
-normal completion, Stop and active/held work, old-generation replay, and
-explicit CLI reply only under a valid live claim.
+Pre-prompt binding uses `agent.session.bind` under the live handler claim.
+The fake-handler witnesses cover identical and conflicting binds and recovery
+after owner loss before Finish. First-session delivery once and omission on
+reattach still require a native-peer witness. Admission and live-claim authority
+remain design-only: their witnesses must cover a native follow-up without
+another prompt, live-Run admission and normal completion, Stop and active/held
+work, old-generation replay, and explicit CLI reply only under a live claim.
 
 ## Config shape and validation
 
@@ -212,7 +213,7 @@ handler = { command = ["/path/to/handler", "/path/to/native-agent", "--permissio
 
 `kind` selects the backend at the existing connection boundary. An agent connection has only `kind` and `handler.command`. The command is an argv array, not shell text. Core validates the shared connection name/reference rules, discriminator, and a nonempty array of strings with a nonempty executable and no NUL. Reject unknown fields on the agent connection and in its handler wrapper. Pass the argv directly to the one handler process for the connection. The handler owns its argument syntax, including the native agent command and flags such as permission policy, and validates it at use. Core neither splits those arguments nor passes separate opaque settings. Do not apply model HTTP/API-key/model-list validation to agent connections. Existing model declarations and validation remain unchanged. Do not put secrets in argv. See the [argv decision](https://github.com/tya5/shellboy/issues/612#issuecomment-7455209900).
 
-Handler policy is stored in the TOML argv and is adopted at the existing connection generation boundary; a save cannot retarget a live Turn. Core stores the handler-supplied session reference as a Thread record at commit. First-session instructions include the [Shellboy Agent Guide](../guides/agent-guide.md) and the existing owner-backed Shellboy layer snapshot. Deliver them once for a new external session, prepended to its first prompt by default. A handler can pass its own system-prompt option where supported; do not silently duplicate the same instructions or replace the agent's own instruction files. Reattaching is not itself a new session and does not resend the initial prompt. See [state policy](state-policy.md) and [connection config](config.md).
+Handler policy is stored in the TOML argv and is adopted at the existing connection generation boundary; a save cannot retarget a live Turn. Core stores the handler-supplied session reference as a Thread record before prompting. First-session instructions include the [Shellboy Agent Guide](../guides/agent-guide.md) and the existing owner-backed Shellboy layer snapshot. Deliver them once for a new external session, prepended to its first prompt by default. A handler can pass its own system-prompt option where supported; do not silently duplicate the same instructions or replace the agent's own instruction files. Reattaching is not itself a new session and does not resend the initial prompt. See [state policy](state-policy.md) and [connection config](config.md).
 
 ### Connection capabilities
 

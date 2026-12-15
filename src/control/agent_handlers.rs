@@ -1494,7 +1494,6 @@ mod tests {
                                 handler: key.clone(),
                                 attempt_id: grant["attempt_id"].as_str().unwrap().into(),
                                 outcome: Outcome::Completed,
-                                backend_session: None,
                                 usage: None,
                                 failure_reason: None,
                                 reported_selection: None,
@@ -1526,6 +1525,22 @@ mod tests {
                                 "{attachments:?}"
                             );
                             assert!(grant["backend_session"].is_null());
+                            let bind = |reference: &str| {
+                                Command::AgentSessionBind(
+                                    shellboy_protocol::agent::SessionBindArgs {
+                                        handler: key.clone(),
+                                        attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                                        backend_session: reference.into(),
+                                    },
+                                )
+                            };
+                            for _ in 0..2 {
+                                let response = invoke(bind("fixture-session"), None).await.unwrap();
+                                assert_eq!(response.result.unwrap()["kind"], "bound");
+                            }
+                            let refused = invoke(bind("different-session"), None).await.unwrap();
+                            assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
+
                             assert_native_reply_guidance(&grant);
                             assert_eq!(grant["model"], "fixture/careful");
                             let edited = invoke(
@@ -1614,7 +1629,7 @@ mod tests {
                             .await
                             .unwrap();
                             assert_eq!(late.result.unwrap(), cancelled);
-                            let finish = |outcome, backend_session| {
+                            let finish = |outcome| {
                                 Command::AgentTurnFinish(FinishArgs {
                                     reported_selection: None,
                                     session_started_fresh: false,
@@ -1622,18 +1637,12 @@ mod tests {
                                     handler: key.clone(),
                                     attempt_id: attempt_id.clone(),
                                     outcome,
-                                    backend_session,
                                     usage: None,
                                 })
                             };
-                            let late = invoke(
-                                finish(Outcome::Completed, Some("must-not-save".into())),
-                                None,
-                            )
-                            .await
-                            .unwrap();
+                            let late = invoke(finish(Outcome::Completed), None).await.unwrap();
                             assert_eq!(late.result.unwrap(), cancelled);
-                            let settle = finish(Outcome::Cancelled, None);
+                            let settle = finish(Outcome::Cancelled);
                             let settled = invoke(settle.clone(), None).await.unwrap();
                             assert_eq!(settled.result.unwrap(), cancelled);
                             assert_eq!(
@@ -1741,7 +1750,6 @@ mod tests {
                         handler: key.clone(),
                         attempt_id,
                         outcome: Outcome::Completed,
-                        backend_session: Some("fixture-session".into()),
                         usage: (prompt == 0).then_some(shellboy_protocol::agent::AttemptUsage {
                             input_tokens: Some(11),
                             cached_tokens: Some(0),
@@ -2013,6 +2021,19 @@ mod tests {
         .unwrap()
         .result
         .unwrap();
+        let bound = crate::ipc::call(
+            &data,
+            Command::AgentSessionBind(shellboy_protocol::agent::SessionBindArgs {
+                handler: key.clone(),
+                attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                backend_session: "restart-fixture-session".into(),
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(bound.result.unwrap()["kind"], "bound");
         let append = AppendArgs {
             handler: key,
             attempt_id: grant["attempt_id"].as_str().unwrap().into(),
@@ -2086,9 +2107,9 @@ mod tests {
             control.start().await.unwrap();
             assert!(control.agent_handlers.entries.lock().await.is_empty());
             let status = owner.db.call(move |db| {
-                Ok(db.query_row("SELECT r.stop_reason,u.state,u.answer_node_id IS NULL,u.recovery_reason_json,a.state,t.backend_session IS NULL FROM run r JOIN turn u ON u.run_id=r.id JOIN thread t ON t.id=u.thread_id JOIN model_attempt a ON a.turn_id=u.id WHERE r.id=?1 AND u.id=?2 AND a.id=?3 AND t.id=?4", rusqlite::params![run,turn,attempt,thread], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,bool>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,bool>(5)?)))?)
+                Ok(db.query_row("SELECT r.stop_reason,u.state,u.answer_node_id IS NULL,u.recovery_reason_json,a.state,json_extract(t.backend_session,'$.session') FROM run r JOIN turn u ON u.run_id=r.id JOIN thread t ON t.id=u.thread_id JOIN model_attempt a ON a.turn_id=u.id WHERE r.id=?1 AND u.id=?2 AND a.id=?3 AND t.id=?4", rusqlite::params![run,turn,attempt,thread], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,bool>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,String>(5)?)))?)
             }).await.unwrap();
-            assert_eq!((&*status.0, &*status.1, status.2, &*status.4, status.5), ("previous_instance_interrupted", "stopped", true, "incomplete", true));
+            assert_eq!((&*status.0, &*status.1, status.2, &*status.4, status.5.as_str()), ("previous_instance_interrupted", "stopped", true, "incomplete", "restart-fixture-session"));
             assert_eq!(serde_json::from_str::<Value>(&status.3).unwrap()["result_uncertain"], true);
             let exact = invoke(Command::AgentTurnAppend(append.clone()), Some(report["operation_id"].as_str().unwrap().into())).await;
             assert!(!exact.is_ok_and(|reply| reply.ok));
@@ -2228,7 +2249,6 @@ mod tests {
                     } else {
                         Outcome::Completed
                     },
-                    backend_session: None,
                     usage: None,
                     failure_reason: None,
                     reported_selection: None,
@@ -2554,7 +2574,7 @@ mod tests {
                 session_started_fresh: false,
                 failure_reason: None,
                 handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
-                outcome, backend_session: None,
+                outcome,
                 usage: (outcome == Outcome::Cancelled).then_some(shellboy_protocol::agent::AttemptUsage {
                     input_tokens: Some(4), output_tokens: Some(0), ..Default::default()
                 }),
@@ -2833,7 +2853,7 @@ mod tests {
                 session_started_fresh: false,
                 failure_reason: Some(shellboy_protocol::agent::AgentFailureReason::NotSignedIn),
                 handler: competing.clone(), attempt_id: attempt_id.clone(), outcome: Outcome::Failed,
-                backend_session: None, usage: Some(shellboy_protocol::agent::AttemptUsage {
+                usage: Some(shellboy_protocol::agent::AttemptUsage {
                     input_tokens: Some(7), output_tokens: Some(0), ..Default::default()
                 }),
             });

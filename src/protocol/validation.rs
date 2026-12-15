@@ -1722,6 +1722,13 @@ impl Validate for Command {
                 Some(attempt) => validate_agent_attempt(&a.handler, attempt),
                 None => validate_handler(&a.handler),
             },
+            Self::AgentSessionBind(a) => {
+                validate_agent_attempt(&a.handler, &a.attempt_id)?;
+                if a.backend_session.is_empty() || a.backend_session.len() > 8192 {
+                    return Err(invalid("Invalid backend session reference"));
+                }
+                Ok(())
+            }
             Self::AgentTurnAppend(a) => validate_agent_attempt(&a.handler, &a.attempt_id),
             Self::AgentTurnFinish(a) => {
                 validate_agent_attempt(&a.handler, &a.attempt_id)?;
@@ -1731,15 +1738,11 @@ impl Validate for Command {
                     return Err(invalid("Agent failure reason requires a failed outcome"));
                 }
                 if a.session_started_fresh
-                    && (a.outcome != shellboy_protocol::agent::Outcome::Completed
-                        || a.backend_session.as_ref().is_none_or(String::is_empty))
+                    && a.outcome != shellboy_protocol::agent::Outcome::Completed
                 {
                     return Err(invalid(
                         "A fresh session notice requires completed session adoption",
                     ));
-                }
-                if a.backend_session.as_ref().is_some_and(|s| s.len() > 8192) {
-                    return Err(invalid("backend session exceeds byte limit"));
                 }
                 if let Some(selection) = &a.reported_selection
                     && ((selection.model.is_none() && selection.effort.is_none())
