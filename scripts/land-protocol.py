@@ -32,8 +32,7 @@ import sqlite3
 import subprocess
 import sys
 
-from schema_files import (CURRENT, HISTORICAL, batch_inputs, landing_outputs, numbered_output,
-                          paths_at, rust_files)
+from schema_files import HISTORICAL, validated_plan
 
 RUST = 'src/protocol.rs'
 SCHEMA = 'docs/reference/protocol.schema.json'
@@ -290,41 +289,23 @@ def plan_protocol(tree):
 
 def plan_migrations(tree):
     """Number and render a composed batch without changing its source on failure."""
-    paths = {p for p in tree.names if p.startswith('migrations/')}
-    if not any(p.startswith('migrations/next_') for p in paths):
-        if paths != paths_at(tree.root, tree.base, 'migrations'):
-            numbered_output(tree.root, paths, tree.text, tree.base)
-            return None
-    migration_inputs = paths | ({HISTORICAL} if HISTORICAL in tree.names else set())
-    migrations, snapshot = batch_inputs(tree.root, migration_inputs, tree.text, tree.base)
-    if tree.text(CURRENT) != snapshot:
-        fail(f'{CURRENT} differs from the landed snapshot')
-    for path, expected in rust_files([m for m in migrations if not m.pending], False).items():
-        if tree.text(path) != expected:
-            fail(f'{path} differs from generated output')
-    pending = [m for m in migrations if m.pending]
-    if not pending:
+    paths = {p for p in tree.names if p.startswith('migrations/') or p == HISTORICAL}
+    plan = validated_plan(tree.root, paths, tree.text, tree.base)
+    if not plan.pending:
         return None
-
-    inputs, outputs = landing_outputs(migrations, tree.text, snapshot, paths)
-    for migration in pending:
+    for migration in plan.pending:
         old, new = migration.name, migration.landed_name
         if git('-C', str(tree.root), 'grep', '-q', '-w', '-F', old, tree.base, '--', check=False).returncode == 0:
             fail(f'{old} already appears on {tree.base}; use a new slug')
-        for suffix in ('.sql', '.json'):
-            old_path, new_path = f'migrations/{old}{suffix}', f'migrations/{new}{suffix}'
-            if old_path in paths:
-                tree.renames.append((old_path, new_path))
         token = re.compile(r'(?<!\w)' + old + r'(?!\w)')
         for name, text in tree.all_texts():
             if name not in paths:
                 tree.texts[name] = token.sub(new, text)
-    for old_path, new_path in tree.renames:
-        tree.texts[old_path] = inputs[new_path]
-    for path, text in outputs.items():
+    tree.renames.extend(plan.renames)
+    for path, text in plan.landing.items():
         tree.text(path)
         tree.texts[path] = text
-    first, last = pending[0].version, pending[-1].version
+    first, last = plan.pending[0].version, plan.pending[-1].version
     return f'Migration {first}' if first == last else f'Migrations {first}-{last}'
 
 
