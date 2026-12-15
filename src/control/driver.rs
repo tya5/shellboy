@@ -26,7 +26,7 @@ pub(crate) use request::{
 use request::{Instructions, model_client, prepare_attempt, stream_observer};
 use tools::run_tool_group;
 
-use super::state::{now, recover_turn_tx, save_received_failure};
+use super::state::{now, recover_turn_with_outputs, save_received_failure};
 use super::*;
 use crate::{
     history,
@@ -1038,10 +1038,11 @@ async fn recover_preparation(
                 (turn,0)
             }
         };
-        let recovered = recover_turn_tx(&tx,&thread,&run,&turn,generation,&error)?;
+        let mut outputs = super::outputs::Batch::default();
+        let recovered = recover_turn_with_outputs(&tx,&thread,&run,&turn,generation,&error,&mut outputs)?;
         tx.commit()?;
         if recovered {
-            clock.record_committed_recovery(db, &thread);
+            clock.publish_terminal_with_outputs(db, [thread.as_str()], None, None, vec![thread.as_str()], Some(&thread), &[], None, None, &[], Some(&outputs));
             wait_wakes.publish(Key::recovery(thread, run, turn.clone()));
         }
         Ok(recovered.then_some(turn))
@@ -1180,13 +1181,15 @@ async fn recover_with_observation(
         .database
         .call(move |db| {
             let tx = db.transaction()?;
-            let recovered = recover_turn_tx(
+            let mut outputs = super::outputs::Batch::default();
+            let recovered = recover_turn_with_outputs(
                 &tx,
                 &snapshot.thread,
                 &snapshot.run,
                 &snapshot.turn,
                 snapshot.generation,
                 &error,
+                &mut outputs,
             )?;
             if !recovered {
                 return Ok(false);
@@ -1214,8 +1217,8 @@ async fn recover_with_observation(
                 tx.commit()?;
             }
             let kept: Vec<_> = kept.into_iter().collect();
-            reply_clock.publish_terminal(db, [snapshot.thread.as_str()], None, None, vec![snapshot.thread.as_str()], Some(&snapshot.thread), &kept,
-                settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None, &[]);
+            reply_clock.publish_terminal_with_outputs(db, [snapshot.thread.as_str()], None, None, vec![snapshot.thread.as_str()], Some(&snapshot.thread), &kept,
+                settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None, &[], Some(&outputs));
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok(recovered)
         })
