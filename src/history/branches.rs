@@ -109,6 +109,7 @@ pub(crate) struct BranchListResult {
     limits: Value,
 }
 
+#[derive(Clone)]
 struct Member {
     id: String,
     title: String,
@@ -123,15 +124,6 @@ struct Family {
     members: Vec<Member>,
     ancestors_truncated: bool,
     family_truncated: bool,
-}
-
-/// Which part of the family to read.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
-    /// Every Thread under the topmost live ancestor (CLI and panel).
-    Full,
-    /// Ancestor chain and their direct children (inline markers).
-    Local,
 }
 
 fn not_found() -> ApiError {
@@ -159,7 +151,7 @@ fn children(db: &Connection, parent: &str, limit: usize) -> Result<Vec<ChildThre
         .map_err(sql_error)
 }
 
-fn family(db: &Connection, thread: &str, scope: Scope) -> Result<Family, ApiError> {
+fn family(db: &Connection, thread: &str) -> Result<Family, ApiError> {
     let (title, mut parent, branch_kind, revision) =
         live_thread(db, thread)?.ok_or_else(not_found)?;
     // Upward: stop at a missing or deleted parent (the Thread then roots its own family).
@@ -205,9 +197,6 @@ fn family(db: &Connection, thread: &str, scope: Scope) -> Result<Family, ApiErro
         let (id, depth, parent_revision) =
             (member.id.clone(), member.depth, member.selection_revision);
         cursor += 1;
-        if scope == Scope::Local && cursor > chain.len() {
-            break;
-        }
         let room = FAMILY_LIMIT.saturating_sub(members.len());
         let found = children(db, &id, room + 1)?;
         for (index, (child, title, branch_kind, revision)) in found.into_iter().enumerate() {
@@ -442,7 +431,7 @@ pub fn branches(
     if let Some(nodes) = &args.node_ids {
         return page_marks(db, requested, nodes);
     }
-    let family = family(db, requested, Scope::Full)?;
+    let family = family(db, requested)?;
     let revision = fingerprint(&family);
     let filter = serde_json::to_string(&(requested, "branches")).map_err(|_| expired())?;
     let offset = match &args.cursor {
@@ -526,20 +515,12 @@ pub(crate) struct PageMarks {
     marks: Vec<PageMark>,
 }
 
-/// The page marks answer from the same divergence relation as the listing:
-/// direct children leaving the viewed path at a node, keyed by
-/// (parent, node), and the viewed Thread's own row for its fork point.
+/// The page marks return the stored scalar at the (viewed Thread, node) key,
+/// settled with the divergence relation by its writers.
 fn page_marks(db: &Connection, thread: &str, nodes: &[String]) -> Result<Value, ApiError> {
     live_thread(db, thread)?.ok_or_else(not_found)?;
-    let mut children = db
-        .prepare_cached(
-            "SELECT count(*) FROM thread_divergence WHERE parent_thread_id=?1 AND node_id=?2",
-        )
-        .map_err(sql_error)?;
-    let mut own = db
-        .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM thread_divergence WHERE thread_id=?1 AND node_id=?2)",
-        )
+    let mut stored = db
+        .prepare_cached("SELECT children,own FROM branch_mark WHERE thread_id=?1 AND node_id=?2")
         .map_err(sql_error)?;
     let mut seen = HashSet::new();
     let mut marks = Vec::new();
@@ -547,20 +528,20 @@ fn page_marks(db: &Connection, thread: &str, nodes: &[String]) -> Result<Value, 
         if !seen.insert(node.as_str()) {
             continue;
         }
-        let leaving: u32 = children
-            .query_row(params![thread, node], |r| r.get(0))
-            .map_err(sql_error)?;
-        let fork: bool = own
-            .query_row(params![thread, node], |r| r.get(0))
-            .map_err(sql_error)?;
-        let count = leaving + u32::from(fork);
-        if count > 0 {
-            marks.push(PageMark {
-                node_id: node.clone(),
-                alternatives_count: count,
-                role: if fork { "fork" } else { "child" },
-            });
-        }
+        let Some((children, own)) = stored
+            .query_row(params![thread, node], |r| {
+                Ok((r.get::<_, u32>(0)?, r.get::<_, bool>(1)?))
+            })
+            .optional()
+            .map_err(sql_error)?
+        else {
+            continue;
+        };
+        marks.push(PageMark {
+            node_id: node.clone(),
+            alternatives_count: children + u32::from(own),
+            role: if own { "fork" } else { "child" },
+        });
     }
     serde_json::to_value(PageMarks {
         thread_id: thread.into(),
@@ -599,68 +580,50 @@ pub struct Marker {
 /// Divergence points come from lookups alone; the tip scan, JSON parse and run
 /// and prune flags are read only for the Threads of a point that is on the page.
 pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Marker>, ApiError> {
-    let wanted: HashSet<&str> = nodes.iter().map(String::as_str).collect();
-    // A Thread with no parent and no child has no divergence point.
-    let has_relative = exists(
-        db,
-        "SELECT EXISTS(SELECT 1 FROM thread t WHERE t.id=?1 AND t.parent_thread_id IS NOT NULL) OR EXISTS(SELECT 1 FROM thread c WHERE c.parent_thread_id=?1 AND c.deleted_at IS NULL)",
-        thread,
-    )?;
-    if !has_relative || wanted.is_empty() {
-        return Ok(Vec::new());
-    }
-    let family = family(db, thread, Scope::Local)?;
-    // (parent, anchor node) -> (child index, divergence ordinal), for points on the page.
-    type PagePoint = (String, String, Vec<(usize, i64)>);
-    let mut points: Vec<PagePoint> = Vec::new();
-    for (index, member) in family.members.iter().enumerate() {
-        let Some((parent, _)) = &member.parent else {
-            continue;
-        };
-        if !family.chain.contains(parent) {
-            continue;
-        }
-        let (Some(point), _) = locate(db, member)? else {
-            continue;
-        };
-        if !wanted.contains(point.node_id.as_str()) {
-            continue;
-        }
-        match points
-            .iter_mut()
-            .find(|(p, n, _)| p == parent && n == &point.node_id)
-        {
-            Some((_, _, kids)) => kids.push((index, point.ordinal)),
-            None => points.push((parent.clone(), point.node_id, vec![(index, point.ordinal)])),
-        }
-    }
-    let mut cache: Vec<Option<BranchItem>> = vec![None; family.members.len()];
-    let mut load = |index: usize| -> Result<BranchItem, ApiError> {
-        if cache[index].is_none() {
-            cache[index] = Some(item(db, &family.members[index], thread, &family.chain)?);
-        }
-        Ok(cache[index].clone().expect("loaded"))
-    };
-    let viewed = family
-        .members
-        .iter()
-        .position(|m| m.id == thread)
-        .expect("the requested Thread is listed");
+    let viewed = keyed_member(db, thread)?.ok_or_else(not_found)?;
+    let own: Option<(String, String, i64)> = db
+        .prepare_cached(
+            "SELECT parent_thread_id,node_id,ordinal FROM thread_divergence WHERE thread_id=?1",
+        )
+        .map_err(sql_error)?
+        .query_row([thread], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()
+        .map_err(sql_error)?;
+    let mut leaving = db
+        .prepare_cached(
+            "SELECT thread_id,ordinal FROM thread_divergence WHERE parent_thread_id=?1 AND node_id=?2 ORDER BY thread_id",
+        )
+        .map_err(sql_error)?;
+    let chain = [thread.to_owned()];
+    let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for (parent, anchor, kids) in points {
-        let ordinal = kids[0].1;
-        let parent_index = family
-            .members
-            .iter()
-            .position(|m| m.id == parent)
-            .expect("a parent in the chain is listed");
-        let mut indexes: Vec<usize> = vec![parent_index];
-        indexes.extend(kids.iter().map(|(i, _)| *i));
+    for node in nodes {
+        if !seen.insert(node.as_str()) {
+            continue;
+        }
+        // Members by the (viewed Thread, node) key: the parent the viewed
+        // Thread leaves here, and the direct children that leave it here.
+        let children = leaving
+            .query_map(params![thread, node], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })
+            .map_err(sql_error)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(sql_error)?;
+        let own_here = own.as_ref().filter(|(_, at, _)| at == node);
+        let Some(ordinal) = own_here
+            .map(|(_, _, ordinal)| *ordinal)
+            .or_else(|| children.first().map(|(_, ordinal)| *ordinal))
+        else {
+            continue;
+        };
+        let mut ids = vec![thread.to_owned()];
+        ids.extend(own_here.map(|(parent, _, _)| parent.clone()));
+        ids.extend(children.into_iter().map(|(child, _)| child));
         // Write order of each alternative's first node after the divergence point.
         let mut keyed = Vec::new();
-        for index in indexes {
-            let id = &family.members[index].id;
-            let first: Option<String> = match node_at(db, id, ordinal + 1)? {
+        for id in ids {
+            let first: Option<String> = match node_at(db, &id, ordinal + 1)? {
                 Some(next) => db
                     .query_row("SELECT created_at FROM node WHERE id=?1", [next], |r| {
                         r.get(0)
@@ -670,34 +633,23 @@ pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Ma
                 None => None,
             };
             // An alternative that ends at the point sorts first.
-            keyed.push((first.unwrap_or_default(), id.clone(), index));
+            keyed.push((first.unwrap_or_default(), id));
         }
         keyed.sort();
-        // The deepest lineage member among the alternatives is the one followed.
-        let Some(current) = keyed
+        let current = keyed
             .iter()
-            .enumerate()
-            .filter_map(|(i, (_, id, _))| {
-                family
-                    .chain
-                    .iter()
-                    .position(|c| c == id)
-                    .map(|depth| (depth, i))
-            })
-            .max()
-            .map(|(_, i)| i)
-        else {
-            continue;
-        };
-        if keyed.len() < 2 {
-            continue;
-        }
+            .position(|(_, id)| id == thread)
+            .expect("the viewed Thread is an alternative");
         let mut alternatives = Vec::new();
-        for (position, (_, _, index)) in keyed.iter().enumerate() {
-            // The followed alternative shows the viewed Thread's own last request.
-            let source = load(if position == current { viewed } else { *index })?;
+        for (_, id) in &keyed {
+            let member = if id == thread {
+                viewed.clone()
+            } else {
+                keyed_member(db, id)?.ok_or_else(not_found)?
+            };
+            let source = item(db, &member, thread, &chain)?;
             alternatives.push(Alternative {
-                thread_id: family.members[*index].id.clone(),
+                thread_id: id.clone(),
                 title: source.title.clone(),
                 excerpt: source
                     .tip
@@ -709,12 +661,31 @@ pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Ma
             });
         }
         out.push(Marker {
-            anchor_node_id: anchor,
+            anchor_node_id: node.clone(),
             alternatives,
             current,
         });
     }
     Ok(out)
+}
+
+/// A live Thread as a listing member, with its live parent.
+fn keyed_member(db: &Connection, id: &str) -> Result<Option<Member>, ApiError> {
+    let Some((title, parent, branch_kind, selection_revision)) = live_thread(db, id)? else {
+        return Ok(None);
+    };
+    let parent = match parent {
+        Some(parent) => live_thread(db, &parent)?.map(|(.., revision)| (parent, revision)),
+        None => None,
+    };
+    Ok(Some(Member {
+        id: id.to_owned(),
+        title,
+        parent,
+        selection_revision,
+        branch_kind,
+        depth: 0,
+    }))
 }
 
 #[cfg(test)]

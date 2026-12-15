@@ -122,15 +122,15 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
   bound to a fingerprint of the listed tree (ordered Thread and parent pairs plus
   the truncation flags). It expires (`cursor_expired`) only when the tree changes,
   not on appends in any Thread (those bump `root_revision`, which is not used).
-- **Inline markers.** `markers()` runs with each history page enrich (at most 128
-  nodes): the ancestor chain and their direct children only, grouped by
-  (parent, divergence node); the alternatives at a point are the parent and each
-  child that diverged there, ordered by the creation time of their first node after
-  it; a point is shown only for a node on the page and only when the viewed Thread
-  follows one of the alternatives. The followed alternative shows the viewed
-  Thread's own last request. Divergence points come from lookups alone; tip scans
-  and flags are read only for Threads of a point on the page. A Thread with no parent and no child costs one
-  existence read. Markers are cosmetic: a failed read leaves the ordinary rows.
+- **Marks.** The writers of the divergence relation also settle `branch_mark`,
+  the exact mark at each (viewed Thread, node) key: the direct children that
+  leave the viewed path there and whether the viewed Thread itself leaves its
+  parent there. The page read (`thread branches --node`) returns that stored
+  count. The marker detail (`markers()`) enumerates the same key's members: the
+  viewed Thread, the parent it leaves there and the direct children that leave it
+  there, ordered by the creation time of their first node after the point; the
+  viewed Thread is the followed alternative. Neither reads the family, so neither
+  has the family cap. Markers are cosmetic: a failed read leaves the ordinary rows.
 - **Deleted parents.** A child of a deleted parent is a family root without a
   divergence; deleted children are not listed. Deleting a branch child does not
   change the parent.

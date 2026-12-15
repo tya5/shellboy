@@ -478,8 +478,10 @@ fn divergence_marks_the_last_shared_node_while_the_parent_continues() {
     assert_eq!(find(&value, "c")["divergence"]["parent_continues"], true);
 }
 
+// Marks answer by the viewed Thread's key: where it leaves its parent and
+// where its direct children leave it. A sibling's point is not on that key.
 #[test]
-fn the_followed_alternative_shows_the_viewed_threads_own_last_request() {
+fn the_viewed_thread_is_followed_at_its_own_fork_point() {
     let db = db();
     thread(&db, "p", None, "P");
     thread(&db, "s", Some("p"), "S");
@@ -488,17 +490,17 @@ fn the_followed_alternative_shows_the_viewed_threads_own_last_request() {
     path(&db, "s", &["u:1", "a:1", "u:s", "a:s"]);
     path(&db, "t", &["u:1", "a:1", "u:2", "a:2", "u:t-own"]);
     let marks = markers(&db, "t", &["a:1".to_string(), "a:2".to_string()]).unwrap();
-    let first = marks.iter().find(|m| m.anchor_node_id == "a:1").unwrap();
-    // At a:1 P and S diverge; T follows P's shared prefix, so P is the followed alternative.
-    let followed = &first.alternatives[first.current];
-    assert_eq!(followed.thread_id, "p");
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].anchor_node_id, "a:2");
+    let followed = &marks[0].alternatives[marks[0].current];
+    assert_eq!(followed.thread_id, "t");
     assert_eq!(followed.excerpt.as_deref(), Some("text of u:t-own"));
-    let other = first
+    let parent = marks[0]
         .alternatives
         .iter()
-        .find(|a| a.thread_id == "s")
+        .find(|a| a.thread_id == "p")
         .unwrap();
-    assert_eq!(other.excerpt.as_deref(), Some("text of u:s"));
+    assert_eq!(parent.excerpt.as_deref(), Some("text of u:p-late"));
 }
 
 #[test]
