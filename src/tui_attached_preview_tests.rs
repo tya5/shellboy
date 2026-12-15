@@ -887,8 +887,8 @@ async fn assert_scoped_metadata_preserves_selected_paint(
                     && change.history.is_none()
                     && !change.history_coverage_lost)
     );
-    assert!(scoped.live_text.is_some_and(|text| text.is_empty()));
-    assert!(scoped.attempt_ends.is_some_and(|ends| ends.is_empty()));
+    assert!(scoped.live_text.as_ref().is_some_and(Vec::is_empty));
+    assert!(scoped.attempt_ends.as_ref().is_some_and(Vec::is_empty));
 
     let paint = |ui: &shellboy_tui::ui::UiState<crate::tui_terminal::Native>| {
         ui.view()
