@@ -6,10 +6,27 @@ pub(super) const SCAN_LIMIT: usize = 2000;
 fn command_sql() -> &'static str {
     "COALESCE(json_extract(s.shell_json,'$.command'),json_extract(s.shell_json,'$.request.command'))"
 }
+pub(crate) const SHELL_DESCRIPTION_SQL: &str = "substr(COALESCE(json_extract(s.shell_json,'$.description'),json_extract(s.shell_json,'$.request.description')),1,80)";
+
+pub(crate) fn shell_command_prefix_sql() -> String {
+    format!("readback_prefix({})", command_sql())
+}
+
+pub(crate) fn shell_display_description(raw: Option<&str>) -> Option<String> {
+    crate::tool_description::label(raw).map(|description| snippet(&description).0)
+}
+
+pub(crate) fn shell_display_command(raw: Option<&str>) -> (Option<String>, bool) {
+    raw.map(snippet)
+        .map(|(text, redacted)| (Some(text), redacted))
+        .unwrap_or_default()
+}
+
 fn projection(sec: &str, nano: &str) -> String {
     let command = command_sql();
+    let prefix = shell_command_prefix_sql();
     format!(
-        "json_object('execution_id',s.id,'run_id',s.owner_run_id,'thread_id',COALESCE(r.thread_id,q.thread_id,s.detached_thread_id),'schedule_id',s.schedule_id,'turn_id',s.turn_id,'started_at',s.started_at,'ended_at',s.ended_at,'state',s.state,'exit_code',s.exit_code,'sec',{sec},'nano',{nano},'description',substr(COALESCE(json_extract(s.shell_json,'$.description'),json_extract(s.shell_json,'$.request.description')),1,80),'raw_command',readback_prefix({command}),'command_characters',readback_chars({command}))"
+        "json_object('execution_id',s.id,'run_id',s.owner_run_id,'thread_id',COALESCE(r.thread_id,q.thread_id,s.detached_thread_id),'schedule_id',s.schedule_id,'turn_id',s.turn_id,'started_at',s.started_at,'ended_at',s.ended_at,'state',s.state,'exit_code',s.exit_code,'sec',{sec},'nano',{nano},'description',{SHELL_DESCRIPTION_SQL},'raw_command',{prefix},'command_characters',readback_chars({command}))"
     )
 }
 
@@ -319,23 +336,19 @@ fn active_by_run(db: &Connection, ids: &[String], window: &Window) -> Result<Val
 fn project_rows(db: &Connection, rows: Vec<Value>) -> Result<Vec<Value>, ApiError> {
     let mut items = Vec::with_capacity(rows.len());
     for mut value in rows {
-        let raw = value["raw_command"].as_str();
-        let (excerpt, redacted) = raw
-            .map(snippet)
-            .map(|(s, r)| (Some(s), r))
-            .unwrap_or((None, false));
+        let (excerpt, redacted) = shell_display_command(value["raw_command"].as_str());
         let truncated = value["command_characters"]
             .as_u64()
             .is_some_and(|n| n > 512);
         let valid = value["sec"].as_i64().is_some_and(|s| s != i64::MIN);
-        let description = crate::tool_description::label(value["description"].as_str());
+        let description = shell_display_description(value["description"].as_str());
         let execution = value["execution_id"]
             .as_str()
             .ok_or_else(|| invalid("missing shell execution id"))?
             .to_owned();
         let obj = value.as_object_mut().unwrap();
         if let Some(description) = description {
-            obj.insert("description".into(), json!(snippet(&description).0));
+            obj.insert("description".into(), json!(description));
         } else {
             obj.remove("description");
         }

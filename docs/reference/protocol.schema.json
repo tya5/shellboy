@@ -21852,6 +21852,14 @@
         "authentication_required": {
           "type": "boolean"
         },
+        "command_excerpt": {
+          "description": "Shell-only sanitized and redacted command excerpt, as in `shell.list`.",
+          "maxLength": 512,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "compaction_outcome": {
           "anyOf": [
             {
@@ -21873,6 +21881,14 @@
         },
         "current_model": {
           "type": "string"
+        },
+        "description": {
+          "description": "Shell-only saved description, normalized and redacted as in `shell.list`.",
+          "maxLength": 80,
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "elapsed_ms": {
           "description": "Read-time duration for live shells; saved duration for terminal shells.",

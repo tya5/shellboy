@@ -44,6 +44,14 @@ pub struct WorkItem {
     pub ended_at: Option<String>,
     pub updated_at: Option<String>,
     pub activity_at: String,
+    /// Shell-only saved description, normalized and redacted as in `shell.list`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 80))]
+    pub description: Option<String>,
+    /// Shell-only sanitized and redacted command excerpt, as in `shell.list`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 512))]
+    pub command_excerpt: Option<String>,
     /// Read-time duration for live shells; saved duration for terminal shells.
     pub elapsed_ms: Option<u64>,
     pub last_output_at: Option<String>,
@@ -551,8 +559,18 @@ fn work_item(row: &rusqlite::Row<'_>, kind: WorkKind, state: String) -> Result<W
         .into_iter()
         .max_by_key(|(t, _)| *t)
         .ok_or_else(|| ApiError::new(ErrorCode::InvalidState, "Work has no recorded timestamp"))?;
+    let (description, command_excerpt) = if kind == WorkKind::Shell {
+        let description: Option<String> = row.get("shell_description").map_err(sql)?;
+        let command: Option<String> = row.get("shell_command").map_err(sql)?;
+        (
+            crate::readback::shell_display_description(description.as_deref()),
+            crate::readback::shell_display_command(command.as_deref()).0,
+        )
+    } else {
+        (None, None)
+    };
     let mut item = WorkItem {
-        authentication_required: row.get(24).map_err(sql)?,
+        authentication_required: row.get("authentication_required").map_err(sql)?,
         kind: kind.as_str().into(),
         id: id.clone(),
         state,
@@ -579,7 +597,7 @@ fn work_item(row: &rusqlite::Row<'_>, kind: WorkKind, state: String) -> Result<W
             .map_err(sql)?
             .map(|s| short(s, 256)),
         reported_selection: row
-            .get::<_, Option<String>>(25)
+            .get::<_, Option<String>>("reported_selection")
             .map_err(sql)?
             .and_then(|value| serde_json::from_str(&value).ok()),
         instruction_warning_count: None,
@@ -590,15 +608,17 @@ fn work_item(row: &rusqlite::Row<'_>, kind: WorkKind, state: String) -> Result<W
             .map(|s| short(s, 512)),
         message: row.get(16).map_err(sql)?,
         hint: row.get(17).map_err(sql)?,
-        thread_title: short(row.get(18).map_err(sql)?, 80),
-        parent_thread_id: row.get(19).map_err(sql)?,
-        current_connection: short(row.get(20).map_err(sql)?, 128),
-        current_model: short(row.get(21).map_err(sql)?, 256),
+        thread_title: short(row.get("title").map_err(sql)?, 80),
+        parent_thread_id: row.get("parent_thread_id").map_err(sql)?,
+        current_connection: short(row.get("profile_id").map_err(sql)?, 128),
+        current_model: short(row.get("model_id").map_err(sql)?, 256),
         execution_id: (kind == WorkKind::Shell).then_some(id.clone()),
         message_id: (kind == WorkKind::Message).then_some(id.clone()),
         attempt_id: (kind == WorkKind::Attempt).then_some(id.clone()),
         response_nodes: Vec::new(),
         response_nodes_truncated: false,
+        description,
+        command_excerpt,
         elapsed_ms: None,
         last_output_at: None,
         stdin_open: None,
@@ -610,7 +630,7 @@ fn work_item(row: &rusqlite::Row<'_>, kind: WorkKind, state: String) -> Result<W
     };
 
     if kind == WorkKind::Message {
-        let metadata: Option<String> = row.get(22).map_err(sql)?;
+        let metadata: Option<String> = row.get("message_metadata").map_err(sql)?;
         if let Some(metadata) = metadata {
             let metadata: Value = serde_json::from_str(&metadata).map_err(|_| {
                 ApiError::new(ErrorCode::InvalidState, "invalid message reply metadata")
@@ -771,6 +791,7 @@ pub fn snapshot(
     operation_epoch: &str,
 ) -> Result<StatusSnapshot> {
     let scope = check_scope(db, args)?;
+    crate::readback::register_shell_prefix(db)?;
     let cursor = decode_cursor(args, instance, &scope.filter)?;
     let Candidates {
         pages,
@@ -817,6 +838,8 @@ pub fn snapshot(
         }
     }
     let turn_recovery = turn_recovery_fields("t");
+    let shell_description = crate::readback::SHELL_DESCRIPTION_SQL;
+    let shell_command = crate::readback::shell_command_prefix_sql();
     // A scalar in the candidate compound's SELECT list is compiled for each
     // state arm. Keep the source cut outside that compound as well as out of
     // the activity seek, so SQLite prepares and evaluates it only once.
@@ -829,13 +852,13 @@ pub fn snapshot(
         SELECT kind,id,rid,activity FROM ({pages})
         ORDER BY activity DESC,kind,id LIMIT (SELECT lim FROM input)
     ),
-    work(kind,id,state,thread_id,run_id,turn_id,owner_run_id,created_at,started_at,ended_at,updated_at,operation_id,answer_node_id,attempt_connection,attempt_model,reason,message,hint) AS (
-      SELECT 'run',r.id,r.state,r.thread_id,r.id,(SELECT id FROM turn WHERE run_id=r.id ORDER BY created_at DESC,id DESC LIMIT 1),NULL,r.created_at,NULL,r.ended_at,NULL,NULL,(SELECT answer_node_id FROM turn WHERE run_id=r.id ORDER BY created_at DESC,id DESC LIMIT 1),NULL,NULL,r.stop_reason,NULL,NULL FROM run r WHERE r.rowid IN (SELECT rid FROM page_keys WHERE kind='run')
-      UNION ALL SELECT 'turn',t.id,t.state,t.thread_id,t.run_id,t.id,NULL,t.created_at,NULL,t.ended_at,NULL,NULL,t.answer_node_id,NULL,NULL,CASE WHEN json_valid(t.recovery_reason_json) THEN COALESCE(json_extract(t.recovery_reason_json,'$.kind'),json_extract(t.recovery_reason_json,'$.code'),json_extract(t.recovery_reason_json,'$.reason')) END,{turn_recovery} FROM turn t JOIN run r ON r.id=t.run_id WHERE t.rowid IN (SELECT rid FROM page_keys WHERE kind='turn')
-      UNION ALL SELECT 'shell',s.id,s.state,r.thread_id,s.owner_run_id,s.turn_id,s.owner_run_id,NULL,s.started_at,s.ended_at,NULL,NULL,NULL,NULL,NULL,s.end_reason,NULL,NULL FROM shell_execution s JOIN run r ON r.id=s.owner_run_id WHERE s.rowid IN (SELECT rid FROM page_keys WHERE kind='shell')
-      UNION ALL SELECT 'message',m.message_node_id,m.state,m.target_thread_id,m.run_id,m.turn_id,NULL,m.created_at,NULL,NULL,NULLIF(m.updated_at,''),CASE WHEN EXISTS(SELECT 1 FROM operation_receipt o WHERE o.operation_id=m.client_operation_id) THEN m.client_operation_id END,NULL,NULL,NULL,m.hold_reason,NULL,NULL FROM receipt m LEFT JOIN run r ON r.id=m.run_id LEFT JOIN turn t ON t.id=m.turn_id WHERE m.rowid IN (SELECT rid FROM page_keys WHERE kind='message')
-      UNION ALL SELECT 'attempt',a.id,a.state,t.thread_id,t.run_id,t.id,NULL,NULL,a.started_at,a.ended_at,NULL,NULL,t.answer_node_id,a.profile_id,a.model_id,CASE WHEN json_valid(a.error_json) THEN COALESCE(json_extract(a.error_json,'$.kind'),json_extract(a.error_json,'$.code')) END,NULL,NULL FROM model_attempt a JOIN turn t ON t.id=a.turn_id JOIN run r ON r.id=t.run_id WHERE a.rowid IN (SELECT rid FROM page_keys WHERE kind='attempt')
-    ) SELECT w.*,t.title,t.parent_thread_id,t.profile_id,t.model_id,(SELECT json_object('expect_reply',json_extract(m.result_json,'$.expect_reply'),'reply',json_extract(m.result_json,'$.reply'),'reply_to',json_extract(m.result_json,'$.reply_to')) FROM receipt m WHERE w.kind='message' AND m.message_node_id=w.id),(SELECT watermark FROM source_cut),
+    work(kind,id,state,thread_id,run_id,turn_id,owner_run_id,created_at,started_at,ended_at,updated_at,operation_id,answer_node_id,attempt_connection,attempt_model,reason,message,hint,shell_description,shell_command) AS (
+      SELECT 'run',r.id,r.state,r.thread_id,r.id,(SELECT id FROM turn WHERE run_id=r.id ORDER BY created_at DESC,id DESC LIMIT 1),NULL,r.created_at,NULL,r.ended_at,NULL,NULL,(SELECT answer_node_id FROM turn WHERE run_id=r.id ORDER BY created_at DESC,id DESC LIMIT 1),NULL,NULL,r.stop_reason,NULL,NULL,NULL,NULL FROM run r WHERE r.rowid IN (SELECT rid FROM page_keys WHERE kind='run')
+      UNION ALL SELECT 'turn',t.id,t.state,t.thread_id,t.run_id,t.id,NULL,t.created_at,NULL,t.ended_at,NULL,NULL,t.answer_node_id,NULL,NULL,CASE WHEN json_valid(t.recovery_reason_json) THEN COALESCE(json_extract(t.recovery_reason_json,'$.kind'),json_extract(t.recovery_reason_json,'$.code'),json_extract(t.recovery_reason_json,'$.reason')) END,{turn_recovery},NULL,NULL FROM turn t JOIN run r ON r.id=t.run_id WHERE t.rowid IN (SELECT rid FROM page_keys WHERE kind='turn')
+      UNION ALL SELECT 'shell',s.id,s.state,r.thread_id,s.owner_run_id,s.turn_id,s.owner_run_id,NULL,s.started_at,s.ended_at,NULL,NULL,NULL,NULL,NULL,s.end_reason,NULL,NULL,{shell_description},{shell_command} FROM shell_execution s JOIN run r ON r.id=s.owner_run_id WHERE s.rowid IN (SELECT rid FROM page_keys WHERE kind='shell')
+      UNION ALL SELECT 'message',m.message_node_id,m.state,m.target_thread_id,m.run_id,m.turn_id,NULL,m.created_at,NULL,NULL,NULLIF(m.updated_at,''),CASE WHEN EXISTS(SELECT 1 FROM operation_receipt o WHERE o.operation_id=m.client_operation_id) THEN m.client_operation_id END,NULL,NULL,NULL,m.hold_reason,NULL,NULL,NULL,NULL FROM receipt m LEFT JOIN run r ON r.id=m.run_id LEFT JOIN turn t ON t.id=m.turn_id WHERE m.rowid IN (SELECT rid FROM page_keys WHERE kind='message')
+      UNION ALL SELECT 'attempt',a.id,a.state,t.thread_id,t.run_id,t.id,NULL,NULL,a.started_at,a.ended_at,NULL,NULL,t.answer_node_id,a.profile_id,a.model_id,CASE WHEN json_valid(a.error_json) THEN COALESCE(json_extract(a.error_json,'$.kind'),json_extract(a.error_json,'$.code')) END,NULL,NULL,NULL,NULL FROM model_attempt a JOIN turn t ON t.id=a.turn_id JOIN run r ON r.id=t.run_id WHERE a.rowid IN (SELECT rid FROM page_keys WHERE kind='attempt')
+    ) SELECT w.*,t.title,t.parent_thread_id,t.profile_id,t.model_id,(SELECT json_object('expect_reply',json_extract(m.result_json,'$.expect_reply'),'reply',json_extract(m.result_json,'$.reply'),'reply_to',json_extract(m.result_json,'$.reply_to')) FROM receipt m WHERE w.kind='message' AND m.message_node_id=w.id) AS message_metadata,(SELECT watermark FROM source_cut) AS watermark,
       CASE WHEN w.kind='turn' AND w.state='recovery_wait' THEN EXISTS(
         SELECT 1 FROM turn u
         LEFT JOIN model_attempt a ON a.rowid=(SELECT rowid FROM model_attempt WHERE turn_id=u.id ORDER BY rowid DESC LIMIT 1)
@@ -847,11 +870,11 @@ pub fn snapshot(
           OR CASE WHEN a.generation=u.generation AND json_valid(a.error_json) THEN
             json_extract(a.error_json,'$.error.status') IN (401,403)
           END
-        )) ELSE 0 END,
+        )) ELSE 0 END AS authentication_required,
       CASE WHEN w.kind='attempt' THEN (SELECT CASE WHEN json_valid(a.input_manifest_json) THEN
         CASE WHEN json_type(a.input_manifest_json,'$.reported_selection')='object'
          THEN json_extract(a.input_manifest_json,'$.reported_selection') END END
-        FROM model_attempt a WHERE a.rowid=p.rid) END
+        FROM model_attempt a WHERE a.rowid=p.rid) END AS reported_selection
     FROM page_keys p JOIN work w ON w.kind=p.kind AND w.id=p.id JOIN thread t ON t.id=w.thread_id ORDER BY p.activity DESC,p.kind,p.id"#
     );
     let mut statement = db.prepare(&query).map_err(sql)?;
@@ -874,7 +897,7 @@ pub fn snapshot(
         if kind == WorkKind::Run {
             item.revisit = crate::control::revisit::summary_for_run(db, &item.id).map_err(sql)?;
         }
-        watermark = row.get(23).map_err(sql)?;
+        watermark = row.get("watermark").map_err(sql)?;
         selected.push(item);
     }
     let page_len = args.limit as usize;

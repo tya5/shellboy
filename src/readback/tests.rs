@@ -30,6 +30,106 @@ fn args() -> ShellListArgs {
         cursor: None,
     }
 }
+#[test]
+fn status_shell_labels_match_shell_list() {
+    let c = db();
+    let at = "2026-10-31T00:00:00Z";
+    let long_description = "\u{8a9e}".repeat(120);
+    let long_command = "\u{8a9e}".repeat(9000);
+    let redacted = "[redacted: credential-like command]";
+    let cases: [(_, _, Option<String>, Option<String>); 5] = [
+        (
+            "described",
+            json!({"request":{"description":"  Inspect files  ","command":"printf test"}}),
+            Some("Inspect files".into()),
+            Some("printf test".into()),
+        ),
+        (
+            "command-only",
+            json!({"description":"   ","command":"true"}),
+            None,
+            Some("true".into()),
+        ),
+        ("absent", json!({}), None, None),
+        (
+            "truncated",
+            json!({"description":long_description,"command":long_command}),
+            Some("\u{8a9e}".repeat(80)),
+            Some("\u{8a9e}".repeat(512)),
+        ),
+        (
+            "redacted",
+            json!({"description":"password=fixture-only","command":"echo token=fixture-only"}),
+            Some(redacted.into()),
+            Some(redacted.into()),
+        ),
+    ];
+    for (id, input, _, _) in &cases {
+        shell_row(&c, id, "t", at, "placeholder", 0);
+        c.execute(
+            "UPDATE shell_execution SET shell_json=?1 WHERE id=?2",
+            params![input.to_string(), id],
+        )
+        .unwrap();
+    }
+    let status = crate::status::snapshot(
+        &c,
+        &crate::protocol::StatusArgs {
+            all: true,
+            thread_id: Some("t".into()),
+            limit: 20,
+            ..Default::default()
+        },
+        "test",
+        "test.0",
+    )
+    .unwrap();
+    let listed = shells(
+        &c,
+        &ShellListArgs {
+            thread_id: Some("t".into()),
+            limit: 20,
+            ..args()
+        },
+    )
+    .unwrap();
+    let items = listed["items"].as_array().unwrap();
+    for (id, _, description, command) in cases {
+        let row = status
+            .page
+            .items
+            .iter()
+            .find(|row| row.execution_id.as_deref() == Some(id))
+            .unwrap();
+        let row = serde_json::to_value(row).unwrap();
+        let expected = items.iter().find(|row| row["execution_id"] == id).unwrap();
+        for (field, fact) in [("description", description), ("command_excerpt", command)] {
+            assert_eq!(
+                expected[field].as_str(),
+                fact.as_deref(),
+                "shell.list {id}/{field}"
+            );
+            assert_eq!(
+                row.get(field),
+                fact.as_ref().map(|_| &expected[field]),
+                "status {id}/{field}"
+            );
+        }
+    }
+    let mut non_shell = status
+        .page
+        .items
+        .iter()
+        .filter(|row| row.kind != "shell")
+        .peekable();
+    assert!(non_shell.peek().is_some());
+    for row in non_shell {
+        let row = serde_json::to_value(row).unwrap();
+        assert!(row.get("description").is_none());
+        assert!(row.get("command_excerpt").is_none());
+    }
+}
+
 fn comp_args() -> CompactListArgs {
     CompactListArgs {
         thread_id: Some("t".into()),
