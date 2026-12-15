@@ -817,11 +817,16 @@ pub fn snapshot(
         }
     }
     let turn_recovery = turn_recovery_fields("t");
+    // A scalar in the candidate compound's SELECT list is compiled for each
+    // state arm. Keep the source cut outside that compound as well as out of
+    // the activity seek, so SQLite prepares and evaluates it only once.
     let query = format!(
         r#"WITH input(thread,run,since,after,key_id,watermark,lim,ended_after) AS (
         VALUES (:thread,:run,:since,:after,:id,:watermark,:lim,:ended_after)
+    ), source_cut AS MATERIALIZED (
+        SELECT {watermark} watermark
     ), page_keys AS MATERIALIZED (
-        SELECT kind,id,rid,activity,{watermark} watermark FROM ({pages})
+        SELECT kind,id,rid,activity FROM ({pages})
         ORDER BY activity DESC,kind,id LIMIT (SELECT lim FROM input)
     ),
     work(kind,id,state,thread_id,run_id,turn_id,owner_run_id,created_at,started_at,ended_at,updated_at,operation_id,answer_node_id,attempt_connection,attempt_model,reason,message,hint) AS (
@@ -830,7 +835,7 @@ pub fn snapshot(
       UNION ALL SELECT 'shell',s.id,s.state,r.thread_id,s.owner_run_id,s.turn_id,s.owner_run_id,NULL,s.started_at,s.ended_at,NULL,NULL,NULL,NULL,NULL,s.end_reason,NULL,NULL FROM shell_execution s JOIN run r ON r.id=s.owner_run_id WHERE s.rowid IN (SELECT rid FROM page_keys WHERE kind='shell')
       UNION ALL SELECT 'message',m.message_node_id,m.state,m.target_thread_id,m.run_id,m.turn_id,NULL,m.created_at,NULL,NULL,NULLIF(m.updated_at,''),CASE WHEN EXISTS(SELECT 1 FROM operation_receipt o WHERE o.operation_id=m.client_operation_id) THEN m.client_operation_id END,NULL,NULL,NULL,m.hold_reason,NULL,NULL FROM receipt m LEFT JOIN run r ON r.id=m.run_id LEFT JOIN turn t ON t.id=m.turn_id WHERE m.rowid IN (SELECT rid FROM page_keys WHERE kind='message')
       UNION ALL SELECT 'attempt',a.id,a.state,t.thread_id,t.run_id,t.id,NULL,NULL,a.started_at,a.ended_at,NULL,NULL,t.answer_node_id,a.profile_id,a.model_id,CASE WHEN json_valid(a.error_json) THEN COALESCE(json_extract(a.error_json,'$.kind'),json_extract(a.error_json,'$.code')) END,NULL,NULL FROM model_attempt a JOIN turn t ON t.id=a.turn_id JOIN run r ON r.id=t.run_id WHERE a.rowid IN (SELECT rid FROM page_keys WHERE kind='attempt')
-    ) SELECT w.*,t.title,t.parent_thread_id,t.profile_id,t.model_id,(SELECT json_object('expect_reply',json_extract(m.result_json,'$.expect_reply'),'reply',json_extract(m.result_json,'$.reply'),'reply_to',json_extract(m.result_json,'$.reply_to')) FROM receipt m WHERE w.kind='message' AND m.message_node_id=w.id),p.watermark,
+    ) SELECT w.*,t.title,t.parent_thread_id,t.profile_id,t.model_id,(SELECT json_object('expect_reply',json_extract(m.result_json,'$.expect_reply'),'reply',json_extract(m.result_json,'$.reply'),'reply_to',json_extract(m.result_json,'$.reply_to')) FROM receipt m WHERE w.kind='message' AND m.message_node_id=w.id),(SELECT watermark FROM source_cut),
       CASE WHEN w.kind='turn' AND w.state='recovery_wait' THEN EXISTS(
         SELECT 1 FROM turn u
         LEFT JOIN model_attempt a ON a.rowid=(SELECT rowid FROM model_attempt WHERE turn_id=u.id ORDER BY rowid DESC LIMIT 1)
