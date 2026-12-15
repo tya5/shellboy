@@ -14,7 +14,7 @@ fn db() -> Connection {
     c
 }
 fn shell_row(c: &Connection, id: &str, t: &str, at: &str, command: &str, exit: i32) {
-    c.prepare_cached("INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,ended_at,exit_code)VALUES(?1,?2,?2,?1,'exited','/',?3,'UTF-8','UTF-8','closed',?4,'2026-10-31T00:01:00Z',?5)").unwrap().execute(params![id,t,json!({"command":command,"completion":{"elapsed_ms":1000}}).to_string(),at,exit]).unwrap();
+    c.prepare_cached("INSERT INTO shell_execution(id,owner_run_id,owner_thread_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,ended_at,exit_code)VALUES(?1,?2,?2,?2,?1,'exited','/',?3,'UTF-8','UTF-8','closed',?4,'2026-10-31T00:01:00Z',?5)").unwrap().execute(params![id,t,json!({"command":command,"completion":{"elapsed_ms":1000}}).to_string(),at,exit]).unwrap();
 }
 fn args() -> ShellListArgs {
     ShellListArgs {
