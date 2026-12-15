@@ -2948,7 +2948,8 @@ async fn thread_get_model_step_keeps_the_committed_start_across_summary_and_retr
         let tx = db.transaction()?;
         tx.execute("UPDATE turn SET state='running' WHERE id=?1", [&fixture_turn])?;
         tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)
-            VALUES('conversation',?1,'retried-attempt',?2,1,0,'test','fixture',0,'inflight','{}',?3)",
+            VALUES('conversation',?1,'earlier-retry-attempt',?2,1,0,'test','fixture',0,'failed','{}','2026-11-24T00:00:04Z'),
+                  ('conversation',?1,'retried-attempt',?2,1,0,'test','fixture',0,'inflight','{}',?3)",
             rusqlite::params![fixture_thread,fixture_turn,new_at])?;
         tx.commit()?;
         Ok(())

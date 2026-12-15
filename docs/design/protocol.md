@@ -1659,7 +1659,8 @@ lookup was insufficient: parsing payload JSON before applying substring limits s
 ## Committed model step start in Thread activity (#653)
 
 `ThreadDetails.activity.current_attempt` is the latest conversation attempt of
-that activity Turn's current generation. A summary attempt is never selected;
+that activity Turn's current generation, in committed insertion order rather
+than timestamp order. A summary attempt is never selected;
 if no conversation attempt has been committed in that generation the field is
 omitted. The attempt also keeps its saved state and failure details for readback.
 
