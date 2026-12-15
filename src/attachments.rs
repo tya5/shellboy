@@ -1139,15 +1139,20 @@ impl AttachmentService {
 /// Exclude binaries whose original nodes leave the adopted conversation path.
 /// The compaction caller validates the old selection and adopts its new path in
 /// this transaction; select_path performs the single thread revision increment.
-pub fn exclude_replaced_sources_tx(
+pub(crate) fn exclude_replaced_sources_tx(
     tx: &Transaction<'_>,
     thread: &str,
     sources: &[String],
+    outputs: &mut crate::control::outputs::Batch,
 ) -> Result<usize, StorageError> {
     let mut removed = 0;
-    let mut statement=tx.prepare("UPDATE attachment_selection SET state='excluded',reason='context_replacement',protected=0,revision=revision+1 WHERE thread_id=?1 AND state='active' AND attachment_id IN (SELECT id FROM attachment_ref WHERE source_node_id=?2)")?;
+    let mut statement=tx.prepare("UPDATE attachment_selection SET state='excluded',reason='context_replacement',protected=0,revision=revision+1 WHERE thread_id=?1 AND state='active' AND attachment_id IN (SELECT id FROM attachment_ref WHERE source_node_id=?2) RETURNING attachment_id")?;
     for source in sources {
-        removed += statement.execute(params![thread, source])?;
+        let rows = statement.query_map(params![thread, source], |row| row.get(0))?;
+        for id in rows {
+            outputs.attachment(thread, id?);
+            removed += 1;
+        }
     }
     Ok(removed)
 }

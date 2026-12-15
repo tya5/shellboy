@@ -362,24 +362,44 @@ pub(super) enum FinalReasoningPolicy {
     DropAll,
 }
 
+#[cfg(test)]
 pub(super) fn adopt_current_r_tx(
     tx: &rusqlite::Transaction<'_>,
     request: FinalAdoption<'_>,
 ) -> Result<String, StorageError> {
-    adopt_current_rs_tx(
+    adopt_current_r_with_outputs(tx, request, &mut Default::default())
+}
+
+fn adopt_current_r_with_outputs(
+    tx: &rusqlite::Transaction<'_>,
+    request: FinalAdoption<'_>,
+    outputs: &mut crate::control::outputs::Batch,
+) -> Result<String, StorageError> {
+    adopt_current_rs_with_outputs(
         tx,
         std::slice::from_ref(&request),
         FinalReasoningPolicy::PreserveCurrent,
+        outputs,
     )?
     .into_iter()
     .next()
     .ok_or_else(|| StorageError::Schema("single-R adoption returned no node".into()))
 }
 
+#[cfg(test)]
 pub(super) fn adopt_current_rs_tx(
     tx: &rusqlite::Transaction<'_>,
     requests: &[FinalAdoption<'_>],
     reasoning_policy: FinalReasoningPolicy,
+) -> Result<Vec<String>, StorageError> {
+    adopt_current_rs_with_outputs(tx, requests, reasoning_policy, &mut Default::default())
+}
+
+pub(super) fn adopt_current_rs_with_outputs(
+    tx: &rusqlite::Transaction<'_>,
+    requests: &[FinalAdoption<'_>],
+    reasoning_policy: FinalReasoningPolicy,
+    outputs: &mut crate::control::outputs::Batch,
 ) -> Result<Vec<String>, StorageError> {
     let Some(first) = requests.first() else {
         return Err(StorageError::InvalidInput(
@@ -485,6 +505,7 @@ pub(super) fn adopt_current_rs_tx(
                 sources: &selected_sources,
                 payload: request.payload,
             },
+            outputs,
         )?);
     }
     for (start, end, request_index) in intervals.iter().rev() {
@@ -624,6 +645,7 @@ impl SummaryAdoption {
         tx: &rusqlite::Transaction<'_>,
         admission: &ReplacementAdmission,
         cancel: &CancellationToken,
+        outputs: &mut crate::control::outputs::Batch,
     ) -> Result<CompactResult, StorageError> {
         let expected = manual_r_sources(&self.snapshot, self.start, self.count, &self.sources)?;
         let markers = self
@@ -634,7 +656,7 @@ impl SummaryAdoption {
                 final_r_source(source, true, self.snapshot.protected.contains(&source.id))
             })
             .collect::<Vec<_>>();
-        let node = adopt_current_r_tx(
+        let node = adopt_current_r_with_outputs(
             tx,
             FinalAdoption {
                 admission,
@@ -646,6 +668,7 @@ impl SummaryAdoption {
                 input_key: &self.input_key,
                 format: super::FORMAT,
             },
+            outputs,
         )?;
         if self.automatic.is_none() {
             let mut state = super::a_state::scope_tx(
@@ -689,6 +712,7 @@ pub(super) fn adopt_gc_result_tx(
     generated: &single_request::Dispatched,
     usage: &SummaryUsage,
     cancel: &CancellationToken,
+    outputs: &mut crate::control::outputs::Batch,
 ) -> Result<String, StorageError> {
     let selected = generated.selected.clone();
     if selected.is_empty()
@@ -761,7 +785,7 @@ pub(super) fn adopt_gc_result_tx(
             hash: stamp.hash.clone(),
         })
         .collect::<Vec<_>>();
-    adopt_current_r_tx(
+    adopt_current_r_with_outputs(
         tx,
         FinalAdoption {
             admission,
@@ -773,6 +797,7 @@ pub(super) fn adopt_gc_result_tx(
             input_key: &artifact.input_key,
             format: super::FORMAT,
         },
+        outputs,
     )
 }
 
