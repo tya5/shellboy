@@ -223,6 +223,22 @@ fn page<T, F>(
     };
     Ok(RecordPage::new(limit as u32, filters, items, next_cursor))
 }
+pub(crate) fn outputs_window(
+    db: &Connection,
+    thread: &str,
+    limit: u32,
+) -> Result<Vec<ArtifactSummary>> {
+    let query = format!(
+        "SELECT {FIELDS} FROM artifact a INDEXED BY artifact_thread_page {LATEST_JOIN}
+         WHERE a.thread_id=?1 ORDER BY a.updated_at DESC,a.id LIMIT ?2"
+    );
+    let mut stmt = db.prepare(&query).map_err(sql)?;
+    stmt.query_map(params![thread, limit], summary)
+        .map_err(sql)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(sql)
+}
+
 pub(crate) fn validate_list_scheme(a: &ArtifactListArgs) -> Result<Option<String>> {
     match a.scheme.as_deref() {
         Some(s) if s.len() < 2048 && valid_scheme(s) => Ok(Some(s.to_ascii_lowercase())),

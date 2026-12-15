@@ -12,3 +12,5 @@ args!(AttachmentReloadArgs { thread_id: String });
 args!(AttachmentListArgs { #[serde(default, skip_serializing_if = "Option::is_none")] attachment_ids: Option<Vec<String>>, #[serde(default)] thread_id: Option<String>, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
 args!(AttachmentAddArgs { #[serde(default)] thread_id: Option<String>, paths: Vec<String>, kind: AttachmentKind });
 args!(AttachmentRemoveArgs { #[serde(default)] thread_id: Option<String>, attachment_id: String });
+
+args!(OutputsWindowArgs { thread_id: String });

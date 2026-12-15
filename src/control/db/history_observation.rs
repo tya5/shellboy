@@ -295,6 +295,76 @@ impl Store {
         .map_err(StorageError::into_api_error)?
     }
 
+    pub(super) async fn observe_outputs_window(
+        &self,
+        thread: String,
+        shell: bool,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> Result<MutationResult> {
+        use shellboy_protocol::outputs_reply::{OUTPUTS_WINDOW_LIMIT, OutputsWindow};
+
+        if thread.trim().is_empty() {
+            return Err(error(ErrorCode::InvalidArgument, "thread_id is required"));
+        }
+        let observer = self.database.clone();
+        let inspection = self.open_ordered_inspection(&cancel).await?;
+        let clock = self.change_clock.clone();
+        let instance_id = self.instance_id.clone();
+        let requester = Some(if shell { "shell" } else { "external" });
+        let queued_at = std::time::Instant::now();
+        let interrupted = cancel.clone();
+        let (inspection, cursor) = observer
+            .admit_observation(requester, cancel.clone(), move |_| {
+                let seq = clock.head();
+                inspection.pin_saved_cut(&clock)?;
+                let cursor = crate::protocol::EventCursor {
+                    v: 1,
+                    instance_id,
+                    seq,
+                }
+                .encode();
+                Ok((inspection, cursor))
+            })
+            .await
+            .map_err(StorageError::into_api_error)?
+            .await
+            .map_err(StorageError::into_api_error)?;
+        finish_inspection(inspection, Some(&cancel), move |mut inspection| {
+            let cut = observer
+                .observe_inspection_with_cancel(
+                    inspection.connection(),
+                    "OutputsWindow",
+                    queued_at,
+                    requester,
+                    Some(interrupted),
+                    |db| {
+                        let available: bool = db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND deleted_at IS NULL)",
+                        [&thread], |row| row.get(0),
+                    ).map_err(sql_error)?;
+                        if !available {
+                            return Err(error(ErrorCode::ThreadNotFound, "Thread is unavailable"));
+                        }
+                        let artifacts =
+                            crate::artifacts::outputs_window(db, &thread, OUTPUTS_WINDOW_LIMIT)?;
+                        let attachments =
+                            crate::attachments::outputs_window(db, &thread, OUTPUTS_WINDOW_LIMIT)?;
+                        db.execute_batch("COMMIT").map_err(sql_error)?;
+                        Ok(OutputsWindow {
+                            thread_id: thread,
+                            artifacts,
+                            attachments,
+                            change_cursor: cursor,
+                        })
+                    },
+                )
+                .map_err(StorageError::into_api_error)?;
+            MutationResult::value(cut)
+        })
+        .await
+        .map_err(StorageError::into_api_error)?
+    }
+
     pub(super) async fn observe_pending_cut(
         &self,
         thread: String,

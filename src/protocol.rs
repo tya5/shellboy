@@ -1,5 +1,4 @@
 //! Versioned local-operation contracts shared by CLI, Control, and TUI.
-pub use shellboy_protocol::outputs_reply::{ArtifactSummary, ArtifactVersion, AttachmentDetails};
 pub use shellboy_protocol::file_transfer::{FileIdentity, FileKind, FilePage, FileReadArgs};
 pub use shellboy_protocol::layer::{
     LayerArgs, LayerListArgs, LayerReadArgs, LayerReadCursor, LayerReadResult, LayerResult,
@@ -7,6 +6,7 @@ pub use shellboy_protocol::layer::{
 pub use shellboy_protocol::notification::{
     InstructionObservation, NotificationDescriptor, NotificationSetting, NotificationTerminal,
 };
+pub use shellboy_protocol::outputs_reply::{ArtifactSummary, ArtifactVersion, AttachmentDetails};
 use shellboy_protocol::wire_defaults::is_false;
 use shellboy_protocol::wire_defaults::utf8;
 mod schema;

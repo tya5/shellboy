@@ -1311,6 +1311,25 @@ fn saved_selection(
     })
 }
 
+pub(crate) fn outputs_window(
+    db: &Connection,
+    thread: &str,
+    limit: u32,
+) -> Result<Vec<shellboy_protocol::outputs_reply::SavedOutputAttachment>, ApiError> {
+    let mut stmt = db.prepare(ATTACHMENT_LIST_SQL).map_err(sql_error)?;
+    let mut rows = stmt
+        .query(params![thread, i64::MAX, 0, "", limit])
+        .map_err(sql_error)?;
+    let mut items = Vec::new();
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        items.push(shellboy_protocol::outputs_reply::SavedOutputAttachment {
+            row: saved_selection(db, thread, row)?,
+            selected_order: row.get(9).map_err(sql_error)?,
+        });
+    }
+    Ok(items)
+}
+
 pub fn list_tx(
     db: &Connection,
     args: &crate::protocol::AttachmentListArgs,
