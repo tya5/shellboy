@@ -638,9 +638,7 @@ impl Control {
             ));
         }
         self.index_workers
-            .get_or_try_init(|| async {
-                Ok::<_, ApiError>(Mutex::new(Some(self.index.start().await?)))
-            })
+            .get_or_try_init(|| async { Ok::<_, ApiError>(Mutex::new(Some(self.index.start()?))) })
             .await?;
         self.maintenance
             .get_or_init(|| async {
@@ -648,6 +646,7 @@ impl Control {
                 let attachments = self.attachments.clone();
                 let stop = self.stop.clone();
                 let control = Arc::downgrade(self);
+                let index = self.index.clone();
                 let signals = self.store.database.signals().clone();
                 let database = self.store.database.clone();
                 // Re-discover durable history jobs left by a prior owner before
@@ -663,8 +662,18 @@ impl Control {
                         return;
                     }
                     tokio::select! {
-                        _ = maintenance_loop(control, gc, signals, stop) => {},
+                        _ = maintenance_loop(control.clone(), gc, signals, stop.clone()) => {},
                         _ = database.observe_slow_jobs() => {},
+                        _ = async {
+                            if let Err(error) = index.wait_recovery(&stop).await
+                                && error.is_storage_failure()
+                                && let Some(control) = control.upgrade()
+                            {
+                                control.fail_storage().await;
+                            }
+                            // Observing recovery once must not stop maintenance.
+                            std::future::pending::<()>().await;
+                        } => {},
                     }
                 })))
             })

@@ -172,6 +172,13 @@ impl EmbeddingConnections {
     }
 }
 
+type RecoveryStatus = tokio::sync::watch::Receiver<Option<Result<(), ApiError>>>;
+#[cfg(test)]
+type RecoveryHold = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
 pub struct IndexService {
     clients: Arc<crate::model::http::HttpClients>,
     database: DbWorker,
@@ -180,7 +187,11 @@ pub struct IndexService {
     /// The owner's change clock; an index mark covers saved state and the pause.
     change_clock: OnceLock<Arc<crate::control::ChangeClock>>,
     profile_key: Option<String>,
-    started: AtomicBool,
+    recovery: OnceLock<RecoveryStatus>,
+    #[cfg(test)]
+    recovery_hold: std::sync::Mutex<Option<RecoveryHold>>,
+    #[cfg(test)]
+    recovery_waiter: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// Last capacity check held new work for low disk (no pause is saved).
     disk_held: AtomicBool,
     storage_diagnostic_stop: OnceLock<StorageDiagnosticStop>,
@@ -366,7 +377,11 @@ impl IndexService {
             disk_held: AtomicBool::new(false),
             change_clock: OnceLock::new(),
             profile_key,
-            started: AtomicBool::new(false),
+            recovery: OnceLock::new(),
+            #[cfg(test)]
+            recovery_hold: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            recovery_waiter: std::sync::Mutex::new(None),
             storage_diagnostic_stop: OnceLock::new(),
             diagnostics: OnceLock::new(),
             stop: CancellationToken::new(),
@@ -449,13 +464,107 @@ impl IndexService {
             err(ErrorCode::InvalidState, "Index owner stopped the search")
         }
     }
-    pub async fn start(self: &Arc<Self>) -> Result<IndexWorkers, ApiError> {
-        if self.started.swap(true, Ordering::AcqRel) {
-            return Err(err(
+    pub fn start(self: &Arc<Self>) -> Result<IndexWorkers, ApiError> {
+        let (send, receive) = tokio::sync::watch::channel(None);
+        self.recovery.set(receive).map_err(|_| {
+            err(
                 ErrorCode::InvalidState,
                 "Index workers have already started",
-            ));
+            )
+        })?;
+        let cancel = self.stop.child_token();
+        // The first index worker owns recovery. Its peers cannot claim until
+        // both saved recovery walks have committed.
+        let service = self.clone();
+        let token = cancel.clone();
+        let mut joins = vec![tokio::spawn(async move {
+            let recovered = service.recover(&token).await;
+            let ready = recovered.is_ok();
+            send.send_replace(Some(recovered));
+            if ready && service.config.indexing.concurrency != 0 {
+                service.run_worker(token).await;
+            }
+        })];
+        for _ in 1..self.config.indexing.concurrency {
+            let service = self.clone();
+            let token = cancel.clone();
+            joins.push(tokio::spawn(async move {
+                if service.wait_recovery(&token).await.is_ok() {
+                    service.run_worker(token).await;
+                }
+            }));
         }
+        Ok(IndexWorkers { cancel, joins })
+    }
+
+    pub async fn wait_ready(&self, cancel: &CancellationToken) -> Result<(), ApiError> {
+        #[cfg(test)]
+        if self
+            .recovery
+            .get()
+            .is_some_and(|status| status.borrow().is_none())
+            && let Some(waiter) = self.recovery_waiter.lock().unwrap().take()
+        {
+            let _ = waiter.send(());
+        }
+        self.wait_recovery(cancel).await
+    }
+
+    pub(crate) async fn wait_recovery(&self, cancel: &CancellationToken) -> Result<(), ApiError> {
+        let mut receive = self
+            .recovery
+            .get()
+            .ok_or_else(|| err(ErrorCode::InvalidState, "Index workers have not started"))?
+            .clone();
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(err(ErrorCode::InvalidState, "Index recovery wait canceled")),
+            result = receive.wait_for(Option::is_some) => result
+                .map_err(|_| err(ErrorCode::InvalidState, "Index recovery worker stopped"))?
+                .as_ref().unwrap().clone(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe_recovery_waiter(&self) -> tokio::sync::oneshot::Receiver<()> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        assert!(self.recovery_waiter.lock().unwrap().replace(send).is_none());
+        receive
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_recovery(
+        &self,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (entered, observed) = tokio::sync::oneshot::channel();
+        let (release, held) = tokio::sync::oneshot::channel();
+        *self.recovery_hold.lock().unwrap() = Some((entered, held));
+        (observed, release)
+    }
+
+    async fn recover(&self, token: &CancellationToken) -> Result<(), ApiError> {
+        #[cfg(test)]
+        {
+            let hold = self.recovery_hold.lock().unwrap().take();
+            if let Some((entered, held)) = hold {
+                let _ = entered.send(());
+                tokio::select! {
+                    _ = token.cancelled() => {},
+                    _ = held => {},
+                }
+            }
+        }
+        let check_stop = || {
+            if token.is_cancelled() {
+                Err(err(ErrorCode::InvalidState, "Index recovery stopped"))
+            } else {
+                Ok(())
+            }
+        };
+        check_stop()?;
         // Remove the obsolete #164 cursor and counter; neither tracks work now.
         self.database.call(|db| {
             db.execute("DELETE FROM app_meta WHERE key IN ('index.pause_cleanup.state','index.pause_cleanup.discarded')", [])?;
@@ -465,6 +574,7 @@ impl IndexService {
         // Keep them failed for explicit retry rather than silently replaying.
         let mut cursor = None;
         loop {
+            check_stop()?;
             let (changed, next, done) = self
                 .database
                 .call(move |db| queue::recover_inflight_page(db, cursor))
@@ -478,6 +588,7 @@ impl IndexService {
         }
         let mut cursor = None;
         loop {
+            check_stop()?;
             let (recovered, changed) = self
                 .database
                 .call(move |db| Ok(queue::recover_authorization_page(db, cursor)))
@@ -489,14 +600,7 @@ impl IndexService {
                 None => break,
             }
         }
-        let cancel = self.stop.child_token();
-        let mut joins = Vec::new();
-        for _ in 0..self.config.indexing.concurrency {
-            let service = self.clone();
-            let token = cancel.clone();
-            joins.push(tokio::spawn(service.run_worker(token)));
-        }
-        Ok(IndexWorkers { cancel, joins })
+        Ok(())
     }
     /// Owner diagnostics for bounded numeric index observations.
     pub(crate) fn set_diagnostics(&self, diagnostics: crate::diagnostics::Diagnostics) {

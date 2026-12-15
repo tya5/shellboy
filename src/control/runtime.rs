@@ -630,6 +630,18 @@ impl Control {
                 "Owner is shutting down",
             ));
         }
+        if matches!(
+            &request.command,
+            Command::IndexStatus(_)
+                | Command::IndexPreview(_)
+                | Command::IndexBackfill(_)
+                | Command::IndexRebuild(_)
+                | Command::IndexRetry(_)
+                | Command::IndexShrink(_)
+                | Command::IndexRemove(_)
+        ) {
+            self.index.wait_ready(&self.stop).await?;
+        }
         let reader = output::ShellOutputReader::new(
             self.store.database.clone(),
             self.store.instance_id.clone(),

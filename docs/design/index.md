@@ -366,9 +366,13 @@ leave the profile-level manual-rebuild marker if identification fails. Do not
 select or decode its full payload. This is the existing #172 behavior, not a
 new recovery or automatic rebuild policy.
 The cursor is ephemeral: restart scans the prefix again and already failed
-records remain failed. Each committed page is published before the next one;
-workers start only after recovery completes. Interrupted requests require an
-explicit retry and may already have incurred billing.
+records remain failed. Each committed page is published before the next one.
+The first index worker runs recovery independently of IPC startup. Index job
+claims, explicit retry, and index commands that depend on recovered queue or
+space state wait until both recovery walks complete. Non-index IPC does not
+wait. Failure leaves index admission closed; shutdown stops recovery between
+pages and joins the worker before closing storage. Interrupted requests require
+an explicit retry and may already have incurred billing.
 
 ### Bootstrap recovery seek bounds (#214)
 
