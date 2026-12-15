@@ -39,6 +39,7 @@ use history_reader::{HistoryReader, Reply, WindowReply, WindowRequest};
 mod management;
 use crate::management_state;
 mod refresh;
+pub use refresh::{SelectedPage, SelectedPageRead, apply_event_page as apply_selected_event_page};
 mod selection;
 mod streams;
 use crate::{
@@ -696,8 +697,6 @@ where
     let mut preview_baseline = None;
     let mut selected_history = SelectedHistory::AwaitingBaseline;
     let mut selected_preview_dirty = false;
-    #[cfg(any(test, feature = "attached-test-support"))]
-    let (mut drain_through, mut applying_seq, mut applied_seq) = (None, None, 0);
     let mut selected_facts_dirty = false;
     let mut selected_facts_inflight = None;
     let mut tick = tokio::time::interval(Duration::from_millis(500));
@@ -876,18 +875,10 @@ where
                 .clone()
         });
         if preview_scope != selected_preview {
-            #[cfg(any(test, feature = "attached-test-support"))]
-            {
-                applied_seq = 0;
-            }
             selected_preview_dirty = false;
             selected_facts_dirty = selected_preview.is_some();
         }
         if preview_scope != selected_preview || preview_baseline != baseline {
-            #[cfg(any(test, feature = "attached-test-support"))]
-            {
-                applying_seq = None;
-            }
             preview_scope = selected_preview;
             preview_baseline = baseline.clone();
             selected_history = match preview_scope.as_ref().zip(baseline) {
@@ -971,21 +962,6 @@ where
                     permit,
                 ));
             }
-        }
-        #[cfg(any(test, feature = "attached-test-support"))]
-        if let Some(through) = drain_through
-            && applied_seq >= through
-            && matches!(selected_history, SelectedHistory::Waiting { .. })
-            && !selected_preview_dirty
-            && read_workers.is_empty()
-            && preview_scope.as_ref().is_some_and(|(thread, _)| {
-                !dirty_threads.contains(thread) && !refreshing.contains(thread)
-            })
-        {
-            // Workers run concurrently; enqueuing this marker after they join
-            // makes it follow their updates through the existing outbox.
-            drain_through = None;
-            update(&updates, UiUpdate::SelectedPathDrained { through }).await;
         }
         actions.enable_cancel(control_tasks.is_empty());
         let refresh_deadline = selection.refresh_deadline(&dirty_threads, &refreshing);
@@ -1128,10 +1104,6 @@ where
                     UiAction::CopySelected { .. } | UiAction::ConfirmedIndex { .. } => unreachable!("selection normalized before dispatch"),
                     UiAction::NativeMemoryObservation { .. } | UiAction::SubmittedCommand { .. } | UiAction::ManagementIntent { .. } => {
                         unreachable!("only one UI submission wrapper is emitted")
-                    }
-                    #[cfg(any(test, feature = "attached-test-support"))]
-                    UiAction::DrainSelectedPath { through } => {
-                        assert!(drain_through.replace(through).is_none());
                     }
                     UiAction::Quit => break,
                     UiAction::RenderWidth { width } => {
@@ -3196,18 +3168,13 @@ where
                         let (thread, generation) = preview_scope.as_ref().expect("guarded selected Thread");
                         match event {
                             Ok(page) => {
-                                #[cfg(any(test, feature = "attached-test-support"))]
-                                {
-                                    applying_seq = page.changes.iter().filter(|change| &change.thread_id == thread)
-                                        .map(|change| change.seq).max();
-                                }
                                 let thread = thread.clone();
                                 let generation = *generation;
                                 let stop = selection.cancel.clone();
                                 let sender = updates.worker();
                                 let width = render_width;
                                 selected_history = SelectedHistory::Applying(Box::pin(async move {
-                                    refresh::apply_event_page::<H>(&sender, &thread, generation, language, width, page, revision, stop).await
+                                    apply_selected_event_page::<H>(&sender, &thread, generation, language, width, page, revision, stop).await
                                 }));
                             }
                             Err(error) if H::error_code(&error) == ErrorCode::CursorExpired => {
@@ -3224,23 +3191,23 @@ where
                         }
                     }
                     Err(event) => {
-                        #[cfg(any(test, feature = "attached-test-support"))]
-                        if let Some(seq) = applying_seq.take() { applied_seq = applied_seq.max(seq); }
                         let (thread, _) = preview_scope.as_ref().expect("guarded selected Thread");
-                        selected_preview_dirty |= event.preview_changed;
-                        if event.facts_changed {
-                            selection.changed(thread);
-                            selected_facts_dirty = true;
-                        }
-                        selected_history = match event.history {
-                            refresh::HistoryPage::Recover => {
+                        event.request_reads(|request| match request {
+                            SelectedPageRead::Preview => selected_preview_dirty = true,
+                            SelectedPageRead::Baseline => {
                                 if let Some(scope) = reply_scope.upgrade() {
                                     scope.lock().expect("reply demand mutex").wake();
                                 }
                                 live_wake = true;
                                 dirty_threads.insert(thread.clone());
-                                SelectedHistory::Recovering
                             }
+                        });
+                        if event.facts_changed {
+                            selection.changed(thread);
+                            selected_facts_dirty = true;
+                        }
+                        selected_history = match event.history {
+                            refresh::HistoryPage::Recover => SelectedHistory::Recovering,
                             refresh::HistoryPage::Accepted { cursor, more, revision } => {
                                 SelectedHistory::Waiting {
                                     revision,

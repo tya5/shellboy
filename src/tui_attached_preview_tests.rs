@@ -686,7 +686,7 @@ async fn selected_reply_handoff(
             loop {
                 let update = next_on_blocking_worker(&mut incoming, &deadline).await;
                 let refreshed = matches!(&update, UiUpdate::SelectedHeader { generation: g, details, .. }
-                    if *g == generation && details.title == title);
+                    if *g == generation && details.thread_id == thread && details.title == title);
                 settled |= matches!(&update, UiUpdate::Activity { thread_id, snapshot, .. }
                     if thread_id == &thread && snapshot.phase == shellboy_protocol::activity::ActivityPhase::Completed);
                 ui.apply(update);
@@ -737,83 +737,6 @@ async fn selected_reply_handoff(
                 "the unsaved attachment notice must not leave a visible row or replace the live ID");
             return;
         }
-        let before_unrelated = observed_reads.load(std::sync::atomic::Ordering::Relaxed);
-        let before_unrelated_preview = observed_previews.load(std::sync::atomic::Ordering::Relaxed);
-        // Sample the selected wire page from an explicit owner baseline, not
-        // from a timing-dependent advance of the bridge's scoped wait.
-        let scoped_poll = |cursor| crate::ipc::call(&data_dir, Command::EventsWait(
-            crate::protocol::EventsWaitArgs { execution_thread_id: None,
-                change_cursor: cursor,
-                thread_ids: vec![thread.clone()],
-                timeout_ms: 0,
-                include_text: true,
-                include_reasoning_activity: false,
-                include_output: false,
-                history_display: true,
-                named_request_recipient: None,
-                named_request_fence: None,
-                history_thread_ids: vec![thread.clone()],
-            }
-        ), None, None);
-        let baseline = scoped_poll(None).await.unwrap();
-        assert!(baseline.ok, "{baseline:?}");
-        let selected_cursor = baseline.result.unwrap()["change_cursor"].as_str().unwrap().to_owned();
-        let other = settled_owner.fixture_live_text("independent");
-        assert!(other.record(0, "unrelated live answer", false));
-        let published = crate::ipc::call(&data_dir, Command::EventsWait(
-            crate::protocol::EventsWaitArgs { execution_thread_id: None,
-                change_cursor: Some(selected_cursor.clone()),
-                thread_ids: vec!["independent".into()],
-                timeout_ms: 0,
-                include_text: true,
-                include_reasoning_activity: false,
-                include_output: false,
-                history_display: false,
-                named_request_recipient: None,
-                named_request_fence: None,
-                history_thread_ids: vec![],
-            }
-        ), None, None).await.unwrap();
-        assert!(published.ok, "{:?}", published.error);
-        let page: shellboy_protocol::event_reply::EventsWaitResult =
-            serde_json::from_value(published.result.unwrap()).unwrap();
-        assert!(page.live_text.unwrap().iter().any(|live| live.thread_id == "independent"
-            && live.deltas.iter().any(|delta| delta.text == "unrelated live answer")));
-        let title = "Independent metadata";
-        let changed = crate::ipc::call(&data_dir, Command::ThreadSet(Box::new(ThreadSetArgs {
-            thread_id: Some(thread.clone()), title: Some(title.into()), ..Default::default()
-        })), None, None).await.unwrap();
-        assert!(changed.ok, "{:?}", changed.error);
-        // An advancing scoped Wait is not a receipt for a saved-facts read,
-        // and a queued pending update can predate this mutation. Observe the
-        // committed title on the independent saved-facts lane instead.
-        loop {
-            let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-            let refreshed = matches!(&update, UiUpdate::SelectedHeader { generation: g, details, .. }
-                if *g == generation && details.thread_id == thread && details.title == title);
-            ui.apply(update);
-            if refreshed { break; }
-        }
-        let scoped = scoped_poll(Some(selected_cursor.clone())).await.unwrap();
-        assert!(scoped.ok, "{scoped:?}");
-        let scoped: shellboy_protocol::event_reply::EventsWaitResult =
-            serde_json::from_value(scoped.result.unwrap()).unwrap();
-        assert_eq!(scoped.status, shellboy_protocol::event_reply::EventsWaitStatus::Changed);
-        assert_ne!(scoped.change_cursor, selected_cursor);
-        assert!(!scoped.changes.is_empty() && scoped.changes.iter().all(|change|
-            change.thread_id == thread && change.history_revision.is_none()
-                && change.history.is_none() && !change.history_coverage_lost));
-        assert!(scoped.live_text.is_some_and(|text| text.is_empty()));
-        assert!(scoped.attempt_ends.is_some_and(|ends| ends.is_empty()));
-        let through = scoped.changes.iter().map(|change| change.seq).max().unwrap();
-        send.try_send(UiAction::DrainSelectedPath { through }).unwrap();
-        loop {
-            let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-            if matches!(update, UiUpdate::SelectedPathDrained { through: done } if done == through) {
-                break;
-            }
-            ui.apply(update);
-        }
         let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
         let visible = frame.buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
         assert_eq!(visible.matches(text).count(), usize::from(!scrolled));
@@ -823,11 +746,12 @@ async fn selected_reply_handoff(
             assert_eq!(observed_previews.load(std::sync::atomic::Ordering::Relaxed), before_preview,
                 "a covered saved reply needs no preview read either");
         }
-        assert!(!visible.contains("unrelated live answer"));
-        assert_eq!(observed_reads.load(std::sync::atomic::Ordering::Relaxed), before_unrelated,
-            "unrelated text and a title change must not trigger a selected History baseline");
-        assert_eq!(observed_previews.load(std::sync::atomic::Ordering::Relaxed), before_unrelated_preview,
-            "unrelated text and a title change must not trigger a selected preview read");
+        if !miss_offer && !scrolled {
+            let revision = placement(None).await.window.revision;
+            assert_scoped_metadata_preserves_selected_paint(
+                &data_dir, &settled_owner, &thread, generation, revision, &mut ui, &mut terminal,
+            ).await;
+        }
     }).await.unwrap();
     send.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming.unwrap()).await;
@@ -835,6 +759,171 @@ async fn selected_reply_handoff(
     serving.await.unwrap();
     model_server.abort();
     assert!(model_server.await.unwrap_err().is_cancelled());
+}
+
+async fn assert_scoped_metadata_preserves_selected_paint(
+    data_dir: &std::path::Path,
+    owner: &crate::control::Control,
+    thread: &str,
+    generation: u64,
+    revision: u64,
+    ui: &mut shellboy_tui::ui::UiState<crate::tui_terminal::Native>,
+    terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
+) {
+    use crate::protocol::{Command, ThreadSetArgs};
+    use shellboy_tui::ui::draw;
+    type NativeUpdate =
+        UiUpdate<crate::protocol::ApiError, crate::shared::content_filter::ContentFilterFacts>;
+
+    #[derive(Default)]
+    struct PaintEffects(std::sync::Mutex<Vec<NativeUpdate>>);
+    impl
+        shellboy_tui::pending_updates::UpdateTarget<
+            crate::protocol::ApiError,
+            crate::shared::content_filter::ContentFilterFacts,
+        > for PaintEffects
+    {
+        fn try_send(
+            &self,
+            update: NativeUpdate,
+        ) -> Result<(), std::sync::mpsc::TrySendError<NativeUpdate>> {
+            // A metadata-only page must not ask to replace or append saved paint.
+            // Fail at that effect rather than waiting for an append acknowledgement.
+            assert!(!matches!(update, UiUpdate::SavedHistoryAppend { .. }));
+            self.0.lock().unwrap().push(update);
+            Ok(())
+        }
+    }
+
+    let scoped_poll = |cursor| {
+        crate::ipc::call(
+            data_dir,
+            Command::EventsWait(crate::protocol::EventsWaitArgs {
+                execution_thread_id: None,
+                change_cursor: cursor,
+                thread_ids: vec![thread.to_owned()],
+                timeout_ms: 0,
+                include_text: true,
+                include_reasoning_activity: false,
+                include_output: false,
+                history_display: true,
+                named_request_recipient: None,
+                named_request_fence: None,
+                history_thread_ids: vec![thread.to_owned()],
+            }),
+            None,
+            None,
+        )
+    };
+    let baseline = scoped_poll(None).await.unwrap();
+    assert!(baseline.ok, "{baseline:?}");
+    let selected_cursor = baseline.result.unwrap()["change_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other = owner.fixture_live_text("independent");
+    assert!(other.record(0, "unrelated live answer", false));
+    let published = crate::ipc::call(
+        data_dir,
+        Command::EventsWait(crate::protocol::EventsWaitArgs {
+            execution_thread_id: None,
+            change_cursor: Some(selected_cursor.clone()),
+            thread_ids: vec!["independent".into()],
+            timeout_ms: 0,
+            include_text: true,
+            include_reasoning_activity: false,
+            include_output: false,
+            history_display: false,
+            named_request_recipient: None,
+            named_request_fence: None,
+            history_thread_ids: vec![],
+        }),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(published.ok, "{:?}", published.error);
+    let page: shellboy_protocol::event_reply::EventsWaitResult =
+        serde_json::from_value(published.result.unwrap()).unwrap();
+    assert!(page.live_text.unwrap().iter().any(|live| {
+        live.thread_id == "independent"
+            && live
+                .deltas
+                .iter()
+                .any(|delta| delta.text == "unrelated live answer")
+    }));
+    let title = "Independent metadata";
+    let changed = crate::ipc::call(
+        data_dir,
+        Command::ThreadSet(Box::new(ThreadSetArgs {
+            thread_id: Some(thread.to_owned()),
+            title: Some(title.into()),
+            ..Default::default()
+        })),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(changed.ok, "{:?}", changed.error);
+    let scoped = scoped_poll(Some(selected_cursor.clone())).await.unwrap();
+    assert!(scoped.ok, "{scoped:?}");
+    let scoped: shellboy_protocol::event_reply::EventsWaitResult =
+        serde_json::from_value(scoped.result.unwrap()).unwrap();
+    assert_eq!(
+        scoped.status,
+        shellboy_protocol::event_reply::EventsWaitStatus::Changed
+    );
+    assert_ne!(scoped.change_cursor, selected_cursor);
+    assert!(
+        !scoped.changes.is_empty()
+            && scoped
+                .changes
+                .iter()
+                .all(|change| change.thread_id == thread
+                    && change.history_revision.is_none()
+                    && change.history.is_none()
+                    && !change.history_coverage_lost)
+    );
+    assert!(scoped.live_text.is_some_and(|text| text.is_empty()));
+    assert!(scoped.attempt_ends.is_some_and(|ends| ends.is_empty()));
+
+    let mut paint = |ui: &mut shellboy_tui::ui::UiState<_>| {
+        terminal
+            .draw(|frame| draw(frame, ui))
+            .unwrap()
+            .buffer
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+    };
+    let before = paint(ui);
+    let effects = PaintEffects::default();
+    let step = shellboy_tui::frontend::apply_selected_event_page::<crate::tui_terminal::Native>(
+        &effects,
+        thread,
+        generation,
+        shellboy_protocol::startup::UiLanguage::En,
+        100,
+        scoped,
+        revision,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
+    let mut reads = Vec::new();
+    step.request_reads(|request| reads.push(request));
+    assert!(
+        reads.is_empty(),
+        "metadata page requested selected reads: {reads:?}"
+    );
+    for update in effects.0.into_inner().unwrap() {
+        ui.apply(update);
+    }
+    let after = paint(ui);
+    assert_eq!(after, before, "metadata page changed selected paint");
+    assert!(!after.contains("unrelated live answer"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
