@@ -737,15 +737,8 @@ async fn selected_reply_handoff(
                 "the unsaved attachment notice must not leave a visible row or replace the live ID");
             return;
         }
-        let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-        let visible = frame.buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
-        assert_eq!(visible.matches(text).count(), usize::from(!scrolled));
-        assert_eq!(observed_reads.load(std::sync::atomic::Ordering::Relaxed), before + usize::from(miss_offer),
-            "only a missed append may trigger a new selected History baseline");
-        if !miss_offer {
-            assert_eq!(observed_previews.load(std::sync::atomic::Ordering::Relaxed), before_preview,
-                "a covered saved reply needs no preview read either");
-        }
+        let before_unrelated = observed_reads.load(std::sync::atomic::Ordering::Relaxed);
+        let before_unrelated_preview = observed_previews.load(std::sync::atomic::Ordering::Relaxed);
         // Sample the selected wire page from an explicit owner baseline, not
         // from a timing-dependent advance of the bridge's scoped wait.
         let scoped_poll = |cursor| crate::ipc::call(&data_dir, Command::EventsWait(
@@ -812,6 +805,29 @@ async fn selected_reply_handoff(
                 && change.history.is_none() && !change.history_coverage_lost));
         assert!(scoped.live_text.is_some_and(|text| text.is_empty()));
         assert!(scoped.attempt_ends.is_some_and(|ends| ends.is_empty()));
+        let through = scoped.changes.iter().map(|change| change.seq).max().unwrap();
+        send.try_send(UiAction::DrainSelectedPath { through }).unwrap();
+        loop {
+            let update = next_on_blocking_worker(&mut incoming, &deadline).await;
+            if matches!(update, UiUpdate::SelectedPathDrained { through: done } if done == through) {
+                break;
+            }
+            ui.apply(update);
+        }
+        let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+        let visible = frame.buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert_eq!(visible.matches(text).count(), usize::from(!scrolled));
+        assert_eq!(observed_reads.load(std::sync::atomic::Ordering::Relaxed), before + usize::from(miss_offer),
+            "only a missed append may trigger a new selected History baseline");
+        if !miss_offer {
+            assert_eq!(observed_previews.load(std::sync::atomic::Ordering::Relaxed), before_preview,
+                "a covered saved reply needs no preview read either");
+        }
+        assert!(!visible.contains("unrelated live answer"));
+        assert_eq!(observed_reads.load(std::sync::atomic::Ordering::Relaxed), before_unrelated,
+            "unrelated text and a title change must not trigger a selected History baseline");
+        assert_eq!(observed_previews.load(std::sync::atomic::Ordering::Relaxed), before_unrelated_preview,
+            "unrelated text and a title change must not trigger a selected preview read");
     }).await.unwrap();
     send.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming.unwrap()).await;

@@ -129,6 +129,10 @@ pub struct SavedHistoryAppend {
 
 #[derive(Clone, Debug)]
 pub enum UiUpdate<E, F> {
+    #[cfg(any(test, feature = "attached-test-support"))]
+    SelectedPathDrained {
+        through: u64,
+    },
     TypedQuestionPage {
         request_id: uuid::Uuid,
         result: Result<shellboy_protocol::history_reply::HistoryBody, E>,
@@ -594,6 +598,8 @@ impl<E, F> UiUpdate<E, F> {
     pub fn needs_retention(&self) -> bool {
         // Exhaustive: new update kinds must choose their cache responsibility.
         match self {
+            #[cfg(any(test, feature = "attached-test-support"))]
+            Self::SelectedPathDrained { .. } => false,
             Self::DraftViewSaved { .. }
             | Self::Receipt { .. }
             | Self::ExactSubmission { .. }
