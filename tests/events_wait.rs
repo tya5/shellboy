@@ -1344,6 +1344,67 @@ async fn coverage_continuation_refusals_distinguish_size_and_initial_selection()
 }
 
 #[tokio::test]
+async fn deleting_parent_publishes_the_surviving_child_whose_mark_is_removed() {
+    let (_root, owner, control, mut receive, server) = fixture().await;
+    let parent = thread(&control).await;
+    send(&control, &parent, "branch point").await;
+    incoming(&control, &mut receive)
+        .await
+        .reply
+        .send((200, answer("parent continues")))
+        .unwrap();
+    settled(&control, &parent).await;
+    let anchor = text(
+        &control,
+        "SELECT n.id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.kind='user' ORDER BY p.ordinal LIMIT 1",
+        &parent,
+    )
+    .await;
+    let forked = command(
+        &control,
+        Command::ThreadFork(ThreadForkArgs {
+            agents: None,
+            thread_id: parent.clone(),
+            node_id: anchor.clone(),
+            cwd: None,
+        }),
+    )
+    .await
+    .unwrap();
+    let child = forked["thread_id"].as_str().unwrap();
+    let page = || {
+        Command::ThreadBranches(shellboy::protocol::ThreadBranchesArgs {
+            thread_id: Some(child.into()),
+            limit: 50,
+            cursor: None,
+            node_ids: Some(vec![anchor.clone()]),
+        })
+    };
+    let before = command(&control, page()).await.unwrap();
+    assert_eq!(before["marks"][0]["node_id"], anchor);
+    assert_eq!(before["marks"][0]["role"], "fork");
+    let at = baseline(&control).await;
+    command(
+        &control,
+        Command::ThreadDelete(ThreadDeleteArgs {
+            thread_id: parent.clone(),
+            descendants: false,
+            preview_marker: None,
+        }),
+    )
+    .await
+    .unwrap();
+    let change = ev(&control, Some(&at), &[&parent, child], 0).await;
+    let changed = ids(&change);
+    assert!(
+        changed.contains(&parent) && changed.iter().any(|id| id == child),
+        "{change}"
+    );
+    assert_eq!(command(&control, page()).await.unwrap()["marks"], json!([]));
+    close(control, owner, server).await;
+}
+
+#[tokio::test]
 async fn parent_only_resume_receives_membership_hints_without_replayed_images() {
     let (_directory, owner, control, _receive, server) = fixture().await;
     let parent = thread(&control).await;

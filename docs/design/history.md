@@ -125,7 +125,8 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
 - **Marks.** The writers of the divergence relation also settle `branch_mark`,
   the exact mark at each (viewed Thread, node) key: the direct children that
   leave the viewed path there and whether the viewed Thread itself leaves its
-  parent there. The page read (`thread branches --node`) returns that stored
+  parent there. Deletion publishes surviving owners of changed marks with the
+  deletion commit. The page read (`thread branches --node`) returns the stored
   count. The marker detail (`markers()`, History observation) groups, for a
   member of the viewed lineage (the viewed Thread and its live ancestors), the
   members of its (owner, node) key in the same relation: the owner and the

@@ -4216,9 +4216,16 @@ pub(super) fn delete_targets_effects(
     for id in targets {
         super::schedule::ensure_inactive(tx, id, true)?;
     }
+    let deleted: std::collections::HashSet<&str> = targets.iter().map(String::as_str).collect();
+    let mut surviving_mark_owners = Vec::new();
     for id in targets {
         tx.execute("UPDATE thread SET deleted_at=?2,revision=revision+1,selection_revision=selection_revision+1,cursor_node_id=NULL,updated_at=?2 WHERE id=?1",params![id,now]).map_err(sql_error)?;
-        crate::history::divergence::forget(tx, id).map_err(sql_error)?;
+        surviving_mark_owners.extend(
+            history::divergence::forget(tx, id)
+                .map_err(sql_error)?
+                .into_iter()
+                .filter(|child| !deleted.contains(child.as_str())),
+        );
     }
     for id in targets {
         tx.execute("DELETE FROM draft WHERE thread_id=?1", [id])
@@ -4307,6 +4314,7 @@ pub(super) fn delete_targets_effects(
         .flatten()
         .collect();
     result.changed_threads = targets.to_vec();
+    result.changed_threads.extend(surviving_mark_owners);
     result.changed_threads.extend(committed);
     result.deleted_threads = targets.to_vec();
     result.quiet_wake_threads = reply_wakes;
