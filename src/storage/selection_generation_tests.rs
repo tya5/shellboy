@@ -3,7 +3,7 @@ use rusqlite::OptionalExtension;
 
 fn fresh() -> Connection {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch(CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     db
 }
 

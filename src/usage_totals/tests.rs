@@ -4,7 +4,7 @@ const START: &str = "2026-10-30T00:00:00.000000000Z";
 const END: &str = "2026-10-30T00:00:00.010000000Z";
 fn db() -> Connection {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     db
 }
 fn seed(db: &mut Connection, runs: usize, spread: bool) {
@@ -476,7 +476,7 @@ fn connection_rates_survive_database_reopen_and_group_summary_records() {
     let path = dir.path().join("usage.sqlite");
     {
         let mut db = Connection::open(&path).unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         seed(&mut db, 2, true);
         db.execute(
             "UPDATE model_attempt SET input_manifest_json=?1 WHERE id='a0-0'",

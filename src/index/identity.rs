@@ -954,7 +954,7 @@ mod tests {
 
     fn next_delay_db() -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         // Synthetic jobs need no source nodes.
         db.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
         db
@@ -1180,7 +1180,7 @@ mod retained_bytes_tests {
     #[test]
     fn retained_bytes_include_spaces_omitted_from_status() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<200)
             INSERT INTO index_space SELECT printf('s%03d',i),'profile','model',8,'splitter',
               CASE WHEN i=200 THEN 'active' ELSE 'inactive' END,

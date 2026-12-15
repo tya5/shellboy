@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn result_counts_are_bounded_even_when_groups_or_results_are_sparse() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now'); INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now'); INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at) VALUES('conversation',(SELECT thread_id FROM turn WHERE id='u'),'a','u',0,0,'p','m',0,'completed','{}','now'); INSERT INTO node(id,kind,created_at,payload_json) VALUES('n','user','now','{}');").unwrap();
         for i in 0..127 {
             db.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES(?1,'a','u','done','now')", [format!("g{i:03}")]).unwrap();
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn window_activity_ids_are_this_projection() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at)VALUES('old','t','completed','2020-01-01T00:00:00Z'),('r','t','live','2020-01-02T00:00:00Z');
             INSERT INTO turn(id,thread_id,run_id,state,generation,created_at)VALUES('u','t','r','running',3,'2020-01-02T00:00:00Z');
@@ -373,7 +373,7 @@ mod tests {
     #[test]
     fn owner_matches_the_recovery_reason_to_the_attempt_model_error() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now');
             INSERT INTO turn(id,thread_id,run_id,state,generation,created_at)VALUES('u','t','r','recovery_wait',2,'now');").unwrap();

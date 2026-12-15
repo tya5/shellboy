@@ -126,7 +126,7 @@ mod interruption_tests {
     #[test]
     fn repair_cancels_only_unadopted_authenticated_group_sources_atomically() {
         let mut db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(r#"
             INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/','p','m','before');
             INSERT INTO run(id,thread_id,state,created_at,ended_at,stop_reason) VALUES('r','t','stopped','before','before',NULL);

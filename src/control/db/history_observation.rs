@@ -1177,7 +1177,7 @@ mod metadata_tests {
     #[test]
     fn selected_failed_tool_observation_does_not_read_raw_output() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('target-run','thread','live','now');
             INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('target-run','thread','target-run','running','now');

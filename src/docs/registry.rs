@@ -426,11 +426,7 @@ mod tests {
     fn full_persisted_registry_accepts_launch() {
         use super::super::SourceCommand::{Add, Update};
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!(concat!(
-            env!("SHELLBOY_SCHEMA_DIR"),
-            "/current.sql"
-        )))
-        .unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         let root = tempfile::tempdir().unwrap();
         let launch = prepare_launch(vec!["launch=.".into()], root.path()).unwrap();
         let name = "a".repeat(REGISTRY_BUDGET as usize - 6);
@@ -463,11 +459,7 @@ mod tests {
     fn registry_budget_refuses_add_and_update_without_hiding_exact_reads() {
         use super::super::SourceCommand::{Add, Get, Update};
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!(concat!(
-            env!("SHELLBOY_SCHEMA_DIR"),
-            "/current.sql"
-        )))
-        .unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         let path = PathBuf::from("a");
         command(
             &db,
@@ -511,11 +503,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!(concat!(
-            env!("SHELLBOY_SCHEMA_DIR"),
-            "/current.sql"
-        )))
-        .unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         let small = Registration {
             name: "guide".into(),
             path: root.path().into(),

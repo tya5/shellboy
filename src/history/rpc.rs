@@ -297,7 +297,7 @@ mod tests {
             ConversationObservation, SelectedDisplayCoverage, SelectedHistoryDisplay,
         };
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now')", []).unwrap();
         let tx = db.unchecked_transaction().unwrap();
         for ordinal in 0..50 {
@@ -529,7 +529,7 @@ mod tests {
     #[test]
     fn history_frame_preserves_full_cwd_and_continuation() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now');
             INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now');").unwrap();
@@ -604,7 +604,7 @@ mod tests {
     #[test]
     fn terminal_history_list_row_uses_the_cursorless_frame() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now');
             INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now');").unwrap();
@@ -640,7 +640,7 @@ mod tests {
     #[test]
     fn history_body_keeps_cwd_and_pages_the_admitted_text() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now');
             INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now');").unwrap();

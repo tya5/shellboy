@@ -42,7 +42,7 @@ mod tests {
     #[test]
     fn reverse_membership_equals_forward_scope_for_nested_pending_and_cyclic_replacements() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('one','/','/a','p','m','now'),('fork','/','/a','p','m','now');") .unwrap();
         for node in ["root", "a", "b", "nested", "foreign", "pending"] {
             db.execute(

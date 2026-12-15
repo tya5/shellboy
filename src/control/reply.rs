@@ -1303,7 +1303,7 @@ mod tests {
     #[test]
     fn admitted_messages_replay_receipt_facts_without_notice_nodes() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','0'); INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','0'); INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','running','0');").unwrap();
         let senders = [
             json!({"kind":"model","instance_id":"fixture-instance","thread_id":"fixture-origin","run_id":"fixture-run","turn_id":"fixture-turn","execution_id":"fixture-execution","label":"fixture-request"}),
@@ -1439,7 +1439,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("synthetic.db");
         let mut db = Connection::open(&path).unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(r#"
             INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
                 VALUES('target','/','','p','m','0');
@@ -1468,7 +1468,7 @@ mod tests {
             "cancelled",
         ] {
             let mut db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('s','/','','p','m','0'),('t','/','','p','m','0');
                 INSERT INTO run(id,thread_id,state,created_at) VALUES('sender','s','completed','0'),('recipient','t','live','0');
                 INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('recipient-turn','t','recipient','running','0');
@@ -1578,7 +1578,7 @@ mod tests {
     #[test]
     fn all_existing_question_reply_terminal_writers_preserve_canonical_terminal_facts() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,deleted_at) VALUES('bulk-target','','','p','m','now','now'),('gc-target','','','p','m','now','now'),('live-target','','','p','m','now',NULL),('deleted-sender','','','p','m','now','now');").unwrap();
         let add = |message: &str, target: &str, sender: &str| {
             db.execute("INSERT INTO node(id,kind,created_at,payload_json)VALUES(?1,'assistant','now','{}')",[message]).unwrap();
@@ -1671,7 +1671,7 @@ mod tests {
     #[test]
     fn path_admission_remains_transactional_without_notice_events() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/a','p','m','0'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','0'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','running','0');").unwrap();
         for name in ["a", "b"] {
             db.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json)VALUES(?1,'u','user','0','{\"role\":\"user\",\"content\":[]}')",[name]).unwrap();

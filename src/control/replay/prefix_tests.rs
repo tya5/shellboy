@@ -3,11 +3,7 @@ use super::*;
 #[test]
 fn inspection_prefix_uses_saved_numeric_tombstones_and_rejects_rewrites() {
     let mut db = Connection::open_in_memory().unwrap();
-    db.execute_batch(include_str!(concat!(
-        env!("SHELLBOY_SCHEMA_DIR"),
-        "/current.sql"
-    )))
-    .unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/AGENTS.md','p','m','now')", []).unwrap();
     let tx = db.transaction().unwrap();
     crate::history::append_node(

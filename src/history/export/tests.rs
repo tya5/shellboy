@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn export_cursor_keeps_saved_order_after_adoption_and_collection() {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
         INSERT INTO node(id,kind,created_at,payload_json) VALUES('a','user','now','{}'),('b','user','now','{}');
         INSERT INTO thread_path VALUES('t',0,'a'),('t',1,'b');").unwrap();
@@ -43,7 +43,7 @@ fn export_cursor_keeps_saved_order_after_adoption_and_collection() {
 #[test]
 fn export_selected_tombstone_marks_external_and_missing_edges() {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     // Model a legacy dangling edge to test defensive export classification.
     db.execute_batch("PRAGMA foreign_keys=OFF;
         INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');

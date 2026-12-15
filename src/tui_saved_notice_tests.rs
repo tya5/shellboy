@@ -12,7 +12,7 @@ mod tests {
     };
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('parent','same','/','','p','m','now'),('child','same','/','','p','m','now');
           INSERT INTO run(id,thread_id,state,created_at)VALUES('parent-run','parent','completed','now'),('child-run','child','completed','now');
           INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','parent','parent-run','completed','now'),('v','child','child-run','completed','now');

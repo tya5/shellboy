@@ -651,7 +651,7 @@ mod tests {
     #[test]
     fn history_gc_marks_saved_replies_and_independent_pending_receipts() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(r#"INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,deleted_at) VALUES
             ('live','/','','p','m','now',NULL),('deleted','/','','p','m','now','now');
             INSERT INTO node(id,kind,created_at,payload_json) VALUES
@@ -710,7 +710,7 @@ mod tests {
     #[test]
     fn fork_replay_keeps_the_admission_receipt_until_its_body_loses_the_last_root() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('source','/','','p','m','now'); INSERT INTO run(id,thread_id,state,created_at) VALUES('r','source','completed','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','source','r','completed','now');").unwrap();
         let tx = db.transaction().unwrap();
         crate::history::append_node(

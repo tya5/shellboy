@@ -693,7 +693,7 @@ mod tests {
     #[test]
     fn late_completion_cannot_rewrite_a_saved_answer_or_end_time() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(
             "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
              INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','now');
@@ -974,7 +974,7 @@ mod exit_reason_tests {
     #[test]
     fn startup_removes_only_automatic_compaction_witnesses() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO app_meta(key,value) VALUES('compact.automatic_active.thread','{}'),('compact.automaticXactive.thread','unrelated');").unwrap();
         let tx = db.transaction().unwrap();
         interrupt_previous_work(&tx, "now", false, &mut Default::default()).unwrap();
@@ -1001,7 +1001,7 @@ mod exit_reason_tests {
     fn startup_and_both_shutdown_paths_preserve_explicit_stop() {
         for boundary in ["startup", "drained", "fallback"] {
             let mut db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/','p','m','old'); INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('u','/','/','p','m','old'); INSERT INTO run(id,thread_id,state,created_at,stop_reason) VALUES('explicit','t','stopping','old','explicit_stop'); INSERT INTO run(id,thread_id,state,created_at) VALUES('unclassified','u','live','old');").unwrap();
             let tx = db.transaction().unwrap();
             match boundary {

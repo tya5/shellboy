@@ -490,7 +490,7 @@ mod items_source_guard_tests {
 
     fn fixture(text: String) -> Connection {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute(
             "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/p','/p/AGENTS.md','fixture','model','now')",
             [],

@@ -57,9 +57,7 @@ mod tests {
         };
         let open = || Connection::open(&file).unwrap();
         let mut db = open();
-        let tx = db.transaction().unwrap();
-        tx.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-        tx.commit().unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         assert!(matches!(
             start(&mut db, &selected, true),
             Err(StorageError::Closed)
@@ -142,11 +140,7 @@ mod tests {
             .unwrap()
         };
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!(concat!(
-            env!("SHELLBOY_SCHEMA_DIR"),
-            "/current.sql"
-        )))
-        .unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         registry::command(
             &db,
             SourceCommand::Add {

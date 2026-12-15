@@ -223,7 +223,7 @@ async fn call_and_background_result_share_current_exit_facts_and_failed_reads_cl
 
 fn connection_fixture() -> rusqlite::Connection {
     let db = rusqlite::Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','p','m','now');
         INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','now');
         INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','completed','now');

@@ -855,7 +855,7 @@ async fn released_bundle_compares_equal_until_a_file_changes() {
     std::fs::write(&local, original).unwrap();
     std::fs::write(&global, common).unwrap();
     let db = rusqlite::Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     let path = local.to_str().unwrap();
     let loader = InstructionLoader::new(&Config::default());
     let capture = || {
@@ -904,7 +904,7 @@ async fn released_bundle_compares_equal_until_a_file_changes() {
 #[tokio::test]
 async fn thread_details_project_the_latest_global_file_metadata_without_bodies() {
     let db = rusqlite::Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/','/AGENTS.md','fixture','fixture','1');
         INSERT INTO run(id,thread_id,state,created_at) VALUES('run','thread','completed','1');").unwrap();
     let prepare = |turn: &str, body: &str, hash: &str| {

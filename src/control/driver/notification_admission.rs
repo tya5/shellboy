@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn canonical_admission_is_atomic_and_shared_fork_keeps_creator_marker() {
         let mut db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("PRAGMA foreign_keys=ON; INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/','','p','m','now'),('fork','/','','p','m','now'); INSERT INTO run(id,thread_id,state,created_at) VALUES('run','thread','completed','now'),('retry','thread','completed','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('turn','thread','run','completed','now'),('next','thread','retry','completed','now'); INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,semantic_json,created_at) VALUES('e','context_changed','{}','thread','{}','{\"kind\":\"turn_started\"}','now'); INSERT INTO delivery(event_id,recipient_id,state) VALUES('e','run','pending'),('e','retry','pending');").unwrap();
         {
             let tx = db.transaction().unwrap();

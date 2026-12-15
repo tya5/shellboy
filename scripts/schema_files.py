@@ -145,13 +145,14 @@ def validate_snapshot(snapshot, expected):
         db.execute('PRAGMA foreign_keys=ON')
         started = False
 
-        def bootstrap_policy(action, arg, *_):
+        def bootstrap_policy(action, arg, value, *_):
             nonlocal started
             if action == sqlite3.SQLITE_TRANSACTION:
                 if arg != 'BEGIN' or started:
                     return sqlite3.SQLITE_DENY
                 started = True
-            if action == sqlite3.SQLITE_PRAGMA and arg.casefold() in ('foreign_keys', 'defer_foreign_keys'):
+            if (action == sqlite3.SQLITE_PRAGMA and value is not None
+                    and arg.casefold() in ('foreign_keys', 'defer_foreign_keys')):
                 return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
 

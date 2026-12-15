@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn excerpts_keep_natural_text_and_do_not_copy_tools_reasoning_or_credentials() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute("INSERT INTO node(id,kind,created_at,payload_json)VALUES('n','assistant_response','now',?1)",[json!({"output":[{"type":"reasoning","summary":[{"text":"HIDDEN"}]},{"type":"function_call","arguments":"SECRET"},{"type":"message","content":[{"type":"output_text","text":"answer-日本語"}]}]}).to_string()]).unwrap();
         assert_eq!(excerpt(&db, "n").unwrap(), "answer-日本語");
         db.execute("UPDATE node SET payload_json=?1 WHERE id='n'",[json!({"role":"user","content":[{"type":"input_text","text":"x".repeat(20000)},{"type":"input_image","image_url":"SECRET"}]}).to_string()]).unwrap();
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn later_received_input_does_not_replace_the_saved_final_answer() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/a','p','m','now');INSERT INTO run(id,thread_id,state,created_at,ended_at)VALUES('r','t','completed','0','1');INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('u','t','r','completed','0','1');") .unwrap();
         db.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json)VALUES('a','u','assistant_response','answer-at',?1)",[json!({"output":[{"type":"message","content":[{"type":"output_text","text":"old answer"}]}]}).to_string()]).unwrap();
         db.execute(

@@ -143,8 +143,8 @@ pub(crate) mod tests {
 
     fn schema() -> Connection {
         let db = Connection::open_in_memory().unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
         db
     }
 

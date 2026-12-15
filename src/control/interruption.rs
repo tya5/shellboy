@@ -898,7 +898,7 @@ mod tool_snapshot_tests {
     #[test]
     fn capture_preserves_exact_run_turn_receipt_and_callerless_wait_facts() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(r#"
             INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/','p','m','now'),('other','/','/','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('live','t','live','now'),('past','t','completed','before'),('foreign','other','completed','before');
@@ -944,7 +944,7 @@ mod tool_snapshot_tests {
     fn staged_captures_follow_thread_deletion_and_cursor_recovery() {
         for disposition in ["delete", "tombstone", "repair"] {
             let mut db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch("INSERT INTO node(id,kind,created_at,payload_json) VALUES('off-path','user','now','{}');
                 INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,cursor_node_id) VALUES('t','/','/','p','m','now','off-path');
                 INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','now');
@@ -1021,7 +1021,7 @@ mod tool_snapshot_tests {
     #[test]
     fn terminal_turn_pending_calls_are_recorded_separately_from_actual_shells() {
         let mut db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(r#"
             INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/','p','m','before');
             INSERT INTO run(id,thread_id,state,created_at,ended_at,stop_reason) VALUES('r','t','stopped','before','before',NULL);
@@ -1177,7 +1177,7 @@ mod stop_reason_review_tests {
     fn startup_and_shutdown_capture_preserve_explicit_stop_reason() {
         for reason in ["previous_instance_interrupted", "app_shutdown"] {
             let mut db = rusqlite::Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/','p','m','now'); INSERT INTO run(id,thread_id,state,created_at,stop_reason)VALUES('r','t','stopping','now','explicit_stop');").unwrap();
             let tx = db.transaction().unwrap();
             capture_interrupted_context(&tx, "later", reason, "test").unwrap();

@@ -308,7 +308,7 @@ mod tests {
     use rusqlite::params;
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db
     }
     fn thread(db: &Connection, id: &str, parent: Option<&str>) {
@@ -336,9 +336,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("lineage.sqlite");
         let writer = Connection::open(&path).unwrap();
-        writer
-            .execute_batch(crate::storage::CURRENT_SCHEMA)
-            .unwrap();
+        crate::storage::bootstrap_current(&writer).unwrap();
         thread(&writer, "root", None);
         thread(&writer, "child", Some("root"));
         run(&writer, "child", "live", "running");
