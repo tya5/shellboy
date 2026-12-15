@@ -1451,7 +1451,7 @@ async fn run_shell(
     let args_copy = args.clone();
     let ready=control.store.database.call(move|db|{let tx=db.transaction()?;
         let live:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn u JOIN run r ON r.id=u.run_id WHERE u.id=?1 AND u.run_id=?2 AND u.generation=?3 AND u.interrupt_requested_at IS NULL AND u.state IN ('preparing','running','waiting') AND r.state='live')",params![current.turn,current.run,current.generation],|r|r.get(0))?;if !live{return Ok(false);}
-        tx.execute("INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)VALUES(?1,?2,?3,?1,'starting',?4,?5,?6,?7,?8,?9)",params![execution_id,current.run,current.turn,current.cwd.to_string_lossy(),shell_config.to_string(),args_copy.input_encoding,args_copy.output_encoding,if args_copy.stdin_open{"open"}else{"closed"},now()])?;
+        tx.execute("INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,owner_thread_id)VALUES(?1,?2,?3,?1,'starting',?4,?5,?6,?7,?8,?9,?10)",params![execution_id,current.run,current.turn,current.cwd.to_string_lossy(),shell_config.to_string(),args_copy.input_encoding,args_copy.output_encoding,if args_copy.stdin_open{"open"}else{"closed"},now(),current.thread])?;
         super::state::start_tool_call(&tx, &group, &call_id, &execution_id)?;
         tx.commit()?;Ok(true)}).await.map_err(storage_error)?;
     if !ready {
