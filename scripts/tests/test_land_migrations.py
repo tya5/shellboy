@@ -86,7 +86,8 @@ class LandMigrationTests(unittest.TestCase):
     def test_independent_branches_land_in_commit_order_and_preserve_both_bootstraps(self):
         self.git('switch', '-q', '-c', 'first', 'main')
         self.migration('zeta', 'DROP INDEX original_x;\nCREATE TABLE zeta(y);\n',
-                       fresh_seed_sql='INSERT INTO zeta VALUES(7);\n', foreign_keys='index-only')
+                       fresh_sql='DROP INDEX original_x;\nCREATE TABLE zeta(y);\n'
+                                 'INSERT INTO zeta VALUES(7);\n', foreign_keys='index-only')
         self.commit('first branch')
         self.git('switch', '-q', '-c', 'second', 'main')
         self.migration('alpha', 'CREATE TABLE alpha(z);\n')
@@ -164,8 +165,8 @@ class LandMigrationTests(unittest.TestCase):
     def test_landed_snapshot_preserves_interleaved_row_dependencies(self):
         self.migration('seeds', 'CREATE TABLE a(id INTEGER PRIMARY KEY, b_id REFERENCES b(id));\n'
                        'CREATE TABLE b(id INTEGER NOT NULL, a_id REFERENCES a);\n'
-                       'CREATE UNIQUE INDEX b_id ON b(id);\n',
-                       fresh_seed_sql='INSERT INTO a VALUES(1,NULL); INSERT INTO b VALUES(7,1); INSERT INTO a VALUES(2,7);')
+                       'CREATE UNIQUE INDEX b_id ON b(id);\n'
+                       'INSERT INTO a VALUES(1,NULL); INSERT INTO b VALUES(7,1); INSERT INTO a VALUES(2,7);')
         self.commit('a root enables b which enables a second a row')
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -176,8 +177,8 @@ class LandMigrationTests(unittest.TestCase):
                                         'JOIN a root ON b.a_id=root.id').fetchall(), [(2, 7, 1)])
 
     def test_single_insert_can_seed_mutual_self_references(self):
-        self.migration('self_ref', 'CREATE TABLE peer(id INTEGER PRIMARY KEY, other REFERENCES peer(id));',
-                       fresh_seed_sql='INSERT INTO peer VALUES(1,2),(2,1);')
+        self.migration('self_ref', 'CREATE TABLE peer(id INTEGER PRIMARY KEY, other REFERENCES peer(id));'
+                       'INSERT INTO peer VALUES(1,2),(2,1);')
         self.commit('one statement completes mutually referencing rows')
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -188,10 +189,12 @@ class LandMigrationTests(unittest.TestCase):
 
     def test_deferred_cross_table_cycle_can_be_seeded_across_migrations(self):
         self.migration('cycle_a', 'CREATE TABLE a(id INTEGER PRIMARY KEY, b_id REFERENCES b(id) '
-                       'DEFERRABLE INITIALLY DEFERRED);', fresh_seed_sql='INSERT INTO a VALUES(1,7);')
+                       'DEFERRABLE INITIALLY DEFERRED);'
+                       'CREATE TABLE b(id INTEGER PRIMARY KEY, a_id REFERENCES a(id) '
+                       'DEFERRABLE INITIALLY DEFERRED);'
+                       'INSERT INTO a VALUES(1,7);')
         self.commit('first deferred reference')
-        self.migration('cycle_b', 'CREATE TABLE b(id INTEGER PRIMARY KEY, a_id REFERENCES a(id) '
-                       'DEFERRABLE INITIALLY DEFERRED);', fresh_seed_sql='INSERT INTO b VALUES(7,1);')
+        self.migration('cycle_b', 'INSERT INTO b VALUES(7,1);')
         self.commit('close the deferred cycle')
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -208,10 +211,36 @@ class LandMigrationTests(unittest.TestCase):
 
     def test_authored_immediate_fk_violation_is_not_reordered(self):
         self.migration('out_of_order', 'CREATE TABLE parent(id INTEGER PRIMARY KEY);'
-                       'CREATE TABLE child(parent_id REFERENCES parent(id));',
-                       fresh_seed_sql='INSERT INTO child VALUES(1); INSERT INTO parent VALUES(1);')
+                       'CREATE TABLE child(parent_id REFERENCES parent(id));'
+                       'INSERT INTO child VALUES(1); INSERT INTO parent VALUES(1);')
         self.commit('child insert precedes its required parent')
         self.assert_rejected()
+
+    def test_later_fresh_body_updates_and_deletes_landed_seeds_with_triggers(self):
+        self.migration('seed', 'CREATE TABLE events(action TEXT, id INTEGER);\n'
+                       'CREATE TABLE seeds(id INTEGER PRIMARY KEY, label TEXT);\n'
+                       'CREATE TRIGGER seed_update AFTER UPDATE ON seeds BEGIN\n'
+                       "  INSERT INTO events VALUES('update', new.id); END;\n"
+                       'CREATE TRIGGER seed_delete AFTER DELETE ON seeds BEGIN\n'
+                       "  INSERT INTO events VALUES('delete', old.id); END;\n"
+                       "INSERT INTO seeds VALUES(1,'original'),(2,'obsolete');\n")
+        self.commit('land seeds and their triggers')
+        result = self.land()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.git('branch', 'seeded')
+        landed = (self.root / CURRENT).read_bytes()
+        update = "  UPDATE seeds SET label='next_change' WHERE id=1;\nDELETE FROM seeds WHERE id=2;  \n"
+        self.migration('change', 'CREATE TABLE upgrade_only(id INTEGER);', fresh_sql=update)
+        self.commit('update and delete landed seed rows')
+        result = self.land('seeded')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / CURRENT).read_bytes(), landed + b'\n' + update.encode() + b'\n' +
+                         LEDGER.format(3, '0003_change', 3).encode())
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.executescript('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;\n' + self.read(CURRENT))
+            db.commit()
+            self.assertEqual(db.execute('SELECT * FROM seeds').fetchall(), [(1, 'next_change')])
+            self.assertEqual(db.execute('SELECT * FROM events ORDER BY id').fetchall(), [('update', 1), ('delete', 2)])
 
     def test_preview_rebuild_reads_current_sql_and_metadata_under_the_same_slug(self):
         self.migration('sample', 'CREATE TABLE before_edit(x);', fresh_sql='')
