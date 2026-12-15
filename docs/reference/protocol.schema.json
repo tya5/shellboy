@@ -1214,7 +1214,7 @@
       ],
       "type": "object"
     },
-    "BranchMarkSpan": {
+    "BranchMarkRange": {
       "additionalProperties": false,
       "properties": {
         "first_ordinal": {
@@ -9905,32 +9905,6 @@
       ],
       "type": "object"
     },
-    "MarkedSpan": {
-      "properties": {
-        "first_ordinal": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "last_ordinal": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "marks": {
-          "items": {
-            "$ref": "#/definitions/PageMark"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "first_ordinal",
-        "last_ordinal",
-        "marks"
-      ],
-      "type": "object"
-    },
     "MarkerFacts": {
       "properties": {
         "after": {
@@ -12113,12 +12087,18 @@
         "node_id": {
           "type": "string"
         },
+        "ordinal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "role": {
           "description": "`fork`: the viewed Thread itself leaves its parent here (direct children\nmay too); `child`: only direct children of the viewed Thread do.",
           "type": "string"
         }
       },
       "required": [
+        "ordinal",
         "node_id",
         "alternatives_count",
         "role"
@@ -12126,21 +12106,21 @@
       "type": "object"
     },
     "PageMarks": {
-      "description": "Marks for represented History spans, or the current revision if stale.",
+      "description": "Marks in the requested History range, or the current revision if stale.",
       "oneOf": [
         {
           "properties": {
+            "marks": {
+              "description": "Exact anchors in ascending path order.",
+              "items": {
+                "$ref": "#/definitions/PageMark"
+              },
+              "type": "array"
+            },
             "revision": {
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
-            },
-            "spans": {
-              "description": "One entry per requested span, in request order, even if unmarked.",
-              "items": {
-                "$ref": "#/definitions/MarkedSpan"
-              },
-              "type": "array"
             },
             "status": {
               "const": "current",
@@ -12154,7 +12134,7 @@
             "status",
             "thread_id",
             "revision",
-            "spans"
+            "marks"
           ],
           "type": "object"
         },
@@ -19319,10 +19299,10 @@
       "oneOf": [
         {
           "properties": {
-            "revision": {
+            "range": {
               "type": "null"
             },
-            "spans": {
+            "revision": {
               "type": "null"
             }
           }
@@ -19332,15 +19312,15 @@
             "cursor": {
               "type": "null"
             },
+            "range": {
+              "type": "object"
+            },
             "revision": {
               "type": "integer"
-            },
-            "spans": {
-              "type": "array"
             }
           },
           "required": [
-            "spans",
+            "range",
             "revision"
           ]
         }
@@ -19358,23 +19338,23 @@
           "minimum": 0,
           "type": "integer"
         },
+        "range": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BranchMarkRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "One inclusive ordinal range for the represented viewport."
+        },
         "revision": {
-          "description": "Selection revision from the History window, required with spans.",
+          "description": "Selection revision from the History window, required with range.",
           "format": "uint64",
           "minimum": 0,
           "type": [
             "integer",
-            "null"
-          ]
-        },
-        "spans": {
-          "description": "Inclusive ordinal ranges of the represented rows, at most 200 per call.",
-          "items": {
-            "$ref": "#/definitions/BranchMarkSpan"
-          },
-          "maxItems": 200,
-          "type": [
-            "array",
             "null"
           ]
         },
