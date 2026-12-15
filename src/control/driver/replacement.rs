@@ -82,7 +82,7 @@ impl Baseline {
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<Option<Self>, ApiError> {
         let thread = thread.to_owned();
-        let result = crate::control::db::read_only_with_cancel(&control.store.database, "ReplacementBaseline", Some(cancel.clone()), move |db| {
+        let result = crate::control::db::inspect_read_only(&control.store.database, "ReplacementBaseline", Some(cancel), move |db| {
                 let raw: Option<(Option<String>, String)> = db.query_row(LATEST_ADOPTED_CUT, [&thread], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
                 Ok(match raw {
                     Some((Some(cut), attempt)) => {
@@ -95,16 +95,9 @@ impl Baseline {
                 })
             })
             .await;
-        let cancelled = crate::storage::StorageError::ObservationCancelled.into_api_error();
         match result {
-            Err(error)
-                if cancel.is_cancelled()
-                    && error.code == cancelled.code
-                    && error.message == cancelled.message =>
-            {
-                Ok(None)
-            }
-            result => result,
+            Err(crate::storage::StorageError::ObservationCancelled) => Ok(None),
+            result => result.map_err(crate::storage::StorageError::into_api_error),
         }
     }
 

@@ -942,13 +942,13 @@ impl DbWorker {
         requester: Option<&'static str>,
         cancel: Option<tokio_util::sync::CancellationToken>,
         operation: impl FnOnce(&mut Connection) -> Result<T, crate::protocol::ApiError>,
-    ) -> Result<T, crate::protocol::ApiError> {
+    ) -> Result<T, StorageError> {
         let signal = cancel.map(ObservationInterrupt::new);
         if signal
             .as_ref()
             .is_some_and(|signal| signal.cancel.is_cancelled())
         {
-            return Err(StorageError::ObservationCancelled.into_api_error());
+            return Err(StorageError::ObservationCancelled);
         }
         let progress = signal
             .clone()
@@ -957,8 +957,8 @@ impl DbWorker {
             connection, kind, queued_at, requester, progress, operation,
         )
         .map_err(|error| match signal {
-            Some(signal) => signal.classify(error.into()).into_api_error(),
-            None => error,
+            Some(signal) => signal.classify(error.into()),
+            None => error.into(),
         })
     }
 

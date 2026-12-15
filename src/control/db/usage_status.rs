@@ -50,7 +50,9 @@ impl Store {
                 )
             },
         )
-        .await?
+        .await
+        .map_err(crate::storage::StorageError::into_api_error)?
+        .map_err(crate::storage::StorageError::into_api_error)
     }
 
     pub(super) fn usage_get(

@@ -140,6 +140,7 @@ fn unrelated_incomplete_reasons_and_transport_eof_are_not_output_limit() {
     chat_filter
         .push(&sse(json!({"id":"chat-filter","choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]})))
         .unwrap();
+    chat_filter.push(b"data: [DONE]\n\n").unwrap();
     assert_eq!(
         chat_filter.finish(false).unwrap_err().kind,
         "provider_policy"
