@@ -799,8 +799,9 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
             } else {
                 String::new()
             };
+            let limit = if bounded { "" } else { " LIMIT :lim" };
             let mut push_page = |seek: &str| {
-                pages.push(format!("SELECT * FROM (SELECT '{kind_name}' kind,{id} id,{alias}.rowid rid,{activity} activity{source_column} FROM {activity_from} WHERE {filter} AND {activity}>=:since{lower}{seek}{ceiling} ORDER BY {activity} DESC,{id} LIMIT :lim)"));
+                pages.push(format!("SELECT * FROM (SELECT '{kind_name}' kind,{id} id,{alias}.rowid rid,{activity} activity{source_column} FROM {activity_from} WHERE {filter} AND {activity}>=:since{lower}{seek}{ceiling} ORDER BY {activity} DESC,{id}{limit})"));
             };
             match cursor.map(|c| kind.cmp(&c.kind)) {
                 Some(std::cmp::Ordering::Less) => push_page(&format!(" AND {activity}<:after")),
@@ -833,18 +834,43 @@ fn bounded_thread_scope(args: &StatusArgs) -> bool {
     args.thread_id.is_some() && args.run_id.is_none() && args.ended_after.is_none()
 }
 
+struct ThreadKey {
+    kind: WorkKind,
+    id: String,
+    rid: i64,
+    activity: Vec<u8>,
+    source: Vec<u8>,
+}
+
+impl ThreadKey {
+    fn read(rows: &mut rusqlite::Rows<'_>) -> Result<Option<Self>> {
+        rows.next()
+            .map_err(sql)?
+            .map(|row| {
+                Ok(Self {
+                    kind: WorkKind::parse(&row.get::<_, String>(0).map_err(sql)?)?,
+                    id: row.get(1).map_err(sql)?,
+                    rid: row.get(2).map_err(sql)?,
+                    activity: row.get(3).map_err(sql)?,
+                    source: row.get(4).map_err(sql)?,
+                })
+            })
+            .transpose()
+    }
+}
+
 struct ThreadPrefix {
-    keys: Vec<(&'static str, i64, String, String)>,
+    keys: Vec<ThreadKey>,
     next: Option<String>,
     #[cfg(test)]
-    examined: usize,
+    reads: usize,
     #[cfg(test)]
-    vm_steps: i32,
+    active_streams: usize,
 }
 
 fn thread_prefix(
     db: &Connection,
-    pages: &str,
+    pages: &[String],
     args: &StatusArgs,
     scope: &Scope,
     cursor: &PagePosition,
@@ -852,47 +878,68 @@ fn thread_prefix(
 ) -> Result<ThreadPrefix> {
     let limit = args.limit as usize;
     let budget = 4 * (limit + 1);
-    // At most a fixed number of streams each supply budget + 1 keys. The
-    // global prefix can never need a key beyond that in any individual stream.
-    let query = format!(
-        "SELECT kind,id,rid,activity,source,hex(activity) FROM ({pages}) ORDER BY activity DESC,kind,id LIMIT :lim"
-    );
-    let mut statement = db.prepare(&query).map_err(sql)?;
-    let mut rows = statement
-        .query(rusqlite::named_params! {
-            ":thread": args.thread_id,
-            ":since": scope.since.map(time_key).unwrap_or_default(),
-            ":after": cursor.activity,
-            ":id": cursor.id,
-            ":lim": (budget + 1) as i64,
+    let mut statements = pages
+        .iter()
+        .map(|query| db.prepare(query).map_err(sql))
+        .collect::<Result<Vec<_>>>()?;
+    let since = scope.since.map(time_key).unwrap_or_default();
+    let mut streams = statements
+        .iter_mut()
+        .map(|stmt| {
+            for (name, value) in [
+                (":thread", &args.thread_id as &dyn rusqlite::ToSql),
+                (":since", &since),
+                (":after", &cursor.activity),
+                (":id", &cursor.id),
+            ] {
+                if let Some(index) = stmt.parameter_index(name).map_err(sql)? {
+                    stmt.raw_bind_parameter(index, value).map_err(sql)?;
+                }
+            }
+            Ok(stmt.raw_query())
         })
-        .map_err(sql)?;
+        .collect::<Result<Vec<_>>>()?;
+    // Prime one key per ordered index stream. Refill only the winning stream,
+    // so the single merge budget plus one lookahead per stream bounds reads.
+    let mut heads = streams
+        .iter_mut()
+        .map(ThreadKey::read)
+        .collect::<Result<Vec<_>>>()?;
+    #[cfg(test)]
+    let active_streams = heads.iter().flatten().count();
+    #[cfg(test)]
+    let mut reads = active_streams;
     let mut keys = Vec::new();
     let mut last = None;
-    let mut examined = 0;
-    let mut more = false;
-    while let Some(row) = rows.next().map_err(sql)? {
-        if examined == budget || keys.len() == limit {
-            more = true;
+    for _ in 0..budget {
+        let Some((winner, _)) = heads
+            .iter()
+            .enumerate()
+            .filter_map(|(i, head)| head.as_ref().map(|key| (i, key)))
+            .min_by(|(_, a), (_, b)| {
+                b.activity
+                    .cmp(&a.activity)
+                    .then(a.kind.cmp(&b.kind))
+                    .then(a.id.cmp(&b.id))
+            })
+        else {
+            break;
+        };
+        let key = heads[winner].take().expect("merge winner has a key");
+        last = Some((key.kind, key.id.clone(), key.activity.clone()));
+        if key.source <= cursor.watermark {
+            keys.push(key);
+        }
+        heads[winner] = ThreadKey::read(&mut streams[winner])?;
+        #[cfg(test)]
+        if heads[winner].is_some() {
+            reads += 1;
+        }
+        if keys.len() == limit {
             break;
         }
-        examined += 1;
-        let source: Vec<u8> = row.get(4).map_err(sql)?;
-        let eligible = source <= cursor.watermark;
-        let kind = WorkKind::parse(&row.get::<_, String>(0).map_err(sql)?)?.as_str();
-        let id: String = row.get(1).map_err(sql)?;
-        if eligible {
-            keys.push((
-                kind,
-                row.get(2).map_err(sql)?,
-                id.clone(),
-                row.get(5).map_err(sql)?,
-            ));
-        }
-        last = Some((kind, id, row.get::<_, Vec<u8>>(3).map_err(sql)?));
     }
-    drop(rows);
-    let next = if more {
+    let next = if heads.iter().any(Option::is_some) {
         let (kind, id, activity) = last.expect("continuation consumed a key");
         Some(encode_cursor(&Cursor {
             version: 4,
@@ -900,19 +947,29 @@ fn thread_prefix(
             scope: "durable_only".into(),
             filter: scope.filter.clone(),
             watermark: URL_SAFE_NO_PAD.encode(&cursor.watermark),
-            last: (kind.into(), id),
+            last: (kind.as_str().into(), id),
             last_activity: URL_SAFE_NO_PAD.encode(activity),
         }))
     } else {
         None
     };
+    #[cfg(test)]
+    {
+        drop(streams);
+        // A blocking sort would read past the lookahead before the first row.
+        assert!(
+            statements
+                .iter()
+                .all(|stmt| stmt.get_status(rusqlite::StatementStatus::Sort) == 0)
+        );
+    }
     Ok(ThreadPrefix {
         keys,
         next,
         #[cfg(test)]
-        examined,
+        reads,
         #[cfg(test)]
-        vm_steps: statement.get_status(rusqlite::StatementStatus::VmStep),
+        active_streams,
     })
 }
 
@@ -932,11 +989,6 @@ pub fn snapshot(
         watermarks,
         invalid,
     } = candidates(args, &scope, cursor.as_ref());
-    let pages = if pages.is_empty() {
-        "SELECT NULL kind,NULL id,NULL rid,NULL activity,NULL source WHERE 0".into()
-    } else {
-        pages.join(" UNION ALL ")
-    };
     let watermark = if watermarks.is_empty() {
         ":watermark".into()
     } else {
@@ -983,13 +1035,28 @@ pub fn snapshot(
     } else {
         None
     };
-    let chosen = prefix
-        .as_ref()
-        .map(|p| serde_json::to_string(&p.keys).expect("serialize candidate keys"));
-    let pages = if prefix.is_some() {
-        "SELECT value->>0 kind,value->>2 id,value->>1 rid,value->>3 activity FROM json_each(:chosen)"
+    let page_order;
+    let page_keys = if let Some(prefix) = &prefix {
+        // Carry the merge order through the shared hydration joins by ordinal.
+        page_order = "p.position";
+        let values = (0..prefix.keys.len())
+            .map(|i| format!("(:kind{i},:id{i},:rid{i},{i})"))
+            .collect::<Vec<_>>();
+        if values.is_empty() {
+            "SELECT NULL,NULL,NULL,NULL WHERE 0".into()
+        } else {
+            format!("VALUES {}", values.join(","))
+        }
     } else {
-        &pages
+        page_order = "p.position DESC,p.kind,p.id";
+        let pages = if pages.is_empty() {
+            "SELECT NULL kind,NULL id,NULL rid,NULL activity WHERE 0".into()
+        } else {
+            pages.join(" UNION ALL ")
+        };
+        format!(
+            "SELECT kind,id,rid,activity FROM ({pages}) ORDER BY activity DESC,kind,id LIMIT (SELECT lim FROM input)"
+        )
     };
     let turn_recovery = turn_recovery_fields("t");
     let shell_description = crate::readback::SHELL_DESCRIPTION_SQL;
@@ -998,13 +1065,12 @@ pub fn snapshot(
     // state arm. Keep the source cut outside that compound as well as out of
     // the activity seek, so SQLite prepares and evaluates it only once.
     let query = format!(
-        r#"WITH input(thread,run,since,after,key_id,watermark,lim,ended_after,chosen) AS (
-        VALUES (:thread,:run,:since,:after,:id,:watermark,:lim,:ended_after,:chosen)
+        r#"WITH input(thread,run,since,after,key_id,watermark,lim,ended_after) AS (
+        VALUES (:thread,:run,:since,:after,:id,:watermark,:lim,:ended_after)
     ), source_cut AS MATERIALIZED (
         SELECT {watermark} watermark
-    ), page_keys AS MATERIALIZED (
-        SELECT kind,id,rid,activity FROM ({pages})
-        ORDER BY activity DESC,kind,id LIMIT (SELECT lim FROM input)
+    ), page_keys(kind,id,rid,position) AS MATERIALIZED (
+        {page_keys}
     ),
     work(kind,id,state,thread_id,run_id,turn_id,owner_run_id,created_at,started_at,ended_at,updated_at,operation_id,answer_node_id,attempt_connection,attempt_model,reason,message,hint,shell_description,shell_command) AS (
       SELECT 'run',r.id,r.state,r.thread_id,r.id,(SELECT id FROM turn WHERE run_id=r.id ORDER BY created_at DESC,id DESC LIMIT 1),NULL,r.created_at,NULL,r.ended_at,NULL,NULL,(SELECT answer_node_id FROM turn WHERE run_id=r.id ORDER BY created_at DESC,id DESC LIMIT 1),NULL,NULL,r.stop_reason,NULL,NULL,NULL,NULL FROM run r WHERE r.rowid IN (SELECT rid FROM page_keys WHERE kind='run')
@@ -1029,21 +1095,47 @@ pub fn snapshot(
         CASE WHEN json_type(a.input_manifest_json,'$.reported_selection')='object'
          THEN json_extract(a.input_manifest_json,'$.reported_selection') END END
         FROM model_attempt a WHERE a.rowid=p.rid) END AS reported_selection
-    FROM page_keys p JOIN work w ON w.kind=p.kind AND w.id=p.id JOIN thread t ON t.id=w.thread_id ORDER BY p.activity DESC,p.kind,p.id"#
+    FROM page_keys p JOIN work w ON w.kind=p.kind AND w.id=p.id JOIN thread t ON t.id=w.thread_id ORDER BY {page_order}"#
     );
     let mut statement = db.prepare(&query).map_err(sql)?;
-    let mut rows = statement
-        .query(rusqlite::named_params! {
-            ":thread": args.thread_id, ":run": args.run_id,
-            ":since": scope.since.map(time_key).unwrap_or_default(),
-            ":ended_after": scope.ended_after.map(time_key),
-            ":after": cursor.as_ref().map(|cursor| &cursor.activity),
-            ":id": cursor.as_ref().map(|cursor| &cursor.id),
-            ":watermark": cursor.as_ref().map(|cursor| &cursor.watermark),
-            ":lim": i64::from(args.limit) + 1,
-            ":chosen": chosen,
-        })
-        .map_err(sql)?;
+    for (name, value) in rusqlite::named_params! {
+        ":thread": args.thread_id, ":run": args.run_id,
+        ":since": scope.since.map(time_key).unwrap_or_default(),
+        ":ended_after": scope.ended_after.map(time_key),
+        ":after": cursor.as_ref().map(|cursor| &cursor.activity),
+        ":id": cursor.as_ref().map(|cursor| &cursor.id),
+        ":watermark": cursor.as_ref().map(|cursor| &cursor.watermark),
+        ":lim": i64::from(args.limit) + 1,
+    } {
+        statement
+            .raw_bind_parameter(
+                statement
+                    .parameter_index(name)
+                    .map_err(sql)?
+                    .expect("hydration input"),
+                value,
+            )
+            .map_err(sql)?;
+    }
+    if let Some(prefix) = &prefix {
+        for (i, key) in prefix.keys.iter().enumerate() {
+            for (name, value) in [
+                (
+                    format!(":kind{i}"),
+                    &key.kind.as_str() as &dyn rusqlite::ToSql,
+                ),
+                (format!(":id{i}"), &key.id),
+                (format!(":rid{i}"), &key.rid),
+            ] {
+                let index = statement
+                    .parameter_index(&name)
+                    .map_err(sql)?
+                    .expect("hydration key input");
+                statement.raw_bind_parameter(index, value).map_err(sql)?;
+            }
+        }
+    }
+    let mut rows = statement.raw_query();
     let mut selected = Vec::new();
     let mut watermark: Option<Vec<u8>> = None;
     while let Some(row) = rows.next().map_err(sql)? {
@@ -1429,9 +1521,7 @@ mod response_node_tests {
             let position = decode_cursor(args, "fixture", &scope.filter)
                 .unwrap()
                 .unwrap();
-            let pages = candidates(args, &scope, Some(&position))
-                .pages
-                .join(" UNION ALL ");
+            let pages = candidates(args, &scope, Some(&position)).pages;
             thread_prefix(&db, &pages, args, &scope, &position, "fixture").unwrap()
         };
         let add_rejected = |start, end| {
@@ -1443,15 +1533,9 @@ mod response_node_tests {
         let short = cut(&first_next);
         add_rejected(24, 144);
         let long = cut(&first_next);
-        assert_eq!((short.examined, long.examined), (12, 12));
-        assert_eq!(short.keys, long.keys);
-        assert_eq!(short.next, long.next);
-        // Keep VM steps diagnostic: SQLite's bounded merge may execute a
-        // different number of comparisons for the same number of raw keys.
-        eprintln!(
-            "Thread Next candidate VM steps (short -> long): {} -> {}",
-            short.vm_steps, long.vm_steps
-        );
+        assert_eq!(short.reads, long.reads);
+        assert_eq!(short.reads, 12 + short.active_streams);
+        assert_eq!(long.reads, 12 + long.active_streams);
         let mut args = first_next;
         let mut observed = Vec::new();
         let mut saw_empty = false;
