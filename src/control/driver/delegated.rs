@@ -10,6 +10,28 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+fn bind_grant_attachments(
+    prepared: &mut crate::attachments::PreparedAttachments,
+) -> Result<Vec<Value>, ApiError> {
+    let mismatch = || invalid("Agent grant attachment placements do not match the manifest");
+    if prepared.placements.len() != prepared.manifest.len() {
+        return Err(mismatch());
+    }
+    prepared.placements.iter().zip(&mut prepared.manifest).enumerate().map(|(index, (part, manifest))| {
+        if part.attachment_id != manifest.attachment_id
+            || part.source_node_id != manifest.source_node_id
+            || part.source_element_index != manifest.source_element_index
+            || part.content.is_empty()
+        {
+            return Err(mismatch());
+        }
+        manifest.api_item_index = Some(index);
+        manifest.api_content_index = Some(0);
+        manifest.api_content_count = part.content.len();
+        Ok(json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content}))
+    }).collect()
+}
+
 const MAX_UPDATES: usize = 512;
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 
@@ -247,12 +269,12 @@ pub(super) async fn drive(
     let connection = &snapshot.profile;
     let (send, mut receive) = mpsc::channel(8);
     let terminal = Arc::new(OnceLock::new());
-    let prepared = match control
+    let mut prepared = match control
         .attachments
         .prepare_at_revision(&snapshot.thread, cancel.clone(), false, snapshot.selection)
         .await
     {
-        Ok(prepared) => Arc::new(prepared),
+        Ok(prepared) => prepared,
         Err(error) if error.code == ErrorCode::OperationConflict || cancel.is_cancelled() => {
             return Ok(());
         }
@@ -291,7 +313,11 @@ pub(super) async fn drive(
     let session = session.and_then(|raw| {
         crate::config::AgentSession::recover(&raw, connection, &generation.definition)
     });
-    let attachments = prepared.placements.iter().map(|part| json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content})).collect::<Vec<_>>();
+    let attachments = match bind_grant_attachments(&mut prepared) {
+        Ok(attachments) => attachments,
+        Err(error) => return fail_turn(control, snapshot, error).await,
+    };
+    let prepared = Arc::new(prepared);
     let grant = json!({"kind":"turn","attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"backend_session":session,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens});
     let admitted_grant = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let lane = TurnLane {
