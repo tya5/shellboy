@@ -68,6 +68,16 @@ async fn startup_crash_child() {
         );
         let error = crate::storage::sqlite_api_error(&native, "injected SQLite write fault");
         control.fail_storage(error.sqlite_primary_code).await;
+        let status = control
+            .request(crate::protocol::Request::new(
+                "failed-core-status",
+                crate::protocol::Command::Status(Default::default()),
+            ))
+            .await;
+        assert_eq!(
+            status.error.unwrap().details.unwrap()["sqlite_primary_code"],
+            rusqlite::ffi::SQLITE_IOERR
+        );
         let error = crate::owner_session::close(owner, Some(control), None)
             .await
             .unwrap_err();
