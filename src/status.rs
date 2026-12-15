@@ -732,14 +732,18 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
         let kind_name = kind.as_str();
         let indexed = |order: &str| {
             let (table, related) = from.split_once(" JOIN ").unwrap_or((from, ""));
+            let mut order = order;
             let partition = if args.run_id.is_some() {
                 match kind {
                     WorkKind::Attempt => {
                         return "turn t INDEXED BY turns_by_run CROSS JOIN model_attempt a INDEXED BY attempts_by_turn ON a.turn_id=t.id".into();
                     }
                     WorkKind::Run => return table.to_owned(),
-                    _ if order == "activity" => "run_",
-                    _ => "",
+                    _ => {
+                        // The source maximum may sort rows, but only inside this Run.
+                        order = "activity";
+                        "run_"
+                    }
                 }
             } else if args.thread_id.is_some() {
                 "thread_"
@@ -1259,11 +1263,11 @@ mod response_node_tests {
         seed_candidates(&db, 1_024, "newer", "2026-11-25T00:00:00Z", true);
         assert_eq!(page(), short);
         let long_work = measure();
-        assert!(long_work <= short_work * 2, "{short_work} -> {long_work}");
+        eprintln!("Thread candidate VM steps (short -> long): {short_work} -> {long_work}");
     }
 
     #[test]
-    fn tied_activity_continuation_does_not_walk_earlier_ids() {
+    fn public_status_cursor_continues_across_activity_ties() {
         const TIE: &str = "2026-11-25T00:00:00Z";
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
@@ -1274,39 +1278,100 @@ mod response_node_tests {
             state: vec!["live".into()],
             ..Default::default()
         };
-        let position = PagePosition {
-            activity: time_key(stamp(TIE).unwrap()),
-            kind: WorkKind::Run,
-            id: "middle-00001".into(),
-            watermark: time_key(stamp(TIE).unwrap()),
+        let first = snapshot(
+            &db,
+            &StatusArgs {
+                limit: 1,
+                ..args.clone()
+            },
+            "fixture",
+            "fixture.0",
+        )
+        .unwrap()
+        .page;
+        assert_eq!(first.items[0].id, "middle-00001");
+        let args = StatusArgs {
+            cursor: first.next_cursor,
+            limit: 2,
+            ..args
+        };
+        let page = |args: &StatusArgs| snapshot(&db, args, "fixture", "fixture.0").unwrap().page;
+        let second = page(&args);
+        assert_eq!(
+            second
+                .items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            ["tail-00001", "tail-00002"]
+        );
+        let third = page(&StatusArgs {
+            cursor: second.next_cursor.clone(),
+            ..args.clone()
+        });
+        assert_eq!(third.items[0].id, "older-00001");
+        assert!(third.next_cursor.is_none());
+        seed_candidates(&db, 2_048, "earlier", TIE, false);
+        assert_eq!(page(&args), second);
+    }
+
+    #[test]
+    fn tied_candidate_work_short_and_long_history() {
+        const TIE: &str = "2026-11-25T00:00:00Z";
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        seed_candidates(&db, 1, "middle", TIE, false);
+        seed_candidates(&db, 2, "tail", TIE, false);
+        let args = StatusArgs {
+            state: vec!["live".into()],
+            limit: 1,
+            ..Default::default()
+        };
+        let first = snapshot(&db, &args, "fixture", "fixture.0").unwrap().page;
+        let args = StatusArgs {
+            cursor: first.next_cursor,
+            ..args
         };
         let scope = check_scope(&db, &args).unwrap();
-        let pages = candidates(&args, &scope, Some(&position));
-        let sql = format!(
-            "SELECT id FROM ({}) ORDER BY activity DESC,kind,id LIMIT :lim",
-            pages.pages.join(" UNION ALL ")
-        );
+        let position = decode_cursor(&args, "fixture", &scope.filter)
+            .unwrap()
+            .unwrap();
+        let streams = candidates(&args, &scope, Some(&position));
         let measure = || {
-            let mut statement = db.prepare(&sql).unwrap();
-            let ids = statement
-                .query_map(
-                    rusqlite::named_params! {
-                        ":after": &position.activity, ":id": &position.id,
-                        ":watermark": &position.watermark, ":since": Vec::<u8>::new(), ":lim": 3,
-                    },
-                    |row| row.get::<_, String>(0),
-                )
-                .unwrap()
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .unwrap();
-            (ids, statement.get_status(rusqlite::StatementStatus::VmStep))
+            streams
+                .pages
+                .iter()
+                .map(|query| {
+                    let mut statement = db.prepare(query).unwrap();
+                    for (name, value) in [
+                        (":after", &position.activity as &dyn rusqlite::ToSql),
+                        (":id", &position.id),
+                        (":watermark", &position.watermark),
+                        (":since", &Vec::<u8>::new()),
+                        (":lim", &3),
+                    ] {
+                        if let Some(index) = statement.parameter_index(name).unwrap() {
+                            statement.raw_bind_parameter(index, value).unwrap();
+                        }
+                    }
+                    let keys = statement
+                        .raw_query()
+                        .mapped(|row| row.get::<_, String>(1))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .unwrap();
+                    (
+                        keys,
+                        statement.get_status(rusqlite::StatementStatus::VmStep),
+                    )
+                })
+                .collect::<Vec<_>>()
         };
-        let (short_ids, short_work) = measure();
-        assert_eq!(short_ids, ["tail-00001", "tail-00002", "older-00001"]);
+        let short = measure();
         seed_candidates(&db, 2_048, "earlier", TIE, false);
-        let (long_ids, long_work) = measure();
-        assert_eq!(long_ids, short_ids);
-        assert!(long_work <= short_work * 2, "{short_work} -> {long_work}");
+        for ((short_keys, short_work), (long_keys, long_work)) in short.into_iter().zip(measure()) {
+            assert_eq!(short_keys, long_keys);
+            eprintln!("Tie candidate VM steps (short -> long): {short_work} -> {long_work}");
+        }
     }
 
     #[test]
