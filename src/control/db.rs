@@ -4144,6 +4144,7 @@ fn retry_run(
         deleted_threads: vec![],
         compact_threads: vec![],
         named_requests: Default::default(),
+        outputs: Default::default(),
     })
 }
 

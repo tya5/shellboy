@@ -551,6 +551,39 @@ impl ChangeClock {
         drop(inner);
         self.wakes.publish([Key::Marks]);
     }
+    pub(crate) fn retained_outputs(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        paths: &std::collections::HashSet<String>,
+    ) -> rusqlite::Result<super::outputs::Batch> {
+        super::outputs::Batch::for_retention(tx, self.wakes.armed_outputs_threads(), paths)
+    }
+
+    pub(crate) fn publish_retained_outputs(
+        &self,
+        db: &rusqlite::Connection,
+        batch: &super::outputs::Batch,
+    ) {
+        self.publish_outputs(db, batch);
+        self.record_mark(Mark::Retention);
+    }
+
+    pub(super) fn publish_outputs(&self, db: &rusqlite::Connection, batch: &super::outputs::Batch) {
+        self.record_effects_inner(
+            std::iter::empty(),
+            |id| super::db::committed_summary(db, id),
+            None,
+            None,
+            None,
+            |_| None,
+            None,
+            None,
+            None,
+            None,
+            Some((db, batch)),
+        );
+    }
+
     /// A committed output batch. Eviction raises the shared floor, like Thread entries.
     pub(crate) fn record_output(&self, thread_id: &str, execution_id: &str, output_at: &str) {
         let mut inner = self.lock();

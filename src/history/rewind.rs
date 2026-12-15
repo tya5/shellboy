@@ -217,7 +217,9 @@ fn rewind_inner(
             )
             .map_err(sql_error)?;
         let ids = stmt
-            .query_map(params![thread, common, limit + 1], |row| row.get(0))
+            .query_map(params![thread, common, (limit + 1) as i64], |row| {
+                row.get(0)
+            })
             .map_err(sql_error)?
             .collect::<rusqlite::Result<Vec<String>>>()
             .map_err(sql_error)?;

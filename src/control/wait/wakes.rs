@@ -367,6 +367,16 @@ impl Wakes {
         }
     }
 
+    pub(in crate::control) fn armed_outputs_threads(&self) -> HashSet<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .cursors
+            .values()
+            .flat_map(|cursor| cursor.outputs_threads.iter().cloned())
+            .collect()
+    }
+
     pub(in crate::control) fn outputs_audience(&self, thread: &str, previous: u64) -> Vec<u64> {
         self.0
             .lock()
