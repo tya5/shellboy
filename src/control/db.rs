@@ -788,9 +788,11 @@ impl Store {
                             value
                         },
                     )
+                    .map_err(StorageError::into_api_error)
                 },
             )
-            .await?;
+            .await
+            .map_err(StorageError::into_api_error)?;
         }
         let plan = Arc::new(self.prepare_agents(&request, &caller).await?);
         let request = Arc::new(request);
@@ -7347,6 +7349,19 @@ pub(crate) async fn read_only_with_cancel<T: Send + 'static>(
     + Send
     + 'static,
 ) -> Result<T> {
+    inspect_read_only(database, kind, cancel, read)
+        .await
+        .map_err(StorageError::into_api_error)
+}
+
+pub(super) async fn inspect_read_only<T: Send + 'static>(
+    database: &DbWorker,
+    kind: &'static str,
+    cancel: Option<tokio_util::sync::CancellationToken>,
+    read: impl FnOnce(&rusqlite::Transaction<'_>) -> std::result::Result<T, StorageError>
+    + Send
+    + 'static,
+) -> std::result::Result<T, StorageError> {
     let path = database.path().to_path_buf();
     let observer = database.clone();
     let queued_at = std::time::Instant::now();
@@ -7391,6 +7406,7 @@ async fn inspection_work<T: Send + 'static>(
         work,
     )
     .await
+    .map_err(StorageError::into_api_error)
 }
 
 async fn inspection_work_until<T: Send + 'static>(
@@ -7398,7 +7414,7 @@ async fn inspection_work_until<T: Send + 'static>(
     cancel: Option<&tokio_util::sync::CancellationToken>,
     #[cfg(test)] mut queued: Option<tokio::sync::oneshot::Sender<()>>,
     work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T> {
+) -> std::result::Result<T, StorageError> {
     let admission = class.slots().clone().acquire_owned();
     #[cfg(test)]
     let mut waiting = std::pin::pin!(admission);
@@ -7415,7 +7431,7 @@ async fn inspection_work_until<T: Send + 'static>(
     let permit = if let Some(signal) = cancel {
         tokio::select! {
             biased;
-            _ = signal.cancelled() => return Err(StorageError::ObservationCancelled.into_api_error()),
+            _ = signal.cancelled() => return Err(StorageError::ObservationCancelled),
             permit = admission => permit,
         }
     } else {
@@ -7426,6 +7442,7 @@ async fn inspection_work_until<T: Send + 'static>(
         work()
     })
     .await
+    .map_err(StorageError::from)
 }
 
 async fn finish_inspection<T: Send + 'static>(

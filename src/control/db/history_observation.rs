@@ -388,7 +388,8 @@ impl Store {
                         read_observed_window(db, &args, &holds)
                     }
                 },
-            )?;
+            )
+            .map_err(StorageError::into_api_error)?;
             match placement {
                 Some((placement, _, _, _)) => finish_window(
                     HistoryWindowResult {
@@ -447,7 +448,9 @@ impl Store {
                 )
             },
         )
-        .await??;
+        .await
+        .map_err(StorageError::into_api_error)?
+        .map_err(StorageError::into_api_error)?;
         MutationResult::value(detail)
     }
 }
