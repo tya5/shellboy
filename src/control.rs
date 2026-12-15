@@ -20,7 +20,7 @@ mod memory;
 pub(crate) mod message_delivery;
 pub(crate) mod named_requests;
 mod notification;
-mod outputs;
+pub(crate) mod outputs;
 mod owner_shutdown;
 pub(crate) mod pending_messages;
 mod request_admission;

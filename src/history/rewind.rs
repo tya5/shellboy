@@ -48,13 +48,22 @@ pub fn rewind_thread(
     dry_run: bool,
     branch_id: &str,
     now: &str,
+    outputs: &mut crate::control::outputs::Batch,
 ) -> Result<Value, ApiError> {
     if !dry_run {
-        return rewind_inner(tx, thread, node, exclude_node, branch_id, now);
+        return rewind_inner(
+            tx,
+            thread,
+            node,
+            exclude_node,
+            branch_id,
+            now,
+            Some(outputs),
+        );
     }
     tx.execute_batch("SAVEPOINT rewind_dry_run")
         .map_err(sql_error)?;
-    let outcome = rewind_inner(tx, thread, node, exclude_node, branch_id, now);
+    let outcome = rewind_inner(tx, thread, node, exclude_node, branch_id, now, None);
     tx.execute_batch("ROLLBACK TO rewind_dry_run; RELEASE rewind_dry_run")
         .map_err(sql_error)?;
     let mut value = outcome?;
@@ -78,6 +87,7 @@ fn rewind_inner(
     exclude_node: bool,
     branch_id: &str,
     now: &str,
+    outputs: Option<&mut crate::control::outputs::Batch>,
 ) -> Result<Value, ApiError> {
     let exists: bool = tx
         .query_row(
@@ -196,6 +206,25 @@ fn rewind_inner(
             |r| r.get(0),
         )
         .map_err(sql_error)?;
+    if let Some(outputs) = outputs {
+        let limit = crate::protocol::MAX_EVENT_CHANGES;
+        let mut stmt = tx
+            .prepare(
+                "SELECT s.attachment_id FROM thread_path p
+             JOIN attachment_ref a ON a.source_node_id=p.node_id
+             JOIN attachment_selection s ON s.thread_id=p.thread_id AND s.attachment_id=a.id
+             WHERE p.thread_id=?1 AND p.ordinal>=?2 LIMIT ?3",
+            )
+            .map_err(sql_error)?;
+        let ids = stmt
+            .query_map(params![thread, common, limit + 1], |row| row.get(0))
+            .map_err(sql_error)?
+            .collect::<rusqlite::Result<Vec<String>>>()
+            .map_err(sql_error)?;
+        for id in ids {
+            outputs.attachment(thread, id);
+        }
+    }
     let removed_attachments = tx
         .execute(
             "DELETE FROM attachment_selection WHERE thread_id=?1 AND attachment_id IN (SELECT a.id FROM attachment_ref a JOIN thread_path p ON p.node_id=a.source_node_id AND p.thread_id=?1 WHERE p.ordinal>=?2)",
