@@ -126,7 +126,7 @@ pub(super) async fn run_tool_group(
                 }
                 Err(error) => {
                     if error.is_storage_failure() {
-                        control.fail_storage(error.sqlite_primary_code).await;
+                        control.fail_storage(error.sqlite_primary_code()).await;
                         return Err(error);
                     }
                     // Admission conflicts concern a pre-existing call. They are

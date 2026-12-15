@@ -1854,7 +1854,7 @@ async fn direct_boundary_case(
                 result
                     .as_ref()
                     .err()
-                    .and_then(|error| error.sqlite_primary_code),
+                    .and_then(|error| error.sqlite_primary_code()),
             )
             .await;
     }

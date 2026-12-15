@@ -87,7 +87,7 @@ async fn checked_storage<T>(
     if let Err(error) = &result
         && error.is_storage_failure()
     {
-        control.fail_storage(error.sqlite_primary_code).await;
+        control.fail_storage(error.sqlite_primary_code()).await;
     }
     result
 }

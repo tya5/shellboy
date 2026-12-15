@@ -84,7 +84,7 @@ impl Control {
         if let Err(error) = &outcome
             && error.is_storage_failure()
         {
-            self.fail_storage(error.sqlite_primary_code).await;
+            self.fail_storage(error.sqlite_primary_code()).await;
         }
         let result = outcome?;
         if result["requested"] == true || result["already_requested"] == true {
