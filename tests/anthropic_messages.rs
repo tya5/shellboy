@@ -306,12 +306,13 @@ fn stop_reasons_complete_stay_incomplete_or_fail_without_guessing() {
     assert!(run(TOOL_THINKING, 64).unwrap().raw["status"] == "completed");
     for (reason, expected) in [
         ("max_tokens", "output_limit"),
+        ("refusal", "provider_policy"),
         ("model_context_window_exceeded", "incomplete"),
     ] {
         let error = run(stop_fixture(reason), 64).unwrap_err();
         assert_eq!(error.kind, expected, "{reason}: {error:?}");
     }
-    for reason in ["refusal", "pause_turn", "novel_reason"] {
+    for reason in ["pause_turn", "novel_reason"] {
         let error = run(stop_fixture(reason), 64).unwrap_err();
         assert_eq!(error.kind, "protocol", "{reason}: {error:?}");
         assert!(error.message.contains(reason), "{}", error.message);

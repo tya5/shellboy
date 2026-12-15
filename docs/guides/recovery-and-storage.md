@@ -446,6 +446,7 @@ choose the next action rather than guessing from provider or operating-system pr
 | `input_limit` | Reported body/attachment/frame limit and target; no silent truncation |
 | `reply_limit` | Target Thread already has 16 pending reply duties (`details.limit`, `details.current_count`); your own unanswered human questions count toward your Thread's limit. Withdraw requests you sent with `message cancel`, or wait for a reply; never reply to your own question |
 | `storage_limit` | Inspect usage, reclaim according to retention or revise configuration, explicitly retry |
+| `details.failure_kind: provider_policy` in the saved recovery reason | The provider filtered the response or refused the request. Core does not automatically resend or replace attachments. Review the saved reason before deciding whether to resume. |
 | `save_failed` / `io_failed` | Free space, permissions, destination/reference state; distinguish unsaved input from saved acceptance |
 | Search unavailable / few results | Embedding settings, selected space, index status; explicitly choose historical backfill |
 | Model will not create a subagent | Give a real Agent Guide path to read; natural-language phrasing alone does not guarantee tool use |

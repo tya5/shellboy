@@ -1859,6 +1859,15 @@ unchanged identity; it is not an immutable snapshot. Page capacity comes from th
 response envelope, including the returned offset and identity, with room for
 base64 expansion. There is no separate total file cap.
 
+### Provider policy stops
+
+A Responses `incomplete_details.reason=content_filter`, Chat Completions
+`finish_reason=content_filter`, or Anthropic Messages `stop_reason=refusal`
+stops the Turn without an automatic resend or attachment replacement. The saved
+Turn/Run recovery reason uses `context.recovery_reason.details.failure_kind =
+"provider_policy"`. This is a model failure kind, not an envelope error code or
+an output-limit/transport classification.
+
 ### Selected Thread execution (#650)
 
 Capability `events.thread_execution` enables an exact opt-in for current Run,

@@ -1006,6 +1006,10 @@ still provides the wider saved-input list, source/status and cancellation;
 
 ### Provider content filters and incomplete responses
 
+When the provider filters a response or refuses the request, Core stops in
+recovery wait without automatically resending or replacing attachments. The
+saved recovery reason identifies this as `provider_policy`.
+
 When a response is incomplete, recovery displays the saved
 `incomplete_details.reason` and bounded provider filter verdicts, including names
 such as `protected_material_code`, exactly as returned. Missing verdict fields
