@@ -91,10 +91,10 @@ impl Store {
             .map_err(StorageError::into_api_error)?;
         let operation = operation.to_owned();
         Ok(async move {
-            let (mut inspection, instance_id, read_sequence, fence, live) =
+            let (inspection, instance_id, read_sequence, fence, live) =
                 cut.await.map_err(StorageError::into_api_error)?;
             let (mut reply, proof, anchor_index, display_rows) =
-                tokio::task::spawn_blocking(move || {
+                finish_inspection(inspection, Some(&cancel), move |mut inspection| {
                     observer.observe_inspection_with_cancel(
                         inspection.connection(),
                         "ConversationObserve",
@@ -249,7 +249,7 @@ impl Store {
                     )
                 })
                 .await
-                .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?
+                .map_err(StorageError::into_api_error)?
                 .map_err(StorageError::into_api_error)?;
             if let (Some(ReplyDisposition::Saved { window_matches, .. }), Some((json, painted))) =
                 (&mut reply.painted, proof)
@@ -285,14 +285,14 @@ impl Store {
             }
         };
         let path = self.database.path().to_path_buf();
-        tokio::task::spawn_blocking(move || {
+        finish_inspection(permit, Some(cancel), move |permit| {
             Ok(OrderedInspection {
                 connection: open_inspection(&path)?,
                 _permit: permit,
             })
         })
         .await
-        .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?
+        .map_err(StorageError::into_api_error)?
     }
 
     pub(super) async fn observe_pending_cut(
@@ -309,8 +309,8 @@ impl Store {
         let queued_at = std::time::Instant::now();
         let requester = Some(if shell { "shell" } else { "external" });
         let interrupted = cancel.clone();
-        let (mut inspection, read_sequence) = observer
-            .admit_observation(requester, cancel, move |_| {
+        let (inspection, read_sequence) = observer
+            .admit_observation(requester, cancel.clone(), move |_| {
                 let read_sequence = inspection.pin_saved_cut(&clock)?;
                 Ok((inspection, read_sequence))
             })
@@ -318,7 +318,7 @@ impl Store {
             .map_err(StorageError::into_api_error)?
             .await
             .map_err(StorageError::into_api_error)?;
-        tokio::task::spawn_blocking(move || {
+        finish_inspection(inspection, Some(&cancel), move |mut inspection| {
             let cut = observer.observe_inspection_with_cancel(inspection.connection(), "HistoryPendingCohort", queued_at, requester, Some(interrupted), |db| {
                 let available: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND deleted_at IS NULL)", [&thread], |row| row.get(0)).map_err(sql_error)?;
                 if !available { return Err(error(ErrorCode::ThreadNotFound, "Thread is unavailable")); }
@@ -327,7 +327,7 @@ impl Store {
                 Ok(shellboy_protocol::history_reply::HistoryPendingCut { read_sequence, pending })
             }).map_err(StorageError::into_api_error)?;
             MutationResult::value(history::rpc::finish("history.pending_cohort", &operation, serde_json::to_value(cut).map_err(|_| error(ErrorCode::InvalidState, "Pending cohort serialization failed"))?)?)
-        }).await.map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?
+        }).await.map_err(StorageError::into_api_error)?
     }
 
     pub(in crate::control) async fn observe_history_window(
@@ -373,7 +373,7 @@ impl Store {
             .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?;
         }
         let clock = self.change_clock.clone();
-        let (mut inspection, placement) = if args.include_placement {
+        let (inspection, placement) = if args.include_placement {
             let clock = clock.clone();
             let thread = args.thread_id.clone();
             let terminal_key = args.terminal_reply_id.clone();
@@ -421,7 +421,7 @@ impl Store {
             (inspection, None)
         };
         let interrupted = cancel.clone();
-        finish_inspection(move || {
+        finish_inspection(inspection, Some(&cancel), move |mut inspection| {
             #[cfg(test)]
             if let Some(gate) = boundary {
                 let _ = gate.ready.send(());
@@ -498,7 +498,8 @@ impl Store {
                 None => finish_window(window, &operation),
             }
         })
-        .await?
+        .await
+        .map_err(StorageError::into_api_error)?
     }
 }
 

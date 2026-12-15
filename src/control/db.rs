@@ -7494,55 +7494,49 @@ async fn inspection_work_until<T: Send + 'static>(
         }
     } else {
         admission.await
-    }.map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
+    }
+    .map_err(|_| error(ErrorCode::InvalidState, "Inspection workers closed"))?;
     finish_inspection(permit, cancel, |permit| {
         let _permit = permit;
         work()
     })
     .await
-    .map_err(StorageError::from)
 }
 
-async fn finish_inspection<T: Send + 'static>(
-    permit: tokio::sync::OwnedSemaphorePermit,
+async fn finish_inspection<R: Send + 'static, T: Send + 'static>(
+    resource: R,
     cancel: Option<&tokio_util::sync::CancellationToken>,
-    work: impl FnOnce(tokio::sync::OwnedSemaphorePermit) -> T + Send + 'static,
-) -> Result<T> {
+    work: impl FnOnce(R) -> T + Send + 'static,
+) -> std::result::Result<T, StorageError> {
     // Cancelling before the worker takes this handoff drops both the permit
     // and any pinned snapshot. Once running, join through SQLite cleanup.
-    let queued = Arc::new(std::sync::Mutex::new(Some((permit, work))));
-    let cancelled = || {
-        error(
-            ErrorCode::InvalidState,
-            "Inspection cancelled before starting",
-        )
-    };
+    let queued = Arc::new(std::sync::Mutex::new(Some((resource, work))));
     let start = queued.clone();
     let start_cancel = cancel.cloned();
     let mut task = tokio::task::spawn_blocking(move || {
-        let Some((permit, work)) = start.lock().unwrap().take() else {
-            return Err(cancelled());
+        let Some((resource, work)) = start.lock().unwrap().take() else {
+            return Err(StorageError::ObservationCancelled);
         };
         if start_cancel
             .as_ref()
             .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
         {
             drop(work);
-            drop(permit);
-            return Err(cancelled());
+            drop(resource);
+            return Err(StorageError::ObservationCancelled);
         }
-        Ok(work(permit))
+        Ok(work(resource))
     });
     let settled = if let Some(cancel) = cancel {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => {
                 let abandoned = queued.lock().unwrap().take();
-                if let Some((permit, work)) = abandoned {
+                if let Some((resource, work)) = abandoned {
                     drop(work);
-                    drop(permit);
+                    drop(resource);
                     task.abort();
-                    return Err(cancelled());
+                    return Err(StorageError::ObservationCancelled);
                 }
                 task.await
             }
@@ -7623,12 +7617,12 @@ mod inspection_isolation_tests {
                 // Do not poll the observer again until the worker has rejected its claim.
                 assert!(crate::test_watchdog::watchdog("worker rejects cancelled inspection", ran).await.unwrap().is_err());
                 let error = observation.await.unwrap_err();
-                assert_eq!(error.code, ErrorCode::InvalidState);
+                assert!(matches!(error, StorageError::ObservationCancelled));
                 assert_eq!(slots.available_permits(), 1);
                 continue;
             }
             let error = crate::test_watchdog::watchdog("cancel queued inspection before worker release", observation).await.unwrap().unwrap_err();
-            assert_eq!(error.code, ErrorCode::InvalidState);
+            assert!(matches!(error, StorageError::ObservationCancelled));
             assert_eq!(slots.available_permits(), 1);
             assert!(matches!(ran.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Closed)), "cancelled inspection did not discard its work");
             release.send(()).unwrap();
