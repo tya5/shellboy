@@ -166,6 +166,7 @@ pub(super) async fn run_tool_group(
     }
     control.index.wake();
     let group_copy = group.to_owned();
+    let change_clock = control.change_clock.clone();
     let attachment_targets = control.store.database.call(move |db| {
             let tx=db.transaction()?;
             if tx.execute("UPDATE tool_group SET state='completed' WHERE id=?1 AND state='running'",[&group_copy])? == 0 {
@@ -179,11 +180,13 @@ pub(super) async fn run_tool_group(
             }
             let targets=tx.prepare("SELECT DISTINCT d.thread_id FROM attachment_delivery d JOIN shell_execution s ON s.id=json_extract(d.origin_json,'$.execution_id') JOIN tool_call c ON c.operation_id=s.id WHERE c.group_id=?1 AND d.status IN ('accepted','held')")?.query_map([&group_copy],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
             // Idle target Threads need no synthetic Run merely to adopt refs.
+            let mut outputs = crate::control::outputs::Batch::default();
             for target in &targets {
                 let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[target],|r|r.get(0))?;
-                if !active { crate::control::attachment_delivery::apply_pending_tx(&tx,target,&now()).map_err(crate::storage::StorageError::from)?; }
+                if !active { crate::control::attachment_delivery::apply_pending_with_outputs(&tx,target,&now(),&mut outputs).map_err(crate::storage::StorageError::from)?; }
             }
             tx.commit()?;
+            change_clock.publish_outputs(db, &outputs);
             Ok(targets)
         }).await.map_err(storage_error)?;
     for target in attachment_targets {
