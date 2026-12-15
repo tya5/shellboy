@@ -2242,7 +2242,7 @@ impl AttachmentService {
                             .map(|clock| clock.retained_outputs(&tx, &changed_paths)).transpose()?;
                         tx.commit()?;
                         if let (Some(signal), Some(effects)) = (signal, effects) {
-                            signal.publish_retained_outputs(db, &effects);
+                            signal.publish_outputs(db, &effects);
                         }
                         let last = (rows.len() == limit.rows())
                             .then(|| rows.last().map(|r| (r.4.clone(), r.0.clone())))
@@ -2334,11 +2334,14 @@ impl AttachmentService {
                     let signal = availability_changed.clone();
                     // Unlink already tolerates NotFound, so a deferred mark is
                     // retried by the next pass from the saved `deleting` row.
+                    let path = path.to_string_lossy().into_owned();
                     let marked = requester.unit(ONE_ROW, move|db, _|{
                         let tx = db.transaction()?;
                         let changed = tx.execute("UPDATE managed_file SET state='deleted' WHERE id=?1 AND state='deleting'",[row])?;
+                        let effects = signal.as_ref().filter(|_| changed > 0)
+                            .map(|clock| clock.retained_outputs(&tx, &std::collections::HashSet::from([path]))).transpose()?;
                         tx.commit()?;
-                        if changed > 0 && let Some(signal) = signal { signal.record_mark(crate::control::ChangeMark::Retention); }
+                        if let (Some(signal), Some(effects)) = (signal, effects) { signal.publish_outputs(db, &effects); }
                         Ok(())
                     }).await.map_err(storage_error)?;
                     if matches!(marked, crate::storage::Background::Deferred) {

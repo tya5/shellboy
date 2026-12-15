@@ -68,6 +68,7 @@ struct Cursor {
     summaries: Option<KeyedSummaries>,
     history_threads: Vec<String>,
     outputs_threads: Vec<String>,
+    retention_proof: Option<u64>,
     outputs: HashMap<String, (u64, Arc<OutputsChange>)>,
     history_display: bool,
     change_filter: Vec<String>,
@@ -367,14 +368,33 @@ impl Wakes {
         }
     }
 
-    pub(in crate::control) fn armed_outputs_threads(&self) -> HashSet<String> {
-        self.0
-            .lock()
-            .unwrap()
-            .cursors
-            .values()
-            .flat_map(|cursor| cursor.outputs_threads.iter().cloned())
-            .collect()
+    pub(in crate::control) fn retention_audience(&self) -> (Vec<u64>, HashSet<String>) {
+        let index = self.0.lock().unwrap();
+        let mut ids = Vec::new();
+        let mut threads = HashSet::new();
+        for (&id, cursor) in &index.cursors {
+            if !cursor.outputs_threads.is_empty() {
+                ids.push(id);
+                threads.extend(cursor.outputs_threads.iter().cloned());
+            }
+        }
+        (ids, threads)
+    }
+
+    pub(in crate::control) fn offer_retention_proof(
+        &self,
+        readers: &[u64],
+        previous: u64,
+        seq: u64,
+    ) {
+        let mut index = self.0.lock().unwrap();
+        for id in readers {
+            if let Some(cursor) = index.cursors.get_mut(id)
+                && cursor.after >= previous
+            {
+                cursor.retention_proof = Some(seq);
+            }
+        }
     }
 
     pub(in crate::control) fn outputs_audience(&self, thread: &str, previous: u64) -> Vec<u64> {
@@ -515,6 +535,7 @@ impl Subscription {
                     Vec::new()
                 },
                 outputs: HashMap::new(),
+                retention_proof: None,
                 change_filter: if args.timeout_ms != 0 {
                     args.thread_ids.clone()
                 } else {
@@ -535,6 +556,16 @@ impl Subscription {
         let (at, image) = index.cursors.get(&self.id)?.execution.as_ref()?;
         (*at == seq).then(|| Arc::clone(image))
     }
+    pub(in crate::control) fn retention_proof(&self) -> Option<u64> {
+        self.wakes
+            .0
+            .lock()
+            .unwrap()
+            .cursors
+            .get(&self.id)?
+            .retention_proof
+    }
+
     pub(in crate::control) fn outputs_snapshot(
         &self,
         thread: &str,
