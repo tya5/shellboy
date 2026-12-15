@@ -1,6 +1,7 @@
 """Witness migration composition through landing and both SQLite paths."""
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 import shutil
@@ -11,7 +12,7 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-from schema_files import CURRENT, LEDGER, generate, repository_inventory, verify_or_preview
+from schema_files import CURRENT, HISTORICAL, LEDGER, generate, repository_inventory, verify_or_preview
 
 SCRIPT = SCRIPTS / 'land-protocol.py'
 SCHEMA = '''{
@@ -127,7 +128,15 @@ class LandMigrationTests(unittest.TestCase):
         self.assertEqual(self.git('rev-parse', 'HEAD'), before)
         self.assertEqual(self.git('status', '--porcelain'), '')
 
-    def test_preview_numbers_follow_history_even_when_the_tree_is_identical(self):
+    def test_cargo_preview_follows_history_even_when_the_tree_is_identical(self):
+        self.write('Cargo.toml', '[package]\nname="schema-preview"\nversion="0.0.0"\nedition="2021"\n')
+        self.write('build.rs', (SCRIPTS.parent / 'build.rs').read_text())
+        self.write('scripts/schema_files.py', (SCRIPTS / 'schema_files.py').read_text())
+        self.write('src/main.rs', 'fn main() { print!("{}", include_str!(concat!('
+                   'env!("SHELLBOY_SCHEMA_DIR"), "/current.sql"))); }\n')
+        self.git('update-ref', 'refs/remotes/origin/main', 'main')
+        self.commit('minimal Cargo consumer of the real preview build script')
+        fixture = self.git('rev-parse', 'HEAD')
         self.migration('zeta', 'CREATE TABLE zeta(x);')
         self.commit('zeta')
         zeta = self.git('rev-parse', 'HEAD')
@@ -135,32 +144,37 @@ class LandMigrationTests(unittest.TestCase):
         self.commit('alpha')
         alpha = self.git('rev-parse', 'HEAD')
         tree = self.git('rev-parse', 'HEAD^{tree}')
-        with tempfile.TemporaryDirectory() as out:
-            preview = Path(out)
-            for order in [('next_zeta', 'next_alpha'), ('next_alpha', 'next_zeta')]:
-                verify_or_preview(self.root, 'main', preview)
+        self.git('switch', '-q', '-c', 'reverse', fixture)
+        self.git('cherry-pick', alpha, zeta)
+        reverse = self.git('rev-parse', 'HEAD')
+        self.assertEqual(self.git('rev-parse', 'HEAD^{tree}'), tree)
+        self.git('switch', '-q', 'batch')
+        with tempfile.TemporaryDirectory() as target:
+            env = dict(os.environ, CARGO_TARGET_DIR=target, PYTHON=sys.executable)
+            def ledger():
+                command = [os.environ.get('CARGO', 'cargo'), 'run', '--offline', '--quiet']
+                result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True, timeout=90)
+                self.assertEqual(result.returncode, 0, result.stderr)
                 with closing(sqlite3.connect(':memory:')) as db:
-                    db.executescript((preview / 'current.sql').read_text())
-                    self.assertEqual(db.execute('SELECT name FROM schema_migration WHERE version>1 '
-                                                'ORDER BY version').fetchall(), [(name,) for name in order])
-                if order[0] == 'next_zeta':
-                    self.git('switch', '-q', '-c', 'reverse', 'main')
-                    self.git('cherry-pick', alpha, zeta)
-                    self.assertEqual(self.git('rev-parse', 'HEAD^{tree}'), tree)
+                    db.executescript(result.stdout)
+                    return db.execute('SELECT name FROM schema_migration WHERE version>1 ORDER BY version').fetchall()
+            self.assertEqual(ledger(), [('next_zeta',), ('next_alpha',)])
+            self.git('update-ref', 'HEAD', reverse, alpha)
+            self.assertEqual(ledger(), [('next_alpha',), ('next_zeta',)])
 
-    def test_landed_snapshot_preserves_seed_dependencies_with_foreign_keys_on(self):
-        self.migration('seeds', 'CREATE TABLE child(parent_id INTEGER REFERENCES parent(id));\n'
-                       'CREATE TABLE parent(id INTEGER NOT NULL);\n'
-                       'CREATE UNIQUE INDEX parent_id ON parent(id);\n'
-                       'INSERT INTO parent VALUES(7);\nINSERT INTO child VALUES(7);')
-        self.commit('child DDL before parent DDL, parent seed before child seed')
+    def test_landed_snapshot_preserves_interleaved_row_dependencies(self):
+        self.migration('seeds', 'CREATE TABLE a(id INTEGER PRIMARY KEY, b_id REFERENCES b(id));\n'
+                       'CREATE TABLE b(id INTEGER NOT NULL, a_id REFERENCES a);\n'
+                       'CREATE UNIQUE INDEX b_id ON b(id);\n'
+                       'INSERT INTO a VALUES(1,NULL); INSERT INTO b VALUES(7,1); INSERT INTO a VALUES(2,7);')
+        self.commit('a root enables b which enables a second a row')
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
         with closing(sqlite3.connect(':memory:')) as db:
             db.executescript('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;\n' + self.read(CURRENT))
             db.commit()
-            self.assertEqual(db.execute('SELECT parent.id FROM child JOIN parent ON parent.id=child.parent_id').fetchall(),
-                             [(7,)])
+            self.assertEqual(db.execute('SELECT child.id,b.id,root.id FROM a child JOIN b ON child.b_id=b.id '
+                                        'JOIN a root ON b.a_id=root.id').fetchall(), [(2, 7, 1)])
 
     def test_preview_rebuild_reads_current_sql_and_metadata_under_the_same_slug(self):
         self.migration('sample', 'CREATE TABLE before_edit(x);', fresh_sql='')
@@ -212,6 +226,18 @@ class LandMigrationTests(unittest.TestCase):
         self.git('add', 'migrations/0002_new.sql')
         tree = self.git('write-tree')
         commit = self.git('commit-tree', tree, '-p', 'HEAD^', '-m', 'forged landing')
+        self.git('switch', '--detach', commit)
+        self.assert_rejected()
+
+    def test_numbered_rerun_rejects_metadata_absent_from_its_parent(self):
+        self.migration('new', 'CREATE TABLE new(x);')
+        self.commit('pending migration without historical metadata')
+        result = self.land()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.write(HISTORICAL, '{}\n')
+        self.git('add', HISTORICAL)
+        tree = self.git('write-tree')
+        commit = self.git('commit-tree', tree, '-p', 'HEAD^', '-m', 'forged landing with extra metadata')
         self.git('switch', '--detach', commit)
         self.assert_rejected()
 
