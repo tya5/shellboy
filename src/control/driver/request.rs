@@ -4,13 +4,13 @@ use crate::{instructions::CapturedHead, model::wire_bytes::ItemTag, shared::wire
 
 #[derive(Default)]
 pub(super) struct Instructions {
-    turn: String,
+    key: Option<(String, &'static str)>,
     body: Option<CapturedHead>,
 }
 impl Instructions {
     pub(super) fn clear(&mut self) {
         self.body = None;
-        self.turn.clear();
+        self.key = None;
     }
     pub(super) fn body(&self) -> Option<&CapturedHead> {
         self.body.as_ref()
@@ -21,14 +21,19 @@ impl Instructions {
         snapshot: Box<Snapshot>,
         slot: &DriverSlot,
     ) -> Result<Option<Box<Snapshot>>, ApiError> {
-        if self.turn == snapshot.turn {
+        let preamble = instruction_preamble(&snapshot);
+        if self
+            .key
+            .as_ref()
+            .is_some_and(|(turn, saved)| turn == &snapshot.turn && *saved == preamble)
+        {
             return Ok(Some(snapshot));
         }
         self.body = match turn_instructions(control, &snapshot).await {
             Ok(body) => body,
             Err(error) => return fail_turn(control, &snapshot, error).await,
         };
-        self.turn = snapshot.turn.clone();
+        self.key = Some((snapshot.turn.clone(), preamble));
         // A known absence is cached too. Observe once per Turn, then reload
         // the append-only observation before the first HTTP request.
         Ok(
@@ -40,7 +45,13 @@ impl Instructions {
             )
             .await?
             {
-                Next::Ready(snapshot) => Some(snapshot),
+                Next::Ready(snapshot)
+                    if self.key.as_ref().is_some_and(|(turn, saved)| {
+                        turn == &snapshot.turn && *saved == instruction_preamble(&snapshot)
+                    }) =>
+                {
+                    Some(snapshot)
+                }
                 _ => None,
             },
         )
@@ -226,6 +237,14 @@ pub(super) const NATIVE_AGENT_PREAMBLE: &str = agent_preamble!(
     "Use your native command tool to run shellboy CLI commands. ",
     "Before replying, inspect the request with shellboy message get --message MESSAGE_ID. If it has an answer_schema, use message reply --json, --json-stdin, or --decline with that ID. For an untyped request use message reply --text with that ID. "
 );
+
+pub(super) fn instruction_preamble(snapshot: &Snapshot) -> &'static str {
+    if snapshot.clients.agent(&snapshot.profile).is_some() {
+        NATIVE_AGENT_PREAMBLE
+    } else {
+        CORE_PREAMBLE
+    }
+}
 
 /// Leading system/developer items, before the replayed conversation.
 pub(crate) fn leading_items(

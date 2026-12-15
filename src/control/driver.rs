@@ -701,20 +701,38 @@ async fn fail_turn<T>(
     Err(error)
 }
 
-/// A retry of the same Turn reuses its durable snapshot, including the explicit
-/// observation that AGENTS.md was absent. New Turns alone re-observe the file.
+/// Project and owner layers are frozen for the Turn. The admitted backend
+/// determines the effective preamble, even when Recovery keeps the same Turn.
 async fn turn_instructions(
     control: &Control,
     snapshot: &Snapshot,
 ) -> Result<Option<crate::instructions::CapturedHead>, ApiError> {
     use crate::instructions::CapturedHead;
+    let preamble = request::instruction_preamble(snapshot);
     let turn = snapshot.turn.clone();
-    let saved = control.store.database.call(move |db| Ok(db.query_row(
-        "SELECT s.body,s.content_hash,s.observed_size FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",
-        [turn], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<i64>>(2)?))
-    ).optional()?)).await.map_err(storage_error)?;
-    if let Some((body, hash, size)) = saved {
-        return CapturedHead::decode(body, &hash, size.is_some()).map(Some);
+    let saved = control.store.database.call(move |db| {
+        let tx = db.transaction()?;
+        let saved = tx.query_row(
+            "SELECT s.body,s.content_hash,s.observed_size FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",
+            [&turn], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<i64>>(2)?)),
+        ).optional()?;
+        let Some((body, hash, size)) = saved else { return Ok(None) };
+        let mut head = CapturedHead::decode(body, &hash, size.is_some())?;
+        if head.preamble.as_deref() != Some(preamble) {
+            head.preamble = Some(preamble.into());
+            let (body, hash) = head.encode();
+            let snapshot_id = id();
+            tx.execute(
+                "INSERT INTO instruction_snapshot(id,source_path,content_hash,body,observed_size,observed_mtime,created_at) SELECT ?2,s.source_path,?3,?4,s.observed_size,s.observed_mtime,?5 FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",
+                params![turn,snapshot_id,hash,body,now()],
+            )?;
+            tx.execute("UPDATE turn SET instruction_snapshot_id=?2 WHERE id=?1", params![turn,snapshot_id])?;
+        }
+        tx.commit()?;
+        Ok(Some(head))
+    }).await.map_err(storage_error)?;
+    if saved.is_some() {
+        return Ok(saved);
     }
     let thread = snapshot.thread.clone();
     let launch = control.launch.clone();
@@ -743,11 +761,7 @@ async fn turn_instructions(
             project_enabled,
             global,
             components,
-            if snapshot.clients.agent(&snapshot.profile).is_some() {
-                request::NATIVE_AGENT_PREAMBLE
-            } else {
-                request::CORE_PREAMBLE
-            },
+            preamble,
         )
         .await?;
     let (body, hash) = head.encode();

@@ -189,15 +189,18 @@ session. Ordinary reattachment does not send it again.
 
 ### Acceptance evidence
 
-Use a fake handler and native peer. Show a message and its native follow-up with
-no extra prompt, distinct Turn IDs, exactly one admitted output stream, and a
-working explicit CLI reply only under a valid live claim. Cover live-Run admission,
-normal completion winning the race, Stop winning the race, active/held work,
-old-generation replay, and idle origin refusal. Lose the handler after binding
-but before Finish and prove the next eligible claim gets the same reference;
-verify the new-session instruction block exactly once, its contents, and omission
-on reattach. These are implementation witnesses, not results of this
-design-only change.
+Implemented instruction capture selects the admitted backend's preamble from
+Core's shared guidance, preserves the Turn's frozen file layers across a
+backend switch, and records the effective head before handing it to the
+consumer. The fake grant checks native CLI reply guidance and the absence of
+model-only tool instructions.
+
+Binding, admission, and live-claim authority remain design-only in this slice.
+Their fake-handler and native-peer witnesses must cover session survival after
+handler loss before Finish, first-session delivery once and omission on
+reattach, a native follow-up without another prompt, live-Run admission and
+normal completion, Stop and active/held work, old-generation replay, and
+explicit CLI reply only under a valid live claim.
 
 ## Config shape and validation
 
