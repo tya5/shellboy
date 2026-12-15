@@ -472,7 +472,7 @@ fn work_report(language: UiLanguage, safe: Value, budget: usize) -> Report {
             display: None,
             key: "/filters".into(),
             label: i18n::local!(language, "該当する保存状態", "Matching saved states").into(),
-            value: if value.get("next_cursor").and_then(Value::as_str).is_some() {
+            value: if safe.get("next_cursor").and_then(Value::as_str).is_some() {
                 i18n::local!(
                     language,
                     "このページは0件（nで続行）",
@@ -1184,8 +1184,9 @@ mod tests {
             ..Default::default()
         };
         let value = serde_json::json!({"filters":args,"next_cursor":"progress","items":[]});
-        let projected = report(value.clone(), MAX_FRAME_BYTES);
+        let projected = report_in::<TestHost>(UiLanguage::En, value.clone(), MAX_FRAME_BYTES);
         assert_eq!(projected.detail, Some(value.clone()));
+        assert!(projected.fields[0].value.contains("n to continue"));
         assert!(
             matches!(follow(&value, "", crate::ui_action::ManagementFollow::Next).unwrap(),
             Command::Status(next) if next.thread_id.as_deref() == Some("selected")
