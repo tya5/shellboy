@@ -33,7 +33,7 @@ type SavedAttempt = (
     Option<String>,
 );
 
-const CURRENT_CONVERSATION_ATTEMPT: &str = "SELECT id,state,CASE WHEN ?2 AND json_valid(error_json) THEN json_extract(error_json,'$.error') ELSE NULL END,CASE WHEN json_valid(error_json) THEN json_extract(error_json,'$.automatic_retry') ELSE NULL END,CASE WHEN json_valid(error_json) THEN CASE WHEN json_type(error_json,'$.automatic_retry_exhausted')='object' THEN json_extract(error_json,'$.automatic_retry_exhausted') ELSE NULL END ELSE NULL END,substr(started_at,1,128) FROM model_attempt INDEXED BY activity_conversation_attempt WHERE turn_id=?1 AND generation=?3 AND kind='conversation' ORDER BY started_at DESC, rowid DESC LIMIT 1";
+const CURRENT_CONVERSATION_ATTEMPT: &str = "SELECT id,state,CASE WHEN ?2 AND json_valid(error_json) THEN json_extract(error_json,'$.error') ELSE NULL END,CASE WHEN json_valid(error_json) THEN json_extract(error_json,'$.automatic_retry') ELSE NULL END,CASE WHEN json_valid(error_json) THEN CASE WHEN json_type(error_json,'$.automatic_retry_exhausted')='object' THEN json_extract(error_json,'$.automatic_retry_exhausted') ELSE NULL END ELSE NULL END,substr(started_at,1,128) FROM model_attempt INDEXED BY activity_conversation_attempt WHERE turn_id=?1 AND generation=?3 AND kind='conversation' ORDER BY rowid DESC LIMIT 1";
 
 // Search only the latest 256 attempts in this Turn. The indexed reverse walk
 // never loads full result_json into Rust, and only integer facts leave SQLite.
