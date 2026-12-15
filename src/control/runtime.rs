@@ -632,8 +632,7 @@ impl Control {
         }
         if matches!(
             &request.command,
-            Command::IndexStatus(_)
-                | Command::IndexPreview(_)
+            Command::IndexPreview(_)
                 | Command::IndexBackfill(_)
                 | Command::IndexRebuild(_)
                 | Command::IndexRetry(_)
@@ -991,11 +990,14 @@ impl Control {
                 ErrorCode::InvalidState,
                 "Cannot encode index removal",
             ),
-            Command::IndexStatus(args) => encode_result(
-                self.index.status(args).await?,
-                ErrorCode::InvalidState,
-                "Cannot encode index status",
-            ),
+            Command::IndexStatus(args) => {
+                self.index.wait_recovery(&self.stop).await?;
+                encode_result(
+                    self.index.status(args).await?,
+                    ErrorCode::InvalidState,
+                    "Cannot encode index status",
+                )
+            }
             Command::IndexPreview(args) => encode_result(
                 self.index.preview(args).await?,
                 ErrorCode::InvalidState,
