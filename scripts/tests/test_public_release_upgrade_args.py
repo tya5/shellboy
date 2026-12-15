@@ -56,7 +56,7 @@ class PublicUpgradeArguments(unittest.TestCase):
         self.assertEqual((args.old_version, args.start_schema), ('0.10.0', 32))
 
     def test_current_schema_source_matches_public_entry(self):
-        source = (ROOT / 'src/storage.rs').read_text()
+        source = (ROOT / 'src/storage/migration_names.rs').read_text()
         names = source.split('MIGRATION_NAMES', 1)[1].split('];', 1)[0]
         versions = [int(x) for x in re.findall(r'\((\d+),\s*"', names)]
         self.assertEqual(versions, list(range(1, upgrade.CURRENT_SCHEMA_VERSION + 1)))
@@ -70,7 +70,7 @@ class PublicUpgradeArguments(unittest.TestCase):
         self.assertIn('(45, "0045_thread_spill_override")', names)
         self.assertIn('(46, "0046_scope_identity_v2")', names)
         self.assertIn('(47, "0047_drop_selection_nonappend_generation")', names)
-        self.assertEqual(upgrade.CURRENT_SCHEMA_VERSION, len(list((ROOT / 'migrations').glob('*.sql'))))
+        self.assertEqual(upgrade.CURRENT_SCHEMA_VERSION, len(upgrade.MIGRATION_FILES))
         self.assertTrue((ROOT / 'migrations/0046_scope_identity_v2.sql').is_file())
         self.assertTrue((ROOT / 'migrations/0047_drop_selection_nonappend_generation.sql').is_file())
         self.assertTrue((ROOT / 'migrations/0048_human_question_path_admission.sql').is_file())
@@ -332,11 +332,6 @@ class PublicUpgradeArguments(unittest.TestCase):
                 upgrade.prepare_schema(db, upgrade.CURRENT_SCHEMA_VERSION)
                 self.assertEqual(upgrade.ledger(db), after)
 
-    def test_migration_registry_version_derivation_rejects_empty_duplicate_and_gap(self):
-        for registry in ("", '(1, "m1"),\n(1, "duplicate")', '(1, "m1"),\n(3, "gap")'):
-            with self.subTest(registry=registry), self.assertRaisesRegex(ValueError, 'nonempty, unique, and contiguous'):
-                upgrade.registered_migration_versions(registry)
-        self.assertEqual(upgrade.registered_migration_versions('(1, "m1"),\n(2, "m2")'), (1, 2))
 
     def test_migration45_spill_check_is_pinned_to_its_introduction_boundary(self):
         self.assertEqual(upgrade.SPILL_OVERRIDE_SCHEMA_VERSION, 45)

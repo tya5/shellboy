@@ -224,38 +224,37 @@ When rebasing an older wire patch, move its notes into `next-<issue>.md`.
 
 ### Migration numbers at landing (#359)
 
-A patch that adds a database migration does not pick its number. It adds
-`migrations/next_<slug>.sql` (the token `next_<slug>` must not already occur on
-main) and registers it under the name `next_<slug>` with the provisional number
-main + 1, so the patch builds and tests alone. The number may appear only in
-these four places, each next to the name:
+Add and commit `migrations/next_<slug>.sql` with its forward upgrade SQL.
+Pick a new slug, not a number. Do not include a ledger insert or `user_version`:
+those are generated. A table rebuild still starts with
+`-- rebuild: foreign keys off`.
 
-- the migration file and the end of `src/storage/current.sql`: the line
-  `INSERT INTO schema_migration(version,name) VALUES(N,'next_<slug>');`
-  directly followed by `PRAGMA user_version=N;`
-- `MIGRATION_NAMES` in `src/storage.rs`: `(N, "next_<slug>"),`
-- `MIGRATIONS` in `src/storage/migrate.rs`: `version: N,` directly followed by
-  `sql: include_str!("../../migrations/next_<slug>.sql"),`
+If needed, add `migrations/next_<slug>.json` with only the applicable fields:
 
-Everything else names the migration, never its number: docs say ``migration
-`next_<slug>` ``, and Rust code or tests that need the number look it up by name
-in `crate::storage::MIGRATION_NAMES`. Historical upgrade fixtures build forward
-to a pinned schema before inserting test rows. New migrations do not add inverse
-DDL to these fixtures. A migration that rebuilds tables with
-foreign keys off starts with the line `-- rebuild: foreign keys off`;
-`storage::migrate` and `scripts/check-release-upgrade.py` read that marker, and
-the release-upgrade and error-catalogue scripts take the current schema from
-the registry or the `migrations/` directory, so no script list changes.
+- `foreign_keys`: `"index-only"` or the list of affected table names. Omit it
+  for the existing unspecified-impact policy.
+- `fresh_sql`: SQL applied only when deriving the fresh snapshot. Omit it if
+  the upgrade SQL body is also the right change for an empty database; use
+  `""` for no fresh schema change.
+- `order`: the old provisional tie-break value for multiple migrations first
+  added in the same commit. Commit order remains primary; ties use `order`
+  then slug. Prefer one migration per commit.
 
-Two such patches in one batch conflict only where both append to the end of
-`MIGRATION_NAMES`, `MIGRATIONS` and `current.sql`; keep both sides in batch
-order. The same `land-protocol.py` run then numbers each `next_` migration
-main + 1, + 2, … in batch commit order: it renames the file to `NNNN_<slug>.sql`,
-sets the four places, replaces `next_<slug>` with `NNNN_<slug>` in every
-tracked text file, and adds "Migrations M-K" to the same commit
-("Protocol N: #A / Migrations M-K"). It refuses before writing when a place is
-missing or duplicated, when a list names a `next_` file that does not exist
-(half-numbered), or when a new numbered file collides with main's.
+Run `python3 scripts/schema_files.py --prepare` after committing a new input
+and before building or testing it. This materializes an unnumbered local
+preview; never stage the preview or hand-edit the generated files. Running
+`--check` on a numbered checkout verifies the checked-in artifacts.
+
+Landing runs the same generator in batch order, assigns the next contiguous
+numbers, adds the upgrade ledger and version footer, renames the SQL and its
+metadata together, and rewrites `next_<slug>` references. It commits the
+registry, executor and resulting fresh schema together. The generator uses
+`src/storage/bootstrap_checkpoint.sql`, the landed schema at this conversion,
+as its offline seed and applies only later reviewed fresh changes. Use a
+Python build whose SQLite supports the current schema. An empty database is
+still bootstrapped from final DDL and seed rows, not by running upgrades.
+Historical upgrade fixtures still build forward to a pinned schema; do not
+add inverse DDL or change a shipped migration.
 
 ## Small developer tools
 

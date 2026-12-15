@@ -22,6 +22,7 @@ import time
 import tomllib
 
 from release_version import verify_version
+from schema_files import repository_inventory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,25 +32,10 @@ def workspace_version(manifest):
 
 
 CARGO_VERSION = workspace_version(ROOT / 'Cargo.toml')
-MIGRATIONS = ROOT / 'migrations'
-DERIVED = {version: next(MIGRATIONS.glob(f'{version:04d}_*.sql'))
-           for version in (15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41)}
-_storage_source = (ROOT / 'src/storage.rs').read_text(encoding='utf-8')
-_migration_names = _storage_source.split('const MIGRATION_NAMES', 1)[1].split('];', 1)[0]
-
-
-def registered_migration_versions(registry):
-    versions = tuple(int(value) for value in re.findall(r'^\s*\((\d+),\s*"', registry, re.MULTILINE))
-    if not versions or versions != tuple(range(1, len(versions) + 1)):
-        raise ValueError('migration registry must be nonempty, unique, and contiguous from version 1')
-    return versions
-
-
-REGISTERED_MIGRATION_VERSIONS = registered_migration_versions(_migration_names)
+MIGRATION_INPUTS = {migration.version: migration for migration in repository_inventory(ROOT)}
+REGISTERED_MIGRATION_VERSIONS = tuple(MIGRATION_INPUTS)
 CURRENT_SCHEMA_VERSION = REGISTERED_MIGRATION_VERSIONS[-1]
-# Files by registered name, so an unlanded `next_<slug>` migration resolves too (#359).
-MIGRATION_FILES = {int(version): MIGRATIONS / f'{name}.sql'
-                   for version, name in re.findall(r'^\s*\((\d+),\s*"([^"]+)"', _migration_names, re.MULTILINE)}
+MIGRATION_FILES = {version: ROOT / migration.path for version, migration in MIGRATION_INPUTS.items()}
 # #433 widens the open-reply indexes and replaces receipt_reply_run_pending.
 OPEN_REPLY_DUTIES = next(version for version, path in MIGRATION_FILES.items()
                          if path.stem == '0067_open_reply_duties')
@@ -107,14 +93,14 @@ def check_migration(db, before, start, target):
             'parent_thread_id', 'id']
     if target >= 18:
         row = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='gc_bytes_app_meta_history'").fetchone()
-        source = RETIRE_SUMMARY_LEDGER_SQL if target >= 52 else DERIVED[18]
+        source = RETIRE_SUMMARY_LEDGER_SQL if target >= 52 else MIGRATION_FILES[18]
         expected_index = next(line for line in source.read_text(encoding='utf-8').splitlines()
                               if line.startswith('CREATE INDEX gc_bytes_app_meta_history '))
         assert row and ' '.join(row[0].rstrip(';').split()) == ' '.join(expected_index.rstrip(';').split()), \
             f'history accounting index differs from {source.name}'
     if target >= 19:
         row = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='attempts_completed_scope'").fetchone()
-        source = MIGRATIONS / '0052_unified_model_attempt.sql' if target >= 52 else DERIVED[19]
+        source = MIGRATION_FILES[52] if target >= 52 else MIGRATION_FILES[19]
         expected_index = next(line for line in source.read_text(encoding='utf-8').splitlines()
                               if line.startswith('CREATE INDEX attempts_completed_scope '))
         assert row and ' '.join(row[0].rstrip(';').split()) == ' '.join(expected_index.rstrip(';').split()), \
@@ -122,7 +108,7 @@ def check_migration(db, before, start, target):
     if target >= 21:
         for name in ('node_event_retention', 'delivery_event_state'):
             row = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (name,)).fetchone()
-            expected_index = next(line for line in DERIVED[21].read_text(encoding='utf-8').splitlines()
+            expected_index = next(line for line in MIGRATION_FILES[21].read_text(encoding='utf-8').splitlines()
                                   if line.startswith(f'CREATE INDEX {name} '))
             assert row and ' '.join(row[0].rstrip(';').split()) == ' '.join(expected_index.rstrip(';').split()), \
                 f'{name} differs from migration 21'
@@ -140,7 +126,7 @@ def check_migration(db, before, start, target):
                      'activity_group_turn_state', 'activity_shell_spawned_turn', 'activity_shell_uncollected_owner'):
             row = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (name,)).fetchone()
             expected_index = next(line.replace(' IF NOT EXISTS', '')
-                                  for line in DERIVED[23].read_text(encoding='utf-8').splitlines()
+                                  for line in MIGRATION_FILES[23].read_text(encoding='utf-8').splitlines()
                                   if line.startswith(f'CREATE INDEX IF NOT EXISTS {name} '))
             assert row and ' '.join(row[0].rstrip(';').split()) == ' '.join(expected_index.rstrip(';').split()), \
                 f'{name} differs from migration 23'
@@ -159,7 +145,7 @@ def check_migration(db, before, start, target):
         assert db.execute("SELECT count(*) FROM app_meta WHERE key GLOB 'revisit.*'").fetchone() == (0,), \
             'Revisit metadata remains after migration 24'
         row = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='receipt_run_completion'").fetchone()
-        expected_index = next(line for line in DERIVED[24].read_text(encoding='utf-8').splitlines()
+        expected_index = next(line for line in MIGRATION_FILES[24].read_text(encoding='utf-8').splitlines()
                               if line.startswith('CREATE INDEX IF NOT EXISTS receipt_run_completion '))
         expected_index = expected_index.replace(' IF NOT EXISTS', '')
         assert row and ' '.join(row[0].rstrip(';').split()) == ' '.join(expected_index.rstrip(';').split()), \
@@ -167,7 +153,7 @@ def check_migration(db, before, start, target):
 
     if target >= 25:
         row = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='history_tool_group_attempt'").fetchone()
-        expected_index = next(line for line in DERIVED[25].read_text(encoding='utf-8').splitlines()
+        expected_index = next(line for line in MIGRATION_FILES[25].read_text(encoding='utf-8').splitlines()
                               if line.startswith('CREATE INDEX IF NOT EXISTS history_tool_group_attempt '))
         expected_index = expected_index.replace(' IF NOT EXISTS', '')
         assert row and ' '.join(row[0].rstrip(';').split()) == ' '.join(expected_index.rstrip(';').split()), \
@@ -175,7 +161,7 @@ def check_migration(db, before, start, target):
 
     if target >= 27:
         row = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='jobs_running_recovery'").fetchone()
-        expected = next(line.replace(' IF NOT EXISTS', '') for line in DERIVED[27].read_text(encoding='utf-8').splitlines() if line.startswith('CREATE INDEX IF NOT EXISTS jobs_running_recovery '))
+        expected = next(line.replace(' IF NOT EXISTS', '') for line in MIGRATION_FILES[27].read_text(encoding='utf-8').splitlines() if line.startswith('CREATE INDEX IF NOT EXISTS jobs_running_recovery '))
         assert row and ' '.join(row[0].rstrip(';').split()) == ' '.join(expected.rstrip(';').split()), 'jobs_running_recovery differs from migration 27'
     if target >= 28:
         expected_candidates = db.execute("SELECT g.id FROM tool_group g WHERE g.state<>'completed' OR EXISTS(SELECT 1 FROM tool_call c WHERE c.group_id=g.id AND (c.state IN ('pending','running') OR NOT EXISTS(SELECT 1 FROM tool_result r WHERE r.group_id=c.group_id AND r.call_id=c.call_id))) ORDER BY g.id").fetchall()
@@ -185,7 +171,7 @@ def check_migration(db, before, start, target):
         assert trigger_count == 9, 'tool-group recovery triggers missing after migration 28'
     if target >= 29:
         row = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name='model_attempt_active_recovery'").fetchone()
-        text = DERIVED[29].read_text(encoding='utf-8')
+        text = MIGRATION_FILES[29].read_text(encoding='utf-8')
         start = text.index('CREATE INDEX')
         expected = text[start:text.index(';', start)].replace(' IF NOT EXISTS', '')
         assert row and ' '.join(row[0].rstrip(';').split()) == ' '.join(expected.split()), 'model_attempt_active_recovery differs from migration 29'
@@ -236,7 +222,7 @@ def check_migration(db, before, start, target):
 
     if target >= 35:
         for name in ('index_reclaim_state', 'index_reclaim_group_value'):
-            expected = next(line.rstrip(';') for line in DERIVED[35].read_text().splitlines() if f' {name} ' in line).replace('IF NOT EXISTS ', '')
+            expected = next(line.rstrip(';') for line in MIGRATION_FILES[35].read_text().splitlines() if f' {name} ' in line).replace('IF NOT EXISTS ', '')
             row = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (name,)).fetchone()
             assert row and ' '.join(row[0].split()) == ' '.join(expected.split()), f'{name} differs from migration 35'
 
@@ -356,9 +342,9 @@ def apply_migration(db, version):
         require_empty_generated_summary_role_candidates_for_sql_staging(db)
     if version == 52:
         require_empty_summary_ledger_for_sql_staging(db)
-        sql = (MIGRATIONS / '0052_unified_model_attempt.sql').read_text() + RETIRE_SUMMARY_LEDGER_SQL.read_text()
+        sql = (MIGRATION_FILES[52]).read_text() + RETIRE_SUMMARY_LEDGER_SQL.read_text()
     else:
-        sql = DERIVED[version].read_text() if version in DERIVED else MIGRATION_FILES[version].read_text()
+        sql = MIGRATION_INPUTS[version].sql(lambda path: (ROOT / path).read_text(encoding='utf-8'))
     if sql.split('\n', 1)[0].rstrip('\r') != REBUILD_MARKER:
         db.executescript('BEGIN IMMEDIATE;\n' + sql + '\nCOMMIT;')
         return

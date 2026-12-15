@@ -6,6 +6,8 @@ import sys
 import tempfile
 import unittest
 
+from test_land_migrations import write_bootstrap
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'scripts/land-protocol.py'
 RUST = 'pub const PROTOCOL_VERSION: u32 = 11;\npub const OTHER: u32 = 11;\n'
@@ -35,6 +37,7 @@ class LandProtocolTests(unittest.TestCase):
         self.write('src/protocol.rs', RUST)
         self.write('docs/reference/protocol.schema.json', SCHEMA)
         self.write('docs/design/protocol.md', DOC)
+        write_bootstrap(self.root, self.write, self.read)
         self.commit('base')
         self.git('switch', '-q', '-c', 'batch')
 
