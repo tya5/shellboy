@@ -672,23 +672,22 @@ async fn selected_reply_handoff(
             release_wait.send(()).unwrap();
             (&mut held_header).await.unwrap();
         }
-        let mut settled = failed_attachment;
+        // The missed-offer path already witnessed committed settlement above.
+        let mut settled = failed_attachment || miss_offer;
         let mut shown = false;
         let mut release_header = Some(release_header);
         if hold_replacement {
             held_recovery.await.unwrap();
-            release_header.take().unwrap().send(()).unwrap();
             let title = "saved while History is recovering";
             let changed = crate::ipc::call(&data_dir, Command::ThreadSet(Box::new(ThreadSetArgs {
                 thread_id: Some(thread.clone()), title: Some(title.into()), ..Default::default()
             })), None, None).await.unwrap();
             assert!(changed.ok, "{changed:?}");
+            release_header.take().unwrap().send(()).unwrap();
             loop {
                 let update = next_on_blocking_worker(&mut incoming, &deadline).await;
                 let refreshed = matches!(&update, UiUpdate::SelectedHeader { generation: g, details, .. }
                     if *g == generation && details.thread_id == thread && details.title == title);
-                settled |= matches!(&update, UiUpdate::Activity { thread_id, snapshot, .. }
-                    if thread_id == &thread && snapshot.phase == shellboy_protocol::activity::ActivityPhase::Completed);
                 ui.apply(update);
                 if refreshed { break; }
             }
