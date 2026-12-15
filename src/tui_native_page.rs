@@ -210,6 +210,89 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[tokio::test]
+    async fn committed_draft_receipt_retires_only_its_known_submission() {
+        use crate::protocol::{Deliver, DraftSubmitArgs, ThreadCreateArgs};
+        use shellboy_protocol::draft::DraftSnapshot;
+
+        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+        let selected = crate::tui_host::selected_owner(&control);
+        let thread = "thread";
+        let epoch = control.store.operation_epoch.current();
+        let known = [
+            KnownSubmission {
+                operation_id: format!("{epoch}:committed"),
+                draft_id: "draft".into(),
+                revision: 1,
+            },
+            KnownSubmission {
+                operation_id: format!("{epoch}:outstanding"),
+                draft_id: "draft".into(),
+                revision: 2,
+            },
+        ];
+        let saved: Value = crate::tui_host::compose_call(
+            &selected,
+            Command::DraftSubmit(Box::new(DraftSubmitArgs {
+                external_send: None,
+                thread_id: Some(thread.into()),
+                expected_thread_revision: None,
+                expected_source_message: None,
+                create: ThreadCreateArgs {
+                    agents: None,
+                    connection: None,
+                    cwd: None,
+                    model: None,
+                    effort: None,
+                    parent_thread_id: None,
+                },
+                draft: Box::new(DraftSnapshot {
+                    draft_id: known[0].draft_id.clone(),
+                    revision: known[0].revision,
+                    text: "committed input".into(),
+                    ..Default::default()
+                }),
+                deliver: Deliver::Next,
+            })),
+            Some(known[0].operation_id.clone()),
+        )
+        .await
+        .unwrap();
+
+        // The reply orders this read after commit but never enters the TUI.
+        // Read the same queue projection a selected refresh uses.
+        let window = selected.window(observed_tail(thread)).await.unwrap();
+        let pending = queue(
+            &selected,
+            thread,
+            &window.observation.unwrap().pending,
+            &known,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            pending.submitted,
+            [SubmittedMessage {
+                operation_id: known[0].operation_id.clone(),
+                source_draft_id: known[0].draft_id.clone(),
+                revision: known[0].revision,
+                message_id: saved["message_id"].as_str().unwrap().into(),
+            }]
+        );
+        let settled = pending
+            .submitted
+            .into_iter()
+            .map(|item| item.operation_id)
+            .collect::<Vec<_>>();
+        let mut tracked = std::collections::HashMap::from([(thread.into(), known.to_vec())]);
+        shellboy_tui::queue_model::retire_submissions(&mut tracked, &settled);
+        assert_eq!(tracked[thread], [known[1].clone()]);
+
+        crate::owner_session::close(owner, Some(control), Some(server))
+            .await
+            .unwrap();
+    }
+
     /// The installed queue: observed pending rows, this Thread's human duties,
     /// known submissions settled by exact receipt, and tracked receipts.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
