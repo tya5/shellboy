@@ -1,5 +1,7 @@
 //! Owner memory observation uses existing control-file admission.
 use super::*;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 impl Control {
     pub(super) async fn memory_snapshot(
         self: &Arc<Self>,
