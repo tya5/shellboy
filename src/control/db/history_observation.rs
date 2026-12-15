@@ -1260,7 +1260,9 @@ mod metadata_tests {
             after: 2,
             excerpt_chars: 0,
         };
-        let window = read_observed_window(&mut db, &args, &MessageHolds::fixture()).unwrap();
+        let tx = db.transaction().unwrap();
+        let window = hydrate_observed_window(&tx, &args, 1).unwrap();
+        tx.commit().unwrap();
         // The serialized reply is what the frame owner admits.
         let reply = history::rpc::finish(
             "history.window",
