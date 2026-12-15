@@ -1,4 +1,5 @@
 //! Versioned local-operation contracts shared by CLI, Control, and TUI.
+pub use shellboy_protocol::outputs_reply::{ArtifactSummary, ArtifactVersion, AttachmentDetails};
 pub use shellboy_protocol::file_transfer::{FileIdentity, FileKind, FilePage, FileReadArgs};
 pub use shellboy_protocol::layer::{
     LayerArgs, LayerListArgs, LayerReadArgs, LayerReadCursor, LayerReadResult, LayerResult,
@@ -463,18 +464,9 @@ macro_rules! args {
     };
 }
 // One regular file of an exact artifact version, base64-encoded in the reply.
-record!(ArtifactVersion { version: i64, uri: String, title: String, mime: Option<String>, created_at: String });
 record!(ArtifactVersionStamp {
     version: i64,
     created_at: String
-});
-record!(ArtifactSummary {
-    artifact_id: String,
-    thread_id: String,
-    created_at: String,
-    updated_at: String,
-    latest: ArtifactVersion,
-    #[serde(default, skip_serializing_if = "Option::is_none")] owner_title: Option<String>
 });
 record!(ArtifactSelected {
     artifact_id: String,
@@ -1011,7 +1003,7 @@ record!(SearchMatch {
     excerpt: String,
     distance: f64
 });
-record!(AttachmentDetails { source_node_id: String, delivery_status: String, attachment_id: String, thread_id: String, path: String, #[serde(default, skip_serializing_if = "Option::is_none")] #[schemars(description = "Optional display label; use path for I/O and reattachment.")] display_path: Option<String>, kind: AttachmentKind, selected: bool, managed: bool, #[serde(default, skip_serializing_if = "Option::is_none")] unavailable_reason: Option<String> });
+
 pub use shellboy_protocol::index_reply::{
     IndexCoverageCounts, IndexCoverageWindow, IndexProbeObservation, IndexShrinkStatus,
     IndexSpaceStatus, IndexStatus, IndexUnverifiedSource,
