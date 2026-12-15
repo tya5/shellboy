@@ -86,5 +86,6 @@
   "0093_thread_detail_revision": "index-only",
   "0094_attachment_source_hash": "index-only",
   "0095_status_candidate_indexes": "index-only",
-  "0096_activity_conversation_attempt": "index-only"
+  "0096_activity_conversation_attempt": "index-only",
+  "0097_branch_read_keys": "index-only"
 }

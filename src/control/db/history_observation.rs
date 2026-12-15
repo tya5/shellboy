@@ -1114,7 +1114,7 @@ mod metadata_tests {
     #[test]
     fn a_popular_fork_point_keeps_the_ordinary_rows_and_omits_its_inline_marker() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         let trunk = ["u:1", "a:2", "u:3", "a:4", "u:5"];
         branch_thread(&db, "T", None, &trunk);
         let popular = crate::history::branches::INLINE_MARKER_THREADS;
