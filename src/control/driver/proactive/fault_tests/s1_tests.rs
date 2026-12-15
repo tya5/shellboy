@@ -148,6 +148,9 @@ async fn terminal_public_case(case: &str) {
         initial.reply.send((200, first(&"D".repeat(8192), 200))).unwrap();
         settled(&control, &target).await;
         send(&control, &target, "trigger summary").await;
+        // A send receipt can precede driver registration. Hold the first provider
+        // response so its driver has registered and cannot retire during capture.
+        let mut first_request = Some(incoming(&control, &mut receive).await);
         let slot = control
             .live
             .test_drivers()
@@ -161,7 +164,9 @@ async fn terminal_public_case(case: &str) {
         let mut summary_posts = 0;
         let mut held_sse_release = None;
         loop {
-            let event = if let Some(identity) = terminal_identity.as_ref() {
+            let event = if let Some(request) = first_request.take() {
+                HeldFixtureEvent::Request(request)
+            } else if let Some(identity) = terminal_identity.as_ref() {
                 next_held_fixture_event_for_attempt(
                     &control,
                     &target,
