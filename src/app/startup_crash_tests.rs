@@ -126,7 +126,7 @@ async fn a_later_sqlite_code_does_not_replace_the_uncoded_stop_cause() {
     let owner = DataOwner::start(
         Some(root.path().join("config.toml")),
         Some(root.path().join("data")),
-        root.path(),
+        root.path().to_path_buf(),
     )
     .await
     .unwrap();
