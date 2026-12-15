@@ -152,17 +152,6 @@ fn delegated_payload(items: &[Value], epoch: i64, group: Option<&str>) -> Value 
     json!({"output":items,"reasoning_epoch":epoch,"group_id":group,"delegated_step":true})
 }
 
-fn revise_delegated_node(
-    tx: &rusqlite::Transaction<'_>,
-    node: &str,
-    payload: &Value,
-) -> rusqlite::Result<()> {
-    let body = payload.to_string();
-    tx.execute("UPDATE node SET payload_json=?2,payload_bytes=?3,body_hash=?4,payload_revision=payload_revision+1 WHERE id=?1",
-        params![node,body,body.len() as i64,crate::digest::sha256_hex(body.as_bytes())])?;
-    Ok(())
-}
-
 async fn delegated_group_write(
     control: &Control,
     current: &Snapshot,
@@ -223,7 +212,7 @@ pub(super) async fn publish_delegated_call(
             tx.execute("UPDATE node SET cwd=?2 WHERE id=?1", params![open.node,current.cwd.to_string_lossy()])?;
             tx.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES(?1,?2,?3,'running',?4)", params![open.group,attempt,current.turn,now()])?;
         } else {
-            revise_delegated_node(tx, &open.node, &payload)?;
+            history::revise_selected_node(tx, &current.thread, &open.node, &payload, &now())?;
         }
         let call_ordinal = calls.len() - 1;
         tx.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state) VALUES(?1,?2,?3,?4,?5,'running')",
@@ -365,7 +354,7 @@ pub(super) async fn settle_delegated_step(
         }
         let payload = delegated_payload(&step.items, current.epoch, step.open.as_ref().map(|open| open.group.as_str()));
         let start: i64 = if let Some(open) = &step.open {
-            revise_delegated_node(&tx, &node, &payload)?;
+            history::revise_selected_node(&tx, &current.thread, &node, &payload, &now())?;
             close_delegated_tools(&index, &open.group, &step.results, &step.approvals, false, &mut appends)?;
             tx.query_row("SELECT MIN(ordinal) FROM output_item WHERE attempt_id=?1 AND node_id=?2", params![attempt,node], |r| r.get(0))?
         } else {

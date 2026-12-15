@@ -265,6 +265,24 @@ pub(crate) fn append_node_with_cut(
     })
 }
 
+/// Replace the body of one selected node and invalidate the selected cut together.
+pub(crate) fn revise_selected_node(
+    tx: &Transaction<'_>,
+    thread: &str,
+    node: &str,
+    payload: &Value,
+    now: &str,
+) -> Result<(), StorageError> {
+    let body = payload.to_string();
+    if tx.execute("UPDATE node SET payload_json=?3,payload_bytes=?4,body_hash=?5,payload_revision=payload_revision+1 WHERE id=?2 AND EXISTS(SELECT 1 FROM thread_path WHERE thread_id=?1 AND node_id=?2)",
+        params![thread,node,body,body.len() as i64,crate::digest::sha256_hex(body.as_bytes())])? != 1 {
+        return Err(StorageError::Schema("revised History node is not selected".into()));
+    }
+    tx.execute("UPDATE thread SET selection_revision=selection_revision+1,revision=revision+1,updated_at=?2 WHERE id=?1", params![thread,now])?;
+    bump_root_revision(tx)?;
+    Ok(())
+}
+
 /// Adopt an exact sequence with compare-and-swap; node payloads stay unchanged.
 /// Replacement/source rows must be saved by the caller in this same transaction.
 pub fn select_path(
