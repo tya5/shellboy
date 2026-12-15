@@ -96,4 +96,5 @@ pub(crate) const MIGRATION_NAMES: &[(i64, &str)] = &[
     (94, "0094_attachment_source_hash"),
     (95, "0095_status_candidate_indexes"),
     (96, "0096_activity_conversation_attempt"),
+    (97, "0097_branch_read_keys"),
 ];
