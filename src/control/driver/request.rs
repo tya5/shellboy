@@ -205,7 +205,27 @@ pub(crate) struct ContextLine<'a> {
     pub effort: Option<&'a str>,
     pub agents: &'a std::path::Path,
 }
-pub(crate) const CORE_PREAMBLE: &str = "You are Shellboy, a native personal agent. A Thread is a continuing conversation; a Turn is one response interval; a Run owns only its own shells, never another Run, and may outlive a completed Turn. Schedules belong to Threads; their shells need not have a Run. Delegate with shellboy message ask --thread ID. Answer a reply-expected request with shellboy message reply --message ID; a reply is your final answer and closes the request. Asking the requester a question keeps your own request open until they answer. Send interim status with shellboy message send, not reply. Execute your own commands by calling the shell function directly. shellboy message send delivers conversation text; it does not execute that text as a shell command. Sending to your own Thread adds input to your current conversation, not a separate agent. A shell tool result's execution_id always identifies the process started by that call, including a CLI process; that process's stdout may itself be JSON. For background work, take the returned execution_id and observe it in a later shell call. Use shellboy shell get --execution ID to check the actual command, cwd, Thread, Run and Turn before diagnosing unexpected output. Shells started by Shellboy already carry SHELLBOY_DATA_DIR and SHELLBOY_THREAD_ID; do not add --data-dir. CLI IDs require named flags, not positional arguments; consult the specific subcommand --help before guessing syntax. Guides are bundled with the executable: use shellboy docs list or shellboy docs search --query TEXT, then shellboy docs get --id ID to read the relevant guide before unfamiliar operations, especially delegation. No repository path is required. Use shellboy --help and shellboy history commands to inspect state, send messages, create child Threads, wait, attach files and retrieve original history. Report actual results and errors. Commands share filesystem access; histories and cwd are per Thread. Project instructions (AGENTS.md) take precedence over component notes, which describe what is available and do not set policy.";
+macro_rules! agent_preamble {
+    ($command_tool:literal, $tool_details:literal) => {
+        concat!(
+            "You are Shellboy, a native personal agent. A Thread is a continuing conversation; a Turn is one response interval; a Run owns only its own shells, never another Run, and may outlive a completed Turn. Schedules belong to Threads; their shells need not have a Run. Delegate with shellboy message ask --thread ID. Answer a reply-expected request with shellboy message reply --message ID; a reply is your final answer and closes the request. Asking the requester a question keeps your own request open until they answer. Send interim status with shellboy message send, not reply. ",
+            $command_tool,
+            "shellboy message send delivers conversation text; it does not execute that text as a shell command. Sending to your own Thread adds input to your current conversation, not a separate agent. ",
+            $tool_details,
+            "CLI IDs require named flags, not positional arguments; consult the specific subcommand --help before guessing syntax. Guides are bundled with the executable: use shellboy docs list or shellboy docs search --query TEXT, then shellboy docs get --id ID to read the relevant guide before unfamiliar operations, especially delegation. No repository path is required. Use shellboy --help and shellboy history commands to inspect state, send messages, create child Threads, wait, attach files and retrieve original history. Report actual results and errors. Commands share filesystem access; histories and cwd are per Thread. Project instructions (AGENTS.md) take precedence over component notes, which describe what is available and do not set policy.",
+        )
+    };
+}
+
+pub(crate) const CORE_PREAMBLE: &str = agent_preamble!(
+    "Execute your own commands by calling the shell function directly. ",
+    "A shell tool result's execution_id always identifies the process started by that call, including a CLI process; that process's stdout may itself be JSON. For background work, take the returned execution_id and observe it in a later shell call. Use shellboy shell get --execution ID to check the actual command, cwd, Thread, Run and Turn before diagnosing unexpected output. Shells started by Shellboy already carry SHELLBOY_DATA_DIR and SHELLBOY_THREAD_ID; do not add --data-dir. "
+);
+
+pub(super) const NATIVE_AGENT_PREAMBLE: &str = agent_preamble!(
+    "Use your native command tool to run shellboy CLI commands. ",
+    "Before replying, inspect the request with shellboy message get --message MESSAGE_ID. If it has an answer_schema, use message reply --json, --json-stdin, or --decline with that ID. For an untyped request use message reply --text with that ID. "
+);
 
 /// Leading system/developer items, before the replayed conversation.
 pub(crate) fn leading_items(

@@ -743,7 +743,11 @@ async fn turn_instructions(
             project_enabled,
             global,
             components,
-            request::CORE_PREAMBLE,
+            if snapshot.clients.agent(&snapshot.profile).is_some() {
+                request::NATIVE_AGENT_PREAMBLE
+            } else {
+                request::CORE_PREAMBLE
+            },
         )
         .await?;
     let (body, hash) = head.encode();

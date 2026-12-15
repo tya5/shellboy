@@ -1489,8 +1489,14 @@ mod tests {
                             let preamble = grant["instructions"]["preamble"]
                                 .as_str()
                                 .expect("first-session instructions");
-                            assert!(preamble.contains("native command tool"));
-                            assert!(preamble.contains("shellboy message reply"));
+                            for contract in [
+                                "shellboy message reply",
+                                "answer_schema",
+                                "--json",
+                                "--text",
+                            ] {
+                                assert!(preamble.contains(contract));
+                            }
                             for model_only in ["shell function", "execution_id", "background:true"]
                             {
                                 assert!(!preamble.contains(model_only));
