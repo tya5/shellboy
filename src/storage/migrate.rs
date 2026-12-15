@@ -24,7 +24,10 @@ impl Migration {
     }
 }
 
-include!("migration_executor.rs");
+include!(concat!(
+    env!("SHELLBOY_SCHEMA_DIR"),
+    "/migration_executor.rs"
+));
 
 pub(super) fn pending(version: i64) -> impl Iterator<Item = &'static Migration> {
     MIGRATIONS

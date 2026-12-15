@@ -15,8 +15,11 @@ use shellboy_protocol::history_reply::HistoryWindow;
 
 fn db() -> Connection {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch(include_str!("../src/storage/current.sql"))
-        .unwrap();
+    db.execute_batch(include_str!(concat!(
+        env!("SHELLBOY_SCHEMA_DIR"),
+        "/current.sql"
+    )))
+    .unwrap();
     db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','fixture','fixture','now')",[]).unwrap();
     db
 }

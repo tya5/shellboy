@@ -3,6 +3,7 @@ from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-from schema_files import BOOTSTRAP, CURRENT, EXECUTOR, LEDGER, NAMES, generate, repository_inventory
+from schema_files import CURRENT, LEDGER, generate, repository_inventory, verify_or_preview
 
 SCRIPT = SCRIPTS / 'land-protocol.py'
 SCHEMA = '''{
@@ -28,9 +29,9 @@ CREATE INDEX original_x ON original(x);
 
 def write_bootstrap(root, write, read):
     seed = BOOTSTRAP_BODY + LEDGER.format(1, '0001_initial', 1)
-    write(BOOTSTRAP, seed)
+    write(CURRENT, seed)
     write('migrations/0001_initial.sql', seed)
-    for path, content in generate(repository_inventory(root), read).items():
+    for path, content in generate(repository_inventory(root), read, seed).items():
         write(path, content)
 
 
@@ -95,20 +96,22 @@ class LandMigrationTests(unittest.TestCase):
         self.git('switch', '-q', 'batch')
         self.git('cherry-pick', 'first', 'second')
         self.assertEqual(self.git('diff', '--name-only', 'main', '--', 'src/storage'), '')
-        preview = generate(repository_inventory(self.root), self.read, preview=True)
+        preview = self.root / "build-preview"
+        verify_or_preview(self.root, "main", preview)
+        self.assertEqual(self.git("diff", "--name-only"), "")
         with closing(sqlite3.connect(':memory:')) as db:
-            db.executescript(preview[CURRENT])
+            db.executescript((preview / "current.sql").read_text())
             self.assertEqual(db.execute('SELECT name FROM schema_migration ORDER BY version').fetchall(),
                              [('0001_initial',), ('next_zeta',), ('next_alpha',)])
+        shutil.rmtree(preview)
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.git('log', '-1', '--format=%s'), 'Migrations 2-3')
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assertEqual(self.read('docs/alpha.md'), 'Migration `0003_alpha`.\n')
-        self.assertIn('Some(Impact::IndexOnly)', self.read(EXECUTOR))
         with closing(sqlite3.connect(':memory:')) as fresh, closing(sqlite3.connect(':memory:')) as upgraded:
             fresh.executescript(self.read(CURRENT))
-            upgraded.executescript(self.read(BOOTSTRAP) + 'INSERT INTO original VALUES(42);')
+            upgraded.executescript(self.git('show', 'main:' + CURRENT) + '\n' + 'INSERT INTO original VALUES(42);')
             for m in repository_inventory(self.root)[1:]:
                 upgraded.executescript(m.sql(self.read))
             for db in (fresh, upgraded):
@@ -120,11 +123,26 @@ class LandMigrationTests(unittest.TestCase):
             self.assertEqual(fresh.execute('SELECT * FROM zeta').fetchall(), [(7,)])
             self.assertEqual(upgraded.execute('SELECT * FROM zeta').fetchall(), [])
             self.assertEqual(upgraded.execute('SELECT * FROM original').fetchall(), [(42,)])
-        for path, content in generate(repository_inventory(self.root), self.read).items():
-            self.assertEqual(self.read(path), content)
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('nothing to do', result.stdout)
+
+    def test_preview_rebuild_reads_current_sql_and_metadata_under_the_same_slug(self):
+        self.migration('sample', 'CREATE TABLE before_edit(x);', fresh_sql='')
+        self.commit('pending migration')
+        with tempfile.TemporaryDirectory() as out:
+            preview = Path(out)
+            verify_or_preview(self.root, 'main', preview)
+            self.migration('sample', 'CREATE TABLE upgraded_edit(x);',
+                           fresh_sql='CREATE TABLE fresh_edit(x);')
+            verify_or_preview(self.root, 'main', preview)
+            with closing(sqlite3.connect(':memory:')) as fresh, closing(sqlite3.connect(':memory:')) as upgrade:
+                fresh.executescript((preview / 'current.sql').read_text())
+                upgrade.executescript(self.read(CURRENT))
+                upgrade.executescript((preview / 'next_sample.sql').read_text())
+                fresh.execute('INSERT INTO fresh_edit VALUES(1)')
+                upgrade.execute('INSERT INTO upgraded_edit VALUES(1)')
+            self.assertEqual(self.git('diff', '--name-only', '--', 'src/storage'), '')
 
     def test_same_commit_preserves_explicit_tie_order_and_protocol_commit(self):
         self.write('docs/wire.md', '## Protocol next (#7)\n')
@@ -134,28 +152,39 @@ class LandMigrationTests(unittest.TestCase):
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.git('log', '-1', '--format=%s'), 'Protocol 12: #7 / Migrations 2-3')
-        self.assertIn('(2, "0002_zeta")', self.read(NAMES))
-        self.assertIn('(3, "0003_alpha")', self.read(NAMES))
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.executescript(self.read(CURRENT))
+            self.assertEqual(db.execute('SELECT name FROM schema_migration ORDER BY version').fetchall(),
+                             [('0001_initial',), ('0002_zeta',), ('0003_alpha',)])
 
-    def test_collision_is_rejected_before_writing(self):
-        self.write('migrations/0001_duplicate.sql', 'CREATE TABLE duplicate(x);')
-        self.commit('collision')
-        self.assert_rejected('collides with')
-
-    def test_version_gap_is_rejected_before_writing(self):
-        self.write('migrations/0003_gap.sql', 'CREATE TABLE gap(x);')
-        self.commit('migration gap')
-        self.assert_rejected('numbered migrations must be contiguous from 1')
-
-    def test_half_numbered_batch_is_rejected_before_writing(self):
+    def test_hand_numbered_input_is_rejected_before_writing(self):
         self.write('migrations/0002_partial.sql', 'CREATE TABLE partial(x);')
         self.commit('manually numbered SQL without generated footer')
-        self.assert_rejected('expected generated migration footer')
+        self.assert_rejected('numbered output has no parent batch')
+
+    def test_shipped_sql_edit_is_rejected_even_with_a_fresh_override(self):
+        self.write('migrations/0001_initial.sql', self.read('migrations/0001_initial.sql') + '-- edited\n')
+        self.migration('new', 'CREATE TABLE new(x);', fresh_sql='')
+        self.commit('edited shipped SQL and added a pending migration')
+        self.assert_rejected('shipped migration input changed')
+
+    def test_numbered_upgrade_footer_is_verified_even_with_a_fresh_override(self):
+        self.migration('new', 'CREATE TABLE new(x);', fresh_sql='')
+        self.commit('new migration')
+        result = self.land()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.write('migrations/0002_new.sql', 'CREATE TABLE new(x);')
+        # Same parent batch, but forge an output missing required bookkeeping.
+        self.git('add', 'migrations/0002_new.sql')
+        tree = self.git('write-tree')
+        commit = self.git('commit-tree', tree, '-p', 'HEAD^', '-m', 'forged landing')
+        self.git('switch', '--detach', commit)
+        self.assert_rejected('migrations/0002_new.sql differs from generated landing output')
 
     def test_generated_drift_is_rejected_before_writing(self):
         self.write(CURRENT, self.read(CURRENT) + '-- hand edit\n')
         self.commit('hand edit')
-        self.assert_rejected('stale or hand-edited')
+        self.assert_rejected('differs from the landed snapshot')
 
     def test_invalid_fresh_sql_is_rejected_before_writing(self):
         self.migration('broken', 'CREATE TABLE sound(x);', fresh_sql='DROP TABLE missing;')

@@ -421,8 +421,11 @@ mod notification_marker_tests {
     #[test]
     fn real_schema_retention_collects_unmarked_but_preserves_canonical_reference() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!("../storage/current.sql"))
-            .unwrap();
+        db.execute_batch(include_str!(concat!(
+            env!("SHELLBOY_SCHEMA_DIR"),
+            "/current.sql"
+        )))
+        .unwrap();
         db.execute_batch("PRAGMA foreign_keys=ON; INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now'); INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now'); INSERT INTO event(id,kind,source_json,target_thread_id,target_run_id,payload_ref_json,created_at) VALUES('kept','shell_ended','{}','t','r','{}','now'),('removed','shell_ended','{}','t','r','{}','now'); INSERT INTO node(id,turn_id,kind,created_at,payload_json,notification_event_id) VALUES('n','u','event','now','{}','kept'); INSERT INTO delivery(event_id,recipient_id,state) VALUES('kept','r','pending'),('removed','r','pending');").unwrap();
         let mut cursor = RunCursor::Deliveries;
         for _ in 0..4 {

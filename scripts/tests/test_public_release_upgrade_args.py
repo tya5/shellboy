@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
+from schema_files import current_sql
 spec = importlib.util.spec_from_file_location('release_upgrade', ROOT / 'scripts/check-release-upgrade.py')
 upgrade = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(upgrade)
@@ -55,31 +56,6 @@ class PublicUpgradeArguments(unittest.TestCase):
         args = upgrade.parse_args(self.base)
         self.assertEqual((args.old_version, args.start_schema), ('0.10.0', 32))
 
-    def test_current_schema_source_matches_public_entry(self):
-        source = (ROOT / 'src/storage/migration_names.rs').read_text()
-        names = source.split('MIGRATION_NAMES', 1)[1].split('];', 1)[0]
-        versions = [int(x) for x in re.findall(r'\((\d+),\s*"', names)]
-        self.assertEqual(versions, list(range(1, upgrade.CURRENT_SCHEMA_VERSION + 1)))
-        self.assertIn('(39, "0039_independent_runs")', names)
-        self.assertEqual(upgrade.PUBLIC_SCHEMA['0.11.0'], 39)
-        self.assertIn('(40, "0040_selection_nonappend_generation")', names)
-        self.assertIn('(41, "0041_receipt_reply_node_lookup")', names)
-        self.assertIn('(42, "0042_notification_semantic_descriptor")', names)
-        self.assertIn('(43, "0043_thread_single_summary_settings")', names)
-        self.assertIn('(44, "0044_thread_max_tokens")', names)
-        self.assertIn('(45, "0045_thread_spill_override")', names)
-        self.assertIn('(46, "0046_scope_identity_v2")', names)
-        self.assertIn('(47, "0047_drop_selection_nonappend_generation")', names)
-        self.assertEqual(upgrade.CURRENT_SCHEMA_VERSION, len(upgrade.MIGRATION_FILES))
-        self.assertTrue((ROOT / 'migrations/0046_scope_identity_v2.sql').is_file())
-        self.assertTrue((ROOT / 'migrations/0047_drop_selection_nonappend_generation.sql').is_file())
-        self.assertTrue((ROOT / 'migrations/0048_human_question_path_admission.sql').is_file())
-        self.assertIn('(49, "0049_generated_summary_user_role")', names)
-        self.assertTrue((ROOT / 'migrations/0049_generated_summary_user_role.sql').is_file())
-        self.assertIn('(50, "0050_attachment_page_order")', names)
-        self.assertTrue((ROOT / 'migrations/0050_attachment_page_order.sql').is_file())
-        self.assertTrue((ROOT / 'migrations/0045_thread_spill_override.sql').is_file())
-        self.assertTrue((ROOT / 'migrations/0039_independent_runs.sql').is_file())
 
     def test_receipt_lane_migration_defaults_all_existing_receipts_to_normal(self):
         db = sqlite3.connect(':memory:')
@@ -141,7 +117,7 @@ class PublicUpgradeArguments(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             db.execute("UPDATE schedule SET once_at=NULL WHERE id='q'")
         fresh = sqlite3.connect(':memory:')
-        fresh.executescript((ROOT / 'src/storage/current.sql').read_text())
+        fresh.executescript(current_sql(ROOT))
         sql = "SELECT name,sql FROM sqlite_schema WHERE tbl_name='schedule' ORDER BY name"
         self.assertEqual(db.execute(sql).fetchall(), fresh.execute(sql).fetchall())
         db.execute("DELETE FROM schedule WHERE id='q'")
@@ -166,8 +142,7 @@ class PublicUpgradeArguments(unittest.TestCase):
         upgrade.check_migration(db, before_45, 44, upgrade.CURRENT_SCHEMA_VERSION)
         columns = [tuple(row) for row in db.execute('PRAGMA table_info(thread)')]
         fresh = sqlite3.connect(':memory:')
-        current_sql = (ROOT / 'src/storage/current.sql').read_text()
-        fresh.executescript(current_sql)
+        fresh.executescript(current_sql(ROOT))
         self.assertEqual(fresh.execute('PRAGMA user_version').fetchone()[0], upgrade.CURRENT_SCHEMA_VERSION)
         self.assertEqual(columns, [tuple(row) for row in fresh.execute('PRAGMA table_info(thread)')])
         self.assertIsNone(db.execute("SELECT created_at FROM thread WHERE id='old'").fetchone()[0])
@@ -186,7 +161,7 @@ class PublicUpgradeArguments(unittest.TestCase):
     def test_sql_only_schema49_staging_refuses_positive_summary_conversion_before_mutation(self):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)
-        db.executescript((ROOT / 'src/storage/current.sql').read_text())
+        db.executescript(current_sql(ROOT))
         db.execute("DELETE FROM schema_migration WHERE version>=49")
         db.execute('DROP INDEX attachment_page_order')
         db.execute('PRAGMA user_version=48')
@@ -337,7 +312,7 @@ class PublicUpgradeArguments(unittest.TestCase):
         self.assertEqual(upgrade.SPILL_OVERRIDE_SCHEMA_VERSION, 45)
         self.assertIn(upgrade.SPILL_OVERRIDE_SCHEMA_VERSION, upgrade.REGISTERED_MIGRATION_VERSIONS)
         db = sqlite3.connect(':memory:')
-        db.executescript((ROOT / 'src/storage/current.sql').read_text())
+        db.executescript(current_sql(ROOT))
         upgrade.check_spill_override_schema(db, 45)
         db.execute('ALTER TABLE thread DROP COLUMN spill_override')
         with self.assertRaisesRegex(AssertionError, 'migration 45 spill override missing'):

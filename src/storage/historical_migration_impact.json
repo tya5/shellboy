@@ -1,0 +1,90 @@
+{
+  "0014_turn_interrupt": [
+    "turn",
+    "draft"
+  ],
+  "0025_history_attempt_index": "index-only",
+  "0026_reply_expected": "index-only",
+  "0027_index_recovery": "index-only",
+  "0028_tool_group_recovery_candidates": "index-only",
+  "0029_active_attempt_recovery_index": "index-only",
+  "0030_thread_auto_compact_at": "index-only",
+  "0031_thread_summary_parameters": "index-only",
+  "0032_thread_archive": "index-only",
+  "0033_index_int8_scale": "index-only",
+  "0034_thread_tags": "index-only",
+  "0035_index_reclaim_lookup": "index-only",
+  "0036_spill_tool_metadata": "index-only",
+  "0037_thread_branch_kind": "index-only",
+  "0038_human_reply_pending": "index-only",
+  "0040_selection_nonappend_generation": "index-only",
+  "0041_receipt_reply_node_lookup": "index-only",
+  "0050_attachment_page_order": "index-only",
+  "0051_thread_schedule": [
+    "schedule",
+    "shell_execution",
+    "output_chunk"
+  ],
+  "0053_retired_schedule_shells": [
+    "shell_execution",
+    "output_chunk"
+  ],
+  "0054_thread_created_at": [
+    "thread"
+  ],
+  "0057_answer_output_limit": "index-only",
+  "0058_thread_import_origin": "index-only",
+  "0059_thread_artifacts": "index-only",
+  "0060_operation_receipt_lane": "index-only",
+  "0061_schedule_service_kind": [
+    "schedule",
+    "shell_execution"
+  ],
+  "0062_instruction_warnings": "index-only",
+  "0063_thread_reply_summary": "index-only",
+  "0064_thread_cwd_partitions": "index-only",
+  "0065_run_request_ceiling": "index-only",
+  "0066_run_stop_settlement_failure": "index-only",
+  "0067_open_reply_duties": "index-only",
+  "0068_schedule_notify": "index-only",
+  "0069_instruction_snapshot_turns": "index-only",
+  "0070_artifact_current_scheme": "index-only",
+  "0071_service_name": "index-only",
+  "0072_attachment_omission": "index-only",
+  "0073_accepted_receipt_turn": "index-only",
+  "0074_latest_adopted_attempt": "index-only",
+  "0075_replay_path_revision": "index-only",
+  "0076_history_reasoning_keep": [
+    "history_reasoning_keep"
+  ],
+  "0077_ordered_thread_replacement": "index-only",
+  "0078_context_command": "index-only",
+  "0079_raw_markers_column": [
+    "shell_execution"
+  ],
+  "0080_usage_period_seek": "index-only",
+  "0081_artifact_creation_page": "index-only",
+  "0082_message_reply_inbox_seek": "index-only",
+  "0083_thread_child_page": "index-only",
+  "0084_thread_instruction_layers": [
+    "instruction_layer"
+  ],
+  "0085_docs_registry": [
+    "docs_source",
+    "docs_source_move"
+  ],
+  "0086_instructions_move": [
+    "instruction_layer",
+    "instruction_move"
+  ],
+  "0087_interruption_capture_headers": "index-only",
+  "0088_layer_enabled": "index-only",
+  "0089_thread_replacement_reverse": "index-only",
+  "0090_answer_cwd": "index-only",
+  "0091_thread_backend_session": "index-only",
+  "0092_interrupted_work_indexes": "index-only",
+  "0093_thread_detail_revision": "index-only",
+  "0094_attachment_source_hash": "index-only",
+  "0095_status_candidate_indexes": "index-only",
+  "0096_activity_conversation_attempt": "index-only"
+}

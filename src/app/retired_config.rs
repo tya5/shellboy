@@ -142,8 +142,11 @@ mod tests {
             .unwrap()
         };
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(include_str!("../storage/current.sql"))
-            .unwrap();
+        db.execute_batch(include_str!(concat!(
+            env!("SHELLBOY_SCHEMA_DIR"),
+            "/current.sql"
+        )))
+        .unwrap();
         registry::command(
             &db,
             SourceCommand::Add {

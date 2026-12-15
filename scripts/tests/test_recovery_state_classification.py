@@ -8,8 +8,12 @@ stored-value domain is verified here.
 """
 
 import re
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from schema_files import current_sql
 
 
 class RecoveryStateClassification(unittest.TestCase):
@@ -26,7 +30,7 @@ class RecoveryStateClassification(unittest.TestCase):
             ('attachment_selection', 'state'): {None: 'active excluded'},
             ('managed_file', 'state'): {'managed-file reconciliation': 'creating deleting', None: 'ready deleted failed'},
         }
-        schema = (Path(__file__).resolve().parents[2] / 'src/storage/current.sql').read_text()
+        schema = current_sql()
         checked = set()
         for table, ddl in re.findall(r'CREATE TABLE\s+(?:IF NOT EXISTS\s+)?"?(\w+)"?\s*\((.*?);', schema, re.I | re.S):
             for column, states in re.findall(r'\bCHECK\s*\(\s*"?(state|status)"?\s+IN\s*\(([^)]+)\)', ddl, re.I):

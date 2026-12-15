@@ -14,3 +14,6 @@ tests/fixtures/instructions/v0.21.0-content-hash binary
 
 # Reviewed notice sources are checksum-pinned; preserve their exact bytes.
 scripts/notice-sources/* -text
+
+migrations/*.json text eol=lf
+src/storage/historical_migration_impact.json text eol=lf

@@ -5,8 +5,13 @@ import json
 from pathlib import Path
 import sqlite3
 import tempfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from schema_files import current_sql
 
 ROOT = Path(__file__).resolve().parents[2]
+
 
 
 def connect(root):
@@ -17,7 +22,7 @@ def connect(root):
     try:
         with contextlib.closing(db.cursor()) as cursor:
             cursor.execute('PRAGMA foreign_keys=ON')
-            cursor.executescript((ROOT / 'src/storage/current.sql').read_text())
+            cursor.executescript(current_sql())
         return db
     except BaseException:
         db.close()
