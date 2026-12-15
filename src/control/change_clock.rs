@@ -661,18 +661,6 @@ impl ChangeClock {
         );
     }
 
-    pub(super) fn record_committed_recovery(&self, db: &rusqlite::Connection, thread: &str) {
-        self.record_with_history(
-            [thread],
-            |id| super::db::committed_summary(db, id),
-            Some(thread),
-            None,
-            None,
-            |_| None,
-            Some((db, thread)),
-        );
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(super) fn record_with_history<'a>(
         &self,

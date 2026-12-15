@@ -242,6 +242,7 @@ pub(crate) fn interrupt_previous_attempts(
     Ok(db.execute("UPDATE model_attempt SET state='incomplete',ended_at=?1,error_json=?2 WHERE state IN ('preparing','inflight')",params![at,r#"{"kind":"interrupted","message":"Previous instance ended; server-side results may be uncertain"}"#])?)
 }
 
+#[cfg(test)]
 pub(super) fn recover_turn_tx(
     tx: &rusqlite::Transaction<'_>,
     thread: &str,
@@ -249,6 +250,26 @@ pub(super) fn recover_turn_tx(
     turn: &str,
     generation: i64,
     error: &ApiError,
+) -> Result<bool, StorageError> {
+    recover_turn_with_outputs(
+        tx,
+        thread,
+        run,
+        turn,
+        generation,
+        error,
+        &mut Default::default(),
+    )
+}
+
+pub(super) fn recover_turn_with_outputs(
+    tx: &rusqlite::Transaction<'_>,
+    thread: &str,
+    run: &str,
+    turn: &str,
+    generation: i64,
+    error: &ApiError,
+    outputs: &mut super::outputs::Batch,
 ) -> Result<bool, crate::storage::StorageError> {
     let mut reason = error.clone();
     let mut details = match reason.details.take() {
@@ -264,10 +285,11 @@ pub(super) fn recover_turn_tx(
     }
     let changed=tx.execute("UPDATE turn SET state='recovery_wait',recovery_reason_json=?2 WHERE id=?1 AND generation=?3 AND state IN ('preparing','running','waiting')",params![turn,reason.to_string(),generation])?;
     if changed > 0 {
-        tx.execute(
-            "UPDATE attachment_delivery SET status='held' WHERE thread_id=?1 AND status='accepted'",
-            [thread],
-        )?;
+        let mut stmt = tx.prepare("UPDATE attachment_delivery SET status='held' WHERE thread_id=?1 AND status='accepted' RETURNING node_id")?;
+        let nodes = stmt.query_map([thread], |row| row.get::<_, String>(0))?;
+        for node in nodes {
+            outputs.source(tx, thread, &node?)?;
+        }
         super::revisit::hand_off_tx(tx, Some(thread), "recovery_wait", Some((run, turn)), &now())?;
         record_recovery_event(
             tx,
