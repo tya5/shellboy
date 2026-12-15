@@ -1393,7 +1393,7 @@ async fn deleting_parent_publishes_the_surviving_child_whose_mark_is_removed() {
         )
         .await
         .unwrap();
-        let ordinal = window["items"][0]["ordinal"].as_u64().unwrap();
+        let ordinal = window["items"][0]["selection"]["ordinal"].as_u64().unwrap();
         command(
             &control,
             Command::ThreadBranches(shellboy::protocol::ThreadBranchesArgs {
