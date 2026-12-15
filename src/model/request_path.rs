@@ -471,8 +471,7 @@ pub(crate) async fn resolve_rate_reservation(
         RateReservation::Ready(lease) => Ok((lease, 0)),
         RateReservation::Waiting(waiter) => {
             let start = tokio::time::Instant::now();
-            let result = waiter.wait(cancel).await;
-            let admission = client.admission_after_wait(result, bypass)?;
+            let admission = client.wait_rate_admission(waiter, cancel, bypass).await?;
             Ok((
                 admission,
                 start.elapsed().as_millis().min(u64::MAX as u128) as u64,

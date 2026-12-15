@@ -125,6 +125,7 @@ pub struct HttpModelClient {
     connection: Connection,
     connection_name: String,
     usage_limit: Arc<std::sync::Mutex<Option<TimedUsageLimit>>>,
+    usage_limit_changed: Arc<tokio::sync::Notify>,
     rate_gate: rate_gate::RateGate,
     diagnostics: Arc<std::sync::OnceLock<crate::diagnostics::Diagnostics>>,
 }
@@ -230,6 +231,7 @@ impl HttpModelClient {
             connection,
             connection_name: name.into(),
             usage_limit: Arc::new(std::sync::Mutex::new(None)),
+            usage_limit_changed: Arc::default(),
             rate_gate,
             diagnostics: Arc::new(std::sync::OnceLock::new()),
         })
@@ -258,23 +260,34 @@ impl HttpModelClient {
         })
     }
 
-    /// Converts a finished admission wait into an admission. A waiter deferred
-    /// because a usage-limit 429 arrived while it was queued reports that
-    /// usage limit, as a new reservation would, instead of a generic deferral.
-    pub(crate) fn admission_after_wait(
+    pub(crate) async fn wait_rate_admission(
         &self,
-        result: Result<RateLease, ModelError>,
+        waiter: rate_gate::Waiter,
+        cancel: &CancellationToken,
         policy: UsageLimitAdmission,
     ) -> Result<RateAdmission, ModelError> {
-        match result {
-            Ok(lease) => Ok(RateAdmission::Lease(lease)),
-            Err(error) if error.kind == "rate_limit_deferred" => {
-                match self.blocking_usage_limit(policy) {
-                    Some(active) => Ok(RateAdmission::QuotaBlocked(active)),
-                    None => Err(error),
+        let transport = waiter.wait(cancel);
+        tokio::pin!(transport);
+        loop {
+            let quota_changed = self.usage_limit_changed.notified();
+            tokio::pin!(quota_changed);
+            quota_changed.as_mut().enable();
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            if let Some(active) = self.blocking_usage_limit(policy) {
+                return Ok(RateAdmission::QuotaBlocked(active));
+            }
+            tokio::select! { biased;
+                _ = cancel.cancelled() => return Err(cancelled()),
+                _ = &mut quota_changed => {},
+                result = &mut transport => {
+                    if let Some(active) = self.blocking_usage_limit(policy) {
+                        return Ok(RateAdmission::QuotaBlocked(active));
+                    }
+                    return result.map(RateAdmission::Lease);
                 }
             }
-            Err(error) => Err(error),
         }
     }
 
@@ -321,6 +334,8 @@ impl HttpModelClient {
                 observed: tokio::time::Instant::now(),
                 wait,
             });
+            drop(slot);
+            self.usage_limit_changed.notify_waiters();
         }
     }
     fn build_client(connection: &Connection) -> Result<Client, ModelError> {
@@ -462,15 +477,7 @@ impl HttpModelClient {
         cancel: &CancellationToken,
         deadline: &Deadline,
         session_header: Option<&HeaderValue>,
-    ) -> Result<
-        (
-            Response,
-            Vec<String>,
-            HttpObservation,
-            Option<crate::shared::usage_limit::UsageLimit>,
-        ),
-        ModelError,
-    > {
+    ) -> Result<(Response, Vec<String>, HttpObservation, u64), ModelError> {
         if cancel.is_cancelled() {
             return Err(cancelled());
         }
@@ -611,35 +618,22 @@ impl HttpModelClient {
         };
         match outcome {
             Ok(response) => {
-                let quota = if response.status().as_u16() == 429 {
-                    let header = response
-                        .headers()
-                        .get(reqwest::header::RETRY_AFTER)
-                        .and_then(|value| value.to_str().ok());
-                    let quota = if inference {
-                        header.and_then(|value| {
-                            crate::model::usage_limit::retry_after_header(value, chrono::Utc::now())
-                        })
-                    } else {
-                        None
-                    };
-                    if quota.is_none() {
-                        self.rate_gate.throttle(
-                            header.and_then(response::parse_retry_after),
-                            rate_generation,
-                        );
-                    }
-                    quota
-                } else {
-                    if response.status().is_success() {
-                        self.rate_gate.probe_succeeded(rate_generation);
-                    }
-                    None
-                };
+                if response.status().as_u16() == 429 && !inference {
+                    self.rate_gate.throttle(
+                        response
+                            .headers()
+                            .get(reqwest::header::RETRY_AFTER)
+                            .and_then(|value| value.to_str().ok())
+                            .and_then(response::parse_retry_after),
+                        rate_generation,
+                    );
+                } else if response.status().is_success() {
+                    self.rate_gate.probe_succeeded(rate_generation);
+                }
                 observation.phase = HttpPhase::BodyReceive;
                 observation.header_elapsed_ms =
                     Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
-                Ok((response, secrets, observation, quota))
+                Ok((response, secrets, observation, rate_generation))
             }
             Err(mut error) => {
                 error.message.push_str("; ");

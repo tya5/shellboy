@@ -712,6 +712,15 @@ async fn usage_limit_http_error_is_shared_by_responses_and_chat_completions() {
         .unwrap_err();
         assert_eq!(failure.facts.status, Some(429));
         assert!(failure.error.usage_limit.is_some());
+        assert!(
+            matches!(
+                client.reserve_rate_admission(super::super::UsageLimitAdmission::HumanRetry),
+                Ok(super::super::RateReservation::Ready(
+                    super::super::RateAdmission::Lease(_)
+                ))
+            ),
+            "a body-classified quota must not create transport backoff"
+        );
         task.await.unwrap();
         let failure = client
             .response(
@@ -920,57 +929,77 @@ async fn success_headers_release_the_probe_while_the_body_is_still_streaming() {
 }
 
 #[tokio::test]
-async fn queued_waiter_deferred_by_usage_limit_reports_the_limit() {
-    let connection = Connection {
-        base_url: "http://127.0.0.1:1/v1".into(),
+async fn long_header_quota_settles_a_waiter_during_independent_transport_backoff() {
+    use super::super::{RateAdmission, RateReservation, UsageLimitAdmission};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = HttpModelClient::new(Connection {
+        base_url: format!("http://{}/v1", listener.local_addr().unwrap()),
         ..Default::default()
-    };
-    let client = HttpModelClient::for_connection("fixture", connection).unwrap();
-    client.rate_gate.throttle(
-        Some(std::time::Duration::from_secs(30)),
-        client.rate_gate.generation(),
-    );
-    let Ok(super::super::RateReservation::Waiting(waiter)) =
-        client.reserve_rate_admission(RespectSaved)
-    else {
-        panic!("expected a queued waiter")
-    };
-    let queued = tokio::spawn(async move { waiter.wait(&CancellationToken::new()).await });
-    tokio::task::yield_now().await;
-    // The usage-limit 429 arrives while the request is queued.
-    let fact = crate::model::usage_limit::parse(
-        &json!({"error":{"type":"usage_limit_reached","resets_in_seconds":3600}}),
-        chrono::Utc::now(),
-    )
+    })
     .unwrap();
-    client.remember_usage_limit(fact, false);
-    client.rate_gate.throttle(
-        Some(std::time::Duration::from_secs(3600)),
-        client.rate_gate.generation(),
-    );
-    let result = queued.await.unwrap();
-    assert_eq!(result.as_ref().err().unwrap().kind, "rate_limit_deferred");
-    match client.admission_after_wait(result, RespectSaved).unwrap() {
-        super::super::RateAdmission::QuotaBlocked(blocked) => {
-            assert_eq!(blocked.resets_at, fact.resets_at)
+    let (arrived, received) = tokio::sync::oneshot::channel();
+    let (release, held) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        assert_ne!(socket.read(&mut [0; 8192]).await.unwrap(), 0);
+        arrived.send(()).unwrap();
+        held.await.unwrap();
+        socket.write_all(b"HTTP/1.1 429 Fixture\r\nRetry-After: 3600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+    });
+    let cancel = CancellationToken::new();
+    let request = response_request("synthetic", vec![], None, false);
+    let original = tokio::spawn({
+        let client = client.clone();
+        let request = request.clone();
+        async move {
+            client
+                .response(request, CancellationToken::new(), None)
+                .await
         }
-        super::super::RateAdmission::Lease(_) => panic!("deferred waiter must not hold a lease"),
-    }
-    // Without an active usage limit the generic deferral is preserved.
-    let plain = HttpModelClient::for_connection(
-        "plain",
-        Connection {
-            base_url: "http://127.0.0.1:1/v1".into(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let error = ModelError::new("rate_limit_deferred", "x");
-    assert!(
-        plain
-            .admission_after_wait(Err(error), RespectSaved)
-            .is_err()
+    });
+    crate::test_watchdog::watchdog("provider received original inference", received)
+        .await
+        .unwrap()
+        .unwrap();
+    // Independent transport feedback, not a duplicate of the quota deadline.
+    client.rate_gate.throttle(
+        Some(std::time::Duration::from_secs(300)),
+        client.rate_gate.generation(),
     );
+    let waiting = client.response(request, cancel, None);
+    tokio::pin!(waiting);
+    tokio::select! { biased;
+        _ = &mut waiting => panic!("the selected request must wait for transport or quota"),
+        () = std::future::ready(()) => {}
+    }
+    release.send(()).unwrap();
+    let error = crate::test_watchdog::watchdog("quota wakes queued inference", waiting)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(error.error.usage_limit.unwrap().locally_blocked);
+    assert!(error.facts.http_observation.is_none());
+    assert!(
+        original
+            .await
+            .unwrap()
+            .unwrap_err()
+            .error
+            .usage_limit
+            .is_some()
+    );
+    assert!(
+        matches!(
+            client.reserve_rate_admission(UsageLimitAdmission::HumanRetry),
+            Ok(RateReservation::Waiting(_))
+        ),
+        "independent transport cooldown survives the quota reply"
+    );
+    assert!(matches!(
+        client.reserve_rate_admission(RespectSaved),
+        Ok(RateReservation::Ready(RateAdmission::QuotaBlocked(_)))
+    ));
+    server.await.unwrap();
 }
 
 #[tokio::test]
@@ -1122,7 +1151,8 @@ async fn live_connections_admission_wait_preserves_lease_endpoint_and_wire_gener
     owner.adopt(&config);
     tokio::time::advance(std::time::Duration::from_secs(31)).await;
     let admitted = client
-        .admission_after_wait(waiter.wait(&CancellationToken::new()).await, RespectSaved)
+        .wait_rate_admission(waiter, &CancellationToken::new(), RespectSaved)
+        .await
         .unwrap();
     assert!(matches!(admitted, RateAdmission::Lease(_)));
     let selected = run.get("fixture").unwrap();
