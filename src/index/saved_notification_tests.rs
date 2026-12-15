@@ -305,6 +305,74 @@ async fn startup_partial_authorization_recovery_preserves_commit_signal_before_l
 }
 
 #[tokio::test]
+async fn shutdown_between_recovery_pages_commits_only_the_finished_page() {
+    crate::test_watchdog::watchdog("index shutdown between recovery pages", async {
+        let (_root, db, service) = fixture("http://127.0.0.1:9/v1".into()).await;
+        let keys = IndexKeys::new(service.profile_key.as_deref().unwrap());
+        let first = keys.auto("000");
+        let pending = keys.auto("pending");
+        let tail = keys.auto("zzz");
+        let (seed_first, seed_pending, seed_tail) = (first.clone(), pending.clone(), tail.clone());
+        db.call(move |db| {
+            let running = r#"{"node_id":"source","state":"running","error":null}"#;
+            for key in [seed_first, seed_tail.clone()] {
+                db.execute(
+                    "INSERT INTO app_meta(key,value) VALUES(?1,?2)",
+                    params![key, running],
+                )?;
+            }
+            db.execute(
+                "INSERT INTO app_meta(key,value) VALUES(?1,?2)",
+                params![
+                    seed_pending,
+                    r#"{"node_id":"source","state":"pending","error":null}"#
+                ],
+            )?;
+            // Force another page through the existing byte bound without
+            // depending on the implementation's row count.
+            for i in 0..3 {
+                let key = seed_tail.replace("zzz", &format!("mid{i}"));
+                let value =
+                    json!({"node_id":"source","state":"failed","error":"x".repeat(384*1024)})
+                        .to_string();
+                db.execute(
+                    "INSERT INTO app_meta(key,value) VALUES(?1,?2)",
+                    params![key, value],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let (entered, release) =
+            service.hold_recovery(RecoveryCheckpoint::BetweenAuthorizationPages);
+        let workers = service.start().unwrap();
+        entered.await.unwrap();
+        workers.shutdown().await;
+        drop(release);
+        let (first, pending, tail) = db
+            .call(move |db| {
+                let state = |key| -> Result<String, StorageError> {
+                    Ok(db.query_row(
+                        "SELECT json_extract(value,'$.state') FROM app_meta WHERE key=?1",
+                        [key],
+                        |row| row.get(0),
+                    )?)
+                };
+                Ok((state(first)?, state(pending)?, state(tail)?))
+            })
+            .await
+            .unwrap();
+        assert_eq!(first, "failed");
+        assert_eq!(pending, "pending", "no new claim was admitted");
+        assert_eq!(tail, "running", "the next recovery page did not start");
+        db.shutdown().await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn actual_control_index_retry_receipt_replay_does_not_clear_new_pause_or_notify_again() {
     use crate::{
         app::DataOwner,

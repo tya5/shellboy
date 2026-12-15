@@ -147,9 +147,15 @@ enum ClaimResult {
     Ready(Vec<Claimed>),
 }
 #[derive(Clone, Copy, Serialize)]
-struct StorageDiagnosticStop {
-    processing_error_code: ErrorCode,
-    pause_error_code: ErrorCode,
+#[serde(untagged)]
+enum StorageDiagnosticStop {
+    Processing {
+        processing_error_code: ErrorCode,
+        pause_error_code: ErrorCode,
+    },
+    Recovery {
+        recovery_error_code: ErrorCode,
+    },
 }
 struct EmbeddingConnections {
     startup: Arc<crate::model::http::StartupEmbedding>,
@@ -172,12 +178,20 @@ impl EmbeddingConnections {
     }
 }
 
-type RecoveryStatus = tokio::sync::watch::Receiver<Option<Result<(), ApiError>>>;
+type RecoveryStatus = tokio::sync::watch::Receiver<bool>;
 #[cfg(test)]
 type RecoveryHold = (
+    RecoveryCheckpoint,
     tokio::sync::oneshot::Sender<()>,
     tokio::sync::oneshot::Receiver<()>,
 );
+
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecoveryCheckpoint {
+    Start,
+    BetweenAuthorizationPages,
+}
 
 pub struct IndexService {
     clients: Arc<crate::model::http::HttpClients>,
@@ -441,31 +455,40 @@ impl IndexService {
         self.notify.notify_waiters();
     }
     fn storage_stop_reason(&self) -> Option<String> {
-        self.storage_diagnostic_stop.get().map(|stop| {
-            let processing = json!(stop.processing_error_code);
-            let pause = json!(stop.pause_error_code);
-            format!(
-                "Index workers stopped after a storage failure; the diagnostic pause could not be saved (processing={}, pause={}). Repair storage and restart the owner",
-                processing.as_str().expect("ErrorCode serializes as a string"),
-                pause.as_str().expect("ErrorCode serializes as a string"))
+        self.storage_diagnostic_stop.get().map(|stop| match stop {
+            StorageDiagnosticStop::Processing { processing_error_code, pause_error_code } => {
+                let processing = json!(processing_error_code);
+                let pause = json!(pause_error_code);
+                format!(
+                    "Index workers stopped after a storage failure; the diagnostic pause could not be saved (processing={}, pause={}). Repair storage and restart the owner",
+                    processing.as_str().expect("ErrorCode serializes as a string"),
+                    pause.as_str().expect("ErrorCode serializes as a string"))
+            }
+            StorageDiagnosticStop::Recovery { recovery_error_code } => {
+                let code = json!(recovery_error_code);
+                format!("Index workers stopped during recovery ({}). Repair storage and restart the owner", code.as_str().expect("ErrorCode serializes as a string"))
+            }
         })
     }
+    fn storage_stop_error(&self) -> Option<ApiError> {
+        let reason = self.storage_stop_reason()?;
+        Some(
+            ApiError::new(ErrorCode::InvalidState, reason)
+                .details(json!({ "storage_diagnostic_stop": self.storage_diagnostic_stop.get() })),
+        )
+    }
     fn stopped_search_error(&self) -> ApiError {
-        if let Some(reason) = self.storage_stop_reason() {
-            let mut error = err(ErrorCode::InvalidState, &reason);
-            error.details =
-                Some(json!({ "storage_diagnostic_stop": self.storage_diagnostic_stop.get() }));
-            error.hint = Some(
-                "Repair storage and restart the owner before issuing another semantic search"
-                    .into(),
-            );
-            error
-        } else {
-            err(ErrorCode::InvalidState, "Index owner stopped the search")
-        }
+        self.storage_stop_error().map_or_else(
+            || err(ErrorCode::InvalidState, "Index owner stopped the search"),
+            |error| {
+                error.hint(
+                    "Repair storage and restart the owner before issuing another semantic search",
+                )
+            },
+        )
     }
     pub fn start(self: &Arc<Self>) -> Result<IndexWorkers, ApiError> {
-        let (send, receive) = tokio::sync::watch::channel(None);
+        let (send, receive) = tokio::sync::watch::channel(false);
         self.recovery.set(receive).map_err(|_| {
             err(
                 ErrorCode::InvalidState,
@@ -473,41 +496,48 @@ impl IndexService {
             )
         })?;
         let cancel = self.stop.child_token();
-        // The first index worker owns recovery. Its peers cannot claim until
-        // both saved recovery walks have committed.
+        // One owned task recovers before spawning any claimers, and joins them
+        // before IndexWorkers::shutdown returns.
         let service = self.clone();
         let token = cancel.clone();
-        let mut joins = vec![tokio::spawn(async move {
+        let joins = vec![tokio::spawn(async move {
             let recovered = service.recover(&token).await;
-            let ready = recovered.is_ok();
-            send.send_replace(Some(recovered));
-            if ready && service.config.indexing.concurrency != 0 {
-                service.run_worker(token).await;
+            if token.is_cancelled() {
+                return;
             }
+            if let Err(error) = recovered {
+                let _ = service
+                    .storage_diagnostic_stop
+                    .set(StorageDiagnosticStop::Recovery {
+                        recovery_error_code: error.code,
+                    });
+                service.cancel();
+                service.publish_saved(true);
+                send.send_replace(true);
+                return;
+            }
+            send.send_replace(true);
+            let mut workers = tokio::task::JoinSet::new();
+            for _ in 0..service.config.indexing.concurrency {
+                workers.spawn(service.clone().run_worker(token.clone()));
+            }
+            while workers.join_next().await.is_some() {}
         })];
-        for _ in 1..self.config.indexing.concurrency {
-            let service = self.clone();
-            let token = cancel.clone();
-            joins.push(tokio::spawn(async move {
-                if service.wait_recovery(&token).await.is_ok() {
-                    service.run_worker(token).await;
-                }
-            }));
-        }
         Ok(IndexWorkers { cancel, joins })
     }
 
     pub async fn wait_ready(&self, cancel: &CancellationToken) -> Result<(), ApiError> {
         #[cfg(test)]
-        if self
-            .recovery
-            .get()
-            .is_some_and(|status| status.borrow().is_none())
+        if self.recovery.get().is_some_and(|status| !*status.borrow())
             && let Some(waiter) = self.recovery_waiter.lock().unwrap().take()
         {
             let _ = waiter.send(());
         }
-        self.wait_recovery(cancel).await
+        self.wait_recovery(cancel).await?;
+        match self.storage_stop_error() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     pub(crate) async fn wait_recovery(&self, cancel: &CancellationToken) -> Result<(), ApiError> {
@@ -519,9 +549,8 @@ impl IndexService {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(err(ErrorCode::InvalidState, "Index recovery wait canceled")),
-            result = receive.wait_for(Option::is_some) => result
-                .map_err(|_| err(ErrorCode::InvalidState, "Index recovery worker stopped"))?
-                .as_ref().unwrap().clone(),
+            result = receive.wait_for(|done| *done) => result.map(|_| ())
+                .map_err(|_| err(ErrorCode::InvalidState, "Index recovery worker stopped")),
         }
     }
 
@@ -535,28 +564,44 @@ impl IndexService {
     #[cfg(test)]
     pub(crate) fn hold_recovery(
         &self,
+        checkpoint: RecoveryCheckpoint,
     ) -> (
         tokio::sync::oneshot::Receiver<()>,
         tokio::sync::oneshot::Sender<()>,
     ) {
         let (entered, observed) = tokio::sync::oneshot::channel();
         let (release, held) = tokio::sync::oneshot::channel();
-        *self.recovery_hold.lock().unwrap() = Some((entered, held));
+        assert!(
+            self.recovery_hold
+                .lock()
+                .unwrap()
+                .replace((checkpoint, entered, held))
+                .is_none()
+        );
         (observed, release)
+    }
+
+    #[cfg(test)]
+    async fn recovery_checkpoint(&self, checkpoint: RecoveryCheckpoint, token: &CancellationToken) {
+        let hold = {
+            let mut hold = self.recovery_hold.lock().unwrap();
+            hold.as_ref()
+                .is_some_and(|(target, _, _)| *target == checkpoint)
+                .then(|| hold.take().unwrap())
+        };
+        if let Some((_, entered, held)) = hold {
+            let _ = entered.send(());
+            tokio::select! {
+                _ = token.cancelled() => {},
+                _ = held => {},
+            }
+        }
     }
 
     async fn recover(&self, token: &CancellationToken) -> Result<(), ApiError> {
         #[cfg(test)]
-        {
-            let hold = self.recovery_hold.lock().unwrap().take();
-            if let Some((entered, held)) = hold {
-                let _ = entered.send(());
-                tokio::select! {
-                    _ = token.cancelled() => {},
-                    _ = held => {},
-                }
-            }
-        }
+        self.recovery_checkpoint(RecoveryCheckpoint::Start, token)
+            .await;
         let check_stop = || {
             if token.is_cancelled() {
                 Err(err(ErrorCode::InvalidState, "Index recovery stopped"))
@@ -596,7 +641,12 @@ impl IndexService {
                 .map_err(db_error)?;
             self.publish_saved(changed);
             match recovered.map_err(db_error)? {
-                Some(next) => cursor = Some(next),
+                Some(next) => {
+                    cursor = Some(next);
+                    #[cfg(test)]
+                    self.recovery_checkpoint(RecoveryCheckpoint::BetweenAuthorizationPages, token)
+                        .await;
+                }
                 None => break,
             }
         }
@@ -1433,10 +1483,12 @@ impl IndexService {
             if let Err(pause_error) = paused {
                 // Storage cannot preserve even the diagnostic. Stop spending;
                 // restart/repair is required rather than a hidden retry loop.
-                let _ = self.storage_diagnostic_stop.set(StorageDiagnosticStop {
-                    processing_error_code: error.code,
-                    pause_error_code: db_error(pause_error).code,
-                });
+                let _ = self
+                    .storage_diagnostic_stop
+                    .set(StorageDiagnosticStop::Processing {
+                        processing_error_code: error.code,
+                        pause_error_code: db_error(pause_error).code,
+                    });
                 self.stop.cancel();
             }
         }
@@ -1569,8 +1621,9 @@ mod idle_tests {
             .await
             .unwrap_err();
         let stopped = service.storage_diagnostic_stop.get().unwrap();
-        assert_eq!(stopped.processing_error_code, processing_error.code);
-        assert_eq!(stopped.pause_error_code, ErrorCode::SaveFailed);
+        assert!(matches!(stopped, StorageDiagnosticStop::Processing {
+            processing_error_code, pause_error_code: ErrorCode::SaveFailed,
+        } if *processing_error_code == processing_error.code));
         let error = service.search("synthetic query", 10).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidState);
         assert!(

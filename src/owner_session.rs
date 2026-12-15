@@ -305,7 +305,7 @@ mod tests {
             let data = root.path().join("data");
             let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
             let control = Control::new(&owner, root.path().into());
-            let (entered, release) = control.index.hold_recovery();
+            let (entered, release) = control.index.hold_recovery(crate::index::RecoveryCheckpoint::Start);
             control.start().await.unwrap();
             entered.await.unwrap();
             let (send, receive) = async_mpsc::channel(4);
@@ -325,6 +325,38 @@ mod tests {
             release.send(()).unwrap();
             let result = retry.await.unwrap();
             assert!(result.ok, "{:?}", result.error);
+            close(owner, Some(control), Some(server)).await.unwrap();
+            dispatch.await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_index_recovery_is_visible_without_poisoning_ipc() {
+        use crate::protocol::{Command, IndexArgs, IndexStatus};
+
+        crate::test_watchdog::watchdog("failed index recovery leaves IPC available", async {
+            let (root, config, data) = fixture().await;
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            owner.db.call(|db| {
+                db.execute_batch("INSERT INTO app_meta VALUES('index.pause_cleanup.state','{}'); CREATE TRIGGER refuse_index_recovery BEFORE DELETE ON app_meta WHEN OLD.key='index.pause_cleanup.state' BEGIN SELECT RAISE(ABORT,'synthetic index recovery failure'); END;")?;
+                Ok(())
+            }).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            control.start().await.unwrap();
+            let (send, receive) = async_mpsc::channel(4);
+            let server = LocalServer::bind(&owner, send).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+
+            let reply = crate::ipc::call(&data, Command::IndexStatus(IndexArgs::default().into()), None, None).await.unwrap();
+            assert!(reply.ok, "{:?}", reply.error);
+            let status: IndexStatus = serde_json::from_value(reply.result.unwrap()).unwrap();
+            assert!(status.paused);
+            let retry = crate::ipc::call(&data, Command::IndexRetry(IndexArgs::default()), None, None).await.unwrap();
+            let error = retry.error.unwrap();
+            assert_eq!(error.code, ErrorCode::InvalidState);
+            assert_eq!(error.details.unwrap()["storage_diagnostic_stop"]["recovery_error_code"], "save_failed");
+            let threads = crate::ipc::call(&data, Command::ThreadList(Default::default()), None, None).await.unwrap();
+            assert!(threads.ok, "{:?}", threads.error);
             close(owner, Some(control), Some(server)).await.unwrap();
             dispatch.await.unwrap();
         }).await.unwrap();
