@@ -90,7 +90,8 @@ it is absent or null. Do not mistake a bounded observation for a complete list.
 | `docs list/get/search`, `docs index`, `startup`, `rag`, `protocol schema`, `config init/check`, `thread request` | Standalone; no running owner needed. `thread request` inspects the saved database directly. |
 | `docs source list/get/add/update/remove` | Reads or edits the running owner's global Docs registry; never edits the configuration file. |
 | `docs source remove --name NAME [--expected-path PATH]` | Unregister a saved folder. When supplied, `PATH` must equal the stored path; a mismatch returns `state: "changed"`, `removed: false`, and `written: false`. |
-| `storage check`, `storage vacuum`, `storage clear --logs` | Standalone maintenance; the owner must be stopped so the command can acquire the data-directory lock. Vacuum also refuses invocation from inside Shellboy. |
+| `shellboy --data-dir COPY storage check` | Check only a copy of the stopped data directory on another volume. Stop the owner before copying, preserve the original, and explicitly select the copy. Opening the copy can recover its WAL. |
+| `storage vacuum`, `storage clear --logs` | Standalone maintenance; the owner must be stopped so the command can acquire the data-directory lock. Vacuum also refuses invocation from inside Shellboy. |
 | `serve`, `shellboy` with no subcommand | `serve` starts an owner and requires an explicit `--data-dir`; it cannot claim one already locked. The native TUI attaches to an existing owner or starts detached `serve` only on confirmed absence. |
 
 ### ID arguments and unique prefixes (#325)
