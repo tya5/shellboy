@@ -1252,7 +1252,10 @@ async fn painted_text_before_a_shell_call_keeps_the_call_row_as_request_node() {
             }),
         )
         .await;
-        assert!(read.to_string().contains("tool-call"), "{read}");
+        // The call row's text is the shell call's arguments, not the painted prose.
+        let text = read["text"].as_str().unwrap();
+        assert!(text.contains("echo painted-tool"), "{read}");
+        assert!(!text.contains("Running it now."), "{read}");
         // A fork at the painted row holds no call, so it needs no later result.
         let fork = request(
             &control,
