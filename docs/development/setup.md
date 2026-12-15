@@ -233,9 +233,13 @@ If needed, add `migrations/next_<slug>.json` with only the applicable fields:
 
 - `foreign_keys`: `"index-only"` or the list of affected table names. Omit it
   for the existing unspecified-impact policy.
-- `fresh_sql`: SQL applied only when deriving the fresh snapshot. Omit it if
-  the upgrade SQL body is also the right change for an empty database; use
-  `""` for no fresh schema change.
+- `fresh_sql`: schema-only SQL applied when deriving the fresh snapshot. Omit
+  it if the upgrade SQL body is also the right DDL change for an empty
+  database; use `""` for no fresh schema change.
+- `fresh_seed_sql`: complete seed statements for an empty database. They
+  follow the landed seeds in migration order, without rewriting statements
+  or rearranging rows. SQLite validates them in the FK-enabled bootstrap
+  transaction.
 - `order`: the old provisional tie-break value for multiple migrations first
   added in the same commit. Commit order remains primary; ties use `order`
   then slug. Prefer one migration per commit.

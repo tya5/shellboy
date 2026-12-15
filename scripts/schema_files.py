@@ -2,7 +2,6 @@
 import argparse
 from contextlib import closing
 from dataclasses import dataclass
-from graphlib import CycleError, TopologicalSorter
 import json
 from pathlib import Path
 import re
@@ -16,6 +15,7 @@ NAMES = 'src/storage/migration_names.rs'
 EXECUTOR = 'src/storage/migration_executor.rs'
 CURRENT = 'src/storage/current.sql'
 HISTORICAL = 'src/storage/historical_migration_impact.json'
+SEEDS = '-- Bootstrap seeds (authored order)\n'
 LEDGER = 'INSERT INTO schema_migration(version,name) VALUES({},\'{}\');\nPRAGMA user_version={};\n'
 
 
@@ -67,7 +67,7 @@ def inventory(root, paths, read, base=None, head='HEAD'):
             if meta:
                 raise ValueError(f'{path}: duplicate historical migration metadata')
             meta = {'foreign_keys': historical.pop(file.stem)}
-        if not isinstance(meta, dict) or meta.keys() - {'foreign_keys', 'order', 'fresh_sql'}:
+        if not isinstance(meta, dict) or meta.keys() - {'foreign_keys', 'order', 'fresh_sql', 'fresh_seed_sql'}:
             raise ValueError(f'{meta_path}: unexpected migration metadata')
         order = meta.get('order', 0)
         if type(order) is not int or order < 0:
@@ -76,8 +76,9 @@ def inventory(root, paths, read, base=None, head='HEAD'):
         if 'foreign_keys' in meta and not (impact == 'index-only' or isinstance(impact, list) and impact
                                            and all(isinstance(t, str) and re.fullmatch(r'[a-z0-9_]+', t) for t in impact)):
             raise ValueError(f'{meta_path}: foreign_keys must be index-only or a nonempty table list')
-        if 'fresh_sql' in meta and not isinstance(meta['fresh_sql'], str):
-            raise ValueError(f'{meta_path}: fresh_sql must be SQL text (empty for no fresh change)')
+        for field in ('fresh_sql', 'fresh_seed_sql'):
+            if field in meta and not isinstance(meta[field], str):
+                raise ValueError(f'{meta_path}: {field} must be SQL text')
         if numbered_match:
             version = int(numbered_match[1])
             if version in numbered:
@@ -141,56 +142,57 @@ def rust_files(migrations, preview):
     return {NAMES: '\n'.join(names + ['];', '']), EXECUTOR: '\n'.join(executor + ['];', ''])}
 
 
-def ident(name):
-    return '"' + name.replace('"', '""') + '"'
+def snapshot_sections(snapshot):
+    ddl, marker, seeds = snapshot.partition(SEEDS)
+    if marker:
+        return ddl, seeds
+    # The pre-tooling snapshot has eight literal app_meta/quota_counter seeds
+    # among its DDL. Carry those statements forward, not its empty backfills.
+    legacy_seeds = re.findall(r'^INSERT INTO (?:app_meta|quota_counter) VALUES\([^\n]+;\n', ddl, re.MULTILINE)
+    return ddl, ''.join(legacy_seeds)
 
 
-def seed_statements(db, tables):
-    """Resolve row dependencies using SQLite's parent affinity and collation."""
-    columns = {t: db.execute(f'PRAGMA table_xinfo({ident(t)})').fetchall() for t in tables}
-    ordinal = '_shellboy_seed_ordinal'
-    while any(ordinal.casefold() == row[1].casefold() for fields in columns.values() for row in fields):
-        ordinal += '_'
-    key = ident(ordinal)
-    rows, statements = {}, {}
-    for table, fields in columns.items():
-        writable = [ident(row[1]) for row in fields if row[6] == 0]
-        cols = ','.join(writable)
-        rows[table.casefold()] = (table, f'SELECT *,row_number() OVER (ORDER BY {cols}) AS {key} FROM {ident(table)}')
-        if table == 'schema_migration':
-            writable = ['version', 'name']  # applied_at is assigned on actual bootstrap.
-            cols = ','.join(writable)
-        quoted = ','.join(f"CASE WHEN typeof({field})='text' AND instr({field},char(0))>0 "
-                          f"THEN 'CAST(' || quote(CAST({field} AS BLOB)) || ' AS TEXT)' "
-                          f"ELSE quote({field}) END" for field in writable)
-        for index, *values in db.execute(f'SELECT {key},{quoted} FROM ({rows[table.casefold()][1]}) ORDER BY {key}'):
-            statements[table, index] = f'INSERT INTO {ident(table)}({cols}) VALUES({",".join(values)});'
+def fresh_ddl(db, sql):
+    # Reject seed writes in a DDL input instead of silently dropping them.
+    dropped_table = None
 
-    graph = TopologicalSorter({row: () for row in statements})
-    for table in tables:
-        foreign_keys = {}
-        for fk, seq, parent, child_col, parent_col, *_ in db.execute(f'PRAGMA foreign_key_list({ident(table)})'):
-            actual_parent, parent_rows = rows[parent.casefold()]
-            if parent_col is None:
-                parent_col = sorted((row[5], row[1]) for row in columns[actual_parent] if row[5])[seq][1]
-            foreign_keys.setdefault((fk, actual_parent, parent_rows), []).append(
-                f'p.{ident(parent_col)}=+c.{ident(child_col)}')
-        for (_, parent, parent_rows), terms in foreign_keys.items():
-            child_rows = rows[table.casefold()][1]
-            matches = db.execute(f'SELECT c.{key},p.{key} FROM ({child_rows}) c JOIN ({parent_rows}) p ON '
-                                 + ' AND '.join(terms) + f' ORDER BY c.{key},p.{key}')
-            for child, parent_row in matches:
-                if (table, child) != (parent, parent_row):
-                    graph.add((table, child), (parent, parent_row))
+    def authorize(action, table, *_):
+        nonlocal dropped_table
+        if action == sqlite3.SQLITE_DROP_TABLE:
+            dropped_table = table
+        if action == sqlite3.SQLITE_DELETE and table == dropped_table:
+            dropped_table = None
+            return sqlite3.SQLITE_OK
+        if action in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
+            if table not in ('sqlite_master', 'sqlite_temp_master', 'sqlite_schema', 'sqlite_temp_schema'):
+                return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    db.set_authorizer(authorize)
     try:
-        return [statements[row] for row in graph.static_order()]
-    except CycleError as error:
-        raise ValueError('fresh seed rows have cyclic foreign keys') from error
+        db.executescript(sql)
+    finally:
+        db.set_authorizer(None)
 
 
 def validate_snapshot(snapshot, expected):
     with closing(sqlite3.connect(':memory:')) as db:
-        db.executescript('PRAGMA foreign_keys=ON;\nBEGIN IMMEDIATE;\n' + snapshot)
+        db.execute('PRAGMA foreign_keys=ON')
+        started = False
+
+        def bootstrap_policy(action, arg, *_):
+            nonlocal started
+            if action == sqlite3.SQLITE_TRANSACTION:
+                if arg != 'BEGIN' or started:
+                    return sqlite3.SQLITE_DENY
+                started = True
+            if action == sqlite3.SQLITE_PRAGMA and arg.casefold() != 'user_version':
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db.set_authorizer(bootstrap_policy)
+        db.executescript('BEGIN IMMEDIATE;\n' + snapshot)
+        db.set_authorizer(None)
         if not db.in_transaction or db.execute('PRAGMA foreign_keys').fetchone() != (1,):
             raise ValueError('bootstrap changed its transaction or foreign key policy')
         if db.execute('PRAGMA user_version').fetchone() != (len(expected),) or (
@@ -204,31 +206,28 @@ def render_snapshot(migrations, read, preview, snapshot):
     pending = [m for m in migrations if m.pending]
     if not pending:
         return snapshot
+    ddl, seeds = snapshot_sections(snapshot)
     with closing(sqlite3.connect(':memory:')) as db:
-        db.executescript(snapshot)
+        db.executescript(ddl)
         version, = db.execute('PRAGMA user_version').fetchone()
         ledger = db.execute('SELECT version,name FROM schema_migration ORDER BY version').fetchall()
         if version != len(landed) or ledger != [(m.version, m.name) for m in landed]:
             raise ValueError('base snapshot ledger disagrees with shipped migrations')
         for m in pending:
-            name = m.name if preview else m.landed_name
-            fresh_sql = m.metadata['fresh_sql'] if 'fresh_sql' in m.metadata else read(m.path)
-            db.executescript(fresh_sql + '\n' + LEDGER.format(m.version, name, m.version))
-        expected = [(m.version, m.name if preview else m.landed_name) for m in migrations]
-        if db.execute('SELECT version,name FROM schema_migration ORDER BY version').fetchall() != expected:
-            raise ValueError('fresh SQL changed the generated migration ledger')
-        if db.execute('PRAGMA foreign_key_check').fetchone():
-            raise ValueError('generated bootstrap has a foreign key violation')
-        objects = db.execute("SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL "
+            body = m.metadata['fresh_sql'] if 'fresh_sql' in m.metadata else read(m.path)
+            fresh_ddl(db, body)
+        objects = db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL "
                              "AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY rowid").fetchall()
-        tables = [name for kind, name, _ in objects if kind == 'table']
-        lines = ['-- Generated by scripts/schema_files.py. Do not edit.']
-        ddl = [sql + ';' for kind, _, sql in objects if kind in ('table', 'index')]
-        lines.extend(ddl)
-        lines.extend(seed_statements(db, tables))
-        lines.extend(sql + ';' for kind, _, sql in objects if kind not in ('table', 'index'))
-        lines.append(f'PRAGMA user_version={len(migrations)};')
-        rendered = '\n'.join(lines) + '\n'
+    expected = [(m.version, m.name if preview else m.landed_name) for m in migrations]
+    lines = ['-- Generated by scripts/schema_files.py. Do not edit.']
+    lines.extend(sql + ';' for sql, in objects)
+    lines.extend(f"INSERT INTO schema_migration(version,name) VALUES({version},'{name}');"
+                 for version, name in expected)
+    lines.append(f'PRAGMA user_version={len(migrations)};')
+    rendered = '\n'.join(lines) + '\n' + SEEDS + seeds
+    for m in pending:
+        if 'fresh_seed_sql' in m.metadata:
+            rendered += m.metadata['fresh_seed_sql'] + '\n'
     validate_snapshot(rendered, expected)
     return rendered
 
@@ -292,17 +291,23 @@ def landing_outputs(migrations, read, snapshot, paths):
             text = re.sub(r'(?<!\w)' + old + r'(?!\w)', new, text)
         return text
 
-    rewritten = [Migration(m.version, m.name, m.path,
-                 json.loads(rewrite(json.dumps(m.metadata)))) if m.pending else m for m in migrations]
+    def rewrite_metadata(meta):
+        return {key: rewrite(value) if key == 'fresh_sql' else value for key, value in meta.items()}
+
+    rewritten = [Migration(m.version, m.name, m.path, rewrite_metadata(m.metadata)) if m.pending else m
+                 for m in migrations]
     def body(path):
         return rewrite(read(path))
 
     inputs = {}
     for m in rewritten:
         inputs[f'migrations/{m.landed_name}.sql'] = m.sql(body, m.landed_name) if m.pending else read(m.path)
-        meta_path = str(Path(m.path).with_suffix('.json').as_posix())
+        meta_path = Path(m.path).with_suffix('.json').as_posix()
         if meta_path in paths:
-            inputs[f'migrations/{m.landed_name}.json'] = body(meta_path) if m.pending else read(meta_path)
+            contents = read(meta_path)
+            inputs[f'migrations/{m.landed_name}.json'] = (
+                json.dumps(m.metadata, indent=2) + '\n' if m.pending and m.metadata != json.loads(contents)
+                else contents)
     return inputs, generate(rewritten, body, snapshot)
 
 
