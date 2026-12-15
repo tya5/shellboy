@@ -654,12 +654,16 @@ impl Compactor {
         self.database
             .call(move |db| {
                 let tx = db.transaction()?;
-                let result = adoption.adopt_tx(&tx, &admission, &cancel)?;
+                let mut outputs = crate::control::outputs::Batch::default();
+                let result = adoption.adopt_tx(&tx, &admission, &cancel, &mut outputs)?;
                 crate::control::ChangeClock::commit_selected_path(
                     reply_clock.as_deref(),
                     tx,
                     &reply_thread,
                 )?;
+                if let Some(clock) = &reply_clock {
+                    clock.publish_outputs(db, &outputs);
+                }
                 Ok(result)
             })
             .await

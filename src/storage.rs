@@ -769,6 +769,7 @@ impl DbWorker {
         id: crate::compaction::WriterJobId,
         guard: tokio::sync::OwnedMutexGuard<()>,
         apply: F,
+        publish: impl FnOnce(&Connection, &T) + Send + 'static,
     ) -> Result<T, StorageError>
     where
         T: Send + 'static,
@@ -779,7 +780,7 @@ impl DbWorker {
             + Send
             + 'static,
     {
-        let (command, reply) = make_gc_adoption_job(id, guard, apply);
+        let (command, reply) = make_gc_adoption_job(id, guard, apply, publish);
         self.admit(Lane::Foreground, command).await?;
         reply.receive().await
     }
@@ -1716,6 +1717,7 @@ fn make_gc_adoption_job<T, F>(
     id: crate::compaction::WriterJobId,
     guard: tokio::sync::OwnedMutexGuard<()>,
     apply: F,
+    publish: impl FnOnce(&Connection, &T) + Send + 'static,
 ) -> (Command, DbReply<T>)
 where
     T: Send + 'static,
@@ -1729,7 +1731,9 @@ where
     let (sender, receiver) = oneshot::channel();
     let job: Job = Box::new(move |db, _, _, coordinator| {
         let mut result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            coordinator.adopt_ready_candidate(db, id, apply)
+            let value = coordinator.adopt_ready_candidate(db, id, apply)?;
+            publish(db, &value);
+            Ok(value)
         }))
         .unwrap_or(Err(StorageError::JobPanicked));
         finish_transaction(db, &mut result);

@@ -711,7 +711,8 @@ impl Compactor {
                         format: "spill-v1",
                     })
                     .collect::<Vec<_>>();
-                summary::adopt_current_rs_tx(
+                let mut outputs = crate::control::outputs::Batch::default();
+                summary::adopt_current_rs_with_outputs(
                     &tx,
                     &requests,
                     if drop_all_reasoning {
@@ -719,6 +720,7 @@ impl Compactor {
                     } else {
                         summary::FinalReasoningPolicy::PreserveCurrent
                     },
+                    &mut outputs,
                 )?;
                 if let Some(stage) = &automatic {
                     attempt::record_tx(
@@ -736,6 +738,9 @@ impl Compactor {
                     tx,
                     &snapshot.thread,
                 )?;
+                if let Some(clock) = &reply_clock {
+                    clock.publish_outputs(db, &outputs);
+                }
                 Ok(result)
             })
             .await
@@ -1002,16 +1007,20 @@ impl Compactor {
             let _dispatched=match dispatched{Ok(value)=>value,Err(error)=>{let _=result_tx.send(Err(report_error.unwrap_or(error)));return;}};
             let guard=tokio::select!{biased;_=stop_for_job.cancelled()=>{cancel.cancel();let _=result_tx.send(Err(invalid("GC cancelled by explicit Run Stop")));return;},guard=boundary_for_job.clone().lock_owned()=>guard};
             let apply_capture=captured.clone();let apply_admission=compactor.replacement_admission.clone();let apply_usage=usage.clone();let apply_cancel=cancel.clone();
+            let clock = compactor.reply_clock.clone();
             let adopted=db.adopt_gc_candidate(job_id,guard,move|tx,result|{
-                let node=summary::adopt_gc_result_tx(tx,&apply_admission,&apply_capture,result,&apply_usage,&apply_cancel)?;
+                let mut outputs = crate::control::outputs::Batch::default();
+                let node=summary::adopt_gc_result_tx(tx,&apply_admission,&apply_capture,result,&apply_usage,&apply_cancel,&mut outputs)?;
                 let selected=result.selected.clone();let source_ids=apply_capture.groups[selected.clone()].iter().flat_map(|g|g.stamps.iter().map(|s|s.id.clone())).collect::<Vec<_>>();
                 let source_chars=apply_capture.groups[selected.clone()].iter().try_fold(0u64,|sum,g|sum.checked_add(u64::try_from(g.projection_weight).ok()?)).ok_or_else(||StorageError::InvalidInput("GC source projection overflow".into()))?;
                 let result_value=CompactResult{source_characters:Some(source_chars),summary_characters:Some(result.response.text.chars().count() as u64),summary_limit:Some(output_limit.0),model_requests:Some(apply_usage.requests as usize),source_nodes:source_ids.len(),summary_node_id:Some(node.clone()),original_node_ids:source_ids,summary_usage:Some(apply_usage.clone()),..Default::default()};
                 let (selection_revision,reasoning_epoch):(i64,i64)=tx.query_row("SELECT selection_revision,reasoning_epoch FROM thread WHERE id=?1 AND deleted_at IS NULL",[&apply_capture.thread],|row|Ok((row.get(0)?,row.get(1)?)))?;
                 let fact=GcStageFact{selection_revision,reasoning_epoch,summary_node_id:node,source_nodes:result_value.source_nodes as u64,spilled_groups:result_value.spilled_groups as u64,drop_all_reasoning:false,captured_reasoning_epoch:apply_capture.epoch,source_characters:result_value.source_characters,summary_characters:result_value.summary_characters,summary_limit:result_value.summary_limit,model_requests:result_value.model_requests.map(|n|n as u64),summary_usage:result_value.summary_usage.clone()};
-                Ok((result_value,fact))
+                Ok(((result_value, outputs),fact))
+            }, move |db, (_, outputs)| {
+                if let Some(clock) = clock { clock.publish_outputs(db, outputs); }
             }).await;
-            match adopted{Ok(value)=>{let _=result_tx.send(Ok(value));}Err(error)=>{let _=result_tx.send(Err(storage_error(error)));}}
+            match adopted{Ok((value, _))=>{let _=result_tx.send(Ok(value));}Err(error)=>{let _=result_tx.send(Err(storage_error(error)));}}
         },Some(run_stop.clone())).await.map_err(storage_error)?;
         let job = match admission {
             crate::storage::GcCaptureAdmission::NoTarget => {
@@ -1306,6 +1315,7 @@ pub(super) fn store_replacement_material_tx(
     tx: &rusqlite::Transaction<'_>,
     admission: &ReplacementAdmission,
     material: ReplacementMaterial<'_>,
+    outputs: &mut crate::control::outputs::Batch,
 ) -> Result<String, StorageError> {
     let node = uid();
     let replacement = uid();
@@ -1331,6 +1341,7 @@ pub(super) fn store_replacement_material_tx(
             .iter()
             .map(|source| source.id.to_owned())
             .collect::<Vec<_>>(),
+        outputs,
     )?;
     admission.authorize(tx, std::slice::from_ref(&node))?;
     Ok(node)
@@ -1362,6 +1373,7 @@ fn store_replacement(
             sources: &selected,
             payload,
         },
+        &mut Default::default(),
     )
 }
 
