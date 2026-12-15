@@ -1266,3 +1266,9 @@ CREATE INDEX tool_group_call_owner_node ON tool_group(call_owner_node_id) WHERE 
 
 INSERT INTO schema_migration(version,name) VALUES(98,'0098_tool_group_call_owner');
 PRAGMA user_version=98;
+
+CREATE INDEX attempts_thread_adopted_cut ON model_attempt(thread_id,started_at)
+ WHERE kind='conversation' AND state='completed' AND json_extract(input_manifest_json,'$.adoption.outcome')='adopted';
+
+INSERT INTO schema_migration(version,name) VALUES(99,'0099_attempts_thread_adopted_cut');
+PRAGMA user_version=99;

@@ -485,4 +485,9 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/0098_tool_group_call_owner.sql")),
         foreign_keys: Some(Impact::IndexOnly),
     },
+    Migration {
+        version: 99,
+        sql: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/0099_attempts_thread_adopted_cut.sql")),
+        foreign_keys: Some(Impact::IndexOnly),
+    },
 ];
