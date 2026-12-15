@@ -44,7 +44,7 @@ pub enum OutputsChange {
     Lost,
 }
 
-pub const OUTPUTS_WINDOW_LIMIT: u32 = 32;
+pub const OUTPUTS_WINDOW_LIMIT: u32 = crate::DEFAULT_LIST_LIMIT;
 
 record!(OutputsWindow {
     thread_id: String,

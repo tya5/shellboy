@@ -1,0 +1,110 @@
+//! Bounded, transaction-local Outputs effects. Bodies are projected from the committed cut.
+use crate::protocol::MAX_EVENT_CHANGES;
+use rusqlite::Connection;
+use shellboy_protocol::outputs_reply::{
+    ArtifactOutputChange, AttachmentOutputChange, OUTPUTS_WINDOW_LIMIT, OutputsChange,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Default)]
+struct Keys {
+    artifacts: BTreeSet<String>,
+    attachments: BTreeSet<String>,
+    lost: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Batch(BTreeMap<String, Keys>);
+
+impl Batch {
+    pub(super) fn artifact(&mut self, thread: &str, id: String) {
+        self.record(thread, id, true);
+    }
+
+    pub(super) fn attachment(&mut self, thread: &str, id: String) {
+        self.record(thread, id, false);
+    }
+
+    fn record(&mut self, thread: &str, id: String, artifact: bool) {
+        let keys = self.0.entry(thread.into()).or_default();
+        if keys.lost {
+            return;
+        }
+        if artifact {
+            keys.artifacts.insert(id);
+        } else {
+            keys.attachments.insert(id);
+        }
+        if keys.artifacts.len() + keys.attachments.len() > MAX_EVENT_CHANGES {
+            *keys = Keys {
+                lost: true,
+                ..Keys::default()
+            };
+        }
+    }
+
+    pub(super) fn threads(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
+    pub(super) fn offer(&self, db: &Connection, thread: &str) -> Option<OutputsChange> {
+        let keys = self.0.get(thread)?;
+        Some(project(db, thread, keys).unwrap_or(OutputsChange::Lost))
+    }
+}
+
+fn project(db: &Connection, thread: &str, keys: &Keys) -> Option<OutputsChange> {
+    if keys.lost {
+        return None;
+    }
+    let mut artifacts = Vec::new();
+    for id in &keys.artifacts {
+        artifacts.push(match crate::artifacts::output_item(db, thread, id).ok()? {
+            Some(item) => ArtifactOutputChange::Upsert { item },
+            None => ArtifactOutputChange::Remove {
+                artifact_id: id.clone(),
+            },
+        });
+    }
+    let mut exact = crate::attachments::output_items(db, thread, &keys.attachments)
+        .ok()?
+        .into_iter()
+        .map(|item| (item.row.attachment_id.clone(), item))
+        .collect::<BTreeMap<_, _>>();
+    let mut attachments = Vec::new();
+    for id in &keys.attachments {
+        attachments.push(match exact.remove(id) {
+            Some(item) => AttachmentOutputChange::Upsert { item },
+            None => AttachmentOutputChange::Remove {
+                attachment_id: id.clone(),
+            },
+        });
+    }
+    // With k possibly displaced rows, unchanged entrants can only be among the
+    // final k rows of the committed first window. Re-sending an unchanged row is
+    // harmless; do not guess a tombstone for a row displaced by sort order.
+    if !keys.artifacts.is_empty() {
+        let rows = crate::artifacts::outputs_window(db, thread, OUTPUTS_WINDOW_LIMIT).ok()?;
+        let start = rows.len().saturating_sub(keys.artifacts.len());
+        artifacts.extend(rows.into_iter().skip(start).filter_map(|item| {
+            (!keys.artifacts.contains(&item.artifact_id))
+                .then_some(ArtifactOutputChange::Upsert { item })
+        }));
+    }
+    let removed = attachments
+        .iter()
+        .filter(|change| matches!(change, AttachmentOutputChange::Remove { .. }))
+        .count();
+    if removed != 0 {
+        let rows = crate::attachments::outputs_window(db, thread, OUTPUTS_WINDOW_LIMIT).ok()?;
+        let start = rows.len().saturating_sub(removed);
+        attachments.extend(rows.into_iter().skip(start).filter_map(|item| {
+            (!keys.attachments.contains(&item.row.attachment_id))
+                .then_some(AttachmentOutputChange::Upsert { item })
+        }));
+    }
+    Some(OutputsChange::Complete {
+        artifacts,
+        attachments,
+    })
+}
