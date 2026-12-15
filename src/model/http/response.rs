@@ -152,9 +152,11 @@ impl HttpModelClient {
             RateReservation::Ready(admission) => Ok((admission, 0)),
             RateReservation::Waiting(waiter) => {
                 let started = tokio::time::Instant::now();
-                let lease = waiter.wait(cancel).await?;
+                let admission = self
+                    .wait_rate_admission(waiter, cancel, UsageLimitAdmission::RespectSaved)
+                    .await?;
                 Ok((
-                    RateAdmission::Lease(lease),
+                    admission,
                     started.elapsed().as_millis().min(u64::MAX as u128) as u64,
                 ))
             }
@@ -548,7 +550,7 @@ impl HttpModelClient {
         facts: &mut ResponseFacts,
         session_header: Option<HeaderValue>,
     ) -> Result<ModelResponse, AttemptFailure> {
-        let (response, mut secrets, observation, header_quota) = self
+        let (response, mut secrets, observation, rate_generation) = self
             .send(
                 ApiEndpoint::Responses,
                 reqwest::Method::POST,
@@ -584,20 +586,26 @@ impl HttpModelClient {
             diagnostics.record_rate_limit(&self.connection_name, *facts);
         }
         if !status.is_success() {
-            if let Some(fact) = header_quota {
-                // The header already establishes the cooldown; do not wait for
-                // an error body that may be stalled or arbitrarily large.
+            if status.as_u16() == 429
+                && let Some(fact) =
+                    retry_after
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| {
+                            crate::model::usage_limit::retry_after_header(value, chrono::Utc::now())
+                        })
+            {
+                // A long header is definitive without waiting for the body.
                 let mut error = crate::model::usage_limit::error(fact);
                 error.status = Some(429);
                 return Err(error.into());
             }
-            return Err(http_error_observed(
-                response,
-                &mut context,
-                &mut facts.http_error_complete,
-            )
-            .await
-            .into());
+            let error =
+                http_error_observed(response, &mut context, &mut facts.http_error_complete).await;
+            // Only a 429 that did not establish quota updates transport feedback.
+            if status.as_u16() == 429 && error.usage_limit.is_none() {
+                self.rate_gate.throttle(facts.retry_after, rate_generation);
+            }
+            return Err(error.into());
         }
         let content_type = response
             .headers()
