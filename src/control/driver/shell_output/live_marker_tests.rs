@@ -93,6 +93,7 @@ async fn marker_case(rollback: bool) {
                         include_reasoning_activity: false,
                         include_output: true,
                         history_thread_ids: Vec::new(),
+                        outputs_thread_ids: Vec::new(),
                         history_display: false,
                         named_request_recipient: None,
                         named_request_fence: None,

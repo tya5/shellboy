@@ -1564,6 +1564,7 @@ async fn a_stored_key_change_wakes_a_config_wait_and_a_refused_one_does_not() {
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: Vec::new(),
+                outputs_thread_ids: Vec::new(),
                 history_display: false,
                 named_request_recipient: None,
                 named_request_fence: None,

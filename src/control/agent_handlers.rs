@@ -2349,7 +2349,7 @@ mod tests {
             let observe = |change_cursor, timeout_ms| Command::EventsWait(crate::protocol::EventsWaitArgs {
                 execution_thread_id: None, change_cursor, thread_ids: vec![thread.clone()], timeout_ms,
                 include_text: false, include_reasoning_activity: false, include_output: false,
-                history_thread_ids: vec![thread.clone()], history_display: false, named_request_recipient: None, named_request_fence: None,
+                history_thread_ids: vec![thread.clone()], outputs_thread_ids: Vec::new(), history_display: false, named_request_recipient: None, named_request_fence: None,
             });
             let mut expected = Vec::new();
             for cycle in 0..4 {
@@ -2489,7 +2489,7 @@ mod tests {
             let events = |thread: &str, cursor: Option<&Value>| Command::EventsWait(crate::protocol::EventsWaitArgs { execution_thread_id: None,
                 change_cursor: cursor.map(|value| value.as_str().unwrap().into()), thread_ids: vec![thread.into()],
                 include_text: true, include_reasoning_activity: false, include_output: false,
-                    history_thread_ids: Vec::new(),
+                    history_thread_ids: Vec::new(), outputs_thread_ids: Vec::new(),
                     history_display: false,
                     named_request_recipient: None,
                     named_request_fence: None,
@@ -2839,7 +2839,7 @@ mod tests {
                 change_cursor, thread_ids: vec![thread.into()],
                 timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
                 include_text: true, include_reasoning_activity: false, include_output: false,
-                    history_thread_ids: Vec::new(),
+                    history_thread_ids: Vec::new(), outputs_thread_ids: Vec::new(),
                     execution_thread_id: None,
                     history_display: false,
                     named_request_recipient: None,

@@ -617,6 +617,7 @@ mod tests {
                 include_reasoning_activity: false,
                 include_output: false,
                 history_thread_ids: vec![thread.clone()],
+                outputs_thread_ids: Vec::new(),
                 history_display: true,
                 named_request_recipient: None,
                 named_request_fence: None,

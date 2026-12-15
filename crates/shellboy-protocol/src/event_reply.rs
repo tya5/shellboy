@@ -50,6 +50,8 @@ record!(EventChange {
     seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     history_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    outputs: Option<crate::outputs_reply::OutputsChange>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     history_coverage_lost: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
