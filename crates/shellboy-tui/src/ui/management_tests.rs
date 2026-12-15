@@ -339,6 +339,18 @@ fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_r
     };
     let mut ui = UiState::<TestHost>::new(&config, fixture_cwd());
     ui.select_thread("a".into());
+    ui.apply(UiUpdate::History {
+        thread_id: ui.view().thread_id.clone().unwrap(),
+        generation: ui.view().generation,
+        pending: Default::default(),
+        read_revision: 1,
+        nodes: vec![],
+        before_cursor: None,
+        append: false,
+        first_ordinal: 0,
+        selection_revision: 0,
+        total_nodes: 0,
+    });
     let placeholder = ui.view().draft.draft_id.clone();
     let owner = ManagementContext {
         epoch: ui.management.epoch,

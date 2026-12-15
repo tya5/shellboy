@@ -59,6 +59,7 @@ async fn foreground_db_stall_keeps_submission_and_input_responsive() {
             cwd: root.path().into(),
         });
         let _ = ui.select_thread("thread".into());
+        crate::tui_attached_fixture::install_empty_history(&mut ui);
         ui.insert("frozen request", false);
         let revision = ui.view().draft.revision;
         let action = ui

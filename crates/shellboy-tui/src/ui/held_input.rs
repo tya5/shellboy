@@ -445,6 +445,18 @@ mod tests {
     fn ui() -> UiState<TestHost> {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("thread".into());
+        ui.apply(crate::ui_update::UiUpdate::History {
+            thread_id: ui.view().thread_id.clone().unwrap(),
+            generation: ui.view().generation,
+            pending: Default::default(),
+            read_revision: 1,
+            nodes: vec![],
+            before_cursor: None,
+            append: false,
+            first_ordinal: 0,
+            selection_revision: 0,
+            total_nodes: 0,
+        });
         ui.active_view_mut().pending_messages = PendingMessages {
             items: vec![item("a"), item("b"), item("c"), item("d")],
             total: 4,

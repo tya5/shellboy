@@ -250,8 +250,10 @@ async fn unsaved_agents_round_trip_adopts_origin_draft_and_next_send_uses_same_t
             crate::test_watchdog::WATCHDOG,
             |update| {
                 ui.apply(update);
-                (ui.view().agents_path == root.path().join("role.md").to_str().unwrap())
-                    .then_some(())
+                assert!(sender.try_send_batch(ui.take_deferred_actions()).is_empty());
+                (ui.view().draft_history_ready()
+                    && ui.view().agents_path == root.path().join("role.md").to_str().unwrap())
+                .then_some(())
             },
         )
         .await;
