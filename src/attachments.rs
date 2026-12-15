@@ -322,6 +322,15 @@ pub struct PreparedAttachments {
     _pins: Vec<PinLease>,
     _resources: Vec<Arc<Encoded>>,
 }
+impl PreparedAttachments {
+    /// Preparation appends the placement and its manifest row together.
+    pub(crate) fn placements_with_manifest_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (&PreparedPlacement, &mut AttachmentManifest)> {
+        self.placements.iter().zip(&mut self.manifest)
+    }
+}
+
 impl std::fmt::Debug for PreparedAttachments {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PreparedAttachments")
