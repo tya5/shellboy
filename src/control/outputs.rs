@@ -14,7 +14,7 @@ struct Keys {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Batch(BTreeMap<String, Keys>);
+pub(crate) struct Batch(BTreeMap<String, Keys>, pub(super) Option<Vec<u64>>);
 
 impl Batch {
     pub(super) fn for_retention(

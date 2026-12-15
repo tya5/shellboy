@@ -556,16 +556,10 @@ impl ChangeClock {
         tx: &rusqlite::Transaction<'_>,
         paths: &std::collections::HashSet<String>,
     ) -> rusqlite::Result<super::outputs::Batch> {
-        super::outputs::Batch::for_retention(tx, self.wakes.armed_outputs_threads(), paths)
-    }
-
-    pub(crate) fn publish_retained_outputs(
-        &self,
-        db: &rusqlite::Connection,
-        batch: &super::outputs::Batch,
-    ) {
-        self.publish_outputs(db, batch);
-        self.record_mark(Mark::Retention);
+        let (readers, threads) = self.wakes.retention_audience();
+        let mut batch = super::outputs::Batch::for_retention(tx, threads, paths)?;
+        batch.1 = Some(readers);
+        Ok(batch)
     }
 
     pub(crate) fn publish_outputs(&self, db: &rusqlite::Connection, batch: &super::outputs::Batch) {
@@ -786,7 +780,8 @@ impl ChangeClock {
             .filter(|id| seen.insert(*id))
             .collect();
         let named = named.filter(|(_, batch)| !batch.recipients().is_empty());
-        if changes.is_empty() && named.is_none() {
+        let retention = outputs.and_then(|(_, batch)| batch.1.as_deref());
+        if changes.is_empty() && named.is_none() && retention.is_none() {
             return;
         }
         let (audience, selected, history_offer, named_audience, execution_audience) = {
@@ -1105,6 +1100,14 @@ impl ChangeClock {
                         });
                 }
             }
+        }
+        if let Some(readers) = retention {
+            let previous = inner.retention_changed_seq.unwrap_or_default();
+            inner.seq += 1;
+            inner.retention_changed_seq = Some(inner.seq);
+            self.wakes
+                .offer_retention_proof(readers, previous, inner.seq);
+            keys.push(Key::Marks);
         }
         let rows: KeyedSummaries = offered
             .into_iter()
@@ -2165,6 +2168,7 @@ impl ChangeClock {
             include_output,
             &[],
             &[],
+            None,
         )
     }
 
@@ -2184,6 +2188,7 @@ impl ChangeClock {
             args.include_output,
             &args.history_thread_ids,
             &args.outputs_thread_ids,
+            subscription.retention_proof(),
         );
         let mut offers = subscription.summary_snapshot();
         if let Some(Poll::Ready {
@@ -2353,6 +2358,7 @@ impl Inner {
         include_output: bool,
         history_filter: &[String],
         outputs_filter: &[String],
+        retention_proof: Option<u64>,
     ) -> Option<Poll> {
         let inner = self;
         if !inner.cursor_in_range(after) {
@@ -2360,6 +2366,10 @@ impl Inner {
         }
         let (cursor, more) = inner.page_cutoff(after, filter, include_output, None);
         if inner.cursor_expired(after, include_text)
+            || (!outputs_filter.is_empty()
+                && inner.retention_changed_seq.is_some_and(|seq| {
+                    after < seq && (Some(seq) != retention_proof || seq > cursor)
+                }))
             || inner.splits_page_fact(after, cursor, filter, history_filter)
             || inner.splits_ordered_fact(cursor, filter, |key| {
                 outputs_filter.iter().any(|id| id == key)
