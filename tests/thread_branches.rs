@@ -504,3 +504,47 @@ async fn branch_modes_hold_over_ipc() {
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
 }
+
+// The mark writers survive the ordinary lifecycle (#669): deleting one fork
+// and rewriting the parent's path settle without rolling back, and a sibling
+// that still leaves at the same node keeps its mark and its divergence.
+#[tokio::test]
+async fn deletion_and_path_change_keep_a_remaining_sibling_mark() {
+    let f = Fixture::new([conversation(8), n_path(8)].concat()).await;
+    let gone = f.fork("T", "n3").await;
+    let stays = f.fork("T", "n3").await;
+    assert_eq!(
+        f.page_marks("T", &["n3"]).await.unwrap()["marks"],
+        serde_json::json!([{"node_id": "n3", "alternatives_count": 2, "role": "child"}])
+    );
+    f.run(Command::ThreadDelete(
+        shellboy::protocol::ThreadDeleteArgs {
+            thread_id: gone.clone(),
+            descendants: false,
+            preview_marker: None,
+        },
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        f.page_marks("T", &["n3"]).await.unwrap()["marks"],
+        serde_json::json!([{"node_id": "n3", "alternatives_count": 1, "role": "child"}])
+    );
+    // Rewinding T after the fork point rewrites T's path; the sibling's
+    // divergence is unchanged and so is its mark.
+    f.rewind_to("T", "n6").await;
+    let page = f.page_marks("T", &["n3", "n6"]).await.unwrap();
+    assert_eq!(
+        page["marks"][0],
+        serde_json::json!({"node_id": "n3", "alternatives_count": 1, "role": "child"})
+    );
+    let family = f.branches("T", 50, None).await.unwrap();
+    assert_eq!(item(&family, &stays)["divergence"]["node_id"], "n3");
+    assert!(
+        family["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["thread_id"] != gone)
+    );
+}

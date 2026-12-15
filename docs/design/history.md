@@ -126,11 +126,15 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
   the exact mark at each (viewed Thread, node) key: the direct children that
   leave the viewed path there and whether the viewed Thread itself leaves its
   parent there. The page read (`thread branches --node`) returns that stored
-  count. The marker detail (`markers()`) enumerates the same key's members: the
-  viewed Thread, the parent it leaves there and the direct children that leave it
-  there, ordered by the creation time of their first node after the point; the
-  viewed Thread is the followed alternative. Neither reads the family, so neither
-  has the family cap. Markers are cosmetic: a failed read leaves the ordinary rows.
+  count. The marker detail (`markers()`, History observation) groups, for each
+  member of the viewed lineage (the viewed Thread and its live ancestors), the
+  members of its (owner, node) key in the same relation: the owner and the
+  children leaving it there, ordered by the creation time of their first node
+  after the point. The deepest lineage member among them is followed and shows
+  the viewed Thread's own last request; the others show their tip's last request
+  (the bounded 256-row search). It projects identity and excerpt only and never
+  reads the family, so it has no family cap. Markers are cosmetic: a failed read
+  leaves the ordinary rows.
 - **Deleted parents.** A child of a deleted parent is a family root without a
   divergence; deleted children are not listed. Deleting a branch child does not
   change the parent.

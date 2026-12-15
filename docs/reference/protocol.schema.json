@@ -19092,6 +19092,28 @@
     },
     "ThreadBranchesArgs": {
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "node_ids": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "cursor": {
+              "type": "null"
+            },
+            "node_ids": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "node_ids"
+          ]
+        }
+      ],
       "properties": {
         "cursor": {
           "type": [

@@ -52,7 +52,21 @@ args!(ThreadPruneArgs {
     #[serde(default, skip_serializing_if = "is_false")]
     dry_run: bool
 });
-args!(ThreadBranchesArgs {
+// Two request modes: the family listing (no `node_ids`, optional `cursor`) and
+// the page marks (`node_ids` array, no `cursor`).
+fn thread_branches_modes(schema: &mut schemars::Schema) {
+    schema.insert(
+        "oneOf".into(),
+        serde_json::json!([
+            {"properties": {"node_ids": {"type": "null"}}},
+            {
+                "required": ["node_ids"],
+                "properties": {"node_ids": {"type": "array"}, "cursor": {"type": "null"}}
+            }
+        ]),
+    );
+}
+args!(#[schemars(transform = thread_branches_modes)] ThreadBranchesArgs {
     #[serde(default)]
     thread_id: Option<String>,
     #[serde(default = "list_limit")]

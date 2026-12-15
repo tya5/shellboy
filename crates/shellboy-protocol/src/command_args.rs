@@ -9,9 +9,9 @@ use serde_json::Value;
 
 macro_rules! args {
     ($(#[$struct_meta:meta])* $name:ident { $($(#[$meta:meta])* $field:ident : $ty:ty),* $(,)? }) => {
-        $(#[$struct_meta])*
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
         #[serde(deny_unknown_fields)]
+        $(#[$struct_meta])*
         pub struct $name { $($(#[$meta])* pub $field: $ty),* }
     };
 }

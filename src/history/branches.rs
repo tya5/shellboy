@@ -109,7 +109,6 @@ pub(crate) struct BranchListResult {
     limits: Value,
 }
 
-#[derive(Clone)]
 struct Member {
     id: String,
     title: String,
@@ -561,10 +560,7 @@ fn expired() -> ApiError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alternative {
     pub thread_id: String,
-    pub title: Option<String>,
     pub excerpt: Option<String>,
-    pub running: bool,
-    pub pruned_originals: bool,
 }
 /// The alternatives meeting at one node of the viewed Thread's path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -580,112 +576,102 @@ pub struct Marker {
 /// Divergence points come from lookups alone; the tip scan, JSON parse and run
 /// and prune flags are read only for the Threads of a point that is on the page.
 pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Marker>, ApiError> {
-    let viewed = keyed_member(db, thread)?.ok_or_else(not_found)?;
-    let own: Option<(String, String, i64)> = db
-        .prepare_cached(
-            "SELECT parent_thread_id,node_id,ordinal FROM thread_divergence WHERE thread_id=?1",
-        )
-        .map_err(sql_error)?
-        .query_row([thread], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .optional()
-        .map_err(sql_error)?;
+    live_thread(db, thread)?.ok_or_else(not_found)?;
+    // The viewed lineage, nearest first: the viewed Thread and its live
+    // ancestors (a missing or deleted parent or a cycle ends it).
+    let mut chain = vec![thread.to_owned()];
+    while chain.len() <= ANCESTOR_LIMIT {
+        let (_, parent, _, _) =
+            live_thread(db, chain.last().expect("non-empty"))?.expect("a chain member is live");
+        match parent {
+            Some(parent) if !chain.contains(&parent) && live_thread(db, &parent)?.is_some() => {
+                chain.push(parent)
+            }
+            _ => break,
+        }
+    }
     let mut leaving = db
         .prepare_cached(
             "SELECT thread_id,ordinal FROM thread_divergence WHERE parent_thread_id=?1 AND node_id=?2 ORDER BY thread_id",
         )
         .map_err(sql_error)?;
-    let chain = [thread.to_owned()];
+    let tip_request = |id: &str| -> Result<Option<String>, ApiError> {
+        let length = path_len(db, id)?;
+        Ok(if length > 0 {
+            last_request(db, id, length - 1)?.and_then(|excerpt| excerpt.text)
+        } else {
+            None
+        })
+    };
+    let viewed_request = tip_request(thread)?;
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for node in nodes {
         if !seen.insert(node.as_str()) {
             continue;
         }
-        // Members by the (viewed Thread, node) key: the parent the viewed
-        // Thread leaves here, and the direct children that leave it here.
-        let children = leaving
-            .query_map(params![thread, node], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-            })
-            .map_err(sql_error)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(sql_error)?;
-        let own_here = own.as_ref().filter(|(_, at, _)| at == node);
-        let Some(ordinal) = own_here
-            .map(|(_, _, ordinal)| *ordinal)
-            .or_else(|| children.first().map(|(_, ordinal)| *ordinal))
-        else {
-            continue;
-        };
-        let mut ids = vec![thread.to_owned()];
-        ids.extend(own_here.map(|(parent, _, _)| parent.clone()));
-        ids.extend(children.into_iter().map(|(child, _)| child));
-        // Write order of each alternative's first node after the divergence point.
-        let mut keyed = Vec::new();
-        for id in ids {
-            let first: Option<String> = match node_at(db, &id, ordinal + 1)? {
-                Some(next) => db
-                    .query_row("SELECT created_at FROM node WHERE id=?1", [next], |r| {
-                        r.get(0)
-                    })
-                    .optional()
-                    .map_err(sql_error)?,
-                None => None,
+        // One group per lineage member that has children leaving it here:
+        // the members of its (owner, node) key in the divergence relation.
+        for owner in &chain {
+            let children = leaving
+                .query_map(params![owner, node], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(sql_error)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(sql_error)?;
+            let Some(ordinal) = children.first().map(|(_, ordinal)| *ordinal) else {
+                continue;
             };
-            // An alternative that ends at the point sorts first.
-            keyed.push((first.unwrap_or_default(), id));
-        }
-        keyed.sort();
-        let current = keyed
-            .iter()
-            .position(|(_, id)| id == thread)
-            .expect("the viewed Thread is an alternative");
-        let mut alternatives = Vec::new();
-        for (_, id) in &keyed {
-            let member = if id == thread {
-                viewed.clone()
-            } else {
-                keyed_member(db, id)?.ok_or_else(not_found)?
-            };
-            let source = item(db, &member, thread, &chain)?;
-            alternatives.push(Alternative {
-                thread_id: id.clone(),
-                title: source.title.clone(),
-                excerpt: source
-                    .tip
-                    .as_ref()
-                    .and_then(|t| t.last_request.as_ref())
-                    .and_then(|r| r.text.clone()),
-                running: source.running,
-                pruned_originals: source.pruned_originals,
+            let mut ids = vec![owner.clone()];
+            ids.extend(children.into_iter().map(|(child, _)| child));
+            // Write order of each alternative's first node after the divergence point.
+            let mut keyed = Vec::new();
+            for id in ids {
+                let first: Option<String> = match node_at(db, &id, ordinal + 1)? {
+                    Some(next) => db
+                        .query_row("SELECT created_at FROM node WHERE id=?1", [next], |r| {
+                            r.get(0)
+                        })
+                        .optional()
+                        .map_err(sql_error)?,
+                    None => None,
+                };
+                // An alternative that ends at the point sorts first.
+                keyed.push((first.unwrap_or_default(), id));
+            }
+            keyed.sort();
+            // The deepest lineage member among the alternatives is the one followed.
+            let current = keyed
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (_, id))| {
+                    chain.iter().position(|c| c == id).map(|depth| (depth, i))
+                })
+                .min()
+                .map(|(_, i)| i)
+                .expect("the owner is a lineage member");
+            let mut alternatives = Vec::new();
+            for (position, (_, id)) in keyed.iter().enumerate() {
+                // The followed alternative shows the viewed Thread's own last request.
+                let excerpt = if position == current {
+                    viewed_request.clone()
+                } else {
+                    tip_request(id)?
+                };
+                alternatives.push(Alternative {
+                    thread_id: id.clone(),
+                    excerpt,
+                });
+            }
+            out.push(Marker {
+                anchor_node_id: node.clone(),
+                alternatives,
+                current,
             });
         }
-        out.push(Marker {
-            anchor_node_id: node.clone(),
-            alternatives,
-            current,
-        });
     }
     Ok(out)
-}
-
-/// A live Thread as a listing member, with its live parent.
-fn keyed_member(db: &Connection, id: &str) -> Result<Option<Member>, ApiError> {
-    let Some((title, parent, branch_kind, selection_revision)) = live_thread(db, id)? else {
-        return Ok(None);
-    };
-    let parent = match parent {
-        Some(parent) => live_thread(db, &parent)?.map(|(.., revision)| (parent, revision)),
-        None => None,
-    };
-    Ok(Some(Member {
-        id: id.to_owned(),
-        title,
-        parent,
-        selection_revision,
-        branch_kind,
-        depth: 0,
-    }))
 }
 
 #[cfg(test)]
