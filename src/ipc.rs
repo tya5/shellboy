@@ -2351,6 +2351,78 @@ mod frame_delivery_tests {
     }
 
     #[tokio::test]
+    async fn thread_size_peer_eof_before_control_admission_skips_measurement_read() {
+        use crate::protocol::{ThreadSizeArgs, ThreadSizeResult};
+        use crate::storage::InspectionProgressProbe;
+        use tokio::io::AsyncWriteExt;
+
+        let (_root, owner, control) = crate::tui_attached_fixture::unbound_fixture("en").await;
+        control.start().await.unwrap();
+        let (release, held) = std::sync::mpsc::channel();
+        drop(release);
+        *owner.db.inspection_progress_probe().lock().unwrap() = Some(InspectionProgressProbe {
+            kind: "ThreadSize",
+            entered: None,
+            release: held,
+            interrupted: None,
+        });
+        let id = owner.operation_epoch.mint();
+        let result = crate::test_watchdog::watchdog("thread.size EOF before Control admission", async {
+            let (mut client, stream) = tokio::io::duplex(4096);
+            let (requests, mut incoming) = mpsc::channel(1);
+            let peer = tokio::spawn(serve_connection(
+                stream,
+                owner.operation_epoch.clone(),
+                requests,
+                CancellationToken::new(),
+                server::WorkAdmission::new(),
+            ));
+            let request = Request::new(
+                id.clone(),
+                Command::ThreadSize(ThreadSizeArgs {
+                    thread_id: "thread".into(),
+                }),
+            );
+            send_test_frame(&mut client, &serde_json::to_value(request).unwrap()).await;
+            let mut invocation = incoming.recv().await.unwrap();
+            assert_eq!(invocation.request.operation_id, id);
+            assert!(matches!(&invocation.request.command, Command::ThreadSize(args) if args.thread_id == "thread"));
+
+            // Hold this exact invocation before Control admission until the real
+            // connection handler has observed EOF and set its token.
+            client.shutdown().await.unwrap();
+            invocation.disconnected.cancelled().await;
+            assert!(read_frame::<_, Response<Value>>(&mut client).await.unwrap().is_none());
+            peer.await.unwrap().unwrap();
+            let (reply, reply_rx) = oneshot::channel();
+            invocation.reply = reply;
+            let (dispatch, accepted) = mpsc::channel(1);
+            dispatch.send(invocation).await.unwrap();
+            drop(dispatch);
+            control.clone().serve(accepted).await;
+            reply_rx.await.unwrap()
+        }).await.unwrap();
+        assert_eq!(
+            serde_json::from_value::<ThreadSizeResult>(result.result.unwrap()).unwrap(),
+            ThreadSizeResult::Cancelled {
+                thread_id: "thread".into()
+            }
+        );
+        assert!(
+            owner
+                .db
+                .inspection_progress_probe()
+                .lock()
+                .unwrap()
+                .take()
+                .is_some(),
+            "the ThreadSize DB inspection must never have taken its entry probe"
+        );
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn complete_shutdown_request_is_dispatched_even_when_peer_eof_is_ready() {
         use tokio::io::AsyncWriteExt;
         crate::test_watchdog::watchdog("IPC shutdown dispatch with buffered EOF", async {
