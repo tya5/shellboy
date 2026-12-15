@@ -1683,7 +1683,7 @@ impl Store {
                 .iter()
                 .map(String::as_str)
                 .collect();
-            self.change_clock.publish_terminal(
+            self.change_clock.publish_terminal_with_outputs(
                 connection,
                 result.committed_keys(),
                 selected_path,

@@ -3582,6 +3582,7 @@ base_url="http://127.0.0.1:1"
                     Vec::new()
                 },
                 history_display: scoped,
+                outputs_thread_ids: Vec::new(),
                 named_request_recipient: None,
                 named_request_fence: None,
             })

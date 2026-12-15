@@ -142,7 +142,7 @@ pub(super) async fn admit_locked(
                 }
                 let kept: Vec<_> = kept.into_iter().collect();
                 let holds: &[&str] = if held { &[saved_thread.as_str()] } else { &[] };
-                reply_clock.publish_terminal(db, [saved_thread.as_str()], None, None, vec![], None, &kept, None, None, holds, None);
+                reply_clock.publish_terminal(db, [saved_thread.as_str()], None, None, vec![], None, &kept, None, None, holds);
                 (at, true)
             };
             Ok(json!(crate::protocol::TurnInterruptResult {

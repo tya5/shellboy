@@ -1503,7 +1503,36 @@ impl ChangeClock {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn publish_terminal<'a>(
+    pub(crate) fn publish_terminal<'a>(
+        &self,
+        db: &rusqlite::Connection,
+        threads: impl IntoIterator<Item = &'a str>,
+        history: Option<SelectedPathMutation<'_>>,
+        named: Option<&super::named_requests::Batch>,
+        execution: Vec<&'a str>,
+        recovery: Option<&str>,
+        kept: &[KeptCommentary<'_>],
+        delegated: Option<(&str, Option<shellboy_protocol::agent::AgentFailureReason>)>,
+        output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
+        holds: &[&str],
+    ) {
+        self.publish_terminal_with_outputs(
+            db,
+            threads,
+            history,
+            named,
+            execution,
+            recovery,
+            kept,
+            delegated,
+            output_limit,
+            holds,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn publish_terminal_with_outputs<'a>(
         &self,
         db: &rusqlite::Connection,
         threads: impl IntoIterator<Item = &'a str>,
