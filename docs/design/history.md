@@ -126,14 +126,13 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
   the exact mark at each (viewed Thread, node) key: the direct children that
   leave the viewed path there and whether the viewed Thread itself leaves its
   parent there. Deletion publishes surviving owners of changed marks with the
-  deletion commit. The page read (`thread branches --revision N --span FIRST:LAST`)
+  deletion commit. The page read (`thread branches --revision N --range FIRST:LAST`)
   compares the History window revision in the same snapshot. If stale, it
   returns the current revision without marks. Otherwise it returns every mark
-  in each inclusive ordinal span, including empty span results. It visits only
-  the requested path ranges and their mark keys, with work proportional to the
-  sum of their lengths. A page admits at most 200 spans and at most 16,384 total
-  path rows, using the same row-work budget as History window tool facts (128
-  nodes × 128 calls). There is no family or payload read. The marker detail
+  in one inclusive ordinal range, in path order, with its exact ordinal and
+  anchor. It scans the parent/ordinal divergence index and looks up the viewed
+  Thread's own fork by primary key. Work grows with the child divergences in
+  range, not the number of path positions. The marker detail
   (`markers()`, History observation) groups, for a
   member of the viewed lineage (the viewed Thread and its live ancestors), the
   members of its (owner, node) key in the same relation: the owner and the

@@ -27,7 +27,7 @@ shellboy thread delete --thread ID [--descendants]
 shellboy thread prune --thread ID [--before NODE] (--dry-run | --confirm MARKER)
 shellboy thread rewind [--thread ID] --node NODE
 shellboy thread branches [--thread ID] [--limit 50] [--cursor TOKEN]
-shellboy thread branches [--thread ID] --revision N --span FIRST:LAST [...]
+shellboy thread branches [--thread ID] --revision N --range FIRST:LAST
 shellboy thread archive [--thread ID]... [--descendants]
 shellboy thread unarchive [--thread ID]... [--descendants]
 shellboy thread tag [--thread ID]... [--add TAG]... [--remove TAG]...

@@ -57,15 +57,15 @@ fn thread_branches_modes(schema: &mut schemars::Schema) {
     schema.insert(
         "oneOf".into(),
         serde_json::json!([
-            {"properties": {"spans": {"type": "null"}, "revision": {"type": "null"}}},
+            {"properties": {"range": {"type": "null"}, "revision": {"type": "null"}}},
             {
-                "required": ["spans", "revision"],
-                "properties": {"spans": {"type": "array"}, "revision": {"type": "integer"}, "cursor": {"type": "null"}}
+                "required": ["range", "revision"],
+                "properties": {"range": {"type": "object"}, "revision": {"type": "integer"}, "cursor": {"type": "null"}}
             }
         ]),
     );
 }
-args!(BranchMarkSpan {
+args!(BranchMarkRange {
     first_ordinal: u64,
     last_ordinal: u64
 });
@@ -76,13 +76,12 @@ args!(#[schemars(transform = thread_branches_modes)] ThreadBranchesArgs {
     limit: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cursor: Option<String>,
-    /// Selection revision from the History window, required with spans.
+    /// Selection revision from the History window, required with range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     revision: Option<u64>,
-    /// Inclusive ordinal ranges of the represented rows, at most 200 per call.
+    /// One inclusive ordinal range for the represented viewport.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(length(max = 200))]
-    spans: Option<Vec<BranchMarkSpan>>
+    range: Option<BranchMarkRange>
 });
 // Explicit Thread IDs to archive or unarchive; empty means the calling Thread (#222).
 args!(ThreadArchiveArgs {

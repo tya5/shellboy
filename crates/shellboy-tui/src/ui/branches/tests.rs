@@ -51,7 +51,7 @@ fn slash_and_the_f8_operation_open_the_panel_with_one_bounded_read() {
             limit: 50,
             cursor: None,
             revision: None,
-            spans: None,
+            range: None,
         },
     ));
     assert!(

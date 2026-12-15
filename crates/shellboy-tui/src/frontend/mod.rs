@@ -472,7 +472,7 @@ async fn load_branches<H: Host>(
             limit: shellboy_protocol::wire_defaults::MAX_LIST_LIMIT,
             cursor,
             revision: None,
-            spans: None,
+            range: None,
         }))
         .await
 }

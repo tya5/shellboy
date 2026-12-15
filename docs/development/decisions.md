@@ -3758,9 +3758,9 @@ family listing reads the settled result. Bisection now runs at write time and
 retains its documented path-rewrite limitation. Payload bytes are not summed
 (`bytes` is null). The family is capped at 256 Threads, always keeping the
 ancestor chain, and its cursor is bound to the tree fingerprint, not the append
-revision. A tip's last request is searched only 256 path rows back. #691 uses
-revision-checked ordinal spans for page marks; read cost grows with the bounded
-sum of span lengths, without a family read or new schema. TUI choices: the inline marker reuses the
+revision. A tip's last request is searched only 256 path rows back. #697 supersedes #691's per-row spans with one revision-checked ordinal range.
+The page scans only in-range child divergences and the viewed Thread's own fork
+row, so rowless path positions do not add read work. TUI choices: the inline marker reuses the
 `compaction_note` slot pattern rather than a new item kind, so Enter on a node with
 a previewed non-current alternative opens that Thread and otherwise keeps its usual
 meaning; prune from the panel opens the existing form (dry run selected) rather than

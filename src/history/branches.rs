@@ -5,7 +5,7 @@
 //! walked through `thread.parent_thread_id`; a child's divergence point (the
 //! last node its selected path still shares with its parent's) is the
 //! writer-maintained `thread_divergence` row ([`super::divergence`]), which the
-//! listing reads. Page marks join bounded path ranges to the settled mark keys.
+//! listing reads. Page marks read the settled divergences in the requested ordinal range.
 //!
 //! Bounds (all documented in the CLI reference):
 //! - ancestors followed upward: [`ANCESTOR_LIMIT`];
@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use super::sql_error;
 use crate::protocol::{
-    ApiError, BranchMarkSpan, ErrorCode, MAX_LIST_LIMIT, PageCursor, RecordPage,
+    ApiError, BranchMarkRange, ErrorCode, MAX_LIST_LIMIT, PageCursor, RecordPage,
     ThreadBranchesArgs, ThreadScopeFilter,
 };
 
@@ -427,8 +427,8 @@ pub fn branches(
             "branch limit must be in 1..=200",
         ));
     }
-    if let (Some(spans), Some(revision)) = (&args.spans, args.revision) {
-        return page_marks(db, requested, revision, spans);
+    if let (Some(range), Some(revision)) = (&args.range, args.revision) {
+        return page_marks(db, requested, revision, range);
     }
     let family = family(db, requested)?;
     let revision = fingerprint(&family);
@@ -493,12 +493,9 @@ pub fn branches(
     })
     .map_err(|_| ApiError::new(ErrorCode::InvalidState, "branches are not serializable"))
 }
-/// Use the existing History window tool-fact work budget (nodes × calls).
-pub(crate) const MAX_MARK_PATH_ROWS: u64 =
-    (super::window_facts::tools::MAX_NODES * super::window_facts::tools::MAX_GROUP_CALLS) as u64;
-
 #[derive(Serialize, JsonSchema)]
-struct PageMark {
+pub(crate) struct PageMark {
+    ordinal: u64,
     node_id: String,
     /// Threads that leave the viewed path at this node.
     alternatives_count: u32,
@@ -507,22 +504,15 @@ struct PageMark {
     role: &'static str,
 }
 
-#[derive(Serialize, JsonSchema)]
-pub(crate) struct MarkedSpan {
-    first_ordinal: u64,
-    last_ordinal: u64,
-    marks: Vec<PageMark>,
-}
-
-/// Marks for represented History spans, or the current revision if stale.
+/// Marks in the requested History range, or the current revision if stale.
 #[derive(Serialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub(crate) enum PageMarks {
     Current {
         thread_id: String,
         revision: u64,
-        /// One entry per requested span, in request order, even if unmarked.
-        spans: Vec<MarkedSpan>,
+        /// Exact anchors in ascending path order.
+        marks: Vec<PageMark>,
     },
     Stale {
         thread_id: String,
@@ -534,7 +524,7 @@ fn page_marks(
     db: &Connection,
     thread: &str,
     expected_revision: u64,
-    spans: &[BranchMarkSpan],
+    range: &BranchMarkRange,
 ) -> Result<Value, ApiError> {
     let (_, _, _, revision) = live_thread(db, thread)?.ok_or_else(not_found)?;
     let result = if revision != expected_revision {
@@ -543,49 +533,42 @@ fn page_marks(
             revision,
         }
     } else {
-        let total = super::divergence::path_len(db, thread).map_err(sql_error)? as u64;
-        // Read the bounded selected-path range, looking up only the mark key for each row.
-        let mut stored = db
-            .prepare_cached(
-                "SELECT p.node_id,m.children,m.own FROM thread_path p CROSS JOIN branch_mark m
-             WHERE p.thread_id=?1 AND p.ordinal BETWEEN ?2 AND ?3
-               AND m.thread_id=p.thread_id AND m.node_id=p.node_id ORDER BY p.ordinal",
+        // The wire can name ordinals beyond SQLite's integer domain. They
+        // cannot match a stored position; a high end does not limit the scan.
+        let marks = if let Ok(first) = i64::try_from(range.first_ordinal) {
+            let last = i64::try_from(range.last_ordinal).unwrap_or(i64::MAX);
+            db.prepare_cached(
+                "SELECT ordinal,node_id,COUNT(*),MAX(own) FROM (
+                    SELECT ordinal,node_id,0 AS own FROM thread_divergence
+                    WHERE parent_thread_id=?1 AND ordinal BETWEEN ?2 AND ?3
+                    UNION ALL
+                    SELECT ordinal,node_id,1 AS own FROM thread_divergence
+                    WHERE thread_id=?1 AND ordinal BETWEEN ?2 AND ?3
+                ) GROUP BY ordinal,node_id ORDER BY ordinal",
             )
-            .map_err(sql_error)?;
-        let mut marked = Vec::with_capacity(spans.len());
-        for span in spans {
-            if span.last_ordinal >= total {
-                return Err(ApiError::new(
-                    ErrorCode::InvalidArgument,
-                    "branch span is outside the selected path",
-                ));
-            }
-            let marks = stored
-                .query_map(
-                    params![thread, span.first_ordinal as i64, span.last_ordinal as i64],
-                    |r| {
-                        let children: u32 = r.get(1)?;
-                        let own: bool = r.get(2)?;
-                        Ok(PageMark {
-                            node_id: r.get(0)?,
-                            alternatives_count: children + u32::from(own),
-                            role: if own { "fork" } else { "child" },
-                        })
+            .map_err(sql_error)?
+            .query_map(params![thread, first, last], |r| {
+                Ok(PageMark {
+                    ordinal: r.get::<_, i64>(0)? as u64,
+                    node_id: r.get(1)?,
+                    alternatives_count: r.get(2)?,
+                    role: if r.get::<_, bool>(3)? {
+                        "fork"
+                    } else {
+                        "child"
                     },
-                )
-                .map_err(sql_error)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(sql_error)?;
-            marked.push(MarkedSpan {
-                first_ordinal: span.first_ordinal,
-                last_ordinal: span.last_ordinal,
-                marks,
-            });
-        }
+                })
+            })
+            .map_err(sql_error)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(sql_error)?
+        } else {
+            Vec::new()
+        };
         PageMarks::Current {
             thread_id: thread.into(),
             revision,
-            spans: marked,
+            marks,
         }
     };
     serde_json::to_value(result)

@@ -72,7 +72,7 @@ fn args(limit: u32, cursor: Option<String>) -> ThreadBranchesArgs {
         limit,
         cursor,
         revision: None,
-        spans: None,
+        range: None,
     }
 }
 fn read(db: &Connection, id: &str) -> Value {
