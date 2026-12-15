@@ -92,14 +92,14 @@ class ReleaseUpgradeTests(unittest.TestCase):
         db = self.fixture(14)
         before, _ = self.upgrade(db, 14)
         self.assertEqual(len(before), 14)
-        self.assertEqual(checks.ledger(db)[14:], [(n, checks.DERIVED[n].stem) for n in (15, 16, 17)])
+        self.assertEqual(checks.ledger(db)[14:], [(n, checks.MIGRATION_FILES[n].stem) for n in (15, 16, 17)])
 
     def test_staging16_is_derived_only_and_does_not_rewrite_originals(self):
         db = self.fixture(14)
         before, records = checks.ledger(db), checks.snapshot(db)
         checks.prepare_schema(db, 16)
         self.assertEqual(checks.snapshot(db), records)
-        self.assertEqual(checks.ledger(db), before + [(n, checks.DERIVED[n].stem) for n in (15, 16)])
+        self.assertEqual(checks.ledger(db), before + [(n, checks.MIGRATION_FILES[n].stem) for n in (15, 16)])
 
     def test_rewritten_original_is_rejected(self):
         db = self.fixture()
@@ -200,7 +200,7 @@ class ReleaseUpgradeTests(unittest.TestCase):
     def test_historical_schema14_to18_keeps_complete_prefix(self):
         db = self.fixture(14)
         before, _ = self.upgrade(db, 14, 18)
-        self.assertEqual(checks.ledger(db)[14:], [(n, checks.DERIVED[n].stem) for n in (15, 16, 17, 18)])
+        self.assertEqual(checks.ledger(db)[14:], [(n, checks.MIGRATION_FILES[n].stem) for n in (15, 16, 17, 18)])
         self.assertEqual(len(before), 14)
 
     def test_schema20_to21_preserves_rows_and_both_index_sets(self):
@@ -270,7 +270,7 @@ class ReleaseUpgradeTests(unittest.TestCase):
                 db = self.fixture(17)
                 self.upgrade(db, 17, start)
                 before, records = self.upgrade(db, start, 27)
-                self.assertEqual(checks.ledger(db), before + [(n, checks.DERIVED[n].stem) for n in range(start + 1, 28)])
+                self.assertEqual(checks.ledger(db), before + [(n, checks.MIGRATION_FILES[n].stem) for n in range(start + 1, 28)])
                 self.assertEqual(checks.snapshot(db), records)
                 plan = db.execute("EXPLAIN QUERY PLAN SELECT id FROM embedding_job WHERE state='running' AND id>? ORDER BY id LIMIT 128", ('',)).fetchall()
                 self.assertTrue(any('jobs_running_recovery' in row[3] for row in plan))
@@ -291,7 +291,7 @@ class ReleaseUpgradeTests(unittest.TestCase):
         db.executescript("DROP INDEX gc_bytes_app_meta_history; CREATE INDEX gc_bytes_app_meta_history ON app_meta(octet_length(value)) WHERE key LIKE 'summary.part.%';")
         with self.assertRaisesRegex(AssertionError, 'history accounting index'):
             checks.check_migration(db, before, 17, 18)
-        db.executescript(checks.DERIVED[18].read_text(encoding='utf-8').split('INSERT INTO schema_migration')[0])
+        db.executescript(checks.MIGRATION_FILES[18].read_text(encoding='utf-8').split('INSERT INTO schema_migration')[0])
         db.executescript('DROP INDEX thread_parent; CREATE INDEX thread_parent ON thread(id);')
         with self.assertRaises(AssertionError):
             checks.check_migration(db, before, 17, 18)
@@ -381,7 +381,7 @@ class ReleaseUpgradeTests(unittest.TestCase):
         db = self.fixture(17)
         self.upgrade(db, 17, 32)
         before, records = self.upgrade(db, 32, 35)
-        self.assertEqual(checks.ledger(db), before + [(n, checks.DERIVED[n].stem) for n in range(33, 36)])
+        self.assertEqual(checks.ledger(db), before + [(n, checks.MIGRATION_FILES[n].stem) for n in range(33, 36)])
         self.assertEqual(checks.snapshot(db), records)
         db.execute("DROP INDEX index_reclaim_state")
         with self.assertRaisesRegex(AssertionError, 'index_reclaim_state'):
@@ -390,19 +390,19 @@ class ReleaseUpgradeTests(unittest.TestCase):
     def test_schema32_to37_preserves_rows_and_new_columns(self):
         db = self.fixture(32)
         before, records = self.upgrade(db, 32, 37)
-        self.assertEqual(checks.ledger(db), before + [(n, checks.DERIVED[n].stem) for n in range(33, 38)])
+        self.assertEqual(checks.ledger(db), before + [(n, checks.MIGRATION_FILES[n].stem) for n in range(33, 38)])
         checks.preserved(db, records)
 
     def test_schema32_to38_preserves_rows_and_indexes(self):
         db = self.fixture(32)
         before, records = self.upgrade(db, 32, 38)
-        self.assertEqual(checks.ledger(db), before + [(n, checks.DERIVED[n].stem) for n in range(33, 39)])
+        self.assertEqual(checks.ledger(db), before + [(n, checks.MIGRATION_FILES[n].stem) for n in range(33, 39)])
         checks.preserved(db, records)
 
     def test_schema32_to39_preserves_rows_and_foreign_keys(self):
         db = self.fixture(32)
         before, records = self.upgrade(db, 32, 39)
-        self.assertEqual(checks.ledger(db), before + [(n, checks.DERIVED[n].stem) for n in range(33, 40)])
+        self.assertEqual(checks.ledger(db), before + [(n, checks.MIGRATION_FILES[n].stem) for n in range(33, 40)])
         checks.preserved(db, records)
         self.assertEqual(db.execute('PRAGMA foreign_keys').fetchone(), (1,))
 
