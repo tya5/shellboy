@@ -173,17 +173,17 @@ pub(crate) fn settle(db: &Connection, thread: &str) -> rusqlite::Result<()> {
 }
 
 /// A deleted Thread leaves no divergence, and its children root their own
-/// families.
-pub(crate) fn forget(db: &Connection, thread: &str) -> rusqlite::Result<()> {
+/// families. Return the children whose own mark contribution was removed.
+pub(crate) fn forget(db: &Connection, thread: &str) -> rusqlite::Result<Vec<String>> {
     let old = stored(db, thread)?;
     replace(db, thread, old, None)?;
     let children = db
         .prepare_cached("SELECT thread_id FROM thread_divergence WHERE parent_thread_id=?1")?
         .query_map([thread], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for child in children {
-        let old = stored(db, &child)?;
-        replace(db, &child, old, None)?;
+    for child in &children {
+        let old = stored(db, child)?;
+        replace(db, child, old, None)?;
     }
-    Ok(())
+    Ok(children)
 }
