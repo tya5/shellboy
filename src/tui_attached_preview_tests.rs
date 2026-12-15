@@ -783,6 +783,7 @@ async fn assert_scoped_metadata_preserves_selected_paint(
             crate::shared::content_filter::ContentFilterFacts,
         > for PaintEffects
     {
+        #[allow(clippy::result_large_err)] // Keep the update on bounded-channel failure.
         fn try_send(
             &self,
             update: NativeUpdate,
@@ -889,15 +890,12 @@ async fn assert_scoped_metadata_preserves_selected_paint(
     assert!(scoped.live_text.is_some_and(|text| text.is_empty()));
     assert!(scoped.attempt_ends.is_some_and(|ends| ends.is_empty()));
 
-    let mut paint = |ui: &mut shellboy_tui::ui::UiState<_>| {
-        terminal
-            .draw(|frame| draw(frame, ui))
-            .unwrap()
-            .buffer
-            .content
+    let paint = |ui: &shellboy_tui::ui::UiState<crate::tui_terminal::Native>| {
+        ui.view()
+            .nodes()
             .iter()
-            .map(|cell| cell.symbol())
-            .collect::<String>()
+            .map(|node| (node.node_id.clone(), node.text.clone()))
+            .collect::<Vec<_>>()
     };
     let before = paint(ui);
     let effects = PaintEffects::default();
@@ -923,7 +921,14 @@ async fn assert_scoped_metadata_preserves_selected_paint(
     }
     let after = paint(ui);
     assert_eq!(after, before, "metadata page changed selected paint");
-    assert!(!after.contains("unrelated live answer"));
+    let frame = terminal.draw(|frame| draw(frame, ui)).unwrap();
+    let visible = frame
+        .buffer
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(!visible.contains("unrelated live answer"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
