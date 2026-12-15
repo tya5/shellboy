@@ -8098,7 +8098,8 @@ mod tool_refresh_tests {
 
     #[test]
     fn recovery_composer_waits_for_installed_history_and_keeps_the_draft() {
-        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/"));
+        let cwd = std::env::current_dir().expect("absolute startup directory");
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), cwd);
         ui.select_thread("t".into());
         ui.view_mut().navigation.request_tail();
         history(
