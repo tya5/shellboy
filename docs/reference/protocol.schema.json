@@ -1214,6 +1214,26 @@
       ],
       "type": "object"
     },
+    "BranchMarkSpan": {
+      "additionalProperties": false,
+      "properties": {
+        "first_ordinal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last_ordinal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "first_ordinal",
+        "last_ordinal"
+      ],
+      "type": "object"
+    },
     "Capabilities": {
       "additionalProperties": false,
       "properties": {
@@ -9839,6 +9859,32 @@
       ],
       "type": "object"
     },
+    "MarkedSpan": {
+      "properties": {
+        "first_ordinal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last_ordinal": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "marks": {
+          "items": {
+            "$ref": "#/definitions/PageMark"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "first_ordinal",
+        "last_ordinal",
+        "marks"
+      ],
+      "type": "object"
+    },
     "MarkerFacts": {
       "properties": {
         "after": {
@@ -12034,24 +12080,61 @@
       "type": "object"
     },
     "PageMarks": {
-      "description": "Branch marks for the named nodes of one History page.",
-      "properties": {
-        "marks": {
-          "description": "One entry per named node where a Thread leaves the path, in request order.",
-          "items": {
-            "$ref": "#/definitions/PageMark"
+      "description": "Marks for represented History spans, or the current revision if stale.",
+      "oneOf": [
+        {
+          "properties": {
+            "revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "spans": {
+              "description": "One entry per requested span, in request order, even if unmarked.",
+              "items": {
+                "$ref": "#/definitions/MarkedSpan"
+              },
+              "type": "array"
+            },
+            "status": {
+              "const": "current",
+              "type": "string"
+            },
+            "thread_id": {
+              "type": "string"
+            }
           },
-          "type": "array"
+          "required": [
+            "status",
+            "thread_id",
+            "revision",
+            "spans"
+          ],
+          "type": "object"
         },
-        "thread_id": {
-          "type": "string"
+        {
+          "properties": {
+            "revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "const": "stale",
+              "type": "string"
+            },
+            "thread_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "thread_id",
+            "revision"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "thread_id",
-        "marks"
-      ],
-      "type": "object"
+      ]
     },
     "PaintedReply": {
       "additionalProperties": false,
@@ -19095,7 +19178,10 @@
       "oneOf": [
         {
           "properties": {
-            "node_ids": {
+            "revision": {
+              "type": "null"
+            },
+            "spans": {
               "type": "null"
             }
           }
@@ -19105,12 +19191,16 @@
             "cursor": {
               "type": "null"
             },
-            "node_ids": {
+            "revision": {
+              "type": "integer"
+            },
+            "spans": {
               "type": "array"
             }
           },
           "required": [
-            "node_ids"
+            "spans",
+            "revision"
           ]
         }
       ],
@@ -19127,10 +19217,19 @@
           "minimum": 0,
           "type": "integer"
         },
-        "node_ids": {
-          "description": "Branch marks for these nodes of the Thread's path only, instead of the\nfamily listing: at most one History page (200 nodes), never with\n`cursor`. An empty list reads no marks.",
+        "revision": {
+          "description": "Selection revision from the History window, required with spans.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "spans": {
+          "description": "Inclusive ordinal ranges of the represented rows, at most 200 per call.",
           "items": {
-            "type": "string"
+            "$ref": "#/definitions/BranchMarkSpan"
           },
           "maxItems": 200,
           "type": [
