@@ -1,5 +1,3 @@
-use crate::tui_terminal::Native;
-
 use crate::tui_attached_fixture::{finish_bridge, fixture, run_attached_fixture};
 use crate::{protocol::ApiError, shared::content_filter::ContentFilterFacts};
 use shellboy_tui::management_state::ManagementContext;
