@@ -634,14 +634,14 @@ pub(crate) async fn call_selected_operation(
     call_selected(data_dir, instance, command, operation_id, None).await
 }
 
+type RequestAnnouncement<'a> =
+    dyn FnMut(&str) -> Option<tokio::sync::oneshot::Receiver<()>> + Send + 'a;
+
 /// Send one request to the selected owner instance of `data_dir`.
 ///
 /// If the published endpoint or the connection's Welcome does not match the
 /// selected `instance`, return `ProtocolMismatch` before sending the request.
 /// With no `operation_id`, mint one from this connection's Welcome epoch.
-type RequestAnnouncement<'a> =
-    dyn FnMut(&str) -> Option<tokio::sync::oneshot::Receiver<()>> + Send + 'a;
-
 /// If supplied, `announce` receives the chosen ID before the request is sent.
 /// Only a definite pre-admission refusal may be retried with the same ID.
 pub async fn call_selected(
