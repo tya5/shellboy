@@ -548,3 +548,44 @@ fn one_marker_per_anchor_comes_from_the_nearest_lineage_owner() {
     }
     assert!(markers(&db, "v", &["a:1".to_string()]).unwrap().is_empty());
 }
+
+#[test]
+fn nearer_lineage_group_wins_over_a_farther_off_lineage_fork() {
+    let db = db();
+    thread(&db, "root", None, "Root");
+    thread(&db, "near", Some("root"), "Near");
+    thread(&db, "view", Some("near"), "View");
+    thread(&db, "side", Some("root"), "Side");
+    path(&db, "root", &["u:1", "a:1", "u:shared", "a:root"]);
+    path(&db, "near", &["u:1", "a:1", "u:shared", "a:near"]);
+    path(&db, "view", &["u:1", "a:1", "u:view"]);
+    path(&db, "side", &["u:1", "a:1", "u:side"]);
+
+    // The former family walk found Near's group through View on the chain,
+    // then overwrote it with Root's group through the off-chain Side fork.
+    let root_marks = markers(&db, "root", &["a:1".into()]).unwrap();
+    let [root_mark] = root_marks.as_slice() else {
+        panic!("expected Root's group at a:1: {root_marks:?}");
+    };
+    assert_eq!(
+        root_mark
+            .alternatives
+            .iter()
+            .map(|a| a.thread_id.as_str())
+            .collect::<Vec<_>>(),
+        ["root", "side"]
+    );
+    let marks = markers(&db, "view", &["a:1".into()]).unwrap();
+    let [mark] = marks.as_slice() else {
+        panic!("expected one group at a:1: {marks:?}");
+    };
+    assert_eq!(mark.anchor_node_id, "a:1");
+    assert_eq!(
+        mark.alternatives
+            .iter()
+            .map(|a| a.thread_id.as_str())
+            .collect::<Vec<_>>(),
+        ["near", "view"]
+    );
+    assert_eq!(mark.alternatives[mark.current].thread_id, "view");
+}

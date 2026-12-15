@@ -140,8 +140,12 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
   read. Membership is never cut; the full set stays with `thread branches`.
   The presentation keeps one marker per anchor, so the inline projection
   admits one group per anchor: the nearest lineage member (the viewed Thread,
-  then its ancestors) with children leaving there. If that group does not fit,
-  the anchor has no marker; a farther owner's group is not shown instead.
+  then its ancestors) with children leaving there. This precedence is independent
+  of the order or presence of unrelated children in the family listing. The marker
+  looks the same, but in the rare case of multiple owners at one anchor the
+  nearest group wins even if the former traversal selected a farther group.
+  If the winning group does not fit, the anchor has no marker; a farther
+  owner's group is not shown instead.
   A display cut keeps only groups anchored on returned rows. The reply's frame
   owner (`history.window`, `conversation.observe`) then charges the groups
   last, whole and in order, against the exact envelope the rows and their
