@@ -2135,7 +2135,7 @@ mod tests {
                 let thread = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
                     agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
                 })).await["thread_id"].as_str().unwrap().to_owned();
-                let sent = if matches!(text, "finish B" | "stop after tools") {
+                let sent = if matches!(text, "crash" | "finish B" | "stop after tools") {
                     let path = root.path().join(format!("{text}.png"));
                     std::fs::write(&path, b"\x89PNG\r\n\x1a\nfixture").unwrap();
                     control.send_draft(owner.operation_epoch.mint(), crate::protocol::ThreadCreateArgs {
@@ -2242,14 +2242,15 @@ mod tests {
                     |line: Vec<u8>| { bytes.lock().unwrap().extend(line); std::future::ready(Ok::<_, std::convert::Infallible>(())) },
                 ).await.unwrap();
             };
-            for subject in ["finish B", "stop after tools"] {
+            for subject in ["crash", "finish B", "stop after tools"] {
+                let committed = subject != "crash";
                 let (_, _, subject_thread) = &turns[subject];
                 let reloaded = invoke(Command::AttachmentReload(crate::protocol::AttachmentReloadArgs { thread_id: subject_thread.clone() })).await;
-                assert_eq!(reloaded["attachments"][0]["first_inclusion"], false, "{subject}: {reloaded}");
+                assert_eq!(reloaded["attachments"][0]["first_inclusion"], !committed, "{subject}: {reloaded}");
                 let bytes = std::sync::Mutex::new(Vec::new());
                 export(subject_thread, &bytes).await;
                 let document = String::from_utf8(bytes.into_inner().unwrap()).unwrap();
-                assert_eq!(document.matches("Shellboy attachment first inclusion").count(), 1, "{subject}");
+                assert_eq!(document.matches("Shellboy attachment first inclusion").count(), usize::from(committed), "{subject}");
                 if subject == "stop after tools" {
                     assert!(document.contains("working on stop after tools without a split"));
                     archive = Some(document);
