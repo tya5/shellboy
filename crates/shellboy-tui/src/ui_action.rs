@@ -34,10 +34,6 @@ pub fn weak_clipboard_pin(pin: &ClipboardPastePin) -> Weak<()> {
 
 #[derive(Clone, Debug)]
 pub enum UiAction<C> {
-    #[cfg(any(test, feature = "attached-test-support"))]
-    DrainSelectedPath {
-        through: u64,
-    },
     ReadTypedQuestion {
         request_id: uuid::Uuid,
         node_id: String,

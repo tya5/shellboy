@@ -158,14 +158,32 @@ pub(super) enum HistoryPage {
     Recover,
 }
 
-pub(super) struct SelectedPage {
-    pub history: HistoryPage,
-    pub preview_changed: bool,
-    pub facts_changed: bool,
+pub struct SelectedPage {
+    pub(super) history: HistoryPage,
+    preview_changed: bool,
+    pub(super) facts_changed: bool,
+}
+
+/// Reads selected by scoped History application; admission is owned by the client loop.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SelectedPageRead {
+    Preview,
+    Baseline,
+}
+
+impl SelectedPage {
+    pub fn request_reads(&self, mut request: impl FnMut(SelectedPageRead)) {
+        if self.preview_changed {
+            request(SelectedPageRead::Preview);
+        }
+        if matches!(self.history, HistoryPage::Recover) {
+            request(SelectedPageRead::Baseline);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn apply_event_page<H: Host>(
+pub async fn apply_event_page<H: Host>(
     updates: &impl UpdateTarget<H::Error, H::ContentFilterFacts>,
     thread: &str,
     generation: u64,
