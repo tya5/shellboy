@@ -1175,7 +1175,7 @@ mod tests {
             thread_id: Some("selected".into()),
             ..Default::default()
         };
-        let value = json!({"filters":args,"next_cursor":"progress","items":[]});
+        let value = serde_json::json!({"filters":args,"next_cursor":"progress","items":[]});
         let projected = report(value.clone(), MAX_FRAME_BYTES);
         assert_eq!(projected.detail, Some(value.clone()));
         assert!(
