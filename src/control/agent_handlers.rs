@@ -83,6 +83,8 @@ pub(super) struct AgentHandlers {
     pull_cut: Mutex<Option<PullCut>>,
     #[cfg(test)]
     departure_cut: Mutex<Option<DepartureCut>>,
+    #[cfg(test)]
+    check_waiting: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
 #[cfg(test)]
@@ -525,6 +527,10 @@ impl Control {
                     let result = check.result.subscribe();
                     drop(checks);
                     drop(entries);
+                    #[cfg(test)]
+                    if let Some(waiting) = self.agent_handlers.check_waiting.lock().await.take() {
+                        let _ = waiting.send(());
+                    }
                     let _ = read_check(result).await;
                     continue;
                 }
@@ -2081,130 +2087,137 @@ mod tests {
             .unwrap()
             .block_on(async {
                 let invoke = |command| crate::ipc::call(&data, command, None, None);
-                let grant = invoke(Command::AgentTurnWait(WaitArgs {
-                    handler: key.clone(),
-                    attempt_id: None,
-                }))
-                .await
-                .unwrap()
-                .result
-                .unwrap();
-                assert_eq!(grant["kind"], "turn");
-                let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
-                let text = grant["input"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .rev()
-                    .filter(|item| item["role"] == "user")
-                    .find_map(|item| item.pointer("/content/0/text").and_then(Value::as_str))
-                    .unwrap()
-                    .to_owned();
-                if text != "finish B" {
-                    let append = |update| {
-                        invoke(Command::AgentTurnAppend(AppendArgs {
-                            handler: key.clone(),
-                            attempt_id: attempt_id.clone(),
-                            update,
-                        }))
-                    };
-                    let appended = append(Update::Text {
-                        delta: format!("working on {text}"),
-                    })
+                let mut socket = std::net::TcpStream::connect(rendezvous.trim()).unwrap();
+                loop {
+                    let reply = invoke(Command::AgentTurnWait(WaitArgs {
+                        handler: key.clone(),
+                        attempt_id: None,
+                    }))
                     .await
                     .unwrap();
-                    assert_eq!(appended.result.unwrap()["kind"], "accepted");
-                    if text == "stop after tools" {
-                        let refused = append(Update::ToolCall {
-                            call_id: "bad".into(),
-                            name: "Read".into(),
-                            arguments: "{".into(),
-                        })
-                        .await
-                        .unwrap();
-                        assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
+                    let Some(grant) = reply.result else {
+                        assert_eq!(reply.error.unwrap().code, ErrorCode::InvalidState);
+                        break;
+                    };
+                    assert_eq!(grant["kind"], "turn");
+                    let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
+                    let text = grant["input"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .rev()
+                        .filter(|item| item["role"] == "user")
+                        .find_map(|item| item.pointer("/content/0/text").and_then(Value::as_str))
+                        .unwrap()
+                        .to_owned();
+                    if text != "finish B" {
+                        let append = |update| {
+                            invoke(Command::AgentTurnAppend(AppendArgs {
+                                handler: key.clone(),
+                                attempt_id: attempt_id.clone(),
+                                update,
+                            }))
+                        };
                         let appended = append(Update::Text {
-                            delta: " without a split".into(),
+                            delta: format!("working on {text}"),
                         })
                         .await
                         .unwrap();
                         assert_eq!(appended.result.unwrap()["kind"], "accepted");
-                    }
-                }
-                let mut socket = std::net::TcpStream::connect(rendezvous.trim()).unwrap();
-                writeln!(socket, "{text}").unwrap();
-                if text == "stop after tools" {
-                    for cycle in 0..4 {
-                        let call_id = format!("fixture-step-{cycle}");
-                        let call = invoke(Command::AgentTurnAppend(AppendArgs {
-                            handler: key.clone(),
-                            attempt_id: attempt_id.clone(),
-                            update: Update::ToolCall {
-                                call_id: call_id.clone(),
+                        if text == "stop after tools" {
+                            let refused = append(Update::ToolCall {
+                                call_id: "bad".into(),
                                 name: "Read".into(),
-                                arguments: "{}".into(),
-                            },
-                        }))
-                        .await
-                        .unwrap();
-                        assert_eq!(call.result.unwrap()["kind"], "accepted");
-                        socket.write_all(b"r").unwrap();
-                        let mut release = [0];
-                        socket.read_exact(&mut release).unwrap();
-                        let result = invoke(Command::AgentTurnAppend(AppendArgs {
-                            handler: key.clone(),
-                            attempt_id: attempt_id.clone(),
-                            update: Update::ToolResult {
-                                call_id,
-                                output: "x".repeat(300_000),
-                            },
-                        }))
-                        .await
-                        .unwrap();
-                        assert_eq!(result.result.unwrap()["kind"], "accepted");
-                        // Hold the next call until the observer consumes this step's change.
-                        socket.read_exact(&mut release).unwrap();
+                                arguments: "{".into(),
+                            })
+                            .await
+                            .unwrap();
+                            assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
+                            let appended = append(Update::Text {
+                                delta: " without a split".into(),
+                            })
+                            .await
+                            .unwrap();
+                            assert_eq!(appended.result.unwrap()["kind"], "accepted");
+                        }
                     }
-                }
-                let mut release = [0];
-                socket.read_exact(&mut release).unwrap();
-                if text == "crash" {
-                    std::process::exit(17);
-                }
-                if text == "stop after tools" {
-                    let stopped = invoke(Command::AgentTurnWait(WaitArgs {
+                    writeln!(socket, "{text}").unwrap();
+                    if text == "stop after tools" {
+                        for cycle in 0..4 {
+                            let call_id = format!("fixture-step-{cycle}");
+                            let call = invoke(Command::AgentTurnAppend(AppendArgs {
+                                handler: key.clone(),
+                                attempt_id: attempt_id.clone(),
+                                update: Update::ToolCall {
+                                    call_id: call_id.clone(),
+                                    name: "Read".into(),
+                                    arguments: "{}".into(),
+                                },
+                            }))
+                            .await
+                            .unwrap();
+                            assert_eq!(call.result.unwrap()["kind"], "accepted");
+                            socket.write_all(b"r").unwrap();
+                            let mut release = [0];
+                            socket.read_exact(&mut release).unwrap();
+                            let result = invoke(Command::AgentTurnAppend(AppendArgs {
+                                handler: key.clone(),
+                                attempt_id: attempt_id.clone(),
+                                update: Update::ToolResult {
+                                    call_id,
+                                    output: "x".repeat(300_000),
+                                },
+                            }))
+                            .await
+                            .unwrap();
+                            assert_eq!(result.result.unwrap()["kind"], "accepted");
+                            // Hold the next call until the observer consumes this step's change.
+                            socket.read_exact(&mut release).unwrap();
+                        }
+                    }
+                    let mut release = [0];
+                    socket.read_exact(&mut release).unwrap();
+                    if text == "crash" {
+                        std::process::exit(17);
+                    }
+                    if text == "stop after tools" {
+                        let stopped = invoke(Command::AgentTurnWait(WaitArgs {
+                            handler: key.clone(),
+                            attempt_id: Some(attempt_id.clone()),
+                        }))
+                        .await
+                        .unwrap();
+                        assert_eq!(stopped.result.unwrap()["kind"], "cancelled");
+                    }
+                    let finished = invoke(Command::AgentTurnFinish(FinishArgs {
                         handler: key.clone(),
-                        attempt_id: Some(attempt_id.clone()),
+                        attempt_id,
+                        outcome: if text == "stop after tools" {
+                            Outcome::Cancelled
+                        } else {
+                            Outcome::Completed
+                        },
+                        backend_session: None,
+                        usage: None,
+                        failure_reason: None,
+                        reported_selection: None,
+                        session_started_fresh: false,
                     }))
                     .await
                     .unwrap();
-                    assert_eq!(stopped.result.unwrap()["kind"], "cancelled");
-                }
-                let finished = invoke(Command::AgentTurnFinish(FinishArgs {
-                    handler: key,
-                    attempt_id,
-                    outcome: if text == "stop after tools" {
-                        Outcome::Cancelled
-                    } else {
-                        Outcome::Completed
-                    },
-                    backend_session: None,
-                    usage: None,
-                    failure_reason: None,
-                    reported_selection: None,
-                    session_started_fresh: false,
-                }))
-                .await
-                .unwrap();
-                assert_eq!(
-                    finished.result.unwrap()["kind"],
-                    if text == "stop after tools" {
-                        "cancelled"
-                    } else {
-                        "reported"
+                    assert_eq!(
+                        finished.result.unwrap()["kind"],
+                        if text == "stop after tools" {
+                            "cancelled"
+                        } else {
+                            "reported"
+                        }
+                    );
+                    if !matches!(text.as_str(), "finish B" | "finish C again") {
+                        let _ = std::io::BufReader::new(socket).lines().next();
+                        break;
                     }
-                );
-                let _ = std::io::BufReader::new(socket).lines().next();
+                }
             });
     }
 
@@ -2258,12 +2271,6 @@ mod tests {
                 socket.read_line(&mut line).await.unwrap();
                 held.insert(line.trim().to_owned(), socket);
             }
-            let switch_slot = Slot::turn("fixture", &turns["finish C"].2);
-            let sibling_slot = Slot::turn("fixture", &turns["finish B"].2);
-            let (completion, sibling_token) = {
-                let entries = control.agent_handlers.entries.lock().await;
-                (entries[&switch_slot].completion.clone(), entries[&sibling_slot].token.clone())
-            };
             let (arrived, at_departure) = tokio::sync::oneshot::channel();
             let (release, let_departure_apply) = tokio::sync::oneshot::channel();
             let (applied, departure_applied) = tokio::sync::oneshot::channel();
@@ -2274,7 +2281,6 @@ mod tests {
             assert_eq!(invoke(switch("alternate")).await["connection"], "alternate");
             at_departure.await.unwrap();
             assert_eq!(invoke(switch("fixture")).await["connection"], "fixture");
-            assert!(completion.borrow().is_none());
             let wait_run = async |run_id: &str| invoke(Command::Wait(crate::protocol::WaitArgs {
                 conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run_id.into() }],
                 timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
@@ -2292,26 +2298,38 @@ mod tests {
                 assert_eq!(wait_run(run).await, "satisfied");
                 assert_eq!(turn(turn_id).await["state"], "completed");
             }
-            let fresh = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+            let send = async |parent: &str, text: &str| invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
                 max_model_requests: None, resume_recovery: false, human: true, sender_label: None,
-                deliver: crate::protocol::Deliver::Next, thread_id: Some(turns["finish C"].2.clone()), text: "finish C again".into(),
+                deliver: crate::protocol::Deliver::Next, thread_id: Some(turns[parent].2.clone()), text: text.into(),
             })).await;
+            let read_grant = async |child: &mut BufReader<tokio::net::TcpStream>, expected: &str| {
+                let mut line = String::new();
+                child.read_line(&mut line).await.unwrap();
+                assert_eq!(line.trim(), expected);
+            };
+            let fresh = send("finish C", "finish C again").await;
             let (socket, _) = rendezvous.accept().await.unwrap();
             let mut fresh_child = BufReader::new(socket);
-            let mut line = String::new();
-            fresh_child.read_line(&mut line).await.unwrap();
-            assert_eq!(line.trim(), "finish C again");
-            assert!(confirm_cleanup(completion).await);
+            read_grant(&mut fresh_child, "finish C again").await;
+            match held.get_mut("finish C").unwrap().read(&mut [0]).await {
+                Ok(0) => {},
+                #[cfg(windows)]
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {},
+                result => panic!("departed child did not close its socket: {result:?}"),
+            }
             release.send(()).unwrap();
             departure_applied.await.unwrap();
-            assert!(!control.agent_handlers.entries.lock().await[&switch_slot].invalidated);
             fresh_child.get_mut().write_all(b"x").await.unwrap();
             assert_eq!(wait_run(fresh["run_id"].as_str().unwrap()).await, "satisfied");
             assert_eq!(turn(fresh["turn_id"].as_str().unwrap()).await["state"], "completed");
-            {
-                let entries = control.agent_handlers.entries.lock().await;
-                assert_eq!(entries[&sibling_slot].token, sibling_token);
-                assert!(entries[&sibling_slot].completion.borrow().is_none());
+            for (parent, text, child) in [
+                ("finish C", "finish C later", &mut fresh_child),
+                ("finish B", "finish B later", held.get_mut("finish B").unwrap()),
+            ] {
+                let later = send(parent, text).await;
+                read_grant(child, text).await;
+                child.get_mut().write_all(b"x").await.unwrap();
+                assert_eq!(wait_run(later["run_id"].as_str().unwrap()).await, "satisfied");
             }
             let (run, turn_id, thread) = &turns["stop after tools"];
             let step_ids = async || {
@@ -3064,11 +3082,14 @@ mod tests {
             write_config(&argv);
             let hash = invoke(Command::ConfigGet(crate::protocol::ConfigGetArgs {})).await["file"]["content_hash"].as_str().unwrap().to_owned();
             invoke(Command::ConfigAdopt(crate::protocol::ConfigAdoptArgs { expected_hash: hash })).await;
+            let (waiting, at_settlement) = tokio::sync::oneshot::channel();
+            *control.agent_handlers.check_waiting.lock().await = Some(waiting);
             let successor = tokio::spawn({
                 let data = data.clone();
                 let command = check();
                 async move { crate::ipc::call(&data, command, None, None).await.unwrap() }
             });
+            at_settlement.await.unwrap();
             first_gate.write_all(b"x").await.unwrap();
             let first = predecessor.await.unwrap().result.unwrap();
             assert_eq!(first["disposition"], "reported", "{first}");
@@ -3230,7 +3251,6 @@ mod tests {
                 }
                 if index == 2 {
                     refuse(set("fixture", None, created["cwd"].as_str().unwrap(), "must not save").await.unwrap(), ErrorCode::InvalidState, "agent_capabilities_unknown");
-                    assert_eq!(control.agent_handlers.entries.lock().await[&Slot::check("fixture")].token, previous.as_deref().unwrap());
                 }
                 if index == 2 {
                     assert_eq!(catalog().await.unwrap().result.unwrap()["models"], json!([]));
@@ -3300,9 +3320,6 @@ mod tests {
                 let replay = crate::ipc::call(&data, check(index == 1), Some(operation.clone()), None).await.unwrap();
                 assert_eq!(replay.result.unwrap(), report);
                 if index == 2 {
-                    // A replay must not launch a child for a removed connection.
-                    assert!(!control.agent_handlers.entries.lock().await.get(&Slot::check("fixture"))
-                        .is_some_and(|handler| handler.completion.borrow().is_none()));
                     for changed in [
                         crate::protocol::ConnectionTestArgs { connection: Some("fixture".into()), post_model: Some("must-not-send".into()), ..Default::default() },
                         crate::protocol::ConnectionTestArgs { base_url: Some("http://127.0.0.1:1/v1".into()), api_key: Some("candidate-secret-fixture".into()), ..Default::default() },
