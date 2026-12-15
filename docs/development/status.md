@@ -1,5 +1,16 @@
 # Development status
 
+## Recent main landings since #667
+
+- **Provider and delegated execution (#661, #663, #665):** Reply reconciliation keeps canonical provider items while projecting compatible text for display; delegated handlers are isolated by connection and Thread. Agent Turns can start Run-owned background shells through the CLI with an accurate agent preamble.
+- **Retry and request recovery (#666, #668):** An explicit human retry can make one request past a saved local usage-limit block. When a provider rejects new content for request-dependent reasons, Core replaces the added non-text payload with a recorded error and description rather than leaving the Thread stranded in recovery; policy refusals still stop for the person.
+- **Bounded interactive reads (#662, #669, #676):** History Branches and Status reads use indexed, bounded paths on long-lived data. Status candidate walks are capped by page size and preserve scoped watermark and tie ordering.
+- **Attachment handling (#671-#673, #679):** Inspection projects each source once and carries typed slot dispositions; replay distinguishes changed content from unsupported format and verifies bytes before reuse. Delegated attachment grant placements are bound before attempt admission. Witnesses retain behavior checks without private row-count assertions.
+- **Cancellation and shell rows (#678, #681):** `thread.size` cancellation now has an authoritative admission point, so a stop arriving before registration is honored. Status Work items include bounded shell descriptions and commands so clients can render rows from one response.
+- **History branch marks (#690, #691, #697):** Deleting a parent publishes surviving children whose marks changed. Branch-mark reads now answer one indexed ordinal range for a viewport, replacing the earlier span request and keeping the response bounded.
+- **Migration tooling (#685, #696):** Migration registration, fresh-schema bootstrap, and history validation share generated inventory; the migration preview gate no longer starts a nested Cargo build.
+- **Test reliability (#664, #675, #677, #680, #682-#684, #687, #692-#693):** Flaky timing and ordering witnesses now synchronize on the relevant public state or controlled events, covering background-shell notification, recovery, retry, inspection, and shutdown behavior without relying on wall-clock speed or dropped diagnostics.
+
 ## Recent main landings (#660, #667)
 
 - **Public streamed-text boundary witness (#660, follow-up to #651):** A public wait witness now verifies partial live publication and exact continuation into the saved row under the same identity, including terminal overflow. It strengthens regression coverage without changing production behavior.
