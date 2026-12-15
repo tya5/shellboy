@@ -138,6 +138,10 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
   its key fits the remaining `INLINE_MARKER_THREADS` (256, the bound the family
   read had) and is otherwise omitted, so a popular fork point costs one scalar
   read. Membership is never cut; the full set stays with `thread branches`.
+  The reply's frame owner (`history.window`, `conversation.observe`) charges
+  the admitted groups last, whole and in order, against the exact envelope the
+  rows and their provenance leave, and omits a group that does not fit; markers
+  never displace a row or make the read exceed the frame.
   Markers are cosmetic: a failed or omitted read leaves the ordinary rows.
 - **Deleted parents.** A child of a deleted parent is a family root without a
   divergence; deleted children are not listed. Deleting a branch child does not

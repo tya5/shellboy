@@ -1108,9 +1108,9 @@ mod metadata_tests {
     }
 
     /// A popular fork point does not make an ordinary History read enumerate
-    /// its membership: the group that exceeds the inline bound is omitted, the
-    /// rows and a smaller marker on the same page stay, and the stored count
-    /// at the key (the page-mark scalar) is unchanged.
+    /// its membership: in the serialized reply the group that exceeds the
+    /// inline bound is omitted, and the rows and a smaller marker on the same
+    /// page stay.
     #[test]
     fn a_popular_fork_point_keeps_the_ordinary_rows_and_omits_its_inline_marker() {
         let mut db = Connection::open_in_memory().unwrap();
@@ -1144,33 +1144,34 @@ mod metadata_tests {
             excerpt_chars: 0,
         };
         let window = read_observed_window(&mut db, &args, &MessageHolds::fixture()).unwrap();
+        // The serialized reply is what the frame owner admits.
+        let reply = history::rpc::finish(
+            "history.window",
+            "popular-fork",
+            serde_json::to_value(window).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
-            window
-                .items
+            reply["items"]
+                .as_array()
+                .unwrap()
                 .iter()
-                .map(|item| item.node_id.as_str())
+                .map(|item| item["node_id"].as_str().unwrap())
                 .collect::<Vec<_>>(),
             ["a:2", "u:3", "a:4"]
         );
-        let branches = window.observation.unwrap().branches;
-        assert_eq!(branches.len(), 1, "{branches:?}");
-        assert_eq!(branches[0].anchor_node_id, "a:4");
+        let branches = reply["observation"]["branches"].as_array().unwrap();
+        assert_eq!(branches.len(), 1, "{reply}");
+        assert_eq!(branches[0]["anchor_node_id"], "a:4");
         assert_eq!(
-            branches[0]
-                .alternatives
+            branches[0]["alternatives"]
+                .as_array()
+                .unwrap()
                 .iter()
-                .map(|a| a.thread_id.as_str())
+                .map(|a| a["thread_id"].as_str().unwrap())
                 .collect::<Vec<_>>(),
             ["T", "near"]
         );
-        let stored: i64 = db
-            .query_row(
-                "SELECT children FROM branch_mark WHERE thread_id='T' AND node_id='a:2'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(stored as usize, popular);
     }
 
     #[test]

@@ -147,10 +147,30 @@ fn serialize(result: impl serde::Serialize) -> Result<Value, ApiError> {
     })
 }
 
-pub(crate) fn finish(command: &str, operation: &str, result: Value) -> Result<Value, ApiError> {
+/// The observation inside a reply that carries History marker groups.
+fn marker_owner(command: &str) -> Option<&'static str> {
+    match command {
+        "history.window" => Some("/observation"),
+        "conversation.observe" => Some("/window/observation"),
+        _ => None,
+    }
+}
+
+pub(crate) fn finish(command: &str, operation: &str, mut result: Value) -> Result<Value, ApiError> {
+    // Marker groups are optional: they take only what the ordinary reply leaves,
+    // so they never displace a row or make the read exceed the frame.
+    let owner = marker_owner(command);
+    let groups = owner
+        .and_then(|owner| result.pointer_mut(owner))
+        .and_then(Value::as_object_mut)
+        .and_then(|observation| observation.remove("branches"));
     let mut response = Response::success(operation, result);
     fit_response(command, &mut response)
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "History provenance budget failed"))?;
+    if let (Some(owner), Some(Value::Array(groups))) = (owner, groups) {
+        message_budget::fit_groups(&mut response, owner, "branches", groups)
+            .map_err(|_| ApiError::new(ErrorCode::InvalidState, "History marker budget failed"))?;
+    }
     if matches!(command, "history.window" | "conversation.observe")
         && message_budget::encoded_len(&response)? > crate::protocol::MAX_FRAME_BYTES
     {
@@ -162,6 +182,29 @@ pub(crate) fn finish(command: &str, operation: &str, result: Value) -> Result<Va
 /// Admit a contiguous whole-row cut against the actual RPC envelope. For a
 /// tail read keep the newest suffix; an explicit anchor must remain visible.
 pub(crate) fn fit_conversation_display(
+    operation: &str,
+    reply: &mut shellboy_protocol::history_reply::ConversationObservation,
+    rows: Vec<(
+        shellboy_protocol::history_reply::HistorySnippet,
+        shellboy_protocol::history_reply::SelectedHistoryDisplay,
+    )>,
+    anchor: Option<usize>,
+) -> Result<(), ApiError> {
+    // Rows come before the optional marker groups, which `finish` charges
+    // against what the rows leave.
+    let branches = reply
+        .window
+        .observation
+        .as_mut()
+        .map(|observation| std::mem::take(&mut observation.branches));
+    let fitted = fit_display_rows(operation, reply, rows, anchor);
+    if let (Some(observation), Some(branches)) = (reply.window.observation.as_mut(), branches) {
+        observation.branches = branches;
+    }
+    fitted
+}
+
+fn fit_display_rows(
     operation: &str,
     reply: &mut shellboy_protocol::history_reply::ConversationObservation,
     rows: Vec<(
@@ -317,6 +360,137 @@ mod tests {
         observed.window.items.insert(0, rows[start - 1].clone());
         observed.display.as_mut().unwrap().insert(0, display);
         assert!(size(&observed) > crate::protocol::MAX_FRAME_BYTES);
+    }
+
+    #[test]
+    fn marker_groups_take_only_the_envelope_the_rows_leave() {
+        let group = |id: &str, excerpt: &str| {
+            json!({"anchor_node_id": id, "current": 0,
+                "alternatives": [{"thread_id": id, "excerpt": excerpt}]})
+        };
+        let big = group("big", &"y".repeat(4096));
+        let small = group("small", "s");
+        let reply = |pad: usize| {
+            json!({"thread_id": "t", "revision": 1, "total": 1,
+                "items": [{"node_id": "n", "excerpt": "x".repeat(pad)}],
+                "observation": {"read_sequence": 1, "branches": [big.clone(), small.clone()]}})
+        };
+        let size = |value: &Value| {
+            message_budget::encoded_len(&Response::success("frame-test", value)).unwrap()
+        };
+        let mut bare = reply(0);
+        bare["observation"]
+            .as_object_mut()
+            .unwrap()
+            .remove("branches");
+        // `,"branches":[` and `]` around the small group fill the frame exactly.
+        let room = 1 + b"\"branches\"".len() + 3 + serde_json::to_vec(&small).unwrap().len();
+        let pad = crate::protocol::MAX_FRAME_BYTES - size(&bare) - room;
+        let fitted = finish("history.window", "frame-test", reply(pad)).unwrap();
+        assert_eq!(fitted["observation"]["branches"], json!([small.clone()]));
+        assert_eq!(fitted["items"][0]["excerpt"].as_str().unwrap().len(), pad);
+        assert_eq!(size(&fitted), crate::protocol::MAX_FRAME_BYTES);
+        let fitted = finish("history.window", "frame-test", reply(pad + 1)).unwrap();
+        assert!(fitted["observation"].get("branches").is_none());
+        assert_eq!(
+            fitted["items"][0]["excerpt"].as_str().unwrap().len(),
+            pad + 1
+        );
+    }
+
+    #[test]
+    fn conversation_rows_come_before_marker_groups() {
+        use shellboy_protocol::history_display::{HistoryDisplayPage, HistoryDisplayRange};
+        use shellboy_protocol::history_reply::{
+            ConversationObservation, SelectedDisplayCoverage, SelectedHistoryDisplay,
+        };
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now')", []).unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        for ordinal in 0..3 {
+            super::super::append_node(
+                &tx,
+                "t",
+                &format!("n{ordinal}"),
+                None,
+                "assistant_response",
+                &json!({"text":"fixture"}),
+                "2026-11-01T00:00:00Z",
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        let args =
+            serde_json::from_value(json!({"thread_id":"t","before":2,"after":0,"excerpt_chars":0}))
+                .unwrap();
+        let mut window = super::super::window(&db, &args).unwrap();
+        let group = |chars: usize| {
+            json!({"anchor_node_id": "n0", "current": 0,
+                "alternatives": [{"thread_id": "t", "excerpt": "y".repeat(chars)}]})
+        };
+        window.observation = Some(
+            serde_json::from_value(json!({
+                "read_sequence": 1, "observed_at": "now",
+                "pending": {"items": [], "total": 0, "total_exact": true},
+                "committed_attempts": [], "ended_turn_ids": [], "activity": {},
+                "tools": {"calls": [], "limited_node_ids": [], "notices": []},
+                "recovery": [], "usage": [], "received_root_revision": 0,
+                "branches": [group(2 * 1024 * 1024), group(1)]
+            }))
+            .unwrap(),
+        );
+        let display = SelectedHistoryDisplay {
+            text: "x".repeat(3 * 1024 * 1024),
+            projection: HistoryDisplayPage {
+                outline: None,
+                extent: HistoryDisplayRange {
+                    start: 0,
+                    end: 3 * 1024 * 1024,
+                },
+                page: HistoryDisplayRange {
+                    start: 0,
+                    end: 3 * 1024 * 1024,
+                },
+                total_chars: 3 * 1024 * 1024,
+                reasoning: vec![],
+                output_limited: false,
+                received_recovery_wait: false,
+            },
+        };
+        let mut observed = ConversationObservation {
+            display: None,
+            display_coverage: None,
+            tail_node_id: Some("n2".into()),
+            instance_id: "test-owner".into(),
+            read_sequence: 1,
+            window,
+            live: None,
+            painted: None,
+        };
+        let rows = std::mem::take(&mut observed.window.items)
+            .into_iter()
+            .map(|row| (row, display.clone()))
+            .collect();
+        fit_conversation_display("frame-test", &mut observed, rows, None).unwrap();
+        // Two 3 MiB rows fit the 8 MiB frame; the 2 MiB group never takes a row's place.
+        assert_eq!(
+            observed.display_coverage,
+            Some(SelectedDisplayCoverage::FrameLimited)
+        );
+        assert_eq!(observed.window.items.len(), 2);
+        let fitted = finish(
+            "conversation.observe",
+            "frame-test",
+            serde_json::to_value(&observed).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fitted["display"].as_array().unwrap().len(), 2);
+        let branches = fitted["window"]["observation"]["branches"]
+            .as_array()
+            .unwrap();
+        assert_eq!(branches.len(), 1);
+        assert_eq!(branches[0]["alternatives"][0]["excerpt"], "y");
     }
 
     #[test]
