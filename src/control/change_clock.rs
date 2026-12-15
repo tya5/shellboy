@@ -568,7 +568,7 @@ impl ChangeClock {
         self.record_mark(Mark::Retention);
     }
 
-    pub(super) fn publish_outputs(&self, db: &rusqlite::Connection, batch: &super::outputs::Batch) {
+    pub(crate) fn publish_outputs(&self, db: &rusqlite::Connection, batch: &super::outputs::Batch) {
         self.record_effects_inner(
             std::iter::empty(),
             |id| super::db::committed_summary(db, id),

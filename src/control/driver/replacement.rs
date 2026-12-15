@@ -239,6 +239,7 @@ impl Replacement {
             if tx.execute("UPDATE attachment_selection SET state='excluded',reason=?3,protected=0,revision=revision+1 WHERE thread_id=?1 AND attachment_id=?2 AND state='active'",params![snapshot.thread,id,format!("provider_rejection:{}",fact)])? != 1 {
                 return Err(ApiError::new(ErrorCode::OperationConflict,"Attachment selection changed before replacement").into());
             }
+            row.outputs.attachment(&snapshot.thread, id.clone());
         }
         history::append_node(
             tx,

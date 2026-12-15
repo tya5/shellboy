@@ -290,6 +290,7 @@ impl model::request_path::RequestCaller for SummaryCaller<'_, '_, '_> {
         let model = self.input.model.to_owned();
         let effort = self.input.effort.map(str::to_owned);
         let admission = AttemptAdmission {
+            outputs: Default::default(),
             scope: AttemptScope {
                 kind: AttemptKind::Summary,
                 thread: thread.clone(),

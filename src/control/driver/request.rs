@@ -431,6 +431,7 @@ impl Snapshot {
     pub(super) fn attempt_admission(&self) -> model::request_path::AttemptAdmission {
         use model::request_path::{AttemptAdmission, AttemptKind, AttemptScope};
         AttemptAdmission {
+            outputs: Default::default(),
             scope: AttemptScope {
                 kind: AttemptKind::Conversation,
                 thread: self.thread.clone(),
@@ -503,7 +504,7 @@ impl Snapshot {
         }
         row.manifest = manifest;
         row.scope.selection_revision =
-            crate::attachments::qualify_prepared_tx(tx, attempt_attachments)
+            crate::attachments::qualify_prepared_tx(tx, attempt_attachments, &mut row.outputs)
                 .map_err(crate::storage::StorageError::from)?;
         Ok(true)
     }
