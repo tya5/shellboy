@@ -1170,6 +1170,22 @@ mod tests {
     }
 
     #[test]
+    fn work_next_keeps_thread_filter_on_an_empty_page_with_a_cursor() {
+        let args = StatusArgs {
+            thread_id: Some("selected".into()),
+            ..Default::default()
+        };
+        let value = json!({"filters":args,"next_cursor":"progress","items":[]});
+        let projected = report(value.clone(), MAX_FRAME_BYTES);
+        assert_eq!(projected.detail, Some(value.clone()));
+        assert!(
+            matches!(follow(&value, "", crate::ui_action::ManagementFollow::Next).unwrap(),
+            Command::Status(next) if next.thread_id.as_deref() == Some("selected")
+                && next.cursor.as_deref() == Some("progress"))
+        );
+    }
+
+    #[test]
     fn work_rows_keep_full_details_and_resolve_only_read_targets() {
         let args = StatusArgs {
             run_id: Some("owner".into()),
