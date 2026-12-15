@@ -19,3 +19,6 @@ CREATE INDEX status_shell_run_activity ON shell_execution(owner_run_id,state,sta
 CREATE INDEX status_turn_thread_activity ON turn(thread_id,state,status_activity_key DESC,id);
 CREATE INDEX status_turn_thread_source ON turn(thread_id,state,status_source_key DESC);
 CREATE INDEX status_turn_run_activity ON turn(run_id,state,status_activity_key DESC,id);
+
+INSERT INTO schema_migration(version,name) VALUES(100,'0100_status_owner_indexes');
+PRAGMA user_version=100;

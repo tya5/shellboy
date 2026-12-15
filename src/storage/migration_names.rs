@@ -99,4 +99,5 @@ pub(crate) const MIGRATION_NAMES: &[(i64, &str)] = &[
     (97, "0097_branch_read_keys"),
     (98, "0098_tool_group_call_owner"),
     (99, "0099_attempts_thread_adopted_cut"),
+    (100, "0100_status_owner_indexes"),
 ];
