@@ -1130,6 +1130,21 @@ mod tests {
                     match prompt {
                         0 => {
                             assert!(texts.clone().any(|text| text == "fixture input"));
+                            let attachments = grant["attachments"].as_array().unwrap();
+                            assert_eq!(attachments.len(), 1);
+                            assert!(
+                                attachments[0]["content"]
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .any(|part| {
+                                        part["type"] == "input_image"
+                                            && part["image_url"].as_str().is_some_and(|url| {
+                                                url.starts_with("data:image/png;base64,")
+                                            })
+                                    }),
+                                "{attachments:?}"
+                            );
                             assert!(grant["backend_session"].is_null());
                             assert_eq!(grant["model"], "fixture/careful");
                             let edited = invoke(
@@ -1482,8 +1497,11 @@ mod tests {
             let thread = created.result.unwrap_or_else(|| panic!("{:?}", created.error))["thread_id"].as_str().unwrap().to_owned();
             let model = invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs { thread_id: Some(thread.clone()), model: Some("fixture/careful".into()), ..Default::default() }))).await.unwrap();
             assert_eq!(model.result.unwrap_or_else(|| panic!("{:?}", model.error))["model"], "fixture/careful");
-            let accepted = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "fixture input".into() })).await.unwrap();
-            let accepted = accepted.result.unwrap_or_else(|| panic!("{:?}", accepted.error));
+            let path = root.path().join("fixture.png");
+            std::fs::write(&path, b"\x89PNG\r\n\x1a\nFixture").unwrap();
+            let accepted = control.send_draft(owner.operation_epoch.mint(), crate::protocol::ThreadCreateArgs {
+                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            }, Some(thread.clone()), "fixture input".into(), vec![crate::attachments::AttachmentInput { path, kind: crate::protocol::AttachmentKind::Image }]).await.unwrap();
             let run = accepted["run_id"].as_str().unwrap().to_owned();
             let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
             assert!(waited.ok, "{:?}", waited.error);
