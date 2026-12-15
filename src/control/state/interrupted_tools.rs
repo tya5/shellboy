@@ -144,6 +144,10 @@ fn collected_source_group(
     Ok(!crate::history::reachability::searchable(tx, source)?)
 }
 
+// Model attempts own one tool response. A delegated attempt can own several,
+// so restart repair must stay on the response for this exact group.
+const GROUP_CALL_SOURCE: &str = " AND (NOT EXISTS(SELECT 1 FROM model_attempt a WHERE a.id=?1 AND json_extract(a.input_manifest_json,'$.backend_kind')='agent') OR EXISTS(SELECT 1 FROM node n WHERE n.id=o.node_id AND json_extract(n.payload_json,'$.group_id')=?2))";
+
 fn repair_calls(
     tx: &rusqlite::Transaction<'_>,
     group: &str,
@@ -165,7 +169,7 @@ fn repair_calls(
                 return Err(RepairError::Structural(ToolRepairReason::UnknownCallState));
             }
             if saved_result.is_none() {
-                let source: Option<String> = tx.query_row("SELECT node_id FROM output_item WHERE attempt_id=?1 AND item_type='function_call' AND json_extract(payload_json,'$.call_id')=?2", params![attempt,call], |r|r.get::<_,Option<String>>(0)).optional()?.flatten();
+                let source: Option<String> = tx.query_row(&format!("SELECT o.node_id FROM output_item o WHERE o.attempt_id=?1 AND o.item_type='function_call' AND json_extract(o.payload_json,'$.call_id')=?3{GROUP_CALL_SOURCE}"), params![attempt,group,call], |r|r.get::<_,Option<String>>(0)).optional()?.flatten();
                 if source.is_none() {
                     return Err(RepairError::Structural(ToolRepairReason::MissingCallSource));
                 }
@@ -222,7 +226,7 @@ fn splice_results(
     if !any_new {
         return Ok(());
     }
-    let sources = tx.prepare_cached("SELECT DISTINCT node_id FROM output_item WHERE attempt_id=?1 AND item_type='function_call' AND node_id IS NOT NULL LIMIT 2")?.query_map([attempt], |r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let sources = tx.prepare_cached(&format!("SELECT DISTINCT o.node_id FROM output_item o WHERE o.attempt_id=?1 AND o.item_type='function_call' AND o.node_id IS NOT NULL{GROUP_CALL_SOURCE} LIMIT 2"))?.query_map(params![attempt,group], |r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let [source] = sources.as_slice() else {
         return Err(RepairError::Structural(
             ToolRepairReason::AmbiguousCallSource,

@@ -142,70 +142,194 @@ impl AdoptionAppends<'_, '_> {
     }
 }
 
-fn save_delegated_tools(
-    index: &crate::index::IndexService,
+#[derive(Clone)]
+pub(super) struct OpenDelegatedTools {
+    pub(super) group: String,
+    pub(super) node: String,
+}
+
+fn delegated_payload(items: &[Value], epoch: i64, group: Option<&str>) -> Value {
+    json!({"output":items,"reasoning_epoch":epoch,"group_id":group,"delegated_step":true})
+}
+
+fn revise_delegated_node(
+    tx: &rusqlite::Transaction<'_>,
+    node: &str,
+    payload: &Value,
+) -> rusqlite::Result<()> {
+    let body = payload.to_string();
+    tx.execute("UPDATE node SET payload_json=?2,payload_bytes=?3,body_hash=?4,payload_revision=payload_revision+1 WHERE id=?1",
+        params![node,body,body.len() as i64,crate::digest::sha256_hex(body.as_bytes())])?;
+    Ok(())
+}
+
+async fn delegated_group_write(
+    control: &Control,
+    current: &Snapshot,
+    write: impl FnOnce(
+        &mut AdoptionAppends<'_, '_>,
+    ) -> Result<Option<String>, crate::storage::StorageError>
+    + Send
+    + 'static,
+) -> Result<bool, ApiError> {
+    let current = current.clone();
+    let thread = current.thread.clone();
+    let clock = control.change_clock.clone();
+    let saved = control
+        .store
+        .database
+        .call(move |db| {
+            let tx = db.transaction()?;
+            let mut appends = AdoptionAppends {
+                tx: &tx,
+                current: &current,
+                cut: AppendCut::default(),
+            };
+            let Some(node) = write(&mut appends)? else {
+                return Ok(false);
+            };
+            let append = appends.single();
+            tx.commit()?;
+            super::publish_saved_tail(&clock, db, &current.thread, &node, append, None, false);
+            Ok(true)
+        })
+        .await
+        .map_err(storage_error)?;
+    if saved {
+        control.index.wake();
+        control.notify_thread_changed(&thread, false);
+    }
+    Ok(saved)
+}
+
+pub(super) async fn publish_delegated_call(
+    control: &Control,
+    current: &Snapshot,
     attempt: &str,
+    open: OpenDelegatedTools,
+    items: Vec<Value>,
+    first: bool,
+) -> Result<bool, ApiError> {
+    let attempt = attempt.to_owned();
+    delegated_group_write(control, current, move |appends| {
+        let (tx, current) = (appends.tx, appends.current);
+        if !delegated_attempt_live(tx, current, &attempt)? { return Ok(None); }
+        let item = items.last().expect("validated tool call");
+        // Interleaved commentary stays with the step until settlement.
+        let calls: Vec<_> = items.iter().filter(|item| item["type"] == "function_call").cloned().collect();
+        let payload = delegated_payload(&calls, current.epoch, Some(&open.group));
+        if first {
+            appends.append(&open.node, "assistant_response", &payload)?;
+            tx.execute("UPDATE node SET cwd=?2 WHERE id=?1", params![open.node,current.cwd.to_string_lossy()])?;
+            tx.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES(?1,?2,?3,'running',?4)", params![open.group,attempt,current.turn,now()])?;
+        } else {
+            revise_delegated_node(tx, &open.node, &payload)?;
+        }
+        let call_ordinal = calls.len() - 1;
+        tx.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state) VALUES(?1,?2,?3,?4,?5,'running')",
+            params![open.group,item["call_id"].as_str(),call_ordinal as i64,item["name"].as_str(),item["arguments"].as_str()])?;
+        let ordinal: i64 = if first {
+            tx.query_row("SELECT COALESCE(MAX(ordinal)+1,0) FROM output_item WHERE attempt_id=?1", [&attempt], |row| row.get(0))?
+        } else {
+            tx.query_row("SELECT MIN(ordinal) FROM output_item WHERE attempt_id=?1 AND node_id=?2", params![attempt,open.node], |row| row.get::<_,i64>(0))? + items.len() as i64 - 1
+        };
+        tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id) VALUES(?1,?2,'function_call','completed',?3,?4)", params![attempt,ordinal,item.to_string(),open.node])?;
+        Ok(Some(open.node))
+    }).await
+}
+
+fn delegated_attempt_live(
+    tx: &rusqlite::Transaction<'_>,
+    current: &Snapshot,
+    attempt: &str,
+) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM model_attempt a JOIN turn t ON t.id=a.turn_id
+         JOIN run r ON r.id=t.run_id WHERE a.id=?1 AND a.turn_id=?2 AND a.generation=?3
+         AND a.state='inflight' AND t.state='running' AND t.generation=a.generation
+         AND t.interrupt_requested_at IS NULL AND r.state='live')",
+        params![attempt, current.turn, current.generation],
+        |row| row.get(0),
+    )
+}
+
+fn close_delegated_tools(
+    index: &crate::index::IndexService,
     group: &str,
-    output: &[Value],
     results: &[DelegatedToolResult],
     approvals: &std::collections::BTreeMap<String, shellboy_protocol::agent::PolicyDecision>,
+    interrupted: bool,
     appends: &mut AdoptionAppends<'_, '_>,
 ) -> Result<(), crate::storage::StorageError> {
     let tx = appends.tx;
-    let current = appends.current;
+    let calls = tx
+        .prepare("SELECT call_id FROM tool_call WHERE group_id=?1 ORDER BY ordinal")?
+        .query_map([group], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut by_call = results
         .iter()
-        .map(|result| (result.call_id.as_str(), result))
+        .map(|result| (result.call_id.as_str(), result.output.as_str()))
         .collect::<std::collections::HashMap<_, _>>();
-    let mismatch = || {
-        ApiError::new(
-            ErrorCode::InvalidArgument,
-            "Delegated tool calls and results do not match",
-        )
-    };
-    if by_call.len() != results.len() {
-        return Err(mismatch().into());
-    }
-    tx.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES(?1,?2,?3,'completed',?4)", params![group,attempt,current.turn,now()])?;
-    for (ordinal, item) in output
-        .iter()
-        .filter(|item| item["type"] == "function_call")
-        .enumerate()
-    {
-        let call = item["call_id"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(mismatch)?;
-        let name = item["name"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(mismatch)?;
-        let arguments = item["arguments"].as_str().ok_or_else(mismatch)?;
-        let result = by_call.remove(call).ok_or_else(mismatch)?;
+    let uncertain = json!({"status":"interrupted","reason":"agent_tool_interrupted","result_uncertain":true,"output_complete":false}).to_string();
+    for call in calls {
+        let (status, output) = match by_call.remove(call.as_str()) {
+            Some(output) => ("completed", output),
+            None if interrupted => ("interrupted", uncertain.as_str()),
+            None => {
+                return Err(ApiError::new(
+                    ErrorCode::InvalidArgument,
+                    "Delegated tool result is missing",
+                )
+                .into());
+            }
+        };
         let node = id();
-        tx.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state) VALUES(?1,?2,?3,?4,?5,'completed')", params![group,call,ordinal as i64,name,arguments])?;
-        let mut payload = json!({"item":{"type":"function_call_output","call_id":call,"output":result.output},"group_id":group});
-        if let Some(decision) = approvals.get(call) {
+        let mut payload = json!({"item":{"type":"function_call_output","call_id":call,"output":output},"group_id":group});
+        if let Some(decision) = approvals.get(&call) {
             payload["policy_decision"] = json!(decision);
         }
         appends.append(&node, "tool_result", &payload)?;
         tx.execute(
-            "INSERT INTO tool_result(group_id,call_id,node_id,status) VALUES(?1,?2,?3,'completed')",
-            params![group, call, node],
+            "INSERT INTO tool_result(group_id,call_id,node_id,status) VALUES(?1,?2,?3,?4)",
+            params![group, call, node, status],
         )?;
+        state::complete_tool_call(tx, group, &call)?;
         index
             .authorize_new_tx(tx, &[node])
             .map_err(crate::storage::StorageError::from)?;
     }
-    if !by_call.is_empty() {
-        return Err(mismatch().into());
-    }
+    tx.execute(
+        "UPDATE tool_group SET state='completed' WHERE id=?1 AND state='running'",
+        [group],
+    )?;
+    Ok(())
+}
+
+pub(super) async fn interrupt_delegated_tools(
+    control: &Control,
+    current: &Snapshot,
+    attempt: &str,
+    step: DelegatedStep,
+) -> Result<(), ApiError> {
+    let Some(open) = step.open else {
+        return Ok(());
+    };
+    let attempt = attempt.to_owned();
+    let index = control.index.clone();
+    delegated_group_write(control, current, move |appends| {
+        let owns: bool = appends.tx.query_row("SELECT EXISTS(SELECT 1 FROM tool_group WHERE id=?1 AND attempt_id=?2 AND turn_id=?3 AND state='running')", params![open.group,attempt,appends.current.turn], |r| r.get(0))?;
+        if !owns { return Ok(None); }
+        close_delegated_tools(&index, &open.group, &step.results, &step.approvals, true, appends)?;
+        index.authorize_new_tx(appends.tx, std::slice::from_ref(&open.node)).map_err(crate::storage::StorageError::from)?;
+        Ok(Some(open.node))
+    }).await?;
     Ok(())
 }
 
 /// The driver passes only a closed text block or a complete set of tool calls
 /// and results. Closing a step never completes its attempt or Turn.
 pub(super) struct DelegatedStep {
+    pub(super) open: Option<OpenDelegatedTools>,
     pub(super) items: Vec<Value>,
     pub(super) results: Vec<DelegatedToolResult>,
     pub(super) approvals:
@@ -227,38 +351,32 @@ pub(super) async fn settle_delegated_step(
     let clock = control.change_clock.clone();
     let saved = control.store.database.call(move |db| {
         let tx = db.transaction()?;
-        let admitted: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM model_attempt a JOIN turn t ON t.id=a.turn_id
-             JOIN run r ON r.id=t.run_id WHERE a.id=?1 AND a.turn_id=?2 AND a.generation=?3
-             AND a.state='inflight' AND t.state='running' AND t.generation=a.generation
-             AND t.interrupt_requested_at IS NULL AND r.state='live')",
-            params![attempt, current.turn, current.generation], |row| row.get(0),
-        )?;
-        if !admitted { return Ok(false); }
+        if !delegated_attempt_live(&tx, &current, &attempt)? { return Ok(false); }
         let settlement = if step.positioned {
             let Some(settlement) = clock.seal_reply(&current.thread, Some(&attempt), Some(&current.run), Some(&current.turn)) else { return Ok(false); };
             Some(settlement)
         } else { None };
-        let node = settlement.as_ref().map_or_else(id, |settlement| settlement.node.clone());
-        let group = (!step.results.is_empty()).then(id);
+        let node = step.open.as_ref().map(|open| open.node.clone()).unwrap_or_else(|| settlement.as_ref().map_or_else(id, |settlement| settlement.node.clone()));
         let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
         if let Some(prepared) = &step.attachments {
             crate::attachments::acknowledge_delegated_step_tx(&tx, prepared, &attempt)
                 .map_err(crate::storage::StorageError::from)?;
             for notice in &prepared.sent_suffix { appends.append(&id(), "event", notice)?; }
         }
-        appends.append(&node, "assistant_response", &json!({
-            "output": step.items, "reasoning_epoch": current.epoch, "group_id": group,
-            "delegated_step": true,
-        }))?;
-        tx.execute("UPDATE node SET cwd=?2 WHERE id=?1", params![node,current.cwd.to_string_lossy()])?;
-        let start: i64 = tx.query_row("SELECT COALESCE(MAX(ordinal)+1,0) FROM output_item WHERE attempt_id=?1", [&attempt], |row| row.get(0))?;
+        let payload = delegated_payload(&step.items, current.epoch, step.open.as_ref().map(|open| open.group.as_str()));
+        let start: i64 = if let Some(open) = &step.open {
+            revise_delegated_node(&tx, &node, &payload)?;
+            close_delegated_tools(&index, &open.group, &step.results, &step.approvals, false, &mut appends)?;
+            tx.query_row("SELECT MIN(ordinal) FROM output_item WHERE attempt_id=?1 AND node_id=?2", params![attempt,node], |r| r.get(0))?
+        } else {
+            appends.append(&node, "assistant_response", &payload)?;
+            tx.execute("UPDATE node SET cwd=?2 WHERE id=?1", params![node,current.cwd.to_string_lossy()])?;
+            tx.query_row("SELECT COALESCE(MAX(ordinal)+1,0) FROM output_item WHERE attempt_id=?1", [&attempt], |r| r.get(0))?
+        };
         for (ordinal, item) in (start..).zip(&step.items) {
+            if step.open.is_some() && item["type"] == "function_call" { continue; }
             tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id) VALUES(?1,?2,?3,'completed',?4,?5)",
                 params![attempt,ordinal,item["type"].as_str(),item.to_string(),node])?;
-        }
-        if let Some(group) = group {
-            save_delegated_tools(&index, &attempt, &group, &step.items, &step.results, &step.approvals, &mut appends)?;
         }
         index.authorize_new_tx(&tx, std::slice::from_ref(&node)).map_err(crate::storage::StorageError::from)?;
         let append = appends.single();
@@ -316,12 +434,15 @@ pub(super) async fn finish_delegated_steps(
             crate::attachments::mark_success_tx(&tx,prepared,&attempt).map_err(crate::storage::StorageError::from)?;
             for notice in &prepared.sent_suffix { appends.append(&id(), "event", notice)?; }
         }
+        let released = completed && crate::control::revisit::release_held_tx(
+            &tx, &current.thread, &current.run, &now(), crate::control::message_delivery::AGENT_TURN_END,
+        )?.is_some();
         let append = appends.single();
         clock.commit_terminal_attempt(tx, &current.thread, &attempt)?;
         super::publish_saved_tail(&clock,db,&current.thread,answer.as_deref().unwrap_or(""),append,Some(crate::control::change_clock::SavedReplyEnd { attempt: &attempt, outcome: shellboy_protocol::event_reply::EventAttemptOutcome::Adopted, output_limit: None }),completed);
         use crate::control::wait::wakes::Key;
         if completed { wakes.publish([Key::Turn(current.turn)]); }
-        if !current.receipts.is_empty() { wakes.publish([Key::CallerInput(current.thread)]); }
+        if released || !current.receipts.is_empty() { wakes.publish([Key::CallerInput(current.thread)]); }
         Ok(true)
     }).await.map_err(storage_error)?;
     if saved {

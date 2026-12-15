@@ -3107,7 +3107,20 @@ fn assign_message(
                     }
                     wake = true;
                 }
-                assigned_turn = Some(turn_id);
+                if state == "running"
+                    && super::message_delivery::delegated_prompt_active(tx, &turn_id, generation)
+                        .map_err(sql_error)?
+                {
+                    // Do not assign a receipt to a Turn whose immutable prompt
+                    // cannot include it. The next Turn assigns it exactly once.
+                    assigned_run = None;
+                    assignment = Assignment::Pending;
+                    status = DeliveryStatus::Held;
+                    reason = Some(super::message_delivery::AGENT_TURN_END);
+                    wake = false;
+                } else {
+                    assigned_turn = Some(turn_id);
+                }
             } else {
                 let turn_id =
                     super::state::create_turn_tx(tx, id, &run_id, now, now, input_operation_id)

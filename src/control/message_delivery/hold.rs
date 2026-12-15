@@ -97,6 +97,7 @@ impl MessageHolds {
         if state == "held" {
             return Ok(Some(match reason.as_deref() {
                 Some("run_completion") => MessageHeldBy::RunCompletion,
+                Some(super::AGENT_TURN_END) => MessageHeldBy::AgentTurnEnd,
                 Some("recovery_wait") => MessageHeldBy::RecoveryWait,
                 Some("stopping") => MessageHeldBy::Stopping,
                 Some("previous_instance_interrupted") => MessageHeldBy::PreviousInstanceInterrupted,

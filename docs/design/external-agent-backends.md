@@ -54,7 +54,7 @@ This table specifies transitions, not a second durable state machine. `preparing
 | `running` (Core); grant delivery unconfirmed | Same live handler retries the wait operation | Same claim (Core) | Recover the same grant or cancellation/settlement, never a second claim. The handler dispatches at most once for this claim. |
 | `running` (Core); append reply unconfirmed | Same live handler repeats the identical append operation | `running` or already-settled state (Core) | Return the prior disposition without reapplying or republishing. A different body under the same identity is refused. |
 | `running` (Core); one prompt (handler) | Valid append | `running` (Core) | Admit only for current claim and emit through the normal live path. A failed save is not a successful append. |
-| `running` (Core) | Another message | `running` (Core), message held | The active prompt stays fixed; retain input for the next eligible Turn, in saved order. |
+| `running` (Core) | Another message | `running` (Core), message held | The active prompt stays fixed. The existing receipt reports that the message is held until the agent's Turn ends; retain it for the next eligible Turn, in saved order. |
 | `running` (Core) | Current finish reports normal completion | `completed` (Core) | Save the adopted answer/tool facts and terminal observation once, then consider a new Turn or usual Run settlement. |
 | `running` (Core) | Finish reports failure or uncertain outcome | Existing recovery/settlement (Core) | Preserve admitted facts and held input. Do not infer success or resend the prompt. |
 | `preparing` (Core); no claim | Interrupt, Run stop or owner shutdown | `stopped` (Core) | Settle directly; there is nothing to signal or drain. Interrupt may release eligible input; Run stop and shutdown do not start a replacement. |
@@ -105,8 +105,8 @@ Studio shows both checks next to the connection, following the existing model-co
 | Handler reports | Core uses |
 | --- | --- |
 | Assistant text deltas | The current live attempt identity and ordinary preview notifications; save adopted text as `assistant_response` on the selected path. Preview is not permission to adopt late data. |
-| Tool call | An item in `assistant_response` output, correlated by call ID using the existing tool projection. Preserve ordering of text and tool boundaries. |
-| Tool result | Existing `tool_result` with the matching call ID. No shell execution ID, stdin, Shellboy raw-output file or background-shell controls for an externally run command. No spill of external shell executions. |
+| Tool call | The delegated Turn writer publishes an accepted call before step settlement through the ordinary History tool projection. The call uses the same group and call identity when its result is saved. Preserve ordering of text and tool boundaries. |
+| Tool result | Existing `tool_result` with the matching call ID. On confirmed cancellation or handler loss, close the exact open group before the Turn interruption barrier; missing outcomes are uncertain, not “did not execute”. No shell execution ID, stdin, Shellboy raw-output file or background-shell controls for an externally run command. No spill of external shell executions. |
 | Approval | Existing Thread question and reply facts when routed to a person. An automatic policy decision is correlated with its tool call, not represented as a human reply or a shell execution. Exact projection of that decision is open. |
 | Finish and available attempt usage | Ordinary Turn and attempt settlement, existing attempt-end publication and selected History readback. Existing records remain readable on failure; rejected/unconfirmed output must not look like an adopted final response. |
 

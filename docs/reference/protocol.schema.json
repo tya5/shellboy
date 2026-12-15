@@ -10168,6 +10168,18 @@
         {
           "properties": {
             "kind": {
+              "const": "agent_turn_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
               "const": "run_completion",
               "type": "string"
             }

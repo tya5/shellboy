@@ -277,6 +277,7 @@ record!(RevisitSummary {
 pub enum MessageHeldBy {
     ForegroundShell { execution_id: String },
     ResponseGeneration,
+    AgentTurnEnd,
     RunCompletion,
     RecoveryWait,
     Stopping,

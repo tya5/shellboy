@@ -2027,6 +2027,21 @@ mod tests {
                         socket.read_exact(&mut release).unwrap();
                     }
                 }
+                if text == "crash" {
+                    let call = invoke(Command::AgentTurnAppend(AppendArgs {
+                        handler: key.clone(),
+                        attempt_id: attempt_id.clone(),
+                        update: Update::ToolCall {
+                            call_id: "crashed-call".into(),
+                            name: "Read".into(),
+                            arguments: "{}".into(),
+                        },
+                    }))
+                    .await
+                    .unwrap();
+                    assert_eq!(call.result.unwrap()["kind"], "accepted");
+                    socket.write_all(b"r").unwrap();
+                }
                 let mut release = [0];
                 socket.read_exact(&mut release).unwrap();
                 if text == "crash" {
@@ -2042,7 +2057,7 @@ mod tests {
                     assert_eq!(stopped.result.unwrap()["kind"], "cancelled");
                 }
                 let finished = invoke(Command::AgentTurnFinish(FinishArgs {
-                    handler: key,
+                    handler: key.clone(),
                     attempt_id,
                     outcome: if text == "stop after tools" {
                         Outcome::Cancelled
@@ -2065,6 +2080,36 @@ mod tests {
                         "reported"
                     }
                 );
+                if text == "finish B" {
+                    let next = invoke(Command::AgentTurnWait(WaitArgs {
+                        handler: key.clone(),
+                        attempt_id: None,
+                    }))
+                    .await
+                    .unwrap()
+                    .result
+                    .unwrap();
+                    assert_eq!(next["kind"], "turn");
+                    assert_ne!(next["turn_id"], grant["turn_id"]);
+                    assert!(next["input"].as_array().unwrap().iter().any(|item| {
+                        item.pointer("/content/0/text").and_then(Value::as_str)
+                            == Some("deliver to the next Turn")
+                    }));
+                    let finished = invoke(Command::AgentTurnFinish(FinishArgs {
+                        handler: key,
+                        attempt_id: next["attempt_id"].as_str().unwrap().into(),
+                        outcome: Outcome::Completed,
+                        backend_session: None,
+                        usage: None,
+                        failure_reason: None,
+                        reported_selection: None,
+                        session_started_fresh: false,
+                    }))
+                    .await
+                    .unwrap();
+                    assert_eq!(finished.result.unwrap()["kind"], "reported");
+                    socket.write_all(b"h").unwrap();
+                }
                 let _ = std::io::BufReader::new(socket).lines().next();
             });
     }
@@ -2116,14 +2161,41 @@ mod tests {
                 timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
             })).await["status"].clone();
             let turn = async |turn_id: &str| invoke(Command::TurnGet(crate::protocol::TurnTarget { turn_id: turn_id.into() })).await;
-            held.get_mut("crash").unwrap().get_mut().write_all(b"x").await.unwrap();
-            let (crash_run, crash_turn, _) = &turns["crash"];
+            let (crash_run, crash_turn, crash_thread) = &turns["crash"];
+            let crash_socket = held.get_mut("crash").unwrap();
+            assert_eq!(crash_socket.read_u8().await.unwrap(), b'r');
+            let sent = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                max_model_requests: None, resume_recovery: false, human: true, sender_label: None,
+                deliver: crate::protocol::Deliver::Next, thread_id: Some(crash_thread.clone()), text: "held while the agent works".into(),
+            })).await;
+            assert_eq!(sent["delivery_status"], "held");
+            assert!(sent["hint"].as_str().unwrap().contains("Held until the agent's Turn ends"));
+            let message = invoke(Command::MessageGet(crate::protocol::MessageTarget {
+                message_id: sent["message_id"].as_str().unwrap().into(), source_thread_id: None,
+            })).await;
+            assert_eq!(message["context"]["hold_reason"], "agent_turn_end");
+            assert_eq!(message["held_by"], json!({"kind":"agent_turn_end"}));
+            crash_socket.get_mut().write_all(b"x").await.unwrap();
             assert_eq!(wait_run(crash_run).await, "recovery_wait");
             let crashed = turn(crash_turn).await;
             assert_eq!(crashed["state"], "recovery_wait");
             assert_eq!(crashed["context"]["recovery_reason"]["details"]["agent_stop"], json!({"kind":"handler_exited","exit_code":17,"exit_signal":null}));
+            let crashed_tools = invoke(Command::ConversationObserve(crate::protocol::ConversationObserveArgs {
+                display: None, thread_id: crash_thread.clone(), ordinal: Some(0), node_id: None,
+                expect_node_id: None, before: 0, after: 40, observe_node_ids: Vec::new(), painted: None,
+            })).await;
+            assert!(crashed_tools["window"]["observation"]["tools"]["calls"].as_array().unwrap().iter().any(|call|
+                call["call_id"] == "crashed-call" && call["result_state"] == "interrupted"
+                && call.get("execution_id").is_none()));
+            let held_for_next = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                max_model_requests: None, resume_recovery: false, human: true, sender_label: None,
+                deliver: crate::protocol::Deliver::Next, thread_id: Some(turns["finish B"].2.clone()), text: "deliver to the next Turn".into(),
+            })).await;
+            assert_eq!(held_for_next["delivery_status"], "held");
             for text in ["finish B", "finish C"] {
-                held.get_mut(text).unwrap().get_mut().write_all(b"x").await.unwrap();
+                let socket = held.get_mut(text).unwrap();
+                socket.get_mut().write_all(b"x").await.unwrap();
+                if text == "finish B" { assert_eq!(socket.read_u8().await.unwrap(), b'h'); }
                 let (run, turn_id, _) = &turns[text];
                 assert_eq!(wait_run(run).await, "satisfied");
                 assert_eq!(turn(turn_id).await["state"], "completed");
@@ -2142,6 +2214,13 @@ mod tests {
                     }
                 }).collect::<Vec<_>>()
             };
+            let tool_links = async || {
+                let observation = invoke(Command::ConversationObserve(crate::protocol::ConversationObserveArgs {
+                    display: None, thread_id: thread.clone(), ordinal: Some(0), node_id: None,
+                    expect_node_id: None, before: 0, after: 40, observe_node_ids: Vec::new(), painted: None,
+                })).await;
+                observation["window"]["observation"]["tools"]["calls"].as_array().unwrap().clone()
+            };
             let socket = held.get_mut("stop after tools").unwrap();
             let observe = |change_cursor, timeout_ms| Command::EventsWait(crate::protocol::EventsWaitArgs {
                 execution_thread_id: None, change_cursor, thread_ids: vec![thread.clone()], timeout_ms,
@@ -2151,6 +2230,16 @@ mod tests {
             let mut expected = Vec::new();
             for cycle in 0..4 {
                 assert_eq!(socket.read_u8().await.unwrap(), b'r');
+                let call_id = format!("fixture-step-{cycle}");
+                let open = tool_links().await;
+                let matching = open.iter().filter(|call| call["call_id"] == call_id).collect::<Vec<_>>();
+                let [call] = matching.as_slice() else {
+                    panic!("expected one visible tool call before releasing its result: {open:?}");
+                };
+                assert_eq!(call["result_state"], "running");
+                assert!(call.get("result_node_id").is_none());
+                assert!(call.get("execution_id").is_none());
+                let call_node = call["node_id"].as_str().unwrap();
                 let baseline = invoke(observe(None, 0)).await;
                 let cursor = baseline["change_cursor"].as_str().unwrap().to_owned();
                 let wait = control.request(crate::protocol::Request::new(owner.operation_epoch.mint(), observe(Some(cursor), crate::protocol::DEFAULT_WAIT_TIMEOUT_MS)));
@@ -2167,7 +2256,12 @@ mod tests {
                     let cursor = changed["change_cursor"].as_str().unwrap().to_owned();
                     changed = invoke(observe(Some(cursor), crate::protocol::DEFAULT_WAIT_TIMEOUT_MS)).await;
                 }
-                expected.push(format!("fixture-step-{cycle}"));
+                let settled = tool_links().await;
+                assert!(settled.iter().any(|call| call["call_id"] == call_id
+                    && call["call_node_id"] == call_node
+                    && call["result_node_id"] == call["node_id"]
+                    && call["result_state"] == "completed"));
+                expected.push(call_id);
                 assert_eq!(step_ids().await, expected);
                 socket.get_mut().write_all(b"x").await.unwrap();
             }
@@ -2178,11 +2272,7 @@ mod tests {
             assert_eq!(wait_run(run).await, "satisfied");
             assert_eq!(turn(turn_id).await["state"], "stopped");
             assert_eq!(step_ids().await, completed);
-            let observation = invoke(Command::ConversationObserve(crate::protocol::ConversationObserveArgs {
-                display: None, thread_id: thread.clone(), ordinal: Some(0), node_id: None,
-                expect_node_id: None, before: 0, after: 40, observe_node_ids: Vec::new(), painted: None,
-            })).await;
-            let links = observation["window"]["tools"]["calls"].as_array().unwrap();
+            let links = tool_links().await;
             let first = links.iter().find(|call| call["call_id"] == "fixture-step-0" && call["result_node_id"] == call["node_id"]).unwrap();
             let call_owner = first["call_node_id"].as_str().unwrap();
             assert!(first.get("execution_id").is_none());

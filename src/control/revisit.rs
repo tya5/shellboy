@@ -64,9 +64,19 @@ pub(super) fn release_tx(
     run: &str,
     at: &str,
 ) -> rusqlite::Result<Option<String>> {
+    release_held_tx(tx, thread, run, at, RUN_COMPLETION)
+}
+
+pub(super) fn release_held_tx(
+    tx: &Transaction<'_>,
+    thread: &str,
+    run: &str,
+    at: &str,
+    reason: &str,
+) -> rusqlite::Result<Option<String>> {
     let rows = tx
-        .prepare("SELECT id,message_node_id FROM receipt WHERE target_thread_id=?1 AND state='held' AND hold_reason='run_completion' ORDER BY created_at,rowid")?
-        .query_map([thread], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .prepare("SELECT id,message_node_id FROM receipt WHERE target_thread_id=?1 AND state='held' AND hold_reason=?2 ORDER BY created_at,rowid")?
+        .query_map(params![thread,reason], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let Some((first_receipt, _)) = rows.first() else {
         return Ok(None);
@@ -79,8 +89,7 @@ pub(super) fn release_tx(
     )?;
     let turn =
         super::state::create_turn_tx(tx, thread, run, at, at, input_operation_id.as_deref())?;
-    let context =
-        json!({"reason":RUN_COMPLETION,"run_id":run,"turn_id":turn,"admitted_at":at}).to_string();
+    let context = json!({"reason":reason,"run_id":run,"turn_id":turn,"admitted_at":at}).to_string();
     for (receipt, node) in rows {
         tx.execute("UPDATE receipt SET state='accepted',hold_reason=NULL,run_id=?2,turn_id=?3,updated_at=?4,result_json=json_set(COALESCE(result_json,'{}'),'$.assignment','new_turn','$.delivery_status','accepted','$.run_id',?2,'$.turn_id',?3,'$.delivery_context',json(?5)) WHERE id=?1",params![receipt,run,turn,at,context])?;
         tx.execute(
@@ -100,7 +109,7 @@ pub(super) fn hand_off_tx(
     turn: Option<(&str, &str)>,
     at: &str,
 ) -> rusqlite::Result<()> {
-    let waiting = "state IN ('accepted','held') AND state='held' AND hold_reason='run_completion' AND (?1 IS NULL OR target_thread_id=?1)";
+    let waiting = "state IN ('accepted','held') AND state='held' AND hold_reason IN ('run_completion','agent_turn_end') AND (?1 IS NULL OR target_thread_id=?1)";
     if let Some((run, turn)) = turn {
         tx.execute(&format!("UPDATE node SET turn_id=?3 WHERE turn_id IS NULL AND id IN (SELECT message_node_id FROM receipt WHERE {waiting} AND ?2 IS NOT NULL)"),params![thread,run,turn])?;
         tx.execute(&format!("UPDATE receipt SET hold_reason=?4,run_id=?2,turn_id=?3,updated_at=?5,result_json=json_set(COALESCE(result_json,'{{}}'),'$.assignment','existing_turn','$.run_id',?2,'$.turn_id',?3) WHERE {waiting}"),params![thread,run,turn,hold_reason,at])?;

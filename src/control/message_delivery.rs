@@ -39,8 +39,19 @@ pub(super) fn plan_turn_input(
     Ok((receipts, plan))
 }
 
+pub(super) const AGENT_TURN_END: &str = "agent_turn_end";
+
+pub(super) fn delegated_prompt_active(
+    db: &rusqlite::Connection,
+    turn: &str,
+    generation: i64,
+) -> rusqlite::Result<bool> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM model_attempt WHERE turn_id=?1 AND generation=?2 AND kind='conversation' AND state='inflight' AND json_extract(input_manifest_json,'$.backend_kind')='agent')", params![turn,generation], |row| row.get(0))
+}
+
 pub(crate) fn held_hint(reason: Option<&str>) -> &'static str {
     match reason {
+        Some(AGENT_TURN_END) => "Held until the agent's Turn ends; the message is already saved.",
         Some("run_completion") => {
             "Wait for the target Run to finish; the message is already saved."
         }

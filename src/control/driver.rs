@@ -835,6 +835,10 @@ async fn next_with_clients(
         // the originating group's completion nudges this driver again.
         if attachment_blocked { return Ok(Next::Idle); }
         let mut events:Vec<(String,String)>=tx.prepare("SELECT e.id,json_object('event_id',e.id,'kind',e.kind,'payload',json(e.payload_ref_json)) FROM event e JOIN delivery d ON d.event_id=e.id WHERE d.recipient_id=?1 AND d.state='pending' AND e.kind<>'context_changed' ORDER BY e.created_at,e.id")?.query_map([&run],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<Result<_,_>>()?;
+        if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
+            turn = super::revisit::release_held_tx(&tx, &thread, &run, &now(), super::message_delivery::AGENT_TURN_END)?;
+            if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
+        }
         if turn.is_none()&&(!events.is_empty()||attachment_count>0){turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);}
         if turn.is_none() {
             let owned:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution WHERE owner_run_id=?1 AND state IN ('starting','running','stopping'))",[&run],|r|r.get(0))?;

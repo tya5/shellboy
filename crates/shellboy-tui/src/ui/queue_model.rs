@@ -153,6 +153,11 @@ impl PendingMessage {
             HeldBy::ResponseGeneration => {
                 i18n::local!(language, "応答生成待ち", "Waiting for response generation")
             }
+            HeldBy::AgentTurnEnd => i18n::local!(
+                language,
+                "エージェントのターン終了まで保留",
+                "Held until the agent's Turn ends"
+            ),
             HeldBy::RunCompletion => i18n::local!(
                 language,
                 "作業の完了時に届ける",

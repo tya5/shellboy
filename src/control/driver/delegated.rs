@@ -150,6 +150,7 @@ enum StepKind {
 
 #[derive(Default)]
 struct Output {
+    open: Option<adoption::OpenDelegatedTools>,
     kind: StepKind,
     items: Vec<Value>,
     tool_results: Vec<adoption::DelegatedToolResult>,
@@ -174,20 +175,75 @@ impl Output {
         positioned: bool,
         attachments: Option<Arc<crate::attachments::PreparedAttachments>>,
     ) -> Result<bool, ApiError> {
-        let output = std::mem::take(self);
-        adoption::settle_delegated_step(
+        let settled = adoption::settle_delegated_step(
             control,
             snapshot,
             attempt,
-            adoption::DelegatedStep {
-                items: output.items,
-                results: output.tool_results,
-                approvals: output.tool_approvals,
-                positioned,
-                attachments,
-            },
+            self.step(positioned, attachments),
         )
-        .await
+        .await?;
+        if settled {
+            *self = Self::default();
+        }
+        Ok(settled)
+    }
+
+    fn step(
+        &self,
+        positioned: bool,
+        attachments: Option<Arc<crate::attachments::PreparedAttachments>>,
+    ) -> adoption::DelegatedStep {
+        adoption::DelegatedStep {
+            open: self.open.clone(),
+            items: self.items.clone(),
+            results: self.tool_results.clone(),
+            approvals: self.tool_approvals.clone(),
+            positioned,
+            attachments,
+        }
+    }
+
+    async fn publish_call(
+        &mut self,
+        control: &Control,
+        snapshot: &Snapshot,
+        attempt: &str,
+    ) -> Result<bool, ApiError> {
+        let first = self.open.is_none();
+        let open = self
+            .open
+            .clone()
+            .unwrap_or_else(|| adoption::OpenDelegatedTools {
+                group: id(),
+                node: id(),
+            });
+        if !adoption::publish_delegated_call(
+            control,
+            snapshot,
+            attempt,
+            open.clone(),
+            self.items.clone(),
+            first,
+        )
+        .await?
+        {
+            return Ok(false);
+        }
+        self.open = Some(open);
+        Ok(true)
+    }
+
+    async fn interrupt_tools(
+        &self,
+        control: &Control,
+        snapshot: &Snapshot,
+        attempt: &str,
+    ) -> Result<(), ApiError> {
+        if self.open.is_some() {
+            adoption::interrupt_delegated_tools(control, snapshot, attempt, self.step(false, None))
+                .await?;
+        }
+        Ok(())
     }
 
     /// `Err` ends the Turn: the attempt would hold more than its memory bound.
@@ -433,8 +489,9 @@ pub(super) async fn drive(
             let (request, reply) = tokio::select! { biased;
                 _ = async { let _ = completion.wait_for(Option::is_some).await; } => {
                     if interrupted || cancel.is_cancelled() {
-                        return if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) } else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await };
+                        return if crate::control::agent_handlers::confirm_cleanup(completion).await { output.interrupt_tools(control, snapshot, &attempt).await } else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await };
                     }
+                    output.interrupt_tools(control, snapshot, &attempt).await?;
                     let status = completion.borrow().clone();
                     let error = stopped("Agent handler stopped before finishing the Turn", AgentStop::HandlerExited {
                         exit_code: status.as_ref().and_then(|status| status.exit_code),
@@ -517,6 +574,7 @@ pub(super) async fn drive(
                                         if !output.settle(control, snapshot, &attempt, true, attachments).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
                                         settled_here = true;
                                         next_text = true;
+                                        if !next.publish_call(control, snapshot, &attempt).await? { let _ = reply.send(Ok(cancellation())); continue; }
                                         output = next;
                                     }
                                     let _ = reply.send(result);
@@ -543,17 +601,20 @@ pub(super) async fn drive(
                             continue;
                         }
                         let paint = (!output.has_tools()).then(|| live.as_ref().unwrap());
+                        let call = matches!(update, Update::ToolCall { .. });
                         match output.append(update, paint) {
                             Ok(result) => {
+                                if result.is_ok() && call && !output.publish_call(control, snapshot, &attempt).await? { let _ = reply.send(Ok(cancellation())); continue; }
                                 if result.is_ok() && output.tools_complete() {
                                     let attachments = (!settled_here).then(|| prepared.clone());
-                                    if !output.settle(control, snapshot, &attempt, false, attachments).await? { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                                    if !output.settle(control, snapshot, &attempt, false, attachments).await? { let _ = reply.send(Ok(cancellation())); continue; }
                                     settled_here = true;
                                     next_text = true;
                                 }
                                 result
                             }
                             Err(limit) => {
+                                output.interrupt_tools(control, snapshot, &attempt).await?;
                                 let _ = reply.send(Err(limit.clone()));
                                 return recover(control, snapshot, limit, Some(attempt.clone())).await;
                             }
@@ -569,6 +630,7 @@ pub(super) async fn drive(
                         if outcome != Outcome::Cancelled {
                             Ok(cancellation())
                         } else {
+                            output.interrupt_tools(control, snapshot, &attempt).await?;
                             let report = || state::CancelledAgentAttempt {
                                 attempt: attempt.clone(), turn: snapshot.turn.clone(),
                                 generation: snapshot.generation, usage: usage.map(Into::into), reported_selection: selection.clone(),
@@ -590,6 +652,7 @@ pub(super) async fn drive(
                             return Ok(());
                         }
                     } else if outcome != Outcome::Completed {
+                        output.interrupt_tools(control, snapshot, &attempt).await?;
                         let error = reported_failure(reason);
                         recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason, reported_selection: selection.clone() })).await?;
                         let result = json!({"kind":"reported"});
@@ -603,6 +666,7 @@ pub(super) async fn drive(
                         let _config = control.config_write.lock().await;
                         control.require_agent_generation(connection, &generation)?;
                         if output.has_tools() {
+                            output.interrupt_tools(control, snapshot, &attempt).await?;
                             let error = invalid("Agent finished with an open tool step");
                             let _ = reply.send(Err(error.clone()));
                             return recover(control, snapshot, error, Some(attempt.clone())).await;
