@@ -2998,12 +2998,12 @@ mod tests {
                 tokio::pin!(successor);
                 assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(std::future::Future::poll(successor.as_mut(), cx).is_pending())).await);
                 assert_eq!(control.agent_handlers.entries.lock().await[&slot].token, prior);
-                gate.write_all(b'x').await.unwrap();
+                gate.write_all(b"x").await.unwrap();
                 let release = async {
                     let (mut slot_gate, _) = listener.accept().await.unwrap();
                     assert_eq!(slot_gate.read_u8().await.unwrap(), b'g');
                     assert_ne!(control.agent_handlers.entries.lock().await[&slot].token, prior);
-                    slot_gate.write_all(b'x').await.unwrap();
+                    slot_gate.write_all(b"x").await.unwrap();
                 };
                 let (second, ()) = tokio::join!(successor, release);
                 assert_eq!(second.unwrap()["disposition"], "reported");
