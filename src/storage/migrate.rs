@@ -846,6 +846,44 @@ fn migrate_attachment_sources(tx: &rusqlite::Transaction<'_>) -> Result<(), Stor
 }
 
 #[cfg(test)]
+#[test]
+fn fresh_and_upgraded_status_return_the_same_pages() {
+    use crate::protocol::StatusArgs;
+    use crate::status::snapshot;
+    let fresh = Connection::open_in_memory().unwrap();
+    fresh.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    let mut upgraded = crate::storage::historical_memory(69);
+    for db in [&fresh, &upgraded] {
+        db.execute_batch(
+            "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+             VALUES('t','/','','p','m','2026-11-24T00:00:00Z');
+             INSERT INTO run(id,thread_id,state,created_at,ended_at) VALUES
+             ('older','t','completed','2026-11-24T00:00:00Z','2026-11-24T00:00:00.25Z'),
+             ('newer','t','completed','2026-11-24T00:00:00Z','2026-11-24T00:00:00.5Z');",
+        )
+        .unwrap();
+    }
+    run(&mut upgraded, 69, &|_, _| {}, &|| {}).unwrap();
+    let args = StatusArgs {
+        ended_after: Some("2026-11-24T00:00:00Z".into()),
+        limit: 1,
+        ..Default::default()
+    };
+    let first = snapshot(&fresh, &args, "fixture", "fixture.0").unwrap().page;
+    assert_eq!(first.items[0].id, "newer");
+    let upgraded_first = snapshot(&upgraded, &args, "fixture", "fixture.0").unwrap().page;
+    assert_eq!(first, upgraded_first);
+    let args = StatusArgs {
+        cursor: Some(first.next_cursor.unwrap()),
+        ..args
+    };
+    let next = snapshot(&fresh, &args, "fixture", "fixture.0").unwrap().page;
+    assert_eq!(next.items[0].id, "older");
+    let upgraded_next = snapshot(&upgraded, &args, "fixture", "fixture.0").unwrap().page;
+    assert_eq!(next, upgraded_next);
+}
+
+#[cfg(test)]
 mod question_admission_migration_tests {
     use super::*;
     use rusqlite::params;
