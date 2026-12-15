@@ -653,9 +653,11 @@ pub(super) async fn drive(
                     }
                 }
                 TurnCall::Finish(operation, outcome, session, usage, reason, selection, fresh) => {
-                    if steps.is_none() {
-                        Err(conflict("Agent Turn is not admitted"))
-                    } else if cancel.is_cancelled() {
+                    let Some(steps) = &mut steps else {
+                        let _ = reply.send(Err(conflict("Agent Turn is not admitted")));
+                        continue;
+                    };
+                    if cancel.is_cancelled() {
                         if outcome != Outcome::Cancelled {
                             Ok(cancellation())
                         } else {
@@ -692,7 +694,6 @@ pub(super) async fn drive(
                     } else {
                         let _config = control.config_write.lock().await;
                         control.require_agent_generation(connection, &generation)?;
-                        let steps = steps.as_mut().expect("admitted Turn");
                         match steps.apply(StepInput::Finish).await {
                             Ok(true) => {}
                             Ok(false) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
