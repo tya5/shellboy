@@ -741,7 +741,6 @@ mod question_admission_migration_tests {
                 false,
                 branch,
                 "2021-01-01T00:00:00Z",
-                &mut crate::control::outputs::Batch::default(),
             )
             .unwrap();
             tx.commit().unwrap();

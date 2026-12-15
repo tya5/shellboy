@@ -48,6 +48,28 @@ pub fn rewind_thread(
     dry_run: bool,
     branch_id: &str,
     now: &str,
+) -> Result<Value, ApiError> {
+    rewind_thread_with_outputs(
+        tx,
+        thread,
+        node,
+        exclude_node,
+        dry_run,
+        branch_id,
+        now,
+        &mut Default::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rewind_thread_with_outputs(
+    tx: &Transaction<'_>,
+    thread: &str,
+    node: &str,
+    exclude_node: bool,
+    dry_run: bool,
+    branch_id: &str,
+    now: &str,
     outputs: &mut crate::control::outputs::Batch,
 ) -> Result<Value, ApiError> {
     if !dry_run {

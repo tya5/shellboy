@@ -503,9 +503,12 @@ impl Snapshot {
             manifest["extra_digest"] = json!(digest);
         }
         row.manifest = manifest;
-        row.scope.selection_revision =
-            crate::attachments::qualify_prepared_tx(tx, attempt_attachments, &mut row.outputs)
-                .map_err(crate::storage::StorageError::from)?;
+        row.scope.selection_revision = crate::attachments::qualify_prepared_with_outputs(
+            tx,
+            attempt_attachments,
+            &mut row.outputs,
+        )
+        .map_err(crate::storage::StorageError::from)?;
         Ok(true)
     }
 

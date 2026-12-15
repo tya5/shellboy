@@ -2113,7 +2113,7 @@ impl Store {
                     recovery_rewind_tx(tx, &id, run, args, &branch, now)?
                 } else {
                     let mut outputs = super::outputs::Batch::default();
-                    let value = history::rewind::rewind_thread(
+                    let value = history::rewind::rewind_thread_with_outputs(
                         tx,
                         &id,
                         &args.node_id,
@@ -3554,7 +3554,7 @@ pub(crate) fn recovery_rewind_tx(
     }
 
     // Keep terminal reply effects after canonical path validation: outcome_tx can start a Run.
-    let value = history::rewind::rewind_thread(
+    let value = history::rewind::rewind_thread_with_outputs(
         tx,
         thread,
         &args.node_id,

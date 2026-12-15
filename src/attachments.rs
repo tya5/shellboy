@@ -1491,6 +1491,13 @@ pub fn remove_tx(
 pub fn qualify_prepared_tx(
     tx: &Transaction<'_>,
     prepared: &PreparedAttachments,
+) -> Result<i64, ApiError> {
+    qualify_prepared_with_outputs(tx, prepared, &mut Default::default())
+}
+
+pub(crate) fn qualify_prepared_with_outputs(
+    tx: &Transaction<'_>,
+    prepared: &PreparedAttachments,
     outputs: &mut crate::control::outputs::Batch,
 ) -> Result<i64, ApiError> {
     let revision: i64 = crate::history::selection_revision(
