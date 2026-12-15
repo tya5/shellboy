@@ -331,6 +331,9 @@ pub(super) async fn finish_delegated_steps(
         model::request_path::complete_delegated_attempt(&tx, &attempt, &raw, &now())?;
         model::request_path::save_reported_selection(&tx, &attempt, finish.reported_selection.as_ref())?;
         if state::adopt_attempt(&tx, &attempt)? != state::AttemptTransition::Applied { return Ok(false); }
+        if current.human_retry {
+            crate::control::usage_limit_retry::end_human_retry(&tx, &current.turn, current.generation)?;
+        }
         if let Some(session) = &finish.backend_session {
             tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
         }
@@ -422,7 +425,6 @@ pub(super) async fn adopt_response(
             // Adoption ends the resumed request; any later tool continuation has its own cause.
             if current.human_retry {
                 crate::control::usage_limit_retry::end_human_retry(&tx, &current.turn, current.generation)?;
-            }
             }
             let ProjectedOutput { reserved, mut residual } = project_output(&output, &settlement.parts, current.epoch);
             strip_item_provenance(&mut output);
