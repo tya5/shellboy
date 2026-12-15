@@ -513,3 +513,38 @@ fn markers_ignore_points_that_are_not_on_the_page() {
     assert!(markers(&db, "r", &["u:2".to_string()]).unwrap().is_empty());
     assert_eq!(markers(&db, "r", &["a:1".to_string()]).unwrap().len(), 1);
 }
+
+#[test]
+fn one_marker_per_anchor_comes_from_the_nearest_lineage_owner() {
+    let db = db();
+    thread(&db, "p", None, "P");
+    thread(&db, "v", Some("p"), "V");
+    thread(&db, "w", Some("v"), "W");
+    path(&db, "p", &["u:1", "a:1", "u:p"]);
+    path(&db, "v", &["u:1", "a:1", "u:v"]);
+    path(&db, "w", &["u:1", "a:1", "u:w"]);
+    // At a:1 V has an inherited group (P and V) and a direct one (V and W);
+    // the presentation keeps one marker per anchor, the nearest owner's.
+    let marks = markers(&db, "v", &["a:1".to_string()]).unwrap();
+    assert_eq!(marks.len(), 1);
+    let ids: Vec<&str> = marks[0]
+        .alternatives
+        .iter()
+        .map(|a| a.thread_id.as_str())
+        .collect();
+    assert_eq!(ids, ["v", "w"]);
+    assert_eq!(marks[0].alternatives[marks[0].current].thread_id, "v");
+    // The parent's view of the same anchor is its own group.
+    let on_p = markers(&db, "p", &["a:1".to_string()]).unwrap();
+    assert_eq!(on_p.len(), 1);
+    assert!(on_p[0].alternatives.iter().all(|a| a.thread_id != "w"));
+    // When the nearest group does not fit the inline bound the anchor has no
+    // marker; the inherited group is not shown in its place.
+    for i in 0..INLINE_MARKER_THREADS {
+        let id = format!("x{i}");
+        thread(&db, &id, Some("v"), "X");
+        let tip = format!("u:{id}");
+        path(&db, &id, &["u:1", "a:1", tip.as_str()]);
+    }
+    assert!(markers(&db, "v", &["a:1".to_string()]).unwrap().is_empty());
+}

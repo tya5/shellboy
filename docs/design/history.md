@@ -126,7 +126,7 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
   the exact mark at each (viewed Thread, node) key: the direct children that
   leave the viewed path there and whether the viewed Thread itself leaves its
   parent there. The page read (`thread branches --node`) returns that stored
-  count. The marker detail (`markers()`, History observation) groups, for each
+  count. The marker detail (`markers()`, History observation) groups, for a
   member of the viewed lineage (the viewed Thread and its live ancestors), the
   members of its (owner, node) key in the same relation: the owner and the
   children leaving it there, ordered by the creation time of their first node
@@ -138,10 +138,16 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
   its key fits the remaining `INLINE_MARKER_THREADS` (256, the bound the family
   read had) and is otherwise omitted, so a popular fork point costs one scalar
   read. Membership is never cut; the full set stays with `thread branches`.
-  The reply's frame owner (`history.window`, `conversation.observe`) charges
-  the admitted groups last, whole and in order, against the exact envelope the
-  rows and their provenance leave, and omits a group that does not fit; markers
-  never displace a row or make the read exceed the frame.
+  The presentation keeps one marker per anchor, so the inline projection
+  admits one group per anchor: the nearest lineage member (the viewed Thread,
+  then its ancestors) with children leaving there. If that group does not fit,
+  the anchor has no marker; a farther owner's group is not shown instead.
+  A display cut keeps only groups anchored on returned rows. The reply's frame
+  owner (`history.window`, `conversation.observe`) then charges the groups
+  last, whole and in order, against the exact envelope the rows and their
+  provenance leave (one counting pass, no extra buffer), and omits a group
+  that does not fit; markers never displace a row or make the read exceed the
+  frame.
   Markers are cosmetic: a failed or omitted read leaves the ordinary rows.
 - **Deleted parents.** A child of a deleted parent is a family root without a
   divergence; deleted children are not listed. Deleting a branch child does not

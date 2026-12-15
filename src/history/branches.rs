@@ -579,11 +579,15 @@ pub const INLINE_MARKER_THREADS: usize = FAMILY_LIMIT;
 
 /// Inline markers for the nodes of `thread`'s path that appear in `nodes`.
 ///
-/// A group is admitted whole or not at all: its size is the stored count at
-/// its (owner, node) key, read before any member is enumerated, and a group
-/// that does not fit the remaining [`INLINE_MARKER_THREADS`] is omitted.
-/// Markers are optional facts, so the ordinary rows never depend on them; the
-/// uncapped membership stays with `thread branches`.
+/// One marker per anchor, because the presentation keeps one: the group of the
+/// nearest lineage member (the viewed Thread first, then its ancestors) that
+/// has children leaving its path there. That group is admitted whole or not
+/// at all: its size is the stored count at its (owner, node) key, read before
+/// any member is enumerated, and if it does not fit the remaining
+/// [`INLINE_MARKER_THREADS`] the anchor has no marker; a farther owner's group
+/// is never shown in its place. Markers are optional facts, so the ordinary
+/// rows never depend on them; the uncapped membership stays with
+/// `thread branches`.
 pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Marker>, ApiError> {
     live_thread(db, thread)?.ok_or_else(not_found)?;
     // The viewed lineage, nearest first: the viewed Thread and its live
@@ -623,81 +627,82 @@ pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Ma
         if !seen.insert(node.as_str()) {
             continue;
         }
-        // One group per lineage member that has children leaving it here:
-        // the members of its (owner, node) key in the divergence relation.
+        // The winner: the nearest lineage member with children leaving here.
+        let mut winner = None;
         for owner in &chain {
             let children: Option<i64> = stored
                 .query_row(params![owner, node], |r| r.get(0))
                 .optional()
                 .map_err(sql_error)?;
-            let size = match children {
-                Some(children) if children > 0 => children as usize + 1,
-                _ => continue,
+            if let Some(children) = children.filter(|children| *children > 0) {
+                winner = Some((owner, children as usize + 1));
+                break;
+            }
+        }
+        let Some((owner, size)) = winner else {
+            continue;
+        };
+        if admitted + size > INLINE_MARKER_THREADS {
+            continue;
+        }
+        admitted += size;
+        let children = leaving
+            .query_map(params![owner, node], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            })
+            .map_err(sql_error)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(sql_error)?;
+        let Some(ordinal) = children.first().map(|(_, ordinal)| *ordinal) else {
+            continue;
+        };
+        let mut ids = vec![owner.clone()];
+        ids.extend(children.into_iter().map(|(child, _)| child));
+        // Write order of each alternative's first node after the divergence point.
+        let mut keyed = Vec::new();
+        for id in ids {
+            let first: Option<String> = match node_at(db, &id, ordinal + 1)? {
+                Some(next) => db
+                    .query_row("SELECT created_at FROM node WHERE id=?1", [next], |r| {
+                        r.get(0)
+                    })
+                    .optional()
+                    .map_err(sql_error)?,
+                None => None,
             };
-            if admitted + size > INLINE_MARKER_THREADS {
-                continue;
-            }
-            admitted += size;
-            let children = leaving
-                .query_map(params![owner, node], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-                })
-                .map_err(sql_error)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(sql_error)?;
-            let Some(ordinal) = children.first().map(|(_, ordinal)| *ordinal) else {
-                continue;
+            // An alternative that ends at the point sorts first.
+            keyed.push((first.unwrap_or_default(), id));
+        }
+        keyed.sort();
+        // The deepest lineage member among the alternatives is the one followed.
+        let current = keyed
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, id))| chain.iter().position(|c| c == id).map(|depth| (depth, i)))
+            .min()
+            .map(|(_, i)| i)
+            .expect("the owner is a lineage member");
+        let mut alternatives = Vec::new();
+        for (position, (_, id)) in keyed.iter().enumerate() {
+            // The followed alternative shows the viewed Thread's own last request.
+            let excerpt = if position == current {
+                if viewed_request.is_none() {
+                    viewed_request = Some(tip_request(thread)?);
+                }
+                viewed_request.clone().flatten()
+            } else {
+                tip_request(id)?
             };
-            let mut ids = vec![owner.clone()];
-            ids.extend(children.into_iter().map(|(child, _)| child));
-            // Write order of each alternative's first node after the divergence point.
-            let mut keyed = Vec::new();
-            for id in ids {
-                let first: Option<String> = match node_at(db, &id, ordinal + 1)? {
-                    Some(next) => db
-                        .query_row("SELECT created_at FROM node WHERE id=?1", [next], |r| {
-                            r.get(0)
-                        })
-                        .optional()
-                        .map_err(sql_error)?,
-                    None => None,
-                };
-                // An alternative that ends at the point sorts first.
-                keyed.push((first.unwrap_or_default(), id));
-            }
-            keyed.sort();
-            // The deepest lineage member among the alternatives is the one followed.
-            let current = keyed
-                .iter()
-                .enumerate()
-                .filter_map(|(i, (_, id))| {
-                    chain.iter().position(|c| c == id).map(|depth| (depth, i))
-                })
-                .min()
-                .map(|(_, i)| i)
-                .expect("the owner is a lineage member");
-            let mut alternatives = Vec::new();
-            for (position, (_, id)) in keyed.iter().enumerate() {
-                // The followed alternative shows the viewed Thread's own last request.
-                let excerpt = if position == current {
-                    if viewed_request.is_none() {
-                        viewed_request = Some(tip_request(thread)?);
-                    }
-                    viewed_request.clone().flatten()
-                } else {
-                    tip_request(id)?
-                };
-                alternatives.push(Alternative {
-                    thread_id: id.clone(),
-                    excerpt,
-                });
-            }
-            out.push(Marker {
-                anchor_node_id: node.clone(),
-                alternatives,
-                current,
+            alternatives.push(Alternative {
+                thread_id: id.clone(),
+                excerpt,
             });
         }
+        out.push(Marker {
+            anchor_node_id: node.clone(),
+            alternatives,
+            current,
+        });
     }
     Ok(out)
 }
