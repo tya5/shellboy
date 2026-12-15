@@ -502,7 +502,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 96,
-        sql: include_str!("../../migrations/next_activity_conversation_attempt.sql"),
+        sql: include_str!("../../migrations/0096_activity_conversation_attempt.sql"),
         foreign_keys: Some(Impact::IndexOnly),
     },
 ];
