@@ -1,7 +1,6 @@
 """Witness migration composition through landing and both SQLite paths."""
 from contextlib import closing
 import json
-import os
 from pathlib import Path
 import sqlite3
 import shutil
@@ -129,13 +128,9 @@ class LandMigrationTests(unittest.TestCase):
         self.assertEqual(self.git('status', '--porcelain'), '')
 
     def test_cargo_preview_follows_history_even_when_the_tree_is_identical(self):
-        self.write('Cargo.toml', '[package]\nname="schema-preview"\nversion="0.0.0"\nedition="2021"\n')
-        self.write('build.rs', (SCRIPTS.parent / 'build.rs').read_text())
         self.write('scripts/schema_files.py', (SCRIPTS / 'schema_files.py').read_text())
-        self.write('src/main.rs', 'fn main() { print!("{}", include_str!(concat!('
-                   'env!("SHELLBOY_SCHEMA_DIR"), "/current.sql"))); }\n')
         self.git('update-ref', 'refs/remotes/origin/main', 'main')
-        self.commit('minimal Cargo consumer of the real preview build script')
+        self.commit('schema preview entry point')
         fixture = self.git('rev-parse', 'HEAD')
         self.migration('zeta', 'CREATE TABLE zeta(x);')
         self.commit('zeta')
@@ -149,18 +144,24 @@ class LandMigrationTests(unittest.TestCase):
         reverse = self.git('rev-parse', 'HEAD')
         self.assertEqual(self.git('rev-parse', 'HEAD^{tree}'), tree)
         self.git('switch', '-q', 'batch')
-        with tempfile.TemporaryDirectory() as target:
-            env = dict(os.environ, CARGO_TARGET_DIR=target, PYTHON=sys.executable)
-            def ledger():
-                command = [os.environ.get('CARGO', 'cargo'), 'run', '--offline', '--quiet']
-                result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True, timeout=90)
+        ref = self.git('rev-parse', '--symbolic-full-name', 'HEAD')
+        refs = Path(self.git('rev-parse', '--path-format=absolute', '--git-path', 'refs'))
+        with tempfile.TemporaryDirectory(dir=self.root) as output_root:
+            def ledger(case):
+                output = Path(output_root) / case
+                result = subprocess.run(
+                    [sys.executable, 'scripts/schema_files.py', '--cargo', '--preview', str(output)],
+                    cwd=self.root, capture_output=True, text=True,
+                )
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'cargo:rerun-if-changed={refs}', result.stdout.splitlines())
                 with closing(sqlite3.connect(':memory:')) as db:
-                    db.executescript(result.stdout)
+                    db.executescript((output / 'current.sql').read_text(encoding='utf-8'))
                     return db.execute('SELECT name FROM schema_migration WHERE version>1 ORDER BY version').fetchall()
-            self.assertEqual(ledger(), [('next_zeta',), ('next_alpha',)])
-            self.git('update-ref', 'HEAD', reverse, alpha)
-            self.assertEqual(ledger(), [('next_alpha',), ('next_zeta',)])
+
+            self.assertEqual(ledger('original'), [('next_zeta',), ('next_alpha',)])
+            self.git('update-ref', ref, reverse, alpha)
+            self.assertEqual(ledger('rewritten'), [('next_alpha',), ('next_zeta',)])
 
     def test_landed_snapshot_preserves_interleaved_row_dependencies(self):
         self.migration('seeds', 'CREATE TABLE a(id INTEGER PRIMARY KEY, b_id REFERENCES b(id));\n'
