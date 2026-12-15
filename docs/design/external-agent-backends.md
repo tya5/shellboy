@@ -2,7 +2,7 @@
 
 ## Goal and non-goals
 
-Let a person select an external agent connection for a Thread and delegate one Turn at a time. Core still owns the Thread, Run, Turn, selected History, live preview, and reply duty. The handler owns interaction with the external agent and its session. This is the design for [#612](https://github.com/tya5/shellboy/issues/612) with the proposed [#674](https://github.com/tya5/shellboy/issues/674) extension below, not an implementation or verification report.
+Let a person select an external agent connection for a Thread and delegate one Turn at a time. Core still owns the Thread, Run, Turn, selected History, live preview, and reply duty. The handler owns interaction with the external agent and its session. This is the design for [#612](https://github.com/tya5/shellboy/issues/612) with the [#674](https://github.com/tya5/shellboy/issues/674) extension below, not an implementation or verification report.
 
 Non-goals: a backend protocol or vendor SDK in Core; Model Context Protocol integration in Core; credential storage, collection, or login brokerage; shipping subscription login; auto-replies from final text; a second History or preview path; shared agent processes across Threads; a new shell service or treating external tool output as Shellboy shell executions. Existing model Threads change only at the backend dispatch point. This supersedes [#585](https://github.com/tya5/shellboy/issues/585).
 
@@ -67,9 +67,9 @@ This table specifies transitions, not a second durable state machine. `preparing
 | Prior owner left active work | Owner restarts | Existing startup interruption recovery (Core); no live claim inherited | Invalidate old owner authority, keep committed facts and session reference, and leave handlers inert until use. Never resubmit an uncertain old prompt or treat an old PID as owned. Use ordinary shell cleanup and startup interruption recovery before ordinary next-use admission. Do not add a durable claim marker, a per-Thread fail-closed lock, a separate termination receipt, or an explicit recovery action. |
 | Fenced, terminal, or different owner/Thread | Late append, stale finish, repeated finish | Unchanged (Core) | Refuse stale work; an exact already-committed completion can be observed without re-applying it. No second answer or next Turn. |
 
-## Proposed extension: handler-initiated Turns (#674)
+## Handler-initiated Turns (#674)
 
-This proposal builds on the per-Thread handler slot in #663. It supersedes the
+This design builds on the per-Thread handler slot in #663. It supersedes the
 attempt-scoped origin, Finish-coupled session binding, and idle retirement rules
 above for agent Threads once implemented. Until then, idle observations alone
 are not Core work. Do not add a shell command, notification poller, second
@@ -77,8 +77,8 @@ queue, or backend-specific mechanism to Core.
 
 ### Admission, Run lifetime, and Stop
 
-- The current slot handler may request admission for one **already started,
-  positively identified autonomous cycle** in its bound session. The request is
+- The current slot handler may request admission for one **already started
+  autonomous cycle** in its bound session. The request is
   a neutral control fact, not user input, a prompt, a shell completion, or a
   reply. Its opaque cycle identity is scoped to that slot generation. Core uses
   its ordinary operation receipt and the exact slot/cycle binding to return the
@@ -94,11 +94,10 @@ queue, or backend-specific mechanism to Core.
   decides a race with normal completion, not the time of the agent's last prompt.
 - If a Turn or its cancellation drain is active, eligible ordinary input is
   already next, or the Thread is in recovery, do not splice or displace work.
-  Return non-admission with no History append. No second Core queue: an adapter
-  may retain an exactly attributable cycle only under a contract that can hold
-  it safely; otherwise log lifecycle metadata and do not submit its content.
-  After admission the handler uses normal append/Finish and cancellation for the
-  granted Turn, without sending a second prompt or recording a synthetic message.
+  Return non-admission with no History append and no second Core queue. Once a
+  claim is admitted, the existing hold applies to subsequent input. The handler
+  uses normal append/Finish and cancellation for the granted Turn, without
+  sending a second prompt or recording a synthetic message.
 - Interrupt fences and drains the current claim before ordinary admission can
   continue. Run stop, Thread deletion/change of backend, or owner shutdown first
   closes admission for affected work and invalidates its authority. A late wake
@@ -128,8 +127,7 @@ launching Turn. Apply the usual operation-specific admission and fence the
 resolved claim at the side-effect boundary. An operation admitted in one Turn
 cannot migrate to a successor if it races settlement. No live claim means no
 agent CLI authority; the credential cannot open a Turn. This is process-scoped
-trust: do not use it for work the handler cannot attribute to the admitted cycle.
-Retire the origin on launch exit, slot retirement or owner loss, not on normal
+trust, not a separate origin for each native tool invocation. Retire the origin on launch exit, slot retirement or owner loss, not on normal
 Turn settlement; cancel still fences the current claim immediately. Read-only
 or out-of-process access under separate existing authority does not change.
 
@@ -147,27 +145,23 @@ native history or origin credentials with the session reference.
 
 ### Prompt admission versus autonomous activity
 
-An idle snapshot is not a reservation. An adapter can insert a user prompt into
-already-running autonomous work, then return an insertion acknowledgement and a
-later idle observation without identifying which output, permission, or stop
-belongs to the prompted Turn. Draining the pipe, favoring a reader, or waiting
-for a timer cannot prove isolation. Core admission serializes its own claims,
-not the agent's native cycles. The two options are:
+One native busy cycle is one Turn. If the handler sees a cycle start without
+an open prompt, it asks Core to admit a handler-initiated Turn. Core refuses if
+a Turn is already running or input is held; once admitted, normal input hold
+prevents further prompts until that Turn settles. A purely autonomous cycle
+that Core did not admit does not publish content or permissions to Core.
 
-1. **Require a negotiated agent-side contract.** Admit a prompt atomically only
-   while idle, or queue it agent-side with a guarantee of a distinct cycle.
-   Require positive causal identity for output, permissions, and settlement.
-   The handler maps attributable facts to the claim; Core has no backend-specific
-   types. This is the recommended requirement before enabling such a backend for
-   both prompted and autonomous Turns on one session.
-2. **Withhold unsupported prompted behavior.** Use the unproven path only for
-   diagnostics and idle lifecycle observation; refuse prompted work on that
-   path rather than guessing. The Services first slice stays on its current
-   prompted protocol, reuses the native process/session and logs explicit idle
-   lifecycle metadata only. Those notices do not prove atomic admission or
-   authorize forwarding. No mixed-cycle output or permission inherits a claim.
-
-See the [wire findings on #674](https://github.com/tya5/shellboy/issues/674#issuecomment-7719382071).
+An idle snapshot is not a reservation. If a prompt races a native autonomous
+start and the agent merges the prompt into that cycle, the whole cycle belongs
+to the prompted Turn. Route its output, permissions, and settlement through
+that prompt's claim. Do not use a lifecycle bookend to discard part of an
+already prompted cycle or to create a second Turn. Core does not implement a
+wire-specific detector, an idle-only precondition, or a read-priority workaround.
+The Services first slice keeps reading and logs purely autonomous lifecycle
+metadata only; it does not forward a purely autonomous cycle before admission
+exists. The [earlier wire analysis](https://github.com/tya5/shellboy/issues/674#issuecomment-7719382071)
+explains the race; the [adopted decision](https://github.com/tya5/shellboy/issues/674#issuecomment-7720150556)
+defines ownership when the agent merges a prompt.
 
 ### First-session instructions
 
@@ -198,9 +192,8 @@ normal completion winning the race, Stop winning the race, active/held work,
 old-generation replay, and idle origin refusal. Lose the handler after binding
 but before Finish and prove the next eligible claim gets the same reference;
 verify the new-session instruction block exactly once, its contents, and omission
-on reattach. Exercise a deliberately ambiguous native overlap and prove no
-mixed content or permission is attached to a claim. These are implementation
-witnesses, not results of this design-only change.
+on reattach. These are implementation witnesses, not results of this
+design-only change.
 
 ## Config shape and validation
 
