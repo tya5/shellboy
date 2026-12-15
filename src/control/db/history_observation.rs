@@ -303,9 +303,6 @@ impl Store {
     ) -> Result<MutationResult> {
         use shellboy_protocol::outputs_reply::{OUTPUTS_WINDOW_LIMIT, OutputsWindow};
 
-        if thread.trim().is_empty() {
-            return Err(error(ErrorCode::InvalidArgument, "thread_id is required"));
-        }
         let observer = self.database.clone();
         let inspection = self.open_ordered_inspection(&cancel).await?;
         let clock = self.change_clock.clone();

@@ -116,6 +116,7 @@ impl CommandPolicy for Command {
             Self::HistoryList(_) => CommandRoute::Database,
             Self::HistoryWindow(_)
             | Self::HistoryPendingCohort(_)
+            | Self::OutputsWindow(_)
             | Self::ConversationObserve(_) => CommandRoute::Database,
             Self::HistoryRecall(_) => CommandRoute::Database,
             Self::HistoryReceived(_) => CommandRoute::Database,
@@ -296,6 +297,7 @@ impl CommandPolicy for Command {
             | Self::HistoryList(_)
             | Self::HistoryWindow(_)
             | Self::HistoryPendingCohort(_)
+            | Self::OutputsWindow(_)
             | Self::ConversationObserve(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
@@ -412,6 +414,7 @@ impl CommandPolicy for Command {
             | Self::HistoryList(_)
             | Self::HistoryWindow(_)
             | Self::HistoryPendingCohort(_)
+            | Self::OutputsWindow(_)
             | Self::ConversationObserve(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
@@ -548,6 +551,7 @@ impl CommandPolicy for Command {
             | Self::HistoryList(_)
             | Self::HistoryWindow(_)
             | Self::HistoryPendingCohort(_)
+            | Self::OutputsWindow(_)
             | Self::ConversationObserve(_)
             | Self::HistoryRecall(_)
             | Self::HistoryReceived(_)
