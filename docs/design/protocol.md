@@ -81,6 +81,13 @@ rules in Rust still apply even where JSON Schema cannot express them.
 
 Type the four existing wire projections from the current Rust read paths: `status` activity and memory modes, `shell.list`, `usage.get`, and `config.get`. Keep operation names/order and protocol version unchanged. `status` is an untagged schema union for the existing activity snapshot and memory JSON shapes; it adds no discriminator, wrapper, or runtime behavior. Preserve open unknown response fields and nullable-versus-omitted behavior. `status.reply` exposes known object fields plus additive fields, with a raw-value fallback for unusual legacy shapes; absent/null replies remain omitted by the existing projection. Config settings and redaction values remain open JSON leaves; provider-specific usage details and group-key-dependent rows remain open only at their existing dynamic leaves. Shell commands are the post-redaction excerpt projection, never raw command text. Do not apply `deny_unknown_fields` to response records or invent defaults.
 
+Shell `status` Work items (#681) include optional `description` and
+`command_excerpt` strings. These are saved display facts, normalized and
+redacted like `shell.list`: at most 80 and 512 Unicode scalar values,
+respectively. Each field is omitted when unavailable; non-shell items omit
+both. Only the bounded page projects these fields, and the command is never
+returned raw. These are additive fields on an open result record.
+
 The #278 typing change preserves existing protocol-v5 projections. The combined contract also includes #283: `stdin_open` and `stdin_last_write_at` are nullable saved facts on shell records. Older records may omit them; readers must treat missing facts as unknown, not infer an open pipe or a write time. Open older result-record decoders ignore these additive fields. It makes no new #279 claim that `response_nodes` plus node-level history readback can separate mixed message/commentary bodies.
 
 

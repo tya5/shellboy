@@ -15,7 +15,10 @@ pub(crate) use compact::{
 };
 pub(crate) use compact_display::last_compaction;
 pub(crate) use run_wait::read as run_wait_reason;
-pub(crate) use shell::list as shells;
+pub(crate) use shell::{
+    SHELL_DESCRIPTION_SQL, list as shells, shell_command_prefix_sql, shell_display_command,
+    shell_display_description,
+};
 pub(crate) use time::{Window, nanos, seconds};
 pub(crate) fn decode_stop_settlement_failure(
     reason: Option<&str>,
@@ -129,6 +132,12 @@ pub(crate) fn register(db: &Connection) -> Result<(), ApiError> {
             .map(|s| s.chars().count() as i64))
     })
     .map_err(error)?;
+    register_shell_prefix(db)
+}
+
+pub(crate) fn register_shell_prefix(db: &Connection) -> Result<(), ApiError> {
+    let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8
+        | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
     db.create_scalar_function("readback_prefix", 1, flags, |ctx| {
         Ok(ctx
             .get_raw(0)
