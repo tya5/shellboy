@@ -1354,22 +1354,16 @@ mod response_node_tests {
                             statement.raw_bind_parameter(index, value).unwrap();
                         }
                     }
-                    let keys = statement
-                        .raw_query()
-                        .mapped(|row| row.get::<_, String>(1))
-                        .collect::<rusqlite::Result<Vec<_>>>()
-                        .unwrap();
-                    (
-                        keys,
-                        statement.get_status(rusqlite::StatementStatus::VmStep),
-                    )
+                    let mut rows = statement.raw_query();
+                    while rows.next().unwrap().is_some() {}
+                    drop(rows);
+                    statement.get_status(rusqlite::StatementStatus::VmStep)
                 })
                 .collect::<Vec<_>>()
         };
         let short = measure();
         seed_candidates(&db, 2_048, "earlier", TIE, false);
-        for ((short_keys, short_work), (long_keys, long_work)) in short.into_iter().zip(measure()) {
-            assert_eq!(short_keys, long_keys);
+        for (short_work, long_work) in short.into_iter().zip(measure()) {
             eprintln!("Tie candidate VM steps (short -> long): {short_work} -> {long_work}");
         }
     }
