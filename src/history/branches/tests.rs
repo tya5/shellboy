@@ -4,7 +4,7 @@ use serde_json::json;
 
 fn read_branches(db: &Connection, id: &str, args: &ThreadBranchesArgs) -> Result<Value, ApiError> {
     let tx = db.unchecked_transaction().unwrap();
-    branches(&tx, id, args)
+    branches(&tx, id, args, "branches")
 }
 
 fn db() -> Connection {
@@ -589,4 +589,52 @@ fn nearer_lineage_group_wins_over_a_farther_off_lineage_fork() {
         ["near", "view"]
     );
     assert_eq!(mark.alternatives[mark.current].thread_id, "view");
+}
+
+#[test]
+fn mark_range_uses_the_exact_encoded_reply_budget() {
+    use crate::protocol::{MAX_FRAME_BYTES, Response};
+
+    let db = db();
+    thread(&db, "root", None, "Root");
+    thread(&db, "first", Some("root"), "First");
+    thread(&db, "second", Some("root"), "Second");
+    let (_, _, _, revision) = live_thread(&db, "root").unwrap().unwrap();
+    let operation = "reply:\"";
+    let reply = |anchor: &str| {
+        json!({"status":"current", "thread_id":"root", "revision":revision, "marks":[
+            {"ordinal":0,"node_id":"a","alternatives_count":1,"role":"child"},
+            {"ordinal":1,"node_id":anchor,"alternatives_count":1,"role":"child"}
+        ]})
+    };
+    let base = serde_json::to_vec(&Response::success(operation, reply("")))
+        .unwrap()
+        .len();
+    let room = MAX_FRAME_BYTES - base;
+    let anchor = "\u{0001}".repeat(room / 6) + &"x".repeat(room % 6);
+    // Seed the saved divergence rows, independent of how paths were imported.
+    db.execute(
+        "INSERT INTO thread_divergence(thread_id,parent_thread_id,node_id,ordinal)
+         VALUES('first','root','a',0),('second','root',?1,1)",
+        [&anchor],
+    )
+    .unwrap();
+    let range = BranchMarkRange {
+        first_ordinal: 0,
+        last_ordinal: 1,
+    };
+    let result = page_marks(&db, "root", revision, &range, operation).unwrap();
+    assert_eq!(result, reply(&anchor));
+    assert_eq!(
+        serde_json::to_vec(&Response::success(operation, result))
+            .unwrap()
+            .len(),
+        MAX_FRAME_BYTES
+    );
+    assert_eq!(
+        page_marks(&db, "root", revision, &range, "reply:\"x")
+            .unwrap_err()
+            .code,
+        ErrorCode::InputLimit
+    );
 }

@@ -420,6 +420,7 @@ pub fn branches(
     db: &Transaction<'_>,
     requested: &str,
     args: &ThreadBranchesArgs,
+    operation: &str,
 ) -> Result<Value, ApiError> {
     if args.limit == 0 || args.limit > MAX_LIST_LIMIT {
         return Err(ApiError::new(
@@ -428,7 +429,7 @@ pub fn branches(
         ));
     }
     if let (Some(range), Some(revision)) = (&args.range, args.revision) {
-        return page_marks(db, requested, revision, range);
+        return page_marks(db, requested, revision, range, operation);
     }
     let family = family(db, requested)?;
     let revision = fingerprint(&family);
@@ -525,52 +526,95 @@ fn page_marks(
     thread: &str,
     expected_revision: u64,
     range: &BranchMarkRange,
+    operation: &str,
 ) -> Result<Value, ApiError> {
+    use super::message_budget::encoded_len;
+    use crate::protocol::{MAX_FRAME_BYTES, Response};
+
     let (_, _, _, revision) = live_thread(db, thread)?.ok_or_else(not_found)?;
-    let result = if revision != expected_revision {
+    let mut result = if revision != expected_revision {
         PageMarks::Stale {
             thread_id: thread.into(),
             revision,
         }
     } else {
-        // The wire can name ordinals beyond SQLite's integer domain. They
-        // cannot match a stored position; a high end does not limit the scan.
-        let marks = if let Ok(first) = i64::try_from(range.first_ordinal) {
-            let last = i64::try_from(range.last_ordinal).unwrap_or(i64::MAX);
-            db.prepare_cached(
-                "SELECT ordinal,node_id,COUNT(*),MAX(own) FROM (
-                    SELECT ordinal,node_id,0 AS own FROM thread_divergence
-                    WHERE parent_thread_id=?1 AND ordinal BETWEEN ?2 AND ?3
-                    UNION ALL
-                    SELECT ordinal,node_id,1 AS own FROM thread_divergence
-                    WHERE thread_id=?1 AND ordinal BETWEEN ?2 AND ?3
-                ) GROUP BY ordinal,node_id ORDER BY ordinal",
-            )
-            .map_err(sql_error)?
-            .query_map(params![thread, first, last], |r| {
-                Ok(PageMark {
-                    ordinal: r.get::<_, i64>(0)? as u64,
-                    node_id: r.get(1)?,
-                    alternatives_count: r.get(2)?,
-                    role: if r.get::<_, bool>(3)? {
-                        "fork"
-                    } else {
-                        "child"
-                    },
-                })
-            })
-            .map_err(sql_error)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(sql_error)?
-        } else {
-            Vec::new()
-        };
         PageMarks::Current {
             thread_id: thread.into(),
             revision,
-            marks,
+            marks: Vec::new(),
         }
     };
+    let overflow = || {
+        ApiError::new(
+            ErrorCode::InputLimit,
+            "Branch marks exceed the reply frame limit",
+        )
+    };
+    let mut remaining = MAX_FRAME_BYTES
+        .checked_sub(encoded_len(&Response::success(operation, &result))?)
+        .ok_or_else(overflow)?;
+    if let PageMarks::Current { marks, .. } = &mut result
+        && let Ok(first) = i64::try_from(range.first_ordinal)
+    {
+        // No stored ordinal can be above SQLite's integer domain.
+        let last = i64::try_from(range.last_ordinal).unwrap_or(i64::MAX);
+        let mut own = db
+            .prepare_cached(
+                "SELECT ordinal,node_id FROM thread_divergence
+             WHERE thread_id=?1 AND ordinal BETWEEN ?2 AND ?3",
+            )
+            .map_err(sql_error)?
+            .query_row(params![thread, first, last], |r| {
+                Ok(PageMark {
+                    ordinal: r.get::<_, i64>(0)? as u64,
+                    node_id: r.get(1)?,
+                    alternatives_count: 1,
+                    role: "fork",
+                })
+            })
+            .optional()
+            .map_err(sql_error)?;
+        let mut admit = |mark: PageMark| -> Result<(), ApiError> {
+            let charge = encoded_len(&mark)? + usize::from(!marks.is_empty());
+            remaining = remaining.checked_sub(charge).ok_or_else(overflow)?;
+            marks.push(mark);
+            Ok(())
+        };
+        // Child divergences at the same ordinal share the exact parent-path
+        // anchor. Group on the index order so SQLite can yield one mark at a time.
+        let mut statement = db
+            .prepare_cached(
+                "SELECT ordinal,node_id,COUNT(*) FROM thread_divergence
+             WHERE parent_thread_id=?1 AND ordinal BETWEEN ?2 AND ?3
+             GROUP BY ordinal ORDER BY ordinal",
+            )
+            .map_err(sql_error)?;
+        let mut rows = statement
+            .query(params![thread, first, last])
+            .map_err(sql_error)?;
+        while let Some(row) = rows.next().map_err(sql_error)? {
+            let ordinal = row.get::<_, i64>(0).map_err(sql_error)? as u64;
+            if own.as_ref().is_some_and(|mark| mark.ordinal < ordinal) {
+                admit(own.take().unwrap())?;
+            }
+            let count: u32 = row.get(2).map_err(sql_error)?;
+            if own.as_ref().is_some_and(|mark| mark.ordinal == ordinal) {
+                let mut mark = own.take().unwrap();
+                mark.alternatives_count += count;
+                admit(mark)?;
+            } else {
+                admit(PageMark {
+                    ordinal,
+                    node_id: row.get(1).map_err(sql_error)?,
+                    alternatives_count: count,
+                    role: "child",
+                })?;
+            }
+        }
+        if let Some(own) = own {
+            admit(own)?;
+        }
+    }
     serde_json::to_value(result)
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "branch marks are not serializable"))
 }

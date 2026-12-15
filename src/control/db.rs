@@ -2080,7 +2080,7 @@ impl Store {
             }
             Command::ThreadBranches(args) => {
                 let id = target(args.thread_id.as_deref(), caller)?;
-                MutationResult::value(history::branches::branches(tx, &id, args)?)
+                MutationResult::value(history::branches::branches(tx, &id, args, operation_id)?)
             }
             Command::ThreadRewind(args) => {
                 let id = target(args.thread_id.as_deref(), caller)?;
