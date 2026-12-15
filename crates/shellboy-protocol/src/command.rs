@@ -191,6 +191,8 @@ pub enum Command {
     Wait(WaitArgs),
     #[serde(rename = "events.wait")]
     EventsWait(EventsWaitArgs),
+    #[serde(rename = "outputs.window")]
+    OutputsWindow(OutputsWindowArgs),
     #[serde(rename = "history.list")]
     HistoryList(HistoryListArgs),
     #[serde(rename = "history.window")]
@@ -376,6 +378,7 @@ impl Command {
             Self::TurnInterrupt(_) => "turn.interrupt",
             Self::Wait(_) => "wait",
             Self::EventsWait(_) => "events.wait",
+            Self::OutputsWindow(_) => "outputs.window",
             Self::HistoryList(_) => "history.list",
             Self::HistoryWindow(_) => "history.window",
             Self::HistoryPendingCohort(_) => "history.pending_cohort",
@@ -489,6 +492,7 @@ impl Command {
             | Self::TurnGet(_)
             | Self::TurnList(_)
             | Self::HistoryList(_)
+            | Self::OutputsWindow(_)
             | Self::HistoryPendingCohort(_)
             | Self::HistoryWindow(_)
             | Self::ConversationObserve(_)

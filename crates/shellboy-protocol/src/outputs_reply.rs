@@ -15,7 +15,8 @@ record!(ArtifactSummary {
 record!(AttachmentDetails { source_node_id: String, delivery_status: String, attachment_id: String, thread_id: String, path: String, #[serde(default, skip_serializing_if = "Option::is_none")] #[schemars(description = "Optional display label; use path for I/O and reattachment.")] display_path: Option<String>, kind: AttachmentKind, selected: bool, managed: bool, #[serde(default, skip_serializing_if = "Option::is_none")] unavailable_reason: Option<String> });
 
 record!(SavedOutputAttachment {
-    #[serde(flatten)] row: AttachmentDetails,
+    #[serde(flatten)]
+    row: AttachmentDetails,
     selected_order: i64
 });
 
@@ -42,6 +43,8 @@ pub enum OutputsChange {
     },
     Lost,
 }
+
+pub const OUTPUTS_WINDOW_LIMIT: u32 = 32;
 
 record!(OutputsWindow {
     thread_id: String,

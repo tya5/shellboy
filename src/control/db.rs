@@ -567,6 +567,11 @@ impl Store {
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<MutationResult> {
         request.validate()?;
+        if let Command::OutputsWindow(args) = &request.command {
+            return self
+                .observe_outputs_window(args.thread_id.clone(), caller.is_some(), cancel)
+                .await;
+        }
         if let Command::HistoryPendingCohort(args) = &request.command {
             return self
                 .observe_pending_cut(
