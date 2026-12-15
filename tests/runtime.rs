@@ -2518,6 +2518,9 @@ async fn assert_background_notice(has_remaining_call: bool) {
     )
     .await;
     let accepted = start(&control).await;
+    // Send admission is not the saved prompt cut. Hold the provider response
+    // after the driver has committed its input, then select that saved cut.
+    let first = incoming(&mut requests).await;
     let mut ui = shellboy_tui::ui::UiState::<shellboy::tui_terminal::Native>::new(
         &control.store.config,
         _directory.path().into(),
@@ -2525,19 +2528,57 @@ async fn assert_background_notice(has_remaining_call: bool) {
     for action in ui.select_thread(accepted.thread_id.clone()) {
         actions.send(action).await.unwrap();
     }
-    // Establish a saved baseline before releasing the model response. Opening
-    // a Thread after the results land must not replay a historical notice.
-    crate::test_watchdog::watchdog("Background notice saved baseline", async {
-        while ui.view().total_nodes == 0 {
-            match updates_receive.try_recv() {
-                Ok(update) => ui.apply(update),
-                Err(std::sync::mpsc::TryRecvError::Empty) => tokio::task::yield_now().await,
-                Err(error) => panic!("UI bridge stopped before saved baseline: {error}"),
-            }
-        }
-    })
-    .await
-    .unwrap();
+    let generation = ui.view().generation;
+    crate::test_watchdog::receive_until(
+        "selected saved prompt installed before background notice",
+        &updates_receive,
+        crate::test_watchdog::WATCHDOG,
+        |update| {
+            let baseline = match &update {
+                UiUpdate::CurrentView {
+                    thread_id,
+                    generation: actual,
+                    history,
+                    ..
+                } if *thread_id == accepted.thread_id && *actual == generation => {
+                    match history.as_ref() {
+                        UiUpdate::History {
+                            nodes,
+                            first_ordinal,
+                            selection_revision,
+                            total_nodes,
+                            ..
+                        } if first_ordinal + nodes.len() as u64 == *total_nodes => nodes
+                            .last()
+                            .filter(|node| {
+                                node.role == "user" && node.node_id == accepted.message_id
+                            })
+                            .map(|node| (*selection_revision, node.node_id.clone())),
+                        _ => None,
+                    }
+                }
+                UiUpdate::LoadFailed {
+                    thread_id,
+                    generation: actual,
+                    message,
+                    ..
+                } if *thread_id == accepted.thread_id && *actual == generation => {
+                    panic!("selected History baseline failed: {message}");
+                }
+                _ => None,
+            };
+            ui.apply(update);
+            baseline.filter(|(revision, node_id)| {
+                ui.view().selection_revision == *revision
+                    && ui
+                        .view()
+                        .nodes()
+                        .iter()
+                        .any(|node| node.node_id == *node_id)
+            })
+        },
+    )
+    .await;
     let mut calls = vec![
         json!({"type":"function_call","id":"first","call_id":"first-call","name":"shell","arguments":json!({"command":"cat","background":false,"stdin_open":true}).to_string()}),
         json!({"type":"function_call","id":"second","call_id":"second-call","name":"shell","arguments":json!({"command":"printf must-not-run","background":false}).to_string()}),
@@ -2545,24 +2586,33 @@ async fn assert_background_notice(has_remaining_call: bool) {
     if !has_remaining_call {
         calls.pop();
     }
-    incoming(&mut requests)
-        .await
+    first
         .reply
         .send(Reply::json(
             json!({"id":"group","status":"completed","output":calls}),
         ))
         .ok()
         .unwrap();
-    crate::test_watchdog::watchdog("tests/runtime.rs: assert_background_notice", async {
+    let execution_id = watchdog("committed foreground shell admission", async {
         loop {
-            if control.background(&accepted.thread_id, None).await.is_ok() {
-                break;
+            if matches!(events.recv().await.unwrap(), shellboy::control::EngineEvent::Changed { thread_id, .. } if thread_id == accepted.thread_id) {
+                let running = command(
+                    &control,
+                    Command::ShellList(serde_json::from_value(json!({"thread_id":accepted.thread_id,"state":"running"})).unwrap()),
+                ).await;
+                if let Some(shell) = running["items"].as_array().unwrap().iter().find(|shell| shell["foreground"] == true) {
+                    break shell["execution_id"].as_str().unwrap().to_owned();
+                }
             }
-            tokio::task::yield_now().await;
         }
-    })
-    .await
-    .unwrap();
+    }).await.unwrap();
+    command(
+        &control,
+        Command::ShellBackground(ExecutionTarget {
+            execution_id: execution_id.clone(),
+        }),
+    )
+    .await;
     let next = incoming(&mut requests).await;
     let results: Vec<Value> = next.body["input"]
         .as_array()
@@ -2584,6 +2634,7 @@ async fn assert_background_notice(has_remaining_call: bool) {
     let cancelled_count = usize::from(has_remaining_call);
     assert_eq!(results.len(), 1 + cancelled_count);
     assert_eq!(results[0]["reason"], "shell_backgrounded");
+    assert_eq!(results[0]["execution_id"], execution_id);
     if has_remaining_call {
         assert_eq!(results[1]["status"], "cancelled");
     }
@@ -2657,15 +2708,13 @@ async fn assert_background_notice(has_remaining_call: bool) {
     } else {
         "first-call"
     };
-    crate::test_watchdog::watchdog("saved Background result notice", async {
-        loop {
-            match updates_receive.try_recv() {
-                Ok(update) => ui.apply(update),
-                Err(std::sync::mpsc::TryRecvError::Empty) => tokio::task::yield_now().await,
-                Err(error) => panic!("UI bridge stopped before saved result notice: {error}"),
-            }
-            if ui
-                .view()
+    crate::test_watchdog::receive_until(
+        "saved Background result notice",
+        &updates_receive,
+        crate::test_watchdog::WATCHDOG,
+        |update| {
+            ui.apply(update);
+            ui.view()
                 .nodes()
                 .iter()
                 .flat_map(|node| &node.presentation.blocks)
@@ -2681,13 +2730,10 @@ async fn assert_background_notice(has_remaining_call: bool) {
                                     )
                         })
                 })
-            {
-                break;
-            }
-        }
-    })
-    .await
-    .unwrap();
+                .then_some(())
+        },
+    )
+    .await;
     next.reply
         .send(final_answer("background running"))
         .ok()
