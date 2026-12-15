@@ -1226,7 +1226,8 @@ impl Control {
             shell_placement_changes: Vec<shellboy_protocol::event_reply::EventShellPlacementChange>,
             output: Vec<shellboy_protocol::event_reply::EventOutput>,
         }
-        let result = |page: Page| {
+        use shellboy_protocol::outputs_reply::OutputsChange;
+        let result = |page: Page, subscription: Option<&super::wait::wakes::Subscription>| {
             let cursor = EventCursor {
                 v: 1,
                 instance_id: self.store.instance_id.clone(),
@@ -1270,7 +1271,15 @@ impl Control {
                             }
                             _ => None,
                         },
-                        outputs: None,
+                        outputs: page.notices.get(seq).and_then(|notice| notice.outputs).map(
+                            |at| {
+                                subscription
+                                    .and_then(|subscription| {
+                                        subscription.outputs_snapshot(thread_id, at)
+                                    })
+                                    .map_or(OutputsChange::Lost, Arc::unwrap_or_clone)
+                            },
+                        ),
                         history_coverage_lost: matches!(
                             page.history_notices.get(seq),
                             Some(super::change_clock::HistoryMutation::CoverageLost)
@@ -1326,6 +1335,22 @@ impl Control {
                 attempt_ends: include_text.then_some(page.attempt_ends),
                 output: include_output.then_some(page.output),
             };
+            if reply
+                .changes
+                .iter()
+                .any(|change| matches!(change.outputs, Some(OutputsChange::Complete { .. })))
+                && crate::protocol::encode_frame(&crate::protocol::Response::success(
+                    operation_id,
+                    &reply,
+                ))
+                .is_err()
+            {
+                for change in &mut reply.changes {
+                    if matches!(change.outputs, Some(OutputsChange::Complete { .. })) {
+                        change.outputs = Some(OutputsChange::Lost);
+                    }
+                }
+            }
             use shellboy_protocol::event_reply::PendingHoldUpdate;
             if reply.changes.iter().any(|change| {
                 matches!(
@@ -1382,7 +1407,10 @@ impl Control {
                 include_text,
                 include_reasoning_activity,
             );
-            return result(snapshot(EventsWaitStatus::Baseline, head, text, activity));
+            return result(
+                snapshot(EventsWaitStatus::Baseline, head, text, activity),
+                None,
+            );
         };
         let after = EventCursor::decode(token)?;
         if after.instance_id != self.store.instance_id {
@@ -1391,12 +1419,10 @@ impl Control {
                 include_text,
                 include_reasoning_activity,
             );
-            return result(snapshot(
-                EventsWaitStatus::ResyncRequired,
-                head,
-                text,
-                activity,
-            ));
+            return result(
+                snapshot(EventsWaitStatus::ResyncRequired, head, text, activity),
+                None,
+            );
         }
         let join = args
             .named_request_fence
@@ -1499,12 +1525,15 @@ impl Control {
                     text,
                     reasoning_activity,
                 }) => {
-                    return result(snapshot(
-                        EventsWaitStatus::ResyncRequired,
-                        head,
-                        text,
-                        reasoning_activity,
-                    ));
+                    return result(
+                        snapshot(
+                            EventsWaitStatus::ResyncRequired,
+                            head,
+                            text,
+                            reasoning_activity,
+                        ),
+                        None,
+                    );
                 }
                 Some(Poll::Ready {
                     changes,
@@ -1548,28 +1577,31 @@ impl Control {
                     };
                     if let Some(status) = status {
                         let changed = status == EventsWaitStatus::Changed;
-                        return result(Page {
-                            execution,
-                            status,
-                            named_request_changes,
-                            named_unit,
-                            named_fence,
-                            seq: cursor,
-                            changes: if changed { changes } else { vec![] },
-                            notices,
-                            pending_hold: subscription.take_pending_hold(),
-                            history_notices: *history_notices,
-                            summaries,
-                            history: subscription.take_history(),
-                            more: changed && more,
-                            marks: if changed { marks } else { [false; 3] },
-                            text,
-                            reasoning_activity,
-                            attempt_ends,
-                            recovery_transitions,
-                            shell_placement_changes,
-                            output,
-                        });
+                        return result(
+                            Page {
+                                execution,
+                                status,
+                                named_request_changes,
+                                named_unit,
+                                named_fence,
+                                seq: cursor,
+                                changes: if changed { changes } else { vec![] },
+                                notices,
+                                pending_hold: subscription.take_pending_hold(),
+                                history_notices: *history_notices,
+                                summaries,
+                                history: subscription.take_history(),
+                                more: changed && more,
+                                marks: if changed { marks } else { [false; 3] },
+                                text,
+                                reasoning_activity,
+                                attempt_ends,
+                                recovery_transitions,
+                                shell_placement_changes,
+                                output,
+                            },
+                            Some(&subscription),
+                        );
                     }
                 }
             }

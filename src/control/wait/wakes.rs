@@ -1,5 +1,5 @@
 //! Owner-local, coalescing invalidations. The registry never stores predicate values.
-use shellboy_protocol::event_reply::PendingHoldUpdate;
+use shellboy_protocol::{event_reply::PendingHoldUpdate, outputs_reply::OutputsChange};
 use shellboy_protocol::{history_reply::SelectedHistoryImage, thread_reply::ActiveThreadSummary};
 use std::{
     collections::{HashMap, HashSet},
@@ -67,6 +67,8 @@ struct Cursor {
     notify: Arc<Notify>,
     summaries: Option<KeyedSummaries>,
     history_threads: Vec<String>,
+    outputs_threads: Vec<String>,
+    outputs: HashMap<String, (u64, Arc<OutputsChange>)>,
     history_display: bool,
     change_filter: Vec<String>,
     include_output: bool,
@@ -365,6 +367,34 @@ impl Wakes {
         }
     }
 
+    pub(in crate::control) fn outputs_audience(&self, thread: &str, previous: u64) -> Vec<u64> {
+        self.0
+            .lock()
+            .unwrap()
+            .cursors
+            .iter()
+            .filter_map(|(&id, cursor)| {
+                (cursor.after >= previous && cursor.outputs_threads.iter().any(|key| key == thread))
+                    .then_some(id)
+            })
+            .collect()
+    }
+
+    pub(in crate::control) fn offer_outputs(
+        &self,
+        readers: &[u64],
+        thread: &str,
+        seq: u64,
+        image: Arc<OutputsChange>,
+    ) {
+        let mut index = self.0.lock().unwrap();
+        for id in readers {
+            if let Some(cursor) = index.cursors.get_mut(id) {
+                cursor.outputs.insert(thread.into(), (seq, image.clone()));
+            }
+        }
+    }
+
     pub(in crate::control) fn offer_pending_hold(
         &self,
         audience: HistoryAudience,
@@ -469,6 +499,12 @@ impl Subscription {
                     Vec::new()
                 },
                 history_display: args.history_display,
+                outputs_threads: if args.timeout_ms != 0 {
+                    args.outputs_thread_ids.clone()
+                } else {
+                    Vec::new()
+                },
+                outputs: HashMap::new(),
                 change_filter: if args.timeout_ms != 0 {
                     args.thread_ids.clone()
                 } else {
@@ -489,6 +525,16 @@ impl Subscription {
         let (at, image) = index.cursors.get(&self.id)?.execution.as_ref()?;
         (*at == seq).then(|| Arc::clone(image))
     }
+    pub(in crate::control) fn outputs_snapshot(
+        &self,
+        thread: &str,
+        seq: u64,
+    ) -> Option<Arc<OutputsChange>> {
+        let index = self.wakes.0.lock().unwrap();
+        let (at, image) = index.cursors.get(&self.id)?.outputs.get(thread)?;
+        (*at == seq).then(|| Arc::clone(image))
+    }
+
     pub(in crate::control) fn take_pending_hold(&self) -> Option<(u64, Arc<PendingHoldUpdate>)> {
         self.wakes
             .0

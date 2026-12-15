@@ -338,6 +338,7 @@ struct Inner {
     active_before_notice: HashMap<String, u64>,
     history_facts: HashMap<String, OrderedHistoryFact>,
     pending_hold_facts: HashMap<String, OrderedFact<()>>,
+    outputs_facts: HashMap<String, OrderedFact<()>>,
     /// Latest committed-output sequence per execution, with its Thread.
     output_by_execution: HashMap<String, u64>,
     /// Seq -> (Thread, execution, saved output time).
@@ -405,6 +406,7 @@ pub(crate) enum ActiveNotice {
 pub(crate) struct PageNotice {
     pub(super) active: Option<ActiveNotice>,
     pub(super) pending_hold: Option<u64>,
+    pub(super) outputs: Option<u64>,
     pub(super) thread_facts_seq: Option<u64>,
 }
 
@@ -712,6 +714,7 @@ impl ChangeClock {
             execution,
             holds,
             None,
+            None,
         );
     }
 
@@ -728,6 +731,7 @@ impl ChangeClock {
         execution: Option<(&rusqlite::Connection, Vec<&'a str>)>,
         holds: Option<(&rusqlite::Connection, &[&str])>,
         terminal: Option<TerminalEffects<'_>>,
+        outputs: Option<(&rusqlite::Connection, &'a super::outputs::Batch)>,
     ) {
         let kept_image = terminal.as_ref().and_then(|cut| match cut.kept {
             [kept] if kept.append.is_some() => Some((cut.db, kept)),
@@ -745,6 +749,7 @@ impl ChangeClock {
         let changes: Vec<_> = threads
             .into_iter()
             .chain(affected.iter().copied())
+            .chain(outputs.into_iter().flat_map(|(_, batch)| batch.threads()))
             .filter(|id| seen.insert(*id))
             .collect();
         let named = named.filter(|(_, batch)| !batch.recipients().is_empty());
@@ -866,6 +871,23 @@ impl ChangeClock {
                 ))
             })
             .collect();
+        let mut output_offers: HashMap<_, _> = outputs
+            .into_iter()
+            .flat_map(|(db, batch)| {
+                batch.threads().map(move |thread| {
+                    let previous = self
+                        .lock()
+                        .outputs_facts
+                        .get(thread)
+                        .map_or(0, |fact| fact.latest);
+                    let readers = self.wakes.outputs_audience(thread, previous);
+                    let image = (!readers.is_empty())
+                        .then(|| batch.offer(db, thread))
+                        .flatten();
+                    (thread, (readers, image))
+                })
+            })
+            .collect();
         let mut hold_offers: HashMap<_, _> = holds
             .into_iter()
             .flat_map(|(db, threads)| {
@@ -955,6 +977,12 @@ impl ChangeClock {
             let seq = self.mark_thread(&mut inner, id, false, true);
             if let Some((audience, image)) = hold_offers.remove(id) {
                 self.record_pending_hold(&mut inner, id, seq, audience, image);
+            }
+            if let Some((readers, image)) = output_offers.remove(id) {
+                OrderedFact::record(&mut inner.outputs_facts, id, seq, ());
+                if let Some(image) = image {
+                    self.wakes.offer_outputs(&readers, id, seq, Arc::new(image));
+                }
             }
             let change = history.as_ref().filter(|change| change.thread == id);
             let mutation = terminal
@@ -1115,6 +1143,7 @@ impl ChangeClock {
             inner.active_before_notice.remove(&thread);
             inner.history_facts.remove(&thread);
             inner.pending_hold_facts.remove(&thread);
+            inner.outputs_facts.remove(&thread);
             inner.ordinary_facts.remove(&thread);
             inner.floor = inner.floor.max(evicted);
         }
@@ -1474,7 +1503,7 @@ impl ChangeClock {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn publish_terminal<'a>(
+    pub(super) fn publish_terminal<'a>(
         &self,
         db: &rusqlite::Connection,
         threads: impl IntoIterator<Item = &'a str>,
@@ -1486,6 +1515,7 @@ impl ChangeClock {
         delegated: Option<(&str, Option<shellboy_protocol::agent::AgentFailureReason>)>,
         output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
         holds: &[&str],
+        outputs: Option<&'a super::outputs::Batch>,
     ) {
         let revisions: Vec<_> = kept
             .iter()
@@ -1512,6 +1542,7 @@ impl ChangeClock {
                 delegated,
                 output_limit,
             }),
+            outputs.map(|batch| (db, batch)),
         );
     }
 
@@ -2071,6 +2102,7 @@ impl ChangeClock {
             include_reasoning_activity,
             include_output,
             &[],
+            &[],
         )
     }
 
@@ -2089,6 +2121,7 @@ impl ChangeClock {
             args.include_reasoning_activity,
             args.include_output,
             &args.history_thread_ids,
+            &args.outputs_thread_ids,
         );
         let mut offers = subscription.summary_snapshot();
         if let Some(Poll::Ready {
@@ -2257,6 +2290,7 @@ impl Inner {
         include_reasoning_activity: bool,
         include_output: bool,
         history_filter: &[String],
+        outputs_filter: &[String],
     ) -> Option<Poll> {
         let inner = self;
         if !inner.cursor_in_range(after) {
@@ -2265,6 +2299,13 @@ impl Inner {
         let (cursor, more) = inner.page_cutoff(after, filter, include_output, None);
         if inner.cursor_expired(after, include_text)
             || inner.splits_page_fact(after, cursor, filter, history_filter)
+            || inner.splits_ordered_fact(cursor, filter, |key| {
+                outputs_filter.iter().any(|id| id == key)
+                    && inner
+                        .outputs_facts
+                        .get(key)
+                        .is_some_and(|fact| fact.split(after, cursor))
+            })
         {
             let text = if include_text {
                 inner.live_text(0, inner.seq, filter).0
@@ -2316,15 +2357,28 @@ impl Inner {
                     .get(thread)
                     .copied()
                     .filter(|&at| after < at && at <= cursor);
-                (active.is_some() || pending_hold.is_some() || thread_facts_seq.is_some())
-                    .then_some((
-                        *seq,
-                        PageNotice {
-                            active,
-                            pending_hold,
-                            thread_facts_seq,
-                        },
-                    ))
+                let outputs = inner
+                    .outputs_facts
+                    .get(thread)
+                    .filter(|fact| {
+                        outputs_filter.contains(thread)
+                            && after < fact.latest
+                            && fact.latest <= cursor
+                    })
+                    .map(|fact| fact.latest);
+                (active.is_some()
+                    || pending_hold.is_some()
+                    || thread_facts_seq.is_some()
+                    || outputs.is_some())
+                .then_some((
+                    *seq,
+                    PageNotice {
+                        active,
+                        pending_hold,
+                        outputs,
+                        thread_facts_seq,
+                    },
+                ))
             })
             .collect();
         let recovery_transitions = inner

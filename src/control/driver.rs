@@ -521,6 +521,7 @@ async fn drive_inner(
                                     None,
                                     end_limit,
                                     &[],
+                                    None,
                                 );
                             }
                             Ok(())
@@ -1214,7 +1215,7 @@ async fn recover_with_observation(
             }
             let kept: Vec<_> = kept.into_iter().collect();
             reply_clock.publish_terminal(db, [snapshot.thread.as_str()], None, None, vec![snapshot.thread.as_str()], Some(&snapshot.thread), &kept,
-                settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None, &[]);
+                settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None, &[], None);
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok(recovered)
         })
@@ -1378,6 +1379,7 @@ async fn try_drain_and_stop(
                 None,
                 None,
                 &retired,
+                None,
             );
             Ok(owned)
         })
