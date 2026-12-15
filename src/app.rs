@@ -431,7 +431,7 @@ pub(crate) fn startup_failure(stage: StartupStage, mut error: ApiError) -> ApiEr
             "Check that the selected Shellboy version supports this data directory's database schema."
         }
         StartupStage::DatabaseForeignKeys | StartupStage::DatabaseQuickCheck => {
-            "Preserve the database and inspect it with shellboy storage check."
+            "Stop the owner and preserve the original data directory. Copy it to another volume and check only the copy with shellboy --data-dir COPY storage check."
         }
         StartupStage::InterruptedWork | StartupStage::Control | StartupStage::Closing => {
             "Read the owner log for the selected data directory."
@@ -475,12 +475,12 @@ fn startup_failure_reports_stage_and_one_action() {
         (
             DatabaseForeignKeys,
             "database_foreign_keys",
-            "shellboy storage check",
+            "shellboy --data-dir COPY storage check",
         ),
         (
             DatabaseQuickCheck,
             "database_quick_check",
-            "shellboy storage check",
+            "shellboy --data-dir COPY storage check",
         ),
         (InterruptedWork, "interrupted_work", "owner log"),
         (Control, "control", "owner log"),

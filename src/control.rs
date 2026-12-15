@@ -88,8 +88,8 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicI32, Ordering},
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
     },
 };
 use tokio::sync::{Mutex, Notify, broadcast, mpsc};
@@ -251,8 +251,7 @@ pub struct Control {
     /// Wakes only `events.wait` calls that asked for text; everything else sleeps through deltas.
     stop: CancellationToken,
     diagnostics: crate::diagnostics::Diagnostics,
-    storage_failed: AtomicBool,
-    storage_sqlite_code: AtomicI32,
+    storage_failure: OnceLock<Option<i32>>,
     admission: Arc<request_admission::RequestAdmission>,
     waits: wait::WaitRegistry,
     runtime_operations: Mutex<HashMap<String, RuntimeOperation>>,
@@ -567,8 +566,7 @@ impl Control {
             change_clock,
             stop: owner_lifetime,
             diagnostics: owner.diagnostics.clone(),
-            storage_failed: AtomicBool::new(false),
-            storage_sqlite_code: AtomicI32::new(0),
+            storage_failure: OnceLock::new(),
             admission: request_admission::RequestAdmission::new(changed),
             waits,
             runtime_operations: Mutex::new(HashMap::new()),
@@ -1818,8 +1816,7 @@ impl Control {
     }
 
     fn with_storage_failure_status(&self, error: ApiError) -> ApiError {
-        let code = self.storage_sqlite_code.load(Ordering::Acquire);
-        if code != 0 {
+        if let Some(Some(code)) = self.storage_failure.get() {
             error.details(json!({"sqlite_primary_code": code}))
         } else {
             error
@@ -1827,17 +1824,9 @@ impl Control {
     }
 
     pub(crate) async fn fail_storage(&self, sqlite_primary_code: Option<i32>) {
-        if let Some(code) = sqlite_primary_code {
-            let _ = self.storage_sqlite_code.compare_exchange(
-                0,
-                code,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            );
-        }
+        let _ = self.storage_failure.set(sqlite_primary_code);
         self.diagnostics
             .record_database_failure(sqlite_primary_code);
-        self.storage_failed.store(true, Ordering::Release);
         self.begin_shutdown();
         self.index.cancel();
         // A read observer may disappear after recognizing the failure. Retain
@@ -2103,7 +2092,7 @@ impl Control {
             .await
             .map_err(storage_error)?;
         context_result.and(agent_cleanup)?;
-        if self.storage_failed.load(Ordering::Acquire) {
+        if self.storage_failure.get().is_some() {
             return Err(self.with_storage_failure_status(ApiError::new(
                 ErrorCode::SaveFailed,
                 "A persistence failure stopped execution; shutdown completed with unsaved source data",
@@ -2538,7 +2527,7 @@ mod failure_tests {
         crate::test_watchdog::watchdog(
             "cancelled failure observer still stops a shell after the map unlocks",
             async {
-                while !control.storage_failed.load(Ordering::Acquire) {
+                while control.storage_failure.get().is_none() {
                     tokio::task::yield_now().await;
                 }
             },

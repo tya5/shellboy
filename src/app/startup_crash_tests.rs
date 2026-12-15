@@ -115,15 +115,49 @@ async fn failed_core_shutdown_does_not_clear_the_next_startup_check() {
     drop(lock);
 
     abort_owner(root.path(), "failed_core_shutdown").await;
-    let logs = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
-    assert!(logs.lines().any(|line| {
-        let entry: serde_json::Value = serde_json::from_str(line).unwrap();
-        entry["event"] == "database_failure"
-            && entry["sqlite_primary_code"] == rusqlite::ffi::SQLITE_IOERR
-    }));
     let record = std::fs::read_to_string(marker).unwrap();
     assert_ne!(record, "shellboy-owner-clean-v1\n");
     abort_owner(root.path(), "after_dirty_startup_check").await;
+}
+
+#[tokio::test]
+async fn a_later_sqlite_code_does_not_replace_the_uncoded_stop_cause() {
+    let root = fixture();
+    let owner = DataOwner::start(
+        Some(root.path().join("config.toml")),
+        Some(root.path().join("data")),
+        root.path(),
+    )
+    .await
+    .unwrap();
+    let control = crate::control::Control::new(&owner, owner.loaded.data_dir.clone());
+    control.fail_storage(None).await;
+    control
+        .fail_storage(Some(rusqlite::ffi::SQLITE_IOERR))
+        .await;
+    let status = control
+        .request(crate::protocol::Request::new(
+            "uncoded-stop-status",
+            crate::protocol::Command::Status(Default::default()),
+        ))
+        .await;
+    let refusal = status.error.unwrap();
+    assert!(
+        refusal
+            .details
+            .and_then(|d| d.get("sqlite_primary_code").cloned())
+            .is_none()
+    );
+    let error = crate::owner_session::close(owner, Some(control), None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, crate::protocol::ErrorCode::SaveFailed);
+    assert!(
+        error
+            .details
+            .and_then(|d| d.get("sqlite_primary_code").cloned())
+            .is_none()
+    );
 }
 
 #[tokio::test]

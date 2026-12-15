@@ -59,7 +59,7 @@ async fn missing_attachment_before_snapshot_recovers_once_without_driver_restart
             }
         }
         assert!(requests.try_recv().is_err());
-        assert!(!control.storage_failed.load(Ordering::Acquire));
+        assert!(control.storage_failure.get().is_none());
         control.store.database.call(|db| {assert!(db.query_row("SELECT payload_json IS NULL AND deleted_reason='fixture_source_missing' FROM node WHERE id='missing-attachment-source'",[],|r|r.get::<_,bool>(0))?);Ok(())}).await.unwrap();
         owner.shutdown().await.unwrap();
         server.abort();
