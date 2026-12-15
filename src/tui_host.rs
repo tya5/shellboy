@@ -735,7 +735,7 @@ impl Host for Native {
         data: &Path,
         instance: &str,
         command: Command,
-        announce: &mut (dyn FnMut(&str) + Send),
+        announce: &mut (dyn FnMut(&str) -> Option<tokio::sync::oneshot::Receiver<()>> + Send),
     ) -> Result<Value, ApiError> {
         let reply =
             crate::ipc::call_selected(data, instance, command, None, Some(announce)).await?;

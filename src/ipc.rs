@@ -639,6 +639,9 @@ pub(crate) async fn call_selected_operation(
 /// If the published endpoint or the connection's Welcome does not match the
 /// selected `instance`, return `ProtocolMismatch` before sending the request.
 /// With no `operation_id`, mint one from this connection's Welcome epoch.
+type RequestAnnouncement<'a> =
+    dyn FnMut(&str) -> Option<tokio::sync::oneshot::Receiver<()>> + Send + 'a;
+
 /// If supplied, `announce` receives the chosen ID before the request is sent.
 /// Only a definite pre-admission refusal may be retried with the same ID.
 pub async fn call_selected(
@@ -646,7 +649,7 @@ pub async fn call_selected(
     instance: &str,
     command: Command,
     operation_id: Option<String>,
-    announce: Option<&mut (dyn FnMut(&str) + Send)>,
+    announce: Option<&mut RequestAnnouncement<'_>>,
 ) -> Result<Response<Value>, ApiError> {
     let endpoint = read_endpoint(data_dir).await?;
     if endpoint.instance_id != instance {
@@ -707,7 +710,11 @@ impl Client {
         announce: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Response<Value>, ApiError> {
         let endpoint = self.endpoint().await?;
-        connect_with_capability(endpoint, command, None, origin, None, Some(announce))
+        let mut notify = |id: &str| {
+            announce(id);
+            None
+        };
+        connect_with_capability(endpoint, command, None, origin, None, Some(&mut notify))
             .await
             .map(|(_, response)| response)
     }
@@ -829,7 +836,7 @@ async fn connect_with_capability(
     operation_id: Option<String>,
     origin: Option<Origin>,
     required_capability: Option<&str>,
-    announce: Option<&mut (dyn FnMut(&str) + Send)>,
+    announce: Option<&mut RequestAnnouncement<'_>>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
     Box::pin(connect_request(
         endpoint,
@@ -903,7 +910,7 @@ async fn connect_request(
     mut operation: Option<String>,
     origin: Option<Origin>,
     required_capability: Option<&str>,
-    mut announce: Option<&mut (dyn FnMut(&str) + Send)>,
+    mut announce: Option<&mut RequestAnnouncement<'_>>,
     cli_wait_budget: Option<std::time::Duration>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
     let mut retry = AdmissionRetry::new(cli_wait_budget);
@@ -1150,7 +1157,7 @@ async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     operation_id: Option<String>,
     origin: Option<Origin>,
     required_capability: Option<&str>,
-    announce: Option<&mut (dyn FnMut(&str) + Send)>,
+    announce: Option<&mut RequestAnnouncement<'_>>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
     let welcome = exchange_hello(&mut stream, &endpoint).await?;
     call_welcomed(
@@ -1172,7 +1179,7 @@ async fn call_welcomed<S: AsyncRead + AsyncWrite + Unpin>(
     operation_id: Option<String>,
     origin: Option<Origin>,
     required_capability: Option<&str>,
-    announce: Option<&mut (dyn FnMut(&str) + Send)>,
+    announce: Option<&mut RequestAnnouncement<'_>>,
 ) -> Result<(Welcome, Response<Value>), ApiError> {
     let required_capability = required_capability
         .or_else(|| matches!(command, Command::OperationCancel(_)).then_some("operation.cancel"));
@@ -1213,14 +1220,16 @@ async fn call_welcomed<S: AsyncRead + AsyncWrite + Unpin>(
 async fn send_request<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     request: Request,
-    announce: Option<&mut (dyn FnMut(&str) + Send)>,
+    announce: Option<&mut RequestAnnouncement<'_>>,
 ) -> Result<Response<Value>, ApiError> {
     request.validate()?;
     let expected = request.operation_id.clone();
     // The caller learns the chosen ID before anything is sent, so its progress
     // names the request even if the reply never arrives (#450).
-    if let Some(announce) = announce {
-        announce(&expected);
+    if let Some(registered) = announce.and_then(|announce| announce(&expected)) {
+        // A live client installs the receipt interest before the owner can
+        // commit. If the client loop has closed, still drain its accepted send.
+        let _ = registered.await;
     }
     let encoded = encode_frame(&request).map_err(|mut error| {
         if matches!(request.command, Command::ThreadImport(_)) && error.code == ErrorCode::InputLimit {

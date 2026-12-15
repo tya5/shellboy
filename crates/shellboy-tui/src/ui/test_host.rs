@@ -855,7 +855,7 @@ impl<C: FixtureClient> Host for TestHost<C> {
         _: &Path,
         _: &str,
         _: Command,
-        _: &mut (dyn FnMut(&str) + Send),
+        _: &mut (dyn FnMut(&str) -> Option<tokio::sync::oneshot::Receiver<()>> + Send),
     ) -> Result<serde_json::Value, Self::Error> {
         Err(TestError::new(
             ErrorCode::AppNotRunning,
