@@ -575,10 +575,19 @@ the element size. At that time the change was additive and left protocol version
 has `own_bytes` and `shared_bytes`, based on whether another live Thread also
 references the data. `measured_at` is the owner time at the start of the read
 snapshot, not a revision or a preview marker. Sizes are logical and are not a
-prediction of disk savings. Use the existing `operation.cancel` with the
-request's operation ID to stop the observation; cancellation returns
-`{status:"cancelled", thread_id}` with no byte counts. No all-Thread variant,
-cache, background measurement or attempt to keep results current after writes.
+prediction of disk savings. To stop your own in-flight `thread.size`, close its
+request connection. The complete request is dispatched before Core observes peer
+EOF; that EOF cancels this request's observation even if it has not registered
+for `operation.cancel` yet. If Core observes EOF before inspection admission,
+no measurement read starts; otherwise Core interrupts an active measurement.
+Closing is not a settlement receipt: the client receives no cancellation reply
+on that connection and the measurement may already have finished. An independent
+caller with the exact operation ID can still use `operation.cancel` for an
+already registered measurement; if the measurement is cancelled while its
+connection remains open, its result is `{status:"cancelled", thread_id}` with no
+byte counts. This connection-scoped cancellation does not undo accepted
+mutations. No all-Thread variant, cache, background measurement or attempt to
+keep results current after writes.
 
 thread.create/set/fork accept optional `agents`; thread.get returns required
 `agents_path`. At the time of this change, protocol 2 was retained for this pre-1.0 additive change; protocol 3 was introduced later by Issue #244 A2; protocol 6 was introduced after #288; protocol 7 was introduced by #340; protocol 8 is current after #337.
