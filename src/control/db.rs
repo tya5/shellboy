@@ -126,6 +126,7 @@ pub struct MutationResult {
     pub result: Value,
     /// Publish committed metadata without starting or resuming a driver.
     pub changed_threads: Vec<String>,
+    pub(super) departed_agent_slot: Option<(String, String)>,
     /// Additional keys affected by child membership, independent of driver effects.
     pub(super) summary_parents: Vec<String>,
     /// Notify a driver without interrupting its foreground shell/tool group.
@@ -2669,7 +2670,15 @@ impl Store {
             }
             super::context::record_fact(tx,&id,"thread_settings",actor(caller),json!({"before":{"cwd":current.cwd,"connection":current.connection,"model":current.model,"effort":current.effort},"after":{"cwd":after.cwd,"connection":after.connection,"model":after.model,"effort":after.effort}}),now,Fact::ThreadSettingsChanged{changed_fields}).map_err(sql_error)?;
         }
+        let departed = current.connection != after.connection
+            && config
+                .connections
+                .get(&current.connection)
+                .is_some_and(|connection| connection.agent.is_some());
         let mut result = MutationResult::value(after)?;
+        if departed {
+            result.departed_agent_slot = Some((current.connection, id.clone()));
+        }
         result.changed_threads.push(id.clone());
         if let Some(moved) = &moved {
             reparent::add_changed(&mut result, &id, moved);
@@ -4043,6 +4052,7 @@ fn retry_run(
         revised_reply_thread: None,
         result: serde_json::to_value(run_details(tx, id)?).unwrap(),
         changed_threads: vec![],
+        departed_agent_slot: None,
         summary_parents: vec![],
         execution_threads: details.thread_id.clone().into(),
         quiet_wake_threads: vec![details.thread_id],

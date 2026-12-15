@@ -65,7 +65,7 @@ impl Control {
     /// Not cancellable: a started write is finished and reported by its saved outcome.
     /// The receipt holds the caller and the result, which has no sensitive value.
     pub(super) async fn config_write(
-        &self,
+        self: &Arc<Self>,
         expected_hash: Option<String>,
         changes: Option<Vec<ConfigChange>>,
         caller: Option<&Origin>,
@@ -74,8 +74,11 @@ impl Control {
         let config = self.store.config.clone();
         let clients = self.store.clients.clone();
         let change_clock = self.change_clock.clone();
+        let control = self.clone();
+        let runtime = tokio::runtime::Handle::current();
         let applied = self
             .config_write_job(move || {
+                let previous = clients.snapshot();
                 let applied = crate::config_edit::apply_live(
                     &path,
                     expected_hash.as_deref(),
@@ -87,12 +90,28 @@ impl Control {
                 if applied.written || applied.applied_to_running_owner {
                     change_clock.record_config_changed();
                 }
+                if applied.applied_to_running_owner {
+                    let current = clients.snapshot();
+                    let changed = previous
+                        .connections
+                        .keys()
+                        .filter_map(|name| {
+                            let old = previous.agent(name)?;
+                            (!current
+                                .agent(name)
+                                .is_some_and(|new| new.same_generation(old)))
+                            .then(|| name.clone())
+                        })
+                        .collect::<Vec<_>>();
+                    if !changed.is_empty() {
+                        runtime.spawn(async move {
+                            control.retire_stale_agent_generations(&changed).await;
+                        });
+                    }
+                }
                 Ok(applied)
             })
             .await?;
-        if applied.applied_to_running_owner {
-            self.retire_changed_agent_handlers(&[]).await;
-        }
         let Value::Object(fields) = applied.result else {
             return Err(ApiError::new(
                 ErrorCode::InvalidState,
