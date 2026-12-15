@@ -269,6 +269,18 @@ fn sends_keep_separate_revisions_and_failed_admission_stops_motion_without_clear
     let mut ui = ui();
     let (id, first, _) = send(&mut ui, "first");
     receipt(&mut ui, &id, first, ReceiptStatus::Accepted);
+    ui.apply(UiUpdate::History {
+        thread_id: ui.view().thread_id.clone().unwrap(),
+        generation: ui.view().generation,
+        pending: Default::default(),
+        read_revision: 1,
+        nodes: vec![],
+        before_cursor: None,
+        append: false,
+        first_ordinal: 0,
+        selection_revision: 0,
+        total_nodes: 0,
+    });
     let (_, second, action) = send(&mut ui, "second");
     assert_ne!(first, second);
     assert_eq!(ui.view().sending().unwrap().1, 2);
@@ -304,6 +316,18 @@ fn older_completed_sends_outside_the_history_window_do_not_leave_stale_progress(
     let (id, first, _) = send(&mut ui, "first");
     receipt(&mut ui, &id, first, ReceiptStatus::Accepted);
     source(&mut ui, &id, first, "m1");
+    ui.apply(UiUpdate::History {
+        thread_id: ui.view().thread_id.clone().unwrap(),
+        generation: ui.view().generation,
+        pending: Default::default(),
+        read_revision: 1,
+        nodes: vec![],
+        before_cursor: None,
+        append: false,
+        first_ordinal: 0,
+        selection_revision: 0,
+        total_nodes: 0,
+    });
     let (_, second, _) = send(&mut ui, "second");
     receipt(&mut ui, &id, second, ReceiptStatus::Accepted);
     source(&mut ui, &id, second, "m2");
@@ -608,6 +632,7 @@ fn edited_send_uses_the_same_local_handoff_and_failure_restore() {
 fn autosave_and_thread_switch_own_next_draft_not_the_pending_request() {
     let mut ui = ui();
     let _ = ui.select_thread("t".into());
+    history(&mut ui, "previous", 0);
     let (_, revision, action) = send(&mut ui, "pending request");
     for request in ui.persist_active() {
         assert!(

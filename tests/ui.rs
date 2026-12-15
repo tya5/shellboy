@@ -233,6 +233,18 @@ fn acceptance_clears_only_its_captured_draft() {
             .contains("編集中の入力を保持（次は全文送信）")
     );
     assert_eq!(ui.view().thread_id.as_deref(), Some("thread-1"));
+    ui.apply(UiUpdate::History {
+        thread_id: ui.view().thread_id.clone().unwrap(),
+        generation: ui.view().generation,
+        pending: Default::default(),
+        read_revision: 1,
+        nodes: vec![],
+        before_cursor: None,
+        append: false,
+        first_ordinal: 0,
+        selection_revision: 0,
+        total_nodes: 0,
+    });
     let actions = enter(&mut ui);
     let (draft_id, revision) = sent(&actions);
     ui.apply(UiUpdate::Receipt {

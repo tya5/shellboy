@@ -402,6 +402,7 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
     let mut ui =
         UiState::<crate::tui_terminal::Native>::new(&control.store.config, root.path().into());
     ui.select_thread("thread".into());
+    crate::tui_attached_fixture::install_empty_history(&mut ui);
     ui.insert("original", false);
     let attachment_position = ui.view().draft.text.len();
     ui.insert(shellboy_tui::draft_editor::MARKER, false);
@@ -452,27 +453,6 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     let (root, owner, control, server) = fixture().await;
     let mut ui =
         UiState::<crate::tui_terminal::Native>::new(&owner.loaded.config, root.path().into());
-    ui.select_thread("thread".into());
-    let activity = crate::frontend::activity::read(
-        &owner.loaded.data_dir,
-        &owner.instance_id,
-        &owner.loaded.config.ui,
-        "thread",
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        activity.snapshot.phase,
-        shellboy_protocol::activity::ActivityPhase::Recovery
-    );
-    ui.apply(UiUpdate::Activity {
-        thread_id: "thread".into(),
-        generation: ui.view().generation,
-        epoch: 1,
-        observed_at: activity.observed_at,
-        snapshot: activity.snapshot,
-    });
-    ui.insert("new instructions", false);
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<crate::client_operation::ClientOperation>(4);
     let (updates, incoming) = std::sync::mpsc::sync_channel(128);
@@ -484,6 +464,27 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
         owner,
         server,
     ));
+    assert!(
+        sender
+            .try_send_batch(ui.select_thread("thread".into()))
+            .is_empty()
+    );
+    let mut saw_recovery = false;
+    crate::test_watchdog::receive_until(
+        "selected recovery History",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| {
+            saw_recovery |= matches!(&update, UiUpdate::Activity { thread_id, generation, snapshot, .. }
+                if thread_id == "thread" && *generation == ui.view().generation
+                && snapshot.phase == shellboy_protocol::activity::ActivityPhase::Recovery);
+            ui.apply(update);
+            assert!(sender.try_send_batch(ui.take_deferred_actions()).is_empty());
+            (ui.view().draft_history_ready() && saw_recovery).then_some(())
+        },
+    )
+    .await;
+    ui.insert("new instructions", false);
     let actions = ui.event(Event::Key(KeyEvent::new(
         KeyCode::Enter,
         KeyModifiers::NONE,

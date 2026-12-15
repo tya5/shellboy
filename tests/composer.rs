@@ -14,6 +14,18 @@ fn state() -> UiState<shellboy::tui_terminal::Native> {
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
     let mut ui = UiState::<shellboy::tui_terminal::Native>::new(&config, std::env::temp_dir());
     ui.select_thread("composer-thread".into());
+    ui.apply(UiUpdate::History {
+        thread_id: ui.view().thread_id.clone().unwrap(),
+        generation: ui.view().generation,
+        pending: Default::default(),
+        read_revision: 1,
+        nodes: vec![],
+        before_cursor: None,
+        append: false,
+        first_ordinal: 0,
+        selection_revision: 0,
+        total_nodes: 0,
+    });
     ui
 }
 fn key(
