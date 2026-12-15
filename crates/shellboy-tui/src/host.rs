@@ -4,6 +4,9 @@ use serde::de::DeserializeOwned;
 use shellboy_protocol::{Command, states::ErrorCode};
 use std::{future::Future, path::Path};
 
+pub type SubmissionAnnouncement<'a> =
+    dyn FnMut(&str) -> Option<tokio::sync::oneshot::Receiver<()>> + Send + 'a;
+
 pub struct ModelDefaults {
     pub connection: Option<String>,
     pub model: Option<String>,
@@ -289,7 +292,7 @@ pub trait Host: Sized {
         data_dir: &Path,
         instance: &str,
         command: Command,
-        announce: &mut (dyn FnMut(&str) -> Option<tokio::sync::oneshot::Receiver<()>> + Send),
+        announce: &mut SubmissionAnnouncement<'_>,
     ) -> impl Future<Output = Result<serde_json::Value, Self::Error>> + Send;
 
     fn check_compose_connection(

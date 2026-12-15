@@ -735,10 +735,11 @@ impl Host for Native {
         data: &Path,
         instance: &str,
         command: Command,
-        announce: &mut (dyn FnMut(&str) -> Option<tokio::sync::oneshot::Receiver<()>> + Send),
+        announce: &mut shellboy_tui::host::SubmissionAnnouncement<'_>,
     ) -> Result<Value, ApiError> {
         let reply =
-            crate::ipc::call_selected(data, instance, command, None, Some(announce)).await?;
+            crate::ipc::call_selected_registering(data, instance, command, None, Some(announce))
+                .await?;
         if let Some(error) = reply.error {
             return Err(error);
         }

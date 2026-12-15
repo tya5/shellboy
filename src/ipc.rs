@@ -649,6 +649,22 @@ pub async fn call_selected(
     instance: &str,
     command: Command,
     operation_id: Option<String>,
+    mut announce: Option<&mut (dyn FnMut(&str) + Send)>,
+) -> Result<Response<Value>, ApiError> {
+    let mut notify = |id: &str| {
+        if let Some(announce) = announce.as_deref_mut() {
+            announce(id);
+        }
+        None
+    };
+    call_selected_registering(data_dir, instance, command, operation_id, Some(&mut notify)).await
+}
+
+pub(crate) async fn call_selected_registering(
+    data_dir: &Path,
+    instance: &str,
+    command: Command,
+    operation_id: Option<String>,
     announce: Option<&mut RequestAnnouncement<'_>>,
 ) -> Result<Response<Value>, ApiError> {
     let endpoint = read_endpoint(data_dir).await?;
