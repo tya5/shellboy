@@ -22,6 +22,7 @@ fn main() {
             .unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
         let result = Command::new(python)
             .arg(root.join("scripts/schema_files.py"))
+            .arg("--cargo")
             .arg("--preview")
             .arg(&output)
             .status()
