@@ -127,28 +127,30 @@ pub(crate) fn fit(response: &mut Response<Value>, slots: Slots) -> Result<(), se
     Ok(())
 }
 /// Whole optional groups (History markers, which are cosmetic) charged in order
-/// against the exact envelope the rest of the reply already uses. A group that
-/// does not fit is omitted; nothing else in the reply changes.
+/// against the exact envelope the rest of the reply already uses (`used`, as
+/// counted by [`encoded_len`]). A group that does not fit is omitted; nothing
+/// else in the reply changes. Returns the envelope length with the admitted
+/// groups.
 pub(crate) fn fit_groups(
     response: &mut Response<Value>,
     owner: &str,
     field: &str,
     groups: Vec<Value>,
-) -> Result<(), serde_json::Error> {
-    let mut used = serde_json::to_vec(response)?.len();
+    mut used: usize,
+) -> Result<usize, crate::protocol::ApiError> {
     let Some(object) = response
         .result
         .as_mut()
         .and_then(|r| r.pointer_mut(owner))
         .and_then(Value::as_object_mut)
     else {
-        return Ok(());
+        return Ok(used);
     };
     // The first group adds `,"field":[group]`; each later one adds `,group`.
-    let mut opening = usize::from(!object.is_empty()) + serde_json::to_vec(field)?.len() + 3;
+    let mut opening = usize::from(!object.is_empty()) + encoded_len(field)? + 3;
     let mut admitted = Vec::new();
     for group in groups {
-        let charge = opening + serde_json::to_vec(&group)?.len();
+        let charge = opening + encoded_len(&group)?;
         if used
             .checked_add(charge)
             .is_some_and(|total| total <= MAX_FRAME_BYTES)
@@ -161,15 +163,17 @@ pub(crate) fn fit_groups(
     if !admitted.is_empty() {
         object.insert(field.into(), Value::Array(admitted));
     }
-    Ok(())
+    Ok(used)
 }
 
+/// Encoded JSON length through the shared counting encoder: no buffer is built.
 pub(super) fn encoded_len(
-    value: &impl serde::Serialize,
+    value: &(impl serde::Serialize + ?Sized),
 ) -> Result<usize, crate::protocol::ApiError> {
-    serde_json::to_vec(value)
-        .map(|bytes| bytes.len())
-        .map_err(|_| {
+    crate::model::wire_bytes::json_len(value)
+        .ok()
+        .and_then(|len| usize::try_from(len).ok())
+        .ok_or_else(|| {
             crate::protocol::ApiError::new(
                 crate::protocol::ErrorCode::InvalidState,
                 "History result serialization failed",

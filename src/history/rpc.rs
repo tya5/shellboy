@@ -147,8 +147,8 @@ fn serialize(result: impl serde::Serialize) -> Result<Value, ApiError> {
     })
 }
 
-/// The observation inside a reply that carries History marker groups.
-fn marker_owner(command: &str) -> Option<&'static str> {
+/// The observation inside a frame-bounded reply that may carry History marker groups.
+fn observation_path(command: &str) -> Option<&'static str> {
     match command {
         "history.window" => Some("/observation"),
         "conversation.observe" => Some("/window/observation"),
@@ -159,22 +159,24 @@ fn marker_owner(command: &str) -> Option<&'static str> {
 pub(crate) fn finish(command: &str, operation: &str, mut result: Value) -> Result<Value, ApiError> {
     // Marker groups are optional: they take only what the ordinary reply leaves,
     // so they never displace a row or make the read exceed the frame.
-    let owner = marker_owner(command);
-    let groups = owner
-        .and_then(|owner| result.pointer_mut(owner))
+    let observation = observation_path(command);
+    let groups = observation
+        .and_then(|path| result.pointer_mut(path))
         .and_then(Value::as_object_mut)
         .and_then(|observation| observation.remove("branches"));
     let mut response = Response::success(operation, result);
     fit_response(command, &mut response)
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "History provenance budget failed"))?;
-    if let (Some(owner), Some(Value::Array(groups))) = (owner, groups) {
-        message_budget::fit_groups(&mut response, owner, "branches", groups)
-            .map_err(|_| ApiError::new(ErrorCode::InvalidState, "History marker budget failed"))?;
-    }
-    if matches!(command, "history.window" | "conversation.observe")
-        && message_budget::encoded_len(&response)? > crate::protocol::MAX_FRAME_BYTES
-    {
-        return Err(super::window::frame_limit());
+    if let Some(path) = observation {
+        // One count of the envelope; the group fitter extends it and the frame
+        // check reuses the checked length.
+        let mut used = message_budget::encoded_len(&response)?;
+        if let Some(Value::Array(groups)) = groups {
+            used = message_budget::fit_groups(&mut response, path, "branches", groups, used)?;
+        }
+        if used > crate::protocol::MAX_FRAME_BYTES {
+            return Err(super::window::frame_limit());
+        }
     }
     Ok(response.result.expect("success response owns its result"))
 }
@@ -197,11 +199,22 @@ pub(crate) fn fit_conversation_display(
         .observation
         .as_mut()
         .map(|observation| std::mem::take(&mut observation.branches));
-    let fitted = fit_display_rows(operation, reply, rows, anchor);
-    if let (Some(observation), Some(branches)) = (reply.window.observation.as_mut(), branches) {
-        observation.branches = branches;
+    fit_display_rows(operation, reply, rows, anchor)?;
+    // Only a marker on a returned row is usable: the row cut decides, before
+    // the frame admits any group.
+    if let Some(mut branches) = branches {
+        branches.retain(|group| {
+            reply
+                .window
+                .items
+                .iter()
+                .any(|row| row.node_id == group.anchor_node_id)
+        });
+        if let Some(observation) = reply.window.observation.as_mut() {
+            observation.branches = branches;
+        }
     }
-    fitted
+    Ok(())
 }
 
 fn fit_display_rows(
@@ -370,36 +383,40 @@ mod tests {
         };
         let big = group("big", &"y".repeat(4096));
         let small = group("small", "s");
-        let reply = |pad: usize| {
-            json!({"thread_id": "t", "revision": 1, "total": 1,
+        let reply = |pad: usize, branches: Option<Value>| {
+            let mut value = json!({"thread_id": "t", "revision": 1, "total": 1,
                 "items": [{"node_id": "n", "excerpt": "x".repeat(pad)}],
-                "observation": {"read_sequence": 1, "branches": [big.clone(), small.clone()]}})
+                "observation": {"read_sequence": 1}});
+            if let Some(branches) = branches {
+                value["observation"]["branches"] = branches;
+            }
+            value
         };
         let size = |value: &Value| {
             message_budget::encoded_len(&Response::success("frame-test", value)).unwrap()
         };
-        let mut bare = reply(0);
-        bare["observation"]
-            .as_object_mut()
-            .unwrap()
-            .remove("branches");
-        // `,"branches":[` and `]` around the small group fill the frame exactly.
-        let room = 1 + b"\"branches\"".len() + 3 + serde_json::to_vec(&small).unwrap().len();
-        let pad = crate::protocol::MAX_FRAME_BYTES - size(&bare) - room;
-        let fitted = finish("history.window", "frame-test", reply(pad)).unwrap();
-        assert_eq!(fitted["observation"]["branches"], json!([small.clone()]));
-        assert_eq!(fitted["items"][0]["excerpt"].as_str().unwrap().len(), pad);
+        // Count the complete candidate envelope: the rows with the small group alone.
+        let pad = crate::protocol::MAX_FRAME_BYTES - size(&reply(0, Some(json!([small.clone()]))));
+        let candidates = json!([big, small.clone()]);
+        let fitted = finish(
+            "history.window",
+            "frame-test",
+            reply(pad, Some(candidates.clone())),
+        )
+        .unwrap();
+        assert_eq!(fitted, reply(pad, Some(json!([small]))));
         assert_eq!(size(&fitted), crate::protocol::MAX_FRAME_BYTES);
-        let fitted = finish("history.window", "frame-test", reply(pad + 1)).unwrap();
-        assert!(fitted["observation"].get("branches").is_none());
-        assert_eq!(
-            fitted["items"][0]["excerpt"].as_str().unwrap().len(),
-            pad + 1
-        );
+        let fitted = finish(
+            "history.window",
+            "frame-test",
+            reply(pad + 1, Some(candidates)),
+        )
+        .unwrap();
+        assert_eq!(fitted, reply(pad + 1, None));
     }
 
     #[test]
-    fn conversation_rows_come_before_marker_groups() {
+    fn conversation_markers_follow_the_returned_rows() {
         use shellboy_protocol::history_display::{HistoryDisplayPage, HistoryDisplayRange};
         use shellboy_protocol::history_reply::{
             ConversationObservation, SelectedDisplayCoverage, SelectedHistoryDisplay,
@@ -425,10 +442,14 @@ mod tests {
             serde_json::from_value(json!({"thread_id":"t","before":2,"after":0,"excerpt_chars":0}))
                 .unwrap();
         let mut window = super::super::window(&db, &args).unwrap();
-        let group = |chars: usize| {
-            json!({"anchor_node_id": "n0", "current": 0,
-                "alternatives": [{"thread_id": "t", "excerpt": "y".repeat(chars)}]})
+        let group = |anchor: &str| {
+            json!({"anchor_node_id": anchor, "current": 0,
+                "alternatives": [{"thread_id": "t", "excerpt": "y".repeat(1536 * 1024)}]})
         };
+        // Each 1.5 MiB group fits beside two 3 MiB rows alone; both do not.
+        // The first is on a row the cut drops, the second on a returned row.
+        let dropped = group("n0");
+        let retained = group("n2");
         window.observation = Some(
             serde_json::from_value(json!({
                 "read_sequence": 1, "observed_at": "now",
@@ -436,7 +457,7 @@ mod tests {
                 "committed_attempts": [], "ended_turn_ids": [], "activity": {},
                 "tools": {"calls": [], "limited_node_ids": [], "notices": []},
                 "recovery": [], "usage": [], "received_root_revision": 0,
-                "branches": [group(2 * 1024 * 1024), group(1)]
+                "branches": [dropped, retained.clone()]
             }))
             .unwrap(),
         );
@@ -468,17 +489,30 @@ mod tests {
             live: None,
             painted: None,
         };
-        let rows = std::mem::take(&mut observed.window.items)
+        let rows: Vec<_> = std::mem::take(&mut observed.window.items)
             .into_iter()
             .map(|row| (row, display.clone()))
             .collect();
+        // The same cut without any group: markers change neither rows nor coverage.
+        let mut plain = observed.clone();
+        plain.window.observation.as_mut().unwrap().branches.clear();
+        fit_conversation_display("frame-test", &mut plain, rows.clone(), None).unwrap();
         fit_conversation_display("frame-test", &mut observed, rows, None).unwrap();
-        // Two 3 MiB rows fit the 8 MiB frame; the 2 MiB group never takes a row's place.
         assert_eq!(
             observed.display_coverage,
             Some(SelectedDisplayCoverage::FrameLimited)
         );
-        assert_eq!(observed.window.items.len(), 2);
+        assert_eq!(observed.display_coverage, plain.display_coverage);
+        assert_eq!(observed.window.items, plain.window.items);
+        assert_eq!(
+            observed
+                .window
+                .items
+                .iter()
+                .map(|row| row.node_id.as_str())
+                .collect::<Vec<_>>(),
+            ["n1", "n2"]
+        );
         let fitted = finish(
             "conversation.observe",
             "frame-test",
@@ -486,11 +520,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fitted["display"].as_array().unwrap().len(), 2);
-        let branches = fitted["window"]["observation"]["branches"]
-            .as_array()
-            .unwrap();
-        assert_eq!(branches.len(), 1);
-        assert_eq!(branches[0]["alternatives"][0]["excerpt"], "y");
+        assert_eq!(
+            fitted["window"]["observation"]["branches"],
+            json!([retained])
+        );
     }
 
     #[test]
