@@ -223,6 +223,18 @@ fn page<T, F>(
     };
     Ok(RecordPage::new(limit as u32, filters, items, next_cursor))
 }
+pub(crate) fn output_item(
+    db: &Connection,
+    thread: &str,
+    id: &str,
+) -> Result<Option<ArtifactSummary>> {
+    let query =
+        format!("SELECT {FIELDS} FROM artifact a {LATEST_JOIN} WHERE a.id=?1 AND a.thread_id=?2");
+    db.query_row(&query, params![id, thread], summary)
+        .optional()
+        .map_err(sql)
+}
+
 pub(crate) fn outputs_window(
     db: &Connection,
     thread: &str,

@@ -1311,6 +1311,27 @@ fn saved_selection(
     })
 }
 
+pub(crate) fn output_items(
+    db: &Connection,
+    thread: &str,
+    ids: &std::collections::BTreeSet<String>,
+) -> Result<Vec<shellboy_protocol::outputs_reply::SavedOutputAttachment>, ApiError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = db.prepare(ATTACHMENT_EXACT_SQL).map_err(sql_error)?;
+    let keys = serde_json::to_string(ids).expect("attachment keys serialize");
+    let mut rows = stmt.query(params![thread, keys]).map_err(sql_error)?;
+    let mut items = Vec::new();
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        items.push(shellboy_protocol::outputs_reply::SavedOutputAttachment {
+            row: saved_selection(db, thread, row)?,
+            selected_order: row.get(9).map_err(sql_error)?,
+        });
+    }
+    Ok(items)
+}
+
 pub(crate) fn outputs_window(
     db: &Connection,
     thread: &str,
