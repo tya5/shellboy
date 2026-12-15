@@ -422,6 +422,39 @@ fn fresh_and_upgraded_status_return_the_same_pages() {
 }
 
 #[cfg(test)]
+#[test]
+fn upgrading_preserves_thread_status_membership_for_saved_shells() {
+    use crate::protocol::StatusArgs;
+    let mut db = crate::storage::historical_memory(69);
+    db.execute_batch(
+        "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+         VALUES('thread','/','','p','m','2026-11-24T00:00:00Z');
+         INSERT INTO run(id,thread_id,state,created_at)
+         VALUES('run','thread','completed','2026-11-24T00:00:00Z');
+         INSERT INTO turn(id,thread_id,run_id,state,created_at)
+         VALUES('turn','thread','run','completed','2026-11-24T00:00:00Z');
+         INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,ended_at)
+         VALUES('saved-shell','run','turn','op','exited','/','{}','utf-8','utf-8','closed','2026-11-24T00:00:00Z','2026-11-24T00:00:01Z');",
+    )
+    .unwrap();
+    run(&mut db, 69, &|_, _| {}, &|| {}).unwrap();
+    let page = crate::status::snapshot(
+        &db,
+        &StatusArgs {
+            thread_id: Some("thread".into()),
+            state: vec!["exited".into()],
+            ..Default::default()
+        },
+        "fixture",
+        "fixture.0",
+    )
+    .unwrap()
+    .page;
+    assert_eq!(page.items[0].kind, "shell");
+    assert_eq!(page.items[0].id, "saved-shell");
+}
+
+#[cfg(test)]
 mod question_admission_migration_tests {
     use super::*;
     use rusqlite::params;

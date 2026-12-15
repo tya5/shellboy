@@ -684,7 +684,7 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
             "a",
             "a.id",
             "model_attempt a JOIN turn t ON t.id=a.turn_id",
-            "t.thread_id",
+            "a.thread_id",
             "t.run_id",
         ),
         (
@@ -699,7 +699,7 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
             "s",
             "s.id",
             "shell_execution s JOIN run r ON r.id=s.owner_run_id",
-            "r.thread_id",
+            "s.owner_thread_id",
             "s.owner_run_id",
         ),
         ("t", "t.id", "turn t", "t.thread_id", "t.run_id"),
@@ -715,7 +715,11 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
         // Saved-time keys are VIRTUAL columns (src/status/keys.rs), indexed per state.
         let source = format!("{alias}.status_source_key");
         let activity = format!("{alias}.status_activity_key");
-        let mut predicate = String::new();
+        let mut predicate = match kind {
+            WorkKind::Attempt => " AND a.turn_id IS NOT NULL".to_owned(),
+            WorkKind::Shell => " AND s.owner_run_id IS NOT NULL".to_owned(),
+            _ => String::new(),
+        };
         if scope.ended_after.is_some() {
             predicate.push_str(" AND r.ended_at IS NOT NULL AND r.status_secondary_key>:ended_after AND EXISTS (SELECT 1 FROM thread WHERE id=r.thread_id AND deleted_at IS NULL)");
         }
@@ -728,7 +732,21 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
         let kind_name = kind.as_str();
         let indexed = |order: &str| {
             let (table, related) = from.split_once(" JOIN ").unwrap_or((from, ""));
-            let mut result = format!("{table} INDEXED BY status_{kind_name}_{order}");
+            let partition = if args.run_id.is_some() {
+                match kind {
+                    WorkKind::Attempt => {
+                        return "turn t INDEXED BY turns_by_run CROSS JOIN model_attempt a INDEXED BY attempts_by_turn ON a.turn_id=t.id".into();
+                    }
+                    WorkKind::Run => return table.to_owned(),
+                    _ if order == "activity" => "run_",
+                    _ => "",
+                }
+            } else if args.thread_id.is_some() {
+                "thread_"
+            } else {
+                ""
+            };
+            let mut result = format!("{table} INDEXED BY status_{kind_name}_{partition}{order}");
             if !related.is_empty() {
                 result.push_str(" CROSS JOIN ");
                 result.push_str(related);
@@ -753,14 +771,6 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
             } else {
                 String::new()
             };
-            let seek = match cursor.map(|c| kind.cmp(&c.kind)) {
-                Some(std::cmp::Ordering::Less) => format!(" AND {activity}<:after"),
-                Some(std::cmp::Ordering::Greater) => format!(" AND {activity}<=:after"),
-                Some(std::cmp::Ordering::Equal) => {
-                    format!(" AND {activity}<=:after AND ({activity}<:after OR {id}>:id)")
-                }
-                None => String::new(),
-            };
             let ceiling = if cursor.is_some() {
                 format!(" AND {source}<=:watermark")
             } else {
@@ -768,7 +778,19 @@ fn candidates(args: &StatusArgs, scope: &Scope, cursor: Option<&PagePosition>) -
             };
             // Every stream takes its top keys only after exact eligibility.
             // Merge those bounded prefixes before hydrating any Work row.
-            pages.push(format!("SELECT * FROM (SELECT '{kind_name}' kind,{id} id,{alias}.rowid rid,{activity} activity FROM {activity_from} WHERE {filter} AND {activity}>=:since{lower}{seek}{ceiling} ORDER BY {activity} DESC,{id} LIMIT :lim)"));
+            let mut push_page = |seek: &str| {
+                pages.push(format!("SELECT * FROM (SELECT '{kind_name}' kind,{id} id,{alias}.rowid rid,{activity} activity FROM {activity_from} WHERE {filter} AND {activity}>=:since{lower}{seek}{ceiling} ORDER BY {activity} DESC,{id} LIMIT :lim)"));
+            };
+            match cursor.map(|c| kind.cmp(&c.kind)) {
+                Some(std::cmp::Ordering::Less) => push_page(&format!(" AND {activity}<:after")),
+                Some(std::cmp::Ordering::Greater) => push_page(&format!(" AND {activity}<=:after")),
+                Some(std::cmp::Ordering::Equal) => {
+                    // Keep the ID range in the index seek, not a residual OR over the tie.
+                    push_page(&format!(" AND {activity}=:after AND {id}>:id"));
+                    push_page(&format!(" AND {activity}<:after"));
+                }
+                None => push_page(""),
+            }
             if cursor.is_none() {
                 let source_from = indexed("source");
                 watermarks.push(format!("SELECT * FROM (SELECT {source} source FROM {source_from} WHERE {filter} AND {activity}>=:since ORDER BY {source} DESC LIMIT 1)"));
@@ -1043,8 +1065,8 @@ mod response_node_tests {
                 SELECT id,id,id,'{turn}',at FROM candidate_seed;
             INSERT INTO model_attempt(id,thread_id,turn_id,kind,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)
                 SELECT id,id,id,'conversation',0,0,'p','m',0,'{attempt}','{{}}',at FROM candidate_seed;
-            INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
-                SELECT id,id,id,id,'{shell}','/','{{}}','utf-8','utf-8','closed',at FROM candidate_seed;
+            INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,owner_thread_id)
+                SELECT id,id,id,id,'{shell}','/','{{}}','utf-8','utf-8','closed',at,id FROM candidate_seed;
             INSERT INTO node(id,kind,created_at)
                 SELECT id,'message',at FROM candidate_seed;
             INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at)
@@ -1180,6 +1202,111 @@ mod response_node_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn thread_status_candidate_work_is_independent_of_other_threads() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        seed_candidates(&db, 1, "selected", "2026-11-10T00:00:00Z", true);
+        let args = StatusArgs {
+            thread_id: Some("selected-00001".into()),
+            all: true,
+            limit: 3,
+            ..Default::default()
+        };
+        let scope = check_scope(&db, &args).unwrap();
+        let streams = candidates(&args, &scope, None);
+        let measure = || {
+            let mut work = 0;
+            for query in streams
+                .pages
+                .iter()
+                .chain(&streams.watermarks)
+                .chain(&streams.invalid)
+            {
+                let mut statement = db.prepare(query).unwrap();
+                for (name, value) in [
+                    (":thread", &args.thread_id as &dyn rusqlite::ToSql),
+                    (":since", &Vec::<u8>::new()),
+                    (":lim", &(i64::from(args.limit) + 1)),
+                ] {
+                    if let Some(index) = statement.parameter_index(name).unwrap() {
+                        statement.raw_bind_parameter(index, value).unwrap();
+                    }
+                }
+                let mut rows = statement.raw_query();
+                while rows.next().unwrap().is_some() {}
+                drop(rows);
+                work += statement.get_status(rusqlite::StatementStatus::VmStep);
+            }
+            work
+        };
+        let page = || snapshot(&db, &args, "fixture", "fixture.0").unwrap().page;
+        let short = page();
+        let short_work = measure();
+        assert_eq!(
+            short
+                .items
+                .iter()
+                .map(|item| item.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["attempt", "message", "run"],
+        );
+        assert!(short.items.iter().all(|item| item.id == "selected-00001"));
+        assert!(short.next_cursor.is_some());
+        seed_candidates(&db, 1_024, "older", "2026-10-25T00:00:00Z", true);
+        seed_candidates(&db, 1_024, "newer", "2026-11-25T00:00:00Z", true);
+        assert_eq!(page(), short);
+        let long_work = measure();
+        assert!(long_work <= short_work * 2, "{short_work} -> {long_work}");
+    }
+
+    #[test]
+    fn tied_activity_continuation_does_not_walk_earlier_ids() {
+        const TIE: &str = "2026-11-25T00:00:00Z";
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        seed_candidates(&db, 1, "middle", TIE, false);
+        seed_candidates(&db, 2, "tail", TIE, false);
+        seed_candidates(&db, 1, "older", "2026-10-25T00:00:00Z", false);
+        let args = StatusArgs {
+            state: vec!["live".into()],
+            ..Default::default()
+        };
+        let position = PagePosition {
+            activity: time_key(stamp(TIE).unwrap()),
+            kind: WorkKind::Run,
+            id: "middle-00001".into(),
+            watermark: time_key(stamp(TIE).unwrap()),
+        };
+        let scope = check_scope(&db, &args).unwrap();
+        let pages = candidates(&args, &scope, Some(&position));
+        let sql = format!(
+            "SELECT id FROM ({}) ORDER BY activity DESC,kind,id LIMIT :lim",
+            pages.pages.join(" UNION ALL ")
+        );
+        let measure = || {
+            let mut statement = db.prepare(&sql).unwrap();
+            let ids = statement
+                .query_map(
+                    rusqlite::named_params! {
+                        ":after": &position.activity, ":id": &position.id,
+                        ":watermark": &position.watermark, ":since": Vec::<u8>::new(), ":lim": 3,
+                    },
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            (ids, statement.get_status(rusqlite::StatementStatus::VmStep))
+        };
+        let (short_ids, short_work) = measure();
+        assert_eq!(short_ids, ["tail-00001", "tail-00002", "older-00001"]);
+        seed_candidates(&db, 2_048, "earlier", TIE, false);
+        let (long_ids, long_work) = measure();
+        assert_eq!(long_ids, short_ids);
+        assert!(long_work <= short_work * 2, "{short_work} -> {long_work}");
     }
 
     #[test]
