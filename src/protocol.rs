@@ -96,13 +96,17 @@ pub struct ApiError {
     // Internal SQLite classification; not carried on the wire.
     #[serde(skip)]
     #[schemars(skip)]
-    pub(crate) sqlite_primary_code: Option<i32>,
+    pub(crate) sqlite_primary_code: Option<std::num::NonZeroU8>,
     // In-memory capability only: provider JSON and persisted errors cannot mint it.
     #[serde(skip)]
     #[schemars(skip)]
     pub(crate) compaction_cause: Option<Box<crate::compaction::discard::Outcome>>,
 }
 impl ApiError {
+    pub(crate) fn sqlite_primary_code(&self) -> Option<i32> {
+        self.sqlite_primary_code.map(|code| i32::from(code.get()))
+    }
+
     /// Only source-store failure closes admission and stops owned resources.
     pub fn is_storage_failure(&self) -> bool {
         self.code == ErrorCode::SaveFailed

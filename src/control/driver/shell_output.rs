@@ -173,7 +173,7 @@ pub(in crate::control) async fn install_shell(
         collector.live.remove_shell(&execution_copy).await;
         if let Err(error) = &result {
             if error.is_storage_failure() {
-                collector.fail_storage(error.sqlite_primary_code).await;
+                collector.fail_storage(error.sqlite_primary_code()).await;
             }
             collector.publish_event(EngineEvent::Error {
                 thread_id: current.thread().to_owned(),
@@ -222,7 +222,7 @@ pub(in crate::control) async fn install_shell(
             }
             handle.stop();
             if error.is_storage_failure() {
-                control.fail_storage(error.sqlite_primary_code).await;
+                control.fail_storage(error.sqlite_primary_code()).await;
             }
             return Err(error);
         }

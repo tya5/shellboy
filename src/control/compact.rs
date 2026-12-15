@@ -189,7 +189,7 @@ impl Control {
             let sqlite_code = result
                 .as_ref()
                 .err()
-                .and_then(|error| error.sqlite_primary_code);
+                .and_then(|error| error.sqlite_primary_code());
             let outcome = match &result {
                 Ok(value) => json!({"result":value}),
                 Err(error) => json!({"error":error}),

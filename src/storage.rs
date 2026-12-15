@@ -139,8 +139,8 @@ impl From<crate::protocol::ApiError> for StorageError {
 impl StorageError {
     pub(crate) fn sqlite_primary_code(&self) -> Option<i32> {
         match self {
-            Self::Sqlite(error) => sqlite_primary_code(error),
-            Self::Operation(error) => error.sqlite_primary_code,
+            Self::Sqlite(error) => sqlite_primary_code(error).map(|code| i32::from(code.get())),
+            Self::Operation(error) => error.sqlite_primary_code(),
             _ => None,
         }
     }
@@ -171,9 +171,11 @@ pub(crate) fn save_error(message: impl Into<String>) -> crate::protocol::ApiErro
     crate::protocol::ApiError::new(crate::protocol::ErrorCode::SaveFailed, message)
 }
 
-fn sqlite_primary_code(error: &rusqlite::Error) -> Option<i32> {
+fn sqlite_primary_code(error: &rusqlite::Error) -> Option<std::num::NonZeroU8> {
     match error {
-        rusqlite::Error::SqliteFailure(code, _) => Some(code.extended_code & 0xff),
+        rusqlite::Error::SqliteFailure(code, _) => {
+            std::num::NonZeroU8::new((code.extended_code & 0xff) as u8)
+        }
         _ => None,
     }
 }

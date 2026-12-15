@@ -87,10 +87,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, OnceLock, atomic::AtomicBool},
 };
 use tokio::sync::{Mutex, Notify, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -329,7 +326,7 @@ async fn maintenance_loop(
             match schedule::dispatch(&owner).await {
                 Ok(next) => schedule_due = next,
                 Err(error) if error.is_storage_failure() => {
-                    owner.fail_storage(error.sqlite_primary_code).await;
+                    owner.fail_storage(error.sqlite_primary_code()).await;
                     return;
                 }
                 Err(_) => schedule_due = None,
@@ -424,7 +421,7 @@ async fn maintenance_loop(
                         }
                     }
                     Err(error) if error.is_storage_failure() => {
-                        strong.fail_storage(error.sqlite_primary_code).await;
+                        strong.fail_storage(error.sqlite_primary_code()).await;
                         return;
                     }
                     Err(_) => {}
@@ -439,7 +436,7 @@ async fn maintenance_loop(
             }) {
                 tokio::select! {biased;_=stop.cancelled()=>return,result=gc.collect_kinds(set,chrono::Utc::now())=>{
                     match result {
-                        Err(error) if error.is_storage_failure() => {if let Some(control)=control.upgrade(){control.fail_storage(error.sqlite_primary_code).await;}return;}
+                        Err(error) if error.is_storage_failure() => {if let Some(control)=control.upgrade(){control.fail_storage(error.sqlite_primary_code()).await;}return;}
                         Ok(report) => {
                             // Reply outcomes are committed in the GC batch before
                             // these bounded, post-commit driver kicks are emitted.
@@ -642,7 +639,7 @@ impl Control {
                         && error.is_storage_failure()
                     {
                         if let Some(control) = control.upgrade() {
-                            control.fail_storage(error.sqlite_primary_code).await;
+                            control.fail_storage(error.sqlite_primary_code()).await;
                         }
                         return;
                     }
@@ -873,7 +870,7 @@ impl Control {
             }
             Err(error) => {
                 if error.is_storage_failure() {
-                    self.fail_storage(error.sqlite_primary_code).await;
+                    self.fail_storage(error.sqlite_primary_code()).await;
                 }
                 Err(error)
             }
@@ -974,13 +971,13 @@ impl Control {
                 let value=effects.result.clone();control.apply_effects(Some(effects)).await;Ok(value)
             }.await;
             control.store.finalize_internal(operation_id,outcome.clone()).await?;
-            if let Err(error)=&outcome && error.is_storage_failure(){control.fail_storage(error.sqlite_primary_code).await;}
+            if let Err(error)=&outcome && error.is_storage_failure(){control.fail_storage(error.sqlite_primary_code()).await;}
             outcome
         }).await.map_err(|_|ApiError::new(ErrorCode::InvalidState,"Edit worker failed; inspect its receipt"))?;
         if let Err(error) = &outcome
             && error.is_storage_failure()
         {
-            self.fail_storage(error.sqlite_primary_code).await;
+            self.fail_storage(error.sqlite_primary_code()).await;
         }
         outcome
     }
@@ -1217,7 +1214,7 @@ impl Control {
             }
             Err(error) => {
                 if error.is_storage_failure() {
-                    self.fail_storage(error.sqlite_primary_code).await;
+                    self.fail_storage(error.sqlite_primary_code()).await;
                 }
                 Err(error)
             }
@@ -1712,7 +1709,7 @@ impl Control {
             }
             Err(error) => {
                 if error.is_storage_failure() {
-                    self.fail_storage(error.sqlite_primary_code).await;
+                    self.fail_storage(error.sqlite_primary_code()).await;
                 }
                 (Response::failure(operation, error), None)
             }
@@ -1904,7 +1901,7 @@ impl Control {
                     driver::drive(control.clone(), thread_id.clone(), slot.clone()).await
                 {
                     if error.is_storage_failure() {
-                        control.fail_storage(error.sqlite_primary_code).await;
+                        control.fail_storage(error.sqlite_primary_code()).await;
                     }
                     control.publish_event(EngineEvent::Error {
                         thread_id: thread_id.clone(),
@@ -1987,7 +1984,7 @@ impl Control {
         if let Err(error) = &result
             && error.is_storage_failure()
         {
-            self.fail_storage(error.sqlite_primary_code).await;
+            self.fail_storage(error.sqlite_primary_code()).await;
         }
         self.begin_shutdown();
         result
