@@ -1226,3 +1226,8 @@ CREATE INDEX status_turn_activity ON turn(state,status_activity_key DESC,id);
 CREATE INDEX status_turn_source ON turn(state,status_source_key DESC);
 INSERT INTO schema_migration(version,name) VALUES(95,'0095_status_candidate_indexes');
 PRAGMA user_version=95;
+
+CREATE INDEX activity_conversation_attempt ON model_attempt(turn_id,generation) WHERE kind='conversation';
+
+INSERT INTO schema_migration(version,name) VALUES(96,'next_activity_conversation_attempt');
+PRAGMA user_version=96;

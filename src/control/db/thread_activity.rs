@@ -33,7 +33,7 @@ type SavedAttempt = (
     Option<String>,
 );
 
-const CURRENT_CONVERSATION_ATTEMPT: &str = "SELECT id,state,CASE WHEN ?2 AND json_valid(error_json) THEN json_extract(error_json,'$.error') ELSE NULL END,CASE WHEN json_valid(error_json) THEN json_extract(error_json,'$.automatic_retry') ELSE NULL END,CASE WHEN json_valid(error_json) THEN CASE WHEN json_type(error_json,'$.automatic_retry_exhausted')='object' THEN json_extract(error_json,'$.automatic_retry_exhausted') ELSE NULL END ELSE NULL END,substr(started_at,1,128) FROM model_attempt WHERE turn_id=?1 AND generation=?3 AND kind='conversation' ORDER BY started_at DESC, rowid DESC LIMIT 1";
+const CURRENT_CONVERSATION_ATTEMPT: &str = "SELECT id,state,CASE WHEN ?2 AND json_valid(error_json) THEN json_extract(error_json,'$.error') ELSE NULL END,CASE WHEN json_valid(error_json) THEN json_extract(error_json,'$.automatic_retry') ELSE NULL END,CASE WHEN json_valid(error_json) THEN CASE WHEN json_type(error_json,'$.automatic_retry_exhausted')='object' THEN json_extract(error_json,'$.automatic_retry_exhausted') ELSE NULL END ELSE NULL END,substr(started_at,1,128) FROM model_attempt INDEXED BY activity_conversation_attempt WHERE turn_id=?1 AND generation=?3 AND kind='conversation' ORDER BY started_at DESC, rowid DESC LIMIT 1";
 
 // Search only the latest 256 attempts in this Turn. The indexed reverse walk
 // never loads full result_json into Rust, and only integer facts leave SQLite.
@@ -358,19 +358,6 @@ mod tests {
             INSERT INTO run(id,thread_id,state,created_at)VALUES('old','t','completed','2020-01-01T00:00:00Z'),('r','t','live','2020-01-02T00:00:00Z');
             INSERT INTO turn(id,thread_id,run_id,state,generation,created_at)VALUES('u','t','r','running',3,'2020-01-02T00:00:00Z');
             INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation','t','a','u',3,0,'p','m',0,'inflight','{}','2020-01-02T00:00:00Z');").unwrap();
-        let mut plan = db
-            .prepare(&format!(
-                "EXPLAIN QUERY PLAN {CURRENT_CONVERSATION_ATTEMPT}"
-            ))
-            .unwrap();
-        for row in plan
-            .query_map(rusqlite::params!["u", false, 3], |row| {
-                row.get::<_, String>(3)
-            })
-            .unwrap()
-        {
-            eprintln!("current conversation attempt plan: {}", row.unwrap());
-        }
         let activity = read(&db, "t").unwrap().unwrap();
         assert_eq!(activity.run.run_id, "r");
         assert_eq!(activity.run.state, RunState::Live);
