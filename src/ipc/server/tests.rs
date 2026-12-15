@@ -879,7 +879,7 @@ async fn permanent_listener_failure_stops_serve_and_retires_its_database() {
         .collect::<Vec<_>>();
     assert!(
         elapsed.windows(2).all(|pair| pair[0] <= pair[1]),
-        "non-monotonic caller elapsed time in {scope}: {elapsed:?}"
+        "non-monotonic caller elapsed time in owner shutdown: {elapsed:?}"
     );
     assert!(
         traces
