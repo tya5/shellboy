@@ -133,8 +133,12 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
   after the point. The deepest lineage member among them is followed and shows
   the viewed Thread's own last request; the others show their tip's last request
   (the bounded 256-row search). It projects identity and excerpt only and never
-  reads the family, so it has no family cap. Markers are cosmetic: a failed read
-  leaves the ordinary rows.
+  reads the family. History observation admits these inline facts only within
+  its existing work bound: a group is admitted whole when the stored count at
+  its key fits the remaining `INLINE_MARKER_THREADS` (256, the bound the family
+  read had) and is otherwise omitted, so a popular fork point costs one scalar
+  read. Membership is never cut; the full set stays with `thread branches`.
+  Markers are cosmetic: a failed or omitted read leaves the ordinary rows.
 - **Deleted parents.** A child of a deleted parent is a family root without a
   divergence; deleted children are not listed. Deleting a branch child does not
   change the parent.

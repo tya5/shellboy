@@ -571,10 +571,19 @@ pub struct Marker {
     pub current: usize,
 }
 
-/// Markers for the nodes of `thread`'s path that appear in `nodes`.
+/// Threads one History observation hydrates for its inline markers: the work
+/// bound the observation already had when it read a family of at most
+/// [`FAMILY_LIMIT`] members. Each costs one bounded last-request search and at
+/// most `EXCERPT_CHARS` characters in the frame.
+pub const INLINE_MARKER_THREADS: usize = FAMILY_LIMIT;
+
+/// Inline markers for the nodes of `thread`'s path that appear in `nodes`.
 ///
-/// Divergence points come from lookups alone; the tip scan, JSON parse and run
-/// and prune flags are read only for the Threads of a point that is on the page.
+/// A group is admitted whole or not at all: its size is the stored count at
+/// its (owner, node) key, read before any member is enumerated, and a group
+/// that does not fit the remaining [`INLINE_MARKER_THREADS`] is omitted.
+/// Markers are optional facts, so the ordinary rows never depend on them; the
+/// uncapped membership stays with `thread branches`.
 pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Marker>, ApiError> {
     live_thread(db, thread)?.ok_or_else(not_found)?;
     // The viewed lineage, nearest first: the viewed Thread and its live
@@ -590,6 +599,9 @@ pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Ma
             _ => break,
         }
     }
+    let mut stored = db
+        .prepare_cached("SELECT children FROM branch_mark WHERE thread_id=?1 AND node_id=?2")
+        .map_err(sql_error)?;
     let mut leaving = db
         .prepare_cached(
             "SELECT thread_id,ordinal FROM thread_divergence WHERE parent_thread_id=?1 AND node_id=?2 ORDER BY thread_id",
@@ -603,7 +615,8 @@ pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Ma
             None
         })
     };
-    let viewed_request = tip_request(thread)?;
+    let mut viewed_request = None;
+    let mut admitted = 0usize;
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for node in nodes {
@@ -613,6 +626,18 @@ pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Ma
         // One group per lineage member that has children leaving it here:
         // the members of its (owner, node) key in the divergence relation.
         for owner in &chain {
+            let children: Option<i64> = stored
+                .query_row(params![owner, node], |r| r.get(0))
+                .optional()
+                .map_err(sql_error)?;
+            let size = match children {
+                Some(children) if children > 0 => children as usize + 1,
+                _ => continue,
+            };
+            if admitted + size > INLINE_MARKER_THREADS {
+                continue;
+            }
+            admitted += size;
             let children = leaving
                 .query_map(params![owner, node], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
@@ -655,7 +680,10 @@ pub fn markers(db: &Connection, thread: &str, nodes: &[String]) -> Result<Vec<Ma
             for (position, (_, id)) in keyed.iter().enumerate() {
                 // The followed alternative shows the viewed Thread's own last request.
                 let excerpt = if position == current {
-                    viewed_request.clone()
+                    if viewed_request.is_none() {
+                        viewed_request = Some(tip_request(thread)?);
+                    }
+                    viewed_request.clone().flatten()
                 } else {
                     tip_request(id)?
                 };
