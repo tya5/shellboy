@@ -2406,51 +2406,6 @@ async fn an_active_run_keeps_its_request_settings_after_reload() {
 }
 
 #[tokio::test]
-async fn retry_selects_backend_instructions_from_the_frozen_turn_layers() {
-    let (_root, owner, control, accepted) = fixture_with_config(
-        "http://127.0.0.1:1",
-        "\n[connections.native]\nkind='agent'\nhandler.command=['unused-fixture']\n",
-    )
-    .await;
-    let model = ready(&control, &accepted).await;
-    std::fs::write(&model.agents, "frozen project instructions").unwrap();
-    let original = turn_instructions(&control, &model).await.unwrap().unwrap();
-    std::fs::write(&model.agents, "different project instructions").unwrap();
-    let thread = model.thread.clone();
-    control
-        .store
-        .database
-        .call(move |db| {
-            db.execute(
-                "UPDATE thread SET profile_id='native' WHERE id=?1",
-                [thread],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let agent = ready(&control, &accepted).await;
-    assert_eq!(agent.turn, model.turn);
-    let effective = turn_instructions(&control, &agent).await.unwrap().unwrap();
-    assert_ne!(effective.preamble, original.preamble);
-    assert_eq!(
-        effective.preamble.as_deref(),
-        Some(super::request::NATIVE_AGENT_PREAMBLE)
-    );
-    assert_eq!(effective.local, original.local);
-    assert_eq!(effective.local_hash, original.local_hash);
-    let turn = agent.turn.clone();
-    let saved = control.store.database.call(move |db| {
-        Ok(db.query_row(
-            "SELECT s.body,s.content_hash FROM turn t JOIN instruction_snapshot s ON s.id=t.instruction_snapshot_id WHERE t.id=?1",
-            [turn], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )?)
-    }).await.unwrap();
-    assert_eq!(saved, effective.encode());
-    close(control, owner).await;
-}
-
-#[tokio::test]
 async fn extra_instructions_raw_json_and_saved_raw_snapshot_never_become_internal_bundles() {
     for body in [
         r#"{"shellboy_instruction_bundle_v1":true,"local":"must remain literal JSON"}"#,

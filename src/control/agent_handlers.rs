@@ -1439,11 +1439,16 @@ mod tests {
         let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
             return;
         };
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
         let key = HandlerKey {
-            connection: "fixture".into(),
+            connection: if data.join("backend-switch-fixture").is_file() {
+                "native"
+            } else {
+                "fixture"
+            }
+            .into(),
             token,
         };
-        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
         let diagnostic = data.join("turn-child-panic.txt");
         std::panic::set_hook(Box::new(move |failure| {
             let _ = std::fs::write(&diagnostic, failure.to_string());
@@ -1467,6 +1472,27 @@ mod tests {
                     let texts = input
                         .iter()
                         .filter_map(|item| item.pointer("/content/0/text").and_then(Value::as_str));
+                    if texts.clone().any(|text| text == "backend switch witness") {
+                        std::fs::write(data.join("backend-switch-grant.json"), grant.to_string())
+                            .unwrap();
+                        let finished = invoke(
+                            Command::AgentTurnFinish(FinishArgs {
+                                handler: key.clone(),
+                                attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                                outcome: Outcome::Completed,
+                                backend_session: None,
+                                usage: None,
+                                failure_reason: None,
+                                reported_selection: None,
+                                session_started_fresh: false,
+                            }),
+                            None,
+                        )
+                        .await
+                        .unwrap();
+                        assert!(finished.ok, "{:?}", finished.error);
+                        return;
+                    }
                     match prompt {
                         0 => {
                             assert!(texts.clone().any(|text| text == "fixture input"));
@@ -1776,6 +1802,77 @@ mod tests {
                     );
                 }
             });
+    }
+
+    #[tokio::test]
+    async fn recovery_retry_records_the_head_delivered_to_each_backend() {
+        use super::super::model_fixture::{fixture_with_settings, incoming, rpc};
+        crate::test_watchdog::watchdog("backend switch Recovery retry", async {
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(), "--exact".into(), "control::agent_handlers::tests::turn_child".into()];
+            let extra = format!("[connections.native]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap());
+            let (root, owner, control, mut requests, serving) = fixture_with_settings(&extra).await;
+            let data = root.path().join("data");
+            std::fs::write(data.join("backend-switch-fixture"), "").unwrap();
+            let agents = root.path().join("AGENTS.md");
+            std::fs::write(&agents, "frozen project guidance").unwrap();
+            let (send, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, send).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let thread = rpc(&control, Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: Some("AGENTS.md".into()), connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            })).await["thread_id"].as_str().unwrap().to_owned();
+            let sent = rpc(&control, Command::MessageSend(crate::protocol::MessageSendArgs {
+                max_model_requests: None, resume_recovery: false, human: true, sender_label: None,
+                deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "backend switch witness".into(),
+            })).await;
+            let run = sent["run_id"].as_str().unwrap().to_owned();
+            let wait = || Command::Wait(crate::protocol::WaitArgs {
+                conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.clone() }],
+                timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
+            });
+            let (model_request, response) = incoming(&mut requests).await;
+            assert!(model_request.to_string().contains("frozen project guidance"));
+            response.send(json!({"id":"failed", "status":"failed", "error":{"code":"invalid_request_error","message":"fixture failure"}, "output":[]})).unwrap();
+            assert_eq!(rpc(&control, wait()).await["status"], "recovery_wait");
+            std::fs::write(&agents, "changed project guidance").unwrap();
+            rpc(&control, Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                thread_id: Some(thread.clone()), connection: Some("native".into()), ..Default::default()
+            }))).await;
+            rpc(&control, Command::RunRetry(crate::protocol::RunRetryArgs::exact(run.clone()))).await;
+            rpc(&control, wait()).await;
+            let grant: Value = serde_json::from_slice(&std::fs::read(data.join("backend-switch-grant.json")).unwrap()).unwrap();
+            assert_eq!(grant["turn_id"], sent["turn_id"]);
+            assert_eq!(grant["instructions"]["local"], "frozen project guidance");
+            let preamble = grant["instructions"]["preamble"].as_str().unwrap();
+            assert!(preamble.contains("shellboy message reply"));
+            assert!(preamble.contains("answer_schema"));
+            for excluded in ["shell function", "execution_id", "background:true"] {
+                assert!(!preamble.contains(excluded));
+            }
+            let turn = grant["turn_id"].as_str().unwrap().to_owned();
+            let heads = owner.db.call(move |db| {
+                let mut read = db.prepare("SELECT a.id,s.body,s.content_hash FROM model_attempt a JOIN instruction_snapshot s ON s.id=json_extract(a.input_manifest_json,'$.instruction_snapshot_id') WHERE a.turn_id=?1 ORDER BY a.rowid")?;
+                Ok(read.query_map([turn], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?)
+            }).await.unwrap();
+            let [(model_id, model_body, model_hash), (agent_id, agent_body, agent_hash)] = heads.as_slice() else { panic!("expected model and agent attempts") };
+            assert_eq!(grant["attempt_id"], agent_id.as_str());
+            let recorded = crate::instructions::CapturedHead::decode(agent_body.clone(), agent_hash, true).unwrap();
+            assert_eq!(grant["instructions"], json!(recorded));
+            assert_eq!(recorded.encode(), (agent_body.clone(), agent_hash.clone()));
+            let prior = crate::instructions::CapturedHead::decode(model_body.clone(), model_hash, true).unwrap();
+            assert!(prior.preamble.unwrap().contains("shell function"));
+            let inspected = crate::request_inspect::execute(crate::request_inspect::RequestOptions {
+                thread_id: thread, attempt_id: Some(model_id.clone()), compare_attempt_id: None, body: true,
+            }, Some(root.path().join("config.toml")), Some(data), root.path()).await;
+            assert_eq!(inspected["ok"], true, "{inspected}");
+            assert!(inspected.to_string().contains("shell function"));
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+            serving.abort();
+        }).await;
     }
 
     #[tokio::test]

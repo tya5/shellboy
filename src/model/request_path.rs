@@ -456,7 +456,18 @@ pub(crate) fn admit_attempt(
     row: AttemptAdmission,
 ) -> Result<(), StorageError> {
     let scope = row.scope;
-    db.execute("INSERT INTO model_attempt(id,kind,thread_id,turn_id,generation,selection_revision,profile_id,model_id,effort,reasoning_epoch,state,input_manifest_json,started_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'inflight',?11,?12)", rusqlite::params![id,scope.kind.key(),scope.thread,scope.turn,scope.generation,scope.selection_revision,row.profile,row.model,row.effort,scope.reasoning_epoch,row.manifest.to_string(),row.started_at])?;
+    let mut manifest = row.manifest;
+    if let Some(turn) = &scope.turn {
+        let snapshot: Option<String> = db.query_row(
+            "SELECT instruction_snapshot_id FROM turn WHERE id=?1",
+            [turn],
+            |r| r.get(0),
+        )?;
+        if let Some(snapshot) = snapshot {
+            manifest["instruction_snapshot_id"] = serde_json::json!(snapshot);
+        }
+    }
+    db.execute("INSERT INTO model_attempt(id,kind,thread_id,turn_id,generation,selection_revision,profile_id,model_id,effort,reasoning_epoch,state,input_manifest_json,started_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'inflight',?11,?12)", rusqlite::params![id,scope.kind.key(),scope.thread,scope.turn,scope.generation,scope.selection_revision,row.profile,row.model,row.effort,scope.reasoning_epoch,manifest.to_string(),row.started_at])?;
     Ok(())
 }
 

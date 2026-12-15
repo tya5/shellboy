@@ -203,7 +203,7 @@ fn receipts_step(
 }
 
 /// Turns with an unchanged observation share one immutable instruction
-/// snapshot, so a row is garbage only when no Turn references it. The DELETE
+/// snapshot. A row is garbage only when neither a Turn nor an attempt references it. The DELETE
 /// rechecks that in this transaction; the finite rowid horizon bounds the pass.
 fn instructions_step(
     tx: &Transaction<'_>,
@@ -217,7 +217,7 @@ fn instructions_step(
         .query_map(params![progress.last_rowid, progress.instruction_horizon, batch as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))).map_err(sql_error)?
         .collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
     let mut delete = tx
-        .prepare_cached("DELETE FROM instruction_snapshot WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM turn WHERE instruction_snapshot_id=?1)")
+        .prepare_cached("DELETE FROM instruction_snapshot WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM turn WHERE instruction_snapshot_id=?1) AND NOT EXISTS(SELECT 1 FROM model_attempt WHERE json_extract(input_manifest_json,'$.instruction_snapshot_id')=?1)")
         .map_err(sql_error)?;
     for (rowid, id, bytes) in &rows {
         // A single over-budget delete is retained for this pass.
