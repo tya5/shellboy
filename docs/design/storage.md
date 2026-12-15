@@ -556,6 +556,12 @@ schema v2 (`0002_gc_indexes.sql`) はreceipt→message、replacement→output、
 操作エラーでclosureが戻る場合も開いたtransactionはrollbackし、workerは後続操作を受けられる。
 これは新たな永続型・schema・公開wireの追加ではなく、既存の操作結果を失わない内部transportである。
 
+### Proposed for #689: SQLite failure disposition (not implemented)
+
+`SQLITE_FULL`, `SQLITE_BUSY`, `SQLITE_LOCKED`, and `SQLITE_INTERRUPT` describe the SQLite failure, not whether an operation committed, produced an external effect, or is safe to repeat. The proactive low-space gate refuses new work; clearing it conveys nothing about an already failed operation. The writer owns cleanup: a failed cleanup `ROLLBACK` always latches the owner, regardless of either SQLite code. After successful cleanup, the operation owner decides whether to continue, wait for an existing independent trigger, or latch based on the committed phase and any outstanding effects. Do not retry merely because of a code, a failed pass, or an unresolved receipt.
+
+The [caller dispositions](../development/issue-689-storage-code-dispositions.md) specify those boundaries. In particular, the schedule owner must settle a committed occurrence through its existing terminal path or latch; the compaction queue owner must preserve a safely aborted take without treating it as a normal drain. #546 records the code without changing latching. This proposal does not change current behavior.
+
 ### Schema v5（P3）
 
 `0005_origin_credentials` は既存receipt/runtime intent/deliveryのoriginまたはsender JSONから既知の `token` fieldを除き、未完了wait metadataの `caller.token` も除く。識別子、operation fingerprint、保存結果、履歴payloadとshell原文は変更しない。JSON形式が壊れた旧metadataは保持して起動時の無関係なJSONエラーを避ける。migrationはDB worker上の単一transactionで適用し、schema version/ledgerを更新する。read-only RAG adapterも同ledgerを照合する。新規の型・表・event・worker・依存は増やさない。
