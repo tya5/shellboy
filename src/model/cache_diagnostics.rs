@@ -148,7 +148,7 @@ mod bounded_comparison_tests {
 
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','now');").unwrap();
         db
     }

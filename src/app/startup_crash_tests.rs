@@ -69,12 +69,10 @@ fn fixture() -> tempfile::TempDir {
     std::fs::write(root.path().join("config.toml"), "").unwrap();
     let data = root.path().join("data");
     let _lock = OwnerLock::acquire(&data).unwrap();
-    let mut db = Connection::open(data.join("shellboy.db")).unwrap();
+    let db = Connection::open(data.join("shellboy.db")).unwrap();
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
         .unwrap();
-    let tx = db.transaction().unwrap();
-    tx.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
-    tx.commit().unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     root
 }
 

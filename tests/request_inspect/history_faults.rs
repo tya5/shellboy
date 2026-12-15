@@ -24,13 +24,7 @@ async fn diagnosis_284_active_incomplete_and_settled_corrupt_groups() {
     )
     .unwrap();
     let template = root.path().join("blank.db");
-    rusqlite::Connection::open(&template)
-        .unwrap()
-        .execute_batch(include_str!(concat!(
-            env!("SHELLBOY_SCHEMA_DIR"),
-            "/current.sql"
-        )))
-        .unwrap();
+    shellboy::storage::bootstrap_current(&rusqlite::Connection::open(&template).unwrap()).unwrap();
     let path = data.join("shellboy.db");
     for (case, run_state, turn_state, group_state, result_ids) in [
         ("active_missing", "live", "running", "running", vec![]),

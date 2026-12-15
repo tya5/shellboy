@@ -2240,7 +2240,7 @@ mod reply_received_tests {
     #[test]
     fn pending_reply_has_no_deadline_and_all_terminal_reasons_satisfy() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/a','p','m','0'); INSERT INTO node(id,kind,created_at,payload_json)VALUES('m','user','0','{}'); INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json)VALUES('m','op','{}','t','m','held','0','{\"expect_reply\":true,\"reply\":{\"state\":\"pending\"}}');").unwrap();
         let args = WaitArgs {
             conditions: vec![WaitCondition::ReplyReceived {

@@ -167,10 +167,10 @@ mod tests {
     }
 
     fn initialize_current(db: &Connection) {
+        crate::storage::bootstrap_current(db).unwrap();
         // Deliberately isolate accounting from FK graph setup; real GC/Store
         // integration tests exercise the enabled-FK mutation paths separately.
         db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
     }
 
     fn layer_source(text: &str) -> String {

@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn audit_blob_reads_only_the_requested_range_and_preserves_utf8_boundaries() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         let payload = format!("\"{}\u{754c}tail\"", "a".repeat(2_000_000));
         db.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES('n','incomplete_response','t',?1)", [&payload]).unwrap();
         let rowid = db.last_insert_rowid();

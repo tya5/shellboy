@@ -197,11 +197,7 @@ mod tests {
         for full_schema in [false, true] {
             let db = rusqlite::Connection::open_in_memory().unwrap();
             if full_schema {
-                db.execute_batch(include_str!(concat!(
-                    env!("SHELLBOY_SCHEMA_DIR"),
-                    "/current.sql"
-                )))
-                .unwrap();
+                crate::storage::bootstrap_current(&db).unwrap();
                 db.execute_batch("PRAGMA foreign_keys=OFF; DROP INDEX node_notification_event; ALTER TABLE node DROP COLUMN notification_event_id; ALTER TABLE event DROP COLUMN semantic_json; DROP INDEX receipt_reply_node_lookup; DROP INDEX IF EXISTS attachment_page_order; DELETE FROM schema_migration WHERE version>=41; PRAGMA user_version=40;").unwrap();
             } else {
                 db.execute_batch("CREATE TABLE schema_migration(version INTEGER PRIMARY KEY,name TEXT); CREATE TABLE receipt(id TEXT PRIMARY KEY,target_thread_id TEXT,message_node_id TEXT,result_json TEXT); CREATE INDEX receipt_reply_pending ON receipt(target_thread_id) WHERE json_extract(result_json,'$.reply.state') IN ('pending','awaiting_own_ask');").unwrap();

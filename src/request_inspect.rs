@@ -762,7 +762,7 @@ mod cache_lookup_gate_tests {
     #[test]
     fn disabled_cache_diagnostics_next_inspection_never_prepares_the_index_lookup() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','completed','now'); DROP INDEX attempts_completed_scope;").unwrap();
         let mut config = Config::default();
         config

@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn pruned_reverse_edges_charge_the_qualification_budget() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO node(id,kind,created_at) VALUES('source','user','t'),('out','summary','t');
             INSERT INTO replacement VALUES('r','out','key','1','1','pruned','t');
             INSERT INTO replacement_source VALUES('r',0,'source',0,NULL);").unwrap();
@@ -292,7 +292,7 @@ mod tests {
     #[test]
     fn preview_charges_distinct_receipt_holders_once() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(r#"INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,deleted_at) VALUES
             ('live','/','','p','m','now',NULL),('deleted','/','','p','m','now','now');
             INSERT INTO node(id,kind,created_at) VALUES ('duplicate-node','user','now'),('message','user','now'),('c341ea65-0f37-4bcc-883a-06acc79da2d7','user','now');

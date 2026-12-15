@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn artifact_list_seeks_across_equal_update_times() {
     let mut db = rusqlite::Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     let tx = db.transaction().unwrap();
     tx.execute_batch(
         "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
@@ -64,7 +64,7 @@ fn artifact_list_seeks_across_equal_update_times() {
 #[test]
 fn artifact_scheme_pages_resume_after_bounded_filtered_candidates() {
     let mut db = Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     let tx = db.transaction().unwrap();
     tx.execute_batch(
         "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,archived_at)
@@ -110,7 +110,7 @@ fn artifact_scheme_pages_resume_after_bounded_filtered_candidates() {
 #[test]
 fn owner_artifact_pages_keep_creation_order_when_an_older_artifact_is_updated() {
     let mut db = Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     let tx = db.transaction().unwrap();
     tx.execute_batch(
         "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)

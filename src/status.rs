@@ -1079,7 +1079,7 @@ mod response_node_tests {
         let recent = ["recent-00001", "recent-00002"];
         for (name, mut args) in candidate_cases() {
             let db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             let terminal = name != "default";
             seed_candidates(&db, 2, "recent", "2026-11-25T00:00:00Z", terminal);
             let expected = if name == "ended-after" {
@@ -1120,7 +1120,7 @@ mod response_node_tests {
         const OLD: &str = "2026-11-23T00:00:00Z";
         for (name, args) in candidate_cases() {
             let db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             // Do not combine independent residual predicates here (#662).
             let terminal = name != "default";
             seed_candidates(&db, 32, "recent", RECENT, terminal);
@@ -1185,7 +1185,7 @@ mod response_node_tests {
     #[test]
     fn activity_counts_are_independent_of_the_work_page_and_disclose_caps() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(&format!(r#"
             WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<{})
             INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)
@@ -1231,7 +1231,7 @@ mod response_node_tests {
     #[test]
     fn ended_after_only_pages_runs_strictly_after_the_cutoff() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(
             "INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)
             VALUES('t','Title','/','','p','m','2026-11-24T00:00:00Z');
@@ -1278,7 +1278,7 @@ mod response_node_tests {
     #[test]
     fn status_projects_only_the_returned_page_and_ignores_terminal_work_by_default() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','Title','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('live','t','live','2026-11-24T00:00:00.000000002Z'),('older','t','completed','2026-11-23T19:00:00.000000001-05:00');
             WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000)
@@ -1330,7 +1330,7 @@ mod response_node_tests {
     #[test]
     fn large_saved_warning_array_does_not_prevent_a_status_page() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
             VALUES('t','/','','p','m','2026-11-24T00:00:00Z');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','2026-11-24T00:00:00Z');").unwrap();
@@ -1376,7 +1376,7 @@ mod response_node_tests {
     #[test]
     fn default_status_page_ignores_terminal_history() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('current','/','','p','m','2026-11-24T00:00:00Z');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('pending','current','live','2026-11-24T00:00:00Z');").unwrap();
         let page = |args: &StatusArgs| {

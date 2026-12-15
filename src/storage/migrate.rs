@@ -381,7 +381,7 @@ fn fresh_and_upgraded_status_return_the_same_pages() {
     use crate::protocol::StatusArgs;
     use crate::status::snapshot;
     let fresh = Connection::open_in_memory().unwrap();
-    fresh.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&fresh).unwrap();
     let mut upgraded = crate::storage::historical_memory(69);
     for db in [&fresh, &upgraded] {
         db.execute_batch(

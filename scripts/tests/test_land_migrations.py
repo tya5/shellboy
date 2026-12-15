@@ -209,6 +209,19 @@ class LandMigrationTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT a.id,b.id FROM a JOIN b ON a.b_id=b.id AND b.a_id=a.id').fetchall(),
                              [(1, 7)])
 
+    def test_fresh_body_can_read_but_not_change_fk_policy(self):
+        self.migration('read_fk', 'PRAGMA foreign_keys; PRAGMA defer_foreign_keys; CREATE TABLE probe(x);')
+        self.commit('read-only FK pragmas')
+        result = self.land()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.git('branch', 'with_probe')
+        self.migration('change_fk', 'PRAGMA defer_foreign_keys=ON;')
+        self.commit('attempt to change the bootstrap FK policy')
+        before = self.git('rev-parse', 'HEAD')
+        self.assertNotEqual(self.land('with_probe').returncode, 0)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), before)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+
     def test_authored_immediate_fk_violation_is_not_reordered(self):
         self.migration('out_of_order', 'CREATE TABLE parent(id INTEGER PRIMARY KEY);'
                        'CREATE TABLE child(parent_id REFERENCES parent(id));'

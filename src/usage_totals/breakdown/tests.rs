@@ -6,7 +6,7 @@ fn read(db: &Connection, args: &UsageGetArgs, instance: &str) -> Result<Value, A
 
 fn fixture() -> Connection {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     for id in ["t1", "t2", "deleted"] {
         db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES(?1,'/','','p','m','now')", [id]).unwrap();
         db.execute(

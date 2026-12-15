@@ -4,7 +4,7 @@ use serde_json::json;
 
 fn fixture() -> Connection {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','p','m','now'),('other','/','','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','2026-10-25T00:00:00Z'),('other-run','other','completed','2026-10-25T00:00:00Z'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','completed','2026-10-25T00:00:00Z'),('new','t','r','completed','2026-10-25T00:00:10Z'),('future-turn','t','r','completed','2026-10-25T00:00:30Z'),('other-u','other','other-run','completed','2026-10-25T00:00:00Z');").unwrap();
     let error = |message: &str| {
         json!({"error":{"kind":"provider","message":message,"status":500}}).to_string()

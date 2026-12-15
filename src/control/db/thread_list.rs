@@ -710,7 +710,7 @@ mod tests {
     #[test]
     fn exact_thread_list_returns_existing_summaries_without_paging() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at,archived_at,deleted_at) VALUES
             ('wanted','Wanted','/','','p','m','1','2',NULL),
             ('other','Other','/','','p','m','3',NULL,NULL),
@@ -760,7 +760,7 @@ mod tests {
     fn search_misses_do_not_read_summary_columns_and_continue_to_a_match() {
         use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<450)
             INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)
             SELECT printf('t%06d',i),CASE WHEN i=250 THEN 'An exact Needle' ELSE 'Other' END,'/','','p','m','2026-11-24T00:00:00Z' FROM n;").unwrap();
@@ -809,7 +809,7 @@ mod tests {
         let archive = fixture_cwd("archive");
         let measure = |growth| {
             let db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch(&format!("
                 WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<=500+{growth})
                 INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at,archived_at)
@@ -880,7 +880,7 @@ mod tests {
     fn excerpt_distinguishes_exhausted_history_from_an_unread_prefix() {
         let measure = |count| {
             let db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch(&format!("
                 CREATE TEMP TABLE fixture AS WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<{count}) SELECT i,printf('n%06d',i) id FROM n;
                 INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','Title','/','','p','m','now');
@@ -913,7 +913,7 @@ mod tests {
     fn sparse_state_page_continues_without_scanning_all_threads() {
         let measure = |num_threads| {
             let db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch(&format!("
                 WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<{num_threads})
                 INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)

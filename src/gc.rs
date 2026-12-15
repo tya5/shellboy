@@ -2176,7 +2176,7 @@ mod tests {
 
     fn fixture(live: usize, deleted: usize, jobs: usize, chunks: usize) -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         let tx = db.unchecked_transaction().unwrap();
         tx.execute("INSERT INTO index_space(id,profile_id,model_id,dimension,splitter_version,state,vec_table_name)VALUES('s','p','m',4,'v','active','vec_s')",[]).unwrap();
         let payload = format!("{{\"text\":\"{}\"}}", "x".repeat(1000));

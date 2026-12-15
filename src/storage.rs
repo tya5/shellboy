@@ -91,8 +91,7 @@ pub use vacuum::vacuum;
 #[path = "storage/migration_startup_tests.rs"]
 mod migration_startup_tests;
 pub(crate) mod statement_observation;
-pub(crate) const CURRENT_SCHEMA: &str =
-    include_str!(concat!(env!("SHELLBOY_SCHEMA_DIR"), "/current.sql"));
+const CURRENT_SCHEMA: &str = include_str!(concat!(env!("SHELLBOY_SCHEMA_DIR"), "/current.sql"));
 #[cfg(test)]
 pub(crate) use schema42_test_fixture::{build_historical_schema, copy_schema_snapshot};
 
@@ -2430,6 +2429,16 @@ fn open_connection(
     })
 }
 
+/// Install the current schema on an empty connection in one bootstrap transaction.
+#[doc(hidden)]
+pub fn bootstrap_current(connection: &Connection) -> Result<(), StorageError> {
+    let transaction =
+        rusqlite::Transaction::new_unchecked(connection, rusqlite::TransactionBehavior::Immediate)?;
+    transaction.execute_batch(CURRENT_SCHEMA)?;
+    transaction.commit()?;
+    Ok(())
+}
+
 // READ_ONLY omits SQLite CHECK expressions. Keep them while fencing SQL
 // writes and the implicit last-close WAL checkpoint during admission.
 fn begin_integrity_preflight(connection: &Connection) -> Result<(), StorageError> {
@@ -2537,13 +2546,7 @@ fn open_at_startup(
             &mut connection,
             publisher.clone(),
             Unit::SqliteProgressCallbacks,
-            |connection| {
-                let transaction = connection
-                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                transaction.execute_batch(CURRENT_SCHEMA)?;
-                transaction.commit()?;
-                Ok::<_, StorageError>(())
-            },
+            |connection| bootstrap_current(connection),
         )?;
         SCHEMA_VERSION
     } else {
@@ -2752,7 +2755,7 @@ mod schema_validation_tests {
     #[test]
     fn current_bootstrap_and_validation_do_not_depend_on_upgrade_module() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         assert_eq!(validate_schema(&db).unwrap(), SCHEMA_VERSION);
         let db = historical_memory(9);
         assert!(

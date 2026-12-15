@@ -2671,7 +2671,7 @@ mod tests {
     fn older_page_declares_a_textless_reply_without_the_rewritten_position() {
         use crate::history;
         let mut db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute(
             "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','/fixture','/fixture/AGENTS.md','fixture','model','now')",
             [],

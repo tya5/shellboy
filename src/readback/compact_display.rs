@@ -29,7 +29,7 @@ mod tests {
     use super::*;
     fn fixture(padding: usize) -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','p','m','now')",[]).unwrap();
         db.execute("INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,result_ref_json,created_at)VALUES('op','fixture','{}','hash','completed',?1,'2026-10-31T00:00:00Z')",
             [json!({"result":{"thread_id":"t","status":"queued","context_edit":{"action":"restore"}}}).to_string()]).unwrap();
@@ -173,7 +173,7 @@ mod outcome_tests {
     #[test]
     fn terminal_outcome_is_identical_in_canonical_and_display_and_quarantines_only_bad_fact() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','2026-11-01T00:00:00Z');
             INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','completed','2026-11-01T00:00:00Z');

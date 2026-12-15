@@ -4569,7 +4569,7 @@ mod thread_list_plan_tests {
     #[test]
     fn awaiting_human_legacy_excess_is_independent_read_and_readable() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('thread','','','p','m','now')", []).unwrap();
         for index in 0..1000 {
             let node = format!("node-{index}");
@@ -4616,7 +4616,7 @@ mod thread_list_plan_tests {
     #[test]
     fn awaiting_human_cursor_observes_receipt_state_churn_between_pages() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         for id in ["a", "b", "c"] {
             db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,created_at) VALUES(?1,'','','p','m','now',?2)", params![id, match id { "a" => "3", "b" => "2", _ => "1" }]).unwrap();
             let node = format!("n{id}");
@@ -4656,7 +4656,7 @@ mod thread_list_plan_tests {
     #[test]
     fn awaiting_human_oldest_is_minimum_created_at_and_unknown_when_saturated() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','','','p','m','now')", []).unwrap();
         for index in 0..17 {
             let node = format!("node-{index}");
@@ -4713,7 +4713,7 @@ mod thread_list_plan_tests {
     #[test]
     fn creation_pages_cross_ties_and_unknown_times_without_following_updates() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,created_at,archived_at) VALUES
             ('a','/','','p','m','9','2',NULL),('b','/','','p','m','1','2',NULL),
             ('c','/','','p','m','8','1','3'),('x','/','','p','m','7',NULL,NULL),
@@ -4764,7 +4764,7 @@ mod thread_list_plan_tests {
     fn creation_page_seek_returns_the_page_below_the_cursor() {
         let page = |count: u32| {
             let db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,created_at) VALUES('a','/','','p','m','0','2'),('older','/','','p','m','0','1')", []).unwrap();
             db.execute(
                 "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?1)
@@ -4807,7 +4807,7 @@ mod thread_list_plan_tests {
     fn page_tags_and_name_pages_read_by_key() {
         let measure = |unrelated: u32, members: u32| {
             let db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch(&format!(
                 "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<{unrelated})
                  INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
@@ -4842,7 +4842,7 @@ mod activity_list_tests {
     #[test]
     fn many_threads_keep_activity_paged_and_indexed() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<2000)
           INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)
           SELECT printf('t%04d',x),'Synthetic','/','','p','m','2026-10-29T00:00:00Z' FROM n;
@@ -4891,7 +4891,7 @@ mod activity_list_tests {
     #[test]
     fn list_and_footer_share_owned_background_and_finalization_projection() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at) VALUES('parent','Parent','/','','p','m','2026-10-29T00:00:00Z'),('child','Child','/','','p','m','2026-10-29T00:00:00Z');
           INSERT INTO run(id,thread_id,state,created_at) VALUES('r','parent','live','2026-10-29T00:00:00Z');
           INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','parent','r','completed','2026-10-29T00:00:00Z');
@@ -6381,7 +6381,7 @@ mod interrupted_message_assignment_tests {
     fn only_human_new_run_recovers_original_assigned_input() {
         for caller_kind in ["human", "parent", "foreign"] {
             let mut db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('parent','/','/a','p','m','0'),('foreign','/','/a','p','m','0'),('child','/','/a','p','m','0'); UPDATE thread SET parent_thread_id='parent' WHERE id='child'; INSERT INTO run(id,thread_id,state,created_at)VALUES('parent-run','parent','live','0'),('foreign-run','foreign','live','0'),('old','child','stopped','0'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('old-turn','child','old','stopped','0'); INSERT INTO node(id,turn_id,kind,created_at,payload_json)VALUES('input','old-turn','user','0','{}'); INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at)VALUES('input','operation','null','child','input','old','old-turn','held','0');").unwrap();
             let caller = (caller_kind != "human").then(|| Origin {
                 instance_id: "fixture".into(),
@@ -7805,7 +7805,7 @@ mod retry_tracking_diagnosis_287 {
             "no_attempt_failure",
         ] {
             let mut db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('thread','/','','synthetic','synthetic','before'); INSERT INTO run(id,thread_id,state,created_at)VALUES('run','thread','live','before'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('turn','thread','run','running','before');").unwrap();
             let old_error = ApiError::new(ErrorCode::InvalidState, "synthetic HTTP400 original");
             let tx = db.transaction().unwrap();

@@ -9,7 +9,7 @@ fn read_branches(db: &Connection, id: &str, args: &ThreadBranchesArgs) -> Result
 
 fn db() -> Connection {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&db).unwrap();
     db
 }
 fn thread(db: &Connection, id: &str, parent: Option<&str>, title: &str) {

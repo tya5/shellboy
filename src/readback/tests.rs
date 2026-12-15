@@ -4,7 +4,7 @@ fn shells(db: &Connection, a: &ShellListArgs) -> Result<Value, ApiError> {
 }
 fn db() -> Connection {
     let c = Connection::open_in_memory().unwrap();
-    c.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+    crate::storage::bootstrap_current(&c).unwrap();
     register(&c).unwrap();
     for t in ["t", "other"] {
         c.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES(?1,'/','','p','m','2026-10-31T00:00:00Z')",[t]).unwrap();

@@ -13,7 +13,7 @@ mod tests {
     #[test]
     fn saved_time_keys_match_the_cursor_key_bytes() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
         let invalid = vec![0xff; 12];
         for (index, saved) in [

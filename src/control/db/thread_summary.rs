@@ -464,7 +464,7 @@ mod tests {
     use shellboy_protocol::history_reply::RevisitSummary;
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','Stored title','/work','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now');
             INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','recovery_wait','now');").unwrap();
@@ -474,7 +474,7 @@ mod tests {
     fn summary_reads_the_latest_run_without_walking_older_runs() {
         let measure = |count| {
             let db = Connection::open_in_memory().unwrap();
-            db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch(&format!("
                 INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
                 INSERT INTO run(id,thread_id,state,created_at) VALUES('latest','t','failed','2');

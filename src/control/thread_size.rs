@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn thread_size_attributes_deleted_receipts_only_to_the_live_sender_that_retains_them() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(r#"INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,deleted_at) VALUES
             ('sender','/','','p','m','now',NULL),('other','/','','p','m','now',NULL),('deleted','/','','p','m','now','now');
             INSERT INTO node(id,kind,created_at,payload_json) VALUES('sent','user','now','[1]'),('saved','user','now','[42]'),('pending','user','now','[123]');
@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn thread_size_counts_distinct_shared_and_own_payloads_across_batches() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES
             ('t','/','','p','m','now'),('fork','/','','p','m','now'),('unrelated','/','','p','m','now');
             WITH RECURSIVE k(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM k WHERE i<512)

@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn window_bounds_candidate_rows_even_when_candidates_have_no_shell() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/a','','','t');
             INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','t');
             INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','t');

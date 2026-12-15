@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn completed_runs_are_acknowledged_by_exact_identity_without_sending_seen() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(
             "INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)
             VALUES('t','Title','/','','p','m','2026-11-24T00:00:00Z');
