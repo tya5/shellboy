@@ -1491,6 +1491,7 @@ pub fn remove_tx(
 pub fn qualify_prepared_tx(
     tx: &Transaction<'_>,
     prepared: &PreparedAttachments,
+    outputs: &mut crate::control::outputs::Batch,
 ) -> Result<i64, ApiError> {
     let revision: i64 = crate::history::selection_revision(
         tx,
@@ -1502,7 +1503,9 @@ pub fn qualify_prepared_tx(
         return Err(stale());
     }
     for id in &prepared.excluded_ids {
-        tx.execute("UPDATE attachment_selection SET state='excluded',reason='request raw-byte limit',revision=revision+1 WHERE thread_id=?1 AND attachment_id=?2 AND state='active' AND protected=0",params![prepared.thread_id,id]).map_err(sql_error)?;
+        if tx.execute("UPDATE attachment_selection SET state='excluded',reason='request raw-byte limit',revision=revision+1 WHERE thread_id=?1 AND attachment_id=?2 AND state='active' AND protected=0",params![prepared.thread_id,id]).map_err(sql_error)? > 0 {
+            outputs.attachment(&prepared.thread_id, id.clone());
+        }
     }
     if !prepared.excluded_ids.is_empty() {
         tx.execute("UPDATE thread SET selection_revision=selection_revision+1,revision=revision+1 WHERE id=?1",[&prepared.thread_id]).map_err(sql_error)?;

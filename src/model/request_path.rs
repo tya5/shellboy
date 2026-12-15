@@ -443,6 +443,7 @@ pub(crate) struct AttemptScope {
 }
 
 pub(crate) struct AttemptAdmission {
+    pub outputs: crate::control::outputs::Batch,
     pub scope: AttemptScope,
     pub profile: String,
     pub model: String,
@@ -696,16 +697,18 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                     row.manifest["output_limit"] = limit;
                 }
                 let reply_turn = row.scope.turn.clone();
+                let outputs = std::mem::take(&mut row.outputs);
                 admit_attempt(&tx, &saved, row)?;
                 if let Some(link) = link {
                     link(&tx, &saved)?;
                 }
-                let reply = reply_clock.zip(reply_id).zip(reply_run).zip(reply_turn)
+                let reply = reply_clock.as_ref().cloned().zip(reply_id).zip(reply_run).zip(reply_turn)
                     .map(|(((clock, id), run), turn)| {
                         let position = crate::history::next_reply_position(&tx, &reply_thread, preceding_reply_notices)?;
                         Ok::<_, StorageError>((clock, id, run, turn, position))
                     }).transpose()?;
                 tx.commit()?;
+                if let Some(clock) = reply_clock { clock.publish_outputs(db, &outputs); }
                 if let Some((clock, id, run, turn, position)) = reply {
                     clock.reserve_positioned_reply(&reply_thread, &run, &turn, &saved, id, Some((position, preceding_reply_notices)));
                 }
@@ -1074,6 +1077,7 @@ mod ownership_tests {
                 payload: self.1.clone(),
                 context: (),
                 admission: AttemptAdmission {
+                    outputs: Default::default(),
                     scope: AttemptScope {
                         kind,
                         thread: "thread".into(),
