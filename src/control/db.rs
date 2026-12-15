@@ -116,6 +116,7 @@ pub(crate) fn draft_send_fingerprint(
 
 #[derive(Debug, Clone, Default)]
 pub struct MutationResult {
+    pub(super) outputs: super::outputs::Batch,
     pub(super) named_requests: super::named_requests::Batch,
     pub(super) execution_threads: super::thread_execution::Effects,
     pub(super) wait_keys: Vec<super::wait::wakes::Key>,
@@ -1697,6 +1698,7 @@ impl Store {
                 None,
                 None,
                 &hold_threads,
+                Some(&result.outputs),
             );
             for thread in &result.deleted_threads {
                 self.change_clock.retire_thread_reply(thread);
@@ -1877,20 +1879,25 @@ impl Store {
             Command::ArtifactAdd(args) => {
                 let artifact = crate::artifacts::add(tx, args, now)?;
                 let thread = artifact.thread_id.clone();
+                let artifact_id = artifact.artifact_id.clone();
                 let mut result = MutationResult::value(artifact)?;
+                result.outputs.artifact(&thread, artifact_id);
                 result.changed_threads.push(thread);
                 Ok(result)
             }
             Command::ArtifactUpdate(args) => {
                 let artifact = crate::artifacts::update(tx, args, now)?;
                 let thread = artifact.thread_id.clone();
+                let artifact_id = artifact.artifact_id.clone();
                 let mut result = MutationResult::value(artifact)?;
+                result.outputs.artifact(&thread, artifact_id);
                 result.changed_threads.push(thread);
                 Ok(result)
             }
             Command::ArtifactRemove(args) => {
                 let thread = crate::artifacts::remove(tx, &args.artifact_id)?;
                 let mut result = MutationResult::value(json!({"accepted":true}))?;
+                result.outputs.artifact(&thread, args.artifact_id.clone());
                 result.changed_threads.push(thread);
                 Ok(result)
             }
@@ -2246,6 +2253,9 @@ impl Store {
                     removed: true,
                 })?;
                 if changed {
+                    result
+                        .outputs
+                        .attachment(&thread, args.attachment_id.clone());
                     result.revised_reply_thread = Some(thread.clone());
                     result.changed_threads.push(thread);
                 }
