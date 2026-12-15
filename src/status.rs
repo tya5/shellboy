@@ -1476,7 +1476,7 @@ mod response_node_tests {
     #[test]
     fn thread_next_bounds_rejected_keys_and_resumes_across_a_tie() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         seed_candidates(&db, 1, "selected", "2026-11-01T00:00:00Z", true);
         let insert = |id: &str, created: &str, ended: &str| {
             db.execute("INSERT INTO run(id,thread_id,state,created_at,ended_at) VALUES(?1,'selected-00001','completed',?2,?3)", params![id, created, ended]).unwrap();
