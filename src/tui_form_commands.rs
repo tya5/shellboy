@@ -635,7 +635,7 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
                     limit: form.number("limit")?,
                     cursor: form.optional("cursor")?,
                     revision: None,
-                    spans: None,
+                    range: None,
                 }))
             },
         ),

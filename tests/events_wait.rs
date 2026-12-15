@@ -1401,18 +1401,18 @@ async fn deleting_parent_publishes_the_surviving_child_whose_mark_is_removed() {
                 limit: 50,
                 cursor: None,
                 revision: Some(window["revision"].as_u64().unwrap()),
-                spans: Some(vec![shellboy::protocol::BranchMarkSpan {
+                range: Some(shellboy::protocol::BranchMarkRange {
                     first_ordinal: ordinal,
                     last_ordinal: ordinal,
-                }]),
+                }),
             }),
         )
         .await
         .unwrap()
     };
     let before = page().await;
-    assert_eq!(before["spans"][0]["marks"][0]["node_id"], anchor);
-    assert_eq!(before["spans"][0]["marks"][0]["role"], "fork");
+    assert_eq!(before["marks"][0]["node_id"], anchor);
+    assert_eq!(before["marks"][0]["role"], "fork");
     let at = baseline(&control).await;
     command(
         &control,
@@ -1430,7 +1430,7 @@ async fn deleting_parent_publishes_the_surviving_child_whose_mark_is_removed() {
         changed.contains(&parent) && changed.iter().any(|id| id == child),
         "{change}"
     );
-    assert_eq!(page().await["spans"][0]["marks"], json!([]));
+    assert_eq!(page().await["marks"], json!([]));
     close(control, owner, server).await;
 }
 

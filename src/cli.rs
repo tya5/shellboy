@@ -1691,17 +1691,17 @@ pub struct ThreadBranchesOptions {
     pub limit: u32,
     #[arg(long)]
     pub cursor: Option<String>,
-    /// History window revision (required with --span).
-    #[arg(long, requires = "spans", conflicts_with = "cursor")]
+    /// History window revision (required with --range).
+    #[arg(long, requires = "range", conflicts_with = "cursor")]
     pub revision: Option<u64>,
-    /// Inclusive History ordinal range FIRST:LAST; repeat for visible spans.
-    #[arg(long = "span", requires = "revision", value_parser = parse_branch_span)]
-    pub spans: Vec<wire::BranchMarkSpan>,
+    /// Inclusive History ordinal range FIRST:LAST for the viewport.
+    #[arg(long, requires = "revision", value_parser = parse_branch_range)]
+    pub range: Option<wire::BranchMarkRange>,
 }
-fn parse_branch_span(value: &str) -> Result<wire::BranchMarkSpan, String> {
+fn parse_branch_range(value: &str) -> Result<wire::BranchMarkRange, String> {
     let invalid = || "expected an inclusive ordinal range FIRST:LAST".to_owned();
     let (first, last) = value.split_once(':').ok_or_else(invalid)?;
-    Ok(wire::BranchMarkSpan {
+    Ok(wire::BranchMarkRange {
         first_ordinal: first.parse().map_err(|_| invalid())?,
         last_ordinal: last.parse().map_err(|_| invalid())?,
     })
@@ -2890,7 +2890,7 @@ impl Cli {
                     limit: a.limit,
                     cursor: a.cursor,
                     revision: a.revision,
-                    spans: (!a.spans.is_empty()).then_some(a.spans),
+                    range: a.range,
                 }),
                 ThreadCommand::Rewind(a) => C::ThreadRewind(wire::ThreadRewindArgs {
                     thread_id: a.thread_id,

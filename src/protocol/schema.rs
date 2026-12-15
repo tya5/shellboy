@@ -52,7 +52,7 @@ fn operation_result_schemas(
     result!("layer.remove", LayerResult);
     #[derive(schemars::JsonSchema)]
     #[serde(untagged)]
-    #[allow(dead_code)] // Schema-only union: `spans` selects the page marks form.
+    #[allow(dead_code)] // Schema-only union: `range` selects the page marks form.
     enum ThreadBranchesResult {
         Family(Box<crate::history::branches::BranchListResult>),
         PageMarks(crate::history::branches::PageMarks),

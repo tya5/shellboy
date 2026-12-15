@@ -402,29 +402,16 @@ impl ValidateArgument for ThreadBranchesArgs {
         if self.limit == 0 || self.limit > MAX_LIST_LIMIT {
             return Err(invalid("branch limit must be in 1..=200"));
         }
-        match (&self.spans, self.revision) {
+        match (&self.range, self.revision) {
             (None, None) => {}
-            (Some(spans), Some(_)) if self.cursor.is_none() => {
-                if spans.len() > MAX_LIST_LIMIT as usize {
-                    return Err(invalid("branch spans must name at most 200 rows"));
-                }
-                let total = spans.iter().try_fold(0u64, |sum, span| {
-                    sum.checked_add(
-                        span.last_ordinal
-                            .checked_sub(span.first_ordinal)?
-                            .checked_add(1)?,
-                    )
-                });
-                if !total.is_some_and(|total| total <= crate::history::branches::MAX_MARK_PATH_ROWS)
-                {
-                    return Err(invalid(
-                        "branch spans must be ordered and fit the total path row limit",
-                    ));
+            (Some(range), Some(_)) if self.cursor.is_none() => {
+                if range.first_ordinal > range.last_ordinal {
+                    return Err(invalid("branch range must be in ascending ordinal order"));
                 }
             }
             _ => {
                 return Err(invalid(
-                    "branch spans require a revision and cannot use a cursor",
+                    "branch range requires a revision and cannot use a cursor",
                 ));
             }
         }
