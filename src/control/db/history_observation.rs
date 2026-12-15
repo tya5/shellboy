@@ -8,13 +8,27 @@ use shellboy_protocol::history_reply::HistoryWindowCommittedAttempt;
 use shellboy_protocol::history_reply::HistoryWindowObservation;
 use shellboy_protocol::history_reply::HistoryWindowPending;
 use shellboy_protocol::history_reply::HistoryWindowPendingMessage;
-fn pin_saved_cut(
-    db: &Connection,
-    clock: &crate::control::change_clock::ChangeClock,
-) -> rusqlite::Result<u64> {
-    db.execute_batch("BEGIN")?;
-    db.query_row("SELECT 1 FROM app_meta LIMIT 1", [], |_| Ok(()))?;
-    Ok(clock.next_read_sequence())
+// Fields drop in declaration order: close the connection (and any pinned WAL
+// transaction) before returning the inspection slot, including on cancellation.
+struct OrderedInspection {
+    connection: Connection,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl OrderedInspection {
+    fn connection(&mut self) -> &mut Connection {
+        &mut self.connection
+    }
+
+    fn pin_saved_cut(
+        &self,
+        clock: &crate::control::change_clock::ChangeClock,
+    ) -> rusqlite::Result<u64> {
+        self.connection.execute_batch("BEGIN")?;
+        self.connection
+            .query_row("SELECT 1 FROM app_meta LIMIT 1", [], |_| Ok(()))?;
+        Ok(clock.next_read_sequence())
+    }
 }
 
 const PENDING_LIMIT: usize = 128;
@@ -51,7 +65,7 @@ impl Store {
         let instance_id = self.instance_id.clone();
         let clock = self.change_clock.clone();
         let requester = Some(if shell { "shell" } else { "external" });
-        let (db, permit) = self.open_ordered_inspection(&cancel).await?;
+        let inspection = self.open_ordered_inspection(&cancel).await?;
         let observer = self.database.clone();
         let queued_at = std::time::Instant::now();
         let interrupted = cancel.clone();
@@ -61,7 +75,7 @@ impl Store {
         let cut = self
             .database
             .admit_observation(requester, cancel.clone(), move |_| {
-                let read_sequence = pin_saved_cut(&db, &config_clock)?;
+                let read_sequence = inspection.pin_saved_cut(&config_clock)?;
                 let fence = display.then(|| {
                     crate::protocol::EventCursor {
                         v: 1,
@@ -71,19 +85,18 @@ impl Store {
                     .encode()
                 });
                 let live = config_clock.observe_reply(&thread);
-                Ok((db, instance_id, read_sequence, fence, live))
+                Ok((inspection, instance_id, read_sequence, fence, live))
             })
             .await
             .map_err(StorageError::into_api_error)?;
         let operation = operation.to_owned();
         Ok(async move {
-            let (mut tx, instance_id, read_sequence, fence, live) =
+            let (mut inspection, instance_id, read_sequence, fence, live) =
                 cut.await.map_err(StorageError::into_api_error)?;
             let (mut reply, proof, anchor_index, display_rows) =
                 tokio::task::spawn_blocking(move || {
-                    let _permit = permit;
                     observer.observe_inspection_with_cancel(
-                        &mut tx,
+                        inspection.connection(),
                         "ConversationObserve",
                         queued_at,
                         requester,
@@ -262,7 +275,7 @@ impl Store {
     async fn open_ordered_inspection(
         &self,
         cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<(Connection, tokio::sync::OwnedSemaphorePermit)> {
+    ) -> Result<OrderedInspection> {
         let permit = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(error(ErrorCode::InvalidState, "History observation cancelled")),
@@ -271,9 +284,14 @@ impl Store {
             }
         };
         let path = self.database.path().to_path_buf();
-        tokio::task::spawn_blocking(move || Ok((open_inspection(&path)?, permit)))
-            .await
-            .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?
+        tokio::task::spawn_blocking(move || {
+            Ok(OrderedInspection {
+                connection: open_inspection(&path)?,
+                _permit: permit,
+            })
+        })
+        .await
+        .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?
     }
 
     pub(super) async fn observe_pending_cut(
@@ -284,24 +302,23 @@ impl Store {
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<MutationResult> {
         let observer = self.database.clone();
-        let (db, permit) = self.open_ordered_inspection(&cancel).await?;
+        let inspection = self.open_ordered_inspection(&cancel).await?;
         let clock = self.change_clock.clone();
         let operation = operation.to_owned();
         let queued_at = std::time::Instant::now();
         let requester = Some(if shell { "shell" } else { "external" });
         let interrupted = cancel.clone();
-        let (mut db, read_sequence) = observer
+        let (mut inspection, read_sequence) = observer
             .admit_observation(requester, cancel, move |_| {
-                let read_sequence = pin_saved_cut(&db, &clock)?;
-                Ok((db, read_sequence))
+                let read_sequence = inspection.pin_saved_cut(&clock)?;
+                Ok((inspection, read_sequence))
             })
             .await
             .map_err(StorageError::into_api_error)?
             .await
             .map_err(StorageError::into_api_error)?;
         tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            let cut = observer.observe_inspection_with_cancel(&mut db, "HistoryPendingCohort", queued_at, requester, Some(interrupted), |db| {
+            let cut = observer.observe_inspection_with_cancel(inspection.connection(), "HistoryPendingCohort", queued_at, requester, Some(interrupted), |db| {
                 let available: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND deleted_at IS NULL)", [&thread], |row| row.get(0)).map_err(sql_error)?;
                 if !available { return Err(error(ErrorCode::ThreadNotFound, "Thread is unavailable")); }
                 let pending = pending(db, &thread).map_err(sql_error)?;
@@ -334,7 +351,7 @@ impl Store {
         let observer = self.database.clone();
         let queued_at = std::time::Instant::now();
         let requester = Some(if shell { "shell" } else { "external" });
-        let (db, permit) = self.open_ordered_inspection(&cancel).await?;
+        let inspection = self.open_ordered_inspection(&cancel).await?;
         #[cfg(test)]
         let mut boundary = {
             let mut gates = self.history_read_boundaries.lock().unwrap();
@@ -355,7 +372,7 @@ impl Store {
             .map_err(|_| error(ErrorCode::IoFailed, "Inspection worker failed"))?;
         }
         let clock = self.change_clock.clone();
-        let (mut db, placement) = if args.include_placement {
+        let (mut inspection, placement) = if args.include_placement {
             let clock = clock.clone();
             let thread = args.thread_id.clone();
             let terminal_key = args.terminal_reply_id.clone();
@@ -369,7 +386,7 @@ impl Store {
                     // The first SQL read pins the inspection WAL snapshot while the
                     // writer still owns the corresponding reply permit.
                     let before = history_baseline.then(|| clock.head());
-                    let sequence = pin_saved_cut(&db, &clock)?;
+                    let sequence = inspection.pin_saved_cut(&clock)?;
                     let fence = before.map(|seq| {
                         crate::protocol::EventCursor {
                             v: 1,
@@ -381,7 +398,7 @@ impl Store {
                     let (live, outcome) =
                         clock.selected_reply_facts(&thread, terminal_key.as_deref());
                     Ok((
-                        db,
+                        inspection,
                         Some((
                             HistoryWindowPlacement {
                                 instance_id,
@@ -400,11 +417,10 @@ impl Store {
                 .await
                 .map_err(StorageError::into_api_error)?
         } else {
-            (db, None)
+            (inspection, None)
         };
         let interrupted = cancel.clone();
         finish_inspection(move || {
-            let _permit = permit;
             #[cfg(test)]
             if let Some(gate) = boundary {
                 let _ = gate.ready.send(());
@@ -413,7 +429,7 @@ impl Store {
 
             let mut placement = placement;
             let window = observer.observe_inspection_with_cancel(
-                &mut db,
+                inspection.connection(),
                 "HistoryWindow",
                 queued_at,
                 requester,
@@ -482,7 +498,7 @@ impl Store {
 }
 
 impl Store {
-    /// `message.get` with its live hold, read on the independent inspection lane.
+    /// `message.get` with its committed hold, read on the independent inspection lane.
     pub(in crate::control) async fn observe_message(
         &self,
         args: crate::protocol::MessageTarget,

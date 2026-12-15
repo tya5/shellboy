@@ -308,25 +308,19 @@ async fn startup_plan_reports_numbered_work_and_effective_fk_scope() {
 fn foreground_hold_upgrade_does_not_validate_unrelated_legacy_orphan() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("db");
+    copy_schema_snapshot(&path, 69);
     let db = Connection::open(&path).unwrap();
-    let hold_step = include_str!("../../migrations/next_committed_foreground_hold.sql");
-    let previous_schema = CURRENT_SCHEMA.strip_suffix(hold_step).unwrap();
-    db.execute_batch(previous_schema).unwrap();
-    assert_eq!(schema_version(&db).unwrap(), SCHEMA_VERSION - 1);
     orphan(&db);
     drop(db);
 
     let db = open_connection(&path, None, None, true).unwrap();
     assert_eq!(schema_version(&db).unwrap(), SCHEMA_VERSION);
     assert_eq!(pending(&db).unwrap(), None);
-    let holds: i64 = db
-        .query_row("SELECT count(*) FROM turn_foreground_hold", [], |row| {
-            row.get(0)
+    assert_eq!(
+        db.query_row("SELECT thread_id FROM run WHERE id='orphan'", [], |row| {
+            row.get::<_, String>(0)
         })
-        .unwrap();
-    assert_eq!(holds, 0);
-    assert!(
-        Check::Full.run(&db).is_err(),
-        "unrelated orphan must remain"
+        .unwrap(),
+        "missing",
     );
 }
