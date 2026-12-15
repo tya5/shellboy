@@ -258,66 +258,49 @@ async fn drive_inner(
         if let Err(error) = control.gc.require_capacity().await {
             return fail_turn(&control, &snapshot, error).await;
         }
-        if let Some(generation) = snapshot.clients.agent(&snapshot.profile).cloned() {
-            let refreshed = instructions
-                .refresh(&control, snapshot, &request_slot)
-                .await?;
-            if let Some(snapshot) = refreshed
-                && !turn_binding.cancel.is_cancelled()
+        if snapshot.clients.agent(&snapshot.profile).is_none() {
+            // Safe request boundary: tool groups are complete and no request is in
+            // flight. A reported input over the threshold compacts here, one step
+            // after the large request; the new snapshot is then read again.
+            let join_notified = slot.proactive_join_done.clone().notified_owned();
+            tokio::pin!(join_notified);
+            join_notified.as_mut().enable();
+            let mut jobs = slot.proactive_job.lock().await;
+            if matches!(*jobs, proactive::ThreadJob::Joining) {
+                drop(jobs);
+                drop(boundary_guard);
+                tokio::select! {
+                    _ = slot.stop.cancelled() => { drain_and_stop(&control, &slot.run_id, &thread).await; return Ok(()); },
+                    _ = turn_binding.cancel.cancelled() => continue,
+                    _ = join_notified => {}
+                }
+                continue;
+            }
+            if matches!(*jobs, proactive::ThreadJob::Idle)
+                && let Some(plan) = proactive::preflight(&control, &snapshot).await?
             {
-                delegated::drive(
-                    &control,
-                    &snapshot,
-                    &turn_binding.cancel,
-                    generation,
-                    instructions.body(),
-                )
-                .await?;
+                drop(boundary_guard);
+                let job = proactive::spawn_background(
+                    control.clone(),
+                    *snapshot.clone(),
+                    slot.clone(),
+                    boundary.clone(),
+                    slot.stop.clone(),
+                    plan,
+                );
+                *jobs = proactive::ThreadJob::Retained(job);
+                if let proactive::ThreadJob::Retained(job) = &mut *jobs {
+                    job.wait_started().await?;
+                }
+                drop(jobs);
+                boundary_guard = tokio::select! {biased;
+                    _=slot.stop.cancelled()=>{drain_and_stop(&control,&slot.run_id,&thread).await;return Ok(());},
+                    _=turn_binding.cancel.cancelled()=>continue,
+                    guard=boundary.lock()=>guard,
+                };
+            } else {
+                drop(jobs);
             }
-            continue;
-        }
-        // Safe request boundary: tool groups are complete and no request is in
-        // flight. A reported input over the threshold compacts here, one step
-        // after the large request; the new snapshot is then read again.
-        let snapshot = snapshot;
-        let join_notified = slot.proactive_join_done.clone().notified_owned();
-        tokio::pin!(join_notified);
-        join_notified.as_mut().enable();
-        let mut jobs = slot.proactive_job.lock().await;
-        if matches!(*jobs, proactive::ThreadJob::Joining) {
-            drop(jobs);
-            drop(boundary_guard);
-            tokio::select! {
-                _ = slot.stop.cancelled() => { drain_and_stop(&control, &slot.run_id, &thread).await; return Ok(()); },
-                _ = turn_binding.cancel.cancelled() => continue,
-                _ = join_notified => {}
-            }
-            continue;
-        }
-        if matches!(*jobs, proactive::ThreadJob::Idle)
-            && let Some(plan) = proactive::preflight(&control, &snapshot).await?
-        {
-            drop(boundary_guard);
-            let job = proactive::spawn_background(
-                control.clone(),
-                *snapshot.clone(),
-                slot.clone(),
-                boundary.clone(),
-                slot.stop.clone(),
-                plan,
-            );
-            *jobs = proactive::ThreadJob::Retained(job);
-            if let proactive::ThreadJob::Retained(job) = &mut *jobs {
-                job.wait_started().await?;
-            }
-            drop(jobs);
-            boundary_guard = tokio::select! {biased;
-                _=slot.stop.cancelled()=>{drain_and_stop(&control,&slot.run_id,&thread).await;return Ok(());},
-                _=turn_binding.cancel.cancelled()=>continue,
-                guard=boundary.lock()=>guard,
-            };
-        } else {
-            drop(jobs);
         }
         let refreshed = instructions
             .refresh(&control, snapshot, &request_slot)
@@ -328,11 +311,23 @@ async fn drive_inner(
         let Some(snapshot) = refreshed? else {
             continue;
         };
+        if let Some(generation) = snapshot.clients.agent(&snapshot.profile).cloned() {
+            delegated::drive(
+                &control,
+                &snapshot,
+                &turn_binding.cancel,
+                generation,
+                instructions.body(),
+            )
+            .await?;
+            continue;
+        }
         let rate_client = match model_client(&control, &snapshot) {
             Ok(client) => client,
             Err(error) => return fail_turn(&control, &snapshot, error).await,
         };
-        let Some(connection) = clients.connections.get(&snapshot.profile) else {
+        let request_clients = snapshot.clients.clone();
+        let Some(connection) = request_clients.connections.get(&snapshot.profile) else {
             return fail_turn(
                 &control,
                 &snapshot,

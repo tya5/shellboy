@@ -2,9 +2,42 @@
 use super::*;
 use crate::{instructions::CapturedHead, model::wire_bytes::ItemTag, shared::wire_bytes::Category};
 
+#[derive(PartialEq, Eq)]
+struct CaptureKey {
+    turn: String,
+    profile: String,
+    backend: InstructionBackend,
+}
+
+impl CaptureKey {
+    fn of(snapshot: &Snapshot) -> Self {
+        Self {
+            turn: snapshot.turn.clone(),
+            profile: snapshot.profile.clone(),
+            backend: InstructionBackend::of(snapshot),
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum InstructionBackend {
+    Model,
+    Native,
+}
+
+impl InstructionBackend {
+    fn of(snapshot: &Snapshot) -> Self {
+        if snapshot.clients.agent(&snapshot.profile).is_some() {
+            Self::Native
+        } else {
+            Self::Model
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Instructions {
-    key: Option<(String, &'static str)>,
+    key: Option<CaptureKey>,
     body: Option<CapturedHead>,
 }
 impl Instructions {
@@ -21,19 +54,15 @@ impl Instructions {
         snapshot: Box<Snapshot>,
         slot: &DriverSlot,
     ) -> Result<Option<Box<Snapshot>>, ApiError> {
-        let preamble = instruction_preamble(&snapshot);
-        if self
-            .key
-            .as_ref()
-            .is_some_and(|(turn, saved)| turn == &snapshot.turn && *saved == preamble)
-        {
+        let key = CaptureKey::of(&snapshot);
+        if self.key.as_ref() == Some(&key) {
             return Ok(Some(snapshot));
         }
         self.body = match turn_instructions(control, &snapshot).await {
             Ok(body) => body,
             Err(error) => return fail_turn(control, &snapshot, error).await,
         };
-        self.key = Some((snapshot.turn.clone(), preamble));
+        self.key = Some(key);
         // A known absence is cached too. Observe once per Turn, then reload
         // the append-only observation before the first HTTP request.
         Ok(
@@ -45,11 +74,7 @@ impl Instructions {
             )
             .await?
             {
-                Next::Ready(snapshot)
-                    if self.key.as_ref().is_some_and(|(turn, saved)| {
-                        turn == &snapshot.turn && *saved == instruction_preamble(&snapshot)
-                    }) =>
-                {
+                Next::Ready(snapshot) if self.key.as_ref() == Some(&CaptureKey::of(&snapshot)) => {
                     Some(snapshot)
                 }
                 _ => None,
@@ -239,10 +264,9 @@ pub(super) const NATIVE_AGENT_PREAMBLE: &str = agent_preamble!(
 );
 
 pub(super) fn instruction_preamble(snapshot: &Snapshot) -> &'static str {
-    if snapshot.clients.agent(&snapshot.profile).is_some() {
-        NATIVE_AGENT_PREAMBLE
-    } else {
-        CORE_PREAMBLE
+    match InstructionBackend::of(snapshot) {
+        InstructionBackend::Native => NATIVE_AGENT_PREAMBLE,
+        InstructionBackend::Model => CORE_PREAMBLE,
     }
 }
 

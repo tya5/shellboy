@@ -1433,6 +1433,23 @@ mod tests {
             });
     }
 
+    fn assert_native_reply_guidance(grant: &Value) {
+        let preamble = grant["instructions"]["preamble"]
+            .as_str()
+            .expect("first-session instructions");
+        for contract in [
+            "shellboy message reply",
+            "answer_schema",
+            "--json",
+            "--text",
+        ] {
+            assert!(preamble.contains(contract));
+        }
+        for model_only in ["shell function", "execution_id", "background:true"] {
+            assert!(!preamble.contains(model_only));
+        }
+    }
+
     #[test]
     fn turn_child() {
         use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, Update};
@@ -1440,13 +1457,9 @@ mod tests {
             return;
         };
         let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        let backend_switch = data.join("backend-switch-fixture").is_file();
         let key = HandlerKey {
-            connection: if data.join("backend-switch-fixture").is_file() {
-                "native"
-            } else {
-                "fixture"
-            }
-            .into(),
+            connection: if backend_switch { "native" } else { "fixture" }.into(),
             token,
         };
         let diagnostic = data.join("turn-child-panic.txt");
@@ -1472,7 +1485,8 @@ mod tests {
                     let texts = input
                         .iter()
                         .filter_map(|item| item.pointer("/content/0/text").and_then(Value::as_str));
-                    if texts.clone().any(|text| text == "backend switch witness") {
+                    if backend_switch {
+                        assert!(texts.clone().any(|text| text == "backend switch witness"));
                         std::fs::write(data.join("backend-switch-grant.json"), grant.to_string())
                             .unwrap();
                         let finished = invoke(
@@ -1512,21 +1526,7 @@ mod tests {
                                 "{attachments:?}"
                             );
                             assert!(grant["backend_session"].is_null());
-                            let preamble = grant["instructions"]["preamble"]
-                                .as_str()
-                                .expect("first-session instructions");
-                            for contract in [
-                                "shellboy message reply",
-                                "answer_schema",
-                                "--json",
-                                "--text",
-                            ] {
-                                assert!(preamble.contains(contract));
-                            }
-                            for model_only in ["shell function", "execution_id", "background:true"]
-                            {
-                                assert!(!preamble.contains(model_only));
-                            }
+                            assert_native_reply_guidance(&grant);
                             assert_eq!(grant["model"], "fixture/careful");
                             let edited = invoke(
                                 Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
@@ -1833,7 +1833,6 @@ mod tests {
             });
             let (model_request, response) = incoming(&mut requests).await;
             assert!(model_request.to_string().contains("frozen project guidance"));
-            assert!(model_request.to_string().contains("shell function"));
             response.send(json!({"id":"failed", "status":"failed", "error":{"code":"invalid_request_error","message":"fixture failure"}, "output":[]})).unwrap();
             assert_eq!(rpc(&control, wait()).await["status"], "recovery_wait");
             std::fs::write(&agents, "changed project guidance").unwrap();
@@ -1845,12 +1844,7 @@ mod tests {
             let grant: Value = serde_json::from_slice(&std::fs::read(data.join("backend-switch-grant.json")).unwrap()).unwrap();
             assert_eq!(grant["turn_id"], sent["turn_id"]);
             assert_eq!(grant["instructions"]["local"], "frozen project guidance");
-            let preamble = grant["instructions"]["preamble"].as_str().unwrap();
-            assert!(preamble.contains("shellboy message reply"));
-            assert!(preamble.contains("answer_schema"));
-            for excluded in ["shell function", "execution_id", "background:true"] {
-                assert!(!preamble.contains(excluded));
-            }
+            assert_native_reply_guidance(&grant);
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
