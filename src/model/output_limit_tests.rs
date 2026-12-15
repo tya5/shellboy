@@ -118,7 +118,7 @@ fn unrelated_incomplete_reasons_and_transport_eof_are_not_output_limit() {
         ModelResponse::completed(responses_content_filter, false)
             .unwrap_err()
             .kind,
-        "incomplete"
+        "provider_policy"
     );
     let responses_other =
         json!({"status":"incomplete","incomplete_details":{"reason":"other"},"output":[]});
@@ -140,7 +140,10 @@ fn unrelated_incomplete_reasons_and_transport_eof_are_not_output_limit() {
     chat_filter
         .push(&sse(json!({"id":"chat-filter","choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]})))
         .unwrap();
-    assert_eq!(chat_filter.finish(false).unwrap_err().kind, "incomplete");
+    assert_eq!(
+        chat_filter.finish(false).unwrap_err().kind,
+        "provider_policy"
+    );
 
     let mut messages_context = dialect::Stream::new(Api::AnthropicMessages);
     messages_context
