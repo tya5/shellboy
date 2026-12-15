@@ -2502,6 +2502,8 @@ fn open_at_startup(
         // writes can obscure damage. The pending FK check still follows upgrades.
         trace.borrow_mut().quick_check(&mut connection, path)?;
         #[cfg(test)]
+        crate::app::startup_crash_tests::crash_at("after_dirty_startup_check");
+        #[cfg(test)]
         if version < SCHEMA_VERSION {
             crate::app::startup_crash_tests::crash_at("after_check_before_migration");
         }
