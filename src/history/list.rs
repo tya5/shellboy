@@ -160,7 +160,7 @@ fn list_filter(
     // cursors to those saved states, never to a stale receipt's old projection.
     let state_fingerprint = if args.shell_state.is_some() {
         let mut digest = Sha256::new();
-        let mut statement=connection.prepare("SELECT s.id,s.state FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id JOIN tool_group g ON g.id=c.group_id JOIN turn u ON u.id=g.turn_id AND u.run_id=s.owner_run_id AND u.id=s.turn_id WHERE EXISTS(SELECT 1 FROM output_item o JOIN thread_path p ON p.node_id=o.node_id WHERE o.attempt_id=g.attempt_id AND p.thread_id=?1) OR EXISTS(SELECT 1 FROM tool_result tr JOIN thread_path p ON p.node_id=tr.node_id WHERE tr.group_id=c.group_id AND tr.call_id=c.call_id AND p.thread_id=?1) ORDER BY s.id").map_err(sql_error)?;
+        let mut statement=connection.prepare(concat!("SELECT s.id,s.state FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id JOIN tool_group g ON g.id=c.group_id JOIN turn u ON u.id=g.turn_id AND u.run_id=s.owner_run_id AND u.id=s.turn_id WHERE EXISTS(SELECT 1 FROM output_item o JOIN thread_path p ON p.node_id=o.node_id WHERE o.attempt_id=g.attempt_id AND p.thread_id=?1 AND ", crate::history::tool_request_item!("o"), ") OR EXISTS(SELECT 1 FROM tool_result tr JOIN thread_path p ON p.node_id=tr.node_id WHERE tr.group_id=c.group_id AND tr.call_id=c.call_id AND p.thread_id=?1) ORDER BY s.id")).map_err(sql_error)?;
         let mut rows = statement.query([&args.thread_id]).map_err(sql_error)?;
         while let Some(row) = rows.next().map_err(sql_error)? {
             digest.update(row.get::<_, String>(0).map_err(sql_error)?.as_bytes());

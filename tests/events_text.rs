@@ -1253,6 +1253,18 @@ async fn painted_text_before_a_shell_call_keeps_the_call_row_as_request_node() {
         )
         .await;
         assert!(read.to_string().contains("tool-call"), "{read}");
+        // A fork at the painted row holds no call, so it needs no later result.
+        let fork = request(
+            &control,
+            Command::ThreadFork(shellboy::protocol::ThreadForkArgs {
+                agents: None,
+                thread_id: thread.clone(),
+                node_id: reply_id.clone(),
+                cwd: None,
+            }),
+        )
+        .await;
+        assert!(fork["thread_id"].is_string(), "{fork}");
         fixture.close().await;
     })
     .await;
