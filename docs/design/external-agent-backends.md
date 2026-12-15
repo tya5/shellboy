@@ -94,8 +94,9 @@ queue, or backend-specific mechanism to Core.
   decides a race with normal completion, not the time of the agent's last prompt.
 - If a Turn or its cancellation drain is active, eligible ordinary input is
   already next, or the Thread is in recovery, do not splice or displace work.
-  Return non-admission with no History append and no second Core queue. Once a
-  claim is admitted, the existing hold applies to subsequent input. The handler
+  Return the existing typed `InvalidState` refusal to the handler, with no
+  History append and no second Core queue. Once a claim is admitted, the
+  existing hold applies to subsequent input. The handler
   uses normal append/Finish and cancellation for the granted Turn, without
   sending a second prompt or recording a synthetic message.
 - Interrupt fences and drains the current claim before ordinary admission can
@@ -132,10 +133,13 @@ Turn settlement; cancel still fences the current claim immediately. Read-only
 or out-of-process access under separate existing authority does not change.
 
 On open or reattach the exact current handler binds the opaque session reference
-to the Thread and saved connection through the ordinary Thread writer. Confirm
-that write before a first prompt or output is authorized, not only at successful
-Finish. Repeating the same bind recovers its receipt; a mismatched or stale bind
-cannot replace an existing reference. Keep the binding through cancellation,
+in the existing `thread.backend_session` field through the ordinary Thread
+writer, with the profile and reasoning-epoch fences used by Finish. Confirm
+that write before a first prompt or output is authorized. Otherwise, a handler
+lost between prompt and Finish could leave the next attach without the reference,
+leading it to open a replacement session and repeat the native-tool instructions.
+Repeating the same bind recovers its receipt; a mismatched or stale bind cannot
+replace an existing reference. Keep the binding through cancellation,
 failure and handler loss, independent of the last attempt. After containment is
 reaped, a replacement can reattach on ordinary next use, without replaying an
 uncertain old prompt. A missing or unresumable known session is a visible

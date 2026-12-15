@@ -1486,6 +1486,15 @@ mod tests {
                                 "{attachments:?}"
                             );
                             assert!(grant["backend_session"].is_null());
+                            let preamble = grant["instructions"]["preamble"]
+                                .as_str()
+                                .expect("first-session instructions");
+                            assert!(preamble.contains("native command tool"));
+                            assert!(preamble.contains("shellboy message reply"));
+                            for model_only in ["shell function", "execution_id", "background:true"]
+                            {
+                                assert!(!preamble.contains(model_only));
+                            }
                             assert_eq!(grant["model"], "fixture/careful");
                             let edited = invoke(
                                 Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {

@@ -7,6 +7,15 @@ use shellboy_protocol::agent::{
 use std::{collections::BTreeMap, sync::OnceLock};
 use tokio::sync::oneshot;
 
+const NATIVE_AGENT_PREAMBLE: &str = "You are Shellboy, a native personal agent. \
+A Thread is a continuing conversation; a Turn is one response interval; a Run owns only its own work. \
+Use your native command tool to run shellboy CLI commands. \
+Use shellboy message ask --thread ID to delegate. \
+Answer a reply-expected request with shellboy message reply --message ID; that reply is final and closes the request. \
+An interim report uses shellboy message send instead. Sending a message delivers text, not a command. \
+Use shellboy --help and shellboy docs list to find commands and guides. \
+Project instructions (AGENTS.md) take precedence over component notes. Report actual results and errors.";
+
 // Charge only the open step.
 const MAX_HELD_BYTES: usize = 1024 * 1024;
 
@@ -526,6 +535,10 @@ pub(super) async fn drive(
     if !prepared.status_parts.is_empty() {
         input.push(json!({"role":"developer","content":prepared.status_parts}));
     }
+    let instructions = instructions.cloned().map(|mut head| {
+        head.preamble = Some(NATIVE_AGENT_PREAMBLE.into());
+        head
+    });
     let attachments = prepared.placements_with_manifest_mut().enumerate().map(|(index, (part, manifest))| {
         manifest.api_item_index = Some(index);
         manifest.api_content_index = Some(0);
