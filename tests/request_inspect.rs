@@ -259,6 +259,7 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
     )
     .await;
     let mut sent = Vec::new();
+    let mut attempts: Vec<String> = Vec::new();
     for reply in [
         tool("first", "echo one"),
         tool("second", "echo two"),
@@ -272,23 +273,33 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
                 .is_none(),
             "diagnostics default off"
         );
+        // Admission is saved before the POST. Match the one new public attempt
+        // to these bytes while its response is held, not by timestamp order.
+        let status = request(
+            &control,
+            Command::Status(StatusArgs {
+                thread_id: Some(thread.clone()),
+                all: true,
+                ..Default::default()
+            }),
+        )
+        .await;
+        let new_ids: Vec<_> = status["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["kind"] == "attempt")
+            .map(|item| item["id"].as_str().unwrap())
+            .filter(|id| !attempts.iter().any(|seen| seen.as_str() == *id))
+            .collect();
+        let [attempt] = new_ids.as_slice() else {
+            panic!("expected one newly admitted attempt, got {new_ids:?}")
+        };
+        attempts.push((*attempt).to_owned());
         sent.push(next.raw);
         next.reply.send(reply).unwrap();
     }
     settled(&control, &thread).await;
-    let target = thread.clone();
-    let attempts: Vec<String> = control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db
-                .prepare("SELECT a.id FROM model_attempt a JOIN turn u ON u.id=a.turn_id WHERE u.thread_id=?1 ORDER BY a.started_at,a.rowid")?
-                .query_map([target], |row| row.get(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(attempts.len(), 3);
 
     let loaded = Config::load_with_overrides(
         Some(&config),
@@ -313,17 +324,16 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
     let captured_item = shell_item(&captured, "first");
     let captured_shell: Value =
         serde_json::from_str(captured_item["output"].as_str().unwrap()).unwrap();
-    assert_eq!(captured_shell["exit_code"], 0);
-    assert!(
-        captured_shell.get("command").is_none(),
-        "the model received the lean result"
-    );
+    // Native cleanup may be unconfirmed even with exit code zero. The
+    // projection tests own when to strip fields; inspection must reproduce
+    // whichever representation was actually sent.
     let reconstructed =
         inspect(&loaded, &options(&thread, Some(&attempts[1]), None, true)).unwrap();
     assert_eq!(shell_item(&reconstructed["body"], "first"), captured_item);
     let full_output = saved_shell_output(&control, &thread, "first").await;
     let full_shell: Value = serde_json::from_str(&full_output).unwrap();
     assert_eq!(full_shell["execution_id"], captured_shell["execution_id"]);
+    assert_eq!(full_shell["exit_code"], captured_shell["exit_code"]);
     assert_eq!(full_shell["command"], "echo one");
 
     // In one tool loop, each request is a strict append of the previous one:
