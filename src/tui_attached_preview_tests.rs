@@ -737,10 +737,34 @@ async fn selected_reply_handoff(
                 "the unsaved attachment notice must not leave a visible row or replace the live ID");
             return;
         }
-        let selected_cursor = loop {
-            let cursor = admissions.recv().await.unwrap().unwrap();
-            if cursor != recovered_fence { break cursor; }
-        };
+        let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+        let visible = frame.buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
+        assert_eq!(visible.matches(text).count(), usize::from(!scrolled));
+        assert_eq!(observed_reads.load(std::sync::atomic::Ordering::Relaxed), before + usize::from(miss_offer),
+            "only a missed append may trigger a new selected History baseline");
+        if !miss_offer {
+            assert_eq!(observed_previews.load(std::sync::atomic::Ordering::Relaxed), before_preview,
+                "a covered saved reply needs no preview read either");
+        }
+        // Sample the selected wire page from an explicit owner baseline, not
+        // from a timing-dependent advance of the bridge's scoped wait.
+        let scoped_poll = |cursor| crate::ipc::call(&data_dir, Command::EventsWait(
+            crate::protocol::EventsWaitArgs { execution_thread_id: None,
+                change_cursor: cursor,
+                thread_ids: vec![thread.clone()],
+                timeout_ms: 0,
+                include_text: true,
+                include_reasoning_activity: false,
+                include_output: false,
+                history_display: true,
+                named_request_recipient: None,
+                named_request_fence: None,
+                history_thread_ids: vec![thread.clone()],
+            }
+        ), None, None);
+        let baseline = scoped_poll(None).await.unwrap();
+        assert!(baseline.ok, "{baseline:?}");
+        let selected_cursor = baseline.result.unwrap()["change_cursor"].as_str().unwrap().to_owned();
         let other = settled_owner.fixture_live_text("independent");
         assert!(other.record(0, "unrelated live answer", false));
         let published = crate::ipc::call(&data_dir, Command::EventsWait(
@@ -767,6 +791,17 @@ async fn selected_reply_handoff(
             thread_id: Some(thread.clone()), title: Some(title.into()), ..Default::default()
         })), None, None).await.unwrap();
         assert!(changed.ok, "{:?}", changed.error);
+        let scoped = scoped_poll(Some(selected_cursor.clone())).await.unwrap();
+        assert!(scoped.ok, "{scoped:?}");
+        let scoped: shellboy_protocol::event_reply::EventsWaitResult =
+            serde_json::from_value(scoped.result.unwrap()).unwrap();
+        assert_eq!(scoped.status, shellboy_protocol::event_reply::EventsWaitStatus::Changed);
+        assert_ne!(scoped.change_cursor, selected_cursor);
+        assert!(!scoped.changes.is_empty() && scoped.changes.iter().all(|change|
+            change.thread_id == thread && change.history_revision.is_none()
+                && change.history.is_none() && !change.history_coverage_lost));
+        assert!(scoped.live_text.is_some_and(|text| text.is_empty()));
+        assert!(scoped.attempt_ends.is_some_and(|ends| ends.is_empty()));
         // An advancing scoped Wait is not a receipt for a saved-facts read,
         // and a queued pending update can predate this mutation. Observe the
         // committed title on the independent saved-facts lane instead.
@@ -776,16 +811,6 @@ async fn selected_reply_handoff(
                 if *g == generation && details.thread_id == thread && details.title == title);
             ui.apply(update);
             if refreshed { break; }
-        }
-        let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
-        let visible = frame.buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
-        assert_eq!(visible.matches(text).count(), usize::from(!scrolled));
-        assert!(!visible.contains("unrelated live answer"));
-        assert_eq!(observed_reads.load(std::sync::atomic::Ordering::Relaxed), before + usize::from(miss_offer),
-            "only a missed append may trigger a new selected History baseline");
-        if !miss_offer {
-            assert_eq!(observed_previews.load(std::sync::atomic::Ordering::Relaxed), before_preview,
-                "a covered saved reply needs no preview read either");
         }
     }).await.unwrap();
     send.try_send(UiAction::Quit).unwrap();
