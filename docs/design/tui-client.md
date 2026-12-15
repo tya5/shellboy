@@ -268,8 +268,6 @@ No protocol read or wake fact exists for these:
 
 - Revisit (run-completion delivery) source of a saved input. Node provenance
   and `message.get` carry sender and reply state but not the delivery reason.
-- Branch markers for the visible nodes. `thread.branches` pages the family at
-  most 200 Threads per page, so a marker for one visible node can need every page.
 
 Management (slice 4, done): F8 shows the result of the command it ran, read
 once from the owner, as the CLI prints it. The in-process substitutions and

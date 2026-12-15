@@ -52,20 +52,23 @@ args!(ThreadPruneArgs {
     #[serde(default, skip_serializing_if = "is_false")]
     dry_run: bool
 });
-// Two request modes: the family listing (no `node_ids`, optional `cursor`) and
-// the page marks (`node_ids` array, no `cursor`).
+// The family listing and the revision-checked mark page are distinct modes.
 fn thread_branches_modes(schema: &mut schemars::Schema) {
     schema.insert(
         "oneOf".into(),
         serde_json::json!([
-            {"properties": {"node_ids": {"type": "null"}}},
+            {"properties": {"spans": {"type": "null"}, "revision": {"type": "null"}}},
             {
-                "required": ["node_ids"],
-                "properties": {"node_ids": {"type": "array"}, "cursor": {"type": "null"}}
+                "required": ["spans", "revision"],
+                "properties": {"spans": {"type": "array"}, "revision": {"type": "integer"}, "cursor": {"type": "null"}}
             }
         ]),
     );
 }
+args!(BranchMarkSpan {
+    first_ordinal: u64,
+    last_ordinal: u64
+});
 args!(#[schemars(transform = thread_branches_modes)] ThreadBranchesArgs {
     #[serde(default)]
     thread_id: Option<String>,
@@ -73,12 +76,13 @@ args!(#[schemars(transform = thread_branches_modes)] ThreadBranchesArgs {
     limit: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cursor: Option<String>,
-    /// Branch marks for these nodes of the Thread's path only, instead of the
-    /// family listing: at most one History page (200 nodes), never with
-    /// `cursor`. An empty list reads no marks.
+    /// Selection revision from the History window, required with spans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revision: Option<u64>,
+    /// Inclusive ordinal ranges of the represented rows, at most 200 per call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 200))]
-    node_ids: Option<Vec<String>>
+    spans: Option<Vec<BranchMarkSpan>>
 });
 // Explicit Thread IDs to archive or unarchive; empty means the calling Thread (#222).
 args!(ThreadArchiveArgs {

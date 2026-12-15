@@ -103,8 +103,8 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
   selected paths share. It is stored as C's `thread_divergence` row, settled in the
   transaction that forks C, replaces either path (compaction, rewind), splices a
   recovered result into it, reparents C or deletes C or P (`src/history/divergence.rs`);
-  a tail append never moves it. The listing, the inline markers and the page marks
-  read that row. The writer finds the node by bisection over `(thread_id, ordinal)`
+  a tail append never moves it. The listing and inline marker details use that relation; page marks read
+  the accompanying mark keys. The writer finds the node by bisection over `(thread_id, ordinal)`
   point lookups (about 2 log2 N lookups). The probe at ordinal 0 must agree first, otherwise
   `divergence_unknown = no_shared_prefix`. Bisection assumes agree-then-disagree. A
   wrong point is possible only when a stretch of disagreement is followed by
@@ -126,8 +126,15 @@ table is the writer-maintained divergence relation (`thread_divergence`, #669).
   the exact mark at each (viewed Thread, node) key: the direct children that
   leave the viewed path there and whether the viewed Thread itself leaves its
   parent there. Deletion publishes surviving owners of changed marks with the
-  deletion commit. The page read (`thread branches --node`) returns the stored
-  count. The marker detail (`markers()`, History observation) groups, for a
+  deletion commit. The page read (`thread branches --revision N --span FIRST:LAST`)
+  compares the History window revision in the same snapshot. If stale, it
+  returns the current revision without marks. Otherwise it returns every mark
+  in each inclusive ordinal span, including empty span results. It visits only
+  the requested path ranges and their mark keys, with work proportional to the
+  sum of their lengths. A page admits at most 200 spans and at most 16,384 total
+  path rows, using the same row-work budget as History window tool facts (128
+  nodes × 128 calls). There is no family or payload read. The marker detail
+  (`markers()`, History observation) groups, for a
   member of the viewed lineage (the viewed Thread and its live ancestors), the
   members of its (owner, node) key in the same relation: the owner and the
   children leaving it there, ordered by the creation time of their first node

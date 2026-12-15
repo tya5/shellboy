@@ -6,8 +6,8 @@ use shellboy::{
     control::db::Store,
     history::append_node,
     protocol::{
-        ApiError, Command, ErrorCode, HistoryWindowArgs, Origin, Request, ThreadBranchesArgs,
-        ThreadForkArgs, ThreadRewindArgs,
+        ApiError, BranchMarkSpan, Command, ErrorCode, HistoryWindowArgs, Origin, Request,
+        ThreadBranchesArgs, ThreadForkArgs, ThreadRewindArgs,
     },
     storage::DbWorker,
 };
@@ -149,20 +149,62 @@ impl Fixture {
             thread_id: Some(thread.into()),
             limit,
             cursor,
-            node_ids: None,
+            revision: None,
+            spans: None,
         }))
         .await
     }
 }
+fn branch_span(first_ordinal: u64, last_ordinal: u64) -> BranchMarkSpan {
+    BranchMarkSpan {
+        first_ordinal,
+        last_ordinal,
+    }
+}
+fn history_window(thread: &str) -> Command {
+    Command::HistoryWindow(HistoryWindowArgs {
+        include_placement: false,
+        outstanding_operation_ids: Vec::new(),
+        terminal_reply_id: None,
+        include_observation: false,
+        observe_node_ids: Vec::new(),
+        thread_id: thread.into(),
+        items: true,
+        ordinal: Some(0),
+        node_id: None,
+        expect_node_id: None,
+        before: 0,
+        after: 0,
+        excerpt_chars: 0,
+    })
+}
 impl Fixture {
-    async fn page_marks(&self, thread: &str, nodes: &[&str]) -> Result<Value, ApiError> {
-        self.run(Command::ThreadBranches(ThreadBranchesArgs {
-            thread_id: Some(thread.into()),
-            limit: 50,
-            cursor: None,
-            node_ids: Some(nodes.iter().map(|node| (*node).to_owned()).collect()),
-        }))
-        .await
+    async fn page_marks(&self, thread: &str, spans: &[(u64, u64)]) -> Value {
+        let window = self.run(history_window(thread)).await.unwrap();
+        let page = self
+            .run(Command::ThreadBranches(ThreadBranchesArgs {
+                thread_id: Some(thread.into()),
+                limit: 50,
+                cursor: None,
+                revision: window["revision"].as_u64(),
+                spans: Some(
+                    spans
+                        .iter()
+                        .map(|&(first, last)| branch_span(first, last))
+                        .collect(),
+                ),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(page["status"], "current");
+        Value::Array(
+            page["spans"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|span| span["marks"].as_array().unwrap().iter().cloned())
+                .collect(),
+        )
     }
 }
 fn item<'a>(value: &'a Value, id: &str) -> &'a Value {
@@ -374,33 +416,32 @@ async fn a_moved_fork_leaves_its_family_and_a_detached_fork_becomes_its_own_root
     assert_eq!(alone["family_threads"], 1);
 }
 
-// Studio marks a conversation page from this read (#669): only the named
-// nodes, the viewed Thread's own fork point and its direct children's points.
+// Spans include the viewed Thread's own fork point and its direct children's points.
 #[tokio::test]
-async fn page_read_marks_the_named_nodes_from_real_forks() {
+async fn page_read_marks_the_selected_spans_from_real_forks() {
     let f = Fixture::new([conversation(10), n_path(10)].concat()).await;
     let first = f.fork("T", "n4").await;
     f.fork("T", "n4").await;
     f.fork("T", "n8").await;
     let grandchild = f.fork(&first, "n2").await;
-    let page = f.page_marks("T", &["n2", "n4", "n8", "n10"]).await.unwrap();
+    let page = f.page_marks("T", &[(1, 9)]).await;
     assert_eq!(
-        page["marks"],
+        page,
         serde_json::json!([
             {"node_id": "n4", "alternatives_count": 2, "role": "child"},
             {"node_id": "n8", "alternatives_count": 1, "role": "child"},
         ])
     );
-    let own = f.page_marks(&first, &["n2", "n4"]).await.unwrap();
+    let own = f.page_marks(&first, &[(1, 3)]).await;
     assert_eq!(
-        own["marks"],
+        own,
         serde_json::json!([
             {"node_id": "n2", "alternatives_count": 1, "role": "child"},
             {"node_id": "n4", "alternatives_count": 1, "role": "fork"},
         ])
     );
     assert_eq!(
-        f.page_marks(&grandchild, &["n2"]).await.unwrap()["marks"][0]["role"],
+        f.page_marks(&grandchild, &[(1, 1)]).await[0]["role"],
         "fork"
     );
 }
@@ -414,11 +455,9 @@ async fn page_read_on_a_month_scale_path_marks_the_visible_page() {
     f.fork("T", "n3950").await;
     f.fork("T", "n3990").await;
     f.fork("T", "n12").await;
-    let page: Vec<String> = (3801..=4000).map(|i| format!("n{i}")).collect();
-    let page: Vec<&str> = page.iter().map(String::as_str).collect();
-    let value = f.page_marks("T", &page).await.unwrap();
+    let value = f.page_marks("T", &[(3800, 3999)]).await;
     assert_eq!(
-        value["marks"],
+        value,
         serde_json::json!([
             {"node_id": "n3950", "alternatives_count": 2, "role": "child"},
             {"node_id": "n3990", "alternatives_count": 1, "role": "child"},
@@ -426,9 +465,7 @@ async fn page_read_on_a_month_scale_path_marks_the_visible_page() {
     );
 }
 
-// The published request modes over the serialized IPC boundary (#669):
-// absent node_ids reads the family, an explicit empty list reads no marks,
-// repeated IDs give one mark, more than one page or a cursor is refused.
+// One IPC mark page covers a row with over 200 hidden path nodes and adjacent rows.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn branch_modes_hold_over_ipc() {
     use shellboy::{app::DataOwner, control::Control, ipc};
@@ -450,7 +487,15 @@ async fn branch_modes_hold_over_ipc() {
                 "INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('T','Keep me','/','','fixture','mock','now');",
             )?;
             db.execute_batch(BASE)?;
-            db.execute_batch(&[conversation(6), n_path(6)].concat())?;
+            let nodes: String = (1..=215).map(|i| {
+                let (kind, payload) = if (2..=212).contains(&i) {
+                    ("tool", r#"{"role":"tool","content":"hidden result"}"#)
+                } else {
+                    ("user", r#"{"role":"user","content":[]}"#)
+                };
+                node(&format!("n{i}"), kind, i, payload)
+            }).collect();
+            db.execute_batch(&[nodes, n_path(215)].concat())?;
             Ok(())
         })
         .await
@@ -461,34 +506,66 @@ async fn branch_modes_hold_over_ipc() {
     let server = ipc::LocalServer::bind(&owner, send).await.unwrap();
     let serve = tokio::spawn(control.clone().serve(receive));
     let call = async |command| ipc::call(&data, command, None, None).await.unwrap();
-    let branches = |node_ids: Option<Vec<String>>, cursor: Option<String>| {
+    let branches = |spans: Option<Vec<BranchMarkSpan>>, revision, cursor| {
         Command::ThreadBranches(ThreadBranchesArgs {
             thread_id: Some("T".into()),
             limit: 50,
             cursor,
-            node_ids,
+            revision,
+            spans,
         })
     };
-    let forked = call(Command::ThreadFork(ThreadForkArgs {
-        agents: None,
-        thread_id: "T".into(),
-        node_id: "n3".into(),
-        cwd: None,
+    for id in ["n3", "n201", "n213"] {
+        let forked = call(Command::ThreadFork(ThreadForkArgs {
+            agents: None,
+            thread_id: "T".into(),
+            node_id: id.into(),
+            cwd: None,
+        }))
+        .await;
+        assert!(forked.ok, "{:?}", forked.error);
+    }
+    let family = call(branches(None, None, None)).await.result.unwrap();
+    assert_eq!(family["family_threads"], 4, "{family}");
+    let window = call(history_window("T")).await.result.unwrap();
+    let revision = window["revision"].as_u64().unwrap();
+    let spans = vec![
+        branch_span(0, 211),
+        branch_span(212, 212),
+        branch_span(213, 213),
+    ];
+    let page = call(branches(Some(spans.clone()), Some(revision), None))
+        .await
+        .result
+        .unwrap();
+    let mark =
+        |node_id| serde_json::json!({"node_id":node_id,"alternatives_count":1,"role":"child"});
+    assert_eq!(
+        page,
+        serde_json::json!({"thread_id":"T","revision":revision,"status":"current","spans":[
+            {"first_ordinal":0,"last_ordinal":211,"marks":[mark("n3"), mark("n201")]},
+            {"first_ordinal":212,"last_ordinal":212,"marks":[mark("n213")]},
+            {"first_ordinal":213,"last_ordinal":213,"marks":[]}
+        ]})
+    );
+    let rewound = call(Command::ThreadRewind(ThreadRewindArgs {
+        thread_id: Some("T".into()),
+        node_id: "n213".into(),
+        exclude_node: false,
+        dry_run: false,
+        recovery_run_id: None,
     }))
     .await;
-    assert!(forked.ok, "{:?}", forked.error);
-
-    let family = call(branches(None, None)).await.result.unwrap();
-    assert_eq!(family["family_threads"], 2, "{family}");
-    let empty = call(branches(Some(Vec::new()), None)).await.result.unwrap();
-    assert_eq!(empty, serde_json::json!({"thread_id": "T", "marks": []}));
-    let repeated = call(branches(Some(vec!["n3".into(), "n3".into()]), None))
+    assert!(rewound.ok, "{:?}", rewound.error);
+    let current = call(history_window("T")).await.result.unwrap()["revision"].clone();
+    assert_ne!(current, revision);
+    let stale = call(branches(Some(spans), Some(revision), None))
         .await
         .result
         .unwrap();
     assert_eq!(
-        repeated["marks"],
-        serde_json::json!([{"node_id": "n3", "alternatives_count": 1, "role": "child"}])
+        stale,
+        serde_json::json!({"thread_id":"T","revision":current,"status":"stale"})
     );
     // The typed IPC client validates before sending a frame. Send the invalid
     // commands directly so this also exercises the owner's wire admission.
@@ -496,8 +573,20 @@ async fn branch_modes_hold_over_ipc() {
         serde_json::from_slice(&std::fs::read(data.join("endpoint.json")).unwrap()).unwrap();
     let address = endpoint["address"].as_str().unwrap();
     for command in [
-        branches(Some((0..201).map(|i| format!("n{i}")).collect()), None),
-        branches(Some(vec!["n3".into()]), Some("token".into())),
+        branches(Some(vec![branch_span(0, 0); 201]), Some(revision), None),
+        branches(
+            Some(vec![branch_span(0, 0)]),
+            Some(revision),
+            Some("token".into()),
+        ),
+        branches(Some(vec![branch_span(9, 8)]), Some(revision), None),
+        branches(Some(vec![branch_span(0, u64::MAX)]), Some(revision), None),
+        branches(
+            Some(vec![branch_span(0, 8191), branch_span(8192, 16384)]),
+            Some(revision),
+            None,
+        ),
+        branches(Some(vec![branch_span(0, 0)]), None, None),
     ] {
         use shellboy::protocol::{PROTOCOL_VERSION, Response, read_frame, write_frame};
         crate::test_watchdog::watchdog("native Branches admission", async {
@@ -539,7 +628,7 @@ async fn deletion_and_path_change_keep_a_remaining_sibling_mark() {
     let gone = f.fork("T", "n3").await;
     let stays = f.fork("T", "n3").await;
     assert_eq!(
-        f.page_marks("T", &["n3"]).await.unwrap()["marks"],
+        f.page_marks("T", &[(2, 2)]).await,
         serde_json::json!([{"node_id": "n3", "alternatives_count": 2, "role": "child"}])
     );
     f.run(Command::ThreadDelete(
@@ -552,15 +641,15 @@ async fn deletion_and_path_change_keep_a_remaining_sibling_mark() {
     .await
     .unwrap();
     assert_eq!(
-        f.page_marks("T", &["n3"]).await.unwrap()["marks"],
+        f.page_marks("T", &[(2, 2)]).await,
         serde_json::json!([{"node_id": "n3", "alternatives_count": 1, "role": "child"}])
     );
     // Rewinding T after the fork point rewrites T's path; the sibling's
     // divergence is unchanged and so is its mark.
     f.rewind_to("T", "n6").await;
-    let page = f.page_marks("T", &["n3", "n6"]).await.unwrap();
+    let page = f.page_marks("T", &[(2, 5)]).await;
     assert_eq!(
-        page["marks"][0],
+        page[0],
         serde_json::json!({"node_id": "n3", "alternatives_count": 1, "role": "child"})
     );
     let family = f.branches("T", 50, None).await.unwrap();
