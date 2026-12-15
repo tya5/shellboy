@@ -2265,21 +2265,39 @@ async fn chat_ctrl_c_stops_the_run_then_second_ctrl_c_leaves() {
     fixture.close().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 async fn chat_timeout_exits_five_without_stopping_work() {
+    use clap::Parser;
+    use shellboy::cli::{Cli, CliCommand};
+
     let mut fixture = Fixture::new().await;
+    let cli = Cli::try_parse_from(["shellboy", "chat", "--json", "--timeout-ms", "500"]).unwrap();
+    let Some(CliCommand::Chat(options)) = cli.command else {
+        panic!("expected the chat command");
+    };
+    let (gate, held) = oneshot::channel();
+    *fixture.follow_gate.lock().unwrap() = Some(gate);
+    fixture
+        .swallow_hints
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    tokio::time::pause();
+    let at = tokio::time::Instant::now();
+    // Tokio disables automatic clock advances while a blocking task is active.
+    // The watchdog also releases this guard if a gated observation never arrives.
+    let (resume, frozen) = std::sync::mpsc::channel();
+    let clock_guard = tokio::task::spawn_blocking(move || {
+        crate::test_watchdog::blocking_recv("chat clock guard", &frozen)
+    });
     let (_signal, interrupts) = mpsc::channel(1);
-    let client = shellboy::ipc::Client::published(fixture.root.path().join("data"));
-    let mut out = Vec::new();
-    let mut options = chat_options(true);
-    // Enter the client's expiry branch after admission without racing a real timer.
-    options.timeout_ms = Some(0);
-    let exit = crate::test_watchdog::watchdog(
-        "chat deadline already expired",
-        shellboy::chat_client::run(
+    let data = fixture.root.path().join("data");
+    let cwd = fixture.root.path().to_path_buf();
+    let chat = tokio::spawn(async move {
+        let mut out = Vec::new();
+        let result = shellboy::chat_client::run(
             options,
-            &client,
-            fixture.root.path(),
+            &shellboy::ipc::Client::published(data),
+            &cwd,
             None,
             tokio::io::BufReader::new(&b"slow work\n"[..]),
             &mut out,
@@ -2287,12 +2305,36 @@ async fn chat_timeout_exits_five_without_stopping_work() {
                 stdin_is_tty: false,
                 interrupts,
             },
-        ),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(exit, 5);
+        )
+        .await;
+        (result, out)
+    });
+    let (args, release) = crate::test_watchdog::watchdog("chat follows its admitted Turn", held)
+        .await
+        .unwrap()
+        .unwrap();
+    let pending =
+        crate::test_watchdog::watchdog("provider request before expiry", fixture.incoming.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(args.timeout_ms, 500);
+    assert_eq!(tokio::time::Instant::now(), at);
+    // Deliver the hint only after advancing chat's own deadline; the hint carries no Turn facts.
+    tokio::time::advance(std::time::Duration::from_millis(500)).await;
+    release.send(()).unwrap();
+    let (exit, out) = crate::test_watchdog::watchdog("chat exits after controlled expiry", chat)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(exit.unwrap(), 5);
+    assert_eq!(
+        tokio::time::Instant::now() - at,
+        std::time::Duration::from_millis(500)
+    );
+    tokio::time::resume();
+    resume.send(()).unwrap();
+    clock_guard.await.unwrap().unwrap();
     let timeout = String::from_utf8(out)
         .unwrap()
         .lines()
@@ -2303,12 +2345,8 @@ async fn chat_timeout_exits_five_without_stopping_work() {
 
     // Only answer the provider after chat has returned. The owner must still
     // commit a normal completion for the exact Turn chat stopped following.
-    let pending =
-        crate::test_watchdog::watchdog("provider request after chat", fixture.incoming.recv())
-            .await
-            .unwrap()
-            .unwrap();
     pending.reply.send(answer("finished after chat")).unwrap();
+    let client = shellboy::ipc::Client::published(fixture.root.path().join("data"));
     let completed = crate::test_watchdog::watchdog(
         "owner commits the Turn after chat exits",
         client.call(
