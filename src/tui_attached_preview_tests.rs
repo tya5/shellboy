@@ -762,16 +762,20 @@ async fn selected_reply_handoff(
             serde_json::from_value(published.result.unwrap()).unwrap();
         assert!(page.live_text.unwrap().iter().any(|live| live.thread_id == "independent"
             && live.deltas.iter().any(|delta| delta.text == "unrelated live answer")));
+        let title = "Independent metadata";
         let changed = crate::ipc::call(&data_dir, Command::ThreadSet(Box::new(ThreadSetArgs {
-            thread_id: Some(thread.clone()), title: Some("Independent metadata".into()), ..Default::default()
+            thread_id: Some(thread.clone()), title: Some(title.into()), ..Default::default()
         })), None, None).await.unwrap();
         assert!(changed.ok, "{:?}", changed.error);
-        while admissions.recv().await.unwrap().as_ref() == Some(&selected_cursor) {}
+        // An advancing scoped Wait is not a receipt for a saved-facts read,
+        // and a queued pending update can predate this mutation. Observe the
+        // committed title on the independent saved-facts lane instead.
         loop {
             let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-            let pending = matches!(&update, UiUpdate::SelectedPending { thread_id, .. } if thread_id == &thread);
+            let refreshed = matches!(&update, UiUpdate::SelectedHeader { generation: g, details, .. }
+                if *g == generation && details.thread_id == thread && details.title == title);
             ui.apply(update);
-            if pending { break; }
+            if refreshed { break; }
         }
         let frame = terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
         let visible = frame.buffer.content.iter().map(|cell| cell.symbol()).collect::<String>();
