@@ -2,7 +2,7 @@
 
 ## Goal and non-goals
 
-Let a person select an external agent connection for a Thread and delegate one Turn at a time. Core still owns the Thread, Run, Turn, selected History, live preview, and reply duty. The handler owns interaction with the external agent and its session. This is the design draft for [#612](https://github.com/tya5/shellboy/issues/612), not an implementation or verification report.
+Let a person select an external agent connection for a Thread and delegate one Turn at a time. Core still owns the Thread, Run, Turn, selected History, live preview, and reply duty. The handler owns interaction with the external agent and its session. This is the design for [#612](https://github.com/tya5/shellboy/issues/612) with the proposed [#674](https://github.com/tya5/shellboy/issues/674) extension below, not an implementation or verification report.
 
 Non-goals: a backend protocol or vendor SDK in Core; Model Context Protocol integration in Core; credential storage, collection, or login brokerage; shipping subscription login; auto-replies from final text; a second History or preview path; shared agent processes across Threads; a new shell service or treating external tool output as Shellboy shell executions. Existing model Threads change only at the backend dispatch point. This supersedes [#585](https://github.com/tya5/shellboy/issues/585).
 
@@ -66,6 +66,141 @@ This table specifies transitions, not a second durable state machine. `preparing
 | `preparing` or `running` (Core) | Handler launch fails or handler exits | Existing recovery/settlement (Core) | Invalidate the claim and retain durable input/facts. A launch failure before claim has no native work to drain. After claim, handler exit alone does not prove native prompt termination. Retire the old handler through the existing shell cleanup owner before starting a replacement on next use. |
 | Prior owner left active work | Owner restarts | Existing startup interruption recovery (Core); no live claim inherited | Invalidate old owner authority, keep committed facts and session reference, and leave handlers inert until use. Never resubmit an uncertain old prompt or treat an old PID as owned. Use ordinary shell cleanup and startup interruption recovery before ordinary next-use admission. Do not add a durable claim marker, a per-Thread fail-closed lock, a separate termination receipt, or an explicit recovery action. |
 | Fenced, terminal, or different owner/Thread | Late append, stale finish, repeated finish | Unchanged (Core) | Refuse stale work; an exact already-committed completion can be observed without re-applying it. No second answer or next Turn. |
+
+## Proposed extension: handler-initiated Turns (#674)
+
+This proposal builds on the per-Thread handler slot in #663. It supersedes the
+attempt-scoped origin, Finish-coupled session binding, and idle retirement rules
+above for agent Threads once implemented. Until then, idle observations alone
+are not Core work. Do not add a shell command, notification poller, second
+queue, or backend-specific mechanism to Core.
+
+### Admission, Run lifetime, and Stop
+
+- The current slot handler may request admission for one **already started,
+  positively identified autonomous cycle** in its bound session. The request is
+  a neutral control fact, not user input, a prompt, a shell completion, or a
+  reply. Its opaque cycle identity is scoped to that slot generation. Core uses
+  its ordinary operation receipt and the exact slot/cycle binding to return the
+  same disposition for a retry, never a second Turn. A replaced handler, check
+  handler, copied identifier, or old-owner receipt cannot create work.
+- Serialize the decision with ordinary Thread admission and Run completion.
+  When eligible, save the Turn through the existing writer and bind its exact
+  claim before acknowledging admission. An idle, still-live Run receives the
+  Turn without moving any duty, shell, or prior execution. If the previous Run
+  completed normally before admission, open a new Run in the Thread; do not
+  reopen the completed Run. Native background activity alone does not hold a
+  Run open and does not count as a Core-owned shell. Thus the transaction order
+  decides a race with normal completion, not the time of the agent's last prompt.
+- If a Turn or its cancellation drain is active, eligible ordinary input is
+  already next, or the Thread is in recovery, do not splice or displace work.
+  Return non-admission with no History append. No second Core queue: an adapter
+  may retain an exactly attributable cycle only under a contract that can hold
+  it safely; otherwise log lifecycle metadata and do not submit its content.
+  After admission the handler uses normal append/Finish and cancellation for the
+  granted Turn, without sending a second prompt or recording a synthetic message.
+- Interrupt fences and drains the current claim before ordinary admission can
+  continue. Run stop, Thread deletion/change of backend, or owner shutdown first
+  closes admission for affected work and invalidates its authority. A late wake
+  from a stopped generation cannot start a replacement Run. For Run stop, retire
+  that slot generation and ensure its containment is reaped before another use;
+  do not infer that uncancelled native jobs stopped from a prompt reply alone.
+  Normal Run completion is not Stop: retain the idle slot and native process so
+  they can observe later work. Connection replacement, deletion and owner stop
+  still join containment, and handler loss leaves recoverable saved facts rather
+  than replaying the old cycle.
+- An autonomous Turn in a live Run uses that Run's existing reply rules, including
+  explicit `message reply`, waits, and the ordinary Run-end reminder/ignored
+  decisions. A new Run gains no duty from a completed, stopped or failed Run.
+  Admission does not create a duty, change its owner, consume a reminder, or
+  turn a successful Finish or final text into a reply. Do not wake a stopped
+  Run in order to answer an old duty.
+
+### Process authority and saved session
+
+Issue an owner-local, opaque origin at native process launch for the exact
+Thread slot, handler generation, and launch identity. It is inherited, not
+refreshed between Turns, and is separate from the handler claim. It has no
+permanent Run or Turn authority. On each origin-authenticated CLI call, Core
+looks up the origin and resolves the slot's exact current live, uncancelled
+claim; derive Thread/Run/Turn from that claim, not caller-supplied IDs or the
+launching Turn. Apply the usual operation-specific admission and fence the
+resolved claim at the side-effect boundary. An operation admitted in one Turn
+cannot migrate to a successor if it races settlement. No live claim means no
+agent CLI authority; the credential cannot open a Turn. This is process-scoped
+trust: do not use it for work the handler cannot attribute to the admitted cycle.
+Retire the origin on launch exit, slot retirement or owner loss, not on normal
+Turn settlement; cancel still fences the current claim immediately. Read-only
+or out-of-process access under separate existing authority does not change.
+
+On open or reattach the exact current handler binds the opaque session reference
+to the Thread and saved connection through the ordinary Thread writer. Confirm
+that write before a first prompt or output is authorized, not only at successful
+Finish. Repeating the same bind recovers its receipt; a mismatched or stale bind
+cannot replace an existing reference. Keep the binding through cancellation,
+failure and handler loss, independent of the last attempt. After containment is
+reaped, a replacement can reattach on ordinary next use, without replaying an
+uncertain old prompt. A missing or unresumable known session is a visible
+recovery outcome, not authority to open an empty one. Intentional backend change
+can clear the old binding through existing settings admission. Do not store
+native history or origin credentials with the session reference.
+
+### Prompt admission versus autonomous activity
+
+An idle snapshot is not a reservation. An adapter can insert a user prompt into
+already-running autonomous work, then return an insertion acknowledgement and a
+later idle observation without identifying which output, permission, or stop
+belongs to the prompted Turn. Draining the pipe, favoring a reader, or waiting
+for a timer cannot prove isolation. Core admission serializes its own claims,
+not the agent's native cycles. The two options are:
+
+1. **Require a negotiated agent-side contract.** Admit a prompt atomically only
+   while idle, or queue it agent-side with a guarantee of a distinct cycle.
+   Require positive causal identity for output, permissions, and settlement.
+   The handler maps attributable facts to the claim; Core has no backend-specific
+   types. This is the recommended requirement before enabling such a backend for
+   both prompted and autonomous Turns on one session.
+2. **Withhold unsupported prompted behavior.** Use the unproven path only for
+   diagnostics and idle lifecycle observation; refuse prompted work on that
+   path rather than guessing. The Services first slice stays on its current
+   prompted protocol, reuses the native process/session and logs explicit idle
+   lifecycle metadata only. Those notices do not prove atomic admission or
+   authorize forwarding. No mixed-cycle output or permission inherits a claim.
+
+See the [wire findings on #674](https://github.com/tya5/shellboy/issues/674#issuecomment-7719382071).
+
+### First-session instructions
+
+Capture the usual owner-backed instruction layers for a genuinely new session,
+with the neutral Shellboy roles, CLI and explicit reply rules. Include the
+applicable parts of the [Agent Guide](../guides/agent-guide.md). Describe the
+agent's own tools as native and tell it to use its own command tool to invoke
+`shellboy` for ordinary CLI operations. Do not send
+model-only instructions about the shell function, `execution_id` returned by
+that function, or `background:true`. Do not replace native instruction files or
+invent an agent CLI shell launch command. The model preamble remains unchanged.
+
+Install the snapshot once with session initialization when supported, otherwise
+prepend it once to the first prompt. Binding is not proof the first prompt or
+its instructions were delivered. For the first-prompt-only path, use the exact
+first-prompt claim and receipt: a proven-unsent first prompt can still carry the
+snapshot; after uncertain delivery do not retry or re-inject it just because the
+handler restarted. If the handler cannot attest a usable initialized session,
+report recovery rather than silently omitting the snapshot or opening a new
+session. Ordinary reattachment does not send it again.
+
+### Acceptance evidence
+
+Use a fake handler and native peer. Show a message and its native follow-up with
+no extra prompt, distinct Turn IDs, exactly one admitted output stream, and a
+working explicit CLI reply only under a valid live claim. Cover live-Run admission,
+normal completion winning the race, Stop winning the race, active/held work,
+old-generation replay, and idle origin refusal. Lose the handler after binding
+but before Finish and prove the next eligible claim gets the same reference;
+verify the new-session instruction block exactly once, its contents, and omission
+on reattach. Exercise a deliberately ambiguous native overlap and prove no
+mixed content or permission is attached to a claim. These are implementation
+witnesses, not results of this design-only change.
 
 ## Config shape and validation
 
