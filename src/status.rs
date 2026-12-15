@@ -1211,7 +1211,7 @@ mod response_node_tests {
     #[test]
     fn thread_status_candidate_work_is_independent_of_other_threads() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         seed_candidates(&db, 1, "selected", "2026-11-10T00:00:00Z", true);
         let args = StatusArgs {
             thread_id: Some("selected-00001".into()),
@@ -1270,7 +1270,7 @@ mod response_node_tests {
     fn public_status_cursor_continues_across_activity_ties() {
         const TIE: &str = "2026-11-25T00:00:00Z";
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         seed_candidates(&db, 1, "middle", TIE, false);
         seed_candidates(&db, 2, "tail", TIE, false);
         seed_candidates(&db, 1, "older", "2026-10-25T00:00:00Z", false);
@@ -1319,7 +1319,7 @@ mod response_node_tests {
     fn tied_candidate_work_short_and_long_history() {
         const TIE: &str = "2026-11-25T00:00:00Z";
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch(crate::storage::CURRENT_SCHEMA).unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
         seed_candidates(&db, 1, "middle", TIE, false);
         seed_candidates(&db, 2, "tail", TIE, false);
         let args = StatusArgs {
