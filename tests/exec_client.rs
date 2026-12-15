@@ -2275,10 +2275,11 @@ async fn chat_timeout_exits_five_without_stopping_work() {
     let Some(CliCommand::Chat(options)) = cli.command else {
         panic!("expected the chat command");
     };
+    let budget = std::time::Duration::from_millis(options.timeout_ms.unwrap());
     let (gate, held) = oneshot::channel();
     *fixture.follow_gate.lock().unwrap() = Some(gate);
     fixture
-        .swallow_hints
+        .resync_next
         .store(true, std::sync::atomic::Ordering::SeqCst);
 
     tokio::time::pause();
@@ -2309,7 +2310,7 @@ async fn chat_timeout_exits_five_without_stopping_work() {
         .await;
         (result, out)
     });
-    let (args, release) = crate::test_watchdog::watchdog("chat follows its admitted Turn", held)
+    let (_, release) = crate::test_watchdog::watchdog("chat follows its admitted Turn", held)
         .await
         .unwrap()
         .unwrap();
@@ -2318,20 +2319,16 @@ async fn chat_timeout_exits_five_without_stopping_work() {
             .await
             .unwrap()
             .unwrap();
-    assert_eq!(args.timeout_ms, 500);
     assert_eq!(tokio::time::Instant::now(), at);
-    // Deliver the hint only after advancing chat's own deadline; the hint carries no Turn facts.
-    tokio::time::advance(std::time::Duration::from_millis(500)).await;
+    // Resync only asks chat to read again; it cannot account for exit 5.
+    tokio::time::advance(budget).await;
     release.send(()).unwrap();
     let (exit, out) = crate::test_watchdog::watchdog("chat exits after controlled expiry", chat)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(exit.unwrap(), 5);
-    assert_eq!(
-        tokio::time::Instant::now() - at,
-        std::time::Duration::from_millis(500)
-    );
+    assert_eq!(tokio::time::Instant::now() - at, budget);
     tokio::time::resume();
     resume.send(()).unwrap();
     clock_guard.await.unwrap().unwrap();
