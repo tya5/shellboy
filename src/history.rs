@@ -734,7 +734,7 @@ fn validate_group_boundary(
     }
     // Check persisted groups as well, including a group whose response metadata
     // is retained in output_item rather than the provider JSON envelope.
-    let mut statement = tx.prepare("SELECT DISTINCT g.id FROM tool_group g JOIN output_item o ON o.attempt_id=g.attempt_id JOIN thread_path p ON p.node_id=o.node_id WHERE p.thread_id=?1 AND p.ordinal<=?2").map_err(sql_error)?;
+    let mut statement = tx.prepare(concat!("SELECT DISTINCT g.id FROM tool_group g JOIN output_item o ON o.attempt_id=g.attempt_id JOIN thread_path p ON p.node_id=o.node_id WHERE p.thread_id=?1 AND p.ordinal<=?2 AND ", tool_request_item!("o"))).map_err(sql_error)?;
     let stored_groups = statement
         .query_map(params![thread_id, ordinal], |row| row.get::<_, String>(0))
         .map_err(sql_error)?
