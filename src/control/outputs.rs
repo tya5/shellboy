@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use shellboy_protocol::outputs_reply::{
     ArtifactOutputChange, AttachmentOutputChange, OUTPUTS_WINDOW_LIMIT, OutputsChange,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, Debug, Default)]
 struct Keys {
@@ -17,6 +17,40 @@ struct Keys {
 pub(crate) struct Batch(BTreeMap<String, Keys>);
 
 impl Batch {
+    pub(super) fn for_retention(
+        db: &Connection,
+        audience: HashSet<String>,
+        paths: &HashSet<String>,
+    ) -> rusqlite::Result<Self> {
+        let mut result = Self::default();
+        if audience.is_empty() || paths.is_empty() {
+            return Ok(result);
+        }
+        let mut stmt = db.prepare(
+            "SELECT s.attachment_id, a.absolute_path
+             FROM attachment_selection s INDEXED BY attachment_page_order
+             CROSS JOIN attachment_ref a ON a.id=s.attachment_id
+             WHERE s.thread_id=?1 ORDER BY s.selected_order,s.attachment_id LIMIT ?2",
+        )?;
+        for thread in audience {
+            let rows = stmt.query_map(
+                rusqlite::params![thread, (MAX_EVENT_CHANGES + 1) as i64],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )?;
+            for (index, row) in rows.enumerate() {
+                if index == MAX_EVENT_CHANGES {
+                    result.lose(&thread);
+                    break;
+                }
+                let (id, path) = row?;
+                if paths.contains(&path) {
+                    result.attachment(&thread, id);
+                }
+            }
+        }
+        Ok(result)
+    }
+
     pub(super) fn artifact(&mut self, thread: &str, id: String) {
         self.record(thread, id, true);
     }

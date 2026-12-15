@@ -2210,7 +2210,7 @@ impl AttachmentService {
                             })?
                             .collect::<Result<Vec<_>, _>>()?;
                         let (mut total, mut protected, mut marked) = (total, 0u64, Vec::new());
-                        let mut availability_transition = false;
+                        let mut changed_paths = std::collections::HashSet::new();
                         for (id, path, state, size, created, pinned) in &rows {
                             if *pinned {
                                 protected += *size as u64;
@@ -2224,13 +2224,15 @@ impl AttachmentService {
                                 if state == "ready" {
                                     total = total.saturating_sub(*size as u64);
                                 }
-                                availability_transition |= tx.execute("UPDATE managed_file SET state='deleting',deleted_reason=COALESCE(deleted_reason,'clipboard retention') WHERE id=?1 AND (state IN ('ready','failed') OR (state='deleting' AND deleted_reason IS NULL))",[id])? > 0;
+                                if tx.execute("UPDATE managed_file SET state='deleting',deleted_reason=COALESCE(deleted_reason,'clipboard retention') WHERE id=?1 AND (state IN ('ready','failed') OR (state='deleting' AND deleted_reason IS NULL))",[id])? > 0 { changed_paths.insert(path.clone()); }
                                 marked.push((id.clone(), PathBuf::from(path)));
                             }
                         }
+                        let effects = signal.as_ref().filter(|_| !changed_paths.is_empty())
+                            .map(|clock| clock.retained_outputs(&tx, &changed_paths)).transpose()?;
                         tx.commit()?;
-                        if availability_transition && let Some(signal) = signal {
-                            signal.record_mark(crate::control::ChangeMark::Retention);
+                        if let (Some(signal), Some(effects)) = (signal, effects) {
+                            signal.publish_retained_outputs(db, &effects);
                         }
                         let last = (rows.len() == limit.rows())
                             .then(|| rows.last().map(|r| (r.4.clone(), r.0.clone())))
