@@ -2268,29 +2268,69 @@ async fn chat_ctrl_c_stops_the_run_then_second_ctrl_c_leaves() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn chat_timeout_exits_five_without_stopping_work() {
     let mut fixture = Fixture::new().await;
-    let mut command = chat_command(&fixture, &["--json", "--timeout-ms", "500"]);
-    let mut child = command.spawn().unwrap();
-    child
-        .stdin
-        .take()
+    let (_signal, interrupts) = mpsc::channel(1);
+    let client = shellboy::ipc::Client::published(fixture.root.path().join("data"));
+    let mut out = Vec::new();
+    let mut options = chat_options(true);
+    // Enter the client's expiry branch after admission without racing a real timer.
+    options.timeout_ms = Some(0);
+    let exit = crate::test_watchdog::watchdog(
+        "chat deadline already expired",
+        shellboy::chat_client::run(
+            options,
+            &client,
+            fixture.root.path(),
+            None,
+            tokio::io::BufReader::new(&b"slow work\n"[..]),
+            &mut out,
+            shellboy::chat_client::ChatEnv {
+                stdin_is_tty: false,
+                interrupts,
+            },
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(exit, 5);
+    let timeout = String::from_utf8(out)
         .unwrap()
-        .write_all(b"slow work\n")
-        .await
-        .unwrap();
-    let mut child = tokio::spawn(async move { child.wait_with_output().await.unwrap() });
-    let pending = fixture.next(&mut child).await;
-    let output = crate::test_watchdog::watchdog("chat timeout", child)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(5), "{output:?}");
-    let lines = json_lines(&output);
-    assert!(
-        lines
-            .iter()
-            .any(|l| l["type"] == "notice" && l["state"] == "timeout")
-    );
-    drop(pending);
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|line| line["type"] == "notice" && line["state"] == "timeout")
+        .expect("chat reports the expiry");
+    let turn_id = timeout["turn_id"].as_str().unwrap().to_owned();
+
+    // Only answer the provider after chat has returned. The owner must still
+    // commit a normal completion for the exact Turn chat stopped following.
+    let pending =
+        crate::test_watchdog::watchdog("provider request after chat", fixture.incoming.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    pending.reply.send(answer("finished after chat")).unwrap();
+    let completed = crate::test_watchdog::watchdog(
+        "owner commits the Turn after chat exits",
+        client.call(
+            Command::Wait(WaitArgs {
+                settlement_cursor: None,
+                conditions: vec![WaitCondition::TurnCompleted { turn_id }],
+                timeout_ms: 60_000,
+            }),
+            None,
+            None,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(completed.ok, "{:?}", completed.error);
+    let saved = completed.result.unwrap();
+    assert_eq!(saved["status"], "satisfied");
+    let turn = &saved["snapshot"]["conditions"][0];
+    assert_eq!(turn["turn_id"], timeout["turn_id"]);
+    assert_eq!(turn["state"], "completed");
+    assert!(turn["end_message_node_id"].is_string());
     fixture.close().await;
 }
 
