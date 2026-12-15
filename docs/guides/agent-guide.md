@@ -1918,3 +1918,18 @@ input without running the command again. Both `--attempt` and
 path or character count is missing or mismatches; tool-history `invalid_state`
 is a separate failure. A replay match does not prove provider-body byte identity.
 Remove the registration with `shellboy context remove --thread THREAD_ID --name project-dir`.
+
+## Recovering a damaged store
+
+Work from a healthy owner, not from the damaged store. With the affected owner
+stopped, preserve its original data directory. Copy the entire directory,
+including the database sidecars and managed files, to another volume with
+sufficient space. Do not run maintenance against the original.
+
+Run `shellboy --data-dir COPY storage check` on the stopped copy only. SQLite
+opens the copy read-write and may recover WAL state before it runs its checks.
+Record the findings and any data you could or could not recover. Salvage only
+into a separate new database; do not replay saved operations to reconstruct
+missing data. Verify any candidate and ask the person before adopting it.
+A successful check on a copy does not clear or authorize replacing the original.
+See [Manual database integrity check](recovery-and-storage.md#manual-database-integrity-check).
