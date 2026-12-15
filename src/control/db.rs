@@ -925,7 +925,12 @@ impl Store {
                             )
                             .map_err(sql_error)?;
                         }
+                        let mut outputs = super::outputs::Batch::default();
+                        for item in &attached {
+                            outputs.attachment(&target_id, item.attachment_id.clone());
+                        }
                         let mut result=MutationResult::value(attached)?;
+                        result.outputs = outputs;
                         result.revised_reply_thread = Some(target_id.clone());
                         if live && !held { result.quiet_wake_threads.push(target_id); } else { result.changed_threads.push(target_id); }
                         Ok(result)
@@ -1125,7 +1130,7 @@ impl Store {
                         history::ThreadScope::Live,
                     )
                     .map_err(sql_error)?;
-                    crate::attachments::add_tx(
+                    let attached = crate::attachments::add_tx(
                         tx,
                         &crate::attachments::AddPlan {
                             thread_id: result.result["thread_id"].as_str().unwrap().into(),
@@ -1134,6 +1139,10 @@ impl Store {
                         },
                         Some(node),
                     )?;
+                    let thread = result.result["thread_id"].as_str().unwrap();
+                    for item in attached {
+                        result.outputs.attachment(thread, item.attachment_id);
+                    }
                     if !files.is_empty() {
                         result.revised_reply_thread =
                             Some(result.result["thread_id"].as_str().unwrap().into());
@@ -1434,7 +1443,11 @@ impl Store {
   sender_label: None,thread_id:Some(fork),text:content.text.clone(),deliver:options.deliver},None,&operation_id,&now,SendContent { reply: ReplyIntent::None, elements: content.new_source_elements(&files)?, sender: crate::protocol::sender::recorded(None, None, true) })?;
                 result.summary_parents.push(thread.clone());
                 let message=result.result.get("message_id").and_then(Value::as_str).ok_or_else(||error(ErrorCode::InvalidState,"Accepted edit has no source node"))?;
-                crate::attachments::add_tx(&tx,&crate::attachments::AddPlan{thread_id:result.result["thread_id"].as_str().unwrap().into(),selection_revision:revision,files},Some(message))?;
+                let attached = crate::attachments::add_tx(&tx,&crate::attachments::AddPlan{thread_id:result.result["thread_id"].as_str().unwrap().into(),selection_revision:revision,files},Some(message))?;
+                let fork = result.result["thread_id"].as_str().unwrap();
+                for item in attached {
+                    result.outputs.attachment(fork, item.attachment_id);
+                }
                 result.result["source_thread_id"]=json!(thread);result.result["replaced_request_id"]=json!(node);
                 if let Some(submission)=&options.submission {
                     super::pending_messages::submit_draft_tx(&tx,&operation_id,submission,&result.result,&now).map_err(StorageError::into_api_error)?;
@@ -1723,23 +1736,22 @@ impl Store {
             .iter()
             .map(String::as_str)
             .collect();
-        self.change_clock.record_effects(
+        self.change_clock.publish_terminal_with_outputs(
+            connection,
             effects.committed_keys(),
-            |id| committed_summary(connection, id),
+            None,
+            Some(&effects.named_requests),
+            effects
+                .execution_threads
+                .iter()
+                .chain(effects.deleted_threads.iter().map(String::as_str))
+                .collect(),
+            None,
+            &[],
             None,
             None,
-            None,
-            |_| None,
-            Some((connection, &effects.named_requests)),
-            Some((
-                connection,
-                effects
-                    .execution_threads
-                    .iter()
-                    .chain(effects.deleted_threads.iter().map(String::as_str))
-                    .collect(),
-            )),
-            Some((connection, &holds)),
+            &holds,
+            Some(&effects.outputs),
         );
     }
 
