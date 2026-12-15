@@ -15,7 +15,8 @@ pub(crate) use shellboy_protocol::history_reply::HistoryWindowToolCall as CallSo
 // The node's saved group uses the existing (group_id, call_id) primary key.
 // Only old nodes without a group field need the unambiguous result-relation fallback.
 #[cfg(test)]
-pub(crate) const SOURCE_SQL: &str = r"
+pub(crate) const SOURCE_SQL: &str = concat!(
+    r"
 SELECT c.ordinal,
        CASE WHEN json_valid(c.arguments_json)
             THEN substr(json_extract(c.arguments_json,'$.command'),1,512) END,
@@ -25,7 +26,9 @@ SELECT c.ordinal,
        EXISTS(SELECT 1 FROM tool_result r WHERE r.group_id=c.group_id AND r.call_id=c.call_id),
        c.group_id, s.exit_code, c.operation_id,
        (SELECT o.node_id FROM tool_group g JOIN output_item o ON o.attempt_id=g.attempt_id
-        WHERE g.id=c.group_id AND o.item_type='function_call'
+        WHERE g.id=c.group_id AND ",
+    crate::history::tool_request_item!("o"),
+    r"
           AND json_valid(o.payload_json) AND json_extract(o.payload_json,'$.call_id')=c.call_id
         ORDER BY o.ordinal LIMIT 1),
        (SELECT r.node_id FROM tool_result r WHERE r.group_id=c.group_id AND r.call_id=c.call_id),
@@ -50,7 +53,8 @@ WHERE c.group_id=COALESCE(
               WHERE r.node_id=?1 AND r.group_id=c.group_id AND r.call_id=c.call_id)
        OR EXISTS(SELECT 1 FROM node n
                  WHERE n.id=?1 AND n.kind='assistant_response' AND json_valid(n.payload_json)
-                   AND json_extract(n.payload_json,'$.group_id')=c.group_id))";
+                   AND json_extract(n.payload_json,'$.group_id')=c.group_id))"
+);
 
 #[cfg(test)]
 pub(crate) const PRIOR_REASON_SQL: &str = r"
@@ -232,7 +236,8 @@ ORDER BY picked.group_id,picked.position";
 // Distinct call keys share shell/result/output-item and prior-result evidence,
 // including when multiple displayed nodes refer to one saved call. This is one
 // statement, not a prepared statement executed once for each projected block.
-pub(crate) const SOURCE_BATCH_SQL: &str = r"
+pub(crate) const SOURCE_BATCH_SQL: &str = concat!(
+    r"
 WITH requested AS MATERIALIZED (
  SELECT CAST(key AS INTEGER) AS position,
         json_extract(value,'$[0]') AS node_id,json_extract(value,'$[1]') AS group_id,
@@ -259,7 +264,9 @@ calls AS MATERIALIZED (
 item_calls AS MATERIALIZED (
  SELECT o.attempt_id,o.ordinal,CAST(json_extract(o.payload_json,'$.call_id') AS TEXT) AS call_id
  FROM attempts JOIN output_item o ON o.attempt_id=attempts.attempt_id
- WHERE o.item_type='function_call' AND json_valid(o.payload_json)
+ WHERE ",
+    crate::history::tool_request_item!("o"),
+    r" AND json_valid(o.payload_json)
 ), first_items AS MATERIALIZED (
  SELECT c.group_id,c.call_id,MIN(o.ordinal) AS ordinal
  FROM calls c JOIN item_calls o ON o.attempt_id=c.attempt_id AND o.call_id=c.call_id
@@ -287,7 +294,8 @@ WHERE c.result_node_id=requested.node_id
      AND EXISTS(SELECT 1 FROM json_each(source.payload_json,'$.source_node_ids') s WHERE s.value=c.result_node_id))
  OR (source.kind='assistant_response' AND json_valid(source.payload_json)
      AND json_extract(source.payload_json,'$.group_id')=c.group_id)
-ORDER BY requested.position";
+ORDER BY requested.position"
+);
 
 pub(crate) struct ModernSource {
     node_id: String,

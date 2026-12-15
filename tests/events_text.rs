@@ -1163,6 +1163,101 @@ async fn incompatible_terminal_part_is_displayed_after_painted_text_and_replayed
     .await;
 }
 
+// The painted reply row owns ledger items of the same attempt as the call, but
+// only the row owning the attempt's function_call items is the request node.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn painted_text_before_a_shell_call_keeps_the_call_row_as_request_node() {
+    use crate::runtime_features::request;
+    use shellboy::protocol::{
+        ConversationObserveArgs, HistoryListArgs, HistoryReadArgs, SelectedDisplayArgs,
+    };
+
+    bounded("painted text before a shell call", async {
+        let mut fixture = Fixture::new().await;
+        let control = fixture.control.clone();
+        let thread = thread(&control).await;
+        send(&control, &thread, "Run one command").await;
+        let provider = fixture.next_request().await;
+        let mut at = cursor(&poll(&control, None, &[&thread], 0).await);
+        provider.delta("Running it now.");
+        read_text(&control, &mut at, &thread, 0, "Running it now.").await;
+        let live = request(
+            &control,
+            Command::ConversationObserve(ConversationObserveArgs {
+                display: Some(SelectedDisplayArgs {
+                    anchor_offset: None,
+                }),
+                thread_id: thread.clone(),
+                observe_node_ids: Vec::new(),
+                ordinal: None,
+                node_id: None,
+                expect_node_id: None,
+                before: 3,
+                after: 0,
+                painted: None,
+            }),
+        )
+        .await;
+        let reply_id = live["live"]["reply_id"].as_str().unwrap().to_owned();
+        let mut terminal = answer("Running it now.");
+        terminal["output"][0]["id"] = json!("fixture-message");
+        terminal["output"].as_array_mut().unwrap().push(json!({
+            "type":"function_call","id":"tool-item","call_id":"tool-call","name":"shell",
+            "arguments":"{\"command\":\"echo painted-tool\"}"
+        }));
+        provider.raw(sse(
+            &json!({"type":"response.completed","response":terminal}),
+        ));
+        drop(provider);
+        fixture.next_request().await.complete("done");
+        settled(&control, &thread).await;
+
+        let listed = request(
+            &control,
+            Command::HistoryList(HistoryListArgs {
+                excerpt_chars: shellboy::protocol::DEFAULT_HISTORY_EXCERPT_CHARS,
+                thread_id: thread.clone(),
+                limit: 20,
+                cursor: None,
+                run_id: None,
+                since: None,
+                shell_state: None,
+            }),
+        )
+        .await;
+        let items = listed["items"].as_array().unwrap();
+        let painted = items
+            .iter()
+            .find(|item| item["node_id"] == reply_id)
+            .unwrap();
+        assert!(painted.get("executions").is_none(), "{painted}");
+        let call_row = items
+            .iter()
+            .find(|item| item["node_id"] != reply_id && item.get("executions").is_some())
+            .unwrap_or_else(|| panic!("no call row in {listed}"));
+        let link = &call_row["executions"][0];
+        assert_eq!(link["request_node_id"], call_row["node_id"], "{call_row}");
+        let read = request(
+            &control,
+            Command::HistoryRead(HistoryReadArgs {
+                excerpt_chars: None,
+                node_ids: None,
+                display: None,
+                end_message_only: false,
+                parts: false,
+                node_id: link["request_node_id"].as_str().unwrap().into(),
+                limit_bytes: 4096,
+                cursor: None,
+                encoding: "UTF-8".into(),
+            }),
+        )
+        .await;
+        assert!(read.to_string().contains("tool-call"), "{read}");
+        fixture.close().await;
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unqualified_responses_text_waits_for_terminal_history() {
     bounded("unqualified Responses text stays out of the live row", async {
