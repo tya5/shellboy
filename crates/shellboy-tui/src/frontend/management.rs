@@ -472,11 +472,19 @@ fn work_report(language: UiLanguage, safe: Value, budget: usize) -> Report {
             display: None,
             key: "/filters".into(),
             label: i18n::local!(language, "該当する保存状態", "Matching saved states").into(),
-            value: i18n::local!(
-                language,
-                "0件（非表示の終端状態は /status all で確認）",
-                "0 entries (use /status all for hidden terminal states)"
-            )
+            value: if value.get("next_cursor").and_then(Value::as_str).is_some() {
+                i18n::local!(
+                    language,
+                    "このページは0件（nで続行）",
+                    "No entries on this page (n to continue)"
+                )
+            } else {
+                i18n::local!(
+                    language,
+                    "0件（非表示の終端状態は /status all で確認）",
+                    "0 entries (use /status all for hidden terminal states)"
+                )
+            }
             .into(),
         });
     }
