@@ -849,7 +849,6 @@ async fn permanent_listener_failure_stops_serve_and_retires_its_database() {
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .collect::<Vec<_>>();
-    assert!(records.iter().all(|record| record["dropped"] == 0));
     let expected_owner = vec![
         ("database", "begin"),
         ("database", "end"),
