@@ -791,6 +791,16 @@ async fn selected_reply_handoff(
             thread_id: Some(thread.clone()), title: Some(title.into()), ..Default::default()
         })), None, None).await.unwrap();
         assert!(changed.ok, "{:?}", changed.error);
+        // An advancing scoped Wait is not a receipt for a saved-facts read,
+        // and a queued pending update can predate this mutation. Observe the
+        // committed title on the independent saved-facts lane instead.
+        loop {
+            let update = next_on_blocking_worker(&mut incoming, &deadline).await;
+            let refreshed = matches!(&update, UiUpdate::SelectedHeader { generation: g, details, .. }
+                if *g == generation && details.thread_id == thread && details.title == title);
+            ui.apply(update);
+            if refreshed { break; }
+        }
         let scoped = scoped_poll(Some(selected_cursor.clone())).await.unwrap();
         assert!(scoped.ok, "{scoped:?}");
         let scoped: shellboy_protocol::event_reply::EventsWaitResult =
@@ -802,16 +812,6 @@ async fn selected_reply_handoff(
                 && change.history.is_none() && !change.history_coverage_lost));
         assert!(scoped.live_text.is_some_and(|text| text.is_empty()));
         assert!(scoped.attempt_ends.is_some_and(|ends| ends.is_empty()));
-        // An advancing scoped Wait is not a receipt for a saved-facts read,
-        // and a queued pending update can predate this mutation. Observe the
-        // committed title on the independent saved-facts lane instead.
-        loop {
-            let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-            let refreshed = matches!(&update, UiUpdate::SelectedHeader { generation: g, details, .. }
-                if *g == generation && details.thread_id == thread && details.title == title);
-            ui.apply(update);
-            if refreshed { break; }
-        }
     }).await.unwrap();
     send.try_send(UiAction::Quit).unwrap();
     finish_bridge(bridge, &incoming.unwrap()).await;
