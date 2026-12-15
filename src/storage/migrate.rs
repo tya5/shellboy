@@ -869,17 +869,25 @@ fn fresh_and_upgraded_status_return_the_same_pages() {
         limit: 1,
         ..Default::default()
     };
-    let first = snapshot(&fresh, &args, "fixture", "fixture.0").unwrap().page;
+    let first = snapshot(&fresh, &args, "fixture", "fixture.0")
+        .unwrap()
+        .page;
     assert_eq!(first.items[0].id, "newer");
-    let upgraded_first = snapshot(&upgraded, &args, "fixture", "fixture.0").unwrap().page;
+    let upgraded_first = snapshot(&upgraded, &args, "fixture", "fixture.0")
+        .unwrap()
+        .page;
     assert_eq!(first, upgraded_first);
     let args = StatusArgs {
         cursor: Some(first.next_cursor.unwrap()),
         ..args
     };
-    let next = snapshot(&fresh, &args, "fixture", "fixture.0").unwrap().page;
+    let next = snapshot(&fresh, &args, "fixture", "fixture.0")
+        .unwrap()
+        .page;
     assert_eq!(next.items[0].id, "older");
-    let upgraded_next = snapshot(&upgraded, &args, "fixture", "fixture.0").unwrap().page;
+    let upgraded_next = snapshot(&upgraded, &args, "fixture", "fixture.0")
+        .unwrap()
+        .page;
     assert_eq!(next, upgraded_next);
 }
 
