@@ -126,6 +126,44 @@ pub(crate) fn fit(response: &mut Response<Value>, slots: Slots) -> Result<(), se
     }
     Ok(())
 }
+/// Whole optional groups (History markers, which are cosmetic) charged in order
+/// against the exact envelope the rest of the reply already uses. A group that
+/// does not fit is omitted; nothing else in the reply changes.
+pub(crate) fn fit_groups(
+    response: &mut Response<Value>,
+    owner: &str,
+    field: &str,
+    groups: Vec<Value>,
+) -> Result<(), serde_json::Error> {
+    let mut used = serde_json::to_vec(response)?.len();
+    let Some(object) = response
+        .result
+        .as_mut()
+        .and_then(|r| r.pointer_mut(owner))
+        .and_then(Value::as_object_mut)
+    else {
+        return Ok(());
+    };
+    // The first group adds `,"field":[group]`; each later one adds `,group`.
+    let mut opening = usize::from(!object.is_empty()) + serde_json::to_vec(field)?.len() + 3;
+    let mut admitted = Vec::new();
+    for group in groups {
+        let charge = opening + serde_json::to_vec(&group)?.len();
+        if used
+            .checked_add(charge)
+            .is_some_and(|total| total <= MAX_FRAME_BYTES)
+        {
+            used += charge;
+            opening = 1;
+            admitted.push(group);
+        }
+    }
+    if !admitted.is_empty() {
+        object.insert(field.into(), Value::Array(admitted));
+    }
+    Ok(())
+}
+
 pub(super) fn encoded_len(
     value: &impl serde::Serialize,
 ) -> Result<usize, crate::protocol::ApiError> {
