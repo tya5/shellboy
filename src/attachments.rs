@@ -997,7 +997,7 @@ impl AttachmentService {
                         result.status.push((None, format!(
                         "Attachment excluded from sending: id={} source={} ({reason}); reattach its path to include it again",
                         s.id, s.source_node_id
-                    ));
+                    )));
                     }
                 }
                 SlotDisposition::Eligible | SlotDisposition::Changed => {
