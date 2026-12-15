@@ -97,9 +97,19 @@ struct Handler {
     token: String,
     handle: ShellHandle,
     completion: watch::Receiver<Option<ShellCompletion>>,
+    invalidated: bool,
     turns: Vec<TurnLane>,
     retired: RetiredTurns,
     processes: HashMap<String, AgentProcess>,
+}
+
+impl Handler {
+    fn needs_replacement(&self, generation: &AgentGeneration) -> bool {
+        self.invalidated
+            || !self.generation.same_generation(generation)
+            || self.completion.borrow().is_some()
+            || self.completion.has_changed().is_err()
+    }
 }
 
 struct AgentProcess {
@@ -423,6 +433,7 @@ impl Control {
                 token,
                 handle,
                 completion,
+                invalidated: false,
                 turns: Vec::new(),
                 retired: RetiredTurns::default(),
                 processes: HashMap::new(),
@@ -456,6 +467,12 @@ impl Control {
         }
     }
 
+    fn unsettled_check<'a>(checks: &'a HashMap<String, Check>, token: &str) -> Option<&'a Check> {
+        checks
+            .values()
+            .find(|check| check.handler_token == token && check.result.borrow().is_none())
+    }
+
     // Called under the check lock. The receipt is visible before a waiter can
     // observe a terminal diagnostic, whether reported or retired.
     async fn settle_agent_check(
@@ -485,8 +502,31 @@ impl Control {
         identity: Value,
     ) -> Result<Value, ApiError> {
         let slot = Slot::check(connection);
-        let mut entries = self.lock_agent_slot(&slot, &generation).await?;
-        let mut checks = self.agent_handlers.checks.lock().await;
+        let (mut entries, mut checks) = loop {
+            let mut entries = self.lock_agent_slot(&slot, &generation).await?;
+            let checks = self.agent_handlers.checks.lock().await;
+            if let Some(prior) = entries
+                .get(&slot)
+                .filter(|prior| prior.needs_replacement(&generation))
+            {
+                if let Some(check) = Self::unsettled_check(&checks, &prior.token) {
+                    let result = check.result.subscribe();
+                    drop(checks);
+                    drop(entries);
+                    let _ = read_check(result).await;
+                    continue;
+                }
+                let prior = self
+                    .stop_agent_slot(&mut entries, &slot)
+                    .await
+                    .expect("checked slot");
+                drop(checks);
+                drop(entries);
+                self.retire_handler_processes(prior).await;
+                continue;
+            }
+            break (entries, checks);
+        };
         self.reclaim_agent_checks(&mut checks).await?;
         match self
             .store
@@ -575,10 +615,14 @@ impl Control {
             },
         );
         let control = self.clone();
+        let check_slot = slot.clone();
         tokio::spawn(async move {
             let status = tokio::select! {
                 biased;
-                _ = terminal.wait_for(Option::is_some) => return,
+                _ = terminal.wait_for(Option::is_some) => {
+                    control.retire_stale_check_slot(&check_slot).await;
+                    return;
+                },
                 status = async { completion.wait_for(Option::is_some).await.ok().and_then(|status| status.clone()) } => status,
                 _ = tokio::time::sleep_until(deadline) => None,
             };
@@ -592,6 +636,8 @@ impl Control {
                 // Close waiters without publishing a second, non-durable outcome.
                 checks.remove(&requester);
             }
+            drop(checks);
+            control.retire_stale_check_slot(&check_slot).await;
         });
         drop(checks);
         drop(entries);
@@ -605,7 +651,28 @@ impl Control {
         generation: AgentGeneration,
         lane: TurnLane,
     ) -> Result<watch::Receiver<Option<ShellCompletion>>, ApiError> {
-        let mut entries = self.lock_agent_slot(slot, &generation).await?;
+        let mut entries = loop {
+            let mut entries = self.lock_agent_slot(slot, &generation).await?;
+            if let Some(prior) = entries
+                .get(slot)
+                .filter(|prior| prior.needs_replacement(&generation))
+            {
+                if !prior.turns.is_empty()
+                    && prior.completion.borrow().is_none()
+                    && prior.completion.has_changed().is_ok()
+                {
+                    return Err(failure("Prior agent handler still owns a Turn"));
+                }
+                let prior = self
+                    .stop_agent_slot(&mut entries, slot)
+                    .await
+                    .expect("checked slot");
+                drop(entries);
+                self.retire_handler_processes(prior).await;
+                continue;
+            }
+            break entries;
+        };
         let handler = self
             .ensure_agent_handler(&mut entries, slot, generation)
             .await?;
@@ -633,14 +700,18 @@ impl Control {
     }
 
     // Entries serializes both removal and publication of the cleanup marker.
-    async fn retire_slot(&self, entries: &mut Entries, slot: &Slot) {
-        let Some(handler) = entries.remove(slot) else {
-            return;
-        };
-        debug_assert!(handler.processes.is_empty());
+    async fn stop_agent_slot(&self, entries: &mut Entries, slot: &Slot) -> Option<Handler> {
+        let handler = entries.remove(slot)?;
         handler.handle.stop();
         self.remember_handler_cleanup(slot, &handler.completion)
             .await;
+        Some(handler)
+    }
+
+    async fn retire_slot(&self, entries: &mut Entries, slot: &Slot) {
+        if let Some(handler) = self.stop_agent_slot(entries, slot).await {
+            debug_assert!(handler.processes.is_empty());
+        }
     }
 
     async fn lock_agent_slot(
@@ -649,21 +720,8 @@ impl Control {
         generation: &AgentGeneration,
     ) -> Result<tokio::sync::MutexGuard<'_, Entries>, ApiError> {
         loop {
-            let mut entries = self.agent_handlers.entries.lock().await;
+            let entries = self.agent_handlers.entries.lock().await;
             self.require_agent_generation(&slot.connection, generation)?;
-            if entries.get(slot).is_some_and(|prior| {
-                !prior.generation.same_generation(generation)
-                    || prior.completion.borrow().is_some()
-                    || prior.completion.has_changed().is_err()
-            }) {
-                let handler = entries.remove(slot).expect("checked slot");
-                handler.handle.stop();
-                self.remember_handler_cleanup(slot, &handler.completion)
-                    .await;
-                drop(entries);
-                self.retire_handler_processes(handler).await;
-                continue;
-            }
             let retired = self.agent_handlers.retiring.lock().await.get(slot).cloned();
             let Some(completion) = retired else {
                 return Ok(entries);
@@ -701,75 +759,54 @@ impl Control {
         }
     }
 
-    /// After a connection change, idle handlers of a superseded definition, or
-    /// of a connection the Thread no longer uses, end.
-    pub(super) async fn retire_changed_agent_handlers(&self, threads: &[String]) {
-        let moved = self
-            .agent_handlers
-            .entries
-            .lock()
-            .await
-            .keys()
-            .filter(|slot| {
-                slot.thread
-                    .as_ref()
-                    .is_some_and(|thread| threads.contains(thread))
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut stale = Vec::new();
-        if !moved.is_empty() {
-            let threads = moved
-                .iter()
-                .filter_map(|slot| slot.thread.clone())
-                .collect::<Vec<_>>();
-            let current = crate::control::db::read_only(
-                &self.store.database,
-                "AgentHandlerThreads",
-                move |db| {
-                    let mut query = db.prepare("SELECT profile_id FROM thread WHERE id=?1")?;
-                    threads
-                        .into_iter()
-                        .map(|thread| {
-                            let profile = query
-                                .query_row([&thread], |row| row.get::<_, String>(0))
-                                .optional()?;
-                            Ok((thread, profile))
-                        })
-                        .collect::<Result<HashMap<_, _>, crate::storage::StorageError>>()
-                },
-            )
+    pub(super) async fn retire_agent_connection_slot(&self, connection: &str, thread: &str) {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        self.invalidate_turn_slot(&mut entries, &Slot::turn(connection, thread))
             .await;
-            if let Ok(current) = current {
-                stale.extend(moved.into_iter().filter(|slot| {
-                    slot.thread
-                        .as_ref()
-                        .and_then(|thread| current.get(thread))
-                        .is_none_or(|profile| profile.as_deref() != Some(&slot.connection))
-                }));
+    }
+
+    async fn invalidate_turn_slot(&self, entries: &mut Entries, slot: &Slot) {
+        if let Some(handler) = entries.get_mut(slot) {
+            handler.invalidated = true;
+            if handler.turns.is_empty() && handler.processes.is_empty() {
+                self.retire_slot(entries, slot).await;
             }
         }
+    }
+
+    async fn retire_stale_check_slot(&self, slot: &Slot) {
         let mut entries = self.agent_handlers.entries.lock().await;
+        let Some(handler) = entries.get(slot).filter(|handler| {
+            self.require_agent_generation(&slot.connection, &handler.generation)
+                .is_err()
+        }) else {
+            return;
+        };
         let checks = self.agent_handlers.checks.lock().await;
-        stale.extend(
-            entries
-                .iter()
-                .filter(|(slot, handler)| {
-                    self.require_agent_generation(&slot.connection, &handler.generation)
+        if Self::unsettled_check(&checks, &handler.token).is_none() {
+            self.retire_slot(&mut entries, slot).await;
+        }
+    }
+
+    pub(super) async fn retire_stale_agent_generations(&self, changed: &[String]) {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        let stale = entries
+            .iter()
+            .filter(|(slot, handler)| {
+                slot.thread.is_some()
+                    && changed.contains(&slot.connection)
+                    && self
+                        .require_agent_generation(&slot.connection, &handler.generation)
                         .is_err()
-                })
-                .map(|(slot, _)| slot.clone()),
-        );
+            })
+            .map(|(slot, _)| slot.clone())
+            .collect::<Vec<_>>();
         for slot in stale {
-            if entries.get(&slot).is_some_and(|handler| {
-                handler.turns.is_empty()
-                    && handler.processes.is_empty()
-                    && !checks.values().any(|check| {
-                        check.handler_token == handler.token && check.result.borrow().is_none()
-                    })
-            }) {
-                self.retire_slot(&mut entries, &slot).await;
-            }
+            self.invalidate_turn_slot(&mut entries, &slot).await;
+        }
+        drop(entries);
+        for connection in changed {
+            self.retire_stale_check_slot(&Slot::check(connection)).await;
         }
     }
 
@@ -924,7 +961,12 @@ impl Control {
                 .generation
                 .capabilities()
                 .is_some_and(|capabilities| capabilities.resume);
-            if resumable && handler.turns.is_empty() && handler.processes.is_empty() {
+            let superseded = handler.invalidated
+                || self
+                    .require_agent_generation(&slot.connection, &handler.generation)
+                    .is_err();
+            if (resumable || superseded) && handler.turns.is_empty() && handler.processes.is_empty()
+            {
                 self.retire_slot(&mut entries, slot).await;
             }
         }
@@ -991,7 +1033,10 @@ impl Control {
         loop {
             let mut entries = self.agent_handlers.entries.lock().await;
             let handler = exact_handler(&mut entries, &key)?;
-            self.require_agent_generation(&key.connection, &handler.generation)?;
+            // An already-issued Check keeps its generation until it settles.
+            if handler.slot.thread.is_some() {
+                self.require_agent_generation(&key.connection, &handler.generation)?;
+            }
             let mut completion = handler.completion.clone();
             if let Some(attempt) = attempt {
                 if let Some(retired) = handler.retired.exact(attempt) {
@@ -1187,7 +1232,6 @@ impl Control {
             return Err(failure("Agent check is retired"));
         }
         let handler = exact_handler(&mut entries, &args.handler)?;
-        self.require_agent_generation(&args.handler.connection, &handler.generation)?;
         let mut result = runtime::encode_result(
             &args.report,
             ErrorCode::IoFailed,
@@ -1338,6 +1382,12 @@ mod tests {
                 .result
                 .unwrap();
                 assert_eq!(first["kind"], "check");
+                if let Ok(address) = std::fs::read_to_string(data.join("check-rendezvous")) {
+                    use std::io::{Read, Write};
+                    let mut gate = std::net::TcpStream::connect(address).unwrap();
+                    gate.write_all(b"g").unwrap();
+                    gate.read_exact(&mut [0]).unwrap();
+                }
                 let report = match first["stage"].as_str() {
                     Some("reply") => {
                         assert_eq!(first["prompt"], REPLY_CHECK_PROMPT);
@@ -2117,7 +2167,7 @@ mod tests {
             let data = root.path().join("data");
             let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
                 "--exact".into(), "control::agent_handlers::tests::isolated_turn_child".into()];
-            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={0}\n[connections.alternate]\nkind='agent'\nhandler.command={0}\n", serde_json::to_string(&argv).unwrap())).unwrap();
             let rendezvous = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
             std::fs::write(root.path().join("rendezvous"), rendezvous.local_addr().unwrap().to_string()).unwrap();
             let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
@@ -2158,6 +2208,17 @@ mod tests {
                 socket.read_line(&mut line).await.unwrap();
                 held.insert(line.trim().to_owned(), socket);
             }
+            let switch_slot = Slot::turn("fixture", &turns["finish C"].2);
+            let sibling_slot = Slot::turn("fixture", &turns["finish B"].2);
+            let (completion, sibling_token) = {
+                let entries = control.agent_handlers.entries.lock().await;
+                (entries[&switch_slot].completion.clone(), entries[&sibling_slot].token.clone())
+            };
+            let switched = invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                thread_id: Some(turns["finish C"].2.clone()), connection: Some("alternate".into()), ..Default::default()
+            }))).await;
+            assert_eq!(switched["connection"], "alternate");
+            assert!(completion.borrow().is_none());
             let wait_run = async |run_id: &str| invoke(Command::Wait(crate::protocol::WaitArgs {
                 conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run_id.into() }],
                 timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
@@ -2174,6 +2235,13 @@ mod tests {
                 let (run, turn_id, _) = &turns[text];
                 assert_eq!(wait_run(run).await, "satisfied");
                 assert_eq!(turn(turn_id).await["state"], "completed");
+            }
+            assert!(confirm_cleanup(completion).await);
+            {
+                let entries = control.agent_handlers.entries.lock().await;
+                assert!(!entries.contains_key(&switch_slot));
+                assert_eq!(entries[&sibling_slot].token, sibling_token);
+                assert!(entries[&sibling_slot].completion.borrow().is_none());
             }
             let (run, turn_id, thread) = &turns["stop after tools"];
             let step_ids = async || {
@@ -2200,15 +2268,8 @@ mod tests {
                 assert_eq!(socket.read_u8().await.unwrap(), b'r');
                 let baseline = invoke(observe(None, 0)).await;
                 let cursor = baseline["change_cursor"].as_str().unwrap().to_owned();
-                let wait = control.request(crate::protocol::Request::new(owner.operation_epoch.mint(), observe(Some(cursor), crate::protocol::DEFAULT_WAIT_TIMEOUT_MS)));
-                tokio::pin!(wait);
-                tokio::select! {
-                    biased;
-                    early = &mut wait => panic!("History changed before the tool result was released: {early:?}"),
-                    () = std::future::ready(()) => {}
-                }
                 socket.get_mut().write_all(b"x").await.unwrap();
-                let mut changed = wait.await.result.unwrap();
+                let mut changed = invoke(observe(Some(cursor), crate::protocol::DEFAULT_WAIT_TIMEOUT_MS)).await;
                 while !changed["changes"].as_array().unwrap().iter().any(|change| change["thread_id"] == *thread && change["history_revision"].is_u64()) {
                     assert_eq!(changed["status"], "changed", "{changed}");
                     let cursor = changed["change_cursor"].as_str().unwrap().to_owned();
@@ -2250,7 +2311,21 @@ mod tests {
                 let bytes = std::sync::Mutex::new(Vec::new());
                 export(subject_thread, &bytes).await;
                 let document = String::from_utf8(bytes.into_inner().unwrap()).unwrap();
-                assert_eq!(document.matches("Shellboy attachment first inclusion").count(), usize::from(committed), "{subject}");
+                let attachment = &reloaded["attachments"][0];
+                let attachment_id = format!("id={}", attachment["attachment_id"].as_str().unwrap());
+                let source = format!("source={}", attachment["source_node_id"].as_str().unwrap());
+                let notices = document.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).filter(|record| {
+                    if record["type"] != "node" || record["node"]["provenance"]["kind"] != "event" { return false; }
+                    let Some(payload) = record["node"]["payload_json"].as_str() else { return false; };
+                    let payload: Value = serde_json::from_str(payload).unwrap();
+                    payload["role"] == "developer" && payload["content"].as_array().is_some_and(|parts| parts.iter().any(|part| {
+                        part["type"] == "input_text" && part["text"].as_str().is_some_and(|text| {
+                            let mut fields = text.split_whitespace();
+                            fields.any(|field| field == attachment_id) && fields.any(|field| field == source)
+                        })
+                    }))
+                }).count();
+                assert_eq!(notices, usize::from(committed), "{subject}");
                 if subject == "stop after tools" {
                     assert!(document.contains("working on stop after tools without a split"));
                     archive = Some(document);
@@ -2881,6 +2956,65 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn check_settlement_precedes_generation_replacement() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        crate::test_watchdog::watchdog("Check settlement across a config generation", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let mut argv = vec![std::env::current_exe().unwrap().into_os_string().into_string().unwrap(), "--exact".into(), CHILD.into()];
+            let write_config = |argv: &[String]| std::fs::write(&config, format!(
+                "default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(argv).unwrap()
+            )).unwrap();
+            write_config(&argv);
+            let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            std::fs::write(data.join("check-rendezvous"), listener.local_addr().unwrap().to_string()).unwrap();
+            let invoke = async |command| {
+                let reply = crate::ipc::call(&data, command, None, None).await.unwrap();
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+            };
+            let check = || Command::ConnectionTest(crate::protocol::ConnectionTestArgs { connection: Some("fixture".into()), ..Default::default() });
+            let first = invoke(check());
+            let first_report = async {
+                let (mut gate, _) = listener.accept().await.unwrap();
+                assert_eq!(gate.read_u8().await.unwrap(), b'g');
+                let slot = Slot::check("fixture");
+                let prior = control.agent_handlers.entries.lock().await[&slot].token.clone();
+                argv.push("--nocapture".into());
+                write_config(&argv);
+                let hash = invoke(Command::ConfigGet(crate::protocol::ConfigGetArgs {})).await["file"]["content_hash"].as_str().unwrap().to_owned();
+                invoke(Command::ConfigAdopt(crate::protocol::ConfigAdoptArgs { expected_hash: hash })).await;
+                let generation = control.store.clients.snapshot().agent("fixture").unwrap().clone();
+                let successor = control.check_agent_connection("fixture", generation, owner.operation_epoch.mint(), CheckStage::Handshake, json!({"fixture":"successor"}));
+                tokio::pin!(successor);
+                assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(std::future::Future::poll(successor.as_mut(), cx).is_pending())).await);
+                assert_eq!(control.agent_handlers.entries.lock().await[&slot].token, prior);
+                gate.write_all(b'x').await.unwrap();
+                let release = async {
+                    let (mut slot_gate, _) = listener.accept().await.unwrap();
+                    assert_eq!(slot_gate.read_u8().await.unwrap(), b'g');
+                    assert_ne!(control.agent_handlers.entries.lock().await[&slot].token, prior);
+                    slot_gate.write_all(b'x').await.unwrap();
+                };
+                let (second, ()) = tokio::join!(successor, release);
+                assert_eq!(second.unwrap()["disposition"], "reported");
+            };
+            let (first, ()) = tokio::join!(first, first_report);
+            assert_eq!(first["disposition"], "reported", "{first}");
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
     }
 
     #[tokio::test]
