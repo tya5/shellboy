@@ -335,61 +335,64 @@ impl Store {
         finish_inspection(move || {
             let _permit = permit;
             let mut placement = placement;
-            let window = observer.observe_inspection_with_cancel(
-                &mut db,
-                "HistoryWindow",
-                queued_at,
-                requester,
-                Some(interrupted),
-                |db| {
-                    if let Some((placement, outcome, foreground, fence)) = &mut placement {
-                        let mut window = hydrate_observed_window(
-                            db,
-                            &args,
-                            &|thread, run| foreground.as_ref().ok_or(())?(thread, run),
-                            placement.read_sequence,
-                        )?;
-                        window.change_cursor = fence.take();
-                        placement.outstanding_inputs = outstanding_inputs(db, &args)?;
-                        if let Some(key) = &args.terminal_reply_id {
-                            use shellboy_protocol::event_reply::EventAttemptOutcome;
-                            use shellboy_protocol::history_reply::{
-                                HistoryReplyTerminal, HistoryReplyTerminalState, ReplyPosition,
-                            };
-                            let saved = saved_reply(db, &args.thread_id, key)?;
-                            let state = match (saved, *outcome) {
-                                (Some((ordinal, _)), _) => Some(HistoryReplyTerminalState::Saved {
-                                    position: Some(ReplyPosition {
-                                        revision: window.revision,
-                                        ordinal: u64::try_from(ordinal).map_err(|_| {
-                                            error(
-                                                ErrorCode::InvalidState,
-                                                "Negative selected reply ordinal",
-                                            )
-                                        })?,
-                                    }),
-                                }),
-                                (None, Some(EventAttemptOutcome::Adopted)) => {
-                                    Some(HistoryReplyTerminalState::Saved { position: None })
-                                }
-                                (None, Some(EventAttemptOutcome::NotAdopted)) => {
-                                    Some(HistoryReplyTerminalState::NotKept)
-                                }
-                                (None, None) => None,
-                            };
-                            placement.terminal = state.map(|state| HistoryReplyTerminal {
-                                reply_id: key.clone(),
-                                state,
-                            });
+            let window = observer
+                .observe_inspection_with_cancel(
+                    &mut db,
+                    "HistoryWindow",
+                    queued_at,
+                    requester,
+                    Some(interrupted),
+                    |db| {
+                        if let Some((placement, outcome, foreground, fence)) = &mut placement {
+                            let mut window = hydrate_observed_window(
+                                db,
+                                &args,
+                                &|thread, run| foreground.as_ref().ok_or(())?(thread, run),
+                                placement.read_sequence,
+                            )?;
+                            window.change_cursor = fence.take();
+                            placement.outstanding_inputs = outstanding_inputs(db, &args)?;
+                            if let Some(key) = &args.terminal_reply_id {
+                                use shellboy_protocol::event_reply::EventAttemptOutcome;
+                                use shellboy_protocol::history_reply::{
+                                    HistoryReplyTerminal, HistoryReplyTerminalState, ReplyPosition,
+                                };
+                                let saved = saved_reply(db, &args.thread_id, key)?;
+                                let state = match (saved, *outcome) {
+                                    (Some((ordinal, _)), _) => {
+                                        Some(HistoryReplyTerminalState::Saved {
+                                            position: Some(ReplyPosition {
+                                                revision: window.revision,
+                                                ordinal: u64::try_from(ordinal).map_err(|_| {
+                                                    error(
+                                                        ErrorCode::InvalidState,
+                                                        "Negative selected reply ordinal",
+                                                    )
+                                                })?,
+                                            }),
+                                        })
+                                    }
+                                    (None, Some(EventAttemptOutcome::Adopted)) => {
+                                        Some(HistoryReplyTerminalState::Saved { position: None })
+                                    }
+                                    (None, Some(EventAttemptOutcome::NotAdopted)) => {
+                                        Some(HistoryReplyTerminalState::NotKept)
+                                    }
+                                    (None, None) => None,
+                                };
+                                placement.terminal = state.map(|state| HistoryReplyTerminal {
+                                    reply_id: key.clone(),
+                                    state,
+                                });
+                            }
+                            db.execute_batch("COMMIT").map_err(sql_error)?;
+                            Ok(window)
+                        } else {
+                            read_observed_window(db, &args, &holds)
                         }
-                        db.execute_batch("COMMIT").map_err(sql_error)?;
-                        Ok(window)
-                    } else {
-                        read_observed_window(db, &args, &holds)
-                    }
-                },
-            )
-            .map_err(StorageError::into_api_error)?;
+                    },
+                )
+                .map_err(StorageError::into_api_error)?;
             match placement {
                 Some((placement, _, _, _)) => finish_window(
                     HistoryWindowResult {
