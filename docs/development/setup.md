@@ -233,13 +233,9 @@ If needed, add `migrations/next_<slug>.json` with only the applicable fields:
 
 - `foreign_keys`: `"index-only"` or the list of affected table names. Omit it
   for the existing unspecified-impact policy.
-- `fresh_sql`: schema-only SQL applied when deriving the fresh snapshot. Omit
-  it if the upgrade SQL body is also the right DDL change for an empty
-  database; use `""` for no fresh schema change.
-- `fresh_seed_sql`: complete seed statements for an empty database. They
-  follow the landed seeds in migration order, without rewriting statements
-  or rearranging rows. SQLite validates them in the FK-enabled bootstrap
-  transaction.
+- `fresh_sql`: the complete fresh-bootstrap body, including any DDL, DML,
+  and triggers in their authored order. Omit it if the upgrade body also
+  works on a fresh database, or use `""` if no fresh change is needed.
 - `order`: the old provisional tie-break value for multiple migrations first
   added in the same commit. Commit order remains primary; ties use `order`
   then slug. Prefer one migration per commit.
@@ -253,9 +249,10 @@ verifies the tracked artifacts against the landing base.
 
 Landing assigns the next contiguous numbers, adds the upgrade ledger and
 version footer, renames SQL and metadata together, and rewrites `next_<slug>`
-references. It applies only this batch's fresh changes to the landed snapshot
-and commits the derived files together. An empty database is still bootstrapped
-from final DDL and seed rows, not by running upgrades.
+references outside the migration inputs. It preserves the landed snapshot
+and appends each fresh body followed by its generated ledger and version
+statements, in migration order. The entire file is validated in the same
+foreign-key-enabled transaction used to bootstrap an empty database.
 Historical upgrade fixtures still build forward to a pinned schema; do not
 add inverse DDL or change a shipped migration.
 
