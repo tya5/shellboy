@@ -21,7 +21,11 @@ async fn run_until_pause_is_drained(
     let clock = ChangeClock::standalone();
     f.service.set_change_clock(clock.clone());
     let mut seen = 0;
-    let workers = f.service.start().await.unwrap();
+    let workers = f.service.start().unwrap();
+    f.service
+        .wait_ready(&tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
     let status = crate::test_watchdog::watchdog("workers publish saved pause cleanup", async {
         loop {
             let status = f.service.status(args().into()).await.unwrap();

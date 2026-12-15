@@ -295,6 +295,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ipc_serves_non_index_requests_before_index_recovery_finishes() {
+        use crate::protocol::{Command, IndexArgs};
+
+        crate::test_watchdog::watchdog("IPC serves while index recovery is held", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            std::fs::write(&config, "default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nbase_url='http://127.0.0.1:9/v1'\n[embedding]\nconnection='fixture'\nmodel='synthetic'\n").unwrap();
+            let data = root.path().join("data");
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (entered, release) = control.index.hold_recovery();
+            control.start().await.unwrap();
+            entered.await.unwrap();
+            let (send, receive) = async_mpsc::channel(4);
+            let server = LocalServer::bind(&owner, send).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+
+            let threads = crate::ipc::call(&data, Command::ThreadList(Default::default()), None, None).await.unwrap();
+            assert!(threads.ok, "{:?}", threads.error);
+            let operation = format!("{}:index-retry-after-recovery", owner.operation_epoch.current());
+            let mut retry = Box::pin(crate::ipc::call(&data, Command::IndexRetry(IndexArgs::default()), Some(operation), None));
+            let waiter = control.index.observe_recovery_waiter();
+            tokio::select! {
+                biased;
+                result = &mut retry => panic!("retry resolved before recovery: {result:?}"),
+                waiting = waiter => waiting.unwrap(),
+            }
+            release.send(()).unwrap();
+            let result = retry.await.unwrap();
+            assert!(result.ok, "{:?}", result.error);
+            close(owner, Some(control), Some(server)).await.unwrap();
+            dispatch.await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn ordered_stop_delivers_controls_result_to_an_in_flight_wait() {
         use crate::protocol::{Command, WaitArgs, WaitCondition, WaitResult, WaitStatus};
         crate::test_watchdog::watchdog("ordered owner stop delivers interrupted wait", async {

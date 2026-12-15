@@ -1318,7 +1318,11 @@ async fn interrupted_rebuild_fence_stays_visible_across_retry_and_restart() {
     config.embedding.connection = Some("embed".into());
     config.embedding.model = Some("embedding-fixture".into());
     let restarted = IndexService::new(f.db.clone(), Arc::new(config));
-    let workers = restarted.start().await.unwrap();
+    let workers = restarted.start().unwrap();
+    restarted
+        .wait_ready(&CancellationToken::new())
+        .await
+        .unwrap();
     assert!(
         restarted
             .status(args().into())
@@ -3533,7 +3537,11 @@ async fn startup_removes_obsolete_paused_cleanup_keys() {
         db.execute("INSERT INTO app_meta VALUES('index.pause_cleanup.state','{}'),('index.pause_cleanup.discarded','42')", [])?;
         Ok(())
     }).await.unwrap();
-    let workers = f.service.start().await.unwrap();
+    let workers = f.service.start().unwrap();
+    f.service
+        .wait_ready(&CancellationToken::new())
+        .await
+        .unwrap();
     assert_eq!(count_rows(&f.db, "SELECT count(*) FROM app_meta WHERE key IN ('index.pause_cleanup.state','index.pause_cleanup.discarded')").await, 0);
     workers.shutdown().await;
     f.close().await;

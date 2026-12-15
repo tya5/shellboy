@@ -284,7 +284,9 @@ async fn startup_partial_authorization_recovery_preserves_commit_signal_before_l
     })
     .await
     .unwrap();
-    assert!(service.start().await.is_err());
+    let workers = service.start().unwrap();
+    assert!(service.wait_ready(&CancellationToken::new()).await.is_err());
+    workers.shutdown().await;
     assert!(
         take_mark(&service, &mut seen),
         "earlier per-row autocommit survives later decode failure"
