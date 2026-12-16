@@ -656,15 +656,24 @@ feature and keep the timed deadline.
 | VACUUM after marker invalidation, before clean publication | May contain old-layout buckets or be empty after retirement | Unclean; whole scan before trusting a rewritten layout |
 | VACUUM completes and restores inherited clean marker | No old-layout buckets | Inherited clean decision |
 
-### Scoped verification at unclean startup (#547 step c)
+### Scoped verification at unclean startup (#547)
 
-The existing whole-database `quick_check` still runs first. On the current
-schema the same read-only preflight verifies the persisted units before any
-admission, journal change, or startup write. Old-schema upgrades retain the
-whole scan without interpreting units from the old schema. An unreadable or
-invalid mark or a failed verification refuses startup with the existing
-integrity hint; there is no quarantine, new certificate, or clean-marker change.
-A valid unit with no rows passes.
+An ordinary unclean start on the current schema verifies persisted dirty units
+before admission, journal changes, or startup writes. A valid empty set needs
+no data scan. A failed unit refuses startup with the integrity hint until #546
+provides quarantine. A mark naming a dropped table requires the whole
+`quick_check`; still verify all remaining scopes. Unreadable or invalid marks
+refuse admission rather than being treated as an empty set. A valid scope with
+no surviving rows passes.
+
+The existing `owner.lock` JSON holder record has a typed `mode` (`serve` or
+`vacuum`) and a boolean `verify_required`. Only a complete, validated `serve`
+record with the bit clear permits the scoped path. The exact clean stamp is
+unchanged. A missing, unreadable, legacy, malformed or unknown record, a
+VACUUM record, or positive SQLite `CORRUPT`/`NOTADB` evidence retains the whole
+`quick_check`. On a failed preflight, never clear that obligation. Inherited
+unclean upgrades check the old schema before the first migration write; they
+do not interpret old dirty units. Unclean VACUUM still checks before rewriting.
 
 Thread scopes enumerate identities through each complete leading Thread index,
 compare ordered identities from independent indexes where available, and seek
@@ -677,18 +686,28 @@ stored hashes to the exact saved bytes where both body and hash exist. Legacy
 null hashes and collected bodies have no comparable pair. No current table has
 a named table-only fallback.
 
-| Boundary (step c) | Recovery on next unclean open |
-| --- | --- |
-| Abort before, during, or after read-only verification | Marks are unchanged; whole and applicable scoped checks run again |
-| Invalid input or scoped check fails before admission | Refuse startup, preserve the database, no mark retirement |
-| Unit has no rows | Verification can complete; the existing whole check still runs |
+For surviving base rows, SQLite evaluates the CHECK expressions from the
+stored table definition, including its NULL semantics, using the same bounded
+scope. An ordinary dirty exit under WAL and `synchronous=FULL` leaves every
+transaction committed or rolled back. This policy is not a power-loss or
+media-corruption guarantee.
 
-A second rowid-bucket mark on Thread writes could expose a base row missing from
-its only Thread index, by walking the base bucket and probing outward. It would
-not enumerate orphan index entries left by deletes, which have no surviving
-base row, or prove completeness for unmarked units. The current `quick_check`
-is not a full index/table consistency check. Removing it in (d) is a separate
-release decision, not implied by these probes.
+| Persistence boundary | Recovery after process abort |
+| --- | --- |
+| Truncate/write/sync the starting marker | Missing/partial or inherited full obligation takes `quick_check`; a complete ordinary serve record takes the scoped path. No writable SQLite step precedes the sync. |
+| Mutation commit, PASSIVE completion, mark-clear commit | Marks commit with data; incomplete PASSIVE keeps marks; a committed clear cannot precede completed PASSIVE. |
+| Read-only startup verification, or failed/invalid unit | Marks are unchanged; restart repeats checks; failure does not admit the owner. |
+| Truncate/write/sync the corruption or post-verification record | Partial records fail safe. Corruption evidence remains set until a successful whole preflight; only then may a complete serve record permit scoped recovery. |
+| VACUUM marker sync, initial checkpoint, rewrite commit, rewrite checkpoint, mark retirement commit/checkpoint, close | The VACUUM record retains the whole scan even if old-layout buckets or a committed clear remain. Only a verified, closed VACUUM may restore an inherited clean marker. |
+| Truncate/write/sync the clean stamp | Missing/partial goes to full verification; a complete stamp is written only after SQLite closes successfully. |
+
+No extra rowid-bucket marks are added for Thread writes. A base-first bucket
+walk could detect surviving rows missing from their only searchable index, but
+would not enumerate ghosts left by deletes, stale keys outside the searched
+ranges, or damage in unmarked scopes. The exceptions' `quick_check` does not
+prove full index/table agreement either. Manual `storage check` is the explicit
+whole-database `integrity_check` (including missing and ghost index entries)
+and `foreign_key_check`; it is not a certificate for application-level invariants.
 
 ### Schema v7（G4/G11）
 
@@ -883,8 +902,13 @@ already current. Clear pending only after the selected check and remaining start
 integrity checks succeed; errors, cancellation or interruption retain it. Fresh
 creation has no upgrade check. Ordinary current-schema reopen has no upgrade FK
 scan. This policy is for applied schema migrations, not arbitrary package-version
-changes without a migration. Manual integrity checks remain full; unclean-start
-quick_check is independent and unchanged. No new schema version or worker is added.
+changes without a migration. Manual `storage check` runs full SQLite
+`integrity_check` and `foreign_key_check`. Ordinary unclean startup instead
+verifies the persisted dirty units; the unclean-upgrade `quick_check` runs
+before the first migration write. No new schema version or worker is added.
+The dirty-unit migration adds an empty table with no foreign keys and installs
+tracking triggers without rewriting existing rows. Its FK impact is `index-only`
+(no new FK scan); it does not suppress the unclean pre-migration `quick_check`.
 
 The reviewed registry initially marks only migrations25-27 as `IndexOnly` and
 migration14 as `Tables([turn, draft])` (turn-column addition and draft indexes).
@@ -953,15 +977,16 @@ attempt predates a replacement is an exact range seek.
 
 Dry-run opens read-only and leaves the owner marker untouched. Real VACUUM
 holds the owner lock and synchronizes a dirty marker before opening SQLite
-writable. An inherited dirty marker requires a successful `quick_check` before
+writable. An inherited dirty marker requires `quick_check`, a full
+`foreign_key_check`, and verification of any installed dirty-unit set before
 the first explicit checkpoint or rewrite. Errors or inherited dirtiness never
 publish clean. Inherited clean is restored only after successful SQLite close.
 
 ## Existing dirty database startup (#543 F1)
 
-Validate the version and ledger, then run the existing `quick_check` on a
-non-clean existing DB before changing journal mode or writing migration intent
-or schema. Startup and VACUUM preflight keep CHECK evaluation on a query-only
+Validate the version and ledger, then run `quick_check` on an inherited
+unclean upgrade before changing journal mode or writing migration intent or
+schema. Ordinary current-schema unclean starts use scoped verification. Startup and VACUUM preflight keep CHECK evaluation on a query-only
 connection with last-close checkpointing disabled. Startup restores normal
 write and close settings only after preflight succeeds; VACUUM closes its
 preflight connection before opening the writer. Pending migration FK

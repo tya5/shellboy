@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+use crate::app::StartupRecovery;
 #[cfg(test)]
 #[path = "../tests/support/schema42_fixture.rs"]
 mod schema42_test_fixture;
@@ -171,6 +172,13 @@ impl StorageError {
 /// responsibility for diagnostic context and redaction of the message.
 pub(crate) fn save_error(message: impl Into<String>) -> crate::protocol::ApiError {
     crate::protocol::ApiError::new(crate::protocol::ErrorCode::SaveFailed, message)
+}
+
+pub(crate) fn is_corruption(code: Option<i32>) -> bool {
+    matches!(
+        code,
+        Some(rusqlite::ffi::SQLITE_CORRUPT | rusqlite::ffi::SQLITE_NOTADB)
+    )
 }
 
 fn sqlite_primary_code(error: &rusqlite::Error) -> Option<std::num::NonZeroU8> {
@@ -604,7 +612,7 @@ struct DbOpenOptions {
     owner: Option<Arc<dyn Send + Sync>>,
     progress: Option<crate::app::startup_stage::DbProgress>,
     startup_diagnostics: Option<crate::diagnostics::Diagnostics>,
-    clean_shutdown: bool,
+    recovery: StartupRecovery,
     quiet_time_ms: std::num::NonZeroU32,
     #[cfg(any(test, feature = "quiet-test-support"))]
     manual_quiet: bool,
@@ -617,7 +625,7 @@ impl Default for DbOpenOptions {
             owner: None,
             progress: None,
             startup_diagnostics: None,
-            clean_shutdown: false,
+            recovery: StartupRecovery::Full,
             quiet_time_ms: crate::config::Recovery::DEFAULT_QUIET_TIME_MS,
             #[cfg(any(test, feature = "quiet-test-support"))]
             manual_quiet: false,
@@ -844,7 +852,7 @@ impl DbWorker {
         owner: Arc<dyn Send + Sync>,
         progress: crate::app::startup_stage::DbProgress,
         startup_diagnostics: crate::diagnostics::Diagnostics,
-        clean_shutdown: bool,
+        recovery: StartupRecovery,
         quiet_time_ms: std::num::NonZeroU32,
     ) -> Result<Self, StorageError> {
         Self::open_internal(
@@ -853,7 +861,7 @@ impl DbWorker {
                 owner: Some(owner),
                 progress: Some(progress),
                 startup_diagnostics: Some(startup_diagnostics),
-                clean_shutdown,
+                recovery,
                 quiet_time_ms,
                 capacity: DEFAULT_QUEUE_CAPACITY,
                 #[cfg(any(test, feature = "quiet-test-support"))]
@@ -887,7 +895,7 @@ impl DbWorker {
             owner,
             progress,
             startup_diagnostics,
-            clean_shutdown,
+            recovery,
             quiet_time_ms,
             #[cfg(any(test, feature = "quiet-test-support"))]
             manual_quiet,
@@ -942,7 +950,7 @@ impl DbWorker {
                     background_receiver,
                     ready_send,
                     worker,
-                    (progress, startup_diagnostics, clean_shutdown),
+                    (progress, startup_diagnostics, recovery),
                 )
             })
             .map_err(|error| StorageError::Worker(error.to_string()))?;
@@ -2222,10 +2230,10 @@ fn run_worker(
     startup: (
         Option<crate::app::startup_stage::DbProgress>,
         Option<crate::diagnostics::Diagnostics>,
-        bool,
+        StartupRecovery,
     ),
 ) -> Result<(), StorageError> {
-    let (progress, startup_diagnostics, clean_shutdown) = startup;
+    let (progress, startup_diagnostics, recovery) = startup;
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -2240,7 +2248,7 @@ fn run_worker(
         &path,
         progress.as_ref(),
         startup_diagnostics.as_ref(),
-        clean_shutdown,
+        recovery,
     ) {
         Ok(connection) => connection,
         Err(error) => {
@@ -2472,6 +2480,7 @@ struct StartupDbTrace<'a> {
     start: Instant,
     version: Option<u32>,
     completed_check: Option<crate::startup::CompletedCheck>,
+    scoped_verification_failed: bool,
     diagnostics: Option<&'a crate::diagnostics::Diagnostics>,
     progress: Option<&'a crate::app::startup_stage::DbProgress>,
 }
@@ -2553,6 +2562,7 @@ async fn startup_stage_database_transitions_remain_readable_before_ready() {
         start: Instant::now(),
         version: None,
         completed_check: None,
+        scoped_verification_failed: false,
         diagnostics: None,
         progress: Some(&progress),
     };
@@ -2575,7 +2585,7 @@ fn open_connection(
     path: &Path,
     progress: Option<&crate::app::startup_stage::DbProgress>,
     diagnostics: Option<&crate::diagnostics::Diagnostics>,
-    clean_shutdown: bool,
+    recovery: StartupRecovery,
 ) -> Result<Connection, StorageError> {
     use crate::shared::startup::StartupStage;
     let trace = std::cell::RefCell::new(StartupDbTrace {
@@ -2583,17 +2593,21 @@ fn open_connection(
         start: Instant::now(),
         version: None,
         completed_check: None,
+        scoped_verification_failed: false,
         diagnostics,
         progress,
     });
-    open_at_startup(path, &trace, clean_shutdown).map_err(|error| {
+    open_at_startup(path, &trace, recovery).map_err(|error| {
         // Only the owner startup reporting boundary projects storage errors onto the wire.
         if diagnostics.is_none() {
             return error;
         }
         let mut error = error.into_api_error();
-        error.hint = None;
-        crate::app::startup_failure(trace.borrow().stage, error).into()
+        let trace = trace.borrow();
+        error.hint = trace
+            .scoped_verification_failed
+            .then(|| crate::app::INTEGRITY_RECOVERY_HINT.to_owned());
+        crate::app::startup_failure(trace.stage, error).into()
     })
 }
 
@@ -2621,7 +2635,7 @@ fn begin_integrity_preflight(connection: &Connection) -> Result<(), StorageError
 fn open_at_startup(
     path: &Path,
     trace: &std::cell::RefCell<StartupDbTrace<'_>>,
-    clean_shutdown: bool,
+    recovery: StartupRecovery,
 ) -> Result<Connection, StorageError> {
     use crate::app::startup_stage::{ForeignKeys, Unit};
     use crate::shared::startup::StartupStage;
@@ -2634,9 +2648,7 @@ fn open_at_startup(
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     trace.borrow_mut().next(StartupStage::DatabasePragmas, None);
-    if !clean_shutdown {
-        begin_integrity_preflight(&connection)?;
-    }
+    begin_integrity_preflight(&connection)?;
     connection.busy_timeout(Duration::from_secs(2))?;
     let vec_version: String = connection.query_row("SELECT vec_version()", [], |row| row.get(0))?;
     if vec_version != "v0.1.9" {
@@ -2658,17 +2670,28 @@ fn open_at_startup(
         };
         publisher.pending_migrations(u32::try_from(count).expect("migration registry fits u32"));
     }
-    if !clean_shutdown && version > 0 {
-        // Check the inherited schema before journal-mode changes or migration
-        // writes can obscure damage. The pending FK check still follows upgrades.
-        trace.borrow_mut().quick_check(&mut connection, path)?;
+    if recovery != StartupRecovery::Clean && version > 0 {
+        let whole = recovery == StartupRecovery::Full || version < SCHEMA_VERSION;
+        if whole {
+            trace.borrow_mut().quick_check(&mut connection, path)?;
+        }
         if version == SCHEMA_VERSION {
-            startup_activity::observe(
+            let units = startup_activity::observe(
                 &mut connection,
                 publisher.clone(),
                 Unit::SqliteProgressCallbacks,
                 |connection| unit_verify::verify(connection),
-            )?;
+            );
+            match units {
+                Ok(unit_verify::Coverage::NeedsWholeCheck) if !whole => {
+                    trace.borrow_mut().quick_check(&mut connection, path)?;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    trace.borrow_mut().scoped_verification_failed = true;
+                    return Err(error);
+                }
+            }
         }
         #[cfg(test)]
         crate::app::startup_crash_tests::crash_at("after_dirty_startup_check");
@@ -2678,13 +2701,11 @@ fn open_at_startup(
         }
     }
     trace.borrow_mut().next(StartupStage::DatabasePragmas, None);
-    if !clean_shutdown {
-        connection.execute_batch("PRAGMA query_only=OFF")?;
-        connection.set_db_config(
-            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
-            false,
-        )?;
-    }
+    connection.execute_batch("PRAGMA query_only=OFF")?;
+    connection.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        false,
+    )?;
     let journal: String = connection.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
     if !journal.eq_ignore_ascii_case("wal") {
         return Err(StorageError::Configuration(format!(
@@ -2790,7 +2811,7 @@ fn open_at_startup(
             )?,
         }
     }
-    if fresh && !clean_shutdown {
+    if fresh && recovery != StartupRecovery::Clean {
         trace.borrow_mut().quick_check(&mut connection, path)?;
     }
     if migration_pending.is_some() {
@@ -2822,10 +2843,16 @@ pub fn manual_check(
     )
     .map_err(|error| crate::app::storage_error(StorageError::Sqlite(error)))?;
     // SQLite skips CHECK constraints in quick_check on read-only connections.
-    connection
-        .execute_batch("PRAGMA query_only=ON")
-        .map_err(|error| crate::app::storage_error(StorageError::Sqlite(error)))?;
-    check_integrity(&connection, true, true).map_err(crate::app::storage_error)
+    begin_integrity_preflight(&connection).map_err(crate::app::storage_error)?;
+    manual_integrity(&connection).map_err(crate::app::storage_error)
+}
+
+fn manual_integrity(connection: &Connection) -> Result<(), StorageError> {
+    let result: String = connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    if result != "ok" {
+        return Err(StorageError::Schema(format!("integrity_check: {result}")));
+    }
+    check_integrity(connection, true, false)
 }
 
 pub fn check_integrity(
@@ -3100,10 +3127,9 @@ mod checkpoint_tests {
             let wal = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
             assert_eq!(dirty_units::pending(&wal).unwrap(), dirty, "{point}");
             drop(wal);
-            let db = DbWorker::open(&path).await.unwrap(); // clean_shutdown=false
-            let value = db.call(|db| Ok(fixture_value(db)?)).await.unwrap();
-            assert_eq!(value, "new", "{point}");
-            db.shutdown().await.unwrap();
+            let db = open_connection(&path, None, None, StartupRecovery::Scoped).unwrap();
+            assert_eq!(fixture_value(&db).unwrap(), "new", "{point}");
+            assert_eq!(dirty_units::pending(&db).unwrap(), dirty, "{point}");
         }
     }
 }
@@ -4353,19 +4379,42 @@ mod integrity_policy_tests {
     use super::*;
 
     #[test]
+    fn manual_check_detects_index_damage_that_quick_check_does_not() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE witness(id INTEGER PRIMARY KEY, active INTEGER);
+            INSERT INTO witness VALUES(1,1),(2,0);
+            CREATE INDEX scoped ON witness(active) WHERE active=0;
+            PRAGMA writable_schema=ON;
+            UPDATE sqlite_schema SET sql='CREATE INDEX scoped ON witness(active) WHERE active=1'
+                WHERE name='scoped';
+            PRAGMA schema_version=99;
+            PRAGMA writable_schema=OFF;",
+        )
+        .unwrap();
+        check_integrity(&db, true, true).unwrap();
+        assert!(
+            manual_integrity(&db)
+                .unwrap_err()
+                .to_string()
+                .contains("integrity_check:")
+        );
+    }
+
+    #[test]
     fn reopen_obeys_clean_marker_and_unclean_checks() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("db");
-        drop(open_connection(&path, None, None, false).unwrap());
+        drop(open_connection(&path, None, None, StartupRecovery::Full).unwrap());
         let db = Connection::open(&path).unwrap();
         db.execute_batch("PRAGMA ignore_check_constraints=ON; INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,result_ref_json,created_at)VALUES('corrupt','fixture','{}','hash','failed','malformed','now');").unwrap();
         drop(db);
-        assert!(open_connection(&path, None, None, true).is_ok());
+        assert!(open_connection(&path, None, None, StartupRecovery::Clean).is_ok());
         let diagnostics = crate::diagnostics::Diagnostics::start(
             temp.path().join("logs"),
             crate::config::Logging::default(),
         );
-        let error = open_connection(&path, None, Some(&diagnostics), false)
+        let error = open_connection(&path, None, Some(&diagnostics), StartupRecovery::Full)
             .unwrap_err()
             .into_api_error();
         assert!(error.message.contains("quick_check"));
@@ -4385,12 +4434,12 @@ mod integrity_policy_tests {
     fn pending_migration_rechecks_foreign_keys_even_after_version_is_current() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("db");
-        drop(open_connection(&path, None, None, false).unwrap());
+        drop(open_connection(&path, None, None, StartupRecovery::Full).unwrap());
         let db = Connection::open(&path).unwrap();
         db.execute_batch("PRAGMA foreign_keys=OFF; INSERT INTO app_meta(key,value) VALUES('integrity.migration_pending','1'); INSERT INTO run(id,thread_id,state,created_at) VALUES('orphan','missing','completed','now');").unwrap();
         drop(db);
         assert!(
-            open_connection(&path, None, None, true)
+            open_connection(&path, None, None, crate::app::StartupRecovery::Clean)
                 .unwrap_err()
                 .to_string()
                 .contains("foreign key")

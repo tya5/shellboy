@@ -1485,7 +1485,7 @@ async fn storage_check_offline_checks_and_refuses_live_owner() {
     drop(db);
     let output = run();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("quick_check"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("integrity_check"));
 }
 
 #[tokio::test]

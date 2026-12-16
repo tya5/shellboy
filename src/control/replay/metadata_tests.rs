@@ -96,7 +96,8 @@ async fn historical_summary_bytes_survive_cold_warm_append_and_reopen() {
         let raw = " { \"reasoning_epoch\": 0, \"item\": { \"role\": \"developer\", \"content\": [{\"type\":\"input_text\",\"text\":\"historical summary: reasoning_epoch\"}], \"reasoning_epoch\": 0 } } ";
         let tx = db.transaction()?;
         crate::history::append_node(&tx,"t","summary",None,"summary",&serde_json::from_str(raw).unwrap(),"now")?;
-        tx.execute("UPDATE node SET payload_json=?1 WHERE id='summary'", [raw])?;
+        tx.execute("UPDATE node SET payload_json=?1,payload_bytes=?2,body_hash=?3 WHERE id='summary'",
+            rusqlite::params![raw, raw.len() as i64, crate::digest::sha256_hex(raw.as_bytes())])?;
         tx.commit()?;
         Ok(())
     }).await.unwrap();

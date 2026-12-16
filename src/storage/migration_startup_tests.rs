@@ -14,7 +14,7 @@ fn run_rebuild_upgrade_requires_full_scan_and_preserves_pending_on_corruption() 
     build_historical_schema(&mut db, 26);
     orphan(&db);
     drop(db);
-    assert!(open_connection(&path, None, None, true).is_err());
+    assert!(open_connection(&path, None, None, crate::app::StartupRecovery::Clean).is_err());
     let db = Connection::open(&path).unwrap();
     assert_eq!(pending(&db).unwrap(), Some(Check::Full));
     assert!(Check::Full.run(&db).is_err());
@@ -28,7 +28,7 @@ fn real_upgrade_without_metadata_checks_full_and_keeps_pending_on_failure() {
     build_historical_schema(&mut db, 23); // Migration24 has no impact metadata.
     orphan(&db);
     drop(db);
-    assert!(open_connection(&path, None, None, true).is_err());
+    assert!(open_connection(&path, None, None, crate::app::StartupRecovery::Clean).is_err());
     let db = Connection::open(&path).unwrap();
     assert_eq!(pending(&db).unwrap(), Some(Check::Full));
     // Migration 39 now rejects the orphan before commit, leaving version 38.
@@ -43,7 +43,7 @@ fn real_upgrade_without_metadata_checks_full_and_keeps_pending_on_failure() {
     );
     db.execute("DELETE FROM run WHERE id='orphan'", []).unwrap();
     drop(db);
-    let db = open_connection(&path, None, None, true).unwrap();
+    let db = open_connection(&path, None, None, crate::app::StartupRecovery::Clean).unwrap();
     assert_eq!(schema_version(&db).unwrap(), SCHEMA_VERSION);
     assert_eq!(pending(&db).unwrap(), None);
 }
@@ -52,18 +52,18 @@ fn real_upgrade_without_metadata_checks_full_and_keeps_pending_on_failure() {
 fn scoped_pending_survives_current_version_reopen_and_checks_only_its_tables() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("db");
-    let db = open_connection(&path, None, None, true).unwrap();
+    let db = open_connection(&path, None, None, crate::app::StartupRecovery::Clean).unwrap();
     db.execute_batch("CREATE TABLE fk_parent(id INTEGER PRIMARY KEY); CREATE TABLE fk_child(parent_id REFERENCES fk_parent(id));").unwrap();
     orphan(&db);
     persist(&db, Check::Tables(["fk_child".into()].into())).unwrap();
     drop(db);
-    let db = open_connection(&path, None, None, true).unwrap();
+    let db = open_connection(&path, None, None, crate::app::StartupRecovery::Clean).unwrap();
     assert_eq!(pending(&db).unwrap(), None);
     db.execute_batch("PRAGMA foreign_keys=OFF; INSERT INTO fk_child VALUES(123);")
         .unwrap();
     persist(&db, Check::Tables(["fk_child".into()].into())).unwrap();
     drop(db);
-    assert!(open_connection(&path, None, None, true).is_err());
+    assert!(open_connection(&path, None, None, crate::app::StartupRecovery::Clean).is_err());
     let db = Connection::open(&path).unwrap();
     assert!(matches!(pending(&db).unwrap(), Some(Check::Tables(_))));
 }
@@ -77,19 +77,19 @@ fn interrupted_upgrade_and_later_integrity_error_both_keep_pending() {
     db.execute_batch("CREATE TABLE jobs_running_recovery(id INTEGER);")
         .unwrap();
     drop(db);
-    assert!(open_connection(&path, None, None, true).is_err());
+    assert!(open_connection(&path, None, None, crate::app::StartupRecovery::Clean).is_err());
     let db = Connection::open(&path).unwrap();
     assert_eq!(pending(&db).unwrap(), Some(Check::Full));
     assert_eq!(schema_version(&db).unwrap(), 26);
     db.execute_batch("DROP TABLE jobs_running_recovery;")
         .unwrap();
     drop(db);
-    let db = open_connection(&path, None, None, true).unwrap();
+    let db = open_connection(&path, None, None, crate::app::StartupRecovery::Clean).unwrap();
     assert_eq!(pending(&db).unwrap(), None);
     persist(&db, Check::Skip).unwrap();
     db.execute_batch("PRAGMA ignore_check_constraints=ON; INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,result_ref_json,created_at)VALUES('corrupt','fixture','{}','hash','failed','malformed','now');").unwrap();
     drop(db);
-    assert!(open_connection(&path, None, None, false).is_err());
+    assert!(open_connection(&path, None, None, crate::app::StartupRecovery::Full).is_err());
     let db = Connection::open(&path).unwrap();
     assert_eq!(pending(&db).unwrap(), Some(Check::Skip));
 }
@@ -113,7 +113,7 @@ fn artifact_scheme_migration_backfills_latest_version() {
         ('nul-before',1,'shellboy-app'||char(0)||':/bad','Opaque','now'),
         ('nul-after',1,'shellboy-app:/ok'||char(0),'App','now');").unwrap();
     drop(db);
-    let mut db = open_connection(&path, None, None, true).unwrap();
+    let mut db = open_connection(&path, None, None, crate::app::StartupRecovery::Clean).unwrap();
     assert_eq!(schema_version(&db).unwrap(), SCHEMA_VERSION);
     let tx = db.transaction().unwrap();
     for (scheme, expected) in [
@@ -157,7 +157,7 @@ async fn dirty_existing_startup_logs_a_check_baseline_for_the_next_start() {
     let root = tempfile::tempdir().unwrap();
     let directory = root.path();
     let path = directory.join("shellboy.db");
-    let db = open_connection(&path, None, None, true).unwrap();
+    let db = open_connection(&path, None, None, crate::app::StartupRecovery::Clean).unwrap();
     seed_quick_check_work(&db);
     db.close().unwrap();
     let diagnostics = Diagnostics::start(directory.join("logs"), crate::config::Logging::default());
@@ -171,10 +171,15 @@ async fn dirty_existing_startup_logs_a_check_baseline_for_the_next_start() {
         publisher: Some(publisher()),
         watch: None,
     };
-    open_connection(&path, Some(&progress), Some(&diagnostics), false)
-        .unwrap()
-        .close()
-        .unwrap();
+    open_connection(
+        &path,
+        Some(&progress),
+        Some(&diagnostics),
+        crate::app::StartupRecovery::Full,
+    )
+    .unwrap()
+    .close()
+    .unwrap();
     let records: Vec<_> = emitted.try_iter().collect();
     diagnostics.shutdown().await;
 
@@ -241,7 +246,13 @@ async fn dirty_old_database_is_refused_before_migration_writes() {
         )),
         watch: None,
     };
-    let error = open_connection(&path, Some(&progress), None, false).unwrap_err();
+    let error = open_connection(
+        &path,
+        Some(&progress),
+        None,
+        crate::app::StartupRecovery::Full,
+    )
+    .unwrap_err();
     let snapshot = startup_stage::read_progress(root.path()).await.unwrap();
     assert_eq!(snapshot.stage, StartupStage::DatabaseQuickCheck);
     assert!(matches!(error, StorageError::Schema(_)));
@@ -264,7 +275,8 @@ async fn startup_plan_reports_numbered_work_and_effective_fk_scope() {
         let path = root.path().join("db");
         if version != 0 {
             if let Some(intent) = intent {
-                let db = open_connection(&path, None, None, true).unwrap();
+                let db =
+                    open_connection(&path, None, None, crate::app::StartupRecovery::Clean).unwrap();
                 persist(&db, intent).unwrap();
             } else {
                 let mut db = Connection::open(&path).unwrap();
@@ -282,10 +294,15 @@ async fn startup_plan_reports_numbered_work_and_effective_fk_scope() {
             )),
             watch: None,
         };
-        open_connection(&path, Some(&progress), None, true)
-            .unwrap()
-            .close()
-            .unwrap();
+        open_connection(
+            &path,
+            Some(&progress),
+            None,
+            crate::app::StartupRecovery::Clean,
+        )
+        .unwrap()
+        .close()
+        .unwrap();
         let plan = startup_stage::read_progress(root.path())
             .await
             .unwrap()
@@ -313,7 +330,7 @@ fn foreground_hold_upgrade_does_not_validate_unrelated_legacy_orphan() {
     orphan(&db);
     drop(db);
 
-    let db = open_connection(&path, None, None, true).unwrap();
+    let db = open_connection(&path, None, None, crate::app::StartupRecovery::Clean).unwrap();
     assert_eq!(schema_version(&db).unwrap(), SCHEMA_VERSION);
     assert_eq!(pending(&db).unwrap(), None);
     assert_eq!(

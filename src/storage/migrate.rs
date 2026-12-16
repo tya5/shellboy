@@ -1028,7 +1028,9 @@ mod activity_migration_tests {
         }
         // open_connection is the actual startup migration path. Keep this
         // connection open while the foreground DbWorker owns a second handle.
-        let _startup = crate::storage::open_connection(&path, None, None, false).unwrap();
+        let _startup =
+            crate::storage::open_connection(&path, None, None, crate::app::StartupRecovery::Full)
+                .unwrap();
         let writer = crate::storage::DbWorker::open(&path).await.unwrap();
         writer.call(move |db| {
             assert_eq!(db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0))?,crate::storage::SCHEMA_VERSION);
@@ -1072,7 +1074,9 @@ mod activity_migration_tests {
             );
             db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,auto_compact_target_percent,summary_max_chars) VALUES('old','/','','p','m','now',80,24000)",[]).unwrap();
         }
-        let _startup = crate::storage::open_connection(&path, None, None, false).unwrap();
+        let _startup =
+            crate::storage::open_connection(&path, None, None, crate::app::StartupRecovery::Full)
+                .unwrap();
         let writer = crate::storage::DbWorker::open(&path).await.unwrap();
         writer.call(move |db| {
             assert_eq!(db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0))?,crate::storage::SCHEMA_VERSION);

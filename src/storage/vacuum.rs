@@ -86,7 +86,9 @@ pub(super) fn vacuum_directory(
     let wal_path = data_dir.join("shellboy.db-wal");
     // A writable SQLite connection may checkpoint even on last close. Sync
     // the dirty marker before opening it, including failure and busy paths.
-    let was_clean = !dry_run && lock.begin_session()?;
+    let was_clean = !dry_run
+        && lock.begin_session(crate::app::lock_holder::Mode::Vacuum)?
+            == crate::app::StartupRecovery::Clean;
     if !dry_run && !was_clean {
         // A SQLite read-only open omits CHECK expressions from the schema.
         // Keep those checks, but prevent SQL writes and last-close checkpointing.
@@ -99,7 +101,12 @@ pub(super) fn vacuum_directory(
         preflight
             .busy_timeout(std::time::Duration::ZERO)
             .map_err(sqlite)?;
-        super::check_integrity(&preflight, false, true).map_err(crate::app::storage_error)?;
+        super::check_integrity(&preflight, true, true).map_err(crate::app::storage_error)?;
+        if super::dirty_units::installed(&preflight).map_err(sqlite)? {
+            // The whole check above already covers a dropped table that cannot
+            // be scoped. Still verify all remaining units before rewriting.
+            super::unit_verify::verify(&preflight).map_err(crate::app::storage_error)?;
+        }
         preflight.close().map_err(|(_, error)| sqlite(error))?;
         #[cfg(test)]
         crate::app::startup_crash_tests::crash_at("vacuum_after_dirty_check");
@@ -129,6 +136,8 @@ pub(super) fn vacuum_directory(
             .hint("Stop other shellboy commands that read this data directory, then run again")
             .details(json!({"wal_checkpoint":{"busy":busy,"log_frames":log,"checkpointed_frames":done}})));
         }
+        #[cfg(test)]
+        crate::app::startup_crash_tests::crash_at("vacuum_initial_checkpoint");
     } else {
         connection
             .execute_batch("PRAGMA query_only=ON")
@@ -250,6 +259,8 @@ pub(super) fn vacuum_directory(
     }
     // VACUUM is atomic: a failure or crash leaves the previous database intact.
     connection.execute_batch("VACUUM").map_err(sqlite)?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("vacuum_rewrite_committed");
     drop(scratch);
     let (busy, log, done) = checkpoint_truncate(&connection)?;
     if busy != 0 || log != done {
@@ -262,6 +273,8 @@ pub(super) fn vacuum_directory(
         .hint("Stop other shellboy commands that read this data directory; the WAL is folded in when the last connection closes")
         .details(json!({"wal_checkpoint":{"busy":busy,"log_frames":log,"checkpointed_frames":done},"db_file_bytes_before":before,"db_file_bytes":file_len(&db_path),"wal_bytes":file_len(&wal_path)})));
     }
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("vacuum_rewrite_checkpointed");
     let quick: String = connection
         .query_row("PRAGMA quick_check", [], |row| row.get(0))
         .map_err(sqlite)?;
@@ -273,6 +286,8 @@ pub(super) fn vacuum_directory(
     // Rowid buckets refer to the pre-rewrite layout. Retire them after the
     // verified rewrite and keep the marker dirty if retirement cannot finish.
     if super::dirty_units::retire_after_vacuum(&connection).map_err(sqlite)? > 0 {
+        #[cfg(test)]
+        crate::app::startup_crash_tests::crash_at("vacuum_units_retired");
         let (busy, log, done) = checkpoint_truncate(&connection)?;
         if busy != 0 || log != done {
             return Err(ApiError::new(
@@ -281,6 +296,8 @@ pub(super) fn vacuum_directory(
             ));
         }
     }
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("vacuum_retirement_checkpointed");
     let after = file_len(&db_path);
     let map = result.as_object_mut().expect("object");
     map.insert("db_file_bytes_before".into(), json!(before));
@@ -293,6 +310,8 @@ pub(super) fn vacuum_directory(
     );
     map.insert("quick_check".into(), json!("ok"));
     connection.close().map_err(|(_, error)| sqlite(error))?;
+    #[cfg(test)]
+    crate::app::startup_crash_tests::crash_at("vacuum_closed");
     // A successful maintenance command must not clear a pre-existing dirty
     // startup obligation. Only restore a clean certificate we inherited.
     if was_clean {
@@ -459,7 +478,11 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let dir = root.path();
             let lock = crate::app::OwnerLock::acquire(dir).unwrap();
-            assert!(!lock.begin_session().unwrap());
+            assert_ne!(
+                lock.begin_session(crate::app::lock_holder::Mode::Serve)
+                    .unwrap(),
+                crate::app::StartupRecovery::Clean
+            );
             drop(lock);
             let db = fixture(dir);
             db.set_db_config(
@@ -484,6 +507,49 @@ mod tests {
             assert_ne!(marker, b"shellboy-owner-clean-v1\n");
             drop(writer);
         }
+    }
+
+    #[test]
+    fn unclean_vacuum_refuses_dirty_hash_mismatch_before_retiring_marks() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("shellboy.db");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+        super::super::bootstrap_current(&db).unwrap();
+        db.execute(
+            "INSERT INTO node(id,kind,created_at,payload_json,body_hash)
+            VALUES('bad','user','now','{}','mismatch')",
+            [],
+        )
+        .unwrap();
+        super::super::check_integrity(&db, true, true).unwrap();
+        drop(db);
+        let before = std::fs::read(&path).unwrap();
+        let error = vacuum_directory(root.path(), false, &real).unwrap_err();
+        assert!(error.message.contains("node body_hash mismatch"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert!(super::super::dirty_units::pending(&db).unwrap());
+    }
+
+    #[test]
+    fn unclean_vacuum_checks_foreign_keys_even_without_dirty_tracking() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("shellboy.db");
+        let db = fixture(root.path());
+        db.execute_batch(
+            "PRAGMA foreign_keys=OFF;
+            CREATE TABLE parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE child(parent INTEGER REFERENCES parent(id));
+            INSERT INTO child VALUES(1);",
+        )
+        .unwrap();
+        super::super::check_integrity(&db, false, true).unwrap();
+        drop(db);
+        let before = std::fs::read(&path).unwrap();
+        let error = vacuum_directory(root.path(), false, &real).unwrap_err();
+        assert!(error.message.contains("foreign key violations"));
+        assert_eq!(std::fs::read(path).unwrap(), before);
     }
 
     #[test]

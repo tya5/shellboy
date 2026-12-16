@@ -79,14 +79,18 @@ fn clustered(count: usize, dimension: usize) -> Vec<Vec<f32>> {
         .collect()
 }
 
+fn fixture_body_hash() -> String {
+    crate::digest::sha256_hex(b"{}")
+}
+
 fn seed_rows(tx: &Transaction<'_>, space: &Space, start: usize, vectors: &[Vec<f32>]) {
     for (offset, vector) in vectors.iter().enumerate() {
         let i = start + offset;
         let (node, watermark) = (
             format!("node-{i:05}"),
-            json!({"witness":{"node_id":format!("node-{i:05}"),"revision":0,"body_hash":"body","raw":null}}).to_string(),
+            json!({"witness":{"node_id":format!("node-{i:05}"),"revision":0,"body_hash":fixture_body_hash(),"raw":null}}).to_string(),
         );
-        tx.execute("INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES(?1,'user','2026-11-07T00:00:00Z','{}','body')", [&node]).unwrap();
+        tx.execute("INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES(?1,'user','2026-11-07T00:00:00Z','{}',?2)", params![node, fixture_body_hash()]).unwrap();
         tx.execute(
             "INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('thread',?1,?2)",
             params![i as i64, node],
@@ -501,7 +505,7 @@ async fn out_of_scale_embeddings_saturate_after_conversion() {
             Witness {
                 node_id: "node-00000".into(),
                 revision: 0,
-                body_hash: Some("body".into()),
+                body_hash: Some(fixture_body_hash()),
                 raw: None,
             },
             "extra".into(),
@@ -546,11 +550,13 @@ async fn exact_fallback_and_thread_filter_rank_int8() {
         .unwrap();
     let hits = db.call(|db| {
         let tx = db.transaction()?;
-        tx.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('thread','/','/a','p','m','now');INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('near','user','2026-11-07T00:00:00Z','{}','body'),('far','user','2026-11-07T00:00:00Z','{}','body');INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('thread',0,'near'),('thread',1,'far');CREATE VIRTUAL TABLE shellboy_vec_00000000000000000000000000000001 USING vec0(embedding int8[2]);INSERT INTO index_space(id,profile_id,model_id,dimension,splitter_version,state,vec_table_name,int8_scale)VALUES('s','p','m',2,'v','active','shellboy_vec_00000000000000000000000000000001',127.0);")?;
+        tx.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('thread','/','/a','p','m','now');")?;
+        tx.execute("INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('near','user','2026-11-07T00:00:00Z','{}',?1),('far','user','2026-11-07T00:00:00Z','{}',?1)", [fixture_body_hash()])?;
+        tx.execute_batch("INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('thread',0,'near'),('thread',1,'far');CREATE VIRTUAL TABLE shellboy_vec_00000000000000000000000000000001 USING vec0(embedding int8[2]);INSERT INTO index_space(id,profile_id,model_id,dimension,splitter_version,state,vec_table_name,int8_scale)VALUES('s','p','m',2,'v','active','shellboy_vec_00000000000000000000000000000001',127.0);")?;
         let space = load_space(&tx, "s")?.unwrap();
         for i in 0..4101i64 {
             let (node, vector) = if i < 4100 { ("near", "[127,1]") } else { ("far", "[0,127]") };
-            let watermark = json!({"witness":{"node_id":node,"revision":0,"body_hash":"body","raw":null}}).to_string();
+            let watermark = json!({"witness":{"node_id":node,"revision":0,"body_hash":fixture_body_hash(),"raw":null}}).to_string();
             tx.execute("INSERT INTO embedding_job(id,space_id,source_node_id,source_revision,body_kind,source_hash,span_start,span_end,state,authorized_watermark)VALUES(?1,'s',?2,0,'canonical','body',?3,?3,'done',?4)", params![format!("j{i}"), node, i, watermark])?;
             tx.execute("INSERT INTO embedding_chunk(id,job_id,space_id,source_node_id,source_revision,span_start,span_end,content_hash,vec_row_id)VALUES(?1,?1,'s',?2,0,?3,?3,'body',?4)", params![format!("j{i}"), node, i, i + 1])?;
             tx.execute(&format!("INSERT INTO {}(rowid,embedding)VALUES(?1,vec_int8(?2))", space.table), params![i + 1, vector])?;
@@ -601,10 +607,10 @@ async fn changes_during_conversion_are_never_lost() {
         let tx = db.transaction()?;
         tx.execute("UPDATE node SET payload_json=NULL,deleted_reason='collected',payload_revision=payload_revision+1 WHERE id='node-00039'", [])?;
         store::retire_index_source_tx(&tx, "node-00039", false).unwrap();
-        tx.execute("INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('late','user','2026-11-07T00:00:00Z','{}','body')", [])?;
+        tx.execute("INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('late','user','2026-11-07T00:00:00Z','{}',?1)", [fixture_body_hash()])?;
         tx.execute("INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('thread',1000,'late')", [])?;
         let work = Work::pending(
-            Witness { node_id: "late".into(), revision: 0, body_hash: Some("body".into()), raw: None },
+            Witness { node_id: "late".into(), revision: 0, body_hash: Some(fixture_body_hash()), raw: None },
             "user".into(),
             Segment { start: 0, end: 1, text: "x".into() },
             "active",
@@ -644,7 +650,7 @@ async fn unfinished_jobs_follow_the_switch_and_gc_waits_for_them() {
     let seeded = source.clone();
     f.db.call(move |db| {
         for (id, state, span) in [("pending", "pending", 10), ("failed", "failed", 11), ("split", "split", 12), ("running", "running", 13)] {
-            let watermark = json!({"witness":{"node_id":"node-00000","revision":0,"body_hash":"body","raw":null},"group":"active","authorization":"explicit"}).to_string();
+            let watermark = json!({"witness":{"node_id":"node-00000","revision":0,"body_hash":fixture_body_hash(),"raw":null},"group":"active","authorization":"explicit"}).to_string();
             db.execute("INSERT INTO embedding_job(id,space_id,source_node_id,source_revision,body_kind,source_hash,span_start,span_end,state,authorized_watermark)VALUES(?1,?2,'node-00000',0,'canonical','body',?3,?3,?4,?5)", params![id, seeded, span, state, watermark])?;
             db.execute("INSERT INTO app_meta(key,value)VALUES(?1,'saved input')", [IndexKeys::input(id)])?;
         }
@@ -837,7 +843,7 @@ async fn cancel_refusals_and_a_later_space_choice_end_the_record() {
 }
 
 fn spare_input_job(db: &Connection, id: &str, space: &str, state: &str, span: i64) {
-    let watermark = json!({"witness":{"node_id":"node-00000","revision":0,"body_hash":"body","raw":null},"group":"active","authorization":"explicit"}).to_string();
+    let watermark = json!({"witness":{"node_id":"node-00000","revision":0,"body_hash":fixture_body_hash(),"raw":null},"group":"active","authorization":"explicit"}).to_string();
     db.execute("INSERT INTO embedding_job(id,space_id,source_node_id,source_revision,body_kind,source_hash,span_start,span_end,state,authorized_watermark)VALUES(?1,?2,'node-00000',0,'canonical','body',?3,?3,?4,?5)", params![id, space, span, state, watermark]).unwrap();
     db.execute(
         "INSERT OR REPLACE INTO app_meta(key,value)VALUES(?1,'saved input')",
@@ -1523,10 +1529,10 @@ async fn revert_switches_back_requeues_what_is_missing_and_removes_nothing() {
     let space = int8.clone();
     f.db.call(move |db| {
         let tx = db.transaction()?;
-        tx.execute("INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('late','user','2026-11-07T00:00:00Z','{}','body')", [])?;
+        tx.execute("INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('late','user','2026-11-07T00:00:00Z','{}',?1)", [fixture_body_hash()])?;
         tx.execute("INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('thread',1000,'late')", [])?;
         let work = Work::pending(
-            Witness { node_id: "late".into(), revision: 0, body_hash: Some("body".into()), raw: None },
+            Witness { node_id: "late".into(), revision: 0, body_hash: Some(fixture_body_hash()), raw: None },
             "user".into(),
             Segment { start: 0, end: 1, text: "x".into() },
             "active",
@@ -1712,9 +1718,9 @@ async fn revert_queues_nothing_when_automatic_indexing_is_off_or_paused() {
         let space = int8.clone();
         f.db.call(move |db| {
             let tx = db.transaction()?;
-            tx.execute("INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('late','user','2026-11-07T00:00:00Z','{}','body')", [])?;
+            tx.execute("INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('late','user','2026-11-07T00:00:00Z','{}',?1)", [fixture_body_hash()])?;
             let work = Work::pending(
-                Witness { node_id: "late".into(), revision: 0, body_hash: Some("body".into()), raw: None },
+                Witness { node_id: "late".into(), revision: 0, body_hash: Some(fixture_body_hash()), raw: None },
                 "user".into(),
                 Segment { start: 0, end: 1, text: "x".into() },
                 "active",

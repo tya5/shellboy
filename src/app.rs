@@ -33,6 +33,7 @@ fn io_error(error: std::io::Error) -> ApiError {
 /// actual writer have released it; cancelling an observer does not release early.
 pub struct OwnerLock {
     _file: File,
+    marker: std::sync::Mutex<()>,
     #[cfg(unix)]
     directory: crate::storage::directory::Dir,
     #[cfg(windows)]
@@ -46,32 +47,112 @@ impl Drop for OwnerLock {
         let _ = unlock_owner_file(&self._file);
     }
 }
+const CLEAN_OWNER: &[u8] = b"shellboy-owner-clean-v1\n";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartupRecovery {
+    Clean,
+    Scoped,
+    Full,
+}
+
 impl OwnerLock {
-    pub(crate) fn begin_session(&self) -> Result<bool, ApiError> {
-        use std::io::{Read, Seek, SeekFrom, Write};
+    pub(crate) fn begin_session(
+        &self,
+        mode: lock_holder::Mode,
+    ) -> Result<StartupRecovery, ApiError> {
+        use std::io::{Read, Seek, SeekFrom};
+        let _marker = self.marker.lock().unwrap();
         let mut file = &self._file;
         file.seek(SeekFrom::Start(0)).map_err(io_error)?;
         let mut previous = Vec::new();
-        file.take(128)
-            .read_to_end(&mut previous)
-            .map_err(io_error)?;
-        let clean = previous == b"shellboy-owner-clean-v1\n";
-        file.seek(SeekFrom::Start(0)).map_err(io_error)?;
-        file.set_len(0).map_err(io_error)?;
-        file.write_all(&lock_holder::Holder::record())
-            .map_err(io_error)?;
-        file.sync_all().map_err(io_error)?;
-        Ok(clean)
+        let readable = file.take(1025).read_to_end(&mut previous).is_ok();
+        let recovery = if readable && previous == CLEAN_OWNER {
+            StartupRecovery::Clean
+        } else if readable
+            && lock_holder::Holder::parse(&previous).is_some_and(|h| h.permits_scoped_recovery())
+        {
+            StartupRecovery::Scoped
+        } else {
+            StartupRecovery::Full
+        };
+        self.write_marker(
+            &lock_holder::Holder::record(mode, recovery == StartupRecovery::Full),
+            [
+                "owner_begin_truncated",
+                "owner_begin_written",
+                "owner_begin_synced",
+            ],
+        )?;
+        Ok(recovery)
+    }
+
+    pub(crate) fn require_full_verification(&self) -> Result<(), ApiError> {
+        let _marker = self.marker.lock().unwrap();
+        self.write_marker(
+            &lock_holder::Holder::record(lock_holder::Mode::Serve, true),
+            [
+                "corruption_marker_truncated",
+                "corruption_marker_written",
+                "corruption_marker_synced",
+            ],
+        )
+    }
+
+    pub(crate) async fn persist_recovery_marker(
+        self: &Arc<Self>,
+        required: bool,
+    ) -> Result<(), ApiError> {
+        let owner = self.clone();
+        tokio::task::spawn_blocking(move || {
+            if required {
+                owner.require_full_verification()
+            } else {
+                owner.allow_scoped_recovery()
+            }
+        })
+        .await
+        .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Owner marker worker failed"))?
+    }
+
+    fn allow_scoped_recovery(&self) -> Result<(), ApiError> {
+        let _marker = self.marker.lock().unwrap();
+        self.write_marker(
+            &lock_holder::Holder::record(lock_holder::Mode::Serve, false),
+            [
+                "verified_marker_truncated",
+                "verified_marker_written",
+                "verified_marker_synced",
+            ],
+        )
     }
 
     pub(crate) fn finish_session(&self) -> Result<(), ApiError> {
+        let _marker = self.marker.lock().unwrap();
+        self.write_marker(
+            CLEAN_OWNER,
+            [
+                "clean_marker_truncated",
+                "clean_marker_written",
+                "clean_marker_synced",
+            ],
+        )
+    }
+
+    fn write_marker(&self, bytes: &[u8], _points: [&str; 3]) -> Result<(), ApiError> {
         use std::io::{Seek, SeekFrom, Write};
         let mut file = &self._file;
         file.seek(SeekFrom::Start(0)).map_err(io_error)?;
         file.set_len(0).map_err(io_error)?;
-        file.write_all(b"shellboy-owner-clean-v1\n")
-            .map_err(io_error)?;
-        file.sync_all().map_err(io_error)
+        #[cfg(test)]
+        startup_crash_tests::crash_at(_points[0]);
+        file.write_all(bytes).map_err(io_error)?;
+        #[cfg(test)]
+        startup_crash_tests::crash_at(_points[1]);
+        file.sync_all().map_err(io_error)?;
+        #[cfg(test)]
+        startup_crash_tests::crash_at(_points[2]);
+        Ok(())
     }
 
     /// Blocking file I/O: call from startup's file worker, never the UI thread.
@@ -204,6 +285,7 @@ impl OwnerLock {
         // a subsequent directory-setup failure also explicitly unlocks it.
         let owner = Arc::new(Self {
             _file: file,
+            marker: std::sync::Mutex::new(()),
             #[cfg(unix)]
             directory,
             #[cfg(windows)]
@@ -418,6 +500,8 @@ pub struct Endpoint {
     pub address: String,
 }
 
+pub(crate) const INTEGRITY_RECOVERY_HINT: &str = "Stop the owner and preserve the original data directory. Copy it to another volume and check only the copy with shellboy --data-dir COPY storage check.";
+
 pub(crate) fn startup_failure(stage: StartupStage, mut error: ApiError) -> ApiError {
     let hint = match stage {
         StartupStage::Configuration => {
@@ -431,7 +515,7 @@ pub(crate) fn startup_failure(stage: StartupStage, mut error: ApiError) -> ApiEr
             "Check that the selected Shellboy version supports this data directory's database schema."
         }
         StartupStage::DatabaseForeignKeys | StartupStage::DatabaseQuickCheck => {
-            "Stop the owner and preserve the original data directory. Copy it to another volume and check only the copy with shellboy --data-dir COPY storage check."
+            INTEGRITY_RECOVERY_HINT
         }
         StartupStage::InterruptedWork | StartupStage::Control | StartupStage::Closing => {
             "Read the owner log for the selected data directory."
@@ -595,24 +679,24 @@ impl DataOwner {
         let lock_started = std::time::Instant::now();
         progress(StartupStage::OwnerLock, language, motion);
         let directory = loaded.data_dir.clone();
-        let (lock, clean, startup_progress, instance_id, boot_id, uptime) =
+        let (lock, recovery, startup_progress, instance_id, boot_id, uptime) =
             tokio::task::spawn_blocking(move || {
                 let lock = OwnerLock::acquire_file(&directory)?;
                 let directory = lock.resolved_directory(&directory);
                 let instance_id = uuid::Uuid::new_v4();
                 starting(directory, instance_id)?;
-                let clean = lock.begin_session()?;
+                let recovery = lock.begin_session(lock_holder::Mode::Serve)?;
                 prepare_owner_directories(directory)?;
                 startup_stage::publish(directory, StartupStage::Database);
                 let startup_progress = startup_stage::Publisher::new(
                     lock.clone(),
                     directory.into(),
                     instance_id,
-                    clean,
+                    recovery == StartupRecovery::Clean,
                 );
                 Ok::<_, ApiError>((
                     lock,
-                    clean,
+                    recovery,
                     startup_progress,
                     instance_id,
                     boot_identity::read(),
@@ -638,7 +722,7 @@ impl DataOwner {
         diagnostics.record_startup_stage(StartupStage::Configuration, configuration_elapsed, None);
         diagnostics.record_startup_owner_lock(lock_started.elapsed(), boot_id, uptime);
         progress(StartupStage::Database, language, motion);
-        let db = DbWorker::open_owned_reporting(
+        let db = match DbWorker::open_owned_reporting(
             loaded.data_dir.join("shellboy.db"),
             lock.clone(),
             startup_stage::DbProgress {
@@ -647,11 +731,30 @@ impl DataOwner {
                 publisher: Some(startup_progress.clone()),
             },
             diagnostics.clone(),
-            clean,
+            recovery,
             loaded.config.recovery.quiet_time_ms,
         )
         .await
-        .map_err(|error| startup_failure(StartupStage::Database, storage_error(error)))?;
+        {
+            Ok(db) => db,
+            Err(error) => {
+                if crate::storage::is_corruption(error.sqlite_primary_code()) {
+                    lock.persist_recovery_marker(true)
+                        .await
+                        .map_err(|error| startup_failure(StartupStage::OwnerLock, error))?;
+                }
+                return Err(startup_failure(
+                    StartupStage::Database,
+                    storage_error(error),
+                ));
+            }
+        };
+        if recovery == StartupRecovery::Full {
+            lock.persist_recovery_marker(false)
+                .await
+                .map_err(|error| startup_failure(StartupStage::OwnerLock, error))?;
+        }
+
         let retired = std::mem::take(&mut loaded.config.docs);
         let selected = loaded
             .config
@@ -853,6 +956,13 @@ impl DataOwner {
         };
         trace(Stage::Database, Edge::Begin);
         let database_result = self.db.shutdown().await.map_err(storage_error);
+        if database_result
+            .as_ref()
+            .is_err_and(|error| crate::storage::is_corruption(error.sqlite_primary_code()))
+            && let Err(error) = self._lock.persist_recovery_marker(true).await
+        {
+            eprintln!("Could not persist required storage verification: {error}");
+        }
         trace(Stage::Database, Edge::End);
         trace(Stage::Endpoint, Edge::Begin);
         let path = self.loaded.data_dir.join("endpoint.json");
@@ -1226,17 +1336,29 @@ mod integrity_marker_tests {
     fn owner_marker_defaults_to_unclean_and_requires_explicit_finish() {
         let root = tempfile::tempdir().unwrap();
         let lock = OwnerLock::acquire(root.path()).unwrap();
-        assert!(!lock.begin_session().unwrap());
+        assert_eq!(
+            lock.begin_session(lock_holder::Mode::Serve).unwrap(),
+            StartupRecovery::Full
+        );
         drop(lock);
         let lock = OwnerLock::acquire(root.path()).unwrap();
-        assert!(!lock.begin_session().unwrap());
+        assert_eq!(
+            lock.begin_session(lock_holder::Mode::Serve).unwrap(),
+            StartupRecovery::Full
+        );
         lock.finish_session().unwrap();
         drop(lock);
         let lock = OwnerLock::acquire(root.path()).unwrap();
-        assert!(lock.begin_session().unwrap());
+        assert_eq!(
+            lock.begin_session(lock_holder::Mode::Serve).unwrap(),
+            StartupRecovery::Clean
+        );
         drop(lock);
         let lock = OwnerLock::acquire(root.path()).unwrap();
-        assert!(!lock.begin_session().unwrap());
+        assert_eq!(
+            lock.begin_session(lock_holder::Mode::Serve).unwrap(),
+            StartupRecovery::Scoped
+        );
     }
 }
 

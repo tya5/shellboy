@@ -4,6 +4,13 @@ use std::io::Read;
 
 const LIMIT: usize = 1024;
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Mode {
+    Serve,
+    Vacuum,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Holder {
@@ -11,10 +18,12 @@ pub(crate) struct Holder {
     started_at: String,
     command: String,
     core_version: String,
+    mode: Mode,
+    verify_required: bool,
 }
 
 impl Holder {
-    pub(super) fn record() -> Vec<u8> {
+    pub(super) fn record(mode: Mode, verify_required: bool) -> Vec<u8> {
         // Production owner initialization runs in `serve`, including detached TUI launches.
         let program = std::env::args_os()
             .next()
@@ -29,8 +38,13 @@ impl Holder {
         let holder = Self {
             pid: std::process::id(),
             started_at: Utc::now().format("%Y-%m-%d %H:%M UTC").to_string(),
-            command: format!("{program} serve"),
+            command: match mode {
+                Mode::Serve => format!("{program} serve"),
+                Mode::Vacuum => format!("{program} storage vacuum"),
+            },
             core_version: env!("CARGO_PKG_VERSION").into(),
+            mode,
+            verify_required,
         };
         let mut line = serde_json::to_vec(&holder).expect("holder fields serialize");
         line.push(b'\n');
@@ -40,6 +54,14 @@ impl Holder {
     pub(crate) fn read(file: &std::fs::File) -> Option<Self> {
         let mut line = Vec::new();
         file.take((LIMIT + 1) as u64).read_to_end(&mut line).ok()?;
+        Self::parse(&line)
+    }
+
+    pub(super) fn permits_scoped_recovery(&self) -> bool {
+        matches!(self.mode, Mode::Serve) && !self.verify_required
+    }
+
+    pub(super) fn parse(line: &[u8]) -> Option<Self> {
         let body = line.strip_suffix(b"\n")?;
         if line.len() > LIMIT || body.contains(&b'\n') {
             return None;
@@ -49,7 +71,7 @@ impl Holder {
             && valid_text(&holder.started_at, 32)
             && chrono::NaiveDateTime::parse_from_str(&holder.started_at, "%Y-%m-%d %H:%M UTC")
                 .is_ok()
-            && valid_text(&holder.command, 134)
+            && valid_text(&holder.command, 143)
             && valid_text(&holder.core_version, 64))
         .then_some(holder)
     }

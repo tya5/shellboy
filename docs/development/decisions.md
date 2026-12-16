@@ -3384,10 +3384,12 @@ Less certain choices, with recheck conditions:
 
 ### Startup integrity scan policy (#192)
 
-The 2026-11-03 decision supersedes earlier unconditional startup quick_check
-claims: quick_check runs on unclean or unknown previous shutdown, and
-foreign_key_check runs after migrations. Clean startup skips these scans.
-`storage check` explicitly runs both; a clean marker is not a corruption proof.
+The #547 decision replaces the ordinary unclean-start `quick_check` with
+scoped dirty-unit verification. An unclean upgrade or VACUUM, corruption
+evidence, and missing or ambiguous recovery metadata retain `quick_check`.
+Pending migration FK verification still runs after migrations. Clean shutdown
+is not proof against storage damage. Manual `storage check` runs the full
+`integrity_check` (including index/table agreement) and `foreign_key_check`.
 ## D-189: Reduce duplicate and queued native CI work (2026-11-03)
 
 User-approved. On `main` pushes, the `Rust checks` workflow asks the Actions API
