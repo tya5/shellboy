@@ -123,28 +123,22 @@ async fn send_and_complete(control: &Arc<Control>, thread: &str, marker: &str) {
         .await,
     )
     .unwrap();
-    let turn = accepted.turn_id.unwrap();
-    crate::test_watchdog::wait_for_condition(
-        "tests/tool_group_crash_recovery.rs: send_and_complete",
-        async || {
-            let turn = turn.clone();
-            let state: String = control
-                .store
-                .database
-                .call(move |db| {
-                    Ok(db.query_row("SELECT state FROM turn WHERE id=?1", [turn], |r| r.get(0))?)
-                })
-                .await
-                .unwrap();
-            assert_ne!(state, "recovery_wait", "repaired tool pairs were rejected");
-            if state == "completed" {
-                return Some(());
-            }
-            None
-        },
+    let saved = rpc(
+        control,
+        Command::Wait(WaitArgs {
+            conditions: vec![WaitCondition::TurnCompleted {
+                turn_id: accepted.turn_id.unwrap(),
+            }],
+            settlement_cursor: None,
+            timeout_ms: test_watchdog::WATCHDOG.as_millis() as u64,
+        }),
     )
-    .await
-    .expect("new Turn did not complete");
+    .await;
+    assert_eq!(saved["status"], "satisfied", "{saved}");
+    assert_eq!(
+        saved["snapshot"]["conditions"][0]["state"], "completed",
+        "{saved}"
+    );
 }
 fn assert_pairs(request: &Value, expected: &[&str], new_marker: &str) {
     let input = request["input"].as_array().unwrap();

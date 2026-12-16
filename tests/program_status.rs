@@ -218,14 +218,25 @@ mod native {
             master.get_ref().write_all(&[17]).unwrap();
 
             // Keep consuming output while the final redraw and OSC clear drain.
-    crate::test_watchdog::wait_for_condition("native PTY process exits while final output drains", async || {
-        let mut buffer = [0; 8192];
-        match master.get_ref().read(&mut buffer) {
-            Ok(count) => bytes.extend_from_slice(&buffer[..count]),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock || error.raw_os_error() == Some(libc::EIO) => {},
-            Err(error) => panic!("PTY read during shutdown: {error}"),
+    crate::test_watchdog::watchdog("native PTY exit while output drains", async {
+        loop {
+            tokio::select! {
+                status = owner.wait() => { assert!(status.unwrap().success()); break; }
+                ready = master.readable() => {
+                    let mut ready = ready.unwrap();
+                    let mut buffer = [0; 8192];
+                    match ready.try_io(|fd| fd.get_ref().read(&mut buffer)) {
+                        Ok(Ok(0)) => { assert!(owner.wait().await.unwrap().success()); break; }
+                        Ok(Ok(n)) => bytes.extend_from_slice(&buffer[..n]),
+                        Ok(Err(error)) if error.raw_os_error() == Some(libc::EIO) => {
+                            assert!(owner.wait().await.unwrap().success()); break;
+                        }
+                        Ok(Err(error)) => panic!("PTY read during shutdown: {error}"),
+                        Err(_) => {}
+                    }
+                }
+            }
         }
-        owner.try_wait().unwrap()
     }).await.unwrap();
     let mut tail = [0; 8192];
     while let Ok(n) = master.get_ref().read(&mut tail) {

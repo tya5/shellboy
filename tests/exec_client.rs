@@ -40,6 +40,7 @@ struct Fixture {
     /// While true, the next `events.wait` that carries a cursor is answered with a
     /// synthetic `resync_required` instead of reaching the owner.
     resync_next: Arc<std::sync::atomic::AtomicBool>,
+    resync_sent: Arc<tokio::sync::Notify>,
     /// While true, every `events.wait` that carries a cursor is answered (after a short
     /// pause) with `timeout` and the same cursor, as if the owner had sent no hint.
     swallow_hints: Arc<std::sync::atomic::AtomicBool>,
@@ -172,6 +173,8 @@ impl Fixture {
         let follow_gate = Arc::new(std::sync::Mutex::new(None::<FollowGate>));
         let gate = follow_gate.clone();
         let resync_next = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let resync_sent = Arc::new(tokio::sync::Notify::new());
+        let sent_resync = resync_sent.clone();
         let swallow_hints = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (log, resync, swallow) = (seen.clone(), resync_next.clone(), swallow_hints.clone());
         let reply_waits = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -291,6 +294,7 @@ impl Fixture {
                         invocation.request.operation_id.clone(),
                         serde_json::to_value(result).unwrap(),
                     ));
+                    sent_resync.notify_one();
                     continue;
                 }
                 if matches!(&invocation.request.command, Command::MessageAsk(_))
@@ -352,6 +356,7 @@ impl Fixture {
             seen,
             follow_gate,
             resync_next,
+            resync_sent,
             swallow_hints,
             reply_waits,
             reply_wait,
@@ -1279,6 +1284,7 @@ exit $LASTEXITCODE"#
             "600000",
         ])
     };
+    let mut changes = fixture.control.subscribe();
     model_request(&mut fixture)
         .await
         .reply
@@ -1298,25 +1304,39 @@ exit $LASTEXITCODE"#
         spawn(child)
     };
     // A projected wait exists only after the owner subscribes and registers it.
-    let registered = crate::test_watchdog::wait_for_condition(
-        "owner registered exact named Ask wait",
-        async || {
-            let output = command(&["shell", "list", "--thread", &active.thread_id])
-                .await
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            let listed: Value = serde_json::from_slice(&output.stdout).unwrap();
-            listed["result"]["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|item| {
-                    item["wait"]["operation_id"] == operation
-                        && item["wait"]["first_condition"] == conditions[0]
-                })
-                .then_some(())
-        },
-    );
+    let registered =
+        crate::test_watchdog::watchdog("owner registered exact named Ask wait", async {
+            loop {
+                let output = command(&["shell", "list", "--thread", &active.thread_id])
+                    .await
+                    .unwrap();
+                assert!(output.status.success(), "{output:?}");
+                let listed: Value = serde_json::from_slice(&output.stdout).unwrap();
+                if listed["result"]["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| {
+                        item["wait"]["operation_id"] == operation
+                            && item["wait"]["first_condition"] == conditions[0]
+                    })
+                {
+                    break;
+                }
+                loop {
+                    match changes.recv().await {
+                        Ok(shellboy::control::EngineEvent::Changed { thread_id, .. })
+                            if thread_id == active.thread_id =>
+                        {
+                            break;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(error) => panic!("Ask wait change stream: {error}"),
+                        _ => {}
+                    }
+                }
+            }
+        });
     tokio::select! {
         result = registered => result.unwrap(),
         early = fixture.incoming.recv() => panic!(
@@ -2448,10 +2468,14 @@ async fn chat_without_owner_exits_six_and_suggests_serve() {
 }
 
 #[derive(Clone, Default)]
-struct SharedOut(Arc<std::sync::Mutex<Vec<u8>>>);
+struct SharedOut {
+    bytes: Arc<std::sync::Mutex<Vec<u8>>>,
+    written: Arc<tokio::sync::Notify>,
+}
 impl std::io::Write for SharedOut {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        self.bytes.lock().unwrap().extend_from_slice(bytes);
+        self.written.notify_waiters();
         Ok(bytes.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -2460,11 +2484,17 @@ impl std::io::Write for SharedOut {
 }
 impl SharedOut {
     fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        String::from_utf8_lossy(&self.bytes.lock().unwrap()).into_owned()
     }
     async fn until_contains(&self, needle: &str) {
-        crate::test_watchdog::wait_for_condition("chat displays expected output", async || {
-            self.text().contains(needle).then_some(())
+        crate::test_watchdog::watchdog("chat displays expected output", async {
+            loop {
+                let written = self.written.notified();
+                if self.text().contains(needle) {
+                    break;
+                }
+                written.await;
+            }
         })
         .await
         .unwrap();
@@ -2799,12 +2829,10 @@ async fn chat_resync_required_rereads_and_follows_to_the_end() {
         .unwrap()
         .unwrap();
     // The Turn cannot end while this reply is held, so chat must wait again and be served.
-    crate::test_watchdog::wait_for_condition("chat receives resync", async || {
-        (!fixture
-            .resync_next
-            .load(std::sync::atomic::Ordering::SeqCst))
-        .then_some(())
-    })
+    crate::test_watchdog::watchdog(
+        "fixture publishes resync response",
+        fixture.resync_sent.notified(),
+    )
     .await
     .unwrap();
     second.reply.send(answer("after resync")).unwrap();

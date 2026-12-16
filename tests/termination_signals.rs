@@ -10,7 +10,7 @@ use std::{
         unix::process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{Child, ExitStatus, Stdio},
+    process::{ExitStatus, Stdio},
     time::Instant,
 };
 use tokio::{
@@ -19,7 +19,7 @@ use tokio::{
 };
 
 struct Owner {
-    child: Child,
+    child: tokio::process::Child,
     terminal: Option<File>,
     native_group: Option<i32>,
     wrapped_owner: Option<i32>,
@@ -45,7 +45,13 @@ impl Owner {
     }
     fn signal(&self, signal: i32) {
         assert_eq!(
-            unsafe { libc::kill(self.wrapped_owner.unwrap_or(self.child.id() as i32), signal) },
+            unsafe {
+                libc::kill(
+                    self.wrapped_owner
+                        .unwrap_or(self.child.id().unwrap() as i32),
+                    signal,
+                )
+            },
             0,
             "send signal to owned fixture process"
         );
@@ -77,19 +83,41 @@ impl Owner {
     }
 
     async fn exited(&mut self) -> ExitStatus {
-        crate::test_watchdog::wait_for_condition(
-            "tests/termination_signals.rs: exited",
-            async || {
-                self.drain();
-                if let Some(status) = self.child.try_wait().unwrap() {
-                    self.finished = true;
-                    return Some(status);
+        let terminal = self.terminal.as_ref().map(|master| {
+            // The registration owns a duplicate of the nonblocking PTY master.
+            unsafe { tokio::io::unix::AsyncFd::register(master.try_clone().unwrap()) }.unwrap()
+        });
+        let status = crate::test_watchdog::watchdog("owner exits while PTY drains", async {
+            if let Some(terminal) = terminal {
+                loop {
+                    tokio::select! {
+                        status = self.child.wait() => return status.unwrap(),
+                        ready = terminal.readable() => {
+                            let mut ready = ready.unwrap();
+                            let mut bytes = [0; 8192];
+                            match ready.try_io(|fd| fd.get_ref().read(&mut bytes)) {
+                                Ok(Ok(0)) => break,
+                                Ok(Ok(n)) => {
+                                    self.terminal_tail.extend_from_slice(&bytes[..n]);
+                                    if self.terminal_tail.len() > 8192 {
+                                        self.terminal_tail.drain(..self.terminal_tail.len() - 8192);
+                                    }
+                                }
+                                Ok(Err(error)) if error.raw_os_error() == Some(libc::EIO) => break,
+                                Ok(Err(error)) => panic!("PTY read during owner exit: {error}"),
+                                Err(_) => {}
+                            }
+                        }
+                    }
                 }
-                None
-            },
-        )
+            }
+            self.child.wait().await.unwrap()
+        })
         .await
-        .expect("owner shutdown watchdog")
+        .expect("owner shutdown watchdog");
+        self.finished = true;
+        self.drain();
+        status
     }
 }
 impl Owner {
@@ -99,12 +127,12 @@ impl Owner {
                 libc::kill(owner, libc::SIGKILL);
             }
         }
-        if !self.finished {
+        if !self.finished
+            && let Some(pid) = self.child.id()
+        {
             unsafe {
-                libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+                libc::kill(-(pid as i32), libc::SIGKILL);
             }
-            let _ = self.child.wait();
-            self.finished = true;
         }
         if let Some(group) = self.native_group.take()
             && unsafe { libc::kill(-group, 0) } == 0
@@ -223,7 +251,10 @@ fn pty_process(
         });
     }
     Owner {
-        child: command.spawn().unwrap(),
+        child: tokio::process::Command::from(command)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap(),
         terminal: Some(master),
         native_group: None,
         wrapped_owner: None,
@@ -410,7 +441,7 @@ impl Fixture {
                 .trim()
                 .parse::<i32>()
                 .unwrap();
-            assert!(owner_pid > 1 && owner_pid != fixture.owner.child.id() as i32);
+            assert!(owner_pid > 1 && owner_pid != fixture.owner.child.id().unwrap() as i32);
             fixture.owner.wrapped_owner = Some(owner_pid);
         }
         fixture
@@ -767,7 +798,7 @@ fn termination_budget_child() {
         root.join("logs"),
         shellboy::config::Config::default().logging,
     ));
-    std::fs::write(root.join("observer-ready"), b"ready").unwrap();
+    eprintln!("signal-observer-ready");
     if std::env::var_os("SHELLBOY_SIGNAL_COMPLETION_GATE").is_some() {
         let mut release = [0];
         std::io::stdin().read_exact(&mut release).unwrap();
@@ -792,7 +823,7 @@ async fn signal_observer(root: &Path, completion_gate: bool) -> Owner {
         ])
         .env("SHELLBOY_SIGNAL_BUDGET_ROOT", root)
         .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
         .process_group(0);
     if completion_gate {
         command
@@ -804,26 +835,43 @@ async fn signal_observer(root: &Path, completion_gate: bool) -> Owner {
             .stdin(Stdio::null());
     }
     let mut owner = Owner {
-        child: command.spawn().unwrap(),
+        child: tokio::process::Command::from(command)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap(),
         terminal: None,
         native_group: None,
         wrapped_owner: None,
         terminal_tail: Vec::new(),
         finished: false,
     };
-    crate::test_watchdog::wait_for_condition("isolated signal observer installed", async || {
-        assert!(owner.child.try_wait().unwrap().is_none());
-        root.join("observer-ready").exists().then_some(())
+    use tokio::io::AsyncBufReadExt;
+    let mut stderr = tokio::io::BufReader::new(owner.child.stderr.take().unwrap()).lines();
+    crate::test_watchdog::watchdog("isolated signal observer installed", async {
+        loop {
+            let line = stderr
+                .next_line()
+                .await
+                .unwrap()
+                .expect("observer exited before readiness");
+            if line == "signal-observer-ready" {
+                break;
+            }
+            eprintln!("{line}");
+        }
     })
     .await
-    .expect("observer subprocess startup");
+    .unwrap();
+    tokio::spawn(async move {
+        while let Some(line) = stderr.next_line().await.unwrap() {
+            eprintln!("{line}");
+        }
+    });
     owner
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn isolated_observer_records_one_native_hup_before_graceful_exit() {
-    use std::io::Write;
-
     let root = tempfile::tempdir().unwrap();
     let mut owner = signal_observer(root.path(), true).await;
     let log_path = root.path().join("logs/shellboy.log");
@@ -846,7 +894,14 @@ async fn isolated_observer_records_one_native_hup_before_graceful_exit() {
     })
     .await
     .expect("native HUP was not observed");
-    owner.child.stdin.take().unwrap().write_all(&[1]).unwrap();
+    owner
+        .child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&[1])
+        .await
+        .unwrap();
     assert!(owner.exited().await.success());
     let log = std::fs::read_to_string(log_path).unwrap();
     assert!(

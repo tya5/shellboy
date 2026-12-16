@@ -11,30 +11,41 @@ use tokio::{
     net::TcpListener,
 };
 
-async fn read_until(terminal: &mut File, bytes: &mut Vec<u8>, needle: &[u8]) {
-    let observed = crate::test_watchdog::wait_for_condition("PTY readiness/repaint", async || {
-        let mut buffer = [0; 8192];
-        match terminal.read(&mut buffer) {
-            Ok(count) if count > 0 => bytes.extend_from_slice(&buffer[..count]),
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(error) => panic!("terminal read: {error}"),
+fn pty_reader(terminal: &File) -> tokio::io::unix::AsyncFd<File> {
+    // The registration owns a duplicate of the nonblocking PTY master.
+    unsafe { tokio::io::unix::AsyncFd::register(terminal.try_clone().unwrap()) }.unwrap()
+}
+
+async fn read_pty(
+    reader: &tokio::io::unix::AsyncFd<File>,
+    buffer: &mut [u8],
+) -> std::io::Result<usize> {
+    loop {
+        let mut ready = reader.readable().await?;
+        if let Ok(result) = ready.try_io(|fd| fd.get_ref().read(buffer)) {
+            return result;
         }
-        assert!(
-            bytes.len() < 4 * 1024 * 1024,
-            "unexpected terminal output flood"
-        );
-        bytes
-            .windows(needle.len())
-            .any(|slice| slice == needle)
-            .then_some(())
-    })
-    .await;
-    assert!(
-        observed.is_ok(),
-        "terminal did not show expected text: {}",
-        String::from_utf8_lossy(bytes)
-    );
+    }
+}
+
+async fn read_until(terminal: &mut File, bytes: &mut Vec<u8>, needle: &[u8]) {
+    if !bytes.windows(needle.len()).any(|slice| slice == needle) {
+        let reader = pty_reader(terminal);
+        crate::test_watchdog::watchdog("PTY text", async {
+            loop {
+                let mut buffer = [0; 8192];
+                let count = read_pty(&reader, &mut buffer).await.unwrap();
+                assert_ne!(count, 0, "PTY closed before expected text");
+                bytes.extend_from_slice(&buffer[..count]);
+                assert!(bytes.len() < 4 * 1024 * 1024, "terminal output flood");
+                if bytes.windows(needle.len()).any(|slice| slice == needle) {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+    }
 }
 
 // Strip only terminal escape sequences for observing emitted footer labels;
@@ -85,18 +96,18 @@ async fn collect_matching(
     predicate: impl Fn(&[u8]) -> bool,
 ) -> Vec<u8> {
     let start = output.len();
-    crate::test_watchdog::wait_for_condition(label, async || {
-        let mut buffer = [0; 8192];
-        match terminal.read(&mut buffer) {
-            Ok(n) => output.extend_from_slice(&buffer[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(e) => panic!("terminal read: {e}"),
+    let reader = pty_reader(terminal);
+    crate::test_watchdog::watchdog(label, async {
+        loop {
+            let mut buffer = [0; 8192];
+            let count = read_pty(&reader, &mut buffer).await.unwrap();
+            assert_ne!(count, 0, "PTY closed before expected output");
+            output.extend_from_slice(&buffer[..count]);
+            assert!(output.len() < 4 * 1024 * 1024, "terminal output flood");
+            if predicate(&output[start..]) {
+                return output[start..].to_vec();
+            }
         }
-        assert!(output.len() < 4 * 1024 * 1024, "terminal output flood");
-        if predicate(&output[start..]) {
-            return Some(output[start..].to_vec());
-        }
-        None
     })
     .await
     .expect("PTY output predicate watchdog")
@@ -166,23 +177,14 @@ async fn read_repaint_facts(
     eprintln!("PTY awaiting fresh repaint: {labels:?}; absent: {absent:?}");
     let mut frame = Vec::new();
     terminal.write_all(&[0x0c]).unwrap();
-    crate::test_watchdog::wait_for_condition(
-        "fresh repaint containing expected labels",
-        async || {
-            let mut received = false;
-            for _ in 0..16 {
-                let mut bytes = [0; 8192];
-                match terminal.read(&mut bytes) {
-                    Ok(n) if n > 0 => {
-                        output.extend_from_slice(&bytes[..n]);
-                        frame.extend_from_slice(&bytes[..n]);
-                        received = true;
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                    Ok(_) => break,
-                    Err(e) => panic!("PTY repaint read: {e}"),
-                }
-            }
+    let reader = pty_reader(terminal);
+    crate::test_watchdog::watchdog("fresh repaint containing expected labels", async {
+        loop {
+            let mut bytes = [0; 8192];
+            let n = read_pty(&reader, &mut bytes).await.unwrap();
+            assert_ne!(n, 0, "PTY closed before repaint");
+            output.extend_from_slice(&bytes[..n]);
+            frame.extend_from_slice(&bytes[..n]);
             assert!(output.len() < 4 * 1024 * 1024, "terminal output flood");
             // A worker reply can change the screen after the first Ctrl+L.
             // Request another repaint only after observed output, not after a
@@ -193,15 +195,12 @@ async fn read_repaint_facts(
                 if labels.iter().all(|label| shown.contains(label))
                     && absent.iter().all(|label| !shown.contains(label))
                 {
-                    return Some(());
+                    break;
                 }
             }
-            if received {
-                terminal.write_all(&[0x0c]).unwrap();
-            }
-            None
-        },
-    )
+            terminal.write_all(&[0x0c]).unwrap();
+        }
+    })
     .await
     .expect("PTY fresh-frame facts watchdog");
 }
@@ -503,46 +502,45 @@ async fn real_tui_draws_box_borders_after_wezterm_cursor_reports() {
     let mut screen = crate::tui_shutdown::pty_screen::Screen::new(28, 100);
     let mut typed = false;
     const INPUT: &str = "composer-width-witness";
-    crate::test_watchdog::wait_for_condition("ready composer with a box border", async || {
-        let mut buffer = [0; 8192];
-        let count = match terminal.read(&mut buffer) {
-            Ok(count) => count,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return None,
-            Err(error) => panic!("terminal read: {error}"),
-        };
-        for byte in &buffer[..count] {
-            screen.feed(std::slice::from_ref(byte));
-            if screen.raw.ends_with(b"\x1b[6n") {
-                // The tagged WezTerm answers a standard DSR with one-based CPR
-                // at the current cursor (narrow probe: ESC[11;2R and ESC[11;3R).
-                let (row, col) = screen.cursor_position();
-                write!(terminal, "\x1b[{};{}R", row + 1, col + 1).unwrap();
+    let reader = pty_reader(&terminal);
+    crate::test_watchdog::watchdog("ready composer with a box border", async {
+        loop {
+            let mut buffer = [0; 8192];
+            let count = read_pty(&reader, &mut buffer).await.unwrap();
+            assert_ne!(count, 0, "PTY closed before composer readiness");
+            for byte in &buffer[..count] {
+                screen.feed(std::slice::from_ref(byte));
+                if screen.raw.ends_with(b"\x1b[6n") {
+                    // The tagged WezTerm answers a standard DSR with one-based CPR
+                    // at the current cursor (narrow probe: ESC[11;2R and ESC[11;3R).
+                    let (row, col) = screen.cursor_position();
+                    write!(terminal, "\x1b[{};{}R", row + 1, col + 1).unwrap();
+                }
+            }
+            let frame = &screen.completed;
+            // The interactive composer requests a visible cursor when it owns input.
+            if !typed && screen.completed_cursor_visible {
+                terminal.write_all(INPUT.as_bytes()).unwrap();
+                typed = true;
+            }
+            let mut lines = frame.lines().peekable();
+            while let Some(top) = lines.next() {
+                let Some(left) = top.find('\u{250c}') else {
+                    continue;
+                };
+                let Some(input) = lines.peek() else {
+                    break;
+                };
+                // The next row must carry our unsubmitted draft inside this box,
+                // with its vertical border aligned to the top-left corner.
+                if typed
+                    && input.contains(INPUT)
+                    && input.chars().nth(top[..left].chars().count()) == Some('\u{2502}')
+                {
+                    return;
+                }
             }
         }
-        let frame = &screen.completed;
-        // The interactive composer requests a visible cursor when it owns input.
-        if !typed && screen.completed_cursor_visible {
-            terminal.write_all(INPUT.as_bytes()).unwrap();
-            typed = true;
-        }
-        let mut lines = frame.lines().peekable();
-        while let Some(top) = lines.next() {
-            let Some(left) = top.find('\u{250c}') else {
-                continue;
-            };
-            let Some(input) = lines.peek() else {
-                break;
-            };
-            // The next row must carry our unsubmitted draft inside this box,
-            // with its vertical border aligned to the top-left corner.
-            if typed
-                && input.contains(INPUT)
-                && input.chars().nth(top[..left].chars().count()) == Some('\u{2502}')
-            {
-                return Some(());
-            }
-        }
-        None
     })
     .await
     .unwrap_or_else(|_| panic!("No ready composer box:\n{}", screen.diagnostic()));
@@ -714,42 +712,72 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
         ],
     )
     .await;
+    use shellboy::protocol::{Command, EventsWaitArgs, IndexStatusArgs};
+    let index_event = async |change_cursor| {
+        let response = shellboy::ipc::call(
+            &data,
+            Command::EventsWait(EventsWaitArgs {
+                change_cursor,
+                timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
+                execution_thread_id: None,
+                thread_ids: Vec::new(),
+                include_text: false,
+                include_reasoning_activity: false,
+                include_output: false,
+                history_thread_ids: Vec::new(),
+                history_display: false,
+                named_request_recipient: None,
+                named_request_fence: None,
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(response.ok, "{:?}", response.error);
+        response.result.unwrap()
+    };
+    let initial = index_event(None).await;
     terminal.write_all(b"y").unwrap();
-    let mut index_observation = serde_json::Value::Null;
-    let resumed =
-        crate::test_watchdog::wait_for_condition("saved index retry clears pause", async || {
-            // Keep draining the real PTY while observing saved state: otherwise
-            // its output backpressure can prevent the UI from reading Y.
-            for _ in 0..16 {
-                let mut bytes = [0; 8192];
-                match terminal.read(&mut bytes) {
-                    Ok(n) if n > 0 => output.extend_from_slice(&bytes[..n]),
-                    _ => break,
+    let reader = pty_reader(&terminal);
+    let saved = async {
+        let mut cursor = initial["change_cursor"].as_str().unwrap().to_owned();
+        loop {
+            let page = index_event(Some(cursor)).await;
+            cursor = page["change_cursor"].as_str().unwrap().to_owned();
+            if page["index_changed"] == true {
+                let response = shellboy::ipc::call(
+                    &data,
+                    Command::IndexStatus(IndexStatusArgs::default()),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+                assert!(response.ok, "{:?}", response.error);
+                if response.result.unwrap()["paused"] == false {
+                    break;
                 }
             }
-            assert!(output.len() < 4 * 1024 * 1024, "terminal output flood");
-            let mut command = tokio::process::Command::new(&binary);
-            command
-                .arg("--data-dir")
-                .arg(&data)
-                .args(["index", "status"])
-                .kill_on_drop(true);
-            for (key, _) in std::env::vars_os() {
-                if key.to_string_lossy().starts_with("SHELLBOY_") {
-                    command.env_remove(key);
+        }
+    };
+    crate::test_watchdog::watchdog("committed index restart while PTY drains", async {
+        tokio::pin!(saved);
+        loop {
+            let mut bytes = [0; 8192];
+            tokio::select! {
+                () = &mut saved => break,
+                received = read_pty(&reader, &mut bytes) => {
+                    let received = received.unwrap();
+                    assert_ne!(received, 0, "PTY closed before index restart");
+                    output.extend_from_slice(&bytes[..received]);
+                    assert!(output.len() < 4 * 1024 * 1024, "terminal output flood");
                 }
             }
-            let result = command.output().await.unwrap();
-            let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-            let unpaused = value["ok"] == true && value["result"]["paused"] == false;
-            index_observation = value;
-            unpaused.then_some(())
-        })
-        .await;
-    assert!(
-        resumed.is_ok(),
-        "saved index observation: {index_observation}"
-    );
+        }
+    })
+    .await
+    .unwrap();
     terminal.write_all(b"s").unwrap();
     read_repaint_text(&mut terminal, &mut output, &["一時停止: false"]).await;
     terminal.write_all(b"\x1b[27u").unwrap();
@@ -859,22 +887,21 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
     // A terminal emulator keeps reading while its child shuts down. Without
     // draining the master here, a final redraw can fill the PTY buffer and
     // block the child's terminal writer before it can exit.
-    let status = crate::test_watchdog::wait_for_condition(
-        "native PTY process exits while final output drains",
-        async || {
+    let reader = pty_reader(&terminal);
+    let status = crate::test_watchdog::watchdog("native PTY exit while output drains", async {
+        loop {
             let mut buffer = [0; 8192];
-            match terminal.read(&mut buffer) {
-                Ok(count) => output.extend_from_slice(&buffer[..count]),
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::WouldBlock
-                        || error.raw_os_error() == Some(libc::EIO) => {}
-                Err(error) => panic!("PTY read during shutdown: {error}"),
+            tokio::select! {
+                status = child.wait() => break status.unwrap(),
+                read = read_pty(&reader, &mut buffer) => match read {
+                    Ok(0) => break child.wait().await.unwrap(),
+                    Ok(n) => output.extend_from_slice(&buffer[..n]),
+                    Err(error) if error.raw_os_error() == Some(libc::EIO) => break child.wait().await.unwrap(),
+                    Err(error) => panic!("PTY read during shutdown: {error}"),
+                }
             }
-            child.try_wait().unwrap()
-        },
-    )
-    .await
-    .unwrap();
+        }
+    }).await.unwrap();
     let mut tail = [0; 2048];
     if let Ok(count) = terminal.read(&mut tail) {
         output.extend_from_slice(&tail[..count]);

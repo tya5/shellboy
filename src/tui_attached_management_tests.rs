@@ -35,13 +35,21 @@ async fn an_already_queued_management_result_stays_durable_but_cannot_reopen_a_c
     for action in actions {
         sender.try_send(action).unwrap();
     }
-    let queued=crate::test_watchdog::wait_for_condition("src/tui_attached_management_tests.rs: an_already_queued_management_result_stays_durable_but_cannot_reopen_a_closed_other_view",async || {
-            while let Ok(update)=incoming.try_recv(){
-                if matches!(&update,UiUpdate::ScopedManagement{update,..} if matches!(update.as_ref(),UiUpdate::StructuredManagement{..})) {return Some(update);}
-                ui.apply(update);for action in ui.take_deferred_actions(){sender.try_send(action).unwrap();}
+    let queued = crate::test_watchdog::receive_until(
+        "queued management result",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| {
+            if matches!(&update, UiUpdate::ScopedManagement { update, .. } if matches!(update.as_ref(), UiUpdate::StructuredManagement { .. })) {
+                return Some(update);
             }
-        None
-    }).await.unwrap();
+            ui.apply(update);
+            for action in ui.take_deferred_actions() {
+                sender.try_send(action).unwrap();
+            }
+            None
+        },
+    ).await;
     let count = control
         .store
         .database

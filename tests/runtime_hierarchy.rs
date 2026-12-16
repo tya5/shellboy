@@ -166,31 +166,46 @@ fn tool(command: &str, background: bool) -> Reply {
     )
 }
 async fn state(control: &Arc<Control>, table: &str, id: &str, wanted: &str) {
-    let table = table.to_owned();
-    let id = id.to_owned();
-    let wanted = wanted.to_owned();
-    crate::test_watchdog::wait_for_condition("tests/runtime_hierarchy.rs: state", async || {
-        let table = table.clone();
-        let id = id.clone();
-        let value = control
+    if wanted == "live" {
+        let id = id.to_owned();
+        let actual = control
             .store
             .database
             .call(move |db| {
-                Ok(db.query_row(
-                    &format!("SELECT state FROM {table} WHERE id=?1"),
-                    [id],
-                    |row| row.get::<_, String>(0),
-                )?)
+                Ok(
+                    db.query_row("SELECT state FROM run WHERE id=?1", [id], |row| {
+                        row.get::<_, String>(0)
+                    })?,
+                )
             })
             .await
             .unwrap();
-        if value == wanted {
-            return Some(());
-        }
-        None
-    })
-    .await
-    .unwrap();
+        assert_eq!(actual, wanted);
+        return;
+    }
+    let condition = match table {
+        "run" => WaitCondition::RunEnded {
+            run_id: id.to_owned(),
+        },
+        "turn" => WaitCondition::TurnCompleted {
+            turn_id: id.to_owned(),
+        },
+        _ => panic!("unexpected state table: {table}"),
+    };
+    let saved = command(
+        control,
+        Command::Wait(WaitArgs {
+            conditions: vec![condition],
+            settlement_cursor: None,
+            timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
+        }),
+    )
+    .await;
+    assert_eq!(saved["status"], "satisfied", "{saved}");
+    assert_eq!(
+        saved["snapshot"]["conditions"][0]["state"], wanted,
+        "{saved}"
+    );
 }
 async fn close(control: Arc<Control>, owner: DataOwner, server: JoinHandle<()>) {
     crate::test_watchdog::watchdog("tests/runtime_hierarchy.rs: close", control.shutdown())

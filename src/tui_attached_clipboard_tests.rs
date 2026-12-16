@@ -431,32 +431,34 @@ async fn submitted_image_failure_is_reported_once_while_unsubmitted_failure_keep
     let mut command_errors = 0;
     let mut bare_errors = 0;
     let mut duplicate_errors = 0;
-    crate::test_watchdog::wait_for_condition("src/tui_attached_clipboard_tests.rs: submitted_image_failure_is_reported_once_while_unsubmitted_failure_keeps_draft_notice", async || {
-            while let Ok(update) = incoming.try_recv() {
-                match update {
-                    UiUpdate::CommandOutcome {
-                        submission,
-                        result: Err(error),
-                    } if submission.draft_id == "slash" => {
-                        assert!(error.message.contains("fixture capture failure"));
-                        command_errors += 1;
-                    }
-                    UiUpdate::DraftStatus { draft_id, text }
-                        if text.contains("fixture capture failure") =>
-                    {
-                        if draft_id == "bare" {
-                            bare_errors += 1;
-                        } else {
-                            duplicate_errors += 1;
-                        }
-                    }
-                    _ => {}
+    crate::test_watchdog::receive_until(
+        "submitted and bare clipboard failure updates",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| {
+            match update {
+                UiUpdate::CommandOutcome {
+                    submission,
+                    result: Err(error),
+                } if submission.draft_id == "slash" => {
+                    assert!(error.message.contains("fixture capture failure"));
+                    command_errors += 1;
                 }
+                UiUpdate::DraftStatus { draft_id, text }
+                    if text.contains("fixture capture failure") =>
+                {
+                    if draft_id == "bare" {
+                        bare_errors += 1;
+                    } else {
+                        duplicate_errors += 1;
+                    }
+                }
+                _ => {}
             }
-        (command_errors != 0 && bare_errors != 0).then_some(())
-    })
-    .await
-    .unwrap();
+            (command_errors != 0 && bare_errors != 0).then_some(())
+        },
+    )
+    .await;
     // Both captures completed; no duplicated slash DraftStatus was delivered.
     while let Ok(update) = incoming.try_recv() {
         if matches!(update,UiUpdate::DraftStatus{draft_id,text} if draft_id=="slash"&&text.contains("fixture capture failure"))
