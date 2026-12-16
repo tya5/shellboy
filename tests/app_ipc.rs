@@ -115,26 +115,34 @@ async fn call_selected_refuses_replacement_and_mints_id_for_selected_owner() {
             Err(mpsc::error::TryRecvError::Empty)
         ));
 
-        let mut announce = |id: &str| announced = Some(id.to_owned());
-        let (response, sent_id) = tokio::join!(
-            ipc::call_selected(
-                data,
-                &replacement.instance_id,
-                command(),
-                None,
-                Some(&mut announce)
-            ),
-            async {
-                let invocation = receive.recv().await.unwrap();
+        let responder = tokio::spawn(async move {
+            let mut sent_id = None;
+            while let Some(invocation) = receive.recv().await {
                 let id = invocation.request.operation_id;
                 invocation
                     .reply
                     .send(Response::success(id.clone(), json!({"items": []})))
                     .unwrap();
-                id
-            },
-        );
-        let response = response.unwrap();
+                assert!(
+                    sent_id.replace(id).is_none(),
+                    "unexpected second invocation"
+                );
+            }
+            sent_id
+        });
+        let response = ipc::call_selected(
+            data,
+            &replacement.instance_id,
+            command(),
+            None,
+            Some(&mut |id| announced = Some(id.to_owned())),
+        )
+        .await;
+        let shutdown = server.shutdown().await;
+        let sent_id = responder.await;
+        let response = response.expect("selected owner call failed");
+        shutdown.unwrap();
+        let sent_id = sent_id.unwrap().expect("responder saw no invocation");
         assert!(response.ok);
         assert_eq!(response.operation_id, sent_id);
         assert_eq!(
@@ -142,7 +150,6 @@ async fn call_selected_refuses_replacement_and_mints_id_for_selected_owner() {
             Some(replacement.operation_epoch.current().as_str())
         );
         assert_eq!(announced.as_deref(), Some(sent_id.as_str()));
-        server.shutdown().await.unwrap();
         replacement.shutdown().await.unwrap();
     })
     .await
