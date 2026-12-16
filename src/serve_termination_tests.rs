@@ -7,7 +7,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 #[ignore = "isolated Unix serve signal fixture"]
 async fn owner_child() {
     let root = PathBuf::from(std::env::var_os("SHELLBOY_SERVE_SIGNAL_ROOT").unwrap());
-    let termination = Termination::install_serve(&tokio::runtime::Handle::current()).unwrap();
+    let mut termination = Termination::install_serve(&tokio::runtime::Handle::current()).unwrap();
     let grace = termination.serve_fixture_frames();
     if std::env::var_os("SHELLBOY_SERVE_DRIVE_EXPIRY").is_some() {
         tokio::task::spawn_blocking(move || {
@@ -26,6 +26,7 @@ async fn owner_child() {
     .await
     .unwrap();
     assert!(success);
+    termination.require_graceful_serve_disposition().await;
 }
 
 async fn assert_force(signal: libc::c_int, expire: bool) {
@@ -100,4 +101,54 @@ async fn repeated_interrupt_forces_and_skips_stopped() {
 #[tokio::test]
 async fn hup_budget_expiry_forces_and_skips_stopped() {
     assert_force(libc::SIGHUP, true).await;
+}
+
+#[tokio::test]
+async fn hup_completes_without_force_and_emits_stopped() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("config.toml"), "").unwrap();
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "serve::termination_tests::owner_child",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("SHELLBOY_SERVE_SIGNAL_ROOT", root.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut stderr = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
+    crate::test_watchdog::watchdog("Unix serve completes real HUP without force", async {
+        loop {
+            let line = stdout.next_line().await.unwrap().expect("serve Ready");
+            if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["event"] == "ready") {
+                break;
+            }
+        }
+        assert_eq!(
+            unsafe { libc::kill(child.id().unwrap() as i32, libc::SIGHUP) },
+            0
+        );
+        assert_eq!(
+            stderr.next_line().await.unwrap().as_deref(),
+            Some("serve-stop-accepted")
+        );
+        assert_eq!(
+            stderr.next_line().await.unwrap().as_deref(),
+            Some("serve-observer-completed-without-force")
+        );
+        let stopped: Value =
+            serde_json::from_str(&stdout.next_line().await.unwrap().expect("serve Stopped"))
+                .unwrap();
+        assert_eq!(stopped["event"], "stopped");
+        assert_eq!(stopped["state"], "stopped");
+        assert_eq!(stopped["ok"], true);
+        assert!(child.wait().await.unwrap().success());
+    })
+    .await
+    .unwrap();
 }

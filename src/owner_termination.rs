@@ -308,7 +308,17 @@ impl Termination {
     pub(crate) fn serve_fixture_frames(&self) -> CancellationToken {
         let grace = CancellationToken::new();
         assert!(self.shared.drive_grace.set(grace.clone()).is_ok());
-        assert!(self.shared.force_decision.set(force_frame).is_ok());
+        assert!(
+            self.shared
+                .force_decision
+                .set(|deadline| {
+                    eprintln!(
+                        "signal-force-{}",
+                        if deadline { "deadline" } else { "explicit" }
+                    );
+                })
+                .is_ok()
+        );
         let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
         assert!(self.shared.accepted.set(send).is_ok());
         tokio::spawn(async move {
@@ -316,6 +326,15 @@ impl Termination {
             eprintln!("serve-stop-accepted");
         });
         grace
+    }
+    #[cfg(all(test, unix))]
+    pub(crate) async fn require_graceful_serve_disposition(&mut self) {
+        (&mut self.task).await.expect("serve observer completed");
+        assert_eq!(
+            self.shared.state.load(Ordering::Acquire) & (SERVE_FINISHED | FORCE_SELECTED),
+            SERVE_FINISHED
+        );
+        eprintln!("serve-observer-completed-without-force");
     }
     pub fn requested(&self) -> bool {
         self.shared.requested()
