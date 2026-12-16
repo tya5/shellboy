@@ -504,42 +504,62 @@ async fn maintenance_loop(
                 }
             }
             drop(strong);
-            if Work::ALL.iter().any(|w| {
-                !matches!(
-                    w,
-                    Work::Receipts | Work::ReplyOutcomes | Work::Schedule | Work::UsageLimitRetry
-                ) && set.contains(*w)
-            }) {
-                tokio::select! {biased;_=stop.cancelled()=>return,result=gc.collect_kinds(set,chrono::Utc::now())=>{
-                    match result {
-                        Err(error) if error.is_storage_failure() => {if let Some(control)=control.upgrade(){control.fail_storage(error.sqlite_primary_code()).await;}return;}
-                        Ok(report) => {
-                            // Reply outcomes are committed in the GC batch before
-                            // these bounded, post-commit driver kicks are emitted.
-                            for thread in report.reply_wake_threads {
-                                if let Some(control) = control.upgrade() {
-                                    control.notify_thread_changed(&thread, false);
-                                    control.kick_quiet(thread).await;
-                                } else {
-                                    return;
-                                }
-                            }
-                            // Deferred units resume on the next pass; nothing
-                            // else repeats until a new mark or deadline.
-                            signals.restore(report.deferred_kinds);
-                            for (work, due) in [(Work::Raw, report.raw_due), (Work::Managed, report.managed_due)] {
-                                if !set.contains(work) {
-                                    continue;
-                                }
-                                match due {
-                                    Some(due) => {deadlines.insert(work as u32, tokio::time::Instant::now() + crate::maintenance::until(due));}
-                                    None => {deadlines.remove(&(work as u32));}
-                                }
-                            }
+            for work in crate::gc::GC_WORK
+                .into_iter()
+                .filter(|work| set.contains(*work))
+            {
+                let mut kind = crate::maintenance::WorkSet::default();
+                kind.insert(work);
+                let result = tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => return,
+                    result = gc.collect_kinds(kind, chrono::Utc::now()) => result,
+                };
+                match result {
+                    Err(error)
+                        if crate::storage::is_operation_scoped_sqlite(
+                            error.sqlite_primary_code(),
+                        ) =>
+                    {
+                        deadlines.remove(&(work as u32));
+                        if let Some(owner) = control.upgrade() {
+                            owner.diagnostics.record_storage_error(
+                                DiagnosticEvent::ProactiveGcStorageFailed,
+                                error.sqlite_primary_code(),
+                            );
                         }
-                        Err(_) => {}
                     }
-                }}
+                    Err(error) if error.is_storage_failure() => {
+                        if let Some(owner) = control.upgrade() {
+                            owner.fail_storage(error.sqlite_primary_code()).await;
+                        }
+                        return;
+                    }
+                    Ok(report) => {
+                        for thread in report.reply_wake_threads {
+                            let Some(owner) = control.upgrade() else {
+                                return;
+                            };
+                            owner.notify_thread_changed(&thread, false);
+                            owner.kick_quiet(thread).await;
+                        }
+                        signals.restore(report.deferred_kinds);
+                        let due = match work {
+                            Work::Raw => report.raw_due,
+                            Work::Managed => report.managed_due,
+                            _ => continue,
+                        };
+                        if let Some(due) = due {
+                            deadlines.insert(
+                                work as u32,
+                                tokio::time::Instant::now() + crate::maintenance::until(due),
+                            );
+                        } else {
+                            deadlines.remove(&(work as u32));
+                        }
+                    }
+                    Err(_) => {}
+                }
             }
             continue;
         }
@@ -746,10 +766,20 @@ impl Control {
                     if let Err(error) = attachments.restart_cleanup().await
                         && error.is_storage_failure()
                     {
-                        if let Some(control) = control.upgrade() {
-                            control.fail_storage(error.sqlite_primary_code()).await;
+                        let Some(owner) = control.upgrade() else {
+                            return;
+                        };
+                        if crate::storage::is_operation_scoped_sqlite(error.sqlite_primary_code()) {
+                            // Temporary removal tolerates NotFound, and managed unlinks are
+                            // preceded by a committed `deleting` marker.
+                            owner.diagnostics.record_storage_error(
+                                crate::diagnostics::DiagnosticEvent::AttachmentRestartCleanupFailed,
+                                error.sqlite_primary_code(),
+                            );
+                        } else {
+                            owner.fail_storage(error.sqlite_primary_code()).await;
+                            return;
                         }
-                        return;
                     }
                     tokio::select! {
                         _ = maintenance_loop(control.clone(), gc, signals, stop) => {},

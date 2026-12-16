@@ -259,7 +259,9 @@ fn lookup_reservation(
             })?;
             match (outcome.result, outcome.error) {
                 (Some(value), None) => Ok(RuntimeReservation::Saved(Ok(value))),
-                (None, Some(error)) => Ok(RuntimeReservation::Saved(Err(error))),
+                (None, Some(error)) => {
+                    Ok(RuntimeReservation::Saved(Err(error.with_settled_receipt())))
+                }
                 _ => Err(error(
                     ErrorCode::InvalidState,
                     "saved runtime outcome is inconsistent",
@@ -4705,7 +4707,7 @@ fn saved_operation(
                 result,
                 ..MutationResult::default()
             })),
-            (None, Some(error)) => Err(error),
+            (None, Some(error)) => Err(error.with_settled_receipt()),
             _ => Err(error(
                 ErrorCode::InvalidState,
                 "saved operation result is inconsistent",

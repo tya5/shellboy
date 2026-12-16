@@ -3557,6 +3557,51 @@ mod slow_job_tests {
         assert_eq!(event["db_job_slow"]["lane"], "foreground");
     }
 
+    #[tokio::test]
+    async fn failed_rollback_stops_writer_before_next_job() {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization, TransactionOperation};
+
+        let root = tempfile::tempdir().unwrap();
+        let db = DbWorker::open(root.path().join("db")).await.unwrap();
+        let error = db
+            .call(|conn| {
+                conn.execute_batch("BEGIN")?;
+                conn.authorizer(Some(|context: AuthContext<'_>| {
+                    if matches!(
+                        context.action,
+                        AuthAction::Transaction {
+                            operation: TransactionOperation::Rollback
+                        }
+                    ) {
+                        Authorization::Deny
+                    } else {
+                        Authorization::Allow
+                    }
+                }))?;
+                Err::<(), _>(
+                    rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+                        None,
+                    )
+                    .into(),
+                )
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(error, StorageError::CleanupRollback(_)));
+        crate::test_watchdog::watchdog(
+            "writer cleanup failure latch",
+            db.observe_cleanup_failure(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            db.call(|_| Ok(())).await,
+            Err(StorageError::Closed)
+        ));
+        assert!(db.shutdown().await.is_err());
+    }
+
     #[test]
     fn observation_interrupt_preserves_unrelated_sqlite_faults() {
         let cancel = tokio_util::sync::CancellationToken::new();

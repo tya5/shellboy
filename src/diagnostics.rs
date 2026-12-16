@@ -34,6 +34,8 @@ pub enum DiagnosticEvent {
     ReceiptSweepStorageFailed,
     RunDriverReadFailed,
     CompactionTakeFailed,
+    AttachmentRestartCleanupFailed,
+    ProactiveGcStorageFailed,
     ModelFailure,
     ModelRateLimited,
     ModelStreamDifference,

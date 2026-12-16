@@ -751,8 +751,16 @@ impl GcService {
                     .unit(UNIT, move |db, _| {
                         event_retention::collect_run(db, &id, cursor)
                     })
-                    .await
-                    .map_err(crate::app::storage_error)?;
+                    .await;
+                let unit = match unit {
+                    Ok(unit) => unit,
+                    Err(error) => {
+                        if error.is_operation_scoped() {
+                            signals.restore_ended_runs(std::iter::once(run).chain(runs).collect());
+                        }
+                        return Err(crate::app::storage_error(error));
+                    }
+                };
                 let Background::Done(next) = unit else {
                     // Resume this Run (from its start: units are idempotent).
                     signals.requeue_ended_runs(std::iter::once(run).chain(runs).collect());
@@ -1284,13 +1292,13 @@ impl GcService {
 pub struct GcHold<'a>(tokio::sync::MutexGuard<'a, BackgroundRequester>);
 
 /// Garbage-collection kinds, in the order one pass runs them.
-const GC_WORK: [Work; 11] = [
+pub(crate) const GC_WORK: [Work; 11] = [
     Work::Pins,
     Work::Raw,
     Work::RawMarkers,
+    Work::Drafts,
     Work::EndedRuns,
     Work::EventBacklog,
-    Work::Drafts,
     Work::History,
     Work::SummaryCache,
     Work::IndexSources,
