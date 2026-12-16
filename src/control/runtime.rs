@@ -183,6 +183,11 @@ fn storage_status_shares_the_exact_envelope_budget_and_keeps_totals() {
     assert_eq!(staging["omitted_failures"], 1);
 }
 
+#[cfg(all(test, unix))]
+tokio::task_local! {
+    pub(super) static REAPPLY_OWNER_PENDING: std::rc::Rc<std::cell::Cell<bool>>;
+}
+
 impl Control {
     pub(super) async fn runtime_observation(
         self: &Arc<Self>,
@@ -1863,9 +1868,23 @@ impl Control {
                         }
                         break;
                     }
+                    let changed = owner.changed();
+                    #[cfg(all(test, unix))]
+                    let changed = async move {
+                        let mut changed = std::pin::pin!(changed);
+                        std::future::poll_fn(|cx| {
+                            let result = std::future::Future::poll(changed.as_mut(), cx);
+                            if result.is_pending() {
+                                let _ =
+                                    REAPPLY_OWNER_PENDING.try_with(|observed| observed.set(true));
+                            }
+                            result
+                        })
+                        .await
+                    };
                     tokio::select! { biased;
                         _ = self.stop.cancelled() => {handle.stop();return Ok(bound);},
-                        changed = owner.changed() => if changed.is_err() {break;}
+                        changed = changed => if changed.is_err() {break;}
                     }
                 }
             }
