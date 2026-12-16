@@ -2791,6 +2791,7 @@ mod model_fixture;
 #[cfg(all(test, unix))]
 mod shell_lifecycle_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod response_owner_tests;
 

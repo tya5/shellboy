@@ -1835,6 +1835,7 @@ mod saved_notification_tests;
 #[cfg(test)]
 mod worker_cleanup_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod display_pause_tests {
     use super::*;

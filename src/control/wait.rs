@@ -60,6 +60,7 @@ impl WaitRegistry {
         }
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 impl Control {
     pub(super) fn observe_wait_park(&self, operation: &str) -> tokio::sync::oneshot::Receiver<()> {

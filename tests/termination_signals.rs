@@ -12,8 +12,9 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
-    time::Instant,
 };
+#[path = "support/clock.rs"]
+mod test_clock;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -90,7 +91,9 @@ async fn endpoint_removed(path: &Path, trigger: impl FnOnce()) {
     let waiter = tokio::task::spawn_blocking(move || {
         let deadline = crate::test_watchdog::deadline::Deadline::new("listener withdraws locator");
         loop {
-            let left = deadline.at().saturating_duration_since(Instant::now());
+            let left = deadline
+                .at()
+                .saturating_duration_since(crate::test_clock::std_now());
             #[cfg(target_os = "linux")]
             let result = {
                 let mut poll = libc::pollfd {
@@ -839,7 +842,7 @@ async fn actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_
         let mut fixture = Fixture::running_with(Some(wrapper), true, true, 2000).await;
         let owner = fixture.owner.wrapped_owner.unwrap();
         let native = fixture.owner.native_group.unwrap();
-        let started = Instant::now();
+        let started = crate::test_clock::std_now();
         endpoint_removed(&fixture.root.path().join("data/endpoint.json"), || {
             drop(fixture.owner.terminal.take())
         })
@@ -860,7 +863,7 @@ async fn actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_
         fixture.owner.wrapped_owner = None;
         eprintln!(
             "parent {wrapper} retired after {:?}; checking durable cleanup",
-            started.elapsed()
+            crate::test_clock::std_now().duration_since(started)
         );
         fixture.assert_graceful_database();
         fixture.owner.native_group = None;

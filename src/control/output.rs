@@ -91,6 +91,7 @@ pub(crate) fn shell_read_command(execution_id: &str, cursor: Option<&str>) -> Op
     Some(command)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) type ExcerptPinCommitted = std::sync::Mutex<
     Option<(
