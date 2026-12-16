@@ -38,7 +38,7 @@ class WatchdogPolicyTests(unittest.TestCase):
             'src/lib.rs': '#[cfg(test)] #[path="hidden.rs"] mod cases;',
             'src/hidden.rs': 'use tokio::time::timeout as tiny; async fn f() { tiny(budget,work()).await; }',
         })
-        self.assertEqual(len(check(root, [])), 1)
+        self.assertEqual(len(check(root, [])), 3)
 
     def test_cfg_arguments_and_parameters_do_not_capture_production_bodies(self):
         root = self.fixture({'src/lib.rs': """
@@ -81,10 +81,10 @@ async fn reap_other() { test_watchdog::observe_process_disappearance(label, abse
 async fn unrelated_readiness() { use test_watchdog::observe_process_disappearance as ready; }
 """})
         policy = [{'file': 'tests/shell.rs', 'rule': 'native-absence',
-                   'fingerprint': 'reap_one', 'count': 1,
+                   'fingerprint': 'shell::reap_one', 'count': 1,
                    'reason': 'Absence only: https://github.com/tya5/shellboy/issues/701'}]
         self.assertEqual(len(check(root, policy)), 2)
-        policy[0]['fingerprint'] = 'unused'
+        policy[0]['fingerprint'] = 'shell::unused'
         self.assertTrue(any('stale allowance' in error for error in check(root, policy)))
         policy[0]['fingerprint'] = '*'
         with self.assertRaisesRegex(ValueError, 'exact single-use'):
@@ -97,6 +97,29 @@ fn phase() {
     park(budget);
     receiver.recv_deadline(deadline);
     mutex.wait_timeout_while(guard, budget, ready);
+}
+"""})
+        self.assertEqual([v['rule'] for v in findings(root)], ['raw-timeout'] * 5)
+
+    def test_qualified_native_call_in_path_selected_unit_module(self):
+        root = self.fixture({
+            'src/tui_termination.rs': '#[cfg(test)] #[path="force.rs"] mod native_force;',
+            'src/force.rs': ('fn stopped() { crate::test_watchdog::observe_process_disappearance(pid); }'
+                             'mod other { fn stopped() { crate::test_watchdog::observe_process_disappearance(pid); } }'),
+        })
+        policy = [{'file': 'src/force.rs', 'rule': 'native-absence', 'count': 1,
+                   'fingerprint': 'tui_termination::native_force::stopped', 'reason': 'see /issues/701'}]
+        self.assertEqual(len(check(root, policy)), 1)
+        self.assertIn('other::stopped', next(v['fingerprint'] for v in findings(root)
+                                              if 'other::' in v['fingerprint']))
+
+    def test_raw_wait_function_values_and_typed_calls_are_references(self):
+        root = self.fixture({'tests/typed.rs': """
+fn example() {
+    let wait = tokio::time::timeout::<Task>;
+    wait(budget, work());
+    tokio::time::timeout_at::<Task>(deadline, work());
+    let wait_for_exit = Receiver::recv_deadline;
 }
 """})
         self.assertEqual([v['rule'] for v in findings(root)], ['raw-timeout'] * 3)

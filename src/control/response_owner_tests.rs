@@ -183,8 +183,14 @@ async fn submit_summary(
     (operation, observed)
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn manual_summary_waits_for_connection_cooldown_and_shutdown_cancels_it() {
+    tokio::time::pause();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    // Real loopback work must not auto-advance the virtual cooldown.
+    let clock = tokio::task::spawn_blocking(move || {
+        crate::test_watchdog::blocking_recv("hold Summary cooldown clock", &held)
+    });
     let mut fixture =
         Fixture::with_history(0, 10, 5_000, true, Some(1_000), "synthetic summary wait").await;
     fixture
@@ -202,9 +208,8 @@ async fn manual_summary_waits_for_connection_cooldown_and_shutdown_cancels_it() 
         to_node_id: Some("old-answer".into()),
         max_chars: None,
     };
-    let (operation, admitted) = submit_summary(&fixture, edit, false).await;
-    assert!(!operation.is_empty());
-    crate::test_watchdog::watchdog("manual Summary takes committed batch", admitted)
+    let (_operation, waiting) = submit_summary(&fixture, edit, false).await;
+    crate::test_watchdog::watchdog("manual Summary waits on its rate reservation", waiting)
         .await
         .unwrap()
         .unwrap();
@@ -240,7 +245,13 @@ async fn manual_summary_waits_for_connection_cooldown_and_shutdown_cancels_it() 
     )
     .await
     .expect("Thread boundary remains available during admission wait");
-    fixture.close().await;
+    let mut requests = fixture.close().await;
+    assert!(
+        requests.try_recv().is_err(),
+        "shutdown must not dispatch the Summary"
+    );
+    release.send(()).unwrap();
+    clock.await.unwrap().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

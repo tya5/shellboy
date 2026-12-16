@@ -443,7 +443,7 @@ impl Fixture {
     }
 
     #[track_caller]
-    pub(super) fn close(self) -> impl std::future::Future<Output = ()> {
+    pub(super) fn close(self) -> impl std::future::Future<Output = mpsc::Receiver<Incoming>> {
         let caller = std::panic::Location::caller();
         async move {
             match crate::test_watchdog::watchdog(
@@ -488,6 +488,7 @@ impl Fixture {
             }
             self.server.abort();
             let _ = self.server.await;
+            self.requests
         }
     }
 }

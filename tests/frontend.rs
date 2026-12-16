@@ -848,10 +848,23 @@ async fn attached_quit_does_not_wait_for_the_owner_read() {
 async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains_input() {
     use shellboy::protocol::*;
     use shellboy_tui::ui::UiState;
+    use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+    let root = tempfile::tempdir().unwrap();
+    let fifo = root.path().join("hold-shell");
+    let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let held_input = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&fifo)
+        .unwrap();
+    let fifo = fifo.to_str().unwrap().replace('\'', "'\"'\"'");
+    let command = format!("exec 3<'{fifo}'; printf '%s\\n' \"$$\"; IFS= read -r unused <&3");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let proxy = tokio::spawn(async move {
@@ -877,7 +890,7 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
                 }
             }
         }
-        let body=serde_json::json!({"id":"draft-save-failure-response","status":"completed","output":[{"type":"function_call","id":"draft-save-failure-item","call_id":"draft-save-failure-call","name":"shell","arguments":serde_json::json!({"command":"printf '%s\\n' \"$$\"; exec sleep 60","background":false}).to_string()}]}).to_string();
+        let body=serde_json::json!({"id":"draft-save-failure-response","status":"completed","output":[{"type":"function_call","id":"draft-save-failure-item","call_id":"draft-save-failure-call","name":"shell","arguments":serde_json::json!({"command":command,"background":false}).to_string()}]}).to_string();
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
@@ -885,7 +898,6 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
         stream.write_all(head.as_bytes()).await.unwrap();
         stream.write_all(body.as_bytes()).await.unwrap();
     });
-    let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
     std::fs::write(&config,format!("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='{url}'\n[io]\nterm_grace_ms=50\ndrain_timeout_ms=100\n")).unwrap();
     japanese_ui_fixture_config(&config);
@@ -1048,6 +1060,7 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
         std::io::Error::last_os_error().raw_os_error(),
         Some(libc::ESRCH)
     );
+    drop(held_input);
     let persisted = rusqlite::Connection::open_with_flags(
         root.path().join("data/shellboy.db"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
