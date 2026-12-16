@@ -17,22 +17,6 @@ async fn owner_child() {
             grace.cancel();
         });
     }
-    if std::env::var_os("SHELLBOY_SERVE_PIPE_HOLD").is_some() {
-        let database = root.join("data/shellboy.db");
-        tokio::task::spawn_blocking(move || {
-            use std::io::Read;
-            let mut input = std::io::stdin().lock();
-            let mut byte = [0];
-            input.read_exact(&mut byte).unwrap();
-            assert_eq!(byte, [1]);
-            let hold = rusqlite::Connection::open(database).unwrap();
-            hold.execute_batch("BEGIN IMMEDIATE").unwrap();
-            eprintln!("serve-drain-hold-acquired");
-            input.read_exact(&mut byte).unwrap();
-            assert_eq!(byte, [2]);
-            hold.execute_batch("ROLLBACK").unwrap();
-        });
-    }
     let success = run_unix(
         Some(root.join("config.toml")),
         root.join("data"),
@@ -47,7 +31,6 @@ async fn owner_child() {
 
 async fn ready_child(
     drive_expiry: bool,
-    pipe_hold: bool,
 ) -> (
     tempfile::TempDir,
     tokio::process::Child,
@@ -68,9 +51,6 @@ async fn ready_child(
     if drive_expiry {
         command.env("SHELLBOY_SERVE_DRIVE_EXPIRY", "1");
     }
-    if pipe_hold {
-        command.env("SHELLBOY_SERVE_PIPE_HOLD", "1");
-    }
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -89,12 +69,16 @@ async fn ready_child(
     (root, child, stdout, stderr)
 }
 
+fn hold_owner_db(root: &std::path::Path) -> rusqlite::Connection {
+    let hold = rusqlite::Connection::open(root.join("data/shellboy.db")).unwrap();
+    hold.execute_batch("BEGIN IMMEDIATE").unwrap();
+    hold
+}
+
 async fn assert_force(signal: libc::c_int, second_signal: Option<libc::c_int>) {
     crate::test_watchdog::watchdog("Unix serve forces during owner shutdown", async {
-        let (root, mut child, mut stdout, mut stderr) =
-            ready_child(second_signal.is_none(), false).await;
-        let hold = rusqlite::Connection::open(root.path().join("data/shellboy.db")).unwrap();
-        hold.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (root, mut child, mut stdout, mut stderr) = ready_child(second_signal.is_none()).await;
+        let hold = hold_owner_db(root.path());
         let pid = child.id().unwrap() as i32;
         assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
         assert_eq!(
@@ -144,7 +128,7 @@ async fn hup_budget_expiry_forces_and_skips_stopped() {
 #[tokio::test]
 async fn hup_completes_without_force_and_emits_stopped() {
     crate::test_watchdog::watchdog("Unix serve completes real HUP without force", async {
-        let (_root, mut child, mut stdout, mut stderr) = ready_child(false, false).await;
+        let (_root, mut child, mut stdout, mut stderr) = ready_child(false).await;
         assert_eq!(
             unsafe { libc::kill(child.id().unwrap() as i32, libc::SIGHUP) },
             0
@@ -172,14 +156,9 @@ async fn hup_completes_without_force_and_emits_stopped() {
 #[tokio::test]
 async fn hup_after_interrupt_does_not_force_the_held_drain() {
     crate::test_watchdog::watchdog("follow-up HUP leaves the drain graceful", async {
-        let (_root, mut child, mut stdout, mut stderr) = ready_child(false, true).await;
-        let mut release = child.stdin.take().unwrap();
+        let (root, mut child, mut stdout, mut stderr) = ready_child(false).await;
+        let hold = hold_owner_db(root.path());
         let pid = child.id().unwrap() as i32;
-        release.write_all(&[1]).await.unwrap();
-        assert_eq!(
-            stderr.next_line().await.unwrap().as_deref(),
-            Some("serve-drain-hold-acquired")
-        );
         assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
         assert_eq!(
             stderr.next_line().await.unwrap().as_deref(),
@@ -190,7 +169,7 @@ async fn hup_after_interrupt_does_not_force_the_held_drain() {
             stderr.next_line().await.unwrap().as_deref(),
             Some("serve-followup-hup-accepted")
         );
-        release.write_all(&[2]).await.unwrap();
+        hold.execute_batch("ROLLBACK").unwrap();
         assert_eq!(
             stderr.next_line().await.unwrap().as_deref(),
             Some("serve-observer-completed-without-force")

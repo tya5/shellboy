@@ -180,7 +180,7 @@ async fn check(scenario: Scenario, expected: &str) {
                 let owner = run.to_owned();
                 let execution = control.store.database.call(move |db| {
                     use rusqlite::OptionalExtension;
-                    Ok(db.query_row("SELECT s.id FROM turn_foreground_hold h JOIN shell_execution s ON s.id=h.execution_id WHERE s.owner_run_id=?1", [owner], |row| row.get::<_, String>(0)).optional()?)
+                    Ok(db.query_row("SELECT s.id FROM turn_foreground_hold h JOIN shell_execution s ON s.id=h.execution_id JOIN tool_call c ON c.operation_id=s.id WHERE s.owner_run_id=?1 AND c.call_id='first-call'", [owner], |row| row.get::<_, String>(0)).optional()?)
                 }).await.unwrap();
                 if let Some(execution) = execution { break execution; }
                 match changes.recv().await {

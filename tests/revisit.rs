@@ -603,10 +603,9 @@ async fn shutdown_releases_waiting_messages_to_the_pending_path_on_next_start() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recovery_wait_hands_waiting_messages_to_the_ordinary_recovery_rules() {
     let mut f = fixture().await;
-    let run = send(&f.control, &f.thread, "BASE", Deliver::Next)
-        .await
-        .run_id
-        .unwrap();
+    let accepted = send(&f.control, &f.thread, "BASE", Deliver::Next).await;
+    let run = accepted.run_id.unwrap();
+    let turn_id = accepted.turn_id.unwrap();
     let first = incoming(&mut f.receive).await;
     let waiting = send(
         &f.control,
@@ -621,20 +620,6 @@ async fn recovery_wait_hands_waiting_messages_to_the_ordinary_recovery_rules() {
             500,
             json!({"error":{"message":"synthetic provider failure","type":"server_error"}}),
         ))
-        .unwrap();
-    let target = run.clone();
-    let turn_id = f
-        .control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row(
-                "SELECT id FROM turn WHERE run_id=?1 ORDER BY rowid DESC LIMIT 1",
-                [target],
-                |r| r.get::<_, String>(0),
-            )?)
-        })
-        .await
         .unwrap();
     saved_end(
         &f.control,
@@ -668,10 +653,9 @@ async fn recovery_wait_hands_waiting_messages_to_the_ordinary_recovery_rules() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn complete_message_waits_for_owned_background_shell() {
     let mut f = fixture().await;
-    let run = send(&f.control, &f.thread, "BASE", Deliver::Next)
-        .await
-        .run_id
-        .unwrap();
+    let accepted = send(&f.control, &f.thread, "BASE", Deliver::Next).await;
+    let run = accepted.run_id.unwrap();
+    let turn_id = accepted.turn_id.unwrap();
     let first = incoming(&mut f.receive).await;
     let command = if cfg!(windows) {
         "[Console]::ReadLine()"
@@ -687,7 +671,7 @@ async fn complete_message_waits_for_owned_background_shell() {
         .database
         .call(move |db| {
             Ok(db.query_row(
-                "SELECT id FROM shell_execution WHERE owner_run_id=?1 AND state='running'",
+                "SELECT s.id FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id WHERE s.owner_run_id=?1 AND c.call_id='background-wait' AND s.state='running'",
                 [id],
                 |r| r.get(0),
             )?)
@@ -704,20 +688,6 @@ async fn complete_message_waits_for_owned_background_shell() {
     after_tool
         .reply
         .send((200, answer("Foreground answer complete")))
-        .unwrap();
-    let id = run.clone();
-    let turn_id = f
-        .control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row(
-                "SELECT id FROM turn WHERE run_id=?1 ORDER BY rowid DESC LIMIT 1",
-                [id],
-                |r| r.get::<_, String>(0),
-            )?)
-        })
-        .await
         .unwrap();
     saved_end(
         &f.control,
@@ -858,10 +828,9 @@ fn cmd(name: &str, args: Value) -> Command {
 async fn never_ending_background_shell_keeps_run_live_is_named_everywhere_and_is_reclaimed_by_run_stop()
  {
     let mut f = fixture().await;
-    let run = send(&f.control, &f.thread, "BASE", Deliver::Next)
-        .await
-        .run_id
-        .unwrap();
+    let accepted = send(&f.control, &f.thread, "BASE", Deliver::Next).await;
+    let run = accepted.run_id.unwrap();
+    let turn_id = accepted.turn_id.unwrap();
     let first = incoming(&mut f.receive).await;
     let command = if cfg!(windows) {
         "while ($true) { Start-Sleep 1 }"
@@ -873,20 +842,6 @@ async fn never_ending_background_shell_keeps_run_live_is_named_everywhere_and_is
     after_tool
         .reply
         .send((200, answer("Done, shell left running")))
-        .unwrap();
-    let id = run.clone();
-    let turn_id = f
-        .control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row(
-                "SELECT id FROM turn WHERE run_id=?1 ORDER BY rowid DESC LIMIT 1",
-                [id],
-                |r| r.get::<_, String>(0),
-            )?)
-        })
-        .await
         .unwrap();
     saved_end(
         &f.control,
@@ -903,7 +858,7 @@ async fn never_ending_background_shell_keeps_run_live_is_named_everywhere_and_is
             .database
             .call(move |db| {
                 Ok(db.query_row(
-                    "SELECT id FROM shell_execution WHERE owner_run_id=?1 AND state='running'",
+                    "SELECT s.id FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id WHERE s.owner_run_id=?1 AND c.call_id='bg' AND s.state='running'",
                     [run],
                     |r| r.get(0),
                 )?)
