@@ -325,6 +325,7 @@ struct Inner {
     config_changed_seq: Option<u64>,
     index_changed_seq: Option<u64>,
     retention_changed_seq: Option<u64>,
+    managed_outputs_retention_seq: Option<u64>,
     by_thread: HashMap<String, u64>,
     ordinary_facts: HashMap<String, u64>,
     execution_marks: HashMap<String, (u64, u64)>,
@@ -1090,9 +1091,10 @@ impl ChangeClock {
             }
         }
         if let Some(readers) = retention {
-            let previous = inner.retention_changed_seq.unwrap_or_default();
+            let previous = inner.managed_outputs_retention_seq.unwrap_or_default();
             inner.seq += 1;
             inner.retention_changed_seq = Some(inner.seq);
+            inner.managed_outputs_retention_seq = Some(inner.seq);
             self.wakes
                 .offer_retention_proof(readers, previous, inner.seq);
             keys.push(Key::Marks);
@@ -2355,7 +2357,7 @@ impl Inner {
         let (cursor, more) = inner.page_cutoff(after, filter, include_output, None);
         if inner.cursor_expired(after, include_text)
             || (!outputs_filter.is_empty()
-                && inner.retention_changed_seq.is_some_and(|seq| {
+                && inner.managed_outputs_retention_seq.is_some_and(|seq| {
                     after < seq && (Some(seq) != retention_proof || seq > cursor)
                 }))
             || inner.splits_page_fact(after, cursor, filter, history_filter)
