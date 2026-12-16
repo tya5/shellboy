@@ -109,8 +109,9 @@ async fn cancelling_a_thread_observation_keeps_its_target_live_and_removes_pendi
         let stop = CancellationToken::new();
         let mut query = args("t", None);
         query.timeout_ms = crate::test_watchdog::WATCHDOG.as_millis() as u64;
+        let [committed] = control.observe_wait_registrations(["cancelled-thread-wait".into()]);
         let waiting = tokio::spawn(observe(control.clone(), "cancelled-thread-wait".into(), query, None, stop.clone()));
-        control.waits.parked.notified().await;
+        committed.await.unwrap();
         stop.cancel();
         let result = waiting.await.unwrap().unwrap();
         assert_eq!(result["status"], "interrupted");
@@ -180,20 +181,21 @@ async fn runtime_thread_delete_wakes_parked_thread_and_reply_waits() {
         let timeout_ms = 2 * crate::test_watchdog::WATCHDOG.as_millis() as u64;
         let mut thread_query = args("recipient", None);
         thread_query.timeout_ms = timeout_ms;
+        let [thread_commit, reply_commit, delivery_commit] = control.observe_wait_registrations(["thread-wait", "reply-wait", "delivery-wait"].map(str::to_owned));
         let thread_wait = tokio::spawn(observe(control.clone(), "thread-wait".into(), thread_query, None, CancellationToken::new()));
-        control.waits.parked.notified().await;
+        thread_commit.await.unwrap();
         let reply_wait = tokio::spawn(observe(control.clone(), "reply-wait".into(), WaitArgs {
             conditions: vec![WaitCondition::ReplyReceived { message_id: "message".into() }],
             timeout_ms,
             settlement_cursor: None,
         }, None, CancellationToken::new()));
-        control.waits.parked.notified().await;
+        reply_commit.await.unwrap();
         let delivery_wait = tokio::spawn(observe(control.clone(), "delivery-wait".into(), WaitArgs {
             conditions: vec![WaitCondition::MessageDelivered { message_id: "message".into() }],
             timeout_ms,
             settlement_cursor: None,
         }, None, CancellationToken::new()));
-        control.waits.parked.notified().await;
+        delivery_commit.await.unwrap();
         let response = control.request(Request {
             protocol_version: PROTOCOL_VERSION,
             operation_id: format!("{}:delete-recipient", owner.operation_epoch.current()),

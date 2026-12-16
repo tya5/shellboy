@@ -53,7 +53,6 @@ impl<'a> Boundary<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::task::Poll;
 
     #[tokio::test]
     async fn pause_releases_boundary_then_reacquires_before_return() {
@@ -77,10 +76,13 @@ mod tests {
                 "boundary must be reacquired first"
             );
             drop(other);
-            assert!(matches!(
-                futures_util::poll!(&mut pause),
-                Poll::Ready(Ok(42))
-            ));
+            assert_eq!(
+                crate::test_watchdog::watchdog("boundary reacquisition", pause)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                42
+            );
         }
         assert!(boundary.into_guard().is_some());
     }
@@ -102,8 +104,10 @@ mod tests {
             assert!(futures_util::poll!(&mut pause).is_pending());
             cancel.cancel();
             assert!(matches!(
-                futures_util::poll!(&mut pause),
-                Poll::Ready(Err(PauseError::Cancelled))
+                crate::test_watchdog::watchdog("cancel held boundary", pause)
+                    .await
+                    .unwrap(),
+                Err(PauseError::Cancelled)
             ));
             drop(held);
         }
