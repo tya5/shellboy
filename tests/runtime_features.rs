@@ -2855,12 +2855,12 @@ async fn headless_output_cursor(data: &std::path::Path, thread: &str) -> String 
         .to_owned()
 }
 
-async fn committed_spawn(data: &std::path::Path, thread: &str, run: &str) -> String {
+async fn committed_spawn(data: &std::path::Path, thread: &str, run: &str, call: &str) -> String {
     let mut cursor = headless_output_cursor(data, thread).await;
     loop {
         let spawned = headless_db(data).query_row(
-            "SELECT id FROM shell_execution WHERE owner_run_id=?1 AND state='running' AND json_extract(shell_json,'$.spawned')=1",
-            [run], |r| r.get(0),
+            "SELECT s.id FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id WHERE s.owner_run_id=?1 AND c.call_id=?2 AND s.state='running' AND json_extract(s.shell_json,'$.spawned')=1",
+            rusqlite::params![run, call], |r| r.get(0),
         ).optional().unwrap();
         if let Some(execution) = spawned {
             return execution;
@@ -3132,7 +3132,7 @@ async fn headless_background_parent_stop_preserves_containment_and_saved_shutdow
             }]}))).unwrap();
             let parent_next = parent_requests.recv().await.unwrap();
             let parent_run = accepted["run_id"].as_str().expect("accepted parent Run");
-            let execution = committed_spawn(&parent_data, &parent_thread, parent_run).await;
+            let execution = committed_spawn(&parent_data, &parent_thread, parent_run, "child-owner").await;
             let ready = saved_nested_ready(&parent_data, &parent_thread, &execution, cursor).await;
             assert_eq!(
                 std::fs::canonicalize(ready["data_dir"].as_str().unwrap()).unwrap(),
@@ -3162,7 +3162,7 @@ async fn headless_background_parent_stop_preserves_containment_and_saved_shutdow
             tool_hold.read_line(&mut pid_frame).await.unwrap();
             let tool_pid: u32 = pid_frame.strip_suffix('\n').expect("complete tool PID frame").trim().parse().unwrap();
             assert!(tool_pid > 1);
-            committed_spawn(&child_data, &child_thread, &child_run).await;
+            committed_spawn(&child_data, &child_thread, &child_run, "nested-once").await;
             assert_eq!(std::fs::read_to_string(&effects).unwrap(), "once\n");
             let nested_lock = std::fs::File::open(child_data.join("owner.lock")).unwrap();
             match mode {
@@ -3190,7 +3190,8 @@ async fn headless_background_parent_stop_preserves_containment_and_saved_shutdow
             // fail the fixture without waiting for a blocked Tokio task to shut down.
             let (released, wait_for_release) = tokio::sync::oneshot::channel();
             std::thread::spawn(move || {
-                let result = fs2::FileExt::lock_shared(&nested_lock);
+                let result = fs2::FileExt::lock_shared(&nested_lock)
+                    .and_then(|()| fs2::FileExt::unlock(&nested_lock));
                 drop(nested_lock);
                 let _ = released.send(result);
             });
@@ -6954,7 +6955,7 @@ async fn owner_restart_runs_one_overdue_conditional_cli_message_then_advances() 
         let saved = headless_wait(&data, json!({"type":"shell_ended","execution_id":execution}), "satisfied").await;
         assert_eq!(saved["state"], "exited");
         let list = headless_cli(&data, &["schedule", "list", "--thread", &thread]).await;
-        let latest = &list["items"][0]["latest"];
+        let latest = &list["items"].as_array().unwrap().iter().find(|item| item["schedule_id"] == "overdue").unwrap()["latest"];
         assert_eq!(latest["execution_id"], execution);
         assert_eq!(latest["state"], "exited", "{list}");
         assert_eq!(latest["exit_code"], 0, "{list}");

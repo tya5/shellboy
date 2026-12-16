@@ -89,10 +89,11 @@ deliver: Deliver::Next,
         if !calls.iter().any(|v| v["command"].as_str().is_some_and(|c| c.contains("shell read") && c.contains("--execution"))) {
             return Err("model did not read its execution".into());
         }
-        let evidence = control.store.database.call(|db| {
-            let origin: String = db.query_row("SELECT id FROM shell_execution WHERE json_extract(shell_json,'$.command')='printf SHELLBOY_DOCS_DISCOVERY_V1'", [], |r|r.get(0))?;
-            let original = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 ORDER BY sequence")?.query_map([&origin], |r|r.get::<_,Vec<u8>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?.concat();
-            let readers = db.prepare("SELECT id FROM shell_execution WHERE instr(json_extract(shell_json,'$.command'),'shell read')>0 AND instr(json_extract(shell_json,'$.command'),?1)>0")?.query_map([&origin], |r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let run = accepted["run_id"].as_str().unwrap().to_owned();
+        let evidence = control.store.database.call(move |db| {
+            let origin: String = db.query_row("SELECT id FROM shell_execution WHERE owner_run_id=?1 AND json_extract(shell_json,'$.command')='printf SHELLBOY_DOCS_DISCOVERY_V1'", [&run], |r|r.get(0))?;
+            let original = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 AND stream='stdout' ORDER BY sequence")?.query_map([&origin], |r|r.get::<_,Vec<u8>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?.concat();
+            let readers = db.prepare("SELECT id FROM shell_execution WHERE owner_run_id=?2 AND instr(json_extract(shell_json,'$.command'),'shell read')>0 AND instr(json_extract(shell_json,'$.command'),?1)>0")?.query_map([&origin, &run], |r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
             let mut read_exact = false;
             for reader in readers {
                 let bytes = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 AND stream='stdout' ORDER BY sequence")?.query_map([reader], |r|r.get::<_,Vec<u8>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?.concat();

@@ -331,36 +331,54 @@ async fn runtime_events(
     )
     .await
 }
+#[derive(Clone)]
+enum OutputSubject {
+    Execution(String),
+    Tool {
+        run_id: String,
+        call_id: &'static str,
+    },
+    Service(String),
+}
+
 async fn saved_output(
     control: &Arc<Control>,
     thread: &str,
     before: Value,
-    execution: Option<&str>,
+    subject: OutputSubject,
     prefix: &[u8],
 ) -> String {
     watchdog("exact shell publishes the complete saved prefix", async {
         let mut cursor = before["change_cursor"].as_str().unwrap().to_owned();
-        let mut execution = execution.map(str::to_owned);
         loop {
+            let saved = control.store.database.call({
+                let subject = subject.clone();
+                move |db| {
+                    use rusqlite::OptionalExtension;
+                    let execution: Option<String> = match subject {
+                        OutputSubject::Execution(id) => Some(id),
+                        OutputSubject::Tool { run_id, call_id } => db.query_row(
+                            "SELECT s.id FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id WHERE s.owner_run_id=?1 AND c.call_id=?2",
+                            rusqlite::params![run_id, call_id],
+                            |row| row.get(0),
+                        ).optional()?,
+                        OutputSubject::Service(id) => db.query_row(
+                            "SELECT id FROM shell_execution WHERE schedule_id=?1",
+                            [id], |row| row.get(0),
+                        ).optional()?,
+                    };
+                    let Some(id) = execution else { return Ok(None); };
+                    let mut query = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 AND stream='stdout' ORDER BY sequence")?;
+                    let rows = query.query_map([&id], |row| row.get::<_, Vec<u8>>(0))?;
+                    Ok(Some((id, rows.collect::<Result<Vec<_>, _>>()?.concat())))
+                }
+            }).await.unwrap();
+            if let Some((id, bytes)) = saved {
+                if bytes.starts_with(prefix) { return id; }
+                assert!(prefix.starts_with(&bytes), "unexpected saved bytes from {id}: {bytes:?}");
+            }
             let page = runtime_events(control, thread, Some(cursor)).await;
             assert_eq!(page["status"], "changed", "{page}");
-            for marker in page["output"].as_array().into_iter().flatten() {
-                if marker["thread_id"] != thread { continue; }
-                let id = marker["execution_id"].as_str().unwrap();
-                let target = execution.get_or_insert_with(|| id.to_owned());
-                if target != id { continue; }
-                let id = id.to_owned();
-                let bytes = control.store.database.call({
-                    let id = id.clone();
-                    move |db| {
-                        let mut query = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 AND stream='stdout' ORDER BY sequence")?;
-                        let rows = query.query_map([id], |row| row.get::<_, Vec<u8>>(0))?;
-                        Ok(rows.collect::<Result<Vec<_>, _>>()?.concat())
-                    }
-                }).await.unwrap();
-                if bytes.starts_with(prefix) { return id; }
-                assert!(prefix.starts_with(&bytes), "unexpected saved bytes: {bytes:?}");
-            }
             cursor = page["change_cursor"].as_str().unwrap().into();
         }
     }).await.unwrap()
@@ -402,52 +420,36 @@ async fn wait_saved(control: &Arc<Control>, condition: WaitCondition) -> Value {
     )
     .await
 }
-async fn state(control: &Arc<Control>, table: &str, id: &str, wanted: &str) {
-    let condition = match (table, wanted) {
-        ("run", "completed" | "stopped" | "failed" | "interrupted") => {
-            Some(WaitCondition::RunEnded { run_id: id.into() })
-        }
-        ("turn", "completed" | "stopped" | "failed" | "interrupted" | "recovery_wait") => {
-            Some(WaitCondition::TurnCompleted { turn_id: id.into() })
-        }
-        ("shell_execution", "exited" | "stopped" | "failed" | "interrupted") => {
-            Some(WaitCondition::ShellEnded {
-                execution_id: id.into(),
-            })
-        }
-        _ => None,
-    };
-    if let Some(condition) = condition {
-        let saved = wait_saved(control, condition).await;
-        let status = if wanted == "recovery_wait" {
-            "recovery_wait"
-        } else {
-            "satisfied"
-        };
-        assert_eq!(saved["status"], status, "{saved}");
-        assert_eq!(
-            saved["snapshot"]["conditions"][0]["state"], wanted,
-            "{saved}"
-        );
-        return;
-    }
+async fn expect_wait_state(
+    control: &Arc<Control>,
+    condition: WaitCondition,
+    status: &str,
+    wanted: &str,
+) {
+    let saved = wait_saved(control, condition).await;
+    assert_eq!(saved["status"], status, "{saved}");
+    assert_eq!(
+        saved["snapshot"]["conditions"][0]["state"], wanted,
+        "{saved}"
+    );
+}
+
+async fn await_turn_state(control: &Arc<Control>, id: &str, wanted: &str) {
     let mut changes = control.subscribe();
-    let table = table.to_owned();
     let id = id.to_owned();
     let wanted = wanted.to_owned();
     let result = watchdog("saved runtime state", async {
         loop {
-            let table = table.clone();
             let id = id.clone();
             let value = control
                 .store
                 .database
                 .call(move |db| {
-                    Ok(db.query_row(
-                        &format!("SELECT state FROM {table} WHERE id=?1"),
-                        [id],
-                        |row| row.get::<_, String>(0),
-                    )?)
+                    Ok(
+                        db.query_row("SELECT state FROM turn WHERE id=?1", [id], |row| {
+                            row.get::<_, String>(0)
+                        })?,
+                    )
                 })
                 .await
                 .unwrap();
@@ -472,7 +474,7 @@ async fn state(control: &Arc<Control>, table: &str, id: &str, wanted: &str) {
             let waits = db.query_row("SELECT COUNT(*) FROM app_meta WHERE key LIKE 'wait.pending.%'",[],|row|row.get::<_,i64>(0))?;
             Ok((turns,shells,waits))
         })).await;
-        panic!("{table} {id} did not become {wanted}: {diagnostic:?}");
+        panic!("Turn {id} did not become {wanted}: {diagnostic:?}");
     }
 }
 async fn close(control: Arc<Control>, owner: DataOwner, server: JoinHandle<()>) {
@@ -798,10 +800,12 @@ async fn background_read_keeps_target_raw_separate_from_message_send_and_observe
         })
         .await
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: accepted.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -870,10 +874,12 @@ async fn omitted_shell_output_resumes_exactly_after_the_shown_head() {
         .send(final_answer("read retained output"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: accepted.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -924,17 +930,21 @@ async fn accepted_message_proxy_shell_final_and_reopen_preserve_original() {
         .send(final_answer("finished fixture"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "turn",
-        accepted.turn_id.as_deref().unwrap(),
+        WaitCondition::TurnCompleted {
+            turn_id: accepted.turn_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: accepted.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -1003,7 +1013,17 @@ async fn ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell
         .send(Reply::json(json!({"id":"group","status":"completed","output":[{"type":"function_call","id":"first","call_id":"first-call","name":"shell","arguments":json!({"command":"printf ready; cat","stdin_open":true}).to_string()}]})))
         .ok()
         .unwrap();
-    let shell = saved_output(&control, &accepted.thread_id, before, None, b"ready").await;
+    let shell = saved_output(
+        &control,
+        &accepted.thread_id,
+        before,
+        OutputSubject::Tool {
+            run_id: accepted.run_id.clone().unwrap(),
+            call_id: "first-call",
+        },
+        b"ready",
+    )
+    .await;
     await_foreground_hold(&control, &shell).await;
     let additional = crate::test_watchdog::watchdog(
         "tests/runtime.rs: ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell",
@@ -1065,10 +1085,12 @@ async fn ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell
         .send(final_answer("background remains"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "turn",
-        accepted.turn_id.as_deref().unwrap(),
+        WaitCondition::TurnCompleted {
+            turn_id: accepted.turn_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -1078,7 +1100,15 @@ async fn ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell
         Command::RunStop(shellboy::protocol::RunStopTarget::exact(run_id.clone())),
     )
     .await;
-    state(&control, "run", &run_id, "stopped").await;
+    expect_wait_state(
+        &control,
+        WaitCondition::RunEnded {
+            run_id: run_id.clone(),
+        },
+        "satisfied",
+        "stopped",
+    )
+    .await;
     control.store.database.call(|db|{
         assert_eq!(db.query_row("SELECT count(*) FROM shell_execution WHERE state IN ('starting','running','stopping')",[],|row|row.get::<_,i64>(0))?,0);
         Ok(())
@@ -1182,10 +1212,12 @@ async fn incomplete_response_created_after_gc_roots_survives_sweep() {
         .send(Reply::incomplete("audit partial after roots"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "turn",
-        accepted.turn_id.as_deref().unwrap(),
+        WaitCondition::TurnCompleted {
+            turn_id: accepted.turn_id.as_deref().unwrap().into(),
+        },
+        "recovery_wait",
         "recovery_wait",
     )
     .await;
@@ -1245,10 +1277,12 @@ async fn retry_executes_both_foreground_calls_without_a_spurious_interrupt() {
         .send(Reply::incomplete("retry fixture"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "turn",
-        accepted.turn_id.as_deref().unwrap(),
+        WaitCondition::TurnCompleted {
+            turn_id: accepted.turn_id.as_deref().unwrap().into(),
+        },
+        "recovery_wait",
         "recovery_wait",
     )
     .await;
@@ -1282,10 +1316,12 @@ async fn retry_executes_both_foreground_calls_without_a_spurious_interrupt() {
         .send(final_answer("both calls complete"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: accepted.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -1312,10 +1348,12 @@ async fn incomplete_attempt_is_preserved_retry_reuses_turn_instruction_snapshot_
         .send(Reply::incomplete("partial preserved answer"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "turn",
-        accepted.turn_id.as_deref().unwrap(),
+        WaitCondition::TurnCompleted {
+            turn_id: accepted.turn_id.as_deref().unwrap().into(),
+        },
+        "recovery_wait",
         "recovery_wait",
     )
     .await;
@@ -1343,10 +1381,12 @@ async fn incomplete_attempt_is_preserved_retry_reuses_turn_instruction_snapshot_
         .send(final_answer("retry complete"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: accepted.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -1418,10 +1458,12 @@ async fn incomplete_attempt_is_preserved_retry_reuses_turn_instruction_snapshot_
         .send(final_answer("next complete"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        next["run_id"].as_str().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: next["run_id"].as_str().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -1454,7 +1496,7 @@ async fn background_completion_before_answer_is_durable_and_reaches_a_model_boun
         .database
         .call(move |db| {
             Ok(db.query_row(
-                "SELECT id FROM shell_execution WHERE owner_run_id=?1",
+                "SELECT s.id FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id WHERE s.owner_run_id=?1 AND c.call_id='fixture-call'",
                 [run],
                 |r| r.get::<_, String>(0),
             )?)
@@ -1488,10 +1530,12 @@ async fn background_completion_before_answer_is_durable_and_reaches_a_model_boun
             .unwrap();
     }
     assert_eq!(delivered, 1);
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: accepted.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -1527,10 +1571,12 @@ async fn raw_save_failure_stops_admission_reaps_shell_and_reports_failed_shutdow
     })
     .await
     .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: accepted.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "stopped",
     )
     .await;
@@ -1754,10 +1800,12 @@ async fn binary_shell_output_survives_natural_exit() {
         .send(final_answer("binary output complete"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: accepted.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -1905,7 +1953,7 @@ async fn stdin_operation_retransmission_writes_once_and_wait_any_observes_comple
         .database
         .call(move |db| {
             Ok(db.query_row(
-                "SELECT id FROM shell_execution WHERE owner_run_id=?1 AND state='running'",
+                "SELECT s.id FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id WHERE s.owner_run_id=?1 AND c.call_id='stdin-call' AND s.state='running'",
                 [run],
                 |row| row.get::<_, String>(0),
             )?)
@@ -1975,10 +2023,12 @@ async fn stdin_operation_retransmission_writes_once_and_wait_any_observes_comple
             .ok()
             .unwrap();
     }
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: accepted.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -2120,7 +2170,7 @@ async fn real_shell_cli_may_write_and_stop_an_independent_runs_shell_and_run() {
             let run = victim_run.clone();
             move |db| {
                 Ok(db.query_row(
-                    "SELECT id FROM shell_execution WHERE owner_run_id=?1 AND state='running'",
+                    "SELECT s.id FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id WHERE s.owner_run_id=?1 AND c.call_id='victim-call' AND s.state='running'",
                     [run],
                     |row| row.get::<_, String>(0),
                 )?)
@@ -2142,7 +2192,7 @@ async fn real_shell_cli_may_write_and_stop_an_independent_runs_shell_and_run() {
         &control,
         &victim.thread_id,
         output_before,
-        Some(&execution),
+        OutputSubject::Execution(execution.clone()),
         b"baseline\n",
     )
     .await;
@@ -2201,16 +2251,26 @@ async fn real_shell_cli_may_write_and_stop_an_independent_runs_shell_and_run() {
     for result in results {
         assert_eq!(result["ok"], true, "{result}");
     }
-    state(&control, "run", &victim_run, "stopped").await;
+    expect_wait_state(
+        &control,
+        WaitCondition::RunEnded {
+            run_id: victim_run.clone(),
+        },
+        "satisfied",
+        "stopped",
+    )
+    .await;
     continuation
         .reply
         .send(final_answer("ownership boundary observed"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        attacker.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: attacker.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -2219,7 +2279,15 @@ async fn real_shell_cli_may_write_and_stop_an_independent_runs_shell_and_run() {
         Command::RunStop(shellboy::protocol::RunStopTarget::exact(victim_run.clone())),
     )
     .await;
-    state(&control, "run", &victim_run, "stopped").await;
+    expect_wait_state(
+        &control,
+        WaitCondition::RunEnded {
+            run_id: victim_run.clone(),
+        },
+        "satisfied",
+        "stopped",
+    )
+    .await;
     drop(victim_continuation);
     local.shutdown().await.unwrap();
     serving.abort();
@@ -2280,17 +2348,21 @@ async fn real_shell_cli_starts_independent_child_without_parent_retention_or_lif
         .send(final_answer("child is still running"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "turn",
-        parent.turn_id.as_deref().unwrap(),
+        WaitCondition::TurnCompleted {
+            turn_id: parent.turn_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        parent.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: parent.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -2313,7 +2385,15 @@ async fn real_shell_cli_starts_independent_child_without_parent_retention_or_lif
         .send(final_answer("child final answer"))
         .ok()
         .unwrap();
-    state(&control, "run", &child_run, "completed").await;
+    expect_wait_state(
+        &control,
+        WaitCondition::RunEnded {
+            run_id: child_run.clone(),
+        },
+        "satisfied",
+        "completed",
+    )
+    .await;
     assert!(
         requests.try_recv().is_err(),
         "child completion must not synthesize a parent request"
@@ -2748,10 +2828,12 @@ async fn assert_background_notice(has_remaining_call: bool) {
         .send(final_answer("background running"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "turn",
-        accepted.turn_id.as_deref().unwrap(),
+        WaitCondition::TurnCompleted {
+            turn_id: accepted.turn_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -2796,10 +2878,12 @@ async fn assert_background_notice(has_remaining_call: bool) {
         })
         .await
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: accepted.run_id.as_deref().unwrap().into(),
+        },
+        "satisfied",
         "stopped",
     )
     .await;
@@ -2982,7 +3066,10 @@ async fn graceful_shutdown_captures_real_shell_wait_once_and_replays_context_aft
         &control,
         &accepted.thread_id,
         before,
-        None,
+        OutputSubject::Tool {
+            run_id: accepted.run_id.clone().unwrap(),
+            call_id: "shutdown-shell",
+        },
         b"SHUTDOWN_READY",
     )
     .await;
@@ -3164,10 +3251,12 @@ async fn graceful_shutdown_captures_real_shell_wait_once_and_replays_context_aft
         .send(final_answer("context restored"))
         .ok()
         .unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        restored["run_id"].as_str().unwrap(),
+        WaitCondition::RunEnded {
+            run_id: restored["run_id"].as_str().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -3246,7 +3335,7 @@ async fn graceful_context_revision_does_not_adopt_a_late_model_response() {
         requests.try_recv().is_err(),
         "restart must not replay the interrupted request"
     );
-    command(
+    let fresh = command(
         &control,
         Command::MessageSend(MessageSendArgs {
             max_model_requests: None,
@@ -3264,21 +3353,12 @@ async fn graceful_context_revision_does_not_adopt_a_late_model_response() {
     assert!(input.contains("app_shutdown") && input.contains("result_uncertain"));
     assert!(!input.contains("LATE_SHUTDOWN_ANSWER"));
     next.reply.send(final_answer("fresh answer")).ok().unwrap();
-    state(
+    expect_wait_state(
         &control,
-        "run",
-        &control
-            .store
-            .database
-            .call(move |db| {
-                Ok(db.query_row(
-                    "SELECT id FROM run WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 1",
-                    [accepted.thread_id],
-                    |r| r.get::<_, String>(0),
-                )?)
-            })
-            .await
-            .unwrap(),
+        WaitCondition::RunEnded {
+            run_id: fresh["run_id"].as_str().unwrap().into(),
+        },
+        "satisfied",
         "completed",
     )
     .await;
@@ -3325,7 +3405,7 @@ async fn explicit_foreground_wait_is_durable_and_human_backgrounding_releases_on
             }]
         }))).ok().unwrap();
         let turn = accepted.turn_id.as_deref().unwrap();
-        state(&control, "turn", turn, "waiting").await;
+        await_turn_state(&control, turn, "waiting").await;
         let execution: String = control
             .store
             .database
@@ -3345,7 +3425,7 @@ async fn explicit_foreground_wait_is_durable_and_human_backgrounding_releases_on
         if background {
             control.background(&accepted.thread_id, None).await.unwrap();
             let next = incoming(&mut requests).await;
-            state(&control, "turn", turn, "running").await;
+            await_turn_state(&control, turn, "running").await;
             control
                 .store
                 .database
@@ -3366,7 +3446,15 @@ async fn explicit_foreground_wait_is_durable_and_human_backgrounding_releases_on
                 .send(final_answer("waiting shell continues in background"))
                 .ok()
                 .unwrap();
-            state(&control, "turn", turn, "completed").await;
+            expect_wait_state(
+                &control,
+                WaitCondition::TurnCompleted {
+                    turn_id: turn.into(),
+                },
+                "satisfied",
+                "completed",
+            )
+            .await;
             command(
                 &control,
                 Command::RunStop(shellboy::protocol::RunStopTarget::exact(
@@ -3374,10 +3462,12 @@ async fn explicit_foreground_wait_is_durable_and_human_backgrounding_releases_on
                 )),
             )
             .await;
-            state(
+            expect_wait_state(
                 &control,
-                "run",
-                accepted.run_id.as_deref().unwrap(),
+                WaitCondition::RunEnded {
+                    run_id: accepted.run_id.as_deref().unwrap().into(),
+                },
+                "satisfied",
                 "stopped",
             )
             .await;
@@ -3391,7 +3481,7 @@ async fn explicit_foreground_wait_is_durable_and_human_backgrounding_releases_on
                 }),
             )
             .await;
-            state(&control, "turn", turn, "running").await;
+            await_turn_state(&control, turn, "running").await;
             command(
                 &control,
                 Command::ShellWrite(ShellWriteArgs {
@@ -3407,10 +3497,12 @@ async fn explicit_foreground_wait_is_durable_and_human_backgrounding_releases_on
                 .send(final_answer("wait completed"))
                 .ok()
                 .unwrap();
-            state(
+            expect_wait_state(
                 &control,
-                "run",
-                accepted.run_id.as_deref().unwrap(),
+                WaitCondition::RunEnded {
+                    run_id: accepted.run_id.as_deref().unwrap().into(),
+                },
+                "satisfied",
                 "completed",
             )
             .await;
@@ -3475,7 +3567,15 @@ async fn stalled_stream_enters_durable_recovery_and_preserves_received_text_with
     let control = Control::new(&owner, directory.path().to_path_buf());
     let accepted = start(&control).await;
     let turn = accepted.turn_id.clone().unwrap();
-    state(&control, "turn", &turn, "recovery_wait").await;
+    expect_wait_state(
+        &control,
+        WaitCondition::TurnCompleted {
+            turn_id: turn.clone(),
+        },
+        "recovery_wait",
+        "recovery_wait",
+    )
+    .await;
     crate::test_watchdog::watchdog("tests/runtime.rs: stalled_stream_enters_durable_recovery_and_preserves_received_text_without_replay", disconnected)
         .await
         .unwrap()
@@ -3586,10 +3686,12 @@ async fn expected_reply_terminal_and_cancel_outcomes_deliver_http_after_sender_r
                     .unwrap();
             }
         }
-        state(
+        expect_wait_state(
             &control,
-            "run",
-            parent.run_id.as_deref().unwrap(),
+            WaitCondition::RunEnded {
+                run_id: parent.run_id.as_deref().unwrap().into(),
+            },
+            "satisfied",
             "completed",
         )
         .await;
@@ -3676,7 +3778,15 @@ async fn expected_reply_terminal_and_cancel_outcomes_deliver_http_after_sender_r
             .send(final_answer("outcome observed"))
             .ok()
             .unwrap();
-        state(&control, "run", &resumed_run, "completed").await;
+        expect_wait_state(
+            &control,
+            WaitCondition::RunEnded {
+                run_id: resumed_run.clone(),
+            },
+            "satisfied",
+            "completed",
+        )
+        .await;
         if outcome == "cancelled" {
             command(
                 &control,
@@ -3833,7 +3943,15 @@ async fn thread_service_file_trigger_sends_through_ipc_and_drains() {
         }),
     )
     .await;
-    let execution = saved_output(&control, &thread, initial_output, None, b"prefix").await;
+    let service_id = added["service_id"].as_str().unwrap().to_owned();
+    let execution = saved_output(
+        &control,
+        &thread,
+        initial_output,
+        OutputSubject::Service(service_id.clone()),
+        b"prefix",
+    )
+    .await;
     let listed = command(
         &control,
         Command::ServiceList(ThreadTarget {
@@ -3841,7 +3959,12 @@ async fn thread_service_file_trigger_sends_through_ipc_and_drains() {
         }),
     )
     .await;
-    let latest = &listed["items"][0]["latest"];
+    let latest = &listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["service_id"] == service_id)
+        .unwrap()["latest"];
     assert_eq!(latest["execution_id"], execution);
     assert_eq!(latest["output_tail"], "prefix");
     let read = command(
@@ -3887,8 +4010,13 @@ async fn thread_service_file_trigger_sends_through_ipc_and_drains() {
             .contains("service file trigger witness")
     );
     model.reply.send(Reply::json(json!({"id":"service-witness","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"received"}]}]}))).ok().unwrap();
-    let service_id = added["service_id"].as_str().unwrap().to_owned();
-    command(&control, Command::ServiceStop(ServiceTarget { service_id })).await;
+    command(
+        &control,
+        Command::ServiceStop(ServiceTarget {
+            service_id: service_id.clone(),
+        }),
+    )
+    .await;
     let waited = command(
         &control,
         Command::Wait(WaitArgs {
@@ -3909,7 +4037,13 @@ async fn thread_service_file_trigger_sends_through_ipc_and_drains() {
         }),
     )
     .await;
-    let item = &listed["items"][0];
+    let item = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["service_id"] == service_id)
+        .unwrap();
+    assert_eq!(item["latest"]["execution_id"], execution);
     assert_eq!(item["enabled"], false);
     assert_eq!(item["latest"]["state"], "stopped");
     let read = command(
