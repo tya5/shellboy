@@ -254,6 +254,7 @@ impl IndexService {
         })
         .await?;
         status.auto_kinds = self.config.indexing.auto_kinds.clone();
+        status.recovery = self.recovery_state();
         if let Some(reason) = self.storage_stop_reason() {
             status.paused = true;
             status.reason = Some(match status.reason.take() {
@@ -519,6 +520,7 @@ fn read_status(
         done: 0,
         failed: 0,
         paused: false,
+        recovery: None,
         pause_kind: None,
         reason: None,
         paused_at: None,

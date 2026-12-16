@@ -7,8 +7,8 @@ use crate::{
     history,
     model::ModelError,
     protocol::{
-        ApiError, ErrorCode, HistorySearchArgs, IndexArgs, IndexScope, IndexStatus,
-        IndexStatusArgs, SearchMatch,
+        ApiError, ErrorCode, HistorySearchArgs, IndexArgs, IndexRecoveryState, IndexScope,
+        IndexStatus, IndexStatusArgs, SearchMatch,
     },
     storage::{DbWorker, StorageError},
 };
@@ -180,18 +180,9 @@ impl EmbeddingConnections {
 
 type RecoveryStatus = tokio::sync::watch::Receiver<bool>;
 #[cfg(test)]
-type RecoveryHold = (
-    RecoveryCheckpoint,
-    tokio::sync::oneshot::Sender<()>,
-    tokio::sync::oneshot::Receiver<()>,
-);
-
+type RecoveryPageFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 #[cfg(test)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RecoveryCheckpoint {
-    Start,
-    BetweenAuthorizationPages,
-}
+type RecoveryPageHook = Box<dyn FnMut(usize) -> Option<RecoveryPageFuture> + Send>;
 
 pub struct IndexService {
     clients: Arc<crate::model::http::HttpClients>,
@@ -203,7 +194,7 @@ pub struct IndexService {
     profile_key: Option<String>,
     recovery: OnceLock<RecoveryStatus>,
     #[cfg(test)]
-    recovery_hold: std::sync::Mutex<Option<RecoveryHold>>,
+    recovery_page_hook: std::sync::Mutex<Option<RecoveryPageHook>>,
     #[cfg(test)]
     recovery_waiter: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// Last capacity check held new work for low disk (no pause is saved).
@@ -393,7 +384,7 @@ impl IndexService {
             profile_key,
             recovery: OnceLock::new(),
             #[cfg(test)]
-            recovery_hold: std::sync::Mutex::new(None),
+            recovery_page_hook: std::sync::Mutex::new(None),
             #[cfg(test)]
             recovery_waiter: std::sync::Mutex::new(None),
             storage_diagnostic_stop: OnceLock::new(),
@@ -511,7 +502,12 @@ impl IndexService {
                     .set(StorageDiagnosticStop::Recovery {
                         recovery_error_code: error.code,
                     });
-                service.cancel();
+                if let Some(diagnostics) = service.diagnostics.get() {
+                    diagnostics.record(
+                        crate::diagnostics::DiagnosticEvent::IndexRecoveryFailed,
+                        Default::default(),
+                    );
+                }
                 service.publish_saved(true);
                 send.send_replace(true);
                 return;
@@ -540,7 +536,7 @@ impl IndexService {
         }
     }
 
-    pub(crate) async fn wait_recovery(&self, cancel: &CancellationToken) -> Result<(), ApiError> {
+    async fn wait_recovery(&self, cancel: &CancellationToken) -> Result<(), ApiError> {
         let mut receive = self
             .recovery
             .get()
@@ -561,47 +557,55 @@ impl IndexService {
         receive
     }
 
-    #[cfg(test)]
-    pub(crate) fn hold_recovery(
-        &self,
-        checkpoint: RecoveryCheckpoint,
-    ) -> (
-        tokio::sync::oneshot::Receiver<()>,
-        tokio::sync::oneshot::Sender<()>,
-    ) {
-        let (entered, observed) = tokio::sync::oneshot::channel();
-        let (release, held) = tokio::sync::oneshot::channel();
-        assert!(
-            self.recovery_hold
-                .lock()
-                .unwrap()
-                .replace((checkpoint, entered, held))
-                .is_none()
-        );
-        (observed, release)
+    fn recovery_state(&self) -> Option<IndexRecoveryState> {
+        let running = self.recovery.get().is_some_and(|status| !*status.borrow());
+        if matches!(
+            self.storage_diagnostic_stop.get(),
+            Some(StorageDiagnosticStop::Recovery { .. })
+        ) {
+            Some(IndexRecoveryState::Failed)
+        } else {
+            running.then_some(IndexRecoveryState::Running)
+        }
     }
 
     #[cfg(test)]
-    async fn recovery_checkpoint(&self, checkpoint: RecoveryCheckpoint, token: &CancellationToken) {
-        let hold = {
-            let mut hold = self.recovery_hold.lock().unwrap();
-            hold.as_ref()
-                .is_some_and(|(target, _, _)| *target == checkpoint)
-                .then(|| hold.take().unwrap())
-        };
-        if let Some((_, entered, held)) = hold {
-            let _ = entered.send(());
+    pub(crate) fn set_recovery_page_hook(
+        &self,
+        hook: impl FnMut(usize) -> Option<RecoveryPageFuture> + Send + 'static,
+    ) {
+        assert!(
+            self.recovery_page_hook
+                .lock()
+                .unwrap()
+                .replace(Box::new(hook))
+                .is_none()
+        );
+    }
+
+    #[cfg(test)]
+    async fn observe_recovery_page(
+        &self,
+        committed_authorization_pages: usize,
+        token: &CancellationToken,
+    ) {
+        let pending = self
+            .recovery_page_hook
+            .lock()
+            .unwrap()
+            .as_mut()
+            .and_then(|hook| hook(committed_authorization_pages));
+        if let Some(pending) = pending {
             tokio::select! {
                 _ = token.cancelled() => {},
-                _ = held => {},
+                _ = pending => {},
             }
         }
     }
 
     async fn recover(&self, token: &CancellationToken) -> Result<(), ApiError> {
         #[cfg(test)]
-        self.recovery_checkpoint(RecoveryCheckpoint::Start, token)
-            .await;
+        self.observe_recovery_page(0, token).await;
         let check_stop = || {
             if token.is_cancelled() {
                 Err(err(ErrorCode::InvalidState, "Index recovery stopped"))
@@ -631,6 +635,8 @@ impl IndexService {
             }
             cursor = next;
         }
+        #[cfg(test)]
+        let mut authorization_pages = 0;
         let mut cursor = None;
         loop {
             check_stop()?;
@@ -644,8 +650,10 @@ impl IndexService {
                 Some(next) => {
                     cursor = Some(next);
                     #[cfg(test)]
-                    self.recovery_checkpoint(RecoveryCheckpoint::BetweenAuthorizationPages, token)
-                        .await;
+                    {
+                        authorization_pages += 1;
+                        self.observe_recovery_page(authorization_pages, token).await;
+                    }
                 }
                 None => break,
             }

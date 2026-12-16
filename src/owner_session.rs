@@ -296,7 +296,7 @@ mod tests {
 
     #[tokio::test]
     async fn ipc_serves_non_index_requests_before_index_recovery_finishes() {
-        use crate::protocol::{Command, IndexArgs};
+        use crate::protocol::{Command, IndexArgs, IndexRecoveryState, IndexStatus};
 
         crate::test_watchdog::watchdog("IPC serves while index recovery is held", async {
             let root = tempfile::tempdir().unwrap();
@@ -305,15 +305,21 @@ mod tests {
             let data = root.path().join("data");
             let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
             let control = Control::new(&owner, root.path().into());
-            let (entered, release) = control.index.hold_recovery(crate::index::RecoveryCheckpoint::Start);
+            let (entered, observed) = tokio::sync::oneshot::channel();
+            let (release, held) = tokio::sync::oneshot::channel();
+            let mut gate = Some((entered, held));
+            control.index.set_recovery_page_hook(move |pages| {
+                if pages != 0 { return None; }
+                let (entered, held) = gate.take().unwrap();
+                entered.send(()).unwrap();
+                Some(Box::pin(async move { held.await.unwrap(); }))
+            });
             control.start().await.unwrap();
-            entered.await.unwrap();
+            observed.await.unwrap();
             let (send, receive) = async_mpsc::channel(4);
             let server = LocalServer::bind(&owner, send).await.unwrap();
             let dispatch = tokio::spawn(control.clone().serve(receive));
 
-            let threads = crate::ipc::call(&data, Command::ThreadList(Default::default()), None, None).await.unwrap();
-            assert!(threads.ok, "{:?}", threads.error);
             let operation = format!("{}:index-retry-after-recovery", owner.operation_epoch.current());
             let mut retry = Box::pin(crate::ipc::call(&data, Command::IndexRetry(IndexArgs::default()), Some(operation), None));
             let waiter = control.index.observe_recovery_waiter();
@@ -322,9 +328,18 @@ mod tests {
                 result = &mut retry => panic!("retry resolved before recovery: {result:?}"),
                 waiting = waiter => waiting.unwrap(),
             }
+            let threads = crate::ipc::call(&data, Command::ThreadList(Default::default()), None, None).await.unwrap();
+            assert!(threads.ok, "{:?}", threads.error);
+            let reply = crate::ipc::call(&data, Command::IndexStatus(IndexArgs::default().into()), None, None).await.unwrap();
+            assert!(reply.ok, "{:?}", reply.error);
+            let status: IndexStatus = serde_json::from_value(reply.result.unwrap()).unwrap();
+            assert_eq!(status.recovery, Some(IndexRecoveryState::Running));
             release.send(()).unwrap();
             let result = retry.await.unwrap();
             assert!(result.ok, "{:?}", result.error);
+            let reply = crate::ipc::call(&data, Command::IndexStatus(IndexArgs::default().into()), None, None).await.unwrap();
+            assert!(reply.ok, "{:?}", reply.error);
+            assert!(reply.result.unwrap().get("recovery").is_none());
             close(owner, Some(control), Some(server)).await.unwrap();
             dispatch.await.unwrap();
         }).await.unwrap();
@@ -332,7 +347,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_index_recovery_is_visible_without_poisoning_ipc() {
-        use crate::protocol::{Command, IndexArgs, IndexStatus};
+        use crate::protocol::{Command, IndexArgs, IndexRecoveryState, IndexStatus};
 
         crate::test_watchdog::watchdog("failed index recovery leaves IPC available", async {
             let (root, config, data) = fixture().await;
@@ -347,18 +362,20 @@ mod tests {
             let server = LocalServer::bind(&owner, send).await.unwrap();
             let dispatch = tokio::spawn(control.clone().serve(receive));
 
-            let reply = crate::ipc::call(&data, Command::IndexStatus(IndexArgs::default().into()), None, None).await.unwrap();
-            assert!(reply.ok, "{:?}", reply.error);
-            let status: IndexStatus = serde_json::from_value(reply.result.unwrap()).unwrap();
-            assert!(status.paused);
             let retry = crate::ipc::call(&data, Command::IndexRetry(IndexArgs::default()), None, None).await.unwrap();
             let error = retry.error.unwrap();
             assert_eq!(error.code, ErrorCode::InvalidState);
             assert_eq!(error.details.unwrap()["storage_diagnostic_stop"]["recovery_error_code"], "save_failed");
+            let reply = crate::ipc::call(&data, Command::IndexStatus(IndexArgs::default().into()), None, None).await.unwrap();
+            assert!(reply.ok, "{:?}", reply.error);
+            let status: IndexStatus = serde_json::from_value(reply.result.unwrap()).unwrap();
+            assert_eq!(status.recovery, Some(IndexRecoveryState::Failed));
             let threads = crate::ipc::call(&data, Command::ThreadList(Default::default()), None, None).await.unwrap();
             assert!(threads.ok, "{:?}", threads.error);
             close(owner, Some(control), Some(server)).await.unwrap();
             dispatch.await.unwrap();
+            let log = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
+            assert!(log.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()).any(|record| record["event"] == "index_recovery_failed"));
         }).await.unwrap();
     }
 

@@ -50,6 +50,7 @@ pub enum DiagnosticEvent {
     ConfigChanged,
     StorageLimit,
     IndexPaused,
+    IndexRecoveryFailed,
     UsageTotalsSlow,
     DbJobSlow,
     DbJobActive,

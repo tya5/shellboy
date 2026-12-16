@@ -990,14 +990,11 @@ impl Control {
                 ErrorCode::InvalidState,
                 "Cannot encode index removal",
             ),
-            Command::IndexStatus(args) => {
-                self.index.wait_recovery(&self.stop).await?;
-                encode_result(
-                    self.index.status(args).await?,
-                    ErrorCode::InvalidState,
-                    "Cannot encode index status",
-                )
-            }
+            Command::IndexStatus(args) => encode_result(
+                self.index.status(args).await?,
+                ErrorCode::InvalidState,
+                "Cannot encode index status",
+            ),
             Command::IndexPreview(args) => encode_result(
                 self.index.preview(args).await?,
                 ErrorCode::InvalidState,

@@ -9232,6 +9232,13 @@
       "title": "IndexProbeObservation",
       "type": "object"
     },
+    "IndexRecoveryState": {
+      "enum": [
+        "running",
+        "failed"
+      ],
+      "type": "string"
+    },
     "IndexRemoveArgs": {
       "additionalProperties": false,
       "properties": {
@@ -9466,6 +9473,17 @@
             "string",
             "null"
           ]
+        },
+        "recovery": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/IndexRecoveryState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Startup index recovery state; absent after successful recovery."
         },
         "retained_vector_payload_bytes": {
           "format": "uint64",
@@ -24481,6 +24499,17 @@
             "string",
             "null"
           ]
+        },
+        "recovery": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/IndexRecoveryState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Startup index recovery state; absent after successful recovery."
         },
         "retained_vector_payload_bytes": {
           "format": "uint64",

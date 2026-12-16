@@ -368,11 +368,13 @@ new recovery or automatic rebuild policy.
 The cursor is ephemeral: restart scans the prefix again and already failed
 records remain failed. Each committed page is published before the next one.
 The task owned by `IndexWorkers` runs recovery independently of IPC startup
-and starts the claim workers only after recovery finishes. Index job
-claims, explicit retry, and index commands that depend on recovered queue or
-space state wait until both recovery walks complete. Non-index IPC does not
-wait. Failure leaves index admission closed and appears through the existing
-index storage-stop status; it does not stop general IPC. Shutdown stops
+and starts claim workers only after both recovery walks finish. Preview,
+backfill, rebuild, retry, shrink, and remove wait because they depend on the
+queue or automation state that recovery rewrites. Status answers immediately
+with `recovery: running` or `recovery: failed` when applicable. Probe and
+search do not read the rewritten rows; neither they nor unrelated IPC wait.
+A recovery failure leaves the claim workers unstarted and is visible in
+status and owner diagnostics, without stopping search. Shutdown stops
 recovery between pages and joins the worker before closing storage. Interrupted
 requests require an explicit retry and may already have incurred billing.
 
