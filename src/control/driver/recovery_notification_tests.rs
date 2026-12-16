@@ -200,26 +200,15 @@ async fn frontend_delivers_background_and_child_recovery_without_selecting_them(
     recover(&control, &snapshot, error.clone(), None)
         .await
         .unwrap();
-    async fn expect_bell(
-        incoming: std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    ) -> std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>> {
-        crate::test_watchdog::watchdog(
+    let expect_bell = || {
+        crate::test_watchdog::receive_until(
             "recovery bell from frontend bridge",
-            tokio::task::spawn_blocking(move || {
-                while !matches!(
-                    incoming
-                        .recv()
-                        .expect("frontend bridge closed before the bell"),
-                    UiUpdate::RecoveryBell
-                ) {}
-                incoming
-            }),
+            &incoming,
+            crate::test_watchdog::WATCHDOG,
+            |update| matches!(update, UiUpdate::RecoveryBell).then_some(()),
         )
-        .await
-        .unwrap()
-        .unwrap()
-    }
-    let incoming = expect_bell(incoming).await;
+    };
+    expect_bell().await;
     let thread = snapshot.thread.clone();
     let turn = snapshot.turn.clone();
     control.store.database.call(move |db| {
@@ -233,17 +222,22 @@ async fn frontend_delivers_background_and_child_recovery_without_selecting_them(
     let mut child = snapshot;
     child.generation += 1;
     recover(&control, &child, error, None).await.unwrap();
-    let incoming = expect_bell(incoming).await;
+    expect_bell().await;
     let saved = saved_run(&control, &child.run).await;
     assert_eq!(saved["turn_id"], child.turn);
     timed_recovery(&saved);
     sender.try_send(UiAction::Quit).unwrap();
-    let drain = tokio::task::spawn_blocking(move || for _ in incoming {});
-    crate::test_watchdog::watchdog("recovery bridge drain", async {
-        bridge.await.unwrap().unwrap();
-        drain.await.unwrap();
-    })
+    crate::test_watchdog::watchdog(
+        "recovery bridge drain",
+        crate::test_watchdog::drain_to_completion(
+            bridge,
+            &incoming,
+            crate::test_watchdog::WATCHDOG,
+        ),
+    )
     .await
+    .unwrap()
+    .unwrap()
     .unwrap();
     relay.await.unwrap();
     serving.await.unwrap();

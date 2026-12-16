@@ -55,7 +55,7 @@ struct Index {
     by_key: HashMap<Key, HashMap<u64, Arc<Notify>>>,
     cursors: HashMap<u64, Cursor>,
     #[cfg(test)]
-    tracked_deliveries: HashMap<u64, usize>,
+    tracked_deliveries: HashMap<u64, Arc<std::sync::atomic::AtomicUsize>>,
 }
 struct Cursor {
     execution: Option<(
@@ -138,7 +138,7 @@ impl Wakes {
     }
 
     #[cfg(test)]
-    pub(super) fn track_delivery_to(&self, key: &Key) -> u64 {
+    pub(super) fn track_delivery_to(&self, key: &Key) -> impl Fn() -> usize {
         let mut index = self.0.lock().unwrap();
         let mut ids = index.by_key[key].keys();
         let id = *ids.next().expect("expected a subscriber for the test key");
@@ -146,13 +146,9 @@ impl Wakes {
             ids.next().is_none(),
             "test key must identify one subscriber"
         );
-        assert!(index.tracked_deliveries.insert(id, 0).is_none());
-        id
-    }
-
-    #[cfg(test)]
-    pub(super) fn deliveries_to(&self, id: u64) -> usize {
-        self.0.lock().unwrap().tracked_deliveries[&id]
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        assert!(index.tracked_deliveries.insert(id, count.clone()).is_none());
+        move || count.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(in crate::control) fn subscribe(
@@ -475,8 +471,6 @@ impl Wakes {
     ) {
         let listeners = {
             let index = self.0.lock().unwrap();
-            #[cfg(test)]
-            let mut index = index;
             let mut listeners = HashMap::new();
             for key in keys {
                 if let Some(bucket) = index.by_key.get(&key) {
@@ -496,8 +490,8 @@ impl Wakes {
             }
             #[cfg(test)]
             for id in listeners.keys() {
-                if let Some(count) = index.tracked_deliveries.get_mut(id) {
-                    *count += 1;
+                if let Some(count) = index.tracked_deliveries.get(id) {
+                    count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
             }
             listeners
@@ -648,6 +642,8 @@ impl Drop for Subscription {
     fn drop(&mut self) {
         let mut index = self.wakes.0.lock().unwrap();
         index.cursors.remove(&self.id);
+        #[cfg(test)]
+        index.tracked_deliveries.remove(&self.id);
         for key in self.keys.get_mut().unwrap().drain() {
             if let Some(bucket) = index.by_key.get_mut(&key) {
                 bucket.remove(&self.id);
