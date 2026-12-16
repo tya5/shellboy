@@ -2473,10 +2473,8 @@ mod tests {
             assert_eq!(turn(fresh["turn_id"].as_str().unwrap()).await["state"], "completed");
             let handoff_turn = fresh["turn_id"].as_str().unwrap().to_owned();
             let handoff_history = owner.db.call(move |db| {
-                let mut rows = db.prepare("SELECT n.kind,n.payload_json,e.id IS NOT NULL FROM thread_path p
+                let mut rows = db.prepare("SELECT n.kind,n.payload_json,n.notification_event_id IS NOT NULL FROM thread_path p
                     JOIN node n ON n.id=p.node_id JOIN turn u ON u.id=n.turn_id AND u.thread_id=p.thread_id
-                    LEFT JOIN event e ON n.kind='event' AND n.id='event-' || e.id
-                        AND json_extract(n.payload_json,'$.event_id')=e.id
                     WHERE u.id=?1 ORDER BY p.ordinal")?;
                 let history = rows.query_map([handoff_turn], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 Ok(history)
