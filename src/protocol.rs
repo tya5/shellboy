@@ -383,6 +383,9 @@ impl Request {
             ));
         }
         nonempty(&self.operation_id, "operation_id")?;
+        if self.operation_id.len() > MAX_OPAQUE_TOKEN_BYTES {
+            return Err(invalid("operation_id exceeds the opaque token limit"));
+        }
         if let Some(origin) = &self.origin {
             for (name, value) in [
                 ("instance_id", &origin.instance_id),
@@ -444,6 +447,9 @@ impl<T> Response<T> {
             ));
         }
         nonempty(&self.operation_id, "operation_id")?;
+        if self.operation_id.len() > MAX_OPAQUE_TOKEN_BYTES {
+            return Err(invalid("operation_id exceeds the opaque token limit"));
+        }
         if (self.ok && self.result.is_some() && self.error.is_none())
             || (!self.ok && self.error.is_some() && self.result.is_none())
         {

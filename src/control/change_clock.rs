@@ -147,7 +147,7 @@ const BASE_EVENT_BYTES: usize = MAX_LIVE_TEXT_ATTEMPTS
     * JSON_WORST_EXPANSION
     + MAX_EVENT_CHANGES * MAX_SUMMARY_BYTES
     + 1024 * 1024;
-pub(super) const MAX_EVENT_HISTORY_BYTES: usize =
+const MAX_EVENT_HISTORY_BYTES: usize =
     MAX_FRAME_BYTES - BASE_EVENT_BYTES - super::named_requests::MAX_NAMED_BYTES - 16 * 1024 - 2048;
 
 struct OrderedFact<T> {
@@ -552,6 +552,17 @@ impl ChangeClock {
         drop(inner);
         self.wakes.publish([Key::Marks]);
     }
+    pub(super) fn capture_outputs_prefix(
+        &self,
+        db: &rusqlite::Connection,
+        thread: &str,
+        batch: &mut super::outputs::Batch,
+    ) {
+        if !self.wakes.outputs_audience(thread, 0).is_empty() {
+            batch.capture_prefix(db, thread);
+        }
+    }
+
     pub(crate) fn retained_outputs(
         &self,
         tx: &rusqlite::Transaction<'_>,
@@ -890,7 +901,7 @@ impl ChangeClock {
             .collect();
         let mut output_offers = HashMap::new();
         if let Some((db, batch)) = outputs {
-            let mut remaining = MAX_EVENT_HISTORY_BYTES;
+            let mut remaining = super::outputs::content_budget();
             for thread in batch.threads() {
                 let previous = self
                     .lock()
