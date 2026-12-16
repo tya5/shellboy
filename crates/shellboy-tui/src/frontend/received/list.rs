@@ -152,6 +152,7 @@ fn display(language: UiLanguage, request: &Option<String>, excerpt: Option<&str>
         .collect()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -103,6 +103,7 @@ pub fn touched_draft<E, F>(update: &UiUpdate<E, F>) -> Option<&str> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

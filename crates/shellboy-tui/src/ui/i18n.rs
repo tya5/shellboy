@@ -57,6 +57,7 @@ impl Message {
 }
 
 /// Use on synthetic UI-only fixtures, not on cells containing user/model text.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(any(test, feature = "width-test-support"))]
 pub fn assert_invariant_ui_symbols(buffer: &ratatui::buffer::Buffer, policy: Option<u8>) {
     use unicode_width::UnicodeWidthChar;
@@ -97,6 +98,7 @@ pub fn assert_invariant_ui_symbols(buffer: &ratatui::buffer::Buffer, policy: Opt
     crate::text_width::set_terminal_width(policy);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

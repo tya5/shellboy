@@ -30,6 +30,7 @@ fn open(ui: &mut UiState<TestHost>) -> u64 {
     request_id
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn slash_and_the_f8_operation_open_the_panel_with_one_bounded_read() {
     let mut ui = state();
@@ -59,6 +60,7 @@ fn slash_and_the_f8_operation_open_the_panel_with_one_bounded_read() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn stale_pages_are_ignored_and_errors_are_shown() {
     let mut ui = state();
@@ -99,6 +101,7 @@ fn stale_pages_are_ignored_and_errors_are_shown() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn enter_opens_the_selected_branch_and_closes_the_panel() {
     let mut ui = state();
@@ -115,6 +118,7 @@ fn enter_opens_the_selected_branch_and_closes_the_panel() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn fork_sends_thread_fork_from_the_branch_tip() {
     let mut ui = state();
@@ -139,6 +143,7 @@ fn fork_sends_thread_fork_from_the_branch_tip() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn prune_opens_the_existing_form_with_the_dry_run_and_the_branch_tip() {
     let mut ui = state();
@@ -158,6 +163,7 @@ fn prune_opens_the_existing_form_with_the_dry_run_and_the_branch_tip() {
     assert_eq!(values, ["a", "tip-a", "true"]);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn esc_closes_and_the_panel_blocks_composer_input() {
     let mut ui = state();

@@ -830,6 +830,7 @@ pub(super) fn stamp_sources(nodes: &mut [UiNode], read_revision: u64) {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod read_stamping_tests {
     use super::*;

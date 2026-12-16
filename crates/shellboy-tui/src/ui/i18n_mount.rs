@@ -3,6 +3,7 @@ use crate::ui::test_host::{Facts, TestHost};
 
 /// Register a synthetic UI-only screen and its essential translated phrases.
 /// Stage B screens reuse the same sizes, terminal policies and border checks.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn verify_screen<H: crate::host::Host<Config = Facts>>(
     configure: fn(&mut super::UiState<H>),
@@ -58,6 +59,7 @@ pub(super) fn verify_screen<H: crate::host::Host<Config = Facts>>(
     crate::ui::text_width::clear_terminal_width();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod rendering_tests {
     use super::*;

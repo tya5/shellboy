@@ -87,6 +87,7 @@ fn finish_labeled(
     p.bound_metadata();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod localized_metadata_tests {
     use super::*;

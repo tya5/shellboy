@@ -150,6 +150,7 @@ pub(super) async fn read<H: Host<Error: Send + 'static>>(
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod cancellation_tests {
     use super::*;
@@ -162,6 +163,11 @@ mod cancellation_tests {
     use tokio_util::sync::CancellationToken;
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies a timestamp for the initial scheduling ticket; cancellation is witnessed by polling the slot future"
+    )]
     async fn closed_visible_consumers_do_not_wait_for_read_admission() {
         use crate::selected_history::Owner;
         use shellboy_protocol::{startup::UiLanguage, states::ErrorCode};
@@ -222,6 +228,11 @@ mod cancellation_tests {
         assert_eq!(slots.available_permits(), 0);
     }
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies a timestamp for the initial scheduling ticket; cancellation is witnessed by polling the slot future"
+    )]
     async fn closed_watch_does_not_discard_a_visible_descendant_count() {
         let mut browser = crate::browser_schedule::Browser::default();
         browser

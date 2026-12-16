@@ -5,6 +5,7 @@ use super::*;
 use crate::input_recall::RecalledPrompt;
 use crate::ui_action::UiAction;
 use crate::ui_update::ReceiptStatus;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
 use std::collections::VecDeque;
@@ -790,6 +791,7 @@ impl<H: Host> UiState<H> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod contract_tests {
     use super::*;

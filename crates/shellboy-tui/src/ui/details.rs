@@ -8,6 +8,7 @@ use crate::key_vocabulary::Action;
 use crate::presentation::{PresentationField, PresentationKind};
 use crate::ui_action::UiAction;
 use crate::ui_update::DetailSourceSnapshot;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -112,10 +113,12 @@ fn safe(text: &str) -> String {
 }
 #[cfg(test)]
 thread_local! { static ORIGINAL_PREPARATIONS: Cell<usize> = const { Cell::new(0) }; }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn original_page_lines(body: &HistoryBody) -> Vec<Line<'static>> {
     original_page_lines_for(body, UiLanguage::Ja)
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn original_page_lines_for(body: &HistoryBody, language: UiLanguage) -> Vec<Line<'static>> {
     #[cfg(test)]
@@ -123,16 +126,20 @@ fn original_page_lines_for(body: &HistoryBody, language: UiLanguage) -> Vec<Line
     crate::original_page::original_page_lines_for(body, language)
 }
 use crate::original_page::sender_fields_for;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::original_page::sender_lines_for;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn sender_lines(sender: &shellboy_protocol::sender::MessageSender) -> Vec<Line<'static>> {
     sender_lines_for(sender, UiLanguage::Ja)
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn sender_fields(sender: &shellboy_protocol::sender::MessageSender) -> Vec<PresentationField> {
     sender_fields_for(sender, UiLanguage::Ja)
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn entry(node: &super::UiNode, width: usize) -> (String, String) {
     entry_for(node, width, UiLanguage::Ja)
@@ -346,6 +353,7 @@ fn source_revision<H: crate::host::Host>(view: &ThreadView<H>, node_id: &str) ->
     hash.finish()
 }
 // Human field selection is a UI projection; raw/source metadata stays on the node.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn conversation_fields(node: &UiNode) -> Vec<PresentationField> {
     conversation_fields_for::<crate::ui::test_host::TestHost>(node, UiLanguage::Ja)
@@ -1002,6 +1010,7 @@ impl Details {
         fields.sort_by_key(|field| crate::presentation::fields::group(&field.key).0);
         fields
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn described_command_context<H: crate::host::Host>(
         &self,
@@ -1057,6 +1066,7 @@ impl Details {
                 }
             })
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn shared_original_context<H: crate::host::Host>(&self, view: &ThreadView<H>) -> String {
         self.described_command_context(view)
@@ -1698,6 +1708,7 @@ impl Details {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2245,6 +2256,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies ordered detail observations and explicit refresh offsets to the view"
+    )]
     fn manual_refresh_during_pending_read_retires_before_one_coalesced_followup() {
         let ui = state();
         let mut details = Details::for_node(ui.view(), "source-node".into(), true);
@@ -2459,6 +2475,11 @@ mod tests {
         assert!(details.links(ui.view()).is_empty());
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies ordered detail observations and explicit refresh offsets to the view"
+    )]
     fn gc_hint_and_deleted_thread_failure_orderings_discard_inflight_old_links() {
         for gc_first in [false, true] {
             for old_reply_before_hint in [false, true] {
@@ -2539,6 +2560,11 @@ mod tests {
         }
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies ordered detail observations and explicit refresh offsets to the view"
+    )]
     fn accepted_thread_changes_refresh_visible_facts_and_gc_overrides_cached_links() {
         let mut ui = state();
         let generation = ui.view().generation;
@@ -2644,6 +2670,11 @@ mod tests {
         assert!(!shown.contains("example.invalid"));
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies ordered detail observations and explicit refresh offsets to the view"
+    )]
     fn tool_metadata_membership_growth_refreshes_open_popup_without_retargeting_original() {
         use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation};
         let mut ui = state();
@@ -3783,6 +3814,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod description_context_tests {
     use super::*;

@@ -1,5 +1,6 @@
 //! Thread-list presentation; previews use the same Markdown parser as history.
 use super::popup;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use super::test_host::{Facts, TestError, TestHost};
 use super::theme;
@@ -8,6 +9,7 @@ use crate::thread_patch::BrowserPatch;
 use crate::thread_patch::WatchSummary;
 use crate::ui::text_width::UnicodeWidthStr;
 use crate::ui_action::UiAction;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
 use crate::watch::{
@@ -3337,6 +3339,7 @@ fn state_style(value: &str) -> Style {
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn japanese_browser() -> ThreadBrowser {
     let mut browser = ThreadBrowser::default();
@@ -3344,6 +3347,7 @@ fn japanese_browser() -> ThreadBrowser {
     browser
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn japanese_config() -> Facts {
     Facts {
@@ -3352,6 +3356,7 @@ fn japanese_config() -> Facts {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3614,6 +3619,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
+    )]
     fn deletion_keeps_surviving_selection_and_reschedules_only_pending_visible_reads() {
         let mut browser = ThreadBrowser {
             visible: true,
@@ -4675,6 +4685,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod filter_tests {
     use super::*;
@@ -4682,6 +4693,11 @@ mod filter_tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
+    )]
     fn filter_burst_invalidates_old_pages_without_emitting_each_key() {
         let now = Instant::now();
         let mut browser = japanese_browser();
@@ -4705,6 +4721,11 @@ mod filter_tests {
         );
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
+    )]
     fn trailing_deadline_sends_only_the_latest_filter_once() {
         let now = Instant::now();
         let mut browser = japanese_browser();
@@ -4732,6 +4753,11 @@ mod filter_tests {
         assert!(browser.filter_wait(now).is_none());
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
+    )]
     fn explicit_refresh_close_and_unchanged_filter_do_not_leave_delayed_queries() {
         let now = Instant::now();
         let mut browser = japanese_browser();
@@ -4772,6 +4798,11 @@ mod filter_tests {
         assert!(browser.filter().chars().count() == 256);
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
+    )]
     fn full_action_queue_retries_one_latest_filter_and_discards_superseded_requests() {
         use super::super::UiState;
         let now = Instant::now();
@@ -4853,6 +4884,7 @@ mod filter_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod patch_tests {
     use super::*;
@@ -5141,6 +5173,11 @@ mod patch_tests {
         ));
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
+    )]
     fn sequence_metadata_overflow_schedules_one_resync_and_retires_old_generation() {
         let mut browser = initial(vec![row("chosen", "chosen", "now")]);
         browser.items.push(row("draft:local", "draft", "now"));
@@ -5283,6 +5320,11 @@ mod patch_tests {
         assert!(browser.patch_error.is_some());
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
+    )]
     fn covered_pagination_retries_same_cursor_once_unless_success_was_already_accepted() {
         for completed in [false, true] {
             let mut browser = initial(vec![row("kept", "kept", "now")]);
@@ -5337,6 +5379,11 @@ mod patch_tests {
         }
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
+    )]
     fn covered_expired_filter_does_not_busy_poll_but_resume_keeps_one_request() {
         let mut browser = initial(vec![row("visible", "visible", "now")]);
         browser.observe::<std::convert::Infallible>(true);
@@ -5370,6 +5417,11 @@ mod patch_tests {
         );
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
+    )]
     fn actual_ui_filter_covered_before_deadline_resumes_one_latest_page_request() {
         use super::super::UiState;
         use crossterm::event::Event;
@@ -5632,6 +5684,7 @@ mod patch_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod archive_tests {
     use super::*;
@@ -6111,6 +6164,7 @@ mod archive_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod watch_integration_tests {
     use super::super::UiState;
@@ -6763,6 +6817,11 @@ mod watch_integration_tests {
         assert_eq!(browser.mode, BrowserMode::List);
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
+    )]
     fn narrow_watch_keeps_state_and_age_when_title_or_command_is_long() {
         use crate::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
         use crate::watch::{WatchAge, WatchAgeOrigin};
@@ -6932,6 +6991,7 @@ mod watch_integration_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod language_tests {
     use super::*;

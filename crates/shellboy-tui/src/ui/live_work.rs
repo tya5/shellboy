@@ -1,11 +1,13 @@
 //! Bounded fixed-region projection of work owned by the selected Run.
 //! Saved elapsed bases are independent of the UI-observed Turn clock.
 use super::*;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::region::fit;
 use crate::region::{RegionHit, RegionState};
 use crate::ui::text_width::glyphs;
 use crate::ui_action::UiAction;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
 use shellboy_protocol::startup::UiLanguage;
@@ -992,6 +994,7 @@ impl<H: Host> UiState<H> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use crate::live_work_model::WaitInfo;
@@ -1010,6 +1013,11 @@ mod tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn capped_counts_and_overflow_are_explicit_lower_bounds() {
         let mut data = snapshot(Instant::now());
         data.counts_capped = true;
@@ -1020,6 +1028,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn capped_footer_does_not_claim_an_exact_oldest_work_time() {
         let at = Instant::now();
         let mut view = LiveWorkView::default();
@@ -1037,6 +1050,10 @@ mod tests {
         );
     }
 
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn snapshot(at: Instant) -> LiveWorkSnapshot {
         LiveWorkSnapshot {
             run_id: "owner".into(),
@@ -1092,6 +1109,10 @@ mod tests {
             ],
         }
     }
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn ui(at: Instant) -> UiState<TestHost> {
         let mut ui = UiState::<TestHost>::new(&japanese_config(), PathBuf::from("/"));
         ui.select_thread("thread".into());
@@ -1112,6 +1133,11 @@ mod tests {
         ui
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn f6_operations_form_uses_configured_language() {
         use ratatui::backend::TestBackend;
         for language in [UiLanguage::En, UiLanguage::Ja] {
@@ -1146,6 +1172,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn configured_cap_applies_to_ui_and_counts_hidden_rows() {
         let at = Instant::now();
         let mut config = japanese_config();
@@ -1168,6 +1199,11 @@ mod tests {
         assert_eq!(ui.view().live_work.snapshot.as_ref().unwrap().overflow, 3);
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn tiny_section_shows_header_and_header_click_does_not_select() {
         let at = Instant::now();
         let mut ui = ui(at);
@@ -1202,6 +1238,11 @@ mod tests {
         assert!(!ui.view().live_work.region.active);
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn saved_work_clock_survives_answer_and_dirties_at_most_once_per_second_without_actions() {
         let at = Instant::now();
         let mut ui = ui(at);
@@ -1241,6 +1282,11 @@ mod tests {
         );
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn quiet_heading_blink_is_one_frame_per_second_and_static_when_motion_or_color_is_off() {
         use shellboy_protocol::startup::{MotionMode, PaletteMode};
         let at = Instant::now();
@@ -1296,6 +1342,11 @@ mod tests {
         }
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn heading_blink_changes_only_the_mark_brightness() {
         let at = Instant::now();
         let ui = ui(at);
@@ -1326,6 +1377,11 @@ mod tests {
         assert_ne!(bright[(0, 1)].fg, dim[(0, 1)].fg);
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn maximum_rows_share_one_quiet_clock_without_reads() {
         let at = Instant::now();
         let mut config = japanese_config();
@@ -1373,6 +1429,11 @@ mod tests {
         assert_eq!(redraws, 60);
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn folding_preserves_identity_and_ambiguous_or_evicted_targets_do_not_redirect() {
         let at = Instant::now();
         let mut ui = ui(at);
@@ -1414,6 +1475,11 @@ mod tests {
         assert_eq!(ui.view().live_work.selected().unwrap().target, shell);
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn scope_revision_and_exact_execution_guard_live_output_and_postcommit_markers() {
         let at = Instant::now();
         let mut view = japanese_view();
@@ -1472,6 +1538,11 @@ mod tests {
         assert!(!view.accept_preview(opened, "execution", Ok(preview())));
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn snapshot_time_reobservation_avoids_redraw_feedback_and_small_layout_preserves_history() {
         let at = Instant::now();
         let mut view = japanese_view();
@@ -1491,6 +1562,11 @@ mod tests {
         assert!(view.preview.is_none());
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn actual_draw_and_focus_keep_live_work_separate_from_history_and_composer() {
         let at = Instant::now();
         let mut ui = ui(at);
@@ -1538,6 +1614,11 @@ mod tests {
         assert!(ui.view().live_work.region.active);
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn wait_target_number_and_approximate_deadline_are_visible() {
         let at = Instant::now();
         let mut view = japanese_view();
@@ -1588,6 +1669,11 @@ mod tests {
         );
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn wrong_generation_reply_never_hydrates_and_labels_cannot_inject_terminal_controls() {
         let at = Instant::now();
         let mut ui = ui(at);
@@ -1630,6 +1716,11 @@ mod tests {
         }
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn overlay_f2_and_thread_switch_clear_scope_and_reject_reply_before_deferred_clear() {
         for popup in [KeyCode::F(1), KeyCode::F(2)] {
             let at = Instant::now();
@@ -1683,6 +1774,11 @@ mod tests {
         }
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn shrinking_preserves_target_and_rejects_late_preview_without_waiting_for_publication() {
         let at = Instant::now();
         let mut ui = ui(at);
@@ -1725,6 +1821,11 @@ mod tests {
         ));
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn newer_saved_output_replaces_only_older_commit_observations_and_labels_the_source() {
         let at = Instant::now();
         let mut view = japanese_view();
@@ -1768,6 +1869,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn region_extraction_full_cell_style_baseline() {
         let at = Instant::now();
         let mut digest = 0xcbf29ce484222325_u64;
@@ -1909,6 +2015,10 @@ mod tests {
             ui.view().live_work.region.area.map_or(0, |a| a.height),
         )
     }
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn set_work(
         ui: &mut UiState<TestHost>,
         work: Option<LiveWorkSnapshot>,
@@ -1929,6 +2039,11 @@ mod tests {
         });
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn work_heading_shows_clocks_and_footer_falls_back_when_hidden() {
         for language in [UiLanguage::Ja, UiLanguage::En] {
             let at = Instant::now();
@@ -1968,6 +2083,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn answered_run_kept_live_by_one_shell_paints_the_shell_state_and_elapsed_time() {
         // #255: after the Turn ended, the only visible reason the Run has not
         // completed is its owned shell. Nothing here asserts a wall-clock bound.
@@ -2004,6 +2124,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn empty_work_uses_one_row_without_blinking_and_work_keeps_its_configured_height() {
         let at = Instant::now();
         let mut ui = UiState::<TestHost>::new(&japanese_config(), PathBuf::from("/"));
@@ -2029,6 +2154,11 @@ mod tests {
         assert!(ui.view().live_work.blink_origin().is_none());
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn key_and_heading_click_toggle_between_heading_only_and_fixed_rows() {
         for rows in [1, 5] {
             let at = Instant::now();
@@ -2074,6 +2204,11 @@ mod tests {
             .collect()
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn measured_tree_fits_both_languages_and_terminal_widths() {
         use crate::ui::text_width::{self, UnicodeWidthStr};
         for observed in [Some(1), Some(2), None] {
@@ -2162,6 +2297,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn tree_connectors_cover_single_multiple_and_overflow_rows_and_all_kinds() {
         crate::ui::text_width::set_terminal_width(Some(1));
         let at = Instant::now();
@@ -2206,10 +2346,16 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod language_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+    )]
     fn populate(ui: &mut UiState<TestHost>) {
         let view = &mut ui.active_view_mut().live_work;
         let targets = [
@@ -2359,6 +2505,11 @@ mod language_tests {
     }
     #[test]
     fn canonical_wait_states_render_at_both_widths_for_one_two_and_many() {
+        #[allow(
+            clippy::disallowed_methods,
+            clippy::disallowed_types,
+            reason = "Supplies synthetic work snapshot and redraw times; offsets are advanced by the fixture"
+        )]
         fn children<const COUNT: usize>(ui: &mut UiState<TestHost>) {
             populate(ui);
             let view = &mut ui.active_view_mut().live_work;

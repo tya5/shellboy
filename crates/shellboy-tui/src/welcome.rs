@@ -253,6 +253,7 @@ pub fn fit(text: &str, width: usize, tail: bool) -> String {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

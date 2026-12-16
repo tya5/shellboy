@@ -143,6 +143,7 @@ impl ItemState {
     pub fn cache_revision(&self, key: &ItemKey) -> u64 {
         self.entries.get(key).map_or(0, |entry| entry.touched)
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub fn clear(&mut self) {
         self.cancel_pending();
@@ -429,6 +430,7 @@ impl ItemState {
         self.revision = self.revision.wrapping_add(1);
         true
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub fn preview(&self, key: &ItemKey) -> Option<&Preview> {
         self.entries.get(key)?.preview.as_ref()
@@ -478,6 +480,7 @@ impl ItemState {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -790,6 +793,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod preview_visibility_tests {
     use super::*;
@@ -808,6 +812,7 @@ mod preview_visibility_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod output_revision_tests {
     use super::*;

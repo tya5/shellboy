@@ -64,6 +64,7 @@ fn report(
         }),
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn closed_queued_report_and_error_cannot_reopen_or_replace_a_newer_frame_or_other_thread() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -101,6 +102,7 @@ fn closed_queued_report_and_error_cannot_reopen_or_replace_a_newer_frame_or_othe
         "a new selection epoch also rejects the same old owner"
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn management_detail_pins_body_bytes_until_closed() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -139,6 +141,7 @@ fn management_detail_pins_body_bytes_until_closed() {
     assert_eq!(pinned(&mut ui), baseline);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn leaving_a_detail_page_drops_its_late_page_without_invalidating_the_whole_frame() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -168,6 +171,7 @@ fn leaving_a_detail_page_drops_its_late_page_without_invalidating_the_whole_fram
     });
     assert!(ui.management.structured().unwrap().detail.is_none());
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn index_preview_is_invalidated_on_close_and_same_scope_reopening_but_not_detail_requests() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -237,7 +241,13 @@ fn index_preview_is_invalidated_on_close_and_same_scope_reopening_but_not_detail
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies the snapshot timestamp for management form selection"
+)]
 fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
     use shellboy_protocol::activity::ActivityPhase;
     fn command(action: &UiAction<std::convert::Infallible>) -> &Command {
@@ -288,6 +298,7 @@ fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn frame_content_and_status_navigation_do_not_depend_on_display_title() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -331,6 +342,7 @@ fn frame_content_and_status_navigation_do_not_depend_on_display_title() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_reports() {
     let config = Facts {
@@ -488,6 +500,7 @@ fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_r
     assert_eq!(ui.view().draft.text, saved_text);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn received_list_opens_an_off_path_original_and_rejects_closed_list_results() {
     fn owner(action: &UiAction<std::convert::Infallible>) -> ManagementContext {
@@ -523,6 +536,7 @@ fn received_list_opens_an_off_path_original_and_rejects_closed_list_results() {
     assert!(ui.management.is_none());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn recalled_return_to_slash_draft_uses_the_same_scope_and_respects_overlay_ownership() {
     fn answer(
@@ -578,6 +592,7 @@ fn recalled_return_to_slash_draft_uses_the_same_scope_and_respects_overlay_owner
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn index_status_key_refreshes_the_index_after_a_structured_retry_receipt() {
     for input in ["/index", "/index all", "/index space fixture-space"] {
@@ -615,6 +630,7 @@ fn index_status_key_refreshes_the_index_after_a_structured_retry_receipt() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn duplicate_index_preview_does_not_replace_completed_evidence() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -645,6 +661,7 @@ fn duplicate_index_preview_does_not_replace_completed_evidence() {
         management::IndexPreviewState::Ready(_, text) if text == "first estimate"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn older_same_scope_preview_and_rejection_cannot_replace_new_attempt() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -703,6 +720,7 @@ fn older_same_scope_preview_and_rejection_cannot_replace_new_attempt() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn rejected_current_index_preview_finishes_loading_without_closing_owner() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -731,6 +749,7 @@ fn rejected_current_index_preview_finishes_loading_without_closing_owner() {
     ));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn open_index_confirmation_is_independent_of_other_thread_changes_and_executes() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -802,6 +821,7 @@ fn open_index_confirmation_is_independent_of_other_thread_changes_and_executes()
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn tiny_index_preview_renders_visible_omission_marker() {
     use ratatui::{Terminal, backend::TestBackend};
@@ -842,6 +862,7 @@ fn tiny_index_preview_renders_visible_omission_marker() {
     assert!(rendered.contains("省略"), "{rendered}");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn external_completion_is_acknowledged_only_by_visible_matching_owner() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -887,6 +908,7 @@ fn external_completion_is_acknowledged_only_by_visible_matching_owner() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn failed_index_preview_retains_only_stale_same_scope_evidence() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -909,6 +931,7 @@ fn failed_index_preview_retains_only_stale_same_scope_evidence() {
     assert!(ui.event(key(KeyCode::Char('b'))).is_empty());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn next_key_follows_the_shown_coverage_cursor_only_in_the_index_view() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -955,6 +978,7 @@ fn field(key: &str, value: &str) -> PresentationField {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn refreshed_result_keeps_selection_and_marks_the_open_detail_stale() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());
@@ -1004,6 +1028,7 @@ fn refreshed_result_keeps_selection_and_marks_the_open_detail_stale() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn closing_the_management_view_tells_the_client_to_stop_refreshing() {
     let mut ui = UiState::<TestHost>::new(&Facts::default(), fixture_cwd());

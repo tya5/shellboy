@@ -54,6 +54,7 @@ impl FixtureClient for GatedReport {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn overlapping_management_completions_publish_only_the_current_report() {
     let deadline = Deadline::new("management runner overlapping completions");

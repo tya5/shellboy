@@ -1,5 +1,6 @@
 //! Typed standalone forms. No terminal stdin, subprocess, file or DB access.
 use super::*;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

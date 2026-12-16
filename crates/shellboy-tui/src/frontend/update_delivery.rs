@@ -1,8 +1,11 @@
 //! Private witnesses for terminal delivery and post-commit cancellation.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use super::*;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::pending_updates::CRITICAL_LIMIT;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod shutdown_delivery_tests {
     use super::*;
@@ -107,6 +110,7 @@ mod shutdown_delivery_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod stalled_send_projection_tests {
     use super::*;

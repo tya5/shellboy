@@ -21,11 +21,13 @@ pub(crate) mod history_reader;
 use crate::host::{ComposeReceipt, DrainStage, Host, SendMilestone};
 use crate::inspection_external;
 use crate::live_output;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) mod management_schedule_tests;
 mod message_queue;
 mod preview_reads;
 pub(crate) mod receipt_delivery;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod receipt_schedule_tests;
 mod received;
@@ -51,6 +53,7 @@ mod watch_read;
 use crate::i18n;
 use crate::ui_diagnostics;
 use shellboy_protocol::startup::UiLanguage;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod ui_diagnostics_mount;
 use serde_json::Value;
@@ -196,6 +199,7 @@ impl ProgramStatusSession {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[test]
 fn failed_program_status_observation_retries_at_existing_admission() {
@@ -3652,6 +3656,7 @@ fn image_acquisition_suffix(language: UiLanguage) -> &'static str {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod stream_tests {
     use super::*;
@@ -3739,6 +3744,7 @@ mod stream_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod image_guidance_tests {
     #[test]
@@ -3759,6 +3765,7 @@ mod image_guidance_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod external_observation_tests {
     #[tokio::test]

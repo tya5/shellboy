@@ -5,17 +5,21 @@ use crate::operation_kind::{Context, FieldKind, FieldSeed, FormInput, FormSubmis
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::startup::UiLanguage;
 use shellboy_protocol::{Command, command_args::WaitCondition};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod client_forms;
 mod metadata;
 use crate::host::Host;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod owner_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use super::test_host::{Facts, FixtureOperation, TestHost};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, layout::Rect, style::Style, text::Line, widgets::Paragraph};
 use std::path::Path;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use std::path::PathBuf;
 
@@ -214,6 +218,7 @@ impl<H: Host> Operations<H> {
         result
     }
     /// The open form's operation and the named fields' values (UI tests).
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn open_form_values(&self, keys: &[&str]) -> Option<(OpKind, Vec<String>)> {
         let form = self.form.as_ref()?;
@@ -822,6 +827,7 @@ impl<H: Host> Form<H> {
                 FormSubmission::Client(operation) => Outcome::Client(operation),
             })
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn value(&self, name: &str) -> Option<&str> {
         self.fields
@@ -1016,6 +1022,7 @@ impl<H: Host> Form<H> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1241,6 +1248,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod entry_tests {
     use super::*;
@@ -1489,6 +1497,7 @@ mod entry_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod language_rendering_tests {
     use super::*;

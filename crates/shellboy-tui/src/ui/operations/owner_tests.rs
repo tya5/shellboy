@@ -42,6 +42,7 @@ fn screen_at(
     }
     text
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn action_cache_survives_paints_navigation_and_same_group_activity_changes() {
     let mut operations = Operations::<TestHost<FixtureOperation>>::new(context());
@@ -67,6 +68,7 @@ fn action_cache_survives_paints_navigation_and_same_group_activity_changes() {
         OpKind::IndexProbe
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn headers_never_become_actions_and_help_preserves_edits_and_references() {
     let mut operations = Operations::<TestHost<FixtureOperation>>::new(context());
@@ -101,6 +103,7 @@ fn headers_never_become_actions_and_help_preserves_edits_and_references() {
     assert!(!operations.form.as_ref().unwrap().help);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn list_discloses_saved_changes_and_runtime_control_before_opening_forms() {
     for (filter, expected, absent) in [

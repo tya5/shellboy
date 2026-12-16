@@ -170,6 +170,7 @@ fn last_text(rows: &[String]) -> String {
 
 // ---- follow / tail ----
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn following_tail_is_the_initial_state_and_render_does_not_change_it() {
     let (mut ui, mut t) = single(200);
@@ -194,6 +195,7 @@ fn following_tail_is_the_initial_state_and_render_does_not_change_it() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn following_tail_tracks_streamed_growth_without_unseen() {
     let (mut ui, mut t) = single(200);
@@ -213,6 +215,7 @@ fn following_tail_tracks_streamed_growth_without_unseen() {
     assert!(ui.view().navigation.follow() && !ui.view().navigation.unseen());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn scroll_down_while_following_is_a_no_op_that_stays_following() {
     let (mut ui, mut t) = single(200);
@@ -230,6 +233,7 @@ fn scroll_down_while_following_is_a_no_op_that_stays_following() {
 
 // ---- scroll up / down on cached rows ----
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn wheel_up_from_tail_pauses_on_a_source_anchor_with_a_within_row_offset() {
     let (mut ui, mut t) = single(200);
@@ -254,6 +258,7 @@ fn wheel_up_from_tail_pauses_on_a_source_anchor_with_a_within_row_offset() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn paused_wheel_down_short_of_the_tail_stays_paused_then_reaching_it_follows() {
     let (mut ui, mut t) = single(200);
@@ -272,6 +277,7 @@ fn paused_wheel_down_short_of_the_tail_stays_paused_then_reaching_it_follows() {
     assert!(ui.view().navigation.follow() && !ui.view().navigation.unseen());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn reversal_near_the_tail_returns_to_follow_exactly_at_the_tail() {
     // The #117 near-tail symptom: up one step, then back down.
@@ -292,6 +298,7 @@ fn reversal_near_the_tail_returns_to_follow_exactly_at_the_tail() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn growth_while_paused_near_the_tail_keeps_the_rows_and_marks_unseen() {
     let (mut ui, mut t) = single(200);
@@ -326,6 +333,7 @@ fn growth_while_paused_near_the_tail_keeps_the_rows_and_marks_unseen() {
 
 // ---- reads: gaps, pages, reversal ----
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn page_up_into_an_uncached_neighbour_owns_one_read_and_keeps_the_screen() {
     let (mut ui, mut t, complete) = ten(Some(4));
@@ -360,6 +368,7 @@ fn page_up_into_an_uncached_neighbour_owns_one_read_and_keeps_the_screen() {
     assert_ne!(rows(&mut ui, &mut t), screen);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn same_direction_input_while_awaiting_accumulates_without_another_read() {
     let (mut ui, mut t, complete) = ten(Some(4));
@@ -390,6 +399,7 @@ fn same_direction_input_while_awaiting_accumulates_without_another_read() {
     assert_eq!(rows(&mut ui, &mut t), screen);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn reversing_while_awaiting_replaces_obsolete_pending_and_preserves_new_input() {
     let (mut ui, mut t, complete) = ten(Some(4));
@@ -431,6 +441,7 @@ fn reversing_while_awaiting_replaces_obsolete_pending_and_preserves_new_input() 
     assert_eq!(rows(&mut ui, &mut t), rows(&mut reference, &mut rt));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn ctrl_end_during_a_read_cancels_it_and_the_old_reply_is_ignored() {
     let (mut ui, mut t, complete) = ten(Some(4));
@@ -461,6 +472,7 @@ fn ctrl_end_during_a_read_cancels_it_and_the_old_reply_is_ignored() {
     assert_eq!(rows(&mut ui, &mut t), tail);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn load_failure_and_rejection_discard_pending_so_retry_moves_only_the_new_input() {
     for rejected in [false, true] {
@@ -504,6 +516,7 @@ fn load_failure_and_rejection_discard_pending_so_retry_moves_only_the_new_input(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn unrelated_refresh_failure_does_not_cancel_the_owned_read() {
     let (mut ui, mut t, _) = ten(Some(4));
@@ -524,6 +537,7 @@ fn unrelated_refresh_failure_does_not_cancel_the_owned_read() {
 
 // ---- page loads preserving anchors ----
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn history_page_before_the_oldest_cached_node_is_requested_and_keeps_the_anchor() {
     // Nodes 5..10 of 10 are cached; scrolling up past the first one needs an
@@ -588,6 +602,7 @@ fn history_page_before_the_oldest_cached_node_is_requested_and_keeps_the_anchor(
 
 // ---- selection-driven scroll ----
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn view_state_update_replaces_anchor_and_follow_and_clears_unseen() {
     let (mut ui, mut t) = single(200);
@@ -602,6 +617,7 @@ fn view_state_update_replaces_anchor_and_follow_and_clears_unseen() {
     assert!(ui.view().navigation.scroll.initialized());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn tab_into_history_focus_pauses_on_the_visible_top_row_without_a_read() {
     let (mut ui, mut t, _) = ten(None);
@@ -648,6 +664,7 @@ fn tab_into_history_focus_pauses_on_the_visible_top_row_without_a_read() {
 
 // ---- resize ----
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn resize_keeps_the_source_anchor_and_a_following_tail() {
     let (mut ui, mut t) = single(200);
@@ -678,6 +695,7 @@ fn resize_keeps_the_source_anchor_and_a_following_tail() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn render_publishes_only_derived_viewport_cache_and_then_settles() {
     // Projection publication is intentional, not an authoritative navigation write.
@@ -717,6 +735,7 @@ fn render_publishes_only_derived_viewport_cache_and_then_settles() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn paused_anchor_beyond_a_true_end_is_clamped_to_a_full_last_page_on_render() {
     // Full-page EOF projection must not replace the paused source anchor.

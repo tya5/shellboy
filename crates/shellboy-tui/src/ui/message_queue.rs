@@ -1,9 +1,11 @@
 //! Current saved input, separate from immutable selected conversation history.
 use super::*;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::queue_model::PendingMessage;
 use crate::queue_model::PendingMessages;
 use crate::ui_action::UiAction;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::{ReceiptStatus, UiUpdate};
 use shellboy_protocol::startup::UiLanguage;
@@ -422,6 +424,7 @@ impl<H: Host> UiState<H> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1122,6 +1125,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod language_tests {
     use super::*;

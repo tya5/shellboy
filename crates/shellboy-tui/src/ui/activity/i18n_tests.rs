@@ -8,6 +8,7 @@ use crate::{
     activity_wait::{label, label_localized},
 };
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn retry_display_keeps_billing_consequence_before_optional_counts_and_preserves_facts() {
     for partial in [false, true] {
@@ -29,6 +30,7 @@ fn retry_display_keeps_billing_consequence_before_optional_counts_and_preserves_
         assert_eq!(retry, before);
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn quota_summary_keeps_provider_reset_timestamp_window_and_raw_message() {
     use shellboy_protocol::usage_limit::{LimitKind, UsageLimit};
@@ -69,6 +71,7 @@ fn quota_summary_keeps_provider_reset_timestamp_window_and_raw_message() {
             .contains("manual")
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn localized_waiting_labels_do_not_mutate_saved_owner_protocol() {
     for action in [
@@ -87,7 +90,13 @@ fn localized_waiting_labels_do_not_mutate_saved_owner_protocol() {
         assert_eq!(serde_json::to_value(&reason).unwrap(), before);
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies fixture time for explicitly ordered activity snapshots and saved-phase ages"
+)]
 fn observed_age_and_unknown_saved_age_remain_distinct_in_both_languages() {
     let now = Instant::now();
     let mut view = ActivityView::default();
@@ -141,6 +150,7 @@ fn observed_age_and_unknown_saved_age_remain_distinct_in_both_languages() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn recovery_diagnostics_have_complete_localized_text_and_keep_raw_messages() {
     let stage = crate::activity_model::RecoverySnapshot::<()> {
@@ -194,6 +204,7 @@ fn recovery_diagnostics_have_complete_localized_text_and_keep_raw_messages() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn context_reduction_facts_are_localized_only_for_display() {
     let summary = ContextReductionSummary {

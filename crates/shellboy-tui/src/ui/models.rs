@@ -495,6 +495,7 @@ impl<H: Host> UiState<H> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod wheel_tests {
     use super::*;
@@ -607,6 +608,7 @@ mod wheel_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod language_rendering_tests {
     use super::*;

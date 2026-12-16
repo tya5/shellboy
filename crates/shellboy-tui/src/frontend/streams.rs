@@ -18,6 +18,7 @@ pub(super) async fn seal_nodes<H: Host>(nodes: &mut [UiNode]) -> Result<(), H::E
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod stamp_tests {
     use super::UiNode;

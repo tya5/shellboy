@@ -3,6 +3,7 @@ use crate::ui_diagnostics::*;
 use crate::ui_update::UiUpdate;
 use shellboy_protocol::startup::UiLanguage;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn frontend_copy_and_settings_diagnostics_render_in_the_selected_language() {
     use crate::text_width::{self, UnicodeWidthStr};

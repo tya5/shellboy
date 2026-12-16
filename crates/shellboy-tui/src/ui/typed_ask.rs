@@ -214,6 +214,7 @@ fn choices(schema: &Value) -> Option<Vec<Choice>> {
         .collect()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1150,6 +1151,7 @@ impl<H: Host> UiState<H> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod adapter_tests {
     use super::*;

@@ -117,6 +117,7 @@ fn parse_reply(bytes: &[u8]) -> Option<Reply> {
     Some(Reply { kind, values })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

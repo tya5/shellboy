@@ -147,6 +147,7 @@ fn differences(
         .collect()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn synthetic_help_width_mismatch_leaves_residue_in_diff() {
     text_width::set_terminal_width(Some(1));
@@ -187,6 +188,7 @@ fn synthetic_help_width_mismatch_leaves_residue_in_diff() {
     text_width::clear_terminal_width();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn overlay_close_clears_once_including_help_above_a_retained_popup() {
     for enabled in [false, true] {
@@ -223,6 +225,7 @@ fn overlay_close_clears_once_including_help_above_a_retained_popup() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn moved_history_rows_erase_and_rewrite_both_edges_with_both_settings() {
     text_width::set_terminal_width(Some(1));
@@ -296,6 +299,7 @@ fn moved_history_rows_erase_and_rewrite_both_edges_with_both_settings() {
     text_width::clear_terminal_width();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn synthetic_scroll_width_mismatch_reports_every_differing_cell() {
     text_width::set_terminal_width(Some(1));
@@ -333,6 +337,7 @@ fn synthetic_scroll_width_mismatch_reports_every_differing_cell() {
     text_width::clear_terminal_width();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn measure_clean_redraw_bytes_on_realistic_history() {
     eprintln!("CLEAN_REDRAW_BYTES policy,width,event,off,on,added");
@@ -376,6 +381,7 @@ fn measure_clean_redraw_bytes_on_realistic_history() {
     text_width::clear_terminal_width();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn measure_clean_redraw_on_sparse_log_history() {
     text_width::set_terminal_width(None);

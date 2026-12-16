@@ -1,4 +1,5 @@
 //! Display facts and a local animation clock. No lifecycle writes, I/O or tasks.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "activity/timing_tests.rs"]
 mod timing_tests;
@@ -8,12 +9,15 @@ use crate::presentation::messages::Message;
 use shellboy_protocol::startup::UiLanguage;
 use std::time::{Duration, Instant};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::activity_model::AutomaticCompactionSnapshot;
 use crate::activity_model::FooterText;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::activity_model::retry_label;
 use shellboy_protocol::activity::ActivityPhase;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_protocol::activity::AutomaticRetrySnapshot;
 pub(crate) fn count_label(count: u64, capped: bool, language: UiLanguage) -> String {
@@ -81,7 +85,13 @@ impl<F: PartialEq> ActivityView<F> {
             })
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
+    )]
     pub fn accept(
         &mut self,
         epoch: u64,
@@ -187,13 +197,19 @@ impl<F: PartialEq> ActivityView<F> {
             clock.observe(at, true);
         }
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub fn displayed_elapsed_ms(&self) -> Option<u64> {
         self.clock
             .as_ref()
             .map(|clock| clock.elapsed.as_millis().min(u64::MAX as u128) as u64)
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
+    )]
     pub fn elapsed_ms(&self, at: Instant) -> Option<u64> {
         self.clock
             .as_ref()
@@ -280,7 +296,12 @@ impl<F: PartialEq> ActivityView<F> {
         }
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
+    )]
     pub fn phase_time_note(&self, at: Instant) -> Option<String> {
         self.phase_time_note_localized(at, UiLanguage::Ja)
     }
@@ -302,7 +323,12 @@ impl<F: PartialEq> ActivityView<F> {
         )
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
+    )]
     pub fn secondary_note(&self, at: Instant) -> Option<String> {
         self.secondary_note_localized(at, UiLanguage::Ja)
     }
@@ -409,7 +435,12 @@ impl ObservedClock {
         self.observed_at = at;
         self.running = running;
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
+    )]
     fn elapsed_at(&self, at: Instant) -> Duration {
         self.elapsed.saturating_add(if self.running {
             at.saturating_duration_since(self.observed_at)
@@ -419,6 +450,7 @@ impl ObservedClock {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,6 +533,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
+    )]
     fn receive_gap_tracks_headers_and_bytes_without_inventing_text_progress() {
         let at = Instant::now();
         let mut view = ActivityView::default();
@@ -539,6 +576,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
+    )]
     fn receive_gap_is_attempt_scoped_and_resets_on_terminal_or_lost_observation() {
         let at = Instant::now();
         let mut view = ActivityView::default();
@@ -577,6 +619,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
+    )]
     fn retry_wait_clears_receive_gap_and_new_attempt_restarts_observation() {
         let at = Instant::now();
         let mut view = ActivityView::default();
@@ -694,6 +741,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
+    )]
     fn turn_observation_clock_pauses_without_inventing_unobserved_or_restart_time() {
         let at = Instant::now();
         let active = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
@@ -758,6 +810,11 @@ mod tests {
         );
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
+    )]
     fn delayed_observation_timestamps_never_double_count_or_reverse_time() {
         let at = Instant::now();
         let active = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
@@ -776,6 +833,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
+    )]
     fn late_resume_after_observation_loss_cannot_count_the_same_interval_twice() {
         let at = Instant::now();
         let active = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
@@ -793,6 +855,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "activity/i18n_tests.rs"]
 mod i18n_tests;

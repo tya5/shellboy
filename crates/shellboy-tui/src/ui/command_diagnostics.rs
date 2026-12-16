@@ -292,6 +292,7 @@ pub fn confirmation_footer(language: UiLanguage) -> [Line<'static>; 3] {
     ]
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

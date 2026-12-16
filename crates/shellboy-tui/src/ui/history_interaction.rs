@@ -1,6 +1,7 @@
 //! Ephemeral conversation focus and bounded explicit tool previews. No I/O.
 use super::*;
 use crate::ui_action::UiAction;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
 use history_items::{ItemRegion, Preview};
@@ -757,6 +758,7 @@ pub(super) fn highlight<H: Host>(
     frame.buffer_mut().set_style(row, palette.history_focus());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1685,6 +1687,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod heading_focus_tests {
     use super::*;
@@ -1782,6 +1785,7 @@ mod heading_focus_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod description_original_identity_tests {
     use super::*;

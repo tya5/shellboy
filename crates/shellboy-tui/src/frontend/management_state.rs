@@ -169,6 +169,7 @@ impl Management {
         self.wait_cancel = CancellationToken::new();
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

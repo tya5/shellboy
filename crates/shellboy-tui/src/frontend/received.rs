@@ -68,6 +68,7 @@ pub(super) async fn list<H: Host>(
     list::read(owner, language, thread, cursor).await
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

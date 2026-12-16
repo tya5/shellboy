@@ -2,6 +2,7 @@
 use super::history_reader::ClientPageCursor;
 use crate::i18n;
 use crate::presentation::{self, PresentationField};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui::test_host::{TestError, TestHost};
 use crate::ui_update::UiUpdate;
@@ -172,6 +173,7 @@ fn heap_bytes(value: &Value) -> usize {
         _ => 0,
     })
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn report(value: Value, budget: usize) -> Report {
     report_in::<TestHost>(UiLanguage::Ja, value, budget)
@@ -532,6 +534,7 @@ fn work_report(language: UiLanguage, safe: Value, budget: usize) -> Report {
 }
 
 /// Human-only saved reference targets; no new Core operation or CLI parser.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn follow_target(
     value: &Value,
@@ -595,6 +598,7 @@ pub(super) fn follow_target_in<H: crate::host::Host>(
 }
 
 /// Resolve only explicit saved identifiers and read commands; never execute mutations from a view.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn follow(
     value: &Value,
@@ -793,6 +797,7 @@ fn tree(
         _ => emit(&format!("{label}: {value}\n")),
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn index_preview_text(value: &Value) -> String {
     index_preview_text_in(UiLanguage::Ja, value)
@@ -851,6 +856,7 @@ fn index_preview_text_in(language: UiLanguage, value: &Value) -> String {
     );
     lines.join("\n")
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn index_preview_captured_text(
     value: &Value,
@@ -874,6 +880,7 @@ pub(super) fn index_preview_captured_text_in(
         ),
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn preview_text(value: &Value) -> String {
     let mut text = String::new();
@@ -982,6 +989,7 @@ pub(super) fn detail_page<H: crate::host::Host>(
     ))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1349,6 +1357,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod recovery_hint_tests {
     use super::*;
@@ -1372,6 +1381,7 @@ mod recovery_hint_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod attachment_reference_tests {
     use super::*;
@@ -1445,6 +1455,7 @@ mod attachment_reference_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod saved_review_field_tests {
     use super::*;
@@ -1509,6 +1520,7 @@ mod saved_review_field_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod content_filter_tests {
     use super::*;
@@ -1566,6 +1578,7 @@ mod content_filter_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod opaque_filter_string_tests {
     use super::*;
@@ -1606,6 +1619,7 @@ mod opaque_filter_string_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod completion_review_tests {
     use super::*;
@@ -1646,6 +1660,7 @@ mod completion_review_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod index_recovery_reason_tests {
     use super::*;

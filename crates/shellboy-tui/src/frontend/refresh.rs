@@ -727,6 +727,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
     }=>{}}
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

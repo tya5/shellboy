@@ -26,6 +26,7 @@ fn state() -> UiState<TestHost> {
 fn key(ui: &mut UiState<TestHost>, code: KeyCode) {
     ui.event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn help_page_uses_current_resize_before_any_draw() {
     let mut ui = state();
@@ -42,6 +43,7 @@ fn help_page_uses_current_resize_before_any_draw() {
     key(&mut ui, KeyCode::PageUp);
     assert_eq!(ui.help_scroll, 32);
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn reader_page_is_owned_by_current_popup_not_the_last_drawn_popup() {
     let mut ui = state();
@@ -76,6 +78,7 @@ fn reader_page_is_owned_by_current_popup_not_the_last_drawn_popup() {
         "hidden reader stays unchanged"
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn confirmation_measures_the_actual_wide_popup_and_keeps_footer_fixed_when_small() {
     for (width, height) in [(120, 40), (200, 45), (35, 18), (8, 5)] {
@@ -135,6 +138,7 @@ fn confirmation_measures_the_actual_wide_popup_and_keeps_footer_fixed_when_small
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn confirmation_line_measurement_includes_the_reserved_scrollbar_column() {
     let source = "a".repeat(321); // Fits exactly three 107-cell rows.

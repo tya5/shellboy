@@ -35,10 +35,12 @@ pub fn terminal_width_observation() -> Option<u8> {
         _ => None,
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(any(test, feature = "width-test-support"))]
 pub fn set_terminal_width(value: Option<u8>) {
     OVERRIDE.with(|v| v.set(value.filter(|v| *v == 1 || *v == 2).unwrap_or(3)));
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(any(test, feature = "width-test-support"))]
 pub fn clear_terminal_width() {
     OVERRIDE.with(|v| v.set(0));
@@ -46,6 +48,7 @@ pub fn clear_terminal_width() {
 
 pub trait UnicodeWidthStr {
     fn width(&self) -> usize;
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(any(test, feature = "width-test-support"))]
     fn width_cjk(&self) -> usize;
 }
@@ -83,12 +86,14 @@ impl UnicodeWidthStr for str {
             ordinary
         }
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(any(test, feature = "width-test-support"))]
     fn width_cjk(&self) -> usize {
         UpstreamWidth::width_cjk(self)
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(any(test, feature = "width-test-support"))]
 pub fn is_emoji_variation_base(c: char) -> bool {
     use unicode_properties::UnicodeEmoji;
@@ -236,6 +241,7 @@ pub mod glyphs {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

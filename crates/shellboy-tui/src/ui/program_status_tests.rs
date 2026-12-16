@@ -26,6 +26,7 @@ fn snapshot(selected: Option<&str>) -> Snapshot {
         }],
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn only_matching_visible_snapshot_acknowledges_completion_and_off_stays_off() {
     let mut ui = UiState::<TestHost>::new(
@@ -79,6 +80,7 @@ impl Write for Capture {
         Ok(())
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn program_reports_surround_cell_frames_and_shell_osc_never_becomes_a_record() {
     use ratatui::{

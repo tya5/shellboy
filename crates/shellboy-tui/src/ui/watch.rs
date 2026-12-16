@@ -747,6 +747,7 @@ impl WatchState {
     pub fn seen_completions(&self) -> Vec<CompletionIdentity> {
         self.seen.keys().cloned().collect()
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub fn seen_history_limited(&self) -> bool {
         self.seen_overflow
@@ -1139,6 +1140,7 @@ fn is_terminal(phase: ActivityPhase) -> bool {
             | ActivityPhase::Recovery
     )
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn transition_label(
     phase: ActivityPhase,
@@ -1325,6 +1327,7 @@ impl DescendantView {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     fn japanese_watch() -> WatchState {
@@ -1365,6 +1368,11 @@ mod tests {
             revisit: None,
         }
     }
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies saved work and transition samples to the synchronous watch view"
+    )]
     fn output_detail(id: &str, age: u64) -> PreparedWatchDetail {
         let mut facts = detail(id, id, None, ActivityPhase::Tools);
         facts.work = Some(LiveWorkSnapshot {
@@ -1393,6 +1401,11 @@ mod tests {
         facts.prepare_in(UiLanguage::Ja)
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies saved work and transition samples to the synchronous watch view"
+    )]
     fn detail_preview_preserves_saved_age_and_unavailable_labels() {
         let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:03Z")
             .unwrap()
@@ -1427,6 +1440,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies saved work and transition samples to the synchronous watch view"
+    )]
     fn stopped_rows_name_saved_interruption_only() {
         let mut state = japanese_watch();
         let mut restarted = summary("restarted", ActivityPhase::Stopped);
@@ -1494,6 +1512,11 @@ mod tests {
         assert_eq!(state.ordered_ids(), ["t"], "read completions stay listed");
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies saved work and transition samples to the synchronous watch view"
+    )]
     fn visible_clocks_distinguish_saved_transition_from_observed_age_and_are_bounded() {
         let at = Instant::now();
         let observed = WatchAge {
@@ -1535,6 +1558,11 @@ mod tests {
         );
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies saved work and transition samples to the synchronous watch view"
+    )]
     fn transition_times_are_local_dated_when_not_today_and_never_run_on() {
         use chrono::{FixedOffset, TimeZone, Utc};
         let jst = FixedOffset::east_opt(9 * 3600).unwrap();
@@ -1560,6 +1588,11 @@ mod tests {
         );
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies saved work and transition samples to the synchronous watch view"
+    )]
     fn terminal_rows_stay_fixed_and_cause_no_clock_redraws_while_running_rows_roll_up() {
         let at = Instant::now();
         let saved = |secs| WatchAge {
@@ -1717,6 +1750,11 @@ mod tests {
         assert!(!state.limited());
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies saved work and transition samples to the synchronous watch view"
+    )]
     fn work_ages_use_oldest_elapsed_latest_output_and_only_visible_one_second_ticks() {
         let at = Instant::now();
         let mut facts = detail("t", "t", None, ActivityPhase::Tools);
@@ -1894,6 +1932,11 @@ mod tests {
         assert!(row.secondary.contains("2 pending messages"));
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies saved work and transition samples to the synchronous watch view"
+    )]
     fn translated_clocks_preserve_age_origins_and_raw_recovery_reason() {
         let now = Instant::now();
         let age = WatchAge {

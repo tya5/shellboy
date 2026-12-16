@@ -871,6 +871,7 @@ pub(crate) fn parse_utf8_char(buffer: &[u8]) -> io::Result<Option<char>> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use crossterm::event::{KeyEventState, KeyModifiers, MouseButton, MouseEvent};

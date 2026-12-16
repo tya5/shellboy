@@ -1,8 +1,10 @@
 //! Pure projection of the current conversation into bounded screen chrome.
 use super::ThreadView;
 use crate::ui::text_width::{UnicodeWidthStr, glyphs};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_action::UiAction;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
 use crate::welcome::fit;
@@ -160,6 +162,7 @@ fn frozen_header_label(
     fit(&label, usize::from(width), false)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn header<H: crate::host::Host>(view: &ThreadView<H>, width: u16, selection: bool) -> String {
     header_line(
@@ -471,6 +474,7 @@ pub(super) fn welcome<H: crate::host::Host>(
     .lines(palette, width, height)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,6 +495,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies footer layout and snapshot timestamps as fixture data"
+    )]
     fn index_pause_and_automatic_compaction_coexist_in_the_footer() {
         use crate::ui::UiState;
         use shellboy_protocol::activity::ActivityPhase;
@@ -1191,6 +1200,11 @@ mod tests {
         }
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies footer layout and snapshot timestamps as fixture data"
+    )]
     fn narrow_main_screen_keeps_phase_and_minimum_input_history_areas() {
         for (width, height) in [(35, 12), (60, 20), (120, 40)] {
             let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/synthetic"));
@@ -1219,6 +1233,11 @@ mod tests {
         }
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies footer layout and snapshot timestamps as fixture data"
+    )]
     fn long_titles_preserve_state_and_model_and_short_titles_leave_a_path_suffix() {
         let mut ui =
             UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/workspace/project"));
@@ -1347,6 +1366,11 @@ mod tests {
         );
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies footer layout and snapshot timestamps as fixture data"
+    )]
     fn descendant_count_stays_visible_when_other_footer_facts_fill_the_row() {
         let config = Facts {
             language: shellboy_protocol::startup::UiLanguage::Ja,
@@ -1396,6 +1420,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod context_bar_tests {
     use super::*;
@@ -1503,6 +1528,7 @@ mod context_bar_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod terminal_time_tests {
     use super::*;
@@ -1562,6 +1588,7 @@ mod terminal_time_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod context_wait_footer_tests {
     use super::*;

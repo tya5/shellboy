@@ -130,6 +130,7 @@ impl<E: Send, F: Send> UpdateTarget<E, F> for BufferedUpdates<E, F> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +151,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies the output marker timestamp carried as data under delivery pressure"
+    )]
     fn live_display_pressure_coalesces_without_consuming_critical_delivery_slots() {
         let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
         tx.send(UiUpdate::RecoveryBell).unwrap();

@@ -184,6 +184,7 @@ impl Browser {
         self.detail_dirty.clear();
         self.inflight = None;
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn observe(
         &mut self,
@@ -304,6 +305,7 @@ impl Browser {
         }
         Ok(())
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn begin_page(
         &mut self,
@@ -437,6 +439,7 @@ impl Browser {
         }
         self.dirty.insert(id.into());
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn request_resync(&mut self, reason: &str) {
         self.request_resync_with_english(reason, None);
@@ -547,6 +550,18 @@ impl Browser {
 }
 
 #[cfg(test)]
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Browser tests supply an origin and drive request boundaries by explicit schedule offsets"
+)]
+fn browser_test_origin() -> Instant {
+    Instant::now()
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -554,7 +569,7 @@ mod tests {
         let mut cadence = Cadence::default();
         let mut browser = Browser::default();
         let mut descendants = lineage_observer::Observer::default();
-        let at = Instant::now();
+        let at = browser_test_origin();
         browser
             .observe(1, String::new(), Some("browser".into()), true)
             .unwrap();
@@ -603,15 +618,15 @@ mod tests {
         browser
             .observe(1, "".into(), Some("selected".into()), true)
             .unwrap();
-        let now = tokio::time::Instant::now();
+        let now = browser_test_origin();
         let previous = browser.take(now).unwrap();
         browser.changed("selected");
         assert!(
-            browser.deadline(Instant::now()).is_none(),
+            browser.deadline(now).is_none(),
             "the inflight read owns the ticket"
         );
         assert!(browser.complete(&previous));
-        assert!(browser.deadline(Instant::now()).is_some());
+        assert!(browser.deadline(now).is_some());
         let next = browser.take(now + PERIOD).unwrap();
         assert_eq!(next.selected.as_deref(), Some("selected"));
         assert_eq!(next.ids, ["selected"]);
@@ -620,13 +635,13 @@ mod tests {
     #[test]
     fn coalesces_exact_ids_and_keeps_one_flight_with_a_global_start_deadline() {
         let mut browser = Browser::default();
+        let now = browser_test_origin();
         browser.changed("hidden");
-        assert!(browser.deadline(Instant::now()).is_none());
+        assert!(browser.deadline(now).is_none());
         browser.observe(1, "".into(), None, true).unwrap();
         for _ in 0..100 {
             browser.changed("changed");
         }
-        let now = tokio::time::Instant::now();
         let ticket = browser.take(now).unwrap();
         assert_eq!(ticket.ids, vec!["changed"]);
         browser.changed("next");
@@ -659,14 +674,14 @@ mod tests {
         browser
             .observe(3, "".into(), Some("selected".into()), true)
             .unwrap();
-        let now = tokio::time::Instant::now();
+        let now = browser_test_origin();
         let running = browser.take(now).unwrap();
         browser
             .observe(3, "".into(), Some("selected".into()), false)
             .unwrap();
         browser.changed("unloaded-addition");
         assert!(running.stop.is_cancelled() && !browser.complete(&running));
-        assert!(browser.deadline(Instant::now()).is_none() && browser.take(now + PERIOD).is_none());
+        assert!(browser.deadline(now).is_none() && browser.take(now + PERIOD).is_none());
         browser
             .observe(3, "".into(), Some("selected".into()), true)
             .unwrap();
@@ -705,7 +720,7 @@ mod tests {
         }
         assert_eq!(browser.dirty.len(), 128);
         browser.changed("overflow");
-        assert!(browser.deadline(Instant::now()).is_none() && browser.dirty.is_empty());
+        assert!(browser.deadline(browser_test_origin()).is_none() && browser.dirty.is_empty());
         assert_eq!(browser.take_resync().unwrap().0, 7);
         assert!(browser.take_resync().is_none());
         browser.observe(6, "old".into(), None, true).unwrap();
@@ -713,6 +728,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod watch_tests {
     use super::*;
@@ -736,7 +752,7 @@ mod watch_tests {
         let mut browser = Browser::default();
         observe(&mut browser, &["first"], &["parent"]);
         browser.changed("metadata");
-        let now = tokio::time::Instant::now();
+        let now = browser_test_origin();
         let old = browser.take(now).unwrap();
         assert_eq!(old.detail_ids, ["first"]);
         observe(&mut browser, &["second"], &["other-parent"]);
@@ -765,7 +781,7 @@ mod watch_tests {
     fn global_watch_admits_dirty_ids_independent_of_the_visible_rows() {
         let mut browser = Browser::default();
         observe(&mut browser, &["child"], &["parent"]);
-        let now = Instant::now();
+        let now = browser_test_origin();
         let initial = browser.take(now).unwrap();
         assert!(browser.complete(&initial));
         let changed = [
@@ -791,7 +807,7 @@ mod watch_tests {
             scope.known.insert(format!("t{i}"), 1);
         }
         browser.changed("t42");
-        let now = tokio::time::Instant::now();
+        let now = browser_test_origin();
         let ticket = browser.take(now).unwrap();
         assert_eq!(ticket.ids, ["t42"]);
         browser.complete(&ticket);
@@ -817,6 +833,10 @@ mod watch_tests {
             Some((true, vec!["child".into()]))
         );
     }
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Passes the supplied observation timestamp as shell-detail fixture data"
+    )]
     fn shell_detail(
         thread: &str,
         execution: &str,
@@ -876,8 +896,8 @@ mod watch_tests {
         };
         let mut browser = Browser::default();
         observe(&mut browser, &["a", "b"], &[]);
-        let now = tokio::time::Instant::now();
-        let at = std::time::Instant::now();
+        let now = browser_test_origin();
+        let at = now.into_std();
         let ticket = browser.take(now).unwrap();
         browser.complete(&ticket);
         browser.accept_details(

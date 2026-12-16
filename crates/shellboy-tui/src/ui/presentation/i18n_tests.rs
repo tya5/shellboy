@@ -71,6 +71,7 @@ fn recovery(ui: &mut UiState<TestHost>) {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn conversation_screen_bilingual() {
     crate::ui::i18n::verify_screen(conversation, |lang| match lang {
@@ -78,12 +79,14 @@ fn conversation_screen_bilingual() {
         UiLanguage::Ja => &["推論", "折りたたみ /reasoning", "Synthetic answer"],
     });
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn tool_screen_bilingual() {
     crate::ui::i18n::verify_screen(tool, |lang| match lang {
         UiLanguage::En | UiLanguage::Ja => &["printf fixture", "exit 7"],
     });
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn recovery_screen_bilingual() {
     crate::ui::i18n::verify_screen(recovery, |lang| match lang {
@@ -94,6 +97,7 @@ fn recovery_screen_bilingual() {
         UiLanguage::Ja => &["前回の中断記録", "自動での再実行はしません"],
     });
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn source_provider_error_and_protocol_are_not_translated() {
     let source = "推論 🙂 e\u{301} /retry Failed 状態変更 https://example.test/全文";
@@ -122,6 +126,7 @@ fn source_provider_error_and_protocol_are_not_translated() {
     assert_eq!(payload, original);
     assert!(serialized.get("ui_messages").is_none());
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn provenance_is_bounded_with_all_other_metadata_and_does_not_change_original() {
     let saved = json!({"kind":"previous_instance_interrupted","change":{"result_uncertain":true,"automatic_replay":false,"runs":{"count":1}}});
@@ -142,6 +147,7 @@ fn provenance_is_bounded_with_all_other_metadata_and_does_not_change_original() 
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn generated_tool_failure_reason_is_localized_but_unknown_provider_text_is_verbatim() {
     use crate::presentation::{ToolPresentation, ToolReasonKind};
@@ -160,6 +166,7 @@ fn generated_tool_failure_reason_is_localized_but_unknown_provider_text_is_verba
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn displayed_values_clip_on_graphemes_in_terminal_cells_without_changing_source() {
     use crate::presentation::messages::display_value;
@@ -192,6 +199,7 @@ fn test_recovery_lines(
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
     for language in [UiLanguage::En, UiLanguage::Ja] {
@@ -220,6 +228,7 @@ fn recovery_keeps_unique_saved_guidance_after_typed_facts() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn recovery_detail_localizes_only_generated_facts() {
     use crate::activity_model::{
@@ -295,6 +304,7 @@ fn recovery_detail_localizes_only_generated_facts() {
     assert!(shown.contains("Provider response: use the supplied reset time"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn quiet_event_title_retains_changed_values_and_failure_facts_in_both_languages() {
     let saved = json!({"kind":"model_changed","change":{"before":{"model":"old-model"},"after":{"model":"new-model"}},"payload":{"state":"failed","output_complete":false}});
@@ -315,6 +325,11 @@ fn quiet_event_title_retains_changed_values_and_failure_facts_in_both_languages(
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies snapshot and frame times for synchronous rendering and localization"
+)]
 fn recovery_banner(ui: &mut UiState<TestHost>) {
     history(ui, Vec::new());
     ui.apply(UiUpdate::Activity {
@@ -350,6 +365,7 @@ fn recovery_banner(ui: &mut UiState<TestHost>) {
         },
     });
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn recovery_reason_and_actions_are_drawn_on_a_short_narrow_terminal() {
     for language in [UiLanguage::En, UiLanguage::Ja] {
@@ -386,6 +402,7 @@ fn recovery_reason_and_actions_are_drawn_on_a_short_narrow_terminal() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn post_enrichment_bounder_drops_translation_before_changing_canonical_projection() {
     use crate::presentation::messages::Message;
@@ -421,6 +438,7 @@ fn post_enrichment_bounder_drops_translation_before_changing_canonical_projectio
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn canonical_only_post_enrichment_pressure_still_runs_the_existing_bounder() {
     use crate::presentation::{NodePresentation, PresentationField};
@@ -438,6 +456,7 @@ fn canonical_only_post_enrichment_pressure_still_runs_the_existing_bounder() {
     assert!(value.metadata_limited && value.details_omitted);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn saved_removed_child_event_uses_generic_caption_in_both_languages() {
     let saved = json!({"kind":"child_run_ended","payload":{"thread_id":"child"}});
@@ -446,6 +465,7 @@ fn saved_removed_child_event_uses_generic_caption_in_both_languages() {
     assert_eq!(label(UiLanguage::Ja, &value), "その他の状態変更");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn typed_current_notice_caption_preserves_raw_command_and_title_in_both_languages() {
     use crate::presentation::messages::{Message, Text};
@@ -531,6 +551,7 @@ fn source_error_after_enter(ui: &mut UiState<TestHost>) {
     assert!(ui.view().operation_notice.is_some());
     assert!(ui.details.is_none());
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn typed_source_error_after_enter_is_visible_on_the_actual_bilingual_screen() {
     crate::ui::i18n::verify_screen(source_error_after_enter, |lang| match lang {
@@ -539,6 +560,11 @@ fn typed_source_error_after_enter_is_visible_on_the_actual_bilingual_screen() {
     });
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies snapshot and frame times for synchronous rendering and localization"
+)]
 fn activity_fixture(
     ui: &mut UiState<TestHost>,
     phase: shellboy_protocol::activity::ActivityPhase,
@@ -637,6 +663,7 @@ fn receiving(ui: &mut UiState<TestHost>) {
         false,
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn preparing_run_footer_screen_bilingual() {
     crate::ui::i18n::verify_screen(preparing, |lang| match lang {
@@ -644,6 +671,7 @@ fn preparing_run_footer_screen_bilingual() {
         UiLanguage::Ja => &["準備中", "観測"],
     });
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn retry_run_footer_keeps_billing_consequence_on_bilingual_screen() {
     crate::ui::i18n::verify_screen(automatic_retry, |lang| match lang {
@@ -651,6 +679,7 @@ fn retry_run_footer_keeps_billing_consequence_on_bilingual_screen() {
         UiLanguage::Ja => &["再送は重複課金の可能性"],
     });
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn context_wait_run_footer_screen_bilingual() {
     crate::ui::i18n::verify_screen(context_wait, |lang| match lang {
@@ -658,6 +687,7 @@ fn context_wait_run_footer_screen_bilingual() {
         UiLanguage::Ja => &["会話要約の完了待ち"],
     });
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn quota_run_footer_keeps_manual_retry_and_reset_on_bilingual_screen() {
     crate::ui::i18n::verify_screen(quota_wait, |lang| match lang {
@@ -665,6 +695,7 @@ fn quota_run_footer_keeps_manual_retry_and_reset_on_bilingual_screen() {
         UiLanguage::Ja => &["使用量上限", "UTC", "明示的に再試行", "/model"],
     });
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn receiving_run_footer_screen_bilingual() {
     crate::ui::i18n::verify_screen(receiving, |lang| match lang {
@@ -682,6 +713,7 @@ fn quota_and_retry(ui: &mut UiState<TestHost>) {
         true,
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn simultaneous_quota_and_retry_keep_both_critical_facts_visible_bilingually() {
     crate::ui::i18n::verify_screen(quota_and_retry, |lang| match lang {
@@ -697,6 +729,7 @@ fn index_pause_with_saved_time(ui: &mut UiState<TestHost>) {
         vec![node("event", "pause", json!({"text":value.to_string()}))],
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn index_pause_keeps_saved_timestamp_reason_and_retry_binding_bilingually() {
     crate::ui::i18n::verify_screen(index_pause_with_saved_time, |_| {
@@ -735,6 +768,7 @@ fn resumed_saved_failures(ui: &mut UiState<TestHost>) {
     }
     history(ui, vec![value]);
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn resumed_saved_failure_count_and_raw_reason_survive_provenance_in_both_languages() {
     crate::ui::i18n::verify_screen(resumed_saved_failures, |language| match language {
@@ -743,6 +777,7 @@ fn resumed_saved_failure_count_and_raw_reason_survive_provenance_in_both_languag
     });
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn content_filter_banner_keeps_provider_category_and_recovery_actions_in_both_languages() {
     let facts = FilterFacts {

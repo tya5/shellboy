@@ -1,6 +1,7 @@
 use super::rows::*;
 use crate::text_width::UnicodeWidthStr;
 use crate::theme;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn outside_window_notice_has_language_specific_copy() {
     assert!(
@@ -10,6 +11,7 @@ fn outside_window_notice_has_language_specific_copy() {
     let english = notice_source_outside_window(shellboy_protocol::startup::UiLanguage::En);
     assert!(english.contains("Original tool row") && english.is_ascii());
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn row_kind_labels_follow_ui_language_without_changing_marks_or_order() {
     use shellboy_protocol::startup::UiLanguage;
@@ -23,6 +25,7 @@ fn row_kind_labels_follow_ui_language_without_changing_marks_or_order() {
         assert_eq!(kind.mark(), mark, "{kind:?}");
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn marks_are_one_column_even_with_cjk_width_rules() {
     for kind in RowKind::ALL {
@@ -56,6 +59,7 @@ fn marks_are_one_column_even_with_cjk_width_rules() {
     }
     assert_ne!(RowKind::Notice.mark(), RowKind::Parent.mark());
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn metadata_is_muted_except_attention_and_unchanged_without_color() {
     use shellboy_protocol::startup::PaletteMode;
@@ -73,6 +77,7 @@ fn metadata_is_muted_except_attention_and_unchanged_without_color() {
         }
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn dense_tools_and_unlike_boundaries_share_one_rule() {
     assert!(!blank_between(RowGroup::Tool, RowGroup::Tool));
