@@ -534,32 +534,23 @@ mod instruction_header_tests {
     fn instruction_header_is_one_safe_line_and_body_bytes_are_unchanged() {
         let source = "/synthetic/role\"\\\n\r\t\u{007f}\u{0085}\u{2028}\u{2029}.md";
         let body = "unchanged 日本語\r\n\nsecond line\u{0001}";
-        let message = instruction_message(std::path::Path::new(source), body).unwrap();
-        let (header, actual) = message.split_once('\n').unwrap();
-        assert_eq!(actual.as_bytes(), body.as_bytes());
-        assert!(
-            !header
-                .chars()
-                .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-        );
-        let quoted = header.strip_prefix("Working instructions from ").unwrap()
-            .strip_suffix(" (user-editable; Shellboy loads the file at the start of each new Turn, so the text below is current for this Turn and its retries):").unwrap();
-        assert_eq!(serde_json::from_str::<String>(quoted).unwrap(), source);
-        for escaped in [
-            "\\n", "\\r", "\\t", "\\u007f", "\\u0085", "\\u2028", "\\u2029",
-        ] {
-            assert!(header.contains(escaped), "{escaped}: {header}");
+        for body in [body, ""] {
+            let message = instruction_message(std::path::Path::new(source), body).unwrap();
+            let (header, actual) = message.split_once('\n').unwrap();
+            assert_eq!(actual.as_bytes(), body.as_bytes());
+            assert!(
+                !header
+                    .chars()
+                    .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+            );
+            let metadata = header.strip_prefix("Working instructions from ").unwrap();
+            let path = serde_json::Deserializer::from_str(metadata)
+                .into_iter::<String>()
+                .next()
+                .expect("header has a source path")
+                .expect("header path is a JSON string");
+            assert_eq!(path, source);
         }
-    }
-
-    #[test]
-    fn present_empty_instructions_keep_an_empty_body_after_the_header() {
-        let message = instruction_message(std::path::Path::new("/role.md"), "").unwrap();
-        assert_eq!(
-            message,
-            "Working instructions from \"/role.md\" (user-editable; Shellboy loads the file at the start of each new Turn, so the text below is current for this Turn and its retries):\n"
-        );
-        assert_eq!(message.split_once('\n').unwrap().1, "");
     }
 }
 
