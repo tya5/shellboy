@@ -918,6 +918,7 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
         include_reasoning_activity: false,
         include_output: true,
         history_thread_ids: vec![],
+        outputs_thread_ids: Vec::new(),
         history_display: false,
         named_request_recipient: None,
         named_request_fence: None,

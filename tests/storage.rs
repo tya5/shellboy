@@ -393,7 +393,9 @@ async fn owner_guard_outlives_all_callers_until_actual_writer_close() {
     }
     impl Drop for Guard {
         fn drop(&mut self) {
-            drop(self.file.take());
+            let file = self.file.take().unwrap();
+            fs2::FileExt::unlock(&file).unwrap();
+            drop(file);
             let _ = self.released.take().unwrap().send(());
         }
     }
