@@ -2433,10 +2433,10 @@ mod failure_tests {
             let reply = control
                 .request(Request::new(
                     id.clone(),
-                    Command::AttachmentAdd(AttachmentAddArgs {
+                    Command::AttachmentAdd(crate::protocol::AttachmentAddArgs {
                         thread_id: Some("t".into()),
                         paths: vec!["not-read".into()],
-                        kind: AttachmentKind::File,
+                        kind: crate::protocol::AttachmentKind::File,
                     }),
                 ))
                 .await;

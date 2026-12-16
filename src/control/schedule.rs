@@ -249,7 +249,7 @@ async fn spawn_reserved(control: &Arc<Control>, shell: DueShell) -> Result<(), A
         }
         Ok((false, _)) => {}
         Err(error) if error.is_scopable_sqlite() => {
-            return settle_failed_spawn(control, shell, error, None).await;
+            return settle_failed_spawn(control, shell.id, &shell.thread, error, None).await;
         }
         Err(error) => return Err(error),
     }
@@ -302,7 +302,8 @@ async fn spawn_reserved(control: &Arc<Control>, shell: DueShell) -> Result<(), A
                 Some(publication) => publication.retire(control).await,
                 None => None,
             };
-            return settle_failed_spawn(control, shell, error, settlement_detail).await;
+            return settle_failed_spawn(control, shell.id, &shell.thread, error, settlement_detail)
+                .await;
         }
     }
     Ok(())
@@ -310,7 +311,8 @@ async fn spawn_reserved(control: &Arc<Control>, shell: DueShell) -> Result<(), A
 
 async fn settle_failed_spawn(
     control: &Arc<Control>,
-    shell: DueShell,
+    execution: String,
+    thread: &str,
     error: ApiError,
     settlement_detail: Option<shellboy_protocol::shell_reply::ShellSettlementDetail>,
 ) -> Result<(), ApiError> {
@@ -326,32 +328,32 @@ async fn settle_failed_spawn(
         .database
         .call(move |db| {
             let tx = db.transaction()?;
-            let service = service_settlement(&tx, &shell.id)?;
+            let service = service_settlement(&tx, &execution)?;
             let mut effects = None;
             let at = super::state::now();
             let changed = if shutdown {
-                record_shell_stop(&tx, &shell.id, ShellStopIntent::OwnerShutdown)?;
-                super::state::cancel_shell_spawn(&tx, &shell.id, &at)? != 0
+                record_shell_stop(&tx, &execution, ShellStopIntent::OwnerShutdown)?;
+                super::state::cancel_shell_spawn(&tx, &execution, &at)? != 0
             } else {
-                super::state::fail_shell_spawn(&tx, &shell.id, &at, &saved_error)? != 0
+                super::state::fail_shell_spawn(&tx, &execution, &at, &saved_error)? != 0
             };
             if changed {
                 if let Some(detail) = settlement_detail {
-                    tx.execute("UPDATE shell_execution SET shell_json=json_set(shell_json,'$.completion.settlement_detail',json(?2)) WHERE id=?1", params![shell.id, serde_json::json!(detail).to_string()])?;
+                    tx.execute("UPDATE shell_execution SET shell_json=json_set(shell_json,'$.completion.settlement_detail',json(?2)) WHERE id=?1", params![execution, serde_json::json!(detail).to_string()])?;
                 }
                 if service.is_none() {
-                    effects = refused_oneshot_notice(&store, &tx, &shell.id, &saved_error)?;
+                    effects = refused_oneshot_notice(&store, &tx, &execution, &saved_error)?;
                 }
-                retire_oneshot(&tx, &shell.id)?;
+                retire_oneshot(&tx, &execution)?;
                 if let Some(service) = service.filter(|_| !shutdown) {
-                    effects = service.finish(&store, &tx, &shell.id, Some(&saved_error))?;
+                    effects = service.finish(&store, &tx, &execution, Some(&saved_error))?;
                 }
             }
             tx.commit()?;
             if changed {
                 if let Some(effects) = &effects { store.publish_committed_effects(db, effects); }
                 wakes.publish(
-                    super::wait::wakes::Key::shell_terminal(shell.id)
+                    super::wait::wakes::Key::shell_terminal(execution)
                         .into_iter()
                         .chain(
                             effects
@@ -365,7 +367,7 @@ async fn settle_failed_spawn(
         .await
         .map_err(super::storage_error)?;
     control.apply_effects(effects).await;
-    control.changed(&shell.thread);
+    control.changed(thread);
     Ok(())
 }
 
