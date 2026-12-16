@@ -1,7 +1,5 @@
 //! Receipt budget and retention on the existing serialized DB connection.
-use crate::protocol::{
-    ApiError, Command, ErrorCode, MAX_FRAME_BYTES, MAX_OPAQUE_TOKEN_BYTES, Request, Response,
-};
+use crate::protocol::{ApiError, Command, ErrorCode, MAX_FRAME_BYTES, Request, Response};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
@@ -131,15 +129,8 @@ impl OperationEpoch {
     pub fn mint(&self) -> String {
         mint_operation_id(&self.current())
     }
-    /// Validate only after checking for a saved operation, which can predate the size bound.
+    /// Check the current epoch only for a new receipt, not for a replay.
     pub(super) fn validate_new(&self, operation_id: &str, stale: &str) -> Result<()> {
-        if operation_id.len() > MAX_OPAQUE_TOKEN_BYTES {
-            return Err(ApiError::new(
-                ErrorCode::InvalidArgument,
-                format!("operation_id exceeds {MAX_OPAQUE_TOKEN_BYTES} bytes"),
-            )
-            .details(json!({"field":"operation_id","limit_bytes":MAX_OPAQUE_TOKEN_BYTES})));
-        }
         if !operation_id
             .split_once(':')
             .is_some_and(|(prefix, nonce)| prefix == self.current() && !nonce.is_empty())

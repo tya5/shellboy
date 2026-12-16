@@ -1324,6 +1324,20 @@ fn saved_selection(
     })
 }
 
+pub(crate) fn output_orders(
+    db: &Connection,
+    thread: &str,
+    ids: &std::collections::BTreeSet<String>,
+) -> rusqlite::Result<std::collections::BTreeMap<String, i64>> {
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let keys = serde_json::to_string(ids).expect("attachment keys serialize");
+    let mut stmt = db.prepare("SELECT s.attachment_id,s.selected_order FROM json_each(?2) q CROSS JOIN attachment_selection s ON s.thread_id=?1 AND s.attachment_id=q.value")?;
+    stmt.query_map(params![thread, keys], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+}
+
 pub(crate) fn output_items(
     db: &Connection,
     thread: &str,
@@ -2258,7 +2272,6 @@ impl AttachmentService {
                             .collect::<Result<Vec<_>, _>>()?;
                         let (mut total, mut protected, mut marked) = (total, 0u64, Vec::new());
                         let mut changed_paths = std::collections::HashSet::new();
-                        let mut change_ids = Vec::new();
                         for (id, path, state, size, created, pinned) in &rows {
                             if *pinned {
                                 protected += *size as u64;
@@ -2272,18 +2285,13 @@ impl AttachmentService {
                                 if state == "ready" {
                                     total = total.saturating_sub(*size as u64);
                                 }
-                                if state != "deleting" || tx.query_row("SELECT deleted_reason IS NULL FROM managed_file WHERE id=?1", [id], |r| r.get::<_, bool>(0))? {
-                                    changed_paths.insert(path.clone());
-                                    change_ids.push(id);
-                                }
+                                let changed = tx.query_row("UPDATE managed_file SET state='deleting',deleted_reason=COALESCE(deleted_reason,'clipboard retention') WHERE id=?1 AND (state IN ('ready','failed') OR (state='deleting' AND deleted_reason IS NULL)) RETURNING absolute_path", [id], |r| r.get::<_, String>(0)).optional()?;
+                                changed_paths.extend(changed);
                                 marked.push((id.clone(), PathBuf::from(path)));
                             }
                         }
                         let effects = signal.as_ref().filter(|_| !changed_paths.is_empty())
                             .map(|clock| clock.retained_outputs(&tx, &changed_paths)).transpose()?;
-                        for id in change_ids {
-                            tx.execute("UPDATE managed_file SET state='deleting',deleted_reason=COALESCE(deleted_reason,'clipboard retention') WHERE id=?1", [id])?;
-                        }
                         tx.commit()?;
                         if let (Some(signal), Some(effects)) = (signal, effects) {
                             signal.publish_outputs(db, &effects);
@@ -2339,7 +2347,6 @@ impl AttachmentService {
             }
         }
         for (id, path) in candidates {
-            let saved_path = path.to_string_lossy().into_owned();
             let owned = self.data_dir.join("managed").join("clipboard");
             let filename = path.file_name().and_then(|s| s.to_str());
             if path.parent() != Some(owned.as_path())
@@ -2379,13 +2386,11 @@ impl AttachmentService {
                     let signal = availability_changed.clone();
                     // Unlink already tolerates NotFound, so a deferred mark is
                     // retried by the next pass from the saved `deleting` row.
-                    let path = saved_path;
                     let marked = requester.unit(ONE_ROW, move|db, _|{
                         let tx = db.transaction()?;
-                        let changing = tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_file WHERE id=?1 AND state='deleting')", [&row], |r| r.get::<_, bool>(0))?;
-                        let effects = signal.as_ref().filter(|_| changing)
-                            .map(|clock| clock.retained_outputs(&tx, &std::collections::HashSet::from([path]))).transpose()?;
-                        if changing { tx.execute("UPDATE managed_file SET state='deleted' WHERE id=?1 AND state='deleting'", [row])?; }
+                        let path = tx.query_row("UPDATE managed_file SET state='deleted' WHERE id=?1 AND state='deleting' RETURNING absolute_path", [row], |r| r.get::<_, String>(0)).optional()?;
+                        let effects = signal.as_ref().zip(path)
+                            .map(|(clock, path)| clock.retained_outputs(&tx, &std::collections::HashSet::from([path]))).transpose()?;
                         tx.commit()?;
                         if let (Some(signal), Some(effects)) = (signal, effects) { signal.publish_outputs(db, &effects); }
                         Ok(())

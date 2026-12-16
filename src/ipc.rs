@@ -2171,6 +2171,27 @@ mod frame_delivery_tests {
         (response, dispatched)
     }
     #[tokio::test]
+    async fn oversized_operation_id_gets_correlated_structured_rejection() {
+        let limit = crate::protocol::MAX_OPAQUE_TOKEN_BYTES;
+        let id = "x".repeat(limit + 1);
+        let (response, dispatched) = rejected_reply(serde_json::json!({
+            "protocol_version": PROTOCOL_VERSION,
+            "operation_id": id,
+            "command": "thread.list",
+            "args": {}
+        }))
+        .await;
+        assert!(!dispatched);
+        assert_eq!(response.operation_id, id);
+        let error = response.error.unwrap();
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        let details = error.details.unwrap();
+        assert_eq!(details["field"], "operation_id");
+        assert_eq!(details["limit_bytes"], limit);
+        assert_eq!(details["request_may_have_been_applied"], false);
+    }
+
+    #[tokio::test]
     async fn unknown_command_field_or_type_gets_a_typed_reply_without_dispatch() {
         let base = |extra: Value| {
             let mut frame = serde_json::json!({

@@ -552,17 +552,6 @@ impl ChangeClock {
         drop(inner);
         self.wakes.publish([Key::Marks]);
     }
-    pub(super) fn capture_outputs_prefix(
-        &self,
-        db: &rusqlite::Connection,
-        thread: &str,
-        batch: &mut super::outputs::Batch,
-    ) {
-        if !self.wakes.outputs_audience(thread, 0).is_empty() {
-            batch.capture_prefix(db, thread);
-        }
-    }
-
     pub(crate) fn retained_outputs(
         &self,
         tx: &rusqlite::Transaction<'_>,
@@ -570,7 +559,6 @@ impl ChangeClock {
     ) -> rusqlite::Result<super::outputs::Batch> {
         let (readers, threads) = self.wakes.retention_audience();
         let mut batch = super::outputs::Batch::for_retention(tx, threads, paths)?;
-        batch.capture_affected_prefixes(tx);
         batch.1 = Some(readers);
         Ok(batch)
     }

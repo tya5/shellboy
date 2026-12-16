@@ -232,7 +232,7 @@ fn rewind_inner(
         let limit = crate::protocol::MAX_EVENT_CHANGES;
         let mut stmt = tx
             .prepare(
-                "SELECT s.attachment_id FROM thread_path p
+                "SELECT s.attachment_id,s.selected_order FROM thread_path p
              JOIN attachment_ref a ON a.source_node_id=p.node_id
              JOIN attachment_selection s ON s.thread_id=p.thread_id AND s.attachment_id=a.id
              WHERE p.thread_id=?1 AND p.ordinal>=?2 LIMIT ?3",
@@ -240,13 +240,13 @@ fn rewind_inner(
             .map_err(sql_error)?;
         let ids = stmt
             .query_map(params![thread, common, (limit + 1) as i64], |row| {
-                row.get(0)
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
             })
             .map_err(sql_error)?
-            .collect::<rusqlite::Result<Vec<String>>>()
+            .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(sql_error)?;
-        for id in ids {
-            outputs.attachment(thread, id);
+        for (id, order) in ids {
+            outputs.attachment_tombstone(thread, id, order);
         }
     }
     let removed_attachments = tx

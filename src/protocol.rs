@@ -384,7 +384,12 @@ impl Request {
         }
         nonempty(&self.operation_id, "operation_id")?;
         if self.operation_id.len() > MAX_OPAQUE_TOKEN_BYTES {
-            return Err(invalid("operation_id exceeds the opaque token limit"));
+            return Err(invalid(format!(
+                "operation_id exceeds {MAX_OPAQUE_TOKEN_BYTES} bytes"
+            ))
+            .details(
+                serde_json::json!({"field":"operation_id","limit_bytes":MAX_OPAQUE_TOKEN_BYTES}),
+            ));
         }
         if let Some(origin) = &self.origin {
             for (name, value) in [
@@ -447,9 +452,6 @@ impl<T> Response<T> {
             ));
         }
         nonempty(&self.operation_id, "operation_id")?;
-        if self.operation_id.len() > MAX_OPAQUE_TOKEN_BYTES {
-            return Err(invalid("operation_id exceeds the opaque token limit"));
-        }
         if (self.ok && self.result.is_some() && self.error.is_none())
             || (!self.ok && self.error.is_some() && self.result.is_none())
         {
