@@ -45,13 +45,9 @@ macOS/Linuxでは `sh scripts/check.sh`、Windows PowerShellでは `./scripts/ch
 
 ```sh
 cargo fmt --all -- --check
-python3 scripts/clippy-unix.py --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 ```
-
-On Windows, use `cargo clippy --locked --workspace --all-targets -- -D warnings`.
-The Unix check layers the Unix socket timeout methods onto the shared `clippy.toml`.
-Windows uses that shared file directly, so Clippy never resolves Unix-only paths there.
 
 GitHub Actionsの定義はローカル成功とは別です。pushしていない間はリモートCIを実施済みとしません。改名後の実行結果は [検証状況](../validation/acceptance.md) に記録します。
 

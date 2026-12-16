@@ -179,7 +179,7 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: python3 scripts/clippy-unix.py --locked --workspace --all-targets --all-features --keep-going -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
   check:
     needs: quality
     strategy:
@@ -253,10 +253,7 @@ jobs:
           SELECTED_TEST_THREADS: ${{ inputs.windows_test_threads == '2' && '2' || '4' }}
         run: '"RUST_TEST_THREADS=$env:SELECTED_TEST_THREADS" >> $env:GITHUB_ENV'
       - name: Clippy (native test targets)
-        if: runner.os == 'macOS' && matrix.shard == '1'
-        run: python3 scripts/clippy-unix.py --locked --workspace --all-targets --all-features --keep-going -- -D warnings
-      - name: Clippy (Windows test targets)
-        if: runner.os == 'Windows' && matrix.shard == '1'
+        if: runner.os != 'Linux' && matrix.shard == '1'
         run: cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
       - name: Build native test shard
         shell: bash
