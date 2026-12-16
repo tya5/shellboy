@@ -1333,7 +1333,7 @@ pub(super) fn store_replacement_material_tx(
         "INSERT INTO thread_replacement(thread_id,replacement_id)VALUES(?1,?2)",
         params![material.thread, replacement],
     )?;
-    crate::attachments::exclude_replaced_sources_tx(
+    crate::attachments::exclude_replaced_sources_with_outputs(
         tx,
         material.thread,
         &material

@@ -1139,7 +1139,15 @@ impl AttachmentService {
 /// Exclude binaries whose original nodes leave the adopted conversation path.
 /// The compaction caller validates the old selection and adopts its new path in
 /// this transaction; select_path performs the single thread revision increment.
-pub(crate) fn exclude_replaced_sources_tx(
+pub fn exclude_replaced_sources_tx(
+    tx: &Transaction<'_>,
+    thread: &str,
+    sources: &[String],
+) -> Result<usize, StorageError> {
+    exclude_replaced_sources_with_outputs(tx, thread, sources, &mut Default::default())
+}
+
+pub(crate) fn exclude_replaced_sources_with_outputs(
     tx: &Transaction<'_>,
     thread: &str,
     sources: &[String],
