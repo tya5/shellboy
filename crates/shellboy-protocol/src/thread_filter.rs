@@ -15,6 +15,7 @@ pub fn matches_filter(thread_id: &str, title: &str, cwd: &str, query: &str) -> b
             .contains(&needle)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,3 +1,8 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "#703 existing non-test example uses real timing"
+)]
 //! Local-only manual terminal fixture. It never calls a provider or starts a shell itself,
 //! reads attachments from disk, or performs semantic embedding.
 use serde_json::{Value, json};

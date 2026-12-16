@@ -117,6 +117,7 @@ pub fn visit(payload: &Value, mut leaf: impl FnMut(Leaf<'_>)) {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

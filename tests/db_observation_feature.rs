@@ -1,3 +1,4 @@
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 use shellboy::storage::{DbWorker, StorageError};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

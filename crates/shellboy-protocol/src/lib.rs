@@ -1,3 +1,8 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "#703 production root; tests opt in to the timing restrictions"
+)]
 //! Shared data and pure projections for Shellboy.
 
 mod api;
