@@ -136,13 +136,12 @@ impl Shared {
                 Some(next)
             });
         #[cfg(all(test, unix))]
-        if self.serve_frames.get().is_some() && _previous.is_ok_and(|old| old & 3 == 0) {
-            eprintln!("serve-stop-accepted");
-        } else if self.fixture.get().is_some()
-            && matches!(source, Source::Hup)
-            && _previous.is_ok_and(|old| old & 3 == 1)
-        {
-            eprintln!("serve-followup-hup-accepted");
+        if self.serve_frames.get().is_some() {
+            if _previous.is_ok_and(|old| old & 3 == 0) {
+                eprintln!("serve-stop-accepted");
+            } else if matches!(source, Source::Hup) && _previous.is_ok_and(|old| old & 3 == 1) {
+                eprintln!("serve-followup-hup-accepted");
+            }
         }
         #[cfg(unix)]
         self.stop_requested.cancel();
