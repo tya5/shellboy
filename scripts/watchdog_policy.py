@@ -197,7 +197,8 @@ class TestInventory:
         for path in sorted(crate_roots | cargo_tests):
             visit(path, path.parent, path in cargo_tests)
         for path in sorted(unresolved):
-            self.lint_errors.append(f'{path.relative_to(root) if path.is_relative_to(root) else path}: unresolved test module')
+            display = path.relative_to(root) if path.is_relative_to(root) else path
+            self.lint_errors.append(f'{display.as_posix()}: unresolved test module')
 
         for path, (source, code) in sorted(self.sources.items()):
             if path in full:
@@ -205,13 +206,13 @@ class TestInventory:
                 if path in cargo_tests:
                     attrs = re.match(r'\s*(?:#!\[[^\]]*\]\s*)*', code)[0]
                     if not denies(attrs, inner=True):
-                        self.lint_errors.append(f'{path.relative_to(root)}: missing crate-level timing lint deny')
+                        self.lint_errors.append(f'{path.relative_to(root).as_posix()}: missing crate-level timing lint deny')
             elif boundaries[path]:
                 self.scopes[path] = [(start, end) for start, end, _ in boundaries[path]]
                 for start, _, denied in boundaries[path]:
                     if not denied:
                         line = source.count('\n', 0, start) + 1
-                        self.lint_errors.append(f'{path.relative_to(root)}:{line}: missing test-scope timing lint deny')
+                        self.lint_errors.append(f'{path.relative_to(root).as_posix()}:{line}: missing test-scope timing lint deny')
 
     def check_lint_scopes(self):
         errors = self.lint_errors.copy()
@@ -222,7 +223,7 @@ class TestInventory:
                 if reference['noncanonical']:
                     line = source.count('\n', 0, reference.start()) + 1
                     errors.append(
-                        f'{path.relative_to(self.root)}:{line}: call crate::test_clock::std_now() '
+                        f'{path.relative_to(self.root).as_posix()}:{line}: call crate::test_clock::std_now() '
                         'or crate::test_clock::tokio_now() directly'
                     )
         return errors
