@@ -295,8 +295,7 @@ impl Termination {
             .shared
             .state
             .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                (state & SERVE_FINISHED != 0 || state & (FORCE_SELECTED | EXPLICIT_FORCE) == 0)
-                    .then_some(state | SERVE_FINISHED)
+                (state & (FORCE_SELECTED | EXPLICIT_FORCE) == 0).then_some(state | SERVE_FINISHED)
             })
             .is_err()
         {

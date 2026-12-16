@@ -53,10 +53,14 @@ pub async fn run(
     #[cfg(windows)]
     {
         let mut signals = crate::os_signals::ServeSignals::new().map_err(|_| signal_error())?;
-        run_observed(config, data, options, signals.recv(), |_| {}, emit).await
+        run_observed(config, data, options, signals.recv(), |_| {}, emit)
+            .await
+            .map(|frame| write_stopped(frame, emit))
     }
     #[cfg(not(any(unix, windows)))]
-    run_observed(config, data, options, std::future::pending(), |_| {}, emit).await
+    run_observed(config, data, options, std::future::pending(), |_| {}, emit)
+        .await
+        .map(|frame| write_stopped(frame, emit))
 }
 
 #[cfg(any(unix, windows))]
@@ -84,15 +88,19 @@ async fn run_unix(
             termination.bind_shell(prepared.control.shell_shutdown_handle());
             termination.bind_diagnostics(prepared.owner.diagnostics.clone());
         },
-        |value| (value["event"] != "stopped" || termination.finish_serve()) && emit(value),
+        emit,
     )
     .await;
     if !termination.finish_serve() {
         // The observer owns final native cleanup and exit after selecting force.
         std::future::pending().await
     } else {
-        result
+        result.map(|frame| write_stopped(frame, emit))
     }
+}
+
+fn write_stopped(frame: Value, emit: impl Fn(&Value) -> bool) -> bool {
+    emit(&frame) && frame["ok"] == true
 }
 
 async fn run_observed(
@@ -101,22 +109,22 @@ async fn run_observed(
     options: crate::cli::ServeArgs,
     stop: impl std::future::Future<Output = ()>,
     on_ready: impl FnOnce(&owner_session::Prepared),
-    emit_lifecycle: impl Fn(&Value) -> bool,
-) -> Result<bool, ApiError> {
+    emit_lifecycle: fn(&Value) -> bool,
+) -> Result<Value, ApiError> {
     let cancel = CancellationToken::new();
     let startup = owner_session::initialize_headless(
         config,
         data,
         cancel.clone(),
         options,
-        |data, instance| {
+        move |data, instance| {
             let data = data.to_str().ok_or_else(|| {
                 ApiError::new(
                     ErrorCode::InvalidArgument,
                     "serve requires a UTF-8 data directory for its JSON startup records",
                 )
             })?;
-            if emit(
+            if emit_lifecycle(
                 &json!({"protocol_version":PROTOCOL_VERSION,"event":"starting",
                 "instance_id":instance,"data_dir":data}),
             ) {
@@ -136,13 +144,13 @@ async fn run_observed(
         result = &mut startup => result,
     }?;
     let Some(prepared) = prepared else {
-        return Ok(emit_lifecycle(
-            &json!({"protocol_version":PROTOCOL_VERSION,"event":"stopped",
+        return Ok(
+            json!({"protocol_version":PROTOCOL_VERSION,"event":"stopped",
             "state":"cancelled","ok":true,"data_dir":null,"instance_id":null}),
-        ));
+        );
     };
     on_ready(&prepared);
-    run_prepared(
+    close_prepared(
         prepared,
         async {
             if !cancel.is_cancelled() {
@@ -154,11 +162,22 @@ async fn run_observed(
     .await
 }
 
+#[cfg(test)]
 pub(crate) async fn run_prepared(
     prepared: owner_session::Prepared,
     stop_signal: impl std::future::Future<Output = ()>,
     emit: impl Fn(&Value) -> bool,
 ) -> Result<bool, ApiError> {
+    close_prepared(prepared, stop_signal, &emit)
+        .await
+        .map(|frame| write_stopped(frame, emit))
+}
+
+async fn close_prepared(
+    prepared: owner_session::Prepared,
+    stop_signal: impl std::future::Future<Output = ()>,
+    emit: impl Fn(&Value) -> bool,
+) -> Result<Value, ApiError> {
     let requested = prepared.control.owner_shutdown_signal();
     let mut failures = prepared.server.failures();
     let dispatcher = tokio::spawn(prepared.control.clone().serve(prepared.requests));
@@ -194,12 +213,11 @@ pub(crate) async fn run_prepared(
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "Owner dispatcher failed"));
     let result = reason.and(closed).and(dispatched);
     let ok = result.is_ok();
-    let written = emit(
-        &json!({"protocol_version":PROTOCOL_VERSION,"event":"stopped",
+    Ok(
+        json!({"protocol_version":PROTOCOL_VERSION,"event":"stopped",
         "state":if ok {"stopped"} else {"failed"},"ok":ok,"data_dir":data,
         "instance_id":instance,"error":result.err()}),
-    );
-    Ok(ok && written)
+    )
 }
 
 /// Attach to the selected owner, or attempt one detached `serve` launch.
