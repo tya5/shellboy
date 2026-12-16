@@ -138,12 +138,9 @@ async fn reply_waiters_share_one_terminal_fact_and_leave_no_pending_records() {
             settlement_cursor: None,
         };
         let first = tokio::spawn(observe(control.clone(), "reply-wait-one".into(), query.clone(), None, CancellationToken::new()));
+        control.waits.parked.notified().await;
         let second = tokio::spawn(observe(control.clone(), "reply-wait-two".into(), query, None, CancellationToken::new()));
-        loop {
-            let count = owner.db.call(|db| Ok(db.query_row("SELECT count(*) FROM app_meta WHERE key IN ('wait.pending.reply-wait-one','wait.pending.reply-wait-two')", [], |r| r.get::<_,i64>(0))?)).await.unwrap();
-            if count == 2 { break; }
-            tokio::task::yield_now().await;
-        }
+        control.waits.parked.notified().await;
         owner.db.call(|db| {
             db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json('{\"state\":\"cancelled\",\"at\":\"1\"}')) WHERE message_node_id='reply-request'", [])?;
             Ok(())

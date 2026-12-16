@@ -1049,7 +1049,6 @@ mod tests {
                 ..Default::default()
             }));
             assert!(ipc.connect_command(3, unrelated).await.await.unwrap().unwrap().ok);
-            tokio::task::yield_now().await;
             assert_eq!(observations(), [vec![0], vec![0]], "an unrelated Thread change must not re-observe either wait");
             assert_eq!(keys.each_ref().map(|key| control.waits.keyed.publications(key)), [0, 0]);
             for (id, thread, run, turn) in [("sa", "a", "ra", "ta"), ("sb", "b", "rb", "tb")] {
@@ -1098,11 +1097,10 @@ mod tests {
     }
 
     async fn registered(control: &Control) {
-        crate::test_watchdog::watchdog("registered", async {
-            while control.waits.entries.lock().unwrap().is_empty() {
-                tokio::task::yield_now().await;
-            }
-        })
+        crate::test_watchdog::watchdog(
+            "Wait owner parked the observation",
+            control.waits.parked.notified(),
+        )
         .await
         .unwrap();
     }
@@ -1643,35 +1641,23 @@ mod tests {
             Some(origin("a", "ra", "ta", "sa")),
             disconnected.clone(),
         ));
-        crate::test_watchdog::wait_for_condition(
-            "pending wait is durable without token and removed on disconnect or save failure",
-            async || {
-                let saved = control
-                    .store
-                    .database
-                    .call(|db| {
-                        Ok(db
-                            .query_row(
-                                "SELECT value FROM app_meta WHERE key='wait.pending.durable'",
-                                [],
-                                |r| r.get::<_, String>(0),
-                            )
-                            .optional()?)
-                    })
-                    .await
-                    .unwrap();
-                if let Some(body) = saved {
-                    let body: Value = serde_json::from_str(&body).unwrap();
-                    assert_eq!(body["caller"]["execution_id"], "sa");
-                    assert!(body["caller"].get("token").is_none());
-                    assert_eq!(body["conditions"][0]["execution_id"], "sa2");
-                    return Some(());
-                }
-                None
-            },
-        )
-        .await
-        .unwrap();
+        registered(&control).await;
+        let body: String = control
+            .store
+            .database
+            .call(|db| {
+                Ok(db.query_row(
+                    "SELECT value FROM app_meta WHERE key='wait.pending.durable'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["caller"]["execution_id"], "sa");
+        assert!(body["caller"].get("token").is_none());
+        assert_eq!(body["conditions"][0]["execution_id"], "sa2");
         disconnected.cancel();
         assert_eq!(task.await.unwrap().unwrap()["status"], "interrupted");
         assert!(control.waits.entries.lock().unwrap().is_empty());
@@ -1728,52 +1714,34 @@ mod tests {
         (directory, owner, control, foreground, receive)
     }
     async fn pending_count(control: &Control, expected: i64) {
-        crate::test_watchdog::watchdog("pending count", async {
-            loop {
-                let count = control
-                    .store
-                    .database
-                    .call(|db| {
-                        Ok(db.query_row(
-                            "SELECT COUNT(*) FROM app_meta WHERE key LIKE 'wait.pending.%'",
-                            [],
-                            |r| r.get::<_, i64>(0),
-                        )?)
-                    })
-                    .await
-                    .unwrap();
-                if count == expected {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
+        let count = control
+            .store
+            .database
+            .call(|db| {
+                Ok(db.query_row(
+                    "SELECT COUNT(*) FROM app_meta WHERE key LIKE 'wait.pending.%'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(count, expected);
     }
     async fn waiting_state(control: &Control, expected: &str) {
-        crate::test_watchdog::watchdog("waiting state", async {
-            loop {
-                let state = control
-                    .store
-                    .database
-                    .call(|db| {
-                        Ok(
-                            db.query_row("SELECT state FROM turn WHERE id='ta'", [], |r| {
-                                r.get::<_, String>(0)
-                            })?,
-                        )
-                    })
-                    .await
-                    .unwrap();
-                if state == expected {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
+        let state = control
+            .store
+            .database
+            .call(|db| {
+                Ok(
+                    db.query_row("SELECT state FROM turn WHERE id='ta'", [], |r| {
+                        r.get::<_, String>(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(state, expected);
     }
     fn spawn_wait(
         control: &Arc<Control>,
@@ -1936,6 +1904,7 @@ mod tests {
             } else {
                 spawn_wait(&control, "human", source, cancel.clone())
             };
+            registered(&control).await;
             pending_count(&control, 1).await;
             waiting_state(&control, "running").await;
             cancel.cancel();
@@ -1958,16 +1927,15 @@ mod tests {
             Some(caller.clone()),
             first_cancel.clone(),
         );
+        registered(&control).await;
         let second = spawn_wait(&control, "second", Some(caller), second_cancel.clone());
+        registered(&control).await;
         waiting_state(&control, "waiting").await;
         pending_count(&control, 2).await;
-        // Barrier both state bindings, not just the earlier metadata INSERT.
-        crate::test_watchdog::watchdog("last foreground wait restores running but human and background observers do not change it", async {
-            loop {
-                let count=control.store.database.call(|db| Ok(db.query_row("SELECT COUNT(*) FROM app_meta WHERE key LIKE 'wait.pending.%' AND json_type(value,'$.turn_wait_generation')='integer'",[],|r|r.get::<_,i64>(0))?)).await.unwrap();
-                if count==2 {break;} tokio::task::yield_now().await;
-            }
+        let bindings = control.store.database.call(|db| {
+            Ok(db.query_row("SELECT COUNT(*) FROM app_meta WHERE key LIKE 'wait.pending.%' AND json_type(value,'$.turn_wait_generation')='integer'", [], |r| r.get::<_, i64>(0))?)
         }).await.unwrap();
+        assert_eq!(bindings, 2);
         first_cancel.cancel();
         first.await.unwrap().unwrap();
         waiting_state(&control, "waiting").await;
@@ -1990,6 +1958,7 @@ mod tests {
                 Some(origin("a", "ra", "ta", "sa")),
                 cancel.clone(),
             );
+            registered(&control).await;
             waiting_state(&control, "waiting").await;
             let updated = next.to_owned();
             control
@@ -2060,10 +2029,12 @@ mod tests {
         foreground.clear();
         let cancel = CancellationToken::new();
         let task = spawn_wait(&control, "early", Some(caller), cancel.clone());
+        registered(&control).await;
         pending_count(&control, 1).await;
         waiting_state(&control, "running").await;
         let _current = foreground.register("sa");
         control.waits.keyed.publish([Key::Foreground("sa".into())]);
+        registered(&control).await;
         waiting_state(&control, "waiting").await;
         cancel.cancel();
         task.await.unwrap().unwrap();
@@ -2122,6 +2093,7 @@ mod tests {
             .await
             .unwrap()
         });
+        registered(&control).await;
         pending_count(&control, 1).await;
         let poll = |after: Option<String>| {
             Request::new(
@@ -2210,6 +2182,7 @@ mod tests {
                 .await
                 .unwrap()
             });
+            registered(&control).await;
             pending_count(&control, 1).await;
             let before = control
                 .waits
@@ -2302,6 +2275,7 @@ mod tests {
             .await
             .unwrap()
         });
+        registered(&control).await;
         pending_count(&control, 1).await;
         owner.db.call(|db| {
             let tx = db.transaction()?;
