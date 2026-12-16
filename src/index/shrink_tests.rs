@@ -1245,20 +1245,26 @@ async fn command_dispatch_and_started_workers_convert_without_any_api_call() {
     )
     .await;
     assert!(preview.ok, "{:?}", preview.error);
+    let mut cursor = super::worker_cleanup_tests::index_cursor(&control, None).await;
     let started = send("start", Command::IndexShrink(Default::default())).await;
     assert!(started.ok, "{:?}", started.error);
     let reader = owner.db.clone();
     let source_id = source.id.clone();
-    crate::test_watchdog::wait_for_condition("shrink through started workers", async || {
-        let id = source_id.clone();
-        let done = reader
-            .call(move |db| {
-                Ok(read_record(&*db)?.is_none()
-                    && meta(db, IndexKeys::ACTIVE_SPACE)?.as_deref() != Some(id.as_str()))
-            })
-            .await
-            .unwrap();
-        done.then_some(())
+    crate::test_watchdog::watchdog("started index workers publish committed shrink", async {
+        loop {
+            let id = source_id.clone();
+            let done = reader
+                .call(move |db| {
+                    Ok(read_record(&*db)?.is_none()
+                        && meta(db, IndexKeys::ACTIVE_SPACE)?.as_deref() != Some(id.as_str()))
+                })
+                .await
+                .unwrap();
+            if done {
+                break;
+            }
+            cursor = super::worker_cleanup_tests::index_cursor(&control, Some(cursor)).await;
+        }
     })
     .await
     .unwrap();

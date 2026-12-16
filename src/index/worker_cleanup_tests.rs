@@ -21,7 +21,7 @@ fn args() -> IndexArgs {
     IndexArgs::default()
 }
 
-async fn index_cursor(control: &Control, cursor: Option<String>) -> String {
+pub(super) async fn index_cursor(control: &Control, cursor: Option<String>) -> String {
     let timeout_ms = if cursor.is_some() { 60_000 } else { 0 };
     let response = crate::test_watchdog::watchdog(
         "committed index mark",
