@@ -69,10 +69,10 @@ mod streamed;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn valid_final_difference_preserves_both_sources() {
-    streamed::streamed_fixture(false, |_| ()).await;
+    streamed::streamed_fixture(false, |_| (), |_| ()).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn malformed_final_recovers_with_its_saved_attempt() {
-    streamed::streamed_fixture(true, |_| ()).await;
+    streamed::streamed_fixture(true, |_| (), |_| ()).await;
 }

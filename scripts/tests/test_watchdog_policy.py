@@ -75,16 +75,19 @@ fn data() { let raw = r###"timeout(x,f()) { }"###; let c = '}'; let text = "time
             check(root, [allowance])
 
     def test_native_disappearance_exception_is_exact_single_use_and_disallows_aliases(self):
-        root = self.fixture({'tests/shell.rs': """
-async fn reap_one() { test_watchdog::observe_process_disappearance(label, absent).await; }
-async fn reap_other() { test_watchdog::observe_process_disappearance(label, absent).await; }
-async fn unrelated_readiness() { use test_watchdog::observe_process_disappearance as ready; }
+        root = self.fixture({
+            'Cargo.toml': '[[test]]\nname="integration"\npath="tests/harness.rs"',
+            'tests/harness.rs': '#[path="shell.rs"] mod native;',
+            'tests/shell.rs': """
+async fn reap_one() { crate::test_watchdog::observe_process_disappearance(label, absent).await; }
+async fn reap_other() { crate::test_watchdog::observe_process_disappearance(label, absent).await; }
+async fn unrelated_readiness() { use crate::test_watchdog::observe_process_disappearance as ready; }
 """})
         policy = [{'file': 'tests/shell.rs', 'rule': 'native-absence',
-                   'fingerprint': 'shell::reap_one', 'count': 1,
+                   'fingerprint': 'integration::native::reap_one', 'count': 1,
                    'reason': 'Absence only: https://github.com/tya5/shellboy/issues/701'}]
         self.assertEqual(len(check(root, policy)), 2)
-        policy[0]['fingerprint'] = 'shell::unused'
+        policy[0]['fingerprint'] = 'integration::shell::reap_one'
         self.assertTrue(any('stale allowance' in error for error in check(root, policy)))
         policy[0]['fingerprint'] = '*'
         with self.assertRaisesRegex(ValueError, 'exact single-use'):
@@ -103,7 +106,9 @@ fn phase() {
 
     def test_qualified_native_call_in_path_selected_unit_module(self):
         root = self.fixture({
-            'src/tui_termination.rs': '#[cfg(test)] #[path="force.rs"] mod native_force;',
+            'Cargo.toml': '[package]\nname="fixture"',
+            'src/lib.rs': '#[path="holder.rs"] mod tui_termination;',
+            'src/holder.rs': '#[cfg(test)] #[path="force.rs"] mod native_force;',
             'src/force.rs': ('fn stopped() { crate::test_watchdog::observe_process_disappearance(pid); }'
                              'mod other { fn stopped() { crate::test_watchdog::observe_process_disappearance(pid); } }'),
         })
@@ -115,10 +120,11 @@ fn phase() {
 
     def test_raw_wait_function_values_and_typed_calls_are_references(self):
         root = self.fixture({'tests/typed.rs': """
+use tokio::time::*;
 fn example() {
-    let wait = tokio::time::timeout::<Task>;
+    let wait = timeout::<Task>;
     wait(budget, work());
-    tokio::time::timeout_at::<Task>(deadline, work());
+    timeout_at::<Task>(deadline, work());
     let wait_for_exit = Receiver::recv_deadline;
 }
 """})

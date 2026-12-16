@@ -175,10 +175,11 @@ async fn dirty_existing_startup_logs_a_check_baseline_for_the_next_start() {
         .unwrap()
         .close()
         .unwrap();
+    let records: Vec<_> = emitted.try_iter().collect();
     diagnostics.shutdown().await;
 
-    let mut checks = emitted
-        .try_iter()
+    let mut checks = records
+        .into_iter()
         .filter_map(|value| {
             let stage = &value["startup_stage"];
             (stage["stage"] == "database_quick_check").then(|| stage.clone())

@@ -2248,12 +2248,12 @@ mod streamed_emission_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn streamed_owner_emits_typed_observation_or_one_correlated_failure() {
         for malformed_final in [false, true] {
-            let (emitted, thread, turn, attempt) =
-                streamed::streamed_fixture(malformed_final, |owner| {
-                    owner.diagnostics.observe_emitted()
-                })
-                .await;
-            let rows: Vec<_> = emitted.try_iter().collect();
+            let (rows, thread, turn, attempt) = streamed::streamed_fixture(
+                malformed_final,
+                |owner| owner.diagnostics.observe_emitted(),
+                |emitted| emitted.try_iter().collect::<Vec<_>>(),
+            )
+            .await;
             assert!(!serde_json::to_string(&rows).unwrap().contains("PRIVATE_"));
             let failures = rows
                 .iter()

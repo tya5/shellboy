@@ -163,24 +163,28 @@ fn summary_edit(fixture: &Fixture) -> ContextEditArgs {
 async fn submit_summary(
     fixture: &Fixture,
     edit: ContextEditArgs,
-    settled: bool,
 ) -> (String, tokio::sync::oneshot::Receiver<()>) {
     let operation = fixture.control.store.operation_epoch.mint();
     let observed = fixture
         .control
         .summary_observers
-        .observe(operation.clone(), settled);
+        .observe(operation.clone(), true);
+    queue_summary(fixture, edit, &operation).await;
+    (operation, observed)
+}
+
+async fn queue_summary(fixture: &Fixture, edit: ContextEditArgs, operation: &str) {
     let reply = crate::test_watchdog::watchdog(
         "manual Summary queues",
-        fixture
-            .control
-            .request(Request::new(operation.clone(), Command::ContextEdit(edit))),
+        fixture.control.request(Request::new(
+            operation.to_owned(),
+            Command::ContextEdit(edit),
+        )),
     )
     .await
     .unwrap();
     assert!(reply.ok, "{:?}", reply.error);
     assert_eq!(reply.result.unwrap()["operation_id"], operation);
-    (operation, observed)
 }
 
 #[tokio::test]
@@ -201,36 +205,15 @@ async fn manual_summary_waits_for_connection_cooldown_and_shutdown_cancels_it() 
         .ok()
         .unwrap();
     assert_eq!(fixture.settled().await, "recovery_wait");
-    let edit = ContextEditArgs {
-        thread_id: Some(fixture.accepted.thread_id.clone()),
-        action: ContextEditAction::Summary,
-        from_node_id: Some("old-large-context".into()),
-        to_node_id: Some("old-answer".into()),
-        max_chars: None,
-    };
-    let (_operation, waiting) = submit_summary(&fixture, edit, false).await;
+    let operation = fixture.control.store.operation_epoch.mint();
+    let observers = &fixture.control.summary_observers;
+    let waiting = observers.observe(operation.clone(), false);
+    let settled = observers.observe(operation.clone(), true);
+    queue_summary(&fixture, summary_edit(&fixture), &operation).await;
     crate::test_watchdog::watchdog("manual Summary waits on its rate reservation", waiting)
         .await
         .unwrap()
         .unwrap();
-    let thread = fixture.accepted.thread_id.clone();
-    let counted: i64 = fixture
-        .control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row(
-                "SELECT count(*) FROM model_attempt WHERE kind='summary' AND thread_id=?1",
-                [thread],
-                |r| r.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        counted, 0,
-        "waiting must not consume a summary request slot"
-    );
     let changed = request(
         &fixture.control,
         Command::ThreadSet(Box::new(ThreadSetArgs {
@@ -245,11 +228,40 @@ async fn manual_summary_waits_for_connection_cooldown_and_shutdown_cancels_it() 
     )
     .await
     .expect("Thread boundary remains available during admission wait");
-    let mut requests = fixture.close().await;
-    assert!(
-        requests.try_recv().is_err(),
-        "shutdown must not dispatch the Summary"
+    fixture.shutdown_control().await;
+    crate::test_watchdog::watchdog("manual Summary commits its shutdown outcome", settled)
+        .await
+        .unwrap()
+        .unwrap();
+    let thread = fixture.accepted.thread_id.clone();
+    let key = crate::compaction::CompactionKeys::result(&operation);
+    let (outcome, attempts) = fixture
+        .control
+        .store
+        .database
+        .call(move |db| {
+            let outcome: String =
+                db.query_row("SELECT value FROM app_meta WHERE key=?1", [key], |row| {
+                    row.get(0)
+                })?;
+            // This fresh Thread has only the manual Summary registered above.
+            let attempts: i64 = db.query_row(
+                "SELECT count(*) FROM model_attempt WHERE kind='summary' AND thread_id=?1",
+                [thread],
+                |row| row.get(0),
+            )?;
+            Ok((outcome, attempts))
+        })
+        .await
+        .unwrap();
+    let outcome: serde_json::Value = serde_json::from_str(&outcome).unwrap();
+    assert_eq!(outcome["state"], "failed");
+    assert_eq!(
+        outcome["outcome"]["error"]["compaction_cause"]["reason"],
+        "cancelled"
     );
+    assert_eq!(attempts, 0, "shutdown must not dispatch the Summary");
+    fixture.close_owner().await;
     release.send(()).unwrap();
     clock.await.unwrap().unwrap();
 }
@@ -266,7 +278,7 @@ async fn output_limit_does_not_adopt_a_summary() {
         .ok()
         .unwrap();
     assert_eq!(fixture.settled().await, "completed");
-    let (operation_id, settled) = submit_summary(&fixture, summary_edit(&fixture), true).await;
+    let (operation_id, settled) = submit_summary(&fixture, summary_edit(&fixture)).await;
     let cut = r#"{"type":"response.incomplete","response":{"id":"cut-summary","status":"incomplete","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"cut summary"}]}],"incomplete_details":{"reason":"max_output_tokens"}}}"#;
     fixture
         .incoming()
@@ -307,7 +319,7 @@ async fn conversation_and_summary_commit_each_transient_retry_before_dispatch() 
         Fixture::with_history(1, 10, 5_000, false, Some(1_000), "shared request policy").await;
     for kind in ["conversation", "summary"] {
         let operation = if kind == "summary" {
-            Some(submit_summary(&fixture, summary_edit(&fixture), true).await)
+            Some(submit_summary(&fixture, summary_edit(&fixture)).await)
         } else {
             None
         };
