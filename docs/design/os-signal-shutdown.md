@@ -1,15 +1,15 @@
 # OS termination and terminal-loss shutdown (#38)
 
-The owner TUI registers termination observation before asynchronous startup.
-Unix SIGTERM and SIGHUP request the same draft-preserving priority Quit batch
-as Ctrl+Q. SIGINT remains the existing interactive Run-stop key behavior. A
+Unix `serve` and the TUI install termination observation before asynchronous
+startup. In the TUI, SIGTERM and SIGHUP request the same draft-preserving
+priority Quit batch as Ctrl+Q. SIGINT stays the interactive Run-stop key. A
 terminal read/draw error also requests shutdown and disables further terminal
 I/O while still draining backend updates; it is not a second OS signal.
 
 SIGHUP is an idempotent terminal/session-loss notification, including duplicate
 kernel and parent-shell deliveries. It never escalates to force, including when
-mixed with SIGTERM. A second explicit SIGTERM may force; this intentionally
-changes the former any-two-signals rule. The owner installs its HUP subscription
+mixed with SIGTERM or SIGINT. A second explicit signal can force: SIGTERM
+in the TUI, SIGTERM or SIGINT in Unix `serve`. The owner installs its HUP subscription
 even if its launching shell inherited an ignored HUP disposition (`nohup` or
 `trap '' HUP`). Unix terminal health is additionally checked using a zero-timeout
 native poll for HUP/error/invalid descriptor, so EOF on a noncontrolling PTY need
@@ -42,9 +42,9 @@ five seconds and includes configured TERM grace, two drain timeouts (direct reap
 and output drain), 250ms of group confirmation, and the configured shutdown grace
 for persistence. Defaults yield 9,250ms. Windows retains its four-second OS callback
 cap even if configured shell cleanup would need longer; completed cleanup cannot
-be guaranteed beyond an OS deadline. A second explicit TERM or expiry selects
-forced exit (code 1), with a short 100ms allowance for the UI to restore
-its terminal before an independent runtime observer enforces process exit. This
+be guaranteed beyond an OS deadline. A second explicit stop or budget expiry
+selects forced exit (code 1). The observer allows 100ms for the UI to restore
+its terminal before enforcing process exit. This
 fallback also works when a terminal write blocks. Terminal restoration during
 force is best effort: a stuck write can prevent restoration within this bounded
 allowance, so raw mode may need `stty sane` on Unix. Extending the allowance cannot
@@ -100,6 +100,14 @@ not added. Native Windows close/logoff behavior is unverified without a real
 console session. Microsoft's [HandlerRoutine contract](https://learn.microsoft.com/en-us/windows/console/handlerroutine)
 and [SetConsoleCtrlHandler limits](https://learn.microsoft.com/en-us/windows/console/setconsolectrlhandler)
 are the basis for this boundary. No success is inferred from cross-compilation.
+
+## Headless Unix owners (#702)
+
+In Unix `serve`, SIGTERM, SIGHUP and SIGINT (Ctrl+C) cancel startup or request
+normal owner shutdown once ready. The observer remains active while cleanup
+drains. A second explicit signal (SIGTERM or SIGINT, including a mixed pair)
+or budget expiry forces process exit with code 1. Forced exit skips the final
+`stopped` JSON line on stdout; it does not report a clean drain.
 
 ## Headless Windows owners (#545)
 

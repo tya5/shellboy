@@ -399,8 +399,10 @@ Startup interruption, drained Run shutdown, and final drained shutdown preserve 
 
 
 OS SIGTERM/SIGHUP and terminal loss use the existing shutdown path under the
-[bounded termination contract](os-signal-shutdown.md); a second signal or OS
-cleanup budget expiry is a forced-exit boundary, not successful drain.
+[bounded termination contract](os-signal-shutdown.md). On Unix, a second
+explicit stop signal (SIGTERM, or SIGINT for `serve`) or an expired cleanup
+budget selects forced exit, not successful drain. SIGHUP never escalates;
+Windows `serve` retains its separate console-signal policy.
 
 ## Explicit instruction references (#51)
 

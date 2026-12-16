@@ -1,4 +1,4 @@
-//! Owner-only OS termination observation; no I/O or queue wait on the UI thread.
+//! OS termination observation shared by Unix serve and the interactive terminal.
 use crate::diagnostics::{Diagnostics, ShutdownBoundary, ShutdownScope, ShutdownStage};
 use std::{
     io,
@@ -12,8 +12,12 @@ use tokio::{sync::Notify, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 const LOST: u32 = 4;
-const TERM_SEEN: u32 = 8;
+const EXPLICIT_SEEN: u32 = 8;
 const EXPLICIT_FORCE: u32 = 16;
+#[cfg(unix)]
+const FORCE_SELECTED: u32 = 32;
+#[cfg(unix)]
+const SERVE_FINISHED: u32 = 64;
 #[cfg(windows)]
 const GRACE: Duration = Duration::from_secs(4);
 #[cfg(not(windows))]
@@ -26,6 +30,8 @@ enum Source {
     ConsoleClose = 3,
     ConsoleLogoff = 4,
     ConsoleShutdown = 5,
+    #[cfg(unix)]
+    Interrupt = 6,
 }
 impl Source {
     fn decode(value: u32) -> Option<Self> {
@@ -35,7 +41,17 @@ impl Source {
             3 => Some(Self::ConsoleClose),
             4 => Some(Self::ConsoleLogoff),
             5 => Some(Self::ConsoleShutdown),
+            #[cfg(unix)]
+            6 => Some(Self::Interrupt),
             _ => None,
+        }
+    }
+    fn explicit(self) -> bool {
+        match self {
+            Self::Term => true,
+            #[cfg(unix)]
+            Self::Interrupt => true,
+            _ => false,
         }
     }
     fn stage(self) -> ShutdownStage {
@@ -45,6 +61,8 @@ impl Source {
             Self::ConsoleClose => ShutdownStage::ConsoleClose,
             Self::ConsoleLogoff => ShutdownStage::ConsoleLogoff,
             Self::ConsoleShutdown => ShutdownStage::ConsoleShutdown,
+            #[cfg(unix)]
+            Self::Interrupt => ShutdownStage::SignalInterrupt,
         }
     }
 }
@@ -55,6 +73,8 @@ struct Shared {
     forced: AtomicBool,
     logged: AtomicU8,
     notify: Notify,
+    #[cfg(unix)]
+    stop_requested: CancellationToken,
     done: CancellationToken,
     diagnostics: OnceLock<Diagnostics>,
     shell: OnceLock<crate::shell::ShellSupervisor>,
@@ -68,6 +88,8 @@ impl Shared {
             forced: AtomicBool::new(false),
             logged: AtomicU8::new(0),
             notify: Notify::new(),
+            #[cfg(unix)]
+            stop_requested: CancellationToken::new(),
             done: CancellationToken::new(),
             diagnostics: OnceLock::new(),
             shell: OnceLock::new(),
@@ -88,19 +110,27 @@ impl Shared {
                     old
                 };
                 // One terminal close can deliver HUP from both the kernel and
-                // its parent shell. Only repeated explicit TERM escalates.
-                if matches!(source, Source::Term) {
-                    if old & TERM_SEEN != 0 {
+                // its parent shell. Only a second explicit stop escalates.
+                if source.explicit() {
+                    if old & EXPLICIT_SEEN != 0 {
                         next |= EXPLICIT_FORCE;
                     }
-                    next |= TERM_SEEN;
+                    next |= EXPLICIT_SEEN;
                 }
                 Some(next)
             });
+        #[cfg(all(test, unix))]
+        if let Some(accepted) = self.accepted.get() {
+            let _ = accepted.send(source);
+        }
+        #[cfg(unix)]
+        self.stop_requested.cancel();
         self.notify.notify_one();
     }
     fn lost(&self) {
         self.state.fetch_or(LOST, Ordering::AcqRel);
+        #[cfg(unix)]
+        self.stop_requested.cancel();
         self.notify.notify_one();
     }
     fn requested(&self) -> bool {
@@ -136,6 +166,20 @@ impl Shared {
         }
     }
     async fn force(&self, deadline: bool) {
+        #[cfg(unix)]
+        if self
+            .state
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                (state & SERVE_FINISHED == 0).then_some(state | FORCE_SELECTED)
+            })
+            .is_err()
+        {
+            return;
+        }
+        #[cfg(all(test, unix))]
+        if let Some(decision) = self.force_decision.get() {
+            decision(deadline);
+        }
         self.flush();
         self.record(
             8,
@@ -164,6 +208,7 @@ impl From<crate::os_signals::Signal> for Source {
         match signal {
             crate::os_signals::Signal::Term => Self::Term,
             crate::os_signals::Signal::Hup => Self::Hup,
+            crate::os_signals::Signal::Interrupt => Self::Interrupt,
         }
     }
 }
@@ -185,10 +230,24 @@ pub struct Termination {
 }
 impl Termination {
     pub fn install(runtime: &tokio::runtime::Handle) -> io::Result<Self> {
+        Self::install_observer(runtime, false)
+    }
+    #[cfg(unix)]
+    pub(crate) fn install_serve(runtime: &tokio::runtime::Handle) -> io::Result<Self> {
+        Self::install_observer(runtime, true)
+    }
+    fn install_observer(
+        runtime: &tokio::runtime::Handle,
+        #[cfg_attr(not(unix), allow(unused_variables))] interrupt: bool,
+    ) -> io::Result<Self> {
         let shared = Arc::new(Shared::new());
         let mut os = {
             let _entered = runtime.enter();
-            OsSignals::new()?
+            #[cfg(unix)]
+            let signals = OsSignals::new(interrupt)?;
+            #[cfg(not(unix))]
+            let signals = OsSignals::new()?;
+            signals
         };
         #[cfg(windows)]
         windows::install(shared.clone())?;
@@ -223,6 +282,41 @@ impl Termination {
             }
         });
         Ok(Self { shared, task })
+    }
+    #[cfg(unix)]
+    pub(crate) async fn stop_requested(&self) {
+        self.shared.stop_requested.cancelled().await;
+    }
+    // A stopped frame and a forced exit are mutually exclusive, even when
+    // ordinary cleanup finishes concurrently with the observer's decision.
+    #[cfg(unix)]
+    pub(crate) fn finish_serve(&self) -> bool {
+        if self
+            .shared
+            .state
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                (state & SERVE_FINISHED != 0 || state & (FORCE_SELECTED | EXPLICIT_FORCE) == 0)
+                    .then_some(state | SERVE_FINISHED)
+            })
+            .is_err()
+        {
+            return false;
+        }
+        self.complete();
+        true
+    }
+    #[cfg(all(test, unix))]
+    pub(crate) fn serve_fixture_frames(&self) -> CancellationToken {
+        let grace = CancellationToken::new();
+        assert!(self.shared.drive_grace.set(grace.clone()).is_ok());
+        assert!(self.shared.force_decision.set(force_frame).is_ok());
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        assert!(self.shared.accepted.set(send).is_ok());
+        tokio::spawn(async move {
+            assert!(receive.recv().await.is_some());
+            eprintln!("serve-stop-accepted");
+        });
+        grace
     }
     pub fn requested(&self) -> bool {
         self.shared.requested()

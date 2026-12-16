@@ -1,0 +1,103 @@
+use super::*;
+use crate::owner_termination::Termination;
+use std::process::Stdio;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "isolated Unix serve signal fixture"]
+async fn owner_child() {
+    let root = PathBuf::from(std::env::var_os("SHELLBOY_SERVE_SIGNAL_ROOT").unwrap());
+    let termination = Termination::install_serve(&tokio::runtime::Handle::current()).unwrap();
+    let grace = termination.serve_fixture_frames();
+    if std::env::var_os("SHELLBOY_SERVE_DRIVE_EXPIRY").is_some() {
+        tokio::task::spawn_blocking(move || {
+            let mut byte = [0];
+            std::io::Read::read_exact(&mut std::io::stdin(), &mut byte).unwrap();
+            assert_eq!(byte, [1]);
+            grace.cancel();
+        });
+    }
+    let success = run_unix(
+        Some(root.join("config.toml")),
+        root.join("data"),
+        Default::default(),
+        &termination,
+    )
+    .await
+    .unwrap();
+    assert!(success);
+}
+
+async fn assert_force(signal: libc::c_int, expire: bool) {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("config.toml"), "").unwrap();
+    let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "serve::termination_tests::owner_child",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("SHELLBOY_SERVE_SIGNAL_ROOT", root.path());
+    if expire {
+        command.env("SHELLBOY_SERVE_DRIVE_EXPIRY", "1");
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut stderr = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
+    crate::test_watchdog::watchdog("Unix serve forces during owner shutdown", async {
+        loop {
+            let line = stdout.next_line().await.unwrap().expect("serve Ready");
+            if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["event"] == "ready") {
+                break;
+            }
+        }
+        let hold = rusqlite::Connection::open(root.path().join("data/shellboy.db")).unwrap();
+        hold.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let pid = child.id().unwrap() as i32;
+        assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+        assert_eq!(
+            stderr.next_line().await.unwrap().as_deref(),
+            Some("serve-stop-accepted")
+        );
+        let decision = if expire {
+            child.stdin.take().unwrap().write_all(&[1]).await.unwrap();
+            "signal-force-deadline"
+        } else {
+            assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+            "signal-force-explicit"
+        };
+        assert_eq!(stderr.next_line().await.unwrap().as_deref(), Some(decision));
+        assert_eq!(child.wait().await.unwrap().code(), Some(1));
+        assert_eq!(
+            stdout.next_line().await.unwrap(),
+            None,
+            "forced serve must not report stopped"
+        );
+        hold.execute_batch("ROLLBACK").unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn repeated_term_forces_and_skips_stopped() {
+    assert_force(libc::SIGTERM, false).await;
+}
+
+#[tokio::test]
+async fn repeated_interrupt_forces_and_skips_stopped() {
+    assert_force(libc::SIGINT, false).await;
+}
+
+#[tokio::test]
+async fn hup_budget_expiry_forces_and_skips_stopped() {
+    assert_force(libc::SIGHUP, true).await;
+}

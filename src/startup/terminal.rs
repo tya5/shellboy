@@ -83,7 +83,7 @@ pub fn wait_with_termination<T>(
     stages: &watch::Receiver<crate::shared::startup::StartupProgress>,
     result: &Receiver<Result<Option<T>, ApiError>>,
     cancel: &CancellationToken,
-    termination: &crate::tui_termination::Termination,
+    termination: &crate::owner_termination::Termination,
     start: Instant,
 ) -> io::Result<Result<Option<T>, ApiError>> {
     wait_inner(session, stages, result, cancel, Some(termination), start)
@@ -93,7 +93,7 @@ fn wait_inner<T>(
     stages: &watch::Receiver<crate::shared::startup::StartupProgress>,
     result: &Receiver<Result<Option<T>, ApiError>>,
     cancel: &CancellationToken,
-    termination: Option<&crate::tui_termination::Termination>,
+    termination: Option<&crate::owner_termination::Termination>,
     start: Instant,
 ) -> io::Result<Result<Option<T>, ApiError>> {
     let mut detached = false;
@@ -133,7 +133,7 @@ fn wait_inner<T>(
         if ready.is_some() {
             return Ok(Ok(ready.take().expect("ready result")));
         }
-        if termination.is_some_and(crate::tui_termination::Termination::requested)
+        if termination.is_some_and(crate::owner_termination::Termination::requested)
             && screen.error.is_some()
         {
             return Ok(Err(screen.error.take().unwrap()));

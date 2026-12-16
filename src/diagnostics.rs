@@ -247,6 +247,8 @@ pub(crate) enum ShutdownScope {
 pub(crate) enum ShutdownStage {
     SignalTerm,
     SignalHup,
+    #[cfg(unix)]
+    SignalInterrupt,
     ConsoleClose,
     ConsoleLogoff,
     ConsoleShutdown,

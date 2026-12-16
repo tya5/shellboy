@@ -23,14 +23,6 @@ fn emit(value: &Value) -> bool {
         .and_then(|()| output.flush())
         .is_ok()
 }
-#[cfg(any(unix, windows))]
-async fn signal(signals: &mut crate::os_signals::ServeSignals) {
-    signals.recv().await;
-}
-#[cfg(not(any(unix, windows)))]
-async fn signal(_: &mut ()) {
-    std::future::pending::<()>().await;
-}
 async fn listener_failure(
     failures: &mut tokio::sync::watch::Receiver<Option<ApiError>>,
 ) -> ApiError {
@@ -44,21 +36,73 @@ async fn listener_failure(
     }
 }
 
-/// Err is startup-only; once ready, a failed final result is stdout plus exit 1.
+/// Err is startup-only. Forced Unix exit skips the final stdout record.
 pub async fn run(
     config: Option<PathBuf>,
     data: PathBuf,
     options: crate::cli::ServeArgs,
 ) -> Result<bool, ApiError> {
-    #[cfg(any(unix, windows))]
-    let mut signals = crate::os_signals::ServeSignals::new().map_err(|_| {
-        ApiError::new(
-            ErrorCode::IoFailed,
-            "Cannot observe owner termination signals",
+    #[cfg(unix)]
+    {
+        let termination = crate::owner_termination::Termination::install_serve(
+            &tokio::runtime::Handle::current(),
         )
-    })?;
+        .map_err(|_| signal_error())?;
+        run_unix(config, data, options, &termination).await
+    }
+    #[cfg(windows)]
+    {
+        let mut signals = crate::os_signals::ServeSignals::new().map_err(|_| signal_error())?;
+        run_observed(config, data, options, signals.recv(), |_| {}, emit).await
+    }
     #[cfg(not(any(unix, windows)))]
-    let mut signals = ();
+    run_observed(config, data, options, std::future::pending(), |_| {}, emit).await
+}
+
+#[cfg(any(unix, windows))]
+fn signal_error() -> ApiError {
+    ApiError::new(
+        ErrorCode::IoFailed,
+        "Cannot observe owner termination signals",
+    )
+}
+
+#[cfg(unix)]
+async fn run_unix(
+    config: Option<PathBuf>,
+    data: PathBuf,
+    options: crate::cli::ServeArgs,
+    termination: &crate::owner_termination::Termination,
+) -> Result<bool, ApiError> {
+    let result = run_observed(
+        config,
+        data,
+        options,
+        termination.stop_requested(),
+        |prepared| {
+            termination.configure_shutdown(&prepared.owner.loaded.config);
+            termination.bind_shell(prepared.control.shell_shutdown_handle());
+            termination.bind_diagnostics(prepared.owner.diagnostics.clone());
+        },
+        |value| (value["event"] != "stopped" || termination.finish_serve()) && emit(value),
+    )
+    .await;
+    if !termination.finish_serve() {
+        // The observer owns final native cleanup and exit after selecting force.
+        std::future::pending().await
+    } else {
+        result
+    }
+}
+
+async fn run_observed(
+    config: Option<PathBuf>,
+    data: PathBuf,
+    options: crate::cli::ServeArgs,
+    stop: impl std::future::Future<Output = ()>,
+    on_ready: impl FnOnce(&owner_session::Prepared),
+    emit: impl Fn(&Value) -> bool,
+) -> Result<bool, ApiError> {
     let cancel = CancellationToken::new();
     let startup = owner_session::initialize_headless(
         config,
@@ -86,8 +130,9 @@ pub async fn run(
         },
     );
     tokio::pin!(startup);
+    tokio::pin!(stop);
     let prepared = tokio::select! { biased;
-        _ = signal(&mut signals) => { cancel.cancel(); startup.await },
+        _ = &mut stop => { cancel.cancel(); startup.await },
         result = &mut startup => result,
     }?;
     let Some(prepared) = prepared else {
@@ -96,7 +141,17 @@ pub async fn run(
             "state":"cancelled","ok":true,"data_dir":null,"instance_id":null}),
         ));
     };
-    run_prepared(prepared, signal(&mut signals), emit).await
+    on_ready(&prepared);
+    run_prepared(
+        prepared,
+        async {
+            if !cancel.is_cancelled() {
+                stop.await;
+            }
+        },
+        emit,
+    )
+    .await
 }
 
 pub(crate) async fn run_prepared(
@@ -680,3 +735,7 @@ mod storage_failure_tests {
         assert_eq!(records.last().unwrap()["error"]["code"], "save_failed");
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "serve_termination_tests.rs"]
+mod termination_tests;
