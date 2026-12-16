@@ -3,6 +3,7 @@ use super::*;
 use crate::{compaction::CompactionKeys, storage::StorageError};
 use rusqlite::{OptionalExtension, Transaction, params};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct SummaryObservers {
@@ -10,9 +11,11 @@ pub(super) struct SummaryObservers {
     settled: SummaryBoundary<Option<crate::compaction::discard::Outcome>>,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 type SummaryBoundary<T = ()> = std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<T>>>;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 impl SummaryObservers {
     pub(super) fn reservation_pending(

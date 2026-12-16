@@ -104,7 +104,9 @@ class TestInventory:
         self.scopes = {}
         self.lint_errors = []
         root = self.root
-        cargo_tests = set()
+        cargo_tests = {}
+        self.module_names = {}
+        self.inline_modules = {}
         crate_roots = set()
         for manifest_path in (root / 'Cargo.toml', *(root / 'crates').glob('*/Cargo.toml')):
             if not manifest_path.is_file():
@@ -117,10 +119,13 @@ class TestInventory:
                 crate_roots.add(package / 'src/main.rs')
                 crate_roots.update((package / 'src/bin').glob('*.rs'))
                 crate_roots.update((package / 'src/bin').glob('*/main.rs'))
-            cargo_tests.update(package / target['path'] for target in manifest.get('test', []))
+            cargo_tests.update({package / target['path']: target.get('name', Path(target['path']).stem)
+                                for target in manifest.get('test', [])})
             if manifest.get('package', {}).get('autotests', True):
-                cargo_tests.update((package / 'tests').glob('*.rs'))
-                cargo_tests.update((package / 'tests').glob('*/main.rs'))
+                for path in (package / 'tests').glob('*.rs'):
+                    cargo_tests.setdefault(path, path.stem)
+                for path in (package / 'tests').glob('*/main.rs'):
+                    cargo_tests.setdefault(path, path.parent.name)
         boundaries = {}
         modules = {}
 
@@ -132,6 +137,7 @@ class TestInventory:
             modules[path] = []
             enclosing_end = -1
             inline = []
+            self.inline_modules[path] = []
             for item in ITEM.finditer(code):
                 while inline and inline[-1][1] < item.start():
                     inline.pop()
@@ -147,6 +153,7 @@ class TestInventory:
                 elif item['mod_end'] == '{':
                     end, _ = call(source, code, item.end() - 1)
                     inline.append((item['module'], end))
+                    self.inline_modules[path].append((item['module'], item.end() - 1, end))
                 if not test or inherited:
                     continue
                 start = item.start()
@@ -168,9 +175,9 @@ class TestInventory:
         full = set()
         unresolved = set()
 
-        def visit(path, module_dir, test_only):
+        def visit(path, module_dir, test_only, identity):
             path = path.resolve()
-            entry = (path, module_dir.resolve(), test_only)
+            entry = (path, module_dir.resolve(), test_only, identity)
             if entry in seen:
                 return
             seen.add(entry)
@@ -178,6 +185,7 @@ class TestInventory:
                 if test_only:
                     unresolved.add(path)
                 return
+            self.module_names.setdefault(path, set()).add(identity)
             if path not in self.sources:
                 scan(path)
             if test_only:
@@ -192,10 +200,10 @@ class TestInventory:
                     if not child.is_file():
                         child = directory / name / 'mod.rs'
                     child_dir = directory / name
-                visit(child, child_dir, test_only or local_test)
+                visit(child, child_dir, test_only or local_test, (*identity, *inline, name))
 
-        for path in sorted(crate_roots | cargo_tests):
-            visit(path, path.parent, path in cargo_tests)
+        for path in sorted(crate_roots | cargo_tests.keys()):
+            visit(path, path.parent, path in cargo_tests, (cargo_tests[path],) if path in cargo_tests else ())
         for path in sorted(unresolved):
             display = path.relative_to(root) if path.is_relative_to(root) else path
             self.lint_errors.append(f'{display.as_posix()}: unresolved test module')
@@ -238,6 +246,7 @@ def findings(inventory):
         instant_names = '|'.join(['Instant', *clocks])
         clock_sample = rf'(?:\b(?:{instant_names})::now|{FIXTURE_CLOCK_PATH})'
         patterns = {
+            'native-absence': r'\bobserve_process_disappearance\b',
             'wall-deadline': clock_sample + r'\s*\(\s*\)\s*(?:[+<>]|[!=]=)',
             'elapsed-comparison': r'\.elapsed\s*\(\s*\)\s*(?:[<>!=]=?|\.as_(?:millis|secs|micros)\(\)\s*[<>!=])',
         }
@@ -245,14 +254,30 @@ def findings(inventory):
             for m in re.finditer(pattern, masked):
                 if not any((a <= m.start() < b for a, b in spans)):
                     continue
-                end = m.end()
-                end = masked.find(';', m.end())
-                if end < 0:
-                    end = len(masked) - 1
-                functions = list(re.finditer('\\bfn\\s+(\\w+)', masked[:m.start()]))
+                if rule == 'native-absence':
+                    if path.relative_to(root).as_posix() == 'tests/support/watchdog.rs' and re.search(r'\bfn\s*$', masked[:m.start()]):
+                        continue
+                    end = m.end()
+                else:
+                    end = masked.find(';', m.end())
+                    if end < 0:
+                        end = len(masked) - 1
+                functions = list(re.finditer(r'\bfn\s+(\w+)', masked[:m.start()]))
+                if rule == 'native-absence':
+                    functions = [f for f in functions if (opening := re.search(r'[;{]', masked[f.end():]))
+                                 and masked[f.end() + opening.start()] == '{'
+                                 and f.end() + opening.start() < m.start() < call(text, masked, f.end() + opening.start())[0]]
                 function = functions[-1][1] if functions else '<module>'
-                signature = function + ':' + re.sub('\\s+', '', masked[m.start():end + 1])
-                yield {'file': path.relative_to(root).as_posix(), 'rule': rule, 'fingerprint': hashlib.sha256(signature.encode()).hexdigest(), 'line': text.count('\n', 0, m.start()) + 1, 'function': function}
+                signature = function + ':' + re.sub(r'\s+', '', masked[m.start():end + 1])
+                fingerprint = hashlib.sha256(signature.encode()).hexdigest()
+                if (rule == 'native-absence' and functions and re.match(r'\s*\(', masked[m.end():])
+                        and re.search(r'\bcrate\s*::\s*test_watchdog\s*::\s*$', masked[:m.start()])):
+                    owners = inventory.module_names[path]
+                    if len(owners) == 1:
+                        modules, = owners
+                        inline = (name for name, start, stop in inventory.inline_modules[path] if start < m.start() < stop)
+                        fingerprint = '::'.join((*modules, *inline, function))
+                yield {'file': path.relative_to(root).as_posix(), 'rule': rule, 'fingerprint': fingerprint, 'line': text.count('\n', 0, m.start()) + 1, 'function': function}
 
 def check(inventory, allowances):
     from collections import Counter
@@ -262,6 +287,8 @@ def check(inventory, allowances):
     for v in allowances:
         if not v.get('reason', '').strip():
             raise ValueError('allowance must give a reason')
+        if v['rule'] == 'native-absence' and (v['count'] != 1 or not re.fullmatch(r'(?:tests|src)/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\.rs', v['file']) or not re.fullmatch(r'[a-z][a-z0-9_]*(?:::[a-z][a-z0-9_]*)+', v['fingerprint']) or '/issues/701' not in v['reason']):
+            raise ValueError('expected an exact single-use #701 test name')
         key = (v['file'], v['rule'], v['fingerprint'])
         if key in allowed:
             raise ValueError('duplicate allowance')

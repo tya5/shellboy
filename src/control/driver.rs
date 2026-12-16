@@ -1555,12 +1555,14 @@ async fn save_tool_result(
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct ShellReservationCommitted(
     std::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<String>>>,
 );
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 impl Control {
     pub(super) fn observe_shell_reservation_committed(

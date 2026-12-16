@@ -143,6 +143,7 @@ impl ShellHandle {
     pub fn is_finished(&self) -> bool {
         self.inner.finished.is_cancelled()
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) async fn finished_for_test(&self) {
         self.inner.finished.cancelled().await;

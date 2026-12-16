@@ -916,6 +916,7 @@ fn shell_definition_command(command: &crate::protocol::Command) -> Option<(&str,
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) type StopCommitted =
     std::sync::Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>;

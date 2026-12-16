@@ -638,16 +638,19 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 #[path = "owner_native_force_tests.rs"]
 mod native_force;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 fn force_frame(deadline: bool) {
     let decision = if deadline { "deadline" } else { "explicit" };
     eprintln!("signal-force-{decision}");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 fn install_driven_grace(observer: &Termination) -> CancellationToken {
     let grace = CancellationToken::new();

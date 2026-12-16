@@ -80,6 +80,42 @@ fn data() { let raw = r###"timeout(x,f()) { }"###; let c = '}'; let text = "time
         with self.assertRaises(ValueError):
             check(TestInventory(root), [allowance])
 
+    def test_native_disappearance_exception_is_exact_single_use_and_disallows_aliases(self):
+        root = self.fixture({
+            'Cargo.toml': '[package]\nname="fixture"\nautotests=false\n[[test]]\nname="integration"\npath="tests/harness.rs"',
+            'tests/harness.rs': '#[path="shell.rs"] mod native;',
+            'tests/shell.rs': """
+async fn reap_one() { crate::test_watchdog::observe_process_disappearance(label, absent).await; }
+async fn reap_other() { crate::test_watchdog::observe_process_disappearance(label, absent).await; }
+async fn unrelated_readiness() { use crate::test_watchdog::observe_process_disappearance as ready; }
+"""})
+        policy = [{'file': 'tests/shell.rs', 'rule': 'native-absence',
+                   'fingerprint': 'integration::native::reap_one', 'count': 1,
+                   'reason': 'Absence only: https://github.com/tya5/shellboy/issues/701'}]
+        self.assertEqual(len(check(TestInventory(root), policy)), 2)
+        policy[0]['fingerprint'] = 'integration::shell::reap_one'
+        self.assertTrue(any('stale allowance' in error for error in check(TestInventory(root), policy)))
+        policy[0]['fingerprint'] = '*'
+        with self.assertRaisesRegex(ValueError, 'exact single-use'):
+            check(TestInventory(root), policy)
+
+    def test_qualified_native_call_in_path_selected_unit_module(self):
+        root = self.fixture({
+            'Cargo.toml': '[package]\nname="fixture"',
+            'src/lib.rs': '#[path="holder.rs"] mod tui_termination; mod sibling;',
+            'src/holder.rs': '#[cfg(test)] #[path="fixture.rs"] mod fixture;',
+            'src/fixture.rs': '#[path="force.rs"] mod native_force;',
+            'src/sibling.rs': 'fn production() { timeout(budget, work()); }',
+            'src/force.rs': ('fn stopped() { crate::test_watchdog::observe_process_disappearance(pid); }'
+                             'fn raw() { tokio::time::timeout(budget, work()); }'
+                             'mod other { fn stopped() { crate::test_watchdog::observe_process_disappearance(pid); } }'),
+        })
+        policy = [{'file': 'src/force.rs', 'rule': 'native-absence', 'count': 1,
+                   'fingerprint': 'tui_termination::fixture::native_force::stopped', 'reason': 'see /issues/701'}]
+        self.assertEqual(len(check(TestInventory(root), policy)), 1)
+        self.assertIn('other::stopped', next(v['fingerprint'] for v in findings(TestInventory(root))
+                                              if 'other::' in v['fingerprint']))
+
     def test_manual_wall_deadlines_and_latency_assertions_fail(self):
         root = self.fixture({'tests/manual.rs': '''fn waits() {
 let deadline = std::time::Instant::now() + Duration::from_secs(2);

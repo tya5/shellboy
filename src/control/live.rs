@@ -384,6 +384,7 @@ impl LiveRegistry {
         }
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(all(test, unix))]
     pub(super) fn observe_shell_published(
         &self,

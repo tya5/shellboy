@@ -1481,6 +1481,7 @@ impl Diagnostics {
         });
     }
     /// Observe structured emissions before the lossy queue, not file delivery.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn observe_emitted(&self) -> mpsc::Receiver<serde_json::Value> {
         let (sender, receiver) = mpsc::channel();
@@ -2258,12 +2259,15 @@ mod rate_limit_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate as shellboy;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "../tests/support/streamed_diagnostics.rs"]
 mod streamed;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod streamed_emission_tests {
     use super::streamed;
@@ -2325,6 +2329,7 @@ mod streamed_emission_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod producer_payload_tests {
     use super::*;
