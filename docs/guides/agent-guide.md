@@ -106,10 +106,10 @@ IDs to determine what the original operation did.
 
 Check scope before reading. `artifact list` and CLI `shell list` are owner-wide
 unless you pass `--thread THREAD`. `schedule list`, `service list`, and
-`context list` default to your calling Thread; select another explicitly with
+`context list` and `attachment list` default to your calling Thread; select another explicitly with
 `--thread THREAD`. Schedule and service lists return all definitions of that
-kind for one Thread without a cursor (64 combined per Thread); context lists
-page. `status` discovers work in your own Thread by default. `run list` and
+kind for one Thread without a cursor (64 combined per Thread); context and
+attachment lists page. `status` discovers work in your own Thread by default. `run list` and
 `turn list` only look up IDs you already have. See [list scope and continuation](cli-reference.md#list-scope-and-continuation).
 
 For paged discovery, read `result.limit` and `result.filters` to check the effective selection.
@@ -400,9 +400,29 @@ waits for nor stops it. See [Delegation](delegation.md).
 
 Register every output meant for the person as a Thread artifact rather than only pasting its path in a reply. Clients show registered artifacts to the person. Register each result once and update that artifact when you revise it, rather than creating duplicates. Mention the artifact in your final reply.
 
-Register an output explicitly with `shellboy artifact add --thread "$SHELLBOY_THREAD_ID" --uri URI --title TITLE`. Add `--mime MIME` if needed. Use the URI format your client or system prompt specifies. For both `artifact add` and `artifact update`, you can pass a relative file path: the CLI joins it to your current directory before sending it, without checking that the target exists. Absolute paths and URIs with a scheme are sent unchanged, with one exception: in `shellboy-app:./dir` the CLI joins the relative folder to your current directory too. For either relative form, the CLI drops `.` components lexically; it does not resolve symlinks or collapse `..`. `shellboy artifact update --artifact A --uri URI` appends a version and retains the title and MIME unless replaced. Use `artifact list --thread T`, `artifact get --artifact A` (optionally `--version N`), and `artifact remove --artifact A`. Lists and version history default to 50 items and accept `--limit` from 1 to 200. Pass `next_cursor` back as `--cursor` to continue either page. Use `shellboy artifact list` to discover artifacts across the owner in newest-created order, with ties by ascending artifact ID. Rows give `thread_id`; owner-wide results do not include `owner_title`. Add `--scheme shellboy-app` to filter by the latest URI scheme. Continue with `next_cursor` (`--cursor`) and the same scope and scheme; a cursor from another scope or scheme is refused.
+Register an output explicitly with `shellboy artifact add --thread "$SHELLBOY_THREAD_ID" --uri URI --title TITLE`. Add `--mime MIME` if needed. Use the URI format your client or system prompt specifies. For both `artifact add` and `artifact update`, you can pass a relative file path: the CLI joins it to your current directory before sending it, without checking that the target exists. Absolute paths and URIs with a scheme are sent unchanged, with one exception: in `shellboy-app:./dir` the CLI joins the relative folder to your current directory too. For either relative form, the CLI drops `.` components lexically; it does not resolve symlinks or collapse `..`. `shellboy artifact update --artifact A --uri URI` appends a version and retains the title and MIME unless replaced. Use `artifact get --artifact A` for metadata (optionally `--version N`), and `artifact remove --artifact A` to remove the reference. Discover artifacts across the owner with `shellboy artifact list` in newest-created order, with ties by ascending artifact ID. Rows give `thread_id`; owner-wide results do not include `owner_title`. Add `--scheme shellboy-app` to filter by the latest URI scheme.
 
 To register a web app reference, put its `index.html` and relative assets in one folder and run `shellboy artifact add --thread "$SHELLBOY_THREAD_ID" --uri shellboy-app:./kanban --title Kanban`. The CLI turns `./kanban` into an absolute folder; Core records it but does not serve it or bind it to a service. Before someone can open the app, make its content independently reachable to their client. A same-machine client with folder support can read it directly; a client without filesystem access needs a separately configured endpoint (see [Services for long-running commands](#services-for-long-running-commands)). `shellboy artifact update --artifact A --uri shellboy-app:./kanban` records a new reference version, not a copy. A plain path or `file:` URI similarly registers a reference to one file, not its contents.
+
+### Discover artifacts and attachments
+
+Use `shellboy artifact list --thread THREAD` and
+`shellboy attachment list --thread THREAD` to inspect a Thread's saved Outputs.
+Artifacts list owner-wide if you omit `--thread`; attachments do not. Both
+Thread lists and artifact version history default to 50 rows (limits 1–200). Continue each independently via
+`result.next_cursor` and `--cursor` with the same Thread and filters. For known
+attachment IDs use repeatable `--attachment ID` instead, without a cursor.
+Artifact version history is separate: `artifact get --artifact ID` continues
+from `result.versions.next_cursor`, not from an artifact list token.
+
+If your client gives you a native `outputs.window` result, its
+`artifact_next_cursor` continues the unfiltered `artifact list --thread THREAD`
+and its `attachment_next_cursor` continues the unfiltered
+`attachment list --thread THREAD`. Pass the corresponding value as `--cursor`;
+neither is an event cursor, and there is no `shellboy outputs window` command.
+If `attachment_window` is `first_row_too_large`, there is no attachment token:
+start `attachment list` without one. Otherwise a complete section has no token.
+See the [native Outputs contract](../design/protocol.md#saved-outputs-after-images-698).
 
 ## Waiting for a shell, and leaving shells behind
 
