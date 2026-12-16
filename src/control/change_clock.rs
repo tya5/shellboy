@@ -2179,7 +2179,7 @@ impl ChangeClock {
     pub(super) fn admit_outputs_page(
         &self,
         operation_id: &str,
-        reply: &mut crate::protocol::EventsWaitResult,
+        reply: &mut shellboy_protocol::event_reply::EventsWaitResult,
         proofs: &HashMap<u64, PageNotice>,
         subscription: &super::wait::wakes::Subscription,
     ) -> Result<(), ()> {

@@ -2141,6 +2141,68 @@ mod cancel_tests {
         model.abort();
     }
 
+    #[tokio::test]
+    async fn outputs_native_window_reports_encoded_prefix_limits() {
+        use crate::control::model_fixture::{fixture, rpc};
+        let (root, owner, control, _provider, model) = fixture().await;
+        let (send, receive) = mpsc::channel(8);
+        let server = crate::ipc::LocalServer::bind(&owner, send).await.unwrap();
+        let dispatcher = tokio::spawn(control.clone().serve(receive));
+        let client = crate::ipc::Client::published(owner.loaded.data_dir.clone());
+        for (size, count, expected, visible) in [
+            (crate::protocol::MAX_FRAME_BYTES / 8, 4, "byte_limit", 3),
+            (
+                crate::protocol::MAX_FRAME_BYTES / 2,
+                1,
+                "first_row_too_large",
+                0,
+            ),
+        ] {
+            let created = rpc(
+                &control,
+                Command::ThreadCreate(serde_json::from_value(json!({})).unwrap()),
+            )
+            .await;
+            let thread = created["thread_id"].as_str().unwrap();
+            let mut first = None;
+            for i in 0..count {
+                let path = root.path().join(format!("{i}-{}", "x".repeat(size)));
+                let added = native_outputs_rpc(
+                    &client,
+                    Command::AttachmentAdd(
+                        serde_json::from_value(json!({
+                            "thread_id": thread, "paths": [path], "kind": "file",
+                        }))
+                        .unwrap(),
+                    ),
+                )
+                .await;
+                if i == 0 {
+                    first = Some(added[0]["attachment_id"].clone());
+                }
+            }
+            let window = native_outputs_rpc(
+                &client,
+                Command::OutputsWindow(
+                    serde_json::from_value(json!({"thread_id": thread})).unwrap(),
+                ),
+            )
+            .await;
+            assert_eq!(window["attachment_window"], expected);
+            let rows = window["attachments"].as_array().unwrap();
+            assert_eq!(rows.len(), visible);
+            if let Some(row) = rows.first() {
+                assert_eq!(row["attachment_id"], first.unwrap());
+            }
+            assert!(window["change_cursor"].is_string());
+        }
+        server.shutdown().await.unwrap();
+        dispatcher.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        model.abort();
+    }
+
     async fn native_outputs_rpc(client: &crate::ipc::Client, command: Command) -> Value {
         let response = client.call(command, None, None).await.unwrap();
         assert!(response.ok, "{:?}", response.error);
