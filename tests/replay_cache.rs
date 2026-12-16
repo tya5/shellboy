@@ -13,7 +13,9 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let db = DbWorker::open(root.path().join("db")).await.unwrap();
+        let db = DbWorker::open_with_manual_quiet(root.path().join("db"))
+            .await
+            .unwrap();
         Self { _root: root, db }
     }
     async fn thread(&self, id: &str) {

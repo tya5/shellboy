@@ -13,7 +13,9 @@ use tempfile::TempDir;
 
 async fn store() -> (TempDir, Store) {
     let directory = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(directory.path().join("db")).await.unwrap();
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("db"))
+        .await
+        .unwrap();
     let config = Config::parse(
         r#"
         default_connection="test"
@@ -36,7 +38,9 @@ async fn store() -> (TempDir, Store) {
 }
 async fn spill_store() -> (TempDir, Store) {
     let directory = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(directory.path().join("db")).await.unwrap();
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("db"))
+        .await
+        .unwrap();
     let config = Config::parse(
         r#"
         default_connection="off"
@@ -3980,7 +3984,9 @@ async fn single_summary_settings_inherit_clear_and_reopen() {
     let config = store.config.clone();
     store.database.shutdown().await.unwrap();
     let reopened = Store::new(
-        DbWorker::open(root.path().join("db")).await.unwrap(),
+        DbWorker::open_with_manual_quiet(root.path().join("db"))
+            .await
+            .unwrap(),
         config,
         root.path().join("project"),
         "reopen".into(),
@@ -4001,7 +4007,9 @@ async fn single_summary_settings_inherit_clear_and_reopen() {
 
 async fn max_tokens_store() -> (TempDir, Store) {
     let directory = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(directory.path().join("db")).await.unwrap();
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("db"))
+        .await
+        .unwrap();
     let config = Config::parse(
         r#"
         default_connection="plain"

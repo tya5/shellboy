@@ -8,7 +8,9 @@ use std::{collections::BTreeSet, path::Path};
 
 async fn fixture(root: &Path) {
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = DbWorker::open(root.join("data/shellboy.db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
+        .await
+        .unwrap();
     db.call(|db| {
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('one','/','/AGENTS.md','unused','unused','now'),('fork','/','/AGENTS.md','unused','unused','now'),('gone','/','/AGENTS.md','unused','unused','now'); UPDATE thread SET parent_thread_id='one' WHERE id='fork'; UPDATE thread SET deleted_at='now' WHERE id='gone';")?;
         for (id, kind) in [("current","user"),("omit","event"),("nested","summary"),("original","user"),("foreign","user"),("pending","user")] {

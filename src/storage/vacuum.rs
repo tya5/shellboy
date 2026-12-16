@@ -270,6 +270,17 @@ pub(super) fn vacuum_directory(
             "quick_check after vacuum: {quick}"
         ))));
     }
+    // Rowid buckets refer to the pre-rewrite layout. Retire them after the
+    // verified rewrite and keep the marker dirty if retirement cannot finish.
+    if super::dirty_units::retire_after_vacuum(&connection).map_err(sqlite)? > 0 {
+        let (busy, log, done) = checkpoint_truncate(&connection)?;
+        if busy != 0 || log != done {
+            return Err(ApiError::new(
+                ErrorCode::InvalidState,
+                "VACUUM finished but its dirty-unit retirement could not be checkpointed",
+            ));
+        }
+    }
     let after = file_len(&db_path);
     let map = result.as_object_mut().expect("object");
     map.insert("db_file_bytes_before".into(), json!(before));

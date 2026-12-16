@@ -648,6 +648,7 @@ impl DataOwner {
             },
             diagnostics.clone(),
             clean,
+            loaded.config.recovery.quiet_time_ms,
         )
         .await
         .map_err(|error| startup_failure(StartupStage::Database, storage_error(error)))?;

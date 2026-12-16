@@ -10,7 +10,7 @@ async fn hot_query_upgrade_preserves_saved_title_through_reopen() {
 
     db.close().unwrap();
     for _ in 0..2 {
-        let worker = DbWorker::open(&path).await.unwrap();
+        let worker = DbWorker::open_with_manual_quiet(&path).await.unwrap();
         worker
             .call(|db| {
                 assert_eq!(
@@ -44,7 +44,7 @@ async fn hot_query_index_failure_rolls_back_indexes_and_version_together() {
         .unwrap();
     db.close().unwrap();
     assert!(matches!(
-        DbWorker::open(&path).await,
+        DbWorker::open_with_manual_quiet(&path).await,
         Err(StorageError::Sqlite(_))
     ));
     let db = Connection::open(&path).unwrap();
@@ -65,7 +65,7 @@ async fn hot_query_index_failure_rolls_back_indexes_and_version_together() {
     assert_eq!(db.query_row("SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND name IN ('shell_active_owner','shell_terminal_time')", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     db.execute("DROP TABLE run_thread_created", []).unwrap();
     db.close().unwrap();
-    let worker = DbWorker::open(&path).await.unwrap();
+    let worker = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     worker.shutdown().await.unwrap();
 }
 
@@ -82,7 +82,7 @@ async fn thread_parent_migration_rolls_back_then_reopens_with_saved_child() {
         BEGIN SELECT RAISE(ABORT,'injected ledger failure after index creation'); END;").unwrap();
     db.close().unwrap();
     assert!(matches!(
-        DbWorker::open(&path).await,
+        DbWorker::open_with_manual_quiet(&path).await,
         Err(StorageError::Sqlite(_))
     ));
     let db = Connection::open(&path).unwrap();
@@ -122,7 +122,7 @@ async fn thread_parent_migration_rolls_back_then_reopens_with_saved_child() {
         .unwrap();
     db.close().unwrap();
     for _ in 0..2 {
-        let upgraded = DbWorker::open(&path).await.unwrap();
+        let upgraded = DbWorker::open_with_manual_quiet(&path).await.unwrap();
         upgraded.call(|db| {
             assert_eq!(db.query_row("SELECT name FROM schema_migration WHERE version=17", [], |r|r.get::<_,String>(0))?,"0017_thread_parent");
             let children=db.prepare("SELECT id FROM thread WHERE parent_thread_id=?1 ORDER BY id")?.query_map(["parent"],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -148,7 +148,7 @@ async fn summary_usage_accounting_migration_preserves_saved_usage() {
         let record = serde_json::json!({"id":"x","thread_id":"t","profile_id":"p","model_id":"m","started_at":"2026-10-31T00:00:00Z","updated_at":"2026-10-31T00:00:01Z","requests":1,"input_tokens":{"known_sum":7,"unknown_count":0,"overflow":false},"cached_tokens":unknown,"cache_creation_tokens":unknown,"output_tokens":unknown});
         db.execute("INSERT INTO app_meta(key,value) VALUES('summary.usage.t.x',?1)", [record.to_string()]).unwrap();
         db.close().unwrap();
-        let upgraded = DbWorker::open(&path).await.unwrap();
+        let upgraded = DbWorker::open_with_manual_quiet(&path).await.unwrap();
         upgraded
             .call(|db| {
                 assert_eq!(db.query_row("SELECT name FROM schema_migration WHERE version=18", [], |r| r.get::<_, String>(0))?, "0018_summary_usage_metadata");

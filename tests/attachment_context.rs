@@ -10,7 +10,9 @@ use shellboy::{
 use std::sync::Arc;
 async fn fixture() -> (tempfile::TempDir, Store) {
     let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.path().join("db"))
+        .await
+        .unwrap();
     let config=Config::parse("default_connection=\"p\"\ndefault_model=\"m\"\n[connections.p]\nbase_url=\"http://127.0.0.1:9/v1\"\n").unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
     db.call(move|db|{db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('thread',?1,?1,'p','m','now')",[cwd])?;Ok(())}).await.unwrap();

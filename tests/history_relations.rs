@@ -25,7 +25,7 @@ fn node(db: &Connection, id: &str, kind: &str) {
 
 async fn fixture() -> (tempfile::TempDir, DbWorker) {
     let dir = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(dir.path().join("relations.db"))
+    let db = DbWorker::open_with_manual_quiet(dir.path().join("relations.db"))
         .await
         .unwrap();
     (dir, db)

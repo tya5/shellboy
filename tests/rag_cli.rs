@@ -451,7 +451,7 @@ async fn history_keyword_cursor_round_trips_through_cli() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = shellboy::storage::DbWorker::open(root.join("data/shellboy.db"))
+    let db = shellboy::storage::DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
         .await
         .unwrap();
     db.call(|c| {

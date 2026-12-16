@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 async fn fixture() -> (tempfile::TempDir, Store, String) {
     let dir = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(dir.path().join("synthetic.db"))
+    let db = DbWorker::open_with_manual_quiet(dir.path().join("synthetic.db"))
         .await
         .unwrap();
     let config=Config::parse("default_connection='test'\ndefault_model='fixture'\n[connections.test]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();

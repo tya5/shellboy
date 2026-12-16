@@ -591,7 +591,7 @@ async fn first_send_failure_has_source_and_missing_details_and_localized_next_ac
         ..Config::default()
     };
     config.ui.language = UiLanguage::Ja;
-    let db = DbWorker::open(root.path().join("fixture.db"))
+    let db = DbWorker::open_with_manual_quiet(root.path().join("fixture.db"))
         .await
         .unwrap();
     let store = Store::new(db, Arc::new(config), root.path().into(), "fixture".into());

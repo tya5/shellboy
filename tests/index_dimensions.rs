@@ -198,7 +198,7 @@ impl Fixture {
         config.indexing.retries = 5;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("index.db");
-        let db = DbWorker::open(&path).await.unwrap();
+        let db = DbWorker::open_with_manual_quiet(&path).await.unwrap();
         let config = Arc::new(config);
         let service = IndexService::new(db.clone(), config.clone());
         let f = Self {
@@ -266,7 +266,7 @@ impl Fixture {
     }
     async fn restart(&mut self) {
         self.db.clone().shutdown().await.unwrap();
-        self.db = DbWorker::open(&self.path).await.unwrap();
+        self.db = DbWorker::open_with_manual_quiet(&self.path).await.unwrap();
         self.service = IndexService::new(self.db.clone(), self.config.clone());
     }
     async fn close(self) {

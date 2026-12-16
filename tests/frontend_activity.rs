@@ -43,7 +43,9 @@ async fn automatic_reduction_summary_survives_later_failures_without_crossing_ge
     use shellboy::protocol::{ApiError, ErrorCode};
     use shellboy_tui::ui::UiState;
     let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.path().join("db"))
+        .await
+        .unwrap();
     change(&db,"INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/AGENTS.md','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now'); INSERT INTO turn(id,thread_id,run_id,state,generation,created_at)VALUES('u','t','r','recovery_wait',2,'now');").await;
     let original = json!({"raw_response":{"opaque":"x".repeat(1024*1024)}}).to_string();
     let reduction = json!({"before_characters":90000,"after_characters":40000,"omitted_nodes":7,"compact":{"spilled_groups":3,"no_target":false}}).to_string();
@@ -178,7 +180,9 @@ async fn change(db: &DbWorker, sql: &str) {
 #[tokio::test]
 async fn activity_uses_recorded_run_turn_attempt_priority_and_remains_read_only() {
     let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.path().join("db"))
+        .await
+        .unwrap();
     change(&db,"INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/AGENTS.md','p','m','now');").await;
     assert_eq!(projection(&db).await.snapshot.phase, ActivityPhase::Idle);
     change(&db,"INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','2026-10-25T00:00:00Z'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','preparing','2026-10-25T00:00:00Z');").await;
@@ -381,7 +385,9 @@ async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_mea
     use shellboy_tui::ui::{self, UiState};
     use std::time::{Duration, Instant};
     let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.path().join("db"))
+        .await
+        .unwrap();
     change(&db,"INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/AGENTS.md','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','2000-01-01T00:00:00Z'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','running','2000-01-01T00:00:00Z'); INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,ended_at,exit_code,output_complete)VALUES('s','r','u','s','exited','/','{\"spawned\":true,\"completion\":{\"elapsed_ms\":1240}}','UTF-8','UTF-8','closed','2000-01-01T00:00:00Z','2100-01-01T00:00:00Z',0,1);").await;
     db.call(|db| {
         let elapsed:i64=db.query_row("SELECT json_extract(shell_json,'$.completion.elapsed_ms') FROM shell_execution WHERE id='s'",[],|r|r.get(0))?;
@@ -640,7 +646,9 @@ async fn human_model_failure_message_keeps_saved_error_and_does_not_guess_prefix
         protocol::{ApiError, ErrorCode},
     };
     let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.path().join("db"))
+        .await
+        .unwrap();
     let model = ModelError::new("provider", "上流から応答を取得できませんでした");
     let error = ApiError::new(ErrorCode::InvalidState, model.to_string());
     let saved = serde_json::to_string(&error).unwrap();
@@ -728,7 +736,9 @@ async fn human_model_failure_message_keeps_saved_error_and_does_not_guess_prefix
 #[tokio::test]
 async fn retry_projection_requires_current_failed_attempt_and_live_running_turn() {
     let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.path().join("db"))
+        .await
+        .unwrap();
     change(&db, r#"
         INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/AGENTS.md','p','m','now');
         INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','now');
@@ -809,7 +819,9 @@ async fn exhausted_retry_recovery_stage_requires_exact_saved_model_and_counts() 
         protocol::{ApiError, ErrorCode},
     };
     let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.path().join("db"))
+        .await
+        .unwrap();
     change(&db, "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/AGENTS.md','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now'); INSERT INTO turn(id,thread_id,run_id,state,generation,created_at)VALUES('u','t','r','recovery_wait',2,'now'); INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='u'),'a','u',2,0,'p','m',0,'incomplete','{}','now');").await;
     let model = ModelError::new("provider", "rate limited; original provider message");
     let suffix = " (automatic retries exhausted: 2/2)";
@@ -936,7 +948,9 @@ async fn exhausted_retry_recovery_stage_requires_exact_saved_model_and_counts() 
 #[tokio::test]
 async fn automatic_compaction_witness_is_bounded_to_live_run_and_turn() {
     let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.path().join("db"))
+        .await
+        .unwrap();
     change(&db, "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','preparing','now');").await;
     assert!(
         projection(&db)

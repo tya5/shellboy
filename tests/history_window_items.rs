@@ -303,7 +303,7 @@ async fn actual_store_history_window_existing_read_lane_reuses_caller_transactio
     use shellboy::{config::Config, control::db::Store, storage::DbWorker};
     use std::sync::Arc;
     let root = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(root.path().join("synthetic.db"))
+    let database = DbWorker::open_with_manual_quiet(root.path().join("synthetic.db"))
         .await
         .unwrap();
     database.call(|db| {

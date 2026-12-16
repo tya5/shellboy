@@ -14,7 +14,7 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let db = DbWorker::open(temp.path().join("fixture.db"))
+        let db = DbWorker::open_with_manual_quiet(temp.path().join("fixture.db"))
             .await
             .unwrap();
         db.call(|db|{db.execute_batch("INSERT INTO thread(id,parent_thread_id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('a',NULL,'Alpha','/fixture','/fixture/AGENTS.md','current-profile','current-model','2026-10-25T08:00:00Z'),('b','a','Thread child','/fixture','/fixture/AGENTS.md','current-profile','current-model','2026-10-25T08:00:00Z'),('c',NULL,'Owned work','/fixture','/fixture/AGENTS.md','current-profile','current-model','2026-10-25T08:00:00Z');

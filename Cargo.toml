@@ -18,6 +18,8 @@ repository = "https://github.com/tya5/shellboy"
 
 [features]
 test-db-observation = []
+# Integration fixtures open the DB writer with manual quiet (no timed idle checkpoint).
+quiet-test-support = []
 
 [[bin]]
 name = "shellboy"
@@ -100,6 +102,7 @@ codegen-units = 1
 opt-level = 2
 
 [dev-dependencies]
+shellboy = { path = ".", features = ["quiet-test-support"] }
 shellboy-tui = { path = "crates/shellboy-tui", features = ["width-test-support"] }
 tempfile = "=3.27.0"
 chrono-tz = "=0.10.4"

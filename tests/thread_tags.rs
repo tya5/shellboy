@@ -8,7 +8,9 @@ use tempfile::TempDir;
 
 async fn store() -> (TempDir, Store) {
     let directory = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(directory.path().join("db")).await.unwrap();
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("db"))
+        .await
+        .unwrap();
     let config = Config::parse(
         r#"
         default_connection="test"
