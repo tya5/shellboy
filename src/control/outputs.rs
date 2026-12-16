@@ -264,9 +264,36 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
         attachments.push(change);
         true
     };
+    let mut prefix_members = BTreeSet::new();
+    let attachment_window = crate::attachments::visit_outputs_prefix(
+        db,
+        thread,
+        OUTPUTS_WINDOW_LIMIT,
+        prefix_bytes,
+        |item| {
+            // Without a pre-mutation cut, every committed prefix member may be an
+            // entrant. Do not omit one on the assumption that the client has it.
+            let id = &item.row.attachment_id;
+            prefix_members.insert(id.clone());
+            if keys.attachments.contains(id)
+                || keys
+                    .prior_prefix
+                    .as_ref()
+                    .is_some_and(|before| before.contains(id))
+            {
+                return true;
+            }
+            push(AttachmentOutputChange::Upsert {
+                item,
+                in_prefix: true,
+            })
+        },
+    )
+    .ok()??;
     if !crate::attachments::output_items(db, thread, &keys.attachments, |item| {
         unobserved.remove(&item.row.attachment_id);
-        push(AttachmentOutputChange::Upsert { item })
+        let in_prefix = prefix_members.contains(&item.row.attachment_id);
+        push(AttachmentOutputChange::Upsert { item, in_prefix })
     })
     .ok()?
     {
@@ -279,31 +306,11 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
             return None;
         }
     }
-    let attachment_window = crate::attachments::visit_outputs_prefix(
-        db,
-        thread,
-        OUTPUTS_WINDOW_LIMIT,
-        prefix_bytes,
-        |item| {
-            // Without a pre-mutation cut, every committed prefix member may be an
-            // entrant. Do not omit one on the assumption that the client has it.
-            let id = &item.row.attachment_id;
-            if keys.attachments.contains(id)
-                || keys
-                    .prior_prefix
-                    .as_ref()
-                    .is_some_and(|before| before.contains(id))
-            {
-                return true;
-            }
-            push(AttachmentOutputChange::Upsert { item })
-        },
-    )
-    .ok()??;
     Some(OutputsChange::Complete {
         artifacts,
         attachments,
         attachment_window: Some(attachment_window),
+        attachment_prefix_len: Some(prefix_members.len() as u32),
         artifacts_truncated,
     })
 }

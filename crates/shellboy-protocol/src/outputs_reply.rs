@@ -30,8 +30,13 @@ pub enum ArtifactOutputChange {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AttachmentOutputChange {
-    Upsert { item: SavedOutputAttachment },
-    Remove { attachment_id: String },
+    Upsert {
+        item: SavedOutputAttachment,
+        in_prefix: bool,
+    },
+    Remove {
+        attachment_id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -42,6 +47,8 @@ pub enum OutputsChange {
         attachments: Vec<AttachmentOutputChange>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attachment_window: Option<OutputsPrefix>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attachment_prefix_len: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         artifacts_truncated: Option<bool>,
     },
