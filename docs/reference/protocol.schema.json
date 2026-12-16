@@ -16851,6 +16851,13 @@
     },
     "Response": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "if": {
+        "not": {
+          "required": [
+            "operation_id"
+          ]
+        }
+      },
       "properties": {
         "error": {
           "anyOf": [
@@ -16866,6 +16873,7 @@
           "type": "boolean"
         },
         "operation_id": {
+          "minLength": 1,
           "type": "string"
         },
         "protocol_version": {
@@ -16879,6 +16887,48 @@
         "protocol_version",
         "ok"
       ],
+      "then": {
+        "not": {
+          "required": [
+            "result"
+          ]
+        },
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "invalid_argument"
+              },
+              "details": {
+                "properties": {
+                  "field": {
+                    "const": "operation_id"
+                  },
+                  "limit_bytes": {
+                    "const": 1024
+                  }
+                },
+                "required": [
+                  "field",
+                  "limit_bytes"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "code",
+              "details"
+            ],
+            "type": "object"
+          },
+          "ok": {
+            "const": false
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
       "title": "Response",
       "type": "object"
     },

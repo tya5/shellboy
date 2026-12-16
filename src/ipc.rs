@@ -1293,7 +1293,7 @@ async fn send_request<S: AsyncRead + AsyncWrite + Unpin>(
         })
         .map_err(uncertain)?;
     response.validate().map_err(uncertain)?;
-    if response.operation_id != expected {
+    if response.operation_id != expected && !response.is_no_echo_rejection() {
         return Err(uncertain(endpoint_mismatch()));
     }
     Ok(response)
@@ -2213,6 +2213,31 @@ mod frame_delivery_tests {
             crate::protocol::MAX_OPAQUE_TOKEN_BYTES
         );
         assert_eq!(details["request_may_have_been_applied"], false);
+    }
+
+    #[test]
+    fn only_typed_id_limit_rejection_allows_an_absent_echo() {
+        let rejection = Response::<Value>::failure(
+            "",
+            crate::protocol::validate_operation_id_length(
+                &"x".repeat(crate::protocol::MAX_OPAQUE_TOKEN_BYTES + 1),
+            )
+            .unwrap_err(),
+        );
+        let mut wire = serde_json::to_value(rejection).unwrap();
+        let decoded: Response<Value> = serde_json::from_value(wire.clone()).unwrap();
+        decoded.validate().unwrap();
+        assert!(decoded.is_no_echo_rejection());
+        wire["operation_id"] = Value::String(String::new());
+        assert!(serde_json::from_value::<Response<Value>>(wire.clone()).is_err());
+        wire.as_object_mut().unwrap().remove("operation_id");
+        wire["error"]["details"]["field"] = Value::String("another_field".into());
+        assert!(
+            serde_json::from_value::<Response<Value>>(wire)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
     }
 
     #[tokio::test]
