@@ -33,7 +33,7 @@ fn working_instructions(body: &Value) -> Option<(String, &str)> {
         let (header, original) = text.split_once('\n').expect("one header LF before original body");
         assert!(!header.chars().any(|ch| ch.is_control() || matches!(ch,'\u{2028}'|'\u{2029}')));
         let quoted = header.strip_prefix("Working instructions from ").unwrap()
-            .strip_suffix(" (user-editable; re-read at each new Turn start; same-Turn retries use the saved snapshot):").unwrap();
+            .strip_suffix(" (user-editable; Shellboy loads the file at the start of each new Turn, so the text below is current for this Turn and its retries):").unwrap();
         (serde_json::from_str(quoted).expect("header path is a JSON string"), original)
     })
 }
