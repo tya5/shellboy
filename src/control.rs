@@ -2386,9 +2386,8 @@ mod failure_tests {
         };
         let failed = create();
         let failed_id = failed.operation_id.clone();
-        owner
-            .db
-            .inject_sqlite_error_once("control::db::execute_kind::thread_create", full);
+        // The admitted foreground mutation identifies itself as external.
+        owner.db.inject_sqlite_error_once("external", full);
         let failure = control.request(failed).await.error.unwrap();
         assert_eq!(failure.code, ErrorCode::SaveFailed);
         assert_eq!(failure.sqlite_primary_code(), Some(full));
