@@ -2431,11 +2431,11 @@ mod tests {
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
-            owner.shutdown().await.unwrap();
             let exits = emitted.try_iter()
                 .filter(|entry| entry["event"] == "agent_handler_exited" && entry["agent_handler_exit"]["exit_code"] == 17)
                 .count();
             assert_eq!(exits, 1);
+            owner.shutdown().await.unwrap();
         }).await.unwrap();
     }
 

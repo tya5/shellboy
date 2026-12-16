@@ -1,5 +1,5 @@
 """Lexical Rust test-scope inventory; no provider, build or third-party parser."""
-import re, json
+import re, json, tomllib
 from pathlib import Path
 
 def mask(s):
@@ -67,11 +67,10 @@ def module_file(path, name):
             return candidate
     return None
 
-def test_scopes(root, module_names=None):
+def test_scopes(root):
     root = root.resolve()
     files = {p: [(0, len(p.read_text(encoding='utf-8')))] for p in (root / 'tests').rglob('*.rs')}
     external = set()
-    module_names = {} if module_names is None else module_names
     source_roots = [root / 'src', *(root / 'crates').glob('*/src')]
     for p in (p for source in source_roots for p in source.rglob('*.rs')):
         text = p.read_text(encoding='utf-8')
@@ -90,7 +89,6 @@ def test_scopes(root, module_names=None):
                     target = None
                 if target:
                     external.add(target)
-                    module_names[target] = (*file_modules(root, p), *inline_modules(masked, attr.start()), declaration[1])
             # A cfg(test) argument/field ends at its comma or closing paren;
             # it must not accidentally mark the following production function.
             item = re.match(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const)\s+)*(?:fn|mod|impl|struct|enum)\b", rest)
@@ -124,15 +122,53 @@ def test_scopes(root, module_names=None):
             target = module_file(p, m[1])
             if target:
                 external.add(target)
-                module_names[target] = (*module_names[p], *inline_modules(masked, m.start()), m[1])
     return files
 
-def file_modules(root, path):
-    parts = path.relative_to(root).parts
-    if parts[0] == 'tests':
-        return (*parts[1:-1], path.stem)
-    source = parts[parts.index('src') + 1:]
-    return (*source[:-1], *((path.stem,) if path.stem not in ('lib', 'main', 'mod') else ()))
+def declared_modules(root):
+    """Map physical files to identities by following declared crate/module edges."""
+    paths = {}
+    seen = set()
+    declaration = re.compile(r'((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?\bmod\s+(\w+)\s*;')
+
+    def visit(path, identity, module_dir):
+        path = path.resolve()
+        entry = (path, identity)
+        if entry in seen or not path.is_file():
+            return
+        seen.add(entry)
+        paths.setdefault(path, set()).add(identity)
+        text = path.read_text(encoding='utf-8')
+        masked = mask(text)
+        for match in declaration.finditer(masked):
+            attrs, name = match.groups()
+            inline = inline_modules(masked, match.start())
+            override = re.search(r'#\[path\s*=\s*"([^"]+)"\]', text[match.start():match.start() + len(attrs)])
+            if override:
+                directory = path.parent if not inline else module_dir.joinpath(*inline)
+                child = directory / override[1]
+                child_dir = child.parent
+            else:
+                directory = module_dir.joinpath(*inline)
+                child = directory / (name + '.rs')
+                if not child.is_file():
+                    child = directory / name / 'mod.rs'
+                child_dir = directory / name
+            visit(child, (*identity, *inline, name), child_dir)
+
+    for manifest_path in (root / 'Cargo.toml', *(root / 'crates').glob('*/Cargo.toml')):
+        if not manifest_path.is_file():
+            continue
+        manifest = tomllib.loads(manifest_path.read_text(encoding='utf-8'))
+        package = manifest_path.parent
+        lib = package / manifest.get('lib', {}).get('path', 'src/lib.rs')
+        visit(lib, (), lib.parent)
+        for target in manifest.get('bin', []):
+            path = package / target['path']
+            visit(path, (), path.parent)
+        for target in manifest.get('test', []):
+            path = package / target['path']
+            visit(path, (target['name'],), path.parent)
+    return paths
 
 
 def inline_modules(masked, position):
@@ -143,8 +179,8 @@ def inline_modules(masked, position):
 def findings(root):
     root = root.resolve()
     import hashlib
-    module_names = {}
-    scopes = test_scopes(root, module_names)
+    scopes = test_scopes(root)
+    module_names = None
     for path, spans in sorted(scopes.items()):
         text = path.read_text(encoding='utf-8')
         masked = mask(text)
@@ -179,7 +215,7 @@ def findings(root):
                         # Ignore unrelated fields/bindings named `timeout`.
                         if not (start.endswith('::') or
                                 (re.search(r'(?<![=!<>])=$', start) and re.match(r'\s*[;,)]', after)) or
-                                re.match(r'\s*(?:::|as\b)', after) or
+                                re.match(r'\s*(?:::\s*<|as\b)', after) or
                                 re.search(r'\buse\b[^;]*$', start)):
                             continue
                         end = m.end() - 1
@@ -195,9 +231,14 @@ def findings(root):
                 function = functions[-1][1] if functions else '<module>'
                 signature = function + ':' + re.sub('\\s+', '', masked[m.start():end + 1])
                 fingerprint = hashlib.sha256(signature.encode()).hexdigest()
-                if rule == 'native-absence' and re.match(r'\s*\(', masked[m.end():]) and functions:
-                    modules = module_names.get(path, file_modules(root, path))
-                    fingerprint = '::'.join((*modules, *inline_modules(masked, m.start()), function))
+                if (rule == 'native-absence' and functions and re.match(r'\s*\(', masked[m.end():])
+                        and re.search(r'\bcrate\s*::\s*test_watchdog\s*::\s*$', masked[:m.start()])):
+                    if module_names is None:
+                        module_names = declared_modules(root)
+                    owners = module_names.get(path, set())
+                    if len(owners) == 1:
+                        modules, = owners
+                        fingerprint = '::'.join((*modules, *inline_modules(masked, m.start()), function))
                 yield {'file': path.relative_to(root).as_posix(), 'rule': rule, 'fingerprint': fingerprint, 'line': text.count('\n', 0, m.start()) + 1, 'function': function}
 
 def check(root, allowances):

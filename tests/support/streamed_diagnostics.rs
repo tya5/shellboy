@@ -1,9 +1,10 @@
 use super::shellboy::app::DataOwner;
 
-pub(super) async fn streamed_fixture<T>(
+pub(super) async fn streamed_fixture<T, R>(
     malformed_final: bool,
     observe: impl FnOnce(&DataOwner) -> T,
-) -> (T, String, String, String) {
+    read: impl FnOnce(T) -> R,
+) -> (R, String, String, String) {
     use super::shellboy::{control::Control, protocol::*};
     use serde_json::{Value, json};
     use tokio::{
@@ -180,6 +181,7 @@ pub(super) async fn streamed_fixture<T>(
         Ok(())
     }).await.unwrap();
     control.shutdown().await.unwrap();
+    let facts = read(witness);
     owner.shutdown().await.unwrap();
-    (witness, thread, turn, attempt)
+    (facts, thread, turn, attempt)
 }

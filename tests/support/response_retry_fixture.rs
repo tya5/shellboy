@@ -443,7 +443,7 @@ impl Fixture {
     }
 
     #[track_caller]
-    pub(super) fn close(self) -> impl std::future::Future<Output = mpsc::Receiver<Incoming>> {
+    pub(super) fn shutdown_control(&self) -> impl std::future::Future<Output = ()> + '_ {
         let caller = std::panic::Location::caller();
         async move {
             match crate::test_watchdog::watchdog(
@@ -466,6 +466,18 @@ impl Fixture {
                     );
                 }
             }
+        }
+    }
+
+    pub(super) async fn close(self) {
+        self.shutdown_control().await;
+        self.close_owner().await;
+    }
+
+    #[track_caller]
+    pub(super) fn close_owner(self) -> impl std::future::Future<Output = ()> {
+        let caller = std::panic::Location::caller();
+        async move {
             match crate::test_watchdog::watchdog(
                 "tests/response_retries.rs: close",
                 self.owner.shutdown(),
@@ -488,7 +500,6 @@ impl Fixture {
             }
             self.server.abort();
             let _ = self.server.await;
-            self.requests
         }
     }
 }

@@ -151,8 +151,8 @@ async fn slow_usage_trigger_and_scope_follow_existing_owner_request_workers_with
     }
     server.shutdown().await.unwrap();
     control.shutdown().await.unwrap();
-    owner.shutdown().await.unwrap();
     let records: Vec<_> = emitted.try_iter().collect();
+    owner.shutdown().await.unwrap();
     assert!(
         !serde_json::to_string(&records)
             .unwrap()

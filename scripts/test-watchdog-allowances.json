@@ -154,28 +154,28 @@
   {
     "file": "tests/runtime_hierarchy.rs",
     "rule": "native-absence",
-    "fingerprint": "runtime_hierarchy::stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_independent",
+    "fingerprint": "integration::runtime_hierarchy::stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_independent",
     "count": 1,
     "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
   },
   {
     "file": "tests/runtime_hierarchy.rs",
     "rule": "native-absence",
-    "fingerprint": "runtime_hierarchy::model_cli_may_write_to_and_stop_an_independent_live_run",
+    "fingerprint": "integration::runtime_hierarchy::model_cli_may_write_to_and_stop_an_independent_live_run",
     "count": 1,
     "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
   },
   {
     "file": "tests/shell.rs",
     "rule": "native-absence",
-    "fingerprint": "shell::stop_after_reaped_natural_exit_does_not_relabel_the_process_as_stopped",
+    "fingerprint": "integration::shell::stop_after_reaped_natural_exit_does_not_relabel_the_process_as_stopped",
     "count": 1,
     "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
   },
   {
     "file": "tests/shell.rs",
     "rule": "native-absence",
-    "fingerprint": "shell::owner_pid_and_owner_group_death_close_independent_lifelines",
+    "fingerprint": "integration::shell::owner_pid_and_owner_group_death_close_independent_lifelines",
     "count": 1,
     "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
   },
