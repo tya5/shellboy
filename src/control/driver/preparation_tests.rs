@@ -741,6 +741,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
     let cancelled = crate::protocol::WaitCondition::MessageDelivered {
         message_id: cancelled,
     };
+    let parked = control.observe_wait_park("parked-before-cancellation");
     let cancellation_wait = tokio::spawn(super::super::wait::observe(
         control.clone(),
         "parked-before-cancellation".into(),
@@ -752,12 +753,10 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         None,
         CancellationToken::new(),
     ));
-    crate::test_watchdog::watchdog(
-        "delivery wait parks before cancellation",
-        control.waits.parked.notified(),
-    )
-    .await
-    .unwrap();
+    crate::test_watchdog::watchdog("delivery wait parks before cancellation", parked)
+        .await
+        .unwrap()
+        .unwrap();
     let crate::protocol::WaitCondition::MessageDelivered { message_id } = &cancelled else {
         unreachable!()
     };
@@ -837,6 +836,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
     .unwrap();
     assert_eq!(pending["status"], "timeout");
     assert_eq!(pending["matched"], json!([]));
+    let parked = control.observe_wait_park("parked-before-application");
     let observer = tokio::spawn(super::super::wait::observe(
         control.clone(),
         "parked-before-application".into(),
@@ -848,12 +848,10 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         None,
         CancellationToken::new(),
     ));
-    crate::test_watchdog::watchdog(
-        "message application wait registered",
-        control.waits.parked.notified(),
-    )
-    .await
-    .unwrap();
+    crate::test_watchdog::watchdog("message application wait registered", parked)
+        .await
+        .unwrap()
+        .unwrap();
     let later = control
         .store
         .execute(
@@ -876,6 +874,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         .result;
     let later_id = later["message_id"].as_str().unwrap().to_owned();
     let disconnect = CancellationToken::new();
+    let parked = control.observe_wait_park("parked-for-later-input");
     let unrelated = tokio::spawn(super::super::wait::observe(
         control.clone(),
         "parked-for-later-input".into(),
@@ -889,12 +888,10 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         None,
         disconnect.clone(),
     ));
-    crate::test_watchdog::watchdog(
-        "later message wait initially parked",
-        control.waits.parked.notified(),
-    )
-    .await
-    .unwrap();
+    crate::test_watchdog::watchdog("later message wait initially parked", parked)
+        .await
+        .unwrap()
+        .unwrap();
     let response = model::ModelResponse::completed(json!({"id":"response","status":"completed","output":[{"type":"function_call","name":"shell","call_id":"call","arguments":"{\"command\":\"printf unused\"}"}]}),true).unwrap();
     model::request_path::persist_received_attempt(
         &control.store.database,
@@ -912,6 +909,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         "deduplicated-attempt",
         id(),
     );
+    let reparked = control.observe_wait_park("parked-for-later-input");
     assert!(
         adopt_response(
             &control,
@@ -936,9 +934,10 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
     assert_eq!(observed["matched"], json!([condition]));
     crate::test_watchdog::watchdog(
         "unrelated adoption wakes but does not satisfy later message wait",
-        control.waits.parked.notified(),
+        reparked,
     )
     .await
+    .unwrap()
     .unwrap();
     assert!(!unrelated.is_finished());
     disconnect.cancel();

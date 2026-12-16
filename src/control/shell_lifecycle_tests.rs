@@ -253,28 +253,15 @@ async fn self_stop_during_registration_keeps_reply_grace_owned_until_shutdown_dr
             .contains_key(&execution)
     );
     assert_saved_signal(&control, &execution, false).await;
-    let mut changes = control.subscribe();
+    let published = control.live.observe_shell_published(&execution);
     drop(registration_gate);
-    let shell = crate::test_watchdog::watchdog("self-stop handle publication", async {
-        loop {
-            if let Some(shell) = control
-                .live
-                .test_shells()
-                .lock()
-                .await
-                .get(&execution)
-                .cloned()
-            {
-                break shell;
-            }
-            changes.recv().await.unwrap();
-        }
-    })
-    .await
-    .unwrap();
+    crate::test_watchdog::watchdog("self-stop handle publication", published)
+        .await
+        .unwrap()
+        .unwrap();
+    let handle = control.live.clone_shell_handle(&execution).await.unwrap();
     assert_eq!(
-        shell
-            .handle
+        handle
             .write("AFTER_ACCEPTED", "UTF-8")
             .await
             .unwrap()

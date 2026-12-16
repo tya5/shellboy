@@ -44,8 +44,6 @@ pub(super) struct WaitRegistry {
     #[cfg(test)]
     pub(super) output_save_micros: StdMutex<Vec<u128>>,
     #[cfg(test)]
-    pub(in crate::control) parked: tokio::sync::Notify,
-    #[cfg(test)]
     parked_operations: StdMutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     #[cfg(test)]
     committed_registrations: StdMutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
@@ -63,7 +61,7 @@ impl WaitRegistry {
 }
 #[cfg(test)]
 impl Control {
-    fn observe_wait_park(&self, operation: &str) -> tokio::sync::oneshot::Receiver<()> {
+    pub(super) fn observe_wait_park(&self, operation: &str) -> tokio::sync::oneshot::Receiver<()> {
         let (parked, observed) = tokio::sync::oneshot::channel();
         assert!(
             self.waits
@@ -615,7 +613,6 @@ async fn observe_inner(
         }
         #[cfg(test)]
         {
-            control.waits.parked.notify_one();
             if let Some(ack) = control
                 .waits
                 .parked_operations
