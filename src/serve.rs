@@ -190,32 +190,37 @@ async fn close_prepared(
     } = prepared;
     let data = owner.loaded.data_dir.clone();
     let instance = owner.instance_id.clone();
-    let ready = emit(
+    enum ExitReason {
+        ReadyRefused,
+        Stopping(Result<(), ApiError>),
+    }
+    let reason = if emit(
         &json!({"protocol_version":PROTOCOL_VERSION,"event":"ready","state":"ready",
         "data_dir":data,"instance_id":instance}),
-    );
-    let reason = if ready {
-        tokio::select! { biased;
+    ) {
+        ExitReason::Stopping(tokio::select! { biased;
             _ = requested.cancelled() => Ok(()),
             _ = stop_signal => Ok(()),
             _ = control.stopping() => Ok(()),
             error = listener_failure(&mut failures) => Err(error),
-        }
+        })
     } else {
-        Ok(())
+        ExitReason::ReadyRefused
     };
     control.freeze_owner_admission();
     let closed = owner_session::close(owner, Some(control), Some(server)).await;
     let dispatched = dispatcher
         .await
         .map_err(|_| ApiError::new(ErrorCode::InvalidState, "Owner dispatcher failed"));
-    if !ready {
-        return Err(ApiError::new(
-            ErrorCode::IoFailed,
-            "Cannot write owner ready line",
-        ));
-    }
-    let result = reason.and(closed).and(dispatched);
+    let result = match reason {
+        ExitReason::ReadyRefused => {
+            return Err(ApiError::new(
+                ErrorCode::IoFailed,
+                "Cannot write owner ready line",
+            ));
+        }
+        ExitReason::Stopping(reason) => reason.and(closed).and(dispatched),
+    };
     let ok = result.is_ok();
     Ok(
         json!({"protocol_version":PROTOCOL_VERSION,"event":"stopped",

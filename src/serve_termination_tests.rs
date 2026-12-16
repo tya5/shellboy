@@ -29,7 +29,14 @@ async fn owner_child() {
     termination.require_graceful_serve_disposition().await;
 }
 
-async fn assert_force(signal: libc::c_int, second_signal: Option<libc::c_int>) {
+async fn ready_child(
+    drive_expiry: bool,
+) -> (
+    tempfile::TempDir,
+    tokio::process::Child,
+    tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStderr>>,
+) {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("config.toml"), "").unwrap();
     let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
@@ -41,7 +48,7 @@ async fn assert_force(signal: libc::c_int, second_signal: Option<libc::c_int>) {
             "--nocapture",
         ])
         .env("SHELLBOY_SERVE_SIGNAL_ROOT", root.path());
-    if second_signal.is_none() {
+    if drive_expiry {
         command.env("SHELLBOY_SERVE_DRIVE_EXPIRY", "1");
     }
     let mut child = command
@@ -52,14 +59,19 @@ async fn assert_force(signal: libc::c_int, second_signal: Option<libc::c_int>) {
         .spawn()
         .unwrap();
     let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut stderr = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
-    crate::test_watchdog::watchdog("Unix serve forces during owner shutdown", async {
-        loop {
-            let line = stdout.next_line().await.unwrap().expect("serve Ready");
-            if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["event"] == "ready") {
-                break;
-            }
+    let stderr = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
+    loop {
+        let line = stdout.next_line().await.unwrap().expect("serve Ready");
+        if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["event"] == "ready") {
+            break;
         }
+    }
+    (root, child, stdout, stderr)
+}
+
+async fn assert_force(signal: libc::c_int, second_signal: Option<libc::c_int>) {
+    crate::test_watchdog::watchdog("Unix serve forces during owner shutdown", async {
+        let (root, mut child, mut stdout, mut stderr) = ready_child(second_signal.is_none()).await;
         let hold = rusqlite::Connection::open(root.path().join("data/shellboy.db")).unwrap();
         hold.execute_batch("BEGIN IMMEDIATE").unwrap();
         let pid = child.id().unwrap() as i32;
@@ -110,30 +122,8 @@ async fn hup_budget_expiry_forces_and_skips_stopped() {
 
 #[tokio::test]
 async fn hup_completes_without_force_and_emits_stopped() {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("config.toml"), "").unwrap();
-    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "serve::termination_tests::owner_child",
-            "--ignored",
-            "--nocapture",
-        ])
-        .env("SHELLBOY_SERVE_SIGNAL_ROOT", root.path())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut stderr = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
     crate::test_watchdog::watchdog("Unix serve completes real HUP without force", async {
-        loop {
-            let line = stdout.next_line().await.unwrap().expect("serve Ready");
-            if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["event"] == "ready") {
-                break;
-            }
-        }
+        let (_root, mut child, mut stdout, mut stderr) = ready_child(false).await;
         assert_eq!(
             unsafe { libc::kill(child.id().unwrap() as i32, libc::SIGHUP) },
             0
