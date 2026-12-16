@@ -79,6 +79,8 @@ struct Shared {
     accepted: OnceLock<tokio::sync::mpsc::UnboundedSender<Source>>,
     #[cfg(all(test, unix))]
     force_decision: OnceLock<fn(bool)>,
+    #[cfg(all(test, unix))]
+    drive_grace: OnceLock<CancellationToken>,
     forced: AtomicBool,
     logged: AtomicU8,
     notify: Notify,
@@ -100,6 +102,8 @@ impl Shared {
             accepted: OnceLock::new(),
             #[cfg(all(test, unix))]
             force_decision: OnceLock::new(),
+            #[cfg(all(test, unix))]
+            drive_grace: OnceLock::new(),
             forced: AtomicBool::new(false),
             logged: AtomicU8::new(0),
             notify: Notify::new(),
@@ -298,6 +302,11 @@ impl Termination {
                             #[cfg(all(test, unix))]
                             if let Some(fixture) = observed.fixture.get() {
                                 fixture.grace.cancelled().await;
+                                return;
+                            }
+                            #[cfg(all(test, unix))]
+                            if let Some(grace) = observed.drive_grace.get() {
+                                grace.cancelled().await;
                                 return;
                             }
                             loop {
@@ -510,6 +519,7 @@ mod tests {
         let (send, mut accepted) = tokio::sync::mpsc::unbounded_channel();
         assert!(observer.shared.accepted.set(send).is_ok());
         assert!(observer.shared.force_decision.set(force_frame).is_ok());
+        let grace = install_driven_grace(&observer);
         eprintln!("signal-observer-ready");
         runtime.block_on(async {
             match accepted.recv().await.unwrap() {
@@ -524,6 +534,10 @@ mod tests {
                 }
                 Source::Term => {
                     eprintln!("signal-term-accepted");
+                    let mut release = [0];
+                    std::io::Read::read_exact(&mut std::io::stdin(), &mut release).unwrap();
+                    assert_eq!(release, [1]);
+                    grace.cancel();
                     std::future::pending().await
                 }
                 _ => panic!("unexpected native signal"),
@@ -569,6 +583,8 @@ mod tests {
                 );
                 if repeat {
                     assert_eq!(unsafe { libc::kill(child.id().unwrap() as i32, signal) }, 0);
+                } else {
+                    child.stdin.take().unwrap().write_all(&[1]).await.unwrap();
                 }
                 let expected = if repeat {
                     "signal-force-explicit"
@@ -644,4 +660,11 @@ mod native_force;
 fn force_frame(deadline: bool) {
     let decision = if deadline { "deadline" } else { "explicit" };
     eprintln!("signal-force-{decision}");
+}
+
+#[cfg(all(test, unix))]
+fn install_driven_grace(observer: &Termination) -> CancellationToken {
+    let grace = CancellationToken::new();
+    assert!(observer.shared.drive_grace.set(grace.clone()).is_ok());
+    grace
 }

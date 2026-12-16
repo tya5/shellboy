@@ -161,8 +161,11 @@ fn final_answer(text: &str) -> Reply {
     )
 }
 fn tool(command: &str, background: bool) -> Reply {
+    shell_reply(command, background, false)
+}
+fn shell_reply(command: &str, background: bool, stdin_open: bool) -> Reply {
     Reply::json(
-        json!({"id":uuid::Uuid::new_v4().to_string(),"status":"completed","output":[{"type":"function_call","id":uuid::Uuid::new_v4().to_string(),"call_id":uuid::Uuid::new_v4().to_string(),"name":"shell","arguments":json!({"command":command,"background":background}).to_string()}]}),
+        json!({"id":uuid::Uuid::new_v4().to_string(),"status":"completed","output":[{"type":"function_call","id":uuid::Uuid::new_v4().to_string(),"call_id":uuid::Uuid::new_v4().to_string(),"name":"shell","arguments":json!({"command":command,"background":background,"stdin_open":stdin_open}).to_string()}]}),
     )
 }
 async fn state(control: &Arc<Control>, table: &str, id: &str, wanted: &str) {
@@ -317,7 +320,8 @@ async fn process_started(control: &Arc<Control>, mut cursor: String, thread: &st
     .await
     .unwrap()
 }
-const PID_COMMAND: &str = "printf 'HIERARCHY_READY %s\\n' \"$$\"; exec sleep 60";
+const PID_COMMAND: &str =
+    "printf 'HIERARCHY_READY %s\\n' \"$$\"; while IFS= read -r fixture_input; do :; done";
 fn alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
@@ -350,15 +354,16 @@ async fn stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_
     }
     independent_first
         .reply
-        .send(tool(PID_COMMAND, true))
+        .send(shell_reply(PID_COMMAND, true, true))
         .ok()
         .unwrap();
     first
         .reply
-        .send(tool(
+        .send(shell_reply(
             &format!(
                 "'{executable}' message send --thread '{child}' --text 'owned child'; {PID_COMMAND}"
             ),
+            true,
             true,
         ))
         .ok()
@@ -370,10 +375,14 @@ async fn stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_
         let thread = request_thread(&request.body);
         if thread == child && !child_started {
             child_started = true;
-            request.reply.send(tool(&format!("'{executable}' message send --thread '{grandchild}' --text 'owned grandchild'; {PID_COMMAND}"), true)).ok().unwrap();
+            request.reply.send(shell_reply(&format!("'{executable}' message send --thread '{grandchild}' --text 'owned grandchild'; {PID_COMMAND}"), true, true)).ok().unwrap();
         } else if thread == grandchild && !grandchild_started {
             grandchild_started = true;
-            request.reply.send(tool(PID_COMMAND, true)).ok().unwrap();
+            request
+                .reply
+                .send(shell_reply(PID_COMMAND, true, true))
+                .ok()
+                .unwrap();
         } else {
             assert!(held.insert(thread, request).is_none());
         }
@@ -673,7 +682,11 @@ async fn model_cli_may_write_to_and_stop_an_independent_live_run() {
     let cursor = output_cursor(&control, &independent.thread_id, None).await;
     // This case tests cross-run permissions, not the default-closed stdin
     // contract. Keep this one target interactive so the actual write can run.
-    first.reply.send(Reply::json(json!({"id":uuid::Uuid::new_v4().to_string(),"status":"completed","output":[{"type":"function_call","id":uuid::Uuid::new_v4().to_string(),"call_id":uuid::Uuid::new_v4().to_string(),"name":"shell","arguments":json!({"command":PID_COMMAND,"background":true,"stdin_open":true}).to_string()}]}))).ok().unwrap();
+    first
+        .reply
+        .send(shell_reply(PID_COMMAND, true, true))
+        .ok()
+        .unwrap();
     let independent_held = incoming(&mut requests).await;
     let pid = process_started(&control, cursor, &independent.thread_id).await;
     let target_run = independent.run_id.clone().unwrap();
