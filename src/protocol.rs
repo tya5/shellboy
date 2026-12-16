@@ -1051,8 +1051,8 @@ record!(SearchMatch {
 });
 
 pub use shellboy_protocol::index_reply::{
-    IndexCoverageCounts, IndexCoverageWindow, IndexProbeObservation, IndexShrinkStatus,
-    IndexSpaceStatus, IndexStatus, IndexUnverifiedSource,
+    IndexCoverageCounts, IndexCoverageWindow, IndexProbeObservation, IndexRecoveryState,
+    IndexShrinkStatus, IndexSpaceStatus, IndexStatus, IndexUnverifiedSource,
 };
 record!(StorageAdvisory {
     reason: StorageAdvisoryReason,

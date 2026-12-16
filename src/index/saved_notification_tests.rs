@@ -344,14 +344,24 @@ async fn shutdown_between_recovery_pages_commits_only_the_finished_page() {
         })
         .await
         .unwrap();
-        let (entered, release) =
-            service.hold_recovery(RecoveryCheckpoint::BetweenAuthorizationPages);
+        let (entered, observed) = tokio::sync::oneshot::channel();
+        let (release, held) = tokio::sync::oneshot::channel::<()>();
+        let mut gate = Some((entered, held));
+        service.set_recovery_page_hook(move |pages| {
+            if pages != 1 {
+                return None;
+            }
+            let (entered, held) = gate.take().unwrap();
+            entered.send(()).unwrap();
+            Some(Box::pin(async move {
+                let _ = held.await;
+            }))
+        });
         let workers = service.start().unwrap();
-        entered.await.unwrap();
-        workers.shutdown().await;
-        drop(release);
-        let (first, pending, tail) = db
-            .call(move |db| {
+        observed.await.unwrap();
+        let saved_states = || {
+            let (first, pending, tail) = (first.clone(), pending.clone(), tail.clone());
+            db.call(move |db| {
                 let state = |key| -> Result<String, StorageError> {
                     Ok(db.query_row(
                         "SELECT json_extract(value,'$.state') FROM app_meta WHERE key=?1",
@@ -361,11 +371,20 @@ async fn shutdown_between_recovery_pages_commits_only_the_finished_page() {
                 };
                 Ok((state(first)?, state(pending)?, state(tail)?))
             })
-            .await
-            .unwrap();
-        assert_eq!(first, "failed");
-        assert_eq!(pending, "pending", "no new claim was admitted");
-        assert_eq!(tail, "running", "the next recovery page did not start");
+        };
+        let before_stop = saved_states().await.unwrap();
+        assert_eq!(
+            before_stop,
+            ("failed".into(), "pending".into(), "running".into()),
+            "first and last rows must be in distinct recovery pages"
+        );
+        workers.shutdown().await;
+        drop(release);
+        assert_eq!(
+            saved_states().await.unwrap(),
+            before_stop,
+            "shutdown must not run the next page or admit claims"
+        );
         db.shutdown().await.unwrap();
     })
     .await
