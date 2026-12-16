@@ -525,7 +525,6 @@ mod tests {
     use super::*;
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies explicit samples on either side of the statement observation threshold"
     )]
@@ -533,7 +532,7 @@ mod tests {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE thread(id TEXT PRIMARY KEY,deleted_at TEXT); INSERT INTO thread VALUES ('private-id',NULL)").unwrap();
         let mut observation = StatementObservation::install(&mut db);
-        let start = std::time::Instant::now();
+        let start = crate::test_clock::std_now();
         let shared = observation.shared_counters();
         let trace = SlowBacktrace::new(start, Some(shared.clone()));
         let active = Arc::new(Mutex::new(None));
@@ -680,12 +679,11 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies explicit samples on either side of the statement observation threshold"
     )]
     fn failed_backtrace_capture_is_not_retried() {
-        let started = std::time::Instant::now();
+        let started = crate::test_clock::std_now();
         let trace = SlowBacktrace::new(started, None);
         let later = started + super::super::SLOW_JOB_THRESHOLD;
         trace.observe_using(later, || panic!("injected capture failure"));
@@ -696,12 +694,11 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies explicit samples on either side of the statement observation threshold"
     )]
     fn backtrace_is_captured_once_after_threshold() {
-        let started = std::time::Instant::now();
+        let started = crate::test_clock::std_now();
         let trace = SlowBacktrace::new(started, None);
         trace.observe(started);
         assert!(trace.captured.lock().unwrap().is_none());

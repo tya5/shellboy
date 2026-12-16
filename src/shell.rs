@@ -1323,7 +1323,6 @@ mod output_failure_tests {
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies the paused clock deadlines for shell reap and the saved exit result"
     )]
@@ -1339,7 +1338,7 @@ mod output_failure_tests {
                 .as_ref()
                 .ok()
                 .map(|status| (status.code(), status.signal()));
-            let started = Instant::now();
+            let started = crate::test_clock::tokio_now();
             let reap_confirmed = status.is_ok()
                 && confirm_unix_reap(async {
                     tokio::time::sleep(UNIX_REAP_TIMEOUT + Duration::from_millis(1)).await;
@@ -1399,14 +1398,13 @@ mod output_failure_tests {
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies the paused clock deadlines for shell reap and the saved exit result"
     )]
     async fn unix_guardian_reap_timeout_preserves_known_exit() {
         use std::os::unix::process::ExitStatusExt;
 
-        let started = Instant::now();
+        let started = crate::test_clock::tokio_now();
         let guardian_confirmed = confirm_unix_reap(async {
             tokio::time::sleep(UNIX_REAP_TIMEOUT + Duration::from_millis(1)).await;
             Ok(())

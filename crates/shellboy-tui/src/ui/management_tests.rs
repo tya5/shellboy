@@ -244,7 +244,6 @@ fn index_preview_is_invalidated_on_close_and_same_scope_reopening_but_not_detail
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies the snapshot timestamp for management form selection"
 )]
@@ -267,7 +266,7 @@ fn operation_defaults_follow_fresh_activity_without_retargeting_an_open_form() {
         thread_id: "a".into(),
         generation,
         epoch,
-        observed_at: std::time::Instant::now(),
+        observed_at: crate::test_clock::std_now(),
         snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             phase,
             run_id: Some(run.into()),

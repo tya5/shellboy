@@ -2257,7 +2257,6 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies ordered detail observations and explicit refresh offsets to the view"
     )]
@@ -2265,7 +2264,7 @@ mod tests {
         let ui = state();
         let mut details = Details::for_node(ui.view(), "source-node".into(), true);
         let mut next = 0;
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         let first = details
             .refresh_request::<std::convert::Infallible>(
                 "anonymous".into(),
@@ -2476,7 +2475,6 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies ordered detail observations and explicit refresh offsets to the view"
     )]
@@ -2485,7 +2483,7 @@ mod tests {
             for old_reply_before_hint in [false, true] {
                 let mut ui = state();
                 let generation = ui.view().generation;
-                let base = Instant::now();
+                let base = crate::test_clock::std_now();
                 ui.take_deferred_actions();
                 ui.details = Some(Details::for_node(ui.view(), "source-node".into(), true));
                 let request = |ui: &mut UiState<TestHost>, now| {
@@ -2561,14 +2559,13 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies ordered detail observations and explicit refresh offsets to the view"
     )]
     fn accepted_thread_changes_refresh_visible_facts_and_gc_overrides_cached_links() {
         let mut ui = state();
         let generation = ui.view().generation;
-        let base = Instant::now();
+        let base = crate::test_clock::std_now();
         ui.take_deferred_actions();
         ui.details = Some(Details::for_node(ui.view(), "source-node".into(), false));
         let request = |ui: &mut UiState<TestHost>, now| {
@@ -2671,7 +2668,6 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies ordered detail observations and explicit refresh offsets to the view"
     )]
@@ -2679,7 +2675,7 @@ mod tests {
         use crate::presentation::{BlockKind, PresentationBlock, ToolPresentation};
         let mut ui = state();
         let generation = ui.view().generation;
-        let base = Instant::now();
+        let base = crate::test_clock::std_now();
         let tool = ToolPresentation {
             group_id: Some("saved-group".into()),
             call_id: "saved-call".into(),

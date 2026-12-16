@@ -88,7 +88,6 @@ impl<F: PartialEq> ActivityView<F> {
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
     )]
@@ -97,7 +96,7 @@ impl<F: PartialEq> ActivityView<F> {
         epoch: u64,
         snapshot: crate::activity_model::ActivitySnapshot<F>,
     ) -> bool {
-        self.accept_at(epoch, snapshot, Instant::now())
+        self.accept_at(epoch, snapshot, crate::test_clock::std_now())
     }
     pub fn accept_at(
         &mut self,
@@ -534,12 +533,11 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
     )]
     fn receive_gap_tracks_headers_and_bytes_without_inventing_text_progress() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let mut view = ActivityView::default();
         view.accept_at(1, awaiting("a"), at);
         assert_eq!(view.receive_gap_note(at + Duration::from_secs(29)), None);
@@ -577,12 +575,11 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
     )]
     fn receive_gap_is_attempt_scoped_and_resets_on_terminal_or_lost_observation() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let mut view = ActivityView::default();
         // Transport headers may race the saved inflight projection.
         view.receive_at("a", at);
@@ -620,12 +617,11 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
     )]
     fn retry_wait_clears_receive_gap_and_new_attempt_restarts_observation() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let mut view = ActivityView::default();
         view.accept_at(1, awaiting("first"), at);
         view.receive_at("first", at);
@@ -742,12 +738,11 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
     )]
     fn turn_observation_clock_pauses_without_inventing_unobserved_or_restart_time() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let active = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
@@ -811,12 +806,11 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
     )]
     fn delayed_observation_timestamps_never_double_count_or_reverse_time() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let active = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),
@@ -834,12 +828,11 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies or projects activity samples whose age and phase are driven by fixture data"
     )]
     fn late_resume_after_observation_loss_cannot_count_the_same_interval_twice() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let active = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             run_id: Some("r".into()),
             turn_id: Some("u".into()),

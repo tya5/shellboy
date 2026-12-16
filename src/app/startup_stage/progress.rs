@@ -702,7 +702,6 @@ mod tests {
 
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies the capture and check activity samples to the progress projection"
     )]
@@ -719,7 +718,7 @@ mod tests {
                 .is_none()
         );
 
-        publisher.0.state.lock().unwrap().last_write = Instant::now() - THROTTLE;
+        publisher.0.state.lock().unwrap().last_write = crate::test_clock::std_now() - THROTTLE;
         let work = Work {
             unit: Unit::CacheMisses,
             done: 17,
@@ -733,7 +732,6 @@ mod tests {
 
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies the capture and check activity samples to the progress projection"
     )]
@@ -756,7 +754,7 @@ mod tests {
             total: Some(3),
         };
         let allow_write = || {
-            publisher.0.state.lock().unwrap().last_write = Instant::now() - THROTTLE;
+            publisher.0.state.lock().unwrap().last_write = crate::test_clock::std_now() - THROTTLE;
         };
         allow_write();
         publisher.sample(work);

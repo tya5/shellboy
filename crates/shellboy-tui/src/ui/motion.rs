@@ -386,7 +386,6 @@ mod tests {
     }
 
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies the motion origin and frame samples to the synchronous renderer"
     )]
@@ -400,20 +399,19 @@ mod tests {
             generation,
             epoch: 1,
             snapshot: activity(ActivityPhase::Tools, true),
-            observed_at: Instant::now(),
+            observed_at: crate::test_clock::std_now(),
         });
         ui
     }
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies the motion origin and frame samples to the synchronous renderer"
     )]
     fn spinner_shares_the_footer_clock_and_adds_no_frames() {
         let config = Facts::default();
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         let mut counts = Vec::new();
         for background in [false, true] {
             let mut ui = running_ui(&config, background);
@@ -444,7 +442,6 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies the motion origin and frame samples to the synchronous renderer"
     )]
@@ -454,7 +451,7 @@ mod tests {
             ..Default::default()
         };
         let mut ui = running_ui(&config, false);
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         for tick in 0..=100u64 {
             ui.dirty = false;
             let at = now + Duration::from_millis(tick * 25);

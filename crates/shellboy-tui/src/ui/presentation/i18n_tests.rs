@@ -326,7 +326,6 @@ fn quiet_event_title_retains_changed_values_and_failure_facts_in_both_languages(
 }
 
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies snapshot and frame times for synchronous rendering and localization"
 )]
@@ -336,7 +335,7 @@ fn recovery_banner(ui: &mut UiState<TestHost>) {
         thread_id: "fixture-thread".into(),
         generation: ui.view().generation,
         epoch: 1,
-        observed_at: std::time::Instant::now(),
+        observed_at: crate::test_clock::std_now(),
         snapshot: crate::activity_model::ActivitySnapshot::<FilterFacts> {
             phase: shellboy_protocol::activity::ActivityPhase::Recovery,
             run_id: Some("fixture-run".into()),
@@ -561,7 +560,6 @@ fn typed_source_error_after_enter_is_visible_on_the_actual_bilingual_screen() {
 }
 
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies snapshot and frame times for synchronous rendering and localization"
 )]
@@ -614,7 +612,7 @@ fn activity_fixture(
         thread_id: "fixture-thread".into(),
         generation: ui.view().generation,
         epoch: 1,
-        observed_at: std::time::Instant::now(),
+        observed_at: crate::test_clock::std_now(),
         snapshot,
     });
 }

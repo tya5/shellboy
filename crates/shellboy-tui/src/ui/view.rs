@@ -3830,14 +3830,13 @@ mod footer85_tests {
     use crate::ui::test_host::{Facts, TestHost};
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies ordered send snapshots to the synchronous display projection"
     )]
     fn send_stage_age_does_not_use_older_reflection_and_duplicate_ack_does_not_reset() {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         let draft = ui.view().draft.clone();
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         let old = now - Duration::from_secs(120);
         let recent = now - Duration::from_secs(5);
         for (revision, status, at) in [

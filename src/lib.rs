@@ -197,3 +197,8 @@ mod stdin_contract;
 
 /// Pure types and helpers shared by the owner and terminal client.
 pub mod shared;
+
+#[cfg(test)]
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[path = "../tests/support/clock.rs"]
+mod test_clock;

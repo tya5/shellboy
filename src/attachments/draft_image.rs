@@ -270,12 +270,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Sets the upload idle boundary on the paused Tokio clock"
     )]
     async fn native_draft_image_disposes_abandoned_upload_at_idle_deadline() {
-        let start = Instant::now();
+        let start = crate::test_clock::tokio_now();
         let deadline = start + Duration::from_secs(1);
         let timer = CancellationToken::new();
         let id = "upload".to_owned();
@@ -297,7 +296,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let expired_at = Instant::now();
+        let expired_at = crate::test_clock::tokio_now();
         assert!(expired_at >= deadline);
         assert!(state.lock().await.transfer.is_none());
     }

@@ -2303,7 +2303,6 @@ async fn chat_ctrl_c_stops_the_run_then_second_ctrl_c_leaves() {
 
 #[tokio::test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Checks the client timeout or follow handoff against the explicitly paused clock"
 )]
@@ -2324,7 +2323,7 @@ async fn chat_timeout_exits_five_without_stopping_work() {
         .store(true, std::sync::atomic::Ordering::SeqCst);
 
     tokio::time::pause();
-    let at = tokio::time::Instant::now();
+    let at = crate::test_clock::tokio_now();
     // Tokio disables automatic clock advances while a blocking task is active.
     // The watchdog also releases this guard if a gated observation never arrives.
     let (resume, frozen) = std::sync::mpsc::channel();
@@ -2360,7 +2359,7 @@ async fn chat_timeout_exits_five_without_stopping_work() {
             .await
             .unwrap()
             .unwrap();
-    assert_eq!(tokio::time::Instant::now(), at);
+    assert_eq!(crate::test_clock::tokio_now(), at);
     // Resync only asks chat to read again; it cannot account for exit 5.
     tokio::time::advance(budget).await;
     release.send(()).unwrap();
@@ -2369,7 +2368,7 @@ async fn chat_timeout_exits_five_without_stopping_work() {
         .unwrap()
         .unwrap();
     assert_eq!(exit.unwrap(), 5);
-    assert_eq!(tokio::time::Instant::now() - at, budget);
+    assert_eq!(crate::test_clock::tokio_now() - at, budget);
     tokio::time::resume();
     resume.send(()).unwrap();
     clock_guard.await.unwrap().unwrap();
@@ -2776,7 +2775,6 @@ async fn run_chat_in_process(
 
 #[tokio::test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Checks the client timeout or follow handoff against the explicitly paused clock"
 )]
@@ -2799,7 +2797,7 @@ async fn chat_follow_reads_the_turn_after_the_wait_returns() {
     assert!(args.change_cursor.is_some());
     assert!(args.timeout_ms > 0);
     tokio::time::pause();
-    let at = tokio::time::Instant::now();
+    let at = crate::test_clock::tokio_now();
     pending.reply.send(answer("done")).unwrap();
     release.send(()).unwrap();
     // Keep Tokio's clock frozen while the wall-clock watchdog bounds a hang.
@@ -2810,7 +2808,7 @@ async fn chat_follow_reads_the_turn_after_the_wait_returns() {
         tokio::task::yield_now().await;
     }
     let (result, out) = task.await.unwrap();
-    assert_eq!(tokio::time::Instant::now(), at);
+    assert_eq!(crate::test_clock::tokio_now(), at);
     tokio::time::resume();
     let out = String::from_utf8(out).unwrap();
     assert_eq!(result.unwrap(), 0, "{out}");

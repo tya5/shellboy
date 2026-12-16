@@ -940,7 +940,6 @@ mod diagnostic_id_tests {
     use super::*;
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Samples the paused clock for the handshake stage deadline"
     )]
@@ -948,7 +947,7 @@ mod diagnostic_id_tests {
         let mut session = Session {
             client: &ipc::Client::published(PathBuf::new()),
             origin: None,
-            deadline: Instant::now(),
+            deadline: crate::test_clock::tokio_now(),
             progress: Progress {
                 operation_id: Some("old.0:request".into()),
                 send_operation_id: Some("old.0:send".into()),

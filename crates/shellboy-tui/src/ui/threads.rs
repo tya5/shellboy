@@ -3620,7 +3620,6 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
     )]
@@ -3651,7 +3650,7 @@ mod tests {
         );
         browser.close();
         browser.remove_deleted(&["chosen".into()]);
-        assert!(browser.filter_wait(Instant::now()).is_none());
+        assert!(browser.filter_wait(crate::test_clock::std_now()).is_none());
         assert!(!browser.loading);
     }
 
@@ -4694,12 +4693,11 @@ mod filter_tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
     )]
     fn filter_burst_invalidates_old_pages_without_emitting_each_key() {
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         let mut browser = japanese_browser();
         browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         let original = browser.generation();
@@ -4722,12 +4720,11 @@ mod filter_tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
     )]
     fn trailing_deadline_sends_only_the_latest_filter_once() {
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         let mut browser = japanese_browser();
         browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         browser.key_at::<std::convert::Infallible>(key(KeyCode::Char('a')), now);
@@ -4754,12 +4751,11 @@ mod filter_tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
     )]
     fn explicit_refresh_close_and_unchanged_filter_do_not_leave_delayed_queries() {
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         let mut browser = japanese_browser();
         browser.open::<std::convert::Infallible>(String::new(), vec![], None);
         let original = browser.generation();
@@ -4799,13 +4795,12 @@ mod filter_tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
     )]
     fn full_action_queue_retries_one_latest_filter_and_discards_superseded_requests() {
         use super::super::UiState;
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         let mut ui = UiState::<TestHost>::new(&japanese_config(), std::path::PathBuf::new());
         let initial =
             ui.thread_browser
@@ -5174,7 +5169,6 @@ mod patch_tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
     )]
@@ -5205,14 +5199,14 @@ mod patch_tests {
         assert!(!browser.patch(update));
         assert!(matches!(
             browser.take_filter_request::<std::convert::Infallible>(
-                Instant::now() + Duration::from_secs(1)
+                crate::test_clock::std_now() + Duration::from_secs(1)
             ),
             Some(UiAction::LoadThreads { cursor: None, .. })
         ));
         assert!(
             browser
                 .take_filter_request::<std::convert::Infallible>(
-                    Instant::now() + Duration::from_secs(2)
+                    crate::test_clock::std_now() + Duration::from_secs(2)
                 )
                 .is_none()
         );
@@ -5321,7 +5315,6 @@ mod patch_tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
     )]
@@ -5341,7 +5334,7 @@ mod patch_tests {
             assert!(
                 browser
                     .take_filter_request::<std::convert::Infallible>(
-                        Instant::now() + Duration::from_secs(1)
+                        crate::test_clock::std_now() + Duration::from_secs(1)
                     )
                     .is_none(),
                 "covered scope admits no retry"
@@ -5360,7 +5353,7 @@ mod patch_tests {
             }
             browser.observe::<std::convert::Infallible>(true);
             let retry = browser.take_filter_request::<std::convert::Infallible>(
-                Instant::now() + Duration::from_secs(1),
+                crate::test_clock::std_now() + Duration::from_secs(1),
             );
             if completed {
                 assert!(retry.is_none());
@@ -5372,7 +5365,7 @@ mod patch_tests {
             assert!(
                 browser
                     .take_filter_request::<std::convert::Infallible>(
-                        Instant::now() + Duration::from_secs(2)
+                        crate::test_clock::std_now() + Duration::from_secs(2)
                     )
                     .is_none()
             );
@@ -5380,14 +5373,13 @@ mod patch_tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
     )]
     fn covered_expired_filter_does_not_busy_poll_but_resume_keeps_one_request() {
         let mut browser = initial(vec![row("visible", "visible", "now")]);
         browser.observe::<std::convert::Infallible>(true);
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         browser.key_at::<std::convert::Infallible>(
             KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
             now,
@@ -5418,7 +5410,6 @@ mod patch_tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
     )]
@@ -5434,7 +5425,7 @@ mod patch_tests {
         )));
         ui.event(Event::Key(KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE)));
         assert!(ui.help_visible);
-        let future = Instant::now() + Duration::from_secs(1);
+        let future = crate::test_clock::std_now() + Duration::from_secs(1);
         let covered = ui.take_deferred_actions_at(future);
         assert!(
             !covered
@@ -6818,7 +6809,6 @@ mod watch_integration_tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies UI clock samples for explicit scheduling boundaries or saved observation rows"
     )]
@@ -6854,7 +6844,7 @@ mod watch_integration_tests {
                 if phase == ActivityPhase::Recovery {
                     facts.state_age = Some(WatchAge {
                         elapsed_base: Duration::from_secs(123),
-                        observed_at: Instant::now(),
+                        observed_at: crate::test_clock::std_now(),
                         origin: WatchAgeOrigin::SavedTransition,
                         saved_at: Some(chrono::Utc::now()),
                     });
@@ -6880,7 +6870,7 @@ mod watch_integration_tests {
                         waits: Some(0),
                         overflow: 0,
                         counts_capped: false,
-                        observed_at: Instant::now(),
+                        observed_at: crate::test_clock::std_now(),
                     });
                 }
                 assert!(browser.apply_watch_details(generation, 11, vec![facts.prepare()], vec![]));

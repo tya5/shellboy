@@ -231,7 +231,6 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies a monotonic observation sample for fixed saved-output times and explicit admission offsets"
     )]
@@ -239,7 +238,7 @@ mod tests {
         let mut view = Observation::default();
         view.observe("t".into(), 1, 1, vec!["a".into(), "b".into()], None)
             .unwrap();
-        let sample = std::time::Instant::now();
+        let sample = crate::test_clock::std_now();
         view.output(&[entry("t", "a")], sample, wall()).unwrap();
         let Some(Observed { markers, .. }) = view.output(
             &[entry_at("t", "b", "2026-11-27T00:00:09Z")],
@@ -281,19 +280,22 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies a monotonic observation sample for fixed saved-output times and explicit admission offsets"
     )]
     fn scope_rate_limit_markers_and_cancellation_do_not_leak_into_another_execution() {
         let mut view = Observation::default();
-        let now = tokio::time::Instant::now();
+        let now = crate::test_clock::tokio_now();
         view.observe("t".into(), 1, 1, vec!["e".into()], None)
             .unwrap();
         assert!(view.deadline().is_none());
         assert!(
-            view.output(&[entry("t", "foreign")], std::time::Instant::now(), wall())
-                .is_none()
+            view.output(
+                &[entry("t", "foreign")],
+                crate::test_clock::std_now(),
+                wall()
+            )
+            .is_none()
         );
         view.observe("t".into(), 1, 2, vec!["e".into()], Some("e".into()))
             .unwrap();
@@ -304,7 +306,7 @@ mod tests {
         assert!(ticket.stop.is_cancelled() && !view.complete(&ticket));
         assert!(view.take(now + Duration::from_millis(499)).is_none());
         let next = view.take(now + Duration::from_millis(500)).unwrap();
-        let at = std::time::Instant::now();
+        let at = crate::test_clock::std_now();
         assert!(view.output(&[entry("t", "next")], at, wall()).is_some());
         assert!(view.complete(&next));
         assert!(view.take(now + Duration::from_millis(999)).is_none());

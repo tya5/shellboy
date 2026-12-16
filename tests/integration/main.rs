@@ -247,3 +247,6 @@ mod message_provenance;
 #[path = "../support/operation_result_schema.rs"]
 pub(crate) mod operation_result_schema;
 mod saved_acceptance;
+
+#[path = "../support/clock.rs"]
+pub(crate) mod test_clock;

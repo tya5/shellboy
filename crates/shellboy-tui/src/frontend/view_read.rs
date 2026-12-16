@@ -164,7 +164,6 @@ mod cancellation_tests {
 
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies a timestamp for the initial scheduling ticket; cancellation is witnessed by polling the slot future"
     )]
@@ -204,8 +203,8 @@ mod cancellation_tests {
         let mut descendants = lineage_observer::Observer::default();
         descendants.observe(1, vec!["t".into()]).unwrap();
         let tickets = Tickets {
-            browser: Some(browser.take(tokio::time::Instant::now()).unwrap()),
-            descendants: Some(descendants.take(tokio::time::Instant::now()).unwrap()),
+            browser: Some(browser.take(crate::test_clock::tokio_now()).unwrap()),
+            descendants: Some(descendants.take(crate::test_clock::tokio_now()).unwrap()),
         };
         let mut pending = std::pin::pin!(read(
             &selected,
@@ -229,7 +228,6 @@ mod cancellation_tests {
     }
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies a timestamp for the initial scheduling ticket; cancellation is witnessed by polling the slot future"
     )]
@@ -250,8 +248,8 @@ mod cancellation_tests {
         let mut descendants = lineage_observer::Observer::default();
         descendants.observe(1, vec!["thread".into()]).unwrap();
         let tickets = Tickets {
-            browser: Some(browser.take(tokio::time::Instant::now()).unwrap()),
-            descendants: Some(descendants.take(tokio::time::Instant::now()).unwrap()),
+            browser: Some(browser.take(crate::test_clock::tokio_now()).unwrap()),
+            descendants: Some(descendants.take(crate::test_clock::tokio_now()).unwrap()),
         };
         tickets.browser.as_ref().unwrap().stop.cancel();
         let result = Ok((

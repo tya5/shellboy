@@ -39,7 +39,6 @@ async fn projection(db: &DbWorker) -> Projection {
 
 #[tokio::test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies snapshot timestamps and independent wall-clock inputs to the display projection"
 )]
@@ -93,7 +92,7 @@ async fn automatic_reduction_summary_survives_later_failures_without_crossing_ge
         generation: ui.view().generation,
         epoch: 1,
         snapshot: observed.snapshot,
-        observed_at: std::time::Instant::now(),
+        observed_at: crate::test_clock::std_now(),
     });
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30)).unwrap();
     terminal
@@ -384,7 +383,6 @@ async fn activity_delivery_observes_the_new_selection() {
 
 #[tokio::test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies snapshot timestamps and independent wall-clock inputs to the display projection"
 )]
@@ -393,7 +391,7 @@ async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_mea
     use shellboy::{config::Config, history::text_of_payload};
     use shellboy_tui::presentation;
     use shellboy_tui::ui::{self, UiState};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     let root = tempfile::tempdir().unwrap();
     let db = DbWorker::open_with_manual_quiet(root.path().join("db"))
         .await
@@ -410,7 +408,7 @@ async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_mea
     let mut state = UiState::<shellboy::tui_terminal::Native>::new(&config, root.path().into());
     state.select_thread("t".into());
     let generation = state.view().generation;
-    let at = Instant::now();
+    let at = crate::test_clock::std_now();
     let apply = |state: &mut UiState<shellboy::tui_terminal::Native>,
                  projection: Projection,
                  observed_at| {
@@ -651,7 +649,6 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
 
 #[tokio::test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies snapshot timestamps and independent wall-clock inputs to the display projection"
 )]
@@ -690,7 +687,7 @@ async fn human_model_failure_message_keeps_saved_error_and_does_not_guess_prefix
         thread_id: "t".into(),
         generation: ui.view().generation,
         epoch: 1,
-        observed_at: std::time::Instant::now(),
+        observed_at: crate::test_clock::std_now(),
         snapshot,
     });
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();

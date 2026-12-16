@@ -158,7 +158,6 @@ fn footer_at(ui: &UiState<TestHost>, width: u16) -> String {
     text
 }
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
 )]
@@ -174,21 +173,20 @@ fn preparing(ui: &mut UiState<TestHost>) {
             turn_in_progress: true,
             ..Default::default()
         },
-        observed_at: Instant::now(),
+        observed_at: crate::test_clock::std_now(),
     });
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
 )]
 fn capacity_wait_keeps_the_existing_accepting_status() {
     let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     let (_, revision, _) = send(&mut ui, "waiting for receipt capacity");
-    let start = Instant::now();
+    let start = crate::test_clock::std_now();
     for seconds in [0, 5, 30] {
         ui.animation_tick(start + std::time::Duration::from_secs(seconds));
         assert_eq!(
@@ -202,7 +200,6 @@ fn capacity_wait_keeps_the_existing_accepting_status() {
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
 )]
@@ -213,7 +210,7 @@ fn enter_draws_and_animates_before_frontend_then_hands_off_only_after_matching_h
     assert!(footer(&ui).contains("送信受付中"));
     assert!(!footer(&ui).contains("入力できます"));
     ui.dirty = false;
-    ui.animation_tick(Instant::now());
+    ui.animation_tick(crate::test_clock::std_now());
     assert!(
         ui.dirty,
         "local send uses the existing animation clock before a Run exists"
@@ -373,7 +370,6 @@ fn completed_send_with_a_bound_source_outside_the_history_window_is_no_longer_bu
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
 )]
@@ -388,9 +384,9 @@ fn recovery_stays_static_when_a_new_send_is_pending() {
     });
     assert!(footer(&ui).contains("復旧待ち"));
     assert!(footer(&ui).contains("送信受付中"));
-    ui.animation_tick(Instant::now());
+    ui.animation_tick(crate::test_clock::std_now());
     ui.dirty = false;
-    ui.animation_tick(Instant::now() + std::time::Duration::from_secs(1));
+    ui.animation_tick(crate::test_clock::std_now() + std::time::Duration::from_secs(1));
     assert!(
         !ui.dirty,
         "a pending send does not animate a static critical phase"
@@ -419,7 +415,6 @@ fn terminal_admission_is_not_answered_or_cancelled_and_keeps_late_source_binding
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
 )]
@@ -448,7 +443,7 @@ fn send_progress_does_not_become_a_stale_operation_notice() {
         thread_id: "t".into(),
         generation,
         epoch: 1,
-        observed_at: Instant::now(),
+        observed_at: crate::test_clock::std_now(),
         snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             phase: shellboy_protocol::activity::ActivityPhase::Completed,
             ..Default::default()
@@ -488,7 +483,6 @@ fn history_failure_remains_visible_in_quiet_footer() {
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
 )]
@@ -502,7 +496,7 @@ fn unknown_activity_is_not_displayed_as_known_idle() {
         thread_id: "t".into(),
         generation,
         epoch: 1,
-        observed_at: Instant::now(),
+        observed_at: crate::test_clock::std_now(),
         snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
             phase: shellboy_protocol::activity::ActivityPhase::Idle,
             ..Default::default()

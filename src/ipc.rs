@@ -2719,7 +2719,6 @@ mod frame_delivery_tests {
 
     #[tokio::test(start_paused = true)]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Checks exact frame expiry on the paused Tokio clock, not wall-clock latency"
     )]
@@ -2754,7 +2753,7 @@ mod frame_delivery_tests {
             } else {
                 assert!(client.read_u32().await.unwrap() > 4096);
             }
-            let started = tokio::time::Instant::now();
+            let started = crate::test_clock::tokio_now();
             // Keep the peer alive while awaiting owner-side retirement.
             tokio::select! {
                 result = task => result.unwrap().unwrap(),
@@ -2762,7 +2761,7 @@ mod frame_delivery_tests {
                     panic!("connection did not retire at the delivery deadline");
                 }
             }
-            assert_eq!(started.elapsed(), FRAME_READ_TIMEOUT);
+            assert_eq!(crate::test_clock::tokio_now() - started, FRAME_READ_TIMEOUT);
             drop(client);
         }
     }

@@ -25,12 +25,11 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies fixture time for explicitly ordered activity snapshots and saved-phase ages"
     )]
     fn saved_request_age_resets_with_attempt_not_turn_and_equal_facts_do_not_redraw() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let mut view = ActivityView::default();
         let a = snapshot("a", 120);
         view.accept_at(1, a.clone(), at);
@@ -50,12 +49,11 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies fixture time for explicitly ordered activity snapshots and saved-phase ages"
     )]
     fn automatic_compaction_uses_the_saved_start_and_restores_phase_clock_afterwards() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let mut view = ActivityView::default();
         let mut s = snapshot("a", 120);
         s.phase = ActivityPhase::Preparing;
@@ -78,12 +76,11 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies fixture time for explicitly ordered activity snapshots and saved-phase ages"
     )]
     fn receive_before_snapshot_survives_old_phase_and_is_transport_not_generated_output() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let mut view = ActivityView::default();
         view.receive_at("a", at);
         view.accept_at(
@@ -107,12 +104,11 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies fixture time for explicitly ordered activity snapshots and saved-phase ages"
     )]
     fn tools_and_attempt_have_separate_named_ages_and_terminal_facts_win() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let mut view = ActivityView::default();
         let mut s = snapshot("a", 120);
         s.tool_running = true;
@@ -138,12 +134,11 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies fixture time for explicitly ordered activity snapshots and saved-phase ages"
     )]
     fn bad_saved_timestamp_is_unknown_and_unavailable_does_not_keep_counting() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let mut view = ActivityView::default();
         let mut s = snapshot("a", 1);
         s.timing.attempt_started_at = Some("not-a-date".into());
@@ -161,12 +156,11 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies fixture time for explicitly ordered activity snapshots and saved-phase ages"
     )]
     fn observation_loss_does_not_invent_a_new_first_byte_or_count_the_unknown_gap() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let mut view = ActivityView::default();
         let s = snapshot("a", 120);
         view.accept_at(1, s.clone(), at);
@@ -186,13 +180,12 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies fixture time for explicitly ordered activity snapshots and saved-phase ages"
     )]
     fn receive_before_inflight_survives_repeated_preparing_or_running_snapshots() {
         for phase in [ActivityPhase::Preparing, ActivityPhase::Running] {
-            let at = Instant::now();
+            let at = crate::test_clock::std_now();
             let mut view = ActivityView::default();
             let mut pending = snapshot("a", 10);
             pending.phase = phase;

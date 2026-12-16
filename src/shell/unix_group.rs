@@ -118,7 +118,6 @@ mod tests {
 
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Drives the synthetic signal and disappearance boundary on the paused Tokio clock"
     )]
@@ -127,7 +126,7 @@ mod tests {
         let mut signals = Vec::new();
         let outcome = cleanup_with(
             123,
-            Some(Instant::now()),
+            Some(crate::test_clock::tokio_now()),
             Duration::from_secs(1),
             Duration::ZERO,
             |_| Ok(probes.pop_front().expect("unexpected extra probe")),
@@ -145,7 +144,6 @@ mod tests {
 
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Drives the synthetic signal and disappearance boundary on the paused Tokio clock"
     )]
@@ -154,7 +152,7 @@ mod tests {
         let mut signals = Vec::new();
         let outcome = cleanup_with(
             123,
-            Some(Instant::now()),
+            Some(crate::test_clock::tokio_now()),
             Duration::from_secs(1),
             Duration::ZERO,
             |_| Ok(probes.pop_front().expect("unexpected extra probe")),
@@ -171,7 +169,6 @@ mod tests {
 
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Drives the synthetic signal and disappearance boundary on the paused Tokio clock"
     )]
@@ -180,7 +177,7 @@ mod tests {
         let mut signals = Vec::new();
         let outcome = cleanup_with(
             123,
-            Some(Instant::now()),
+            Some(crate::test_clock::tokio_now()),
             Duration::from_secs(1),
             Duration::ZERO,
             |_| {
@@ -201,14 +198,13 @@ mod tests {
 
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Drives the synthetic signal and disappearance boundary on the paused Tokio clock"
     )]
     async fn already_absent_group_does_not_receive_any_signal() {
         let outcome = cleanup_with(
             123,
-            Some(Instant::now()),
+            Some(crate::test_clock::tokio_now()),
             Duration::from_secs(1),
             Duration::ZERO,
             |_| Ok(false),

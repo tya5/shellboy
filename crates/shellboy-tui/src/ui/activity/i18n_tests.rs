@@ -93,12 +93,11 @@ fn localized_waiting_labels_do_not_mutate_saved_owner_protocol() {
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies fixture time for explicitly ordered activity snapshots and saved-phase ages"
 )]
 fn observed_age_and_unknown_saved_age_remain_distinct_in_both_languages() {
-    let now = Instant::now();
+    let now = crate::test_clock::std_now();
     let mut view = ActivityView::default();
     view.accept_at(
         1,
