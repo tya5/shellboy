@@ -7,7 +7,7 @@
 //! `storage collect` marks every storage kind; and `require_capacity`
 //! marks every storage kind when it observes the logical cap, so a missed
 //! producer signal cannot let storage grow past the cap unnoticed.
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tokio::sync::Notify;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +71,18 @@ impl Work {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WorkSet(u32);
 impl WorkSet {
+    pub const fn from_works(works: &[Work]) -> Self {
+        let mut set = Self(0);
+        let mut i = 0;
+        while i < works.len() {
+            set.0 |= works[i] as u32;
+            i += 1;
+        }
+        set
+    }
+    pub const fn intersects(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
     pub fn contains(self, work: Work) -> bool {
         self.0 & work as u32 != 0
     }
@@ -93,6 +105,7 @@ pub struct Signals {
     dirty: AtomicU32,
     notify: Notify,
     ended_runs: std::sync::Mutex<std::collections::VecDeque<String>>,
+    ended_runs_overflow: AtomicBool,
     /// Every mark since the last `take_seen`, never consumed by the loop.
     #[cfg(test)]
     seen: AtomicU32,
@@ -105,6 +118,7 @@ impl Default for Signals {
             dirty: AtomicU32::new(0),
             notify: Notify::new(),
             ended_runs: std::sync::Mutex::default(),
+            ended_runs_overflow: AtomicBool::new(false),
             #[cfg(test)]
             seen: AtomicU32::new(0),
         };
@@ -183,7 +197,16 @@ impl Signals {
             overflow
         };
         if overflow {
-            self.mark(Work::EventBacklog);
+            self.remember_ended_runs_overflow();
+        }
+    }
+    fn remember_ended_runs_overflow(&self) {
+        self.ended_runs_overflow.store(true, Ordering::Release);
+    }
+    pub(crate) fn claim_ended_runs_overflow(&self, eligible: bool) -> EndedRunsOverflow<'_> {
+        EndedRunsOverflow {
+            signals: self,
+            pending: eligible && self.ended_runs_overflow.swap(false, Ordering::AcqRel),
         }
     }
     /// Take every marked kind; later marks are kept for the next pass.
@@ -202,6 +225,19 @@ impl Signals {
     /// Resolves after a mark; a mark before the wait is not lost (one permit).
     pub async fn changed(&self) {
         self.notify.notified().await;
+    }
+}
+
+/// An independently triggered pass owns the overflow until the sweep completes.
+pub(crate) struct EndedRunsOverflow<'a> {
+    signals: &'a Signals,
+    pub(crate) pending: bool,
+}
+impl Drop for EndedRunsOverflow<'_> {
+    fn drop(&mut self) {
+        if self.pending {
+            self.signals.remember_ended_runs_overflow();
+        }
     }
 }
 
@@ -262,6 +298,25 @@ mod tests {
         let runs = signals.take_ended_runs();
         assert_eq!(runs.len(), ENDED_RUNS_CAPACITY);
         assert!(signals.take_ended_runs().is_empty());
+    }
+
+    #[tokio::test]
+    async fn restoring_failed_ended_runs_retains_overflow_without_a_mark_or_wake() {
+        use futures::FutureExt;
+
+        let signals = Signals::default();
+        for n in 0..ENDED_RUNS_CAPACITY {
+            signals.run_ended(&format!("r{n}"));
+        }
+        signals.take();
+        signals.changed().await;
+        signals.restore_ended_runs(vec!["unfinished".into()]);
+        assert!(signals.take().is_empty());
+        assert!(signals.changed().now_or_never().is_none());
+        assert!(!signals.claim_ended_runs_overflow(false).pending);
+        assert!(signals.claim_ended_runs_overflow(true).pending);
+        signals.claim_ended_runs_overflow(true).pending = false;
+        assert!(!signals.claim_ended_runs_overflow(true).pending);
     }
 
     #[test]
