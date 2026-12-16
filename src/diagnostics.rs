@@ -2300,3 +2300,142 @@ mod streamed_emission_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod producer_payload_tests {
+    use super::*;
+    #[test]
+    fn stream_differences_log_only_typed_fields_and_attempt_without_failure_classification() {
+        use crate::model::{OutputMismatch, OutputMismatchField};
+        let diagnostics = Diagnostics::disabled();
+        let emitted = diagnostics.observe_emitted();
+        for (index, field) in [
+            OutputMismatchField::Text,
+            OutputMismatchField::Arguments,
+            OutputMismatchField::Metadata,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            diagnostics.record_model_stream_difference(
+                DiagnosticIds {
+                    thread_id: Some("thread-1".into()),
+                    run_id: Some("run-1".into()),
+                    turn_id: Some("turn-1".into()),
+                    ..Default::default()
+                },
+                &format!("attempt-\n{index}"),
+                &OutputMismatch {
+                    output_index: index as u64,
+                    field,
+                },
+            );
+        }
+        let rows: Vec<_> = emitted.try_iter().collect();
+        assert!(!serde_json::to_string(&rows).unwrap().contains("PRIVATE_"));
+        assert_eq!(rows.len(), 3);
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row["event"], "model_stream_difference");
+            assert!(row.get("failure").is_none());
+            assert_eq!(row["ids"]["thread_id"], "thread-1");
+            assert_eq!(row["ids"]["run_id"], "run-1");
+            assert_eq!(row["ids"]["turn_id"], "turn-1");
+            assert_eq!(
+                row["stream_difference"],
+                serde_json::json!({"reason":"stream_difference", "attempt_id":format!("attempt-{index}"),"output_index":index,"field":(["text","arguments","metadata"][index])})
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_model_categories_and_provider_text_never_become_diagnostic_values() {
+        use crate::model::ModelError;
+        let diagnostics = Diagnostics::disabled();
+        let emitted = diagnostics.observe_emitted();
+        for kind in ["transport", "provider", "PRIVATE_UNKNOWN_KIND"] {
+            let mut error = ModelError::new(kind, "PRIVATE_MESSAGE".repeat(10000));
+            error.provider_code = Some("PRIVATE_PROVIDER_CODE".into());
+            diagnostics.record_model_failure(DiagnosticIds::default(), &"a".repeat(512), &error);
+        }
+        diagnostics.record(DiagnosticEvent::ModelFailure, DiagnosticIds::default());
+        let rows: Vec<_> = emitted.try_iter().collect();
+        assert!(!serde_json::to_string(&rows).unwrap().contains("PRIVATE_"));
+        assert_eq!(rows.len(), 4);
+        for (row, reason) in rows
+            .iter()
+            .take(3)
+            .zip(["transport", "provider", "unknown"])
+        {
+            assert_eq!(
+                row["failure"],
+                serde_json::json!({"reason":reason,"attempt_id":"a".repeat(128)})
+            );
+        }
+        assert_eq!(rows[3]["failure"], serde_json::json!({"reason":"recovery"}));
+    }
+
+    #[test]
+    fn message_send_trace_links_milestones_without_logging_message_content() {
+        let diagnostics = Diagnostics::disabled();
+        let emitted = diagnostics.observe_emitted();
+        for stage in [
+            MessageSendStage::Queued,
+            MessageSendStage::Processing,
+            MessageSendStage::Saved,
+        ] {
+            diagnostics.record_message_send(
+                DiagnosticIds {
+                    thread_id: Some("thread-1".into()),
+                    ..Default::default()
+                },
+                MessageSendTrace {
+                    stage,
+                    draft_id: "draft-1".into(),
+                    revision: 42,
+                    operation_id: "instance:operation-1".into(),
+                    message_id: matches!(stage, MessageSendStage::Saved)
+                        .then(|| "message-1".into()),
+                },
+            );
+        }
+        let records: Vec<_> = emitted.try_iter().collect();
+        assert_eq!(records.len(), 3);
+        for (record, stage) in records.iter().zip(["queued", "processing", "saved"]) {
+            assert_eq!(record["event"], "message_send");
+            assert_eq!(record["ids"]["thread_id"], "thread-1");
+            assert_eq!(record["send"]["stage"], stage);
+            assert_eq!(record["send"]["draft_id"], "draft-1");
+            assert_eq!(record["send"]["revision"], 42);
+            assert_eq!(record["send"]["operation_id"], "instance:operation-1");
+            assert!(record.get("failure").is_none());
+            assert!(record.get("body").is_none());
+            assert!(record.get("text").is_none());
+        }
+        assert!(records[0]["send"].get("message_id").is_none());
+        assert_eq!(records[2]["send"]["message_id"], "message-1");
+    }
+
+    #[test]
+    fn rejected_send_trace_is_bounded_and_has_a_fixed_stage() {
+        let diagnostics = Diagnostics::disabled();
+        let emitted = diagnostics.observe_emitted();
+        diagnostics.record_message_send(
+            DiagnosticIds::default(),
+            MessageSendTrace {
+                stage: MessageSendStage::Failed,
+                draft_id: format!("draft\n{}", "x".repeat(300)),
+                revision: u64::MAX,
+                operation_id: "instance:\noperation".into(),
+                message_id: Some("message\t1".into()),
+            },
+        );
+        let records: Vec<_> = emitted.try_iter().collect();
+        let [record] = records.as_slice() else {
+            panic!("expected one failed-send trace, got {}", records.len());
+        };
+        assert_eq!(record["send"]["stage"], "failed");
+        assert_eq!(record["send"]["draft_id"].as_str().unwrap().len(), 128);
+        assert_eq!(record["send"]["operation_id"], "instance:operation");
+        assert_eq!(record["send"]["message_id"], "message1");
+    }
+}
