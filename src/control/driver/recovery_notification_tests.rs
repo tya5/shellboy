@@ -201,23 +201,25 @@ async fn frontend_delivers_background_and_child_recovery_without_selecting_them(
         .await
         .unwrap();
     async fn expect_bell(
-        incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    ) {
+        incoming: std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    ) -> std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>> {
         crate::test_watchdog::watchdog(
-            "src/control/driver/recovery_notification_tests.rs: expect_bell",
-            async {
-                loop {
-                    if matches!(incoming.try_recv(), Ok(UiUpdate::RecoveryBell)) {
-                        break;
-                    }
-                    tokio::task::yield_now().await;
-                }
-            },
+            "recovery bell from frontend bridge",
+            tokio::task::spawn_blocking(move || {
+                while !matches!(
+                    incoming
+                        .recv()
+                        .expect("frontend bridge closed before the bell"),
+                    UiUpdate::RecoveryBell
+                ) {}
+                incoming
+            }),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .unwrap()
     }
-    expect_bell(&incoming).await;
+    let incoming = expect_bell(incoming).await;
     let thread = snapshot.thread.clone();
     let turn = snapshot.turn.clone();
     control.store.database.call(move |db| {
@@ -231,23 +233,18 @@ async fn frontend_delivers_background_and_child_recovery_without_selecting_them(
     let mut child = snapshot;
     child.generation += 1;
     recover(&control, &child, error, None).await.unwrap();
-    expect_bell(&incoming).await;
+    let incoming = expect_bell(incoming).await;
     let saved = saved_run(&control, &child.run).await;
     assert_eq!(saved["turn_id"], child.turn);
     timed_recovery(&saved);
     sender.try_send(UiAction::Quit).unwrap();
-    crate::test_watchdog::watchdog(
-        "src/control/driver/recovery_notification_tests.rs: expect_bell",
-        async {
-            while !bridge.is_finished() {
-                while incoming.try_recv().is_ok() {}
-                tokio::task::yield_now().await;
-            }
-        },
-    )
+    let drain = tokio::task::spawn_blocking(move || for _ in incoming {});
+    crate::test_watchdog::watchdog("recovery bridge drain", async {
+        bridge.await.unwrap().unwrap();
+        drain.await.unwrap();
+    })
     .await
     .unwrap();
-    bridge.await.unwrap().unwrap();
     relay.await.unwrap();
     serving.await.unwrap();
 }
