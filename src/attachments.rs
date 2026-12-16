@@ -2258,6 +2258,7 @@ impl AttachmentService {
                             .collect::<Result<Vec<_>, _>>()?;
                         let (mut total, mut protected, mut marked) = (total, 0u64, Vec::new());
                         let mut changed_paths = std::collections::HashSet::new();
+                        let mut change_ids = Vec::new();
                         for (id, path, state, size, created, pinned) in &rows {
                             if *pinned {
                                 protected += *size as u64;
@@ -2271,12 +2272,18 @@ impl AttachmentService {
                                 if state == "ready" {
                                     total = total.saturating_sub(*size as u64);
                                 }
-                                if tx.execute("UPDATE managed_file SET state='deleting',deleted_reason=COALESCE(deleted_reason,'clipboard retention') WHERE id=?1 AND (state IN ('ready','failed') OR (state='deleting' AND deleted_reason IS NULL))",[id])? > 0 { changed_paths.insert(path.clone()); }
+                                if state != "deleting" || tx.query_row("SELECT deleted_reason IS NULL FROM managed_file WHERE id=?1", [id], |r| r.get::<_, bool>(0))? {
+                                    changed_paths.insert(path.clone());
+                                    change_ids.push(id);
+                                }
                                 marked.push((id.clone(), PathBuf::from(path)));
                             }
                         }
                         let effects = signal.as_ref().filter(|_| !changed_paths.is_empty())
                             .map(|clock| clock.retained_outputs(&tx, &changed_paths)).transpose()?;
+                        for id in change_ids {
+                            tx.execute("UPDATE managed_file SET state='deleting',deleted_reason=COALESCE(deleted_reason,'clipboard retention') WHERE id=?1", [id])?;
+                        }
                         tx.commit()?;
                         if let (Some(signal), Some(effects)) = (signal, effects) {
                             signal.publish_outputs(db, &effects);
@@ -2375,9 +2382,10 @@ impl AttachmentService {
                     let path = saved_path;
                     let marked = requester.unit(ONE_ROW, move|db, _|{
                         let tx = db.transaction()?;
-                        let changed = tx.execute("UPDATE managed_file SET state='deleted' WHERE id=?1 AND state='deleting'",[row])?;
-                        let effects = signal.as_ref().filter(|_| changed > 0)
+                        let changing = tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_file WHERE id=?1 AND state='deleting')", [&row], |r| r.get::<_, bool>(0))?;
+                        let effects = signal.as_ref().filter(|_| changing)
                             .map(|clock| clock.retained_outputs(&tx, &std::collections::HashSet::from([path]))).transpose()?;
+                        if changing { tx.execute("UPDATE managed_file SET state='deleted' WHERE id=?1 AND state='deleting'", [row])?; }
                         tx.commit()?;
                         if let (Some(signal), Some(effects)) = (signal, effects) { signal.publish_outputs(db, &effects); }
                         Ok(())

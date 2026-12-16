@@ -147,6 +147,13 @@ impl Batch {
         Ok(())
     }
 
+    pub(super) fn capture_affected_prefixes(&mut self, db: &Connection) {
+        let affected: Vec<_> = self.threads().map(str::to_owned).collect();
+        for thread in affected {
+            self.capture_prefix(db, &thread);
+        }
+    }
+
     pub(crate) fn capture_prefix(&mut self, db: &Connection, thread: &str) {
         let keys = self.0.entry(thread.into()).or_default();
         if keys.prior_prefix.is_some() || keys.lost {
@@ -278,6 +285,8 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
         OUTPUTS_WINDOW_LIMIT,
         prefix_bytes,
         |item| {
+            // Without a pre-mutation cut, every committed prefix member may be an
+            // entrant. Do not omit one on the assumption that the client has it.
             let id = &item.row.attachment_id;
             if keys.attachments.contains(id)
                 || keys
