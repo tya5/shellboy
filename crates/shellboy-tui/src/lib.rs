@@ -26,6 +26,7 @@ pub mod history_extent;
 pub mod host;
 #[path = "ui/i18n.rs"]
 pub mod i18n;
+#[cfg(any(unix, test))]
 mod input_decoder;
 pub mod input_recall;
 #[path = "frontend/live_output.rs"]
