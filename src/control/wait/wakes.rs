@@ -138,7 +138,7 @@ impl Wakes {
     }
 
     #[cfg(test)]
-    pub(super) fn track_delivery_to(&self, key: &Key) -> impl Fn() -> usize {
+    pub(super) fn track_delivery_to(&self, key: &Key) -> impl Fn() -> usize + use<> {
         let mut index = self.0.lock().unwrap();
         let mut ids = index.by_key[key].keys();
         let id = *ids.next().expect("expected a subscriber for the test key");
