@@ -820,24 +820,48 @@ async fn initial_stdin_fact_is_committed_before_terminal_and_survives_readback()
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stdin_write_reply_and_eof_reply_observe_committed_owner_facts() {
     let (_root, owner, control, mut requests, server) = fixture().await;
+    let origin_gate = control.origins.lock().await;
     let thread = start(&control).await;
+    let reserved = control.observe_shell_reservation_committed(thread);
     let (_, reply) = incoming(&mut requests).await;
-    let committed = control
+    let command = if cfg!(windows) {
+        "[void][Console]::In.ReadToEnd()"
+    } else {
+        "cat >/dev/null"
+    };
+    reply.send(tool(command)).unwrap();
+    let execution = crate::test_watchdog::watchdog("stdin shell reservation committed", reserved)
+        .await
+        .unwrap()
+        .unwrap();
+    let foreground = control
         .waits
         .keyed
-        .subscribe([super::wait::wakes::Key::Changed(Some(thread.clone()))]);
-    reply.send(tool("cat >/dev/null")).unwrap();
-    let execution = crate::test_watchdog::watchdog("shell running with initial stdin fact", async {
-        loop {
-            committed.notify.notified().await;
-            let thread = thread.clone();
-            let found = control.store.database.call(move |db| {
-                use rusqlite::OptionalExtension;
-                Ok(db.query_row("SELECT id FROM shell_execution WHERE owner_thread_id=?1 AND state='running' AND json_extract(shell_json,'$.stdin_open')=1", [thread], |r|r.get::<_, String>(0)).optional()?)
-            }).await.unwrap();
-            if let Some(id) = found { break id; }
-        }
-    }).await.unwrap();
+        .subscribe([super::wait::wakes::Key::Foreground(execution.clone())]);
+    drop(origin_gate);
+    crate::test_watchdog::watchdog(
+        "stdin shell foreground committed",
+        foreground.notify.notified(),
+    )
+    .await
+    .unwrap();
+    let id = execution.clone();
+    let (state, initial) = control
+        .store
+        .database
+        .call(move |db| {
+            let state: String = db.query_row(
+                "SELECT state FROM shell_execution WHERE id=?1",
+                [&id],
+                |r| r.get(0),
+            )?;
+            Ok((state, crate::stdin_facts::read(db, &id)?))
+        })
+        .await
+        .unwrap();
+    assert_eq!(state, "running");
+    assert_eq!(initial.0, Some(true));
+    assert!(initial.1.is_some());
     rpc(
         &control,
         Command::ShellWrite(ShellWriteArgs {
