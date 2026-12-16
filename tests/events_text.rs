@@ -796,6 +796,7 @@ async fn the_entry_is_freed_when_the_attempt_is_stopped_or_interrupted() {
                         .await
                         .unwrap()
                 };
+                let mut after = cursor(&poll(&control, None, &[&t], 0).await);
                 if stop {
                     let request = wait_request(&control, Command::RunStop(shellboy::protocol::RunStopTarget::exact(run)));
                     assert!(control.request(request).await.ok);
@@ -803,8 +804,12 @@ async fn the_entry_is_freed_when_the_attempt_is_stopped_or_interrupted() {
                     control.interrupt_turn(turn).await.unwrap();
                 }
                 // The provider stream stays open: only the stop or interrupt can end the attempt.
-                crate::test_watchdog::wait_for_condition("stopped attempt releases live text", async || {
-                    entry(&poll(&control, None, &[&t], 0).await, &t).is_none().then_some(())
+                watchdog("stopped attempt releases live text", async {
+                    while entry(&poll(&control, None, &[&t], 0).await, &t).is_some() {
+                        let change = poll(&control, Some(&after), &[&t], 30_000).await;
+                        assert_eq!(change["status"], "changed", "{change}");
+                        after = cursor(&change);
+                    }
                 }).await.unwrap();
                 assert_eq!(poll(&control, None, &[], 0).await["live_text"], json!([]));
                 let saved = request(&control, observe(Some(painted))).await;
@@ -870,14 +875,20 @@ async fn a_stalled_reader_does_not_block_the_driver() {
 
 /// Waits until the baseline view holds `wanted` retained bytes for `thread`.
 async fn wait_retained(control: &Arc<Control>, thread: &str, wanted: usize) {
-    let mut held = 0;
-    let reached = crate::test_watchdog::wait_for_condition("retained text", async || {
-        let value = poll(control, None, &[thread], 0).await;
-        held = entry(&value, thread).map_or(0, |item| joined(item).len());
-        (held >= wanted).then_some(())
+    watchdog("retained text reaches the requested byte count", async {
+        let mut baseline = poll(control, None, &[thread], 0).await;
+        loop {
+            if entry(&baseline, thread).is_some_and(|item| joined(item).len() >= wanted) {
+                break;
+            }
+            let at = cursor(&baseline);
+            let change = poll(control, Some(&at), &[thread], 30_000).await;
+            assert_eq!(change["status"], "changed", "{change}");
+            baseline = poll(control, None, &[thread], 0).await;
+        }
     })
-    .await;
-    assert!(reached.is_ok(), "held {held} of {wanted} retained bytes");
+    .await
+    .unwrap();
 }
 
 /// Real socket clients that send an `events.wait` with text and never read the reply.

@@ -307,29 +307,74 @@ fn tool(command: &str, background: bool) -> Reply {
         json!({"id":"fixture-tool-response","status":"completed","output":[{"type":"function_call","id":"fixture-tool-item","call_id":"fixture-call","name":"shell","arguments":json!({"command":command,"background":background}).to_string()}]}),
     )
 }
+async fn wait_saved(control: &Arc<Control>, condition: WaitCondition) -> Value {
+    command(
+        control,
+        Command::Wait(WaitArgs {
+            conditions: vec![condition],
+            settlement_cursor: None,
+            timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
+        }),
+    )
+    .await
+}
 async fn state(control: &Arc<Control>, table: &str, id: &str, wanted: &str) {
+    let condition = match (table, wanted) {
+        ("run", "completed" | "stopped" | "failed" | "interrupted") => {
+            Some(WaitCondition::RunEnded { run_id: id.into() })
+        }
+        ("turn", "completed" | "stopped" | "failed" | "interrupted" | "recovery_wait") => {
+            Some(WaitCondition::TurnCompleted { turn_id: id.into() })
+        }
+        ("shell_execution", "exited" | "stopped" | "failed" | "interrupted") => {
+            Some(WaitCondition::ShellEnded {
+                execution_id: id.into(),
+            })
+        }
+        _ => None,
+    };
+    if let Some(condition) = condition {
+        let saved = wait_saved(control, condition).await;
+        let status = if wanted == "recovery_wait" {
+            "recovery_wait"
+        } else {
+            "satisfied"
+        };
+        assert_eq!(saved["status"], status, "{saved}");
+        assert_eq!(
+            saved["snapshot"]["conditions"][0]["state"], wanted,
+            "{saved}"
+        );
+        return;
+    }
+    let mut changes = control.subscribe();
     let table = table.to_owned();
     let id = id.to_owned();
     let wanted = wanted.to_owned();
-    let result = crate::test_watchdog::wait_for_condition("saved runtime state", async || {
-        let table = table.clone();
-        let id = id.clone();
-        let value = control
-            .store
-            .database
-            .call(move |db| {
-                Ok(db.query_row(
-                    &format!("SELECT state FROM {table} WHERE id=?1"),
-                    [id],
-                    |row| row.get::<_, String>(0),
-                )?)
-            })
-            .await
-            .unwrap();
-        if value == wanted {
-            return Some(());
+    let result = watchdog("saved runtime state", async {
+        loop {
+            let table = table.clone();
+            let id = id.clone();
+            let value = control
+                .store
+                .database
+                .call(move |db| {
+                    Ok(db.query_row(
+                        &format!("SELECT state FROM {table} WHERE id=?1"),
+                        [id],
+                        |row| row.get::<_, String>(0),
+                    )?)
+                })
+                .await
+                .unwrap();
+            if value == wanted {
+                break;
+            }
+            match changes.recv().await {
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(error) => panic!("runtime change stream: {error}"),
+            }
         }
-        None
     })
     .await;
     if result.is_err() {
@@ -1381,26 +1426,31 @@ async fn background_completion_before_answer_is_durable_and_reaches_a_model_boun
             .any(|item| item["role"] == "developer" && item.to_string().contains("shell_ended"))
     };
     let mut delivered = usize::from(has_event(&second.body));
-    crate::test_watchdog::wait_for_condition("tests/runtime.rs: background_completion_before_answer_is_durable_and_reaches_a_model_boundary_once", async || {
-            let done = control
-                .store
-                .database
-                .call(|db| {
-                    Ok(db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM shell_execution WHERE state='exited')",
-                        [],
-                        |row| row.get::<_, bool>(0),
-                    )?)
-                })
-                .await
-                .unwrap();
-            if done {
-                return Some(());
-            }
-            None
-    })
-    .await
-    .unwrap();
+    let run = accepted.run_id.clone().unwrap();
+    let execution = control
+        .store
+        .database
+        .call(move |db| {
+            Ok(db.query_row(
+                "SELECT id FROM shell_execution WHERE owner_run_id=?1",
+                [run],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let saved = wait_saved(
+        &control,
+        WaitCondition::ShellEnded {
+            execution_id: execution,
+        },
+    )
+    .await;
+    assert_eq!(saved["status"], "satisfied", "{saved}");
+    assert_eq!(
+        saved["snapshot"]["conditions"][0]["state"], "exited",
+        "{saved}"
+    );
     second
         .reply
         .send(final_answer("initial answer"))

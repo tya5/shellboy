@@ -1290,8 +1290,22 @@ async fn editing_first_request_forks_an_empty_prefix_and_accepts_once_with_new_s
         .send((200, answer("old original answer")))
         .unwrap();
     settled(&control, &thread).await;
-    crate::test_watchdog::wait_for_condition("tests/runtime_features.rs: editing_first_request_forks_an_empty_prefix_and_accepts_once_with_new_settings", async || {let target=thread.clone();if control.store.database.call(move|db|Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[target],|r|r.get::<_,bool>(0))?)).await.unwrap(){return Some(());}None
-    }).await.unwrap();
+    let saved = request(
+        &control,
+        Command::Wait(WaitArgs {
+            conditions: vec![WaitCondition::RunEnded {
+                run_id: accepted["run_id"].as_str().unwrap().into(),
+            }],
+            settlement_cursor: None,
+            timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
+        }),
+    )
+    .await;
+    assert_eq!(saved["status"], "satisfied", "{saved}");
+    assert_eq!(
+        saved["snapshot"]["conditions"][0]["state"], "completed",
+        "{saved}"
+    );
     let operation = format!(
         "{}:{}",
         control.store.operation_epoch.current(),
