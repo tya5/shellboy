@@ -1271,15 +1271,11 @@ impl Control {
                             }
                             _ => None,
                         },
-                        outputs: page.notices.get(seq).and_then(|notice| notice.outputs).map(
-                            |at| {
-                                subscription
-                                    .and_then(|subscription| {
-                                        subscription.outputs_snapshot(thread_id, at)
-                                    })
-                                    .map_or(OutputsChange::Lost, Arc::unwrap_or_clone)
-                            },
-                        ),
+                        outputs: page
+                            .notices
+                            .get(seq)
+                            .and_then(|notice| notice.outputs)
+                            .map(|_| OutputsChange::Lost),
                         history_coverage_lost: matches!(
                             page.history_notices.get(seq),
                             Some(super::change_clock::HistoryMutation::CoverageLost)
@@ -1335,22 +1331,6 @@ impl Control {
                 attempt_ends: include_text.then_some(page.attempt_ends),
                 output: include_output.then_some(page.output),
             };
-            if reply
-                .changes
-                .iter()
-                .any(|change| matches!(change.outputs, Some(OutputsChange::Complete { .. })))
-                && crate::protocol::encode_frame(&crate::protocol::Response::success(
-                    operation_id,
-                    &reply,
-                ))
-                .is_err()
-            {
-                for change in &mut reply.changes {
-                    if matches!(change.outputs, Some(OutputsChange::Complete { .. })) {
-                        change.outputs = Some(OutputsChange::Lost);
-                    }
-                }
-            }
             use shellboy_protocol::event_reply::PendingHoldUpdate;
             if reply.changes.iter().any(|change| {
                 matches!(
@@ -1372,45 +1352,19 @@ impl Control {
                     }
                 }
             }
-            if reply.changes.iter().any(|change| change.outputs.is_some())
-                && crate::protocol::encode_frame(&crate::protocol::Response::success(
+            if let Some(subscription) = subscription {
+                self.change_clock.admit_outputs_page(
                     operation_id,
-                    &reply,
-                ))
-                .is_err()
-            {
-                // Even coverage-loss entries must fit. Use the existing full
-                // resync result, not an oversized or partly delivered page.
-                reply = EventsWaitResult {
-                    execution_change: None,
-                    named_request_fence: None,
-                    named_request_unit_cursor: None,
-                    named_request_changes: None,
-                    status: EventsWaitStatus::ResyncRequired,
-                    change_cursor: EventCursor {
-                        v: 1,
-                        instance_id: self.store.instance_id.clone(),
-                        seq: self.change_clock.head(),
-                    }
-                    .encode(),
-                    changes: Vec::new(),
-                    more: false,
-                    config_changed: false,
-                    index_changed: false,
-                    retention_changed: false,
-                    recovery_transitions: Vec::new(),
-                    shell_placement_changes: Vec::new(),
-                    live_text: include_text.then(Vec::new),
-                    attempt_ends: include_text.then(Vec::new),
-                    output: include_output.then(Vec::new),
-                    reasoning_activity: Vec::new(),
-                };
+                    &mut reply,
+                    &page.notices,
+                    subscription,
+                )?;
             }
-            encode_result(
+            Ok::<_, ()>(encode_result(
                 reply,
                 ErrorCode::InvalidState,
                 "Cannot encode events result",
-            )
+            ))
         };
         // Baselines and resynchronisation carry no change entries, marks or output.
         let snapshot = |status, head, text, reasoning_activity| Page {
@@ -1444,7 +1398,8 @@ impl Control {
             return result(
                 snapshot(EventsWaitStatus::Baseline, head, text, activity),
                 None,
-            );
+            )
+            .expect("snapshot carries no Outputs change entries");
         };
         let after = EventCursor::decode(token)?;
         if after.instance_id != self.store.instance_id {
@@ -1456,7 +1411,8 @@ impl Control {
             return result(
                 snapshot(EventsWaitStatus::ResyncRequired, head, text, activity),
                 None,
-            );
+            )
+            .expect("snapshot carries no Outputs change entries");
         }
         let join = args
             .named_request_fence
@@ -1567,7 +1523,8 @@ impl Control {
                             reasoning_activity,
                         ),
                         None,
-                    );
+                    )
+                    .expect("resync carries no Outputs change entries");
                 }
                 Some(Poll::Ready {
                     changes,
@@ -1611,7 +1568,7 @@ impl Control {
                     };
                     if let Some(status) = status {
                         let changed = status == EventsWaitStatus::Changed;
-                        return result(
+                        let rendered = result(
                             Page {
                                 execution,
                                 status,
@@ -1636,6 +1593,18 @@ impl Control {
                             },
                             Some(&subscription),
                         );
+                        return rendered.unwrap_or_else(|()| {
+                            let (head, text, activity) = self.change_clock.snapshot(
+                                &args.thread_ids,
+                                include_text,
+                                include_reasoning_activity,
+                            );
+                            result(
+                                snapshot(EventsWaitStatus::ResyncRequired, head, text, activity),
+                                None,
+                            )
+                            .expect("resync carries no Outputs change entries")
+                        });
                     }
                 }
             }
@@ -2136,7 +2105,8 @@ mod cancel_tests {
             "{page}"
         );
         cursor = page["change_cursor"].clone();
-        native_outputs_rpc(&writer, artifact(&thread, OUTPUTS_WINDOW_LIMIT + 1)).await;
+        let committed_in_gap =
+            native_outputs_rpc(&writer, artifact(&thread, OUTPUTS_WINDOW_LIMIT + 1)).await;
         let gap = native_outputs_rpc(&reader, Command::EventsWait(wait_args(&cursor, 0))).await;
         assert_eq!(
             gap["changes"][0]["outputs"],
@@ -2147,6 +2117,14 @@ mod cancel_tests {
         assert_eq!(
             recovery["artifacts"].as_array().unwrap().len(),
             OUTPUTS_WINDOW_LIMIT as usize
+        );
+        assert!(
+            recovery["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["artifact_id"] == committed_in_gap["artifact_id"]),
+            "{recovery}"
         );
         server.shutdown().await.unwrap();
         dispatcher.await.unwrap();

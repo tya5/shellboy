@@ -147,7 +147,7 @@ const BASE_EVENT_BYTES: usize = MAX_LIVE_TEXT_ATTEMPTS
     * JSON_WORST_EXPANSION
     + MAX_EVENT_CHANGES * MAX_SUMMARY_BYTES
     + 1024 * 1024;
-const MAX_EVENT_HISTORY_BYTES: usize =
+pub(super) const MAX_EVENT_HISTORY_BYTES: usize =
     MAX_FRAME_BYTES - BASE_EVENT_BYTES - super::named_requests::MAX_NAMED_BYTES - 16 * 1024 - 2048;
 
 struct OrderedFact<T> {
@@ -888,23 +888,34 @@ impl ChangeClock {
                 ))
             })
             .collect();
-        let mut output_offers: HashMap<_, _> = outputs
-            .into_iter()
-            .flat_map(|(db, batch)| {
-                batch.threads().map(move |thread| {
-                    let previous = self
-                        .lock()
-                        .outputs_facts
-                        .get(thread)
-                        .map_or(0, |fact| fact.latest);
-                    let readers = self.wakes.outputs_audience(thread, previous);
-                    let image = (!readers.is_empty())
-                        .then(|| batch.offer(db, thread))
-                        .flatten();
-                    (thread, (readers, image))
-                })
-            })
-            .collect();
+        let mut output_offers = HashMap::new();
+        if let Some((db, batch)) = outputs {
+            let mut remaining = MAX_EVENT_HISTORY_BYTES;
+            for thread in batch.threads() {
+                let previous = self
+                    .lock()
+                    .outputs_facts
+                    .get(thread)
+                    .map_or(0, |fact| fact.latest);
+                let readers = self.wakes.outputs_audience(thread, previous);
+                let image = (!readers.is_empty() && remaining != 0)
+                    .then(|| batch.offer(db, thread))
+                    .flatten()
+                    .and_then(|image| {
+                        use shellboy_protocol::outputs_reply::OutputsChange;
+                        if matches!(image, OutputsChange::Lost) {
+                            return None;
+                        }
+                        let bytes = crate::model::wire_bytes::json_len(&image).ok()? as usize;
+                        if bytes > remaining {
+                            return None;
+                        }
+                        remaining -= bytes;
+                        Some((Arc::new(image), bytes))
+                    });
+                output_offers.insert(thread, (readers, image));
+            }
+        }
         let mut hold_offers: HashMap<_, _> = holds
             .into_iter()
             .flat_map(|(db, threads)| {
@@ -997,8 +1008,8 @@ impl ChangeClock {
             }
             if let Some((readers, image)) = output_offers.remove(id) {
                 OrderedFact::record(&mut inner.outputs_facts, id, seq, ());
-                if let Some(image) = image {
-                    self.wakes.offer_outputs(&readers, id, seq, Arc::new(image));
+                if let Some((image, bytes)) = image {
+                    self.wakes.offer_outputs(&readers, id, seq, image, bytes);
                 }
             }
             let change = history.as_ref().filter(|change| change.thread == id);
@@ -2160,6 +2171,44 @@ impl ChangeClock {
             &[],
             None,
         )
+    }
+
+    /// Start with scoped loss entries, then admit whole images into the actual
+    /// remaining envelope budget. The caller uses normal resync if loss itself
+    /// cannot be represented.
+    pub(super) fn admit_outputs_page(
+        &self,
+        operation_id: &str,
+        reply: &mut crate::protocol::EventsWaitResult,
+        proofs: &HashMap<u64, PageNotice>,
+        subscription: &super::wait::wakes::Subscription,
+    ) -> Result<(), ()> {
+        use shellboy_protocol::outputs_reply::OutputsChange;
+        if !reply.changes.iter().any(|change| change.outputs.is_some()) {
+            return Ok(());
+        }
+        let used = crate::model::wire_bytes::json_len(&crate::protocol::Response::success(
+            operation_id,
+            &*reply,
+        ))
+        .map_err(|_| ())? as usize;
+        let mut remaining = MAX_FRAME_BYTES.checked_sub(used).ok_or(())?;
+        let loss_bytes =
+            crate::model::wire_bytes::json_len(&OutputsChange::Lost).map_err(|_| ())? as usize;
+        for change in &mut reply.changes {
+            let Some(at) = proofs.get(&change.seq).and_then(|notice| notice.outputs) else {
+                continue;
+            };
+            let Some((bytes, image)) = subscription.outputs_snapshot(&change.thread_id, at) else {
+                continue;
+            };
+            let extra = bytes.saturating_sub(loss_bytes);
+            if extra <= remaining {
+                change.outputs = Some(Arc::unwrap_or_clone(image));
+                remaining -= extra;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn poll_subscribed(
