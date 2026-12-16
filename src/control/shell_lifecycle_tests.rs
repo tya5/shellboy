@@ -829,7 +829,7 @@ async fn stdin_write_reply_and_eof_reply_observe_committed_owner_facts() {
     } else {
         "cat >/dev/null"
     };
-    reply.send(tool(command)).unwrap();
+    reply.send(json!({"id":"stdin-write-response","status":"completed","output":[{"type":"function_call","call_id":"stdin-write-call","name":"shell","arguments":json!({"command":command,"stdin_open":true}).to_string()}]})).unwrap();
     let execution = crate::test_watchdog::watchdog("stdin shell reservation committed", reserved)
         .await
         .unwrap()
@@ -846,22 +846,21 @@ async fn stdin_write_reply_and_eof_reply_observe_committed_owner_facts() {
     .await
     .unwrap();
     let id = execution.clone();
-    let (state, initial) = control
+    let state: String = control
         .store
         .database
         .call(move |db| {
-            let state: String = db.query_row(
+            Ok(db.query_row(
                 "SELECT state FROM shell_execution WHERE id=?1",
                 [&id],
                 |r| r.get(0),
-            )?;
-            Ok((state, crate::stdin_facts::read(db, &id)?))
+            )?)
         })
         .await
         .unwrap();
     assert_eq!(state, "running");
-    assert_eq!(initial.0, Some(true));
-    assert!(initial.1.is_some());
+    // Foreground publication proves the shell is installed, not that the
+    // collector saved stdin metadata. The write reply is that commit witness.
     rpc(
         &control,
         Command::ShellWrite(ShellWriteArgs {
