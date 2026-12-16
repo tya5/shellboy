@@ -379,10 +379,13 @@ reports the same identity. Startup errors remain JSON on stderr, without a
 `ready` line. stdin is not read and
 EOF does not request shutdown. No daemonization, fork, setsid or breakaway is added.
 shutdown --data-dir DIR is a separate receipt-bearing request bound to that
-serve instance. Its accepted reply is not successful termination. Unix TERM/HUP
-use the same session cleanup; TUI termination policy is unchanged. The normal
-final stdout row is event=stopped with ok and state=stopped/failed. Force-kill or
-closed stdout may omit that row; no cleanup duration is guaranteed.
+serve instance. Its accepted reply is not successful termination. Unix
+SIGTERM, SIGHUP and SIGINT request the same session cleanup. After readiness,
+normal final stdout is `event: "stopped"` with `ok` and `state: "stopped"` or
+`"failed"`. If startup is canceled before the owner is prepared, the final state
+is `"cancelled"`. A failed `ready` write returns a startup error after cleanup.
+The [Unix force path](os-signal-shutdown.md#headless-unix-owners-702) exits 1
+without `stopped`; closed stdout can also prevent delivery.
 
 Startup never calls the CLI endpoint/origin lookup: the required explicit path
 wins over inherited SHELLBOY_DATA_DIR, and inherited socket/instance/origin values

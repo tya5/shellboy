@@ -1626,11 +1626,10 @@ for experiments.
 
 ### Terminal-free ownership and interruption
 
-On Unix, foreground Ctrl+C (SIGINT), TERM and HUP request the same cleanup.
-Repeated TERM during drain is not an escalation: use external SIGKILL if forced
-termination is necessary. Windows uses `shutdown --data-dir DIR`, not CTRL_BREAK.
-Neither path promises completion within the parent's termination grace. A missing
-final row can mean forced termination; reopen the data and inspect saved state.
+For shutdown commands, platform signals, and final output, see the
+[owner lifecycle](#terminal-free-owner-startup-5). Cleanup is not guaranteed to
+finish within the parent's termination grace. A missing final row can mean
+forced termination; reopen the data and inspect saved state.
 Never assume a shell whose effect may have happened is safe to execute again.
 
 A serve owner started by a model's background shell stays owned by that shell
@@ -1644,7 +1643,6 @@ then explicitly choose `run retry --run RUN_ID`, new input, or `run stop --run R
 Read the saved error before retrying; generation/embedding requests have normal
 costs. TUI drafts, submitted-draft restore, Turn interruption and TUI slash-only
 operations have no headless UI. Existing CLI compact operations remain available.
-A TUI cannot be attached later, and owner replacement does not transfer live work.
 
 ### Bounded usage breakdowns (#101, #272)
 
