@@ -4,7 +4,6 @@ use crate::control::{
     output::ShellOutputReader,
 };
 use crate::protocol::{Command, ExecutionTarget};
-use rusqlite::OptionalExtension;
 
 fn call(command: &str) -> Value {
     let mut response = tool(command);
@@ -23,7 +22,14 @@ fn assert_facts(value: &Value, forced: bool, signal: Option<i32>, confirmed: boo
 async fn actual_signal_and_forced_completion_survive_model_event_get_and_restart() {
     for forced in [false, true] {
         let (root, owner, control, mut requests, server) = fixture().await;
-        start(&control).await;
+        let thread = start(&control).await;
+        let output_commits =
+            control
+                .waits
+                .keyed
+                .subscribe([crate::control::wait::wakes::Key::Output(Some(
+                    thread.clone(),
+                ))]);
         let (_, reply) = incoming(&mut requests).await;
         reply
             .send(call(if forced {
@@ -35,15 +41,15 @@ async fn actual_signal_and_forced_completion_survive_model_event_get_and_restart
         if forced {
             // The saved READY bytes are an actual process/DB boundary: TERM
             // cannot arrive before its ignore handler has been installed.
-            let execution=crate::test_watchdog::watchdog("src/control/driver/shell_output/completion_tests.rs: actual_signal_and_forced_completion_survive_model_event_get_and_restart",async {
-                loop {
-                    let row=control.store.database.call(|db| {
-                        Ok(db.query_row("SELECT s.id FROM shell_execution s WHERE s.state='running' AND EXISTS(SELECT 1 FROM output_chunk o WHERE o.execution_id=s.id)",[],|row|row.get::<_,String>(0)).optional()?)
-                    }).await.unwrap();
-                    if let Some(execution)=row {break execution;}
-                    tokio::task::yield_now().await;
-                }
-            }).await.unwrap();
+            crate::test_watchdog::watchdog(
+                "first committed shell output",
+                output_commits.notify.notified(),
+            )
+            .await
+            .unwrap();
+            let execution = control.store.database.call(move |db| {
+            Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN run r ON r.id=s.owner_run_id WHERE r.thread_id=?1 AND s.state='running' AND EXISTS(SELECT 1 FROM output_chunk o WHERE o.execution_id=s.id)", [thread], |row| row.get::<_, String>(0))?)
+        }).await.unwrap();
             rpc(
                 &control,
                 Command::ShellStop(ExecutionTarget {

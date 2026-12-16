@@ -1,7 +1,6 @@
 //! Real pipe/DB boundaries distinguish process success from missing output.
 use super::*;
 use crate::control::model_fixture::{answer, fixture_with_settings, incoming, start, tool};
-use rusqlite::OptionalExtension;
 
 fn is_recorded_initial_stdin_failure(part: &str) -> bool {
     // InitialStdin is recorded only for non-Complete writes while stop is not cancelled.
@@ -69,7 +68,13 @@ async fn incomplete_output_preserves_native_facts_and_cancels_unexecuted_calls()
         fixture_with_settings("output_buffer_bytes=16\noutput_batch_bytes=16\noutput_batch_ms=1\n")
             .await;
     let marker = root.path().join("must-not-run");
-    start(&control).await;
+    let thread = start(&control).await;
+    let output_commits = control
+        .waits
+        .keyed
+        .subscribe([crate::control::wait::wakes::Key::Output(Some(
+            thread.clone(),
+        ))]);
     let (_, reply) = incoming(&mut requests).await;
     let mut response = tool("unused");
     response["output"][0]["arguments"]=json!({"command":"printf START; read line; printf 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","stdin_open":true}).to_string().into();
@@ -80,13 +85,16 @@ async fn incomplete_output_preserves_native_facts_and_cancels_unexecuted_calls()
         .into();
     response["output"].as_array_mut().unwrap().push(second);
     reply.send(response).unwrap();
-    let execution=crate::test_watchdog::watchdog("src/control/driver/shell_output/drain_tests.rs: incomplete_output_preserves_native_facts_and_cancels_unexecuted_calls",async {
-        loop {
-            let row=control.store.database.call(|db|Ok(db.query_row("SELECT s.id FROM shell_execution s WHERE s.state='running' AND EXISTS(SELECT 1 FROM output_chunk o WHERE o.execution_id=s.id AND o.bytes=CAST('START' AS BLOB))",[],|r|r.get::<_,String>(0)).optional()?)).await.unwrap();
-            if let Some(execution)=row {break execution;}
-            tokio::task::yield_now().await;
-        }
+    crate::test_watchdog::watchdog(
+        "first committed shell output",
+        output_commits.notify.notified(),
+    )
+    .await
+    .unwrap();
+    let execution = control.store.database.call(move |db| {
+        Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN run r ON r.id=s.owner_run_id WHERE r.thread_id=?1 AND s.state='running' AND EXISTS(SELECT 1 FROM output_chunk o WHERE o.execution_id=s.id AND length(o.bytes)>0)", [thread], |row| row.get::<_, String>(0))?)
     }).await.unwrap();
+    // The child cannot emit anything other than the START prefix before stdin.
     let handle = control
         .live
         .test_shells()
@@ -114,11 +122,10 @@ async fn incomplete_output_preserves_native_facts_and_cancels_unexecuted_calls()
     // native exit, without blocking the test on the persistence acknowledgement.
     let writer = handle.clone();
     let write = tokio::spawn(async move { writer.write("GO\n", "UTF-8").await });
-    let ended = crate::test_watchdog::watchdog("src/control/driver/shell_output/drain_tests.rs: incomplete_output_preserves_native_facts_and_cancels_unexecuted_calls", async {
-        while !handle.is_finished() {
-            tokio::task::yield_now().await;
-        }
-    })
+    let ended = crate::test_watchdog::watchdog(
+        "native exit while collector cannot commit",
+        handle.finished_for_test(),
+    )
     .await;
     // Release the actor before assertions so a red result still drains safely.
     release.send(()).unwrap();
