@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from watchdog_policy import check, check_lint_scopes, findings
+from watchdog_policy import TestInventory, check, findings
 
 
 DENY = "#[deny(clippy::disallowed_methods, clippy::disallowed_types)]"
@@ -18,6 +18,8 @@ class WatchdogPolicyTests(unittest.TestCase):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(body)
+        if not (root / "Cargo.toml").exists():
+            (root / "Cargo.toml").write_text('')
         return root
 
     def test_integration_targets_require_crate_level_deny(self):
@@ -25,9 +27,9 @@ class WatchdogPolicyTests(unittest.TestCase):
             'Cargo.toml': '[[test]]\npath = "tests/native.rs"',
             'tests/native.rs': DENY + '\nfn witness() {}',
         })
-        self.assertEqual(check_lint_scopes(root), ['tests/native.rs: missing crate-level timing lint deny'])
+        self.assertEqual(TestInventory(root).check_lint_scopes(), ['tests/native.rs: missing crate-level timing lint deny'])
         (root / 'tests/native.rs').write_text(DENY.replace('#[', '#![') + '\nfn witness() {}')
-        self.assertEqual(check_lint_scopes(root), [])
+        self.assertEqual(TestInventory(root).check_lint_scopes(), [])
 
     def test_inline_external_and_standalone_unit_test_boundaries(self):
         root = self.fixture({
@@ -39,7 +41,7 @@ class WatchdogPolicyTests(unittest.TestCase):
             ]),
             'src/hidden.rs': '#[test]\nfn witness() {}',
         })
-        self.assertEqual(check_lint_scopes(root), [
+        self.assertEqual(TestInventory(root).check_lint_scopes(), [
             'src/lib.rs:4: missing test-scope timing lint deny',
             'src/lib.rs:7: missing test-scope timing lint deny',
         ])
@@ -53,7 +55,7 @@ async fn production(#[cfg(test)] value: Option<()>) {
 fn caller() { production(#[cfg(test)] None,); }
 #[cfg(test)] async fn test_only() -> Result<(), E> { let at = Instant::now() + hold; }
 """})
-        self.assertEqual(len(check(root, [])), 1)
+        self.assertEqual(len(check(TestInventory(root), [])), 1)
 
     def test_comments_raw_strings_and_character_literals_do_not_create_findings(self):
         root = self.fixture({'tests/data.rs': '''
@@ -61,22 +63,22 @@ fn caller() { production(#[cfg(test)] None,); }
 /* outer /* timeout(x,f()) */ nested */
 fn data() { let raw = r###"timeout(x,f()) { }"###; let c = '}'; let text = "timeout(x,f())"; }
 '''})
-        self.assertEqual(check(root, []), [])
+        self.assertEqual(check(TestInventory(root), []), [])
 
     def test_deferred_allowance_has_a_reason_is_exact_and_cannot_grow(self):
         body = 'async fn deferred() { let at = Instant::now() + hold; }'
         root = self.fixture({'tests/deferred.rs': body})
-        value = next(findings(root))
+        value = next(findings(TestInventory(root)))
         allowance = {k: value[k] for k in ('file', 'rule', 'fingerprint')}
         allowance.update(count=1, reason='Deferred until #41 integration; migrate to shared guard')
-        self.assertEqual(check(root, [allowance]), [])
+        self.assertEqual(check(TestInventory(root), [allowance]), [])
         (root / 'tests/deferred.rs').write_text(body + '\n' + body)
-        self.assertTrue(check(root, [allowance]))
+        self.assertTrue(check(TestInventory(root), [allowance]))
         (root / 'tests/deferred.rs').write_text('')
-        self.assertIn('stale allowance', check(root, [allowance])[0])
+        self.assertIn('stale allowance', check(TestInventory(root), [allowance])[0])
         allowance['reason'] = ''
         with self.assertRaises(ValueError):
-            check(root, [allowance])
+            check(TestInventory(root), [allowance])
 
     def test_manual_wall_deadlines_and_latency_assertions_fail(self):
         root = self.fixture({'tests/manual.rs': '''fn waits() {
@@ -84,7 +86,7 @@ let deadline = std::time::Instant::now() + Duration::from_secs(2);
 assert!(started.elapsed() < Duration::from_millis(10));
 stream.set_read_timeout(Some(Duration::from_secs(2)));
 }'''})
-        self.assertEqual({v['rule'] for v in findings(root)},
+        self.assertEqual({v['rule'] for v in findings(TestInventory(root))},
                          {'wall-deadline', 'elapsed-comparison'})
 
     def test_fixture_clock_deadline_still_requires_an_exact_allowance(self):
@@ -92,7 +94,7 @@ stream.set_read_timeout(Some(Duration::from_secs(2)));
 let origin = crate::test_clock::std_now();
 let deadline = crate::test_clock::tokio_now() + hold;
 }"""})
-        self.assertEqual([(v['rule'], v['line']) for v in findings(root)],
+        self.assertEqual([(v['rule'], v['line']) for v in findings(TestInventory(root))],
                          [('wall-deadline', 3)])
 
     def test_fixture_clock_scope_rejects_imports_and_non_call_references(self):
@@ -108,9 +110,26 @@ let deadline = crate::test_clock::tokio_now() + hold;
             with self.subTest(reference=reference):
                 root = self.fixture({
                     'Cargo.toml': '[package]\nname = "fixture"',
-                    'src/lib.rs': f'{reference}\n{DENY}\n#[cfg(test)] mod tests {{}}',
+                    'src/lib.rs': f'{reference}\n{DENY}\n#[test] fn standalone() {{}}',
                 })
-                self.assertEqual(check_lint_scopes(root), [f'src/lib.rs:1: {diagnostic}'])
+                self.assertEqual(TestInventory(root).check_lint_scopes(), [f'src/lib.rs:1: {diagnostic}'])
+
+    def test_standalone_tests_include_deadlines_but_not_production_siblings(self):
+        for attribute in ('#[test]', '#[tokio::test]'):
+            with self.subTest(attribute=attribute):
+                root = self.fixture({'src/lib.rs': f"""fn production() {{
+    let _ = std::time::Instant::now() + hold;
+}}
+{DENY}
+{attribute}
+async fn witness() {{
+    let _ = crate::test_clock::tokio_now() + hold;
+}}
+"""})
+                inventory = TestInventory(root)
+                self.assertEqual(inventory.check_lint_scopes(), [])
+                self.assertEqual([(v['function'], v['rule']) for v in findings(inventory)],
+                                 [('witness', 'wall-deadline')])
 
     def test_fixture_clock_scope_accepts_declaration_and_direct_calls(self):
         root = self.fixture({
@@ -124,7 +143,7 @@ fn witness() {
 }
 """,
         })
-        self.assertEqual(check_lint_scopes(root), [])
+        self.assertEqual(TestInventory(root).check_lint_scopes(), [])
 
 
 if __name__ == '__main__':

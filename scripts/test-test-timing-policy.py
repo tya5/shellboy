@@ -5,15 +5,17 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
 from test_timing_policy import findings
+from watchdog_policy import TestInventory
 
 
 class TimingPolicy(TestCase):
     def check_source(self, source):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
+            (root / 'Cargo.toml').touch()
             (root / 'src').mkdir()
             (root / 'src/lib.rs').write_text(source)
-            return [line.split(': ', 1)[1] for line in findings(root)]
+            return [line.split(': ', 1)[1] for line in findings(TestInventory(root))]
 
     def test_real_waits_are_rejected_in_source_test_module(self):
         self.assertEqual(self.check_source('''
