@@ -2045,6 +2045,69 @@ mod tests {
         db.shutdown().await.unwrap();
     }
 
+    #[tokio::test]
+    async fn overflow_rows_survive_failed_sweep_until_the_next_run_ends() {
+        use futures_util::FutureExt;
+        use rusqlite::functions::FunctionFlags;
+        use std::sync::Arc;
+
+        let temp = tempfile::tempdir().unwrap();
+        let db = crate::storage::DbWorker::open(temp.path().join("fixture.db"))
+            .await
+            .unwrap();
+        let config = crate::config::Config::default();
+        let attachments = Arc::new(crate::attachments::AttachmentService::new(
+            db.clone(),
+            &config,
+            temp.path().into(),
+            "fixture".into(),
+        ));
+        let gc = super::GcService::new(
+            db.clone(),
+            Arc::new(config),
+            temp.path().into(),
+            attachments,
+        );
+        let signals = db.signals();
+        signals.take();
+        db.call(|db| {
+            db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
+                INSERT INTO run(id,thread_id,state,created_at) VALUES('overflow','t','stopped','now'),('later','t','live','now');
+                INSERT INTO event(id,kind,source_json,target_thread_id,target_run_id,payload_ref_json,created_at) VALUES('e','shell_ended','{}','t','overflow','{}','now');
+                INSERT INTO delivery(event_id,recipient_id,state) VALUES('e','overflow','pending');")?;
+            db.create_scalar_function("test_full", 0, FunctionFlags::SQLITE_INNOCUOUS, |_| -> rusqlite::Result<i64> {
+                Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None))
+            })?;
+            db.execute_batch("CREATE TEMP TRIGGER fail_delivery_delete BEFORE DELETE ON delivery WHEN OLD.event_id='e' BEGIN SELECT test_full(); END;")?;
+            Ok(())
+        }).await.unwrap();
+        let rows = || {
+            db.call(|db| Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM event WHERE id='e'), EXISTS(SELECT 1 FROM delivery WHERE event_id='e')", [], |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)))?))
+        };
+        for i in 0..crate::maintenance::ENDED_RUNS_CAPACITY {
+            signals.run_ended(&format!("queued-{i}"));
+        }
+        signals.run_ended("overflow");
+        signals.changed().await;
+        gc.maintain(signals.take(), chrono::Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(rows().await.unwrap(), (true, true));
+        assert!(signals.changed().now_or_never().is_none());
+
+        db.call(|db| {
+            db.execute_batch("DROP TRIGGER fail_delivery_delete; UPDATE run SET state='stopped' WHERE id='later';")?;
+            Ok(())
+        }).await.unwrap();
+        signals.run_ended("later");
+        signals.changed().await;
+        gc.maintain(signals.take(), chrono::Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(rows().await.unwrap(), (false, false));
+        db.shutdown().await.unwrap();
+    }
+
     /// #450: a definition's settlement scan saves the position it reached
     /// (rows visited), so a pass that stops partway is continued by the next
     /// maintenance pass over the remaining rows and settles every old run.
