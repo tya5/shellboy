@@ -2232,6 +2232,7 @@ impl Control {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod recovery_stop_tests;
 
