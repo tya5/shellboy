@@ -109,9 +109,10 @@ async fn run_observed(
     options: crate::cli::ServeArgs,
     stop: impl std::future::Future<Output = ()>,
     on_ready: impl FnOnce(&owner_session::Prepared),
-    emit_lifecycle: fn(&Value) -> bool,
+    emit_lifecycle: impl Fn(&Value) -> bool + Clone + Send + 'static,
 ) -> Result<Value, ApiError> {
     let cancel = CancellationToken::new();
+    let emit_starting = emit_lifecycle.clone();
     let startup = owner_session::initialize_headless(
         config,
         data,
@@ -124,7 +125,7 @@ async fn run_observed(
                     "serve requires a UTF-8 data directory for its JSON startup records",
                 )
             })?;
-            if emit_lifecycle(
+            if emit_starting(
                 &json!({"protocol_version":PROTOCOL_VERSION,"event":"starting",
                 "instance_id":instance,"data_dir":data}),
             ) {
@@ -590,26 +591,28 @@ mod lifecycle_tests {
             let config = root.path().join("config.toml");
             std::fs::write(&config, "").unwrap();
             let data = root.path().join("data");
-            let prepared = owner_session::initialize_headless(
+            let endpoint = data.join("endpoint.json");
+            let emitted_endpoint = endpoint.clone();
+            let emitted_data = data.clone();
+            let error = run_observed(
                 Some(config),
                 data.clone(),
-                CancellationToken::new(),
                 Default::default(),
-                |_, _| Ok(()),
+                std::future::pending(),
+                |_| {},
+                move |event| match event["event"].as_str() {
+                    Some("starting") => true,
+                    Some("ready") => {
+                        assert!(
+                            emitted_endpoint.is_file(),
+                            "the endpoint must be published before Ready"
+                        );
+                        assert!(crate::app::OwnerLock::acquire(&emitted_data).is_err());
+                        false
+                    }
+                    _ => panic!("unexpected lifecycle frame: {event}"),
+                },
             )
-            .await
-            .unwrap()
-            .unwrap();
-            let endpoint = data.join("endpoint.json");
-            let error = run_prepared(prepared, std::future::pending(), |event| {
-                assert_eq!(event["event"], "ready");
-                assert!(
-                    endpoint.is_file(),
-                    "the endpoint must be published before Ready"
-                );
-                assert!(crate::app::OwnerLock::acquire(&data).is_err());
-                false
-            })
             .await
             .unwrap_err();
             assert_eq!(error.code, ErrorCode::IoFailed);
