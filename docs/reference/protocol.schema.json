@@ -12037,6 +12037,22 @@
               },
               "type": "array"
             },
+            "artifacts_truncated": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "attachment_window": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/OutputsPrefix"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "attachments": {
               "items": {
                 "$ref": "#/definitions/AttachmentOutputChange"
@@ -12068,6 +12084,15 @@
           "type": "object"
         }
       ]
+    },
+    "OutputsPrefix": {
+      "enum": [
+        "complete",
+        "row_limit",
+        "byte_limit",
+        "first_row_too_large"
+      ],
+      "type": "string"
     },
     "OutputsWindowArgs": {
       "additionalProperties": false,
@@ -24939,6 +24964,12 @@
           },
           "type": "array"
         },
+        "artifacts_truncated": {
+          "type": "boolean"
+        },
+        "attachment_window": {
+          "$ref": "#/definitions/OutputsPrefix"
+        },
         "attachments": {
           "items": {
             "$ref": "#/definitions/SavedOutputAttachment"
@@ -24956,6 +24987,8 @@
         "thread_id",
         "artifacts",
         "attachments",
+        "attachment_window",
+        "artifacts_truncated",
         "change_cursor"
       ],
       "title": "OutputsWindow",
