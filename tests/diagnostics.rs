@@ -280,16 +280,33 @@ async fn streamed_fixture(malformed_final: bool) {
     assert!(sent.ok, "{:?}", sent.error);
     let accepted: MessageAccepted = serde_json::from_value(sent.result.unwrap()).unwrap();
     let turn = accepted.turn_id.unwrap();
-    let check_turn = turn.clone();
-    let attempt = crate::test_watchdog::wait_for_condition("tests/diagnostics.rs: streamed_fixture", async || {
-            let target = check_turn.clone();
-            let attempt = control.store.database.call(move |db| {
-                use rusqlite::OptionalExtension;
-                let state = if malformed_final { "recovery_wait" } else { "completed" };
-                db.query_row("SELECT a.id FROM model_attempt a JOIN turn t ON t.id=a.turn_id WHERE t.id=?1 AND t.state=?2", [target,state.into()], |row| row.get::<_,String>(0)).optional().map_err(shellboy::storage::StorageError::from)
-            }).await.unwrap();
-            if let Some(attempt) = attempt { return Some(attempt); }
-            None
+    let wait = crate::test_watchdog::watchdog(
+        "streamed Turn settles",
+        control.request(Request::new(
+            control.store.operation_epoch.mint(),
+            Command::Wait(shellboy::protocol::WaitArgs {
+                settlement_cursor: None,
+                conditions: vec![shellboy::protocol::WaitCondition::TurnCompleted {
+                    turn_id: turn.clone(),
+                }],
+                timeout_ms: 60_000,
+            }),
+        )),
+    )
+    .await
+    .unwrap();
+    assert!(wait.ok, "{:?}", wait.error);
+    let state = if malformed_final {
+        "recovery_wait"
+    } else {
+        "completed"
+    };
+    let target = turn.clone();
+    let attempt: String = control.store.database.call(move |db| {
+        Ok(db.query_row(
+            "SELECT a.id FROM model_attempt a JOIN turn t ON t.id=a.turn_id WHERE t.id=?1 AND t.state=?2",
+            [target.as_str(), state], |row| row.get(0),
+        )?)
     }).await.unwrap();
     crate::test_watchdog::watchdog("tests/diagnostics.rs: streamed_fixture", server)
         .await

@@ -96,7 +96,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
 async fn slow_usage_trigger_and_scope_follow_existing_owner_request_workers_without_content() {
     use crate::protocol::{Command, RunTarget, TurnTarget, UsageGetArgs};
     let (_root, owner, control, server) = fixture().await;
-    let logfile = owner.loaded.data_dir.join("logs").join("shellboy.log");
+    let emitted = owner.diagnostics.observe_emitted();
     owner
         .db
         .call(|db| {
@@ -152,11 +152,14 @@ async fn slow_usage_trigger_and_scope_follow_existing_owner_request_workers_with
     server.shutdown().await.unwrap();
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
-    let text = std::fs::read_to_string(logfile).unwrap();
-    assert!(!text.contains("PRIVATE_CONTENT_SENTINEL_NEVER_LOG"));
-    let entries = text
-        .lines()
-        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+    let records: Vec<_> = emitted.try_iter().collect();
+    assert!(
+        !serde_json::to_string(&records)
+            .unwrap()
+            .contains("PRIVATE_CONTENT_SENTINEL_NEVER_LOG")
+    );
+    let entries = records
+        .iter()
         .filter(|row| row["event"] == "usage_totals_slow")
         .collect::<Vec<_>>();
     assert_eq!(entries.len(), 6, "ThreadGet does not aggregate exact usage");

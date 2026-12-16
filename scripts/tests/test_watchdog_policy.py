@@ -74,6 +74,17 @@ fn data() { let raw = r###"timeout(x,f()) { }"###; let c = '}'; let text = "time
         with self.assertRaises(ValueError):
             check(root, [allowance])
 
+    def test_blocking_deadline_variants_and_aliases_are_guarded(self):
+        root = self.fixture({'tests/native.rs': """
+use std::thread::park_timeout as park;
+fn phase() {
+    park(budget);
+    receiver.recv_deadline(deadline);
+    mutex.wait_timeout_while(guard, budget, ready);
+}
+"""})
+        self.assertEqual([v['rule'] for v in findings(root)], ['raw-timeout'] * 3)
+
     def test_manual_wall_deadlines_and_latency_assertions_fail(self):
         root = self.fixture({'tests/manual.rs': '''fn waits() {
 let deadline = std::time::Instant::now() + Duration::from_secs(2);

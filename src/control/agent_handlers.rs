@@ -2234,6 +2234,7 @@ mod tests {
             let rendezvous = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
             std::fs::write(root.path().join("rendezvous"), rendezvous.local_addr().unwrap().to_string()).unwrap();
             let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let emitted = owner.diagnostics.observe_emitted();
             let control = Control::new(&owner, root.path().into());
             let (rpc, receive) = tokio::sync::mpsc::channel(8);
             let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
@@ -2431,8 +2432,7 @@ mod tests {
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
             owner.shutdown().await.unwrap();
-            let log = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
-            let exits = log.lines().map(|line| serde_json::from_str::<Value>(line).unwrap())
+            let exits = emitted.try_iter()
                 .filter(|entry| entry["event"] == "agent_handler_exited" && entry["agent_handler_exit"]["exit_code"] == 17)
                 .count();
             assert_eq!(exits, 1);

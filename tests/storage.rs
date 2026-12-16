@@ -245,29 +245,17 @@ async fn bounded_admission_and_shared_shutdown_drain_accepted_jobs() {
         database.try_call(|_| Ok(())),
         Err(StorageError::QueueFull)
     ));
-    let clone = database.clone();
-    let shutdown = tokio::spawn(async move { clone.shutdown().await });
-    crate::test_watchdog::watchdog(
-        "bounded admission and shared shutdown drain accepted jobs",
-        async {
-            loop {
-                if matches!(database.try_call(|_| Ok(())), Err(StorageError::Closed)) {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        },
-    )
-    .await
-    .unwrap();
-    assert!(
-        !shutdown.is_finished(),
-        "shutdown must wait for the actual writer"
-    );
+    let shutdown = database.shutdown();
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(&mut shutdown).is_pending());
+    assert!(matches!(
+        database.try_call(|_| Ok(())),
+        Err(StorageError::Closed)
+    ));
     release_send.send(()).unwrap();
     first.receive().await.unwrap();
     second.receive().await.unwrap();
-    shutdown.await.unwrap().unwrap();
+    shutdown.await.unwrap();
     database.shutdown().await.unwrap();
     let reopened = DbWorker::open(directory.path().join("db")).await.unwrap();
     reopened
@@ -360,22 +348,15 @@ async fn cancelling_shutdown_observer_still_closes_and_joins_writer() {
         })
         .unwrap();
     started_receive.await.unwrap();
-    let clone = database.clone();
-    let observer = tokio::spawn(async move { clone.shutdown().await });
-    crate::test_watchdog::watchdog(
-        "cancelling shutdown observer still closes and joins writer",
-        async {
-            loop {
-                if matches!(database.try_call(|_| Ok(())), Err(StorageError::Closed)) {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        },
-    )
-    .await
-    .unwrap();
-    observer.abort();
+    {
+        let observer = database.shutdown();
+        tokio::pin!(observer);
+        assert!(futures_util::poll!(&mut observer).is_pending());
+        assert!(matches!(
+            database.try_call(|_| Ok(())),
+            Err(StorageError::Closed)
+        ));
+    }
     release_send.send(()).unwrap();
     reply.receive().await.unwrap();
     crate::test_watchdog::watchdog(
@@ -406,16 +387,29 @@ async fn owner_guard_outlives_all_callers_until_actual_writer_close() {
     use std::{fs::OpenOptions, sync::Arc};
     let directory = tempfile::tempdir().unwrap();
     let lock_path = directory.path().join("owner.lock");
-    let owner = Arc::new(
-        OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&lock_path)
-            .unwrap(),
-    );
-    fs2::FileExt::try_lock_exclusive(owner.as_ref()).unwrap();
+    struct Guard {
+        file: Option<std::fs::File>,
+        released: Option<tokio::sync::oneshot::Sender<()>>,
+    }
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            drop(self.file.take());
+            let _ = self.released.take().unwrap().send(());
+        }
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .unwrap();
+    fs2::FileExt::try_lock_exclusive(&file).unwrap();
+    let (released, owner_released) = tokio::sync::oneshot::channel();
+    let owner = Arc::new(Guard {
+        file: Some(file),
+        released: Some(released),
+    });
     let database = DbWorker::open_owned(directory.path().join("db"), owner.clone())
         .await
         .unwrap();
@@ -447,13 +441,11 @@ async fn owner_guard_outlives_all_callers_until_actual_writer_close() {
     );
     release_send.send(()).unwrap();
     reply.receive().await.unwrap();
-    crate::test_watchdog::wait_for_condition("writer close releases owner lock", async || {
-        fs2::FileExt::try_lock_exclusive(&competitor)
-            .is_ok()
-            .then_some(())
-    })
-    .await
-    .unwrap();
+    crate::test_watchdog::watchdog("writer drops owner lock", owner_released)
+        .await
+        .unwrap()
+        .unwrap();
+    fs2::FileExt::try_lock_exclusive(&competitor).unwrap();
     let reopened = DbWorker::open(directory.path().join("db")).await.unwrap();
     reopened
         .call(|connection| {
