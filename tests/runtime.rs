@@ -336,28 +336,34 @@ async fn saved_output(
     thread: &str,
     before: Value,
     execution: Option<&str>,
+    prefix: &[u8],
 ) -> String {
-    watchdog("exact shell publishes committed output", async {
+    watchdog("exact shell publishes the complete saved prefix", async {
         let mut cursor = before["change_cursor"].as_str().unwrap().to_owned();
+        let mut execution = execution.map(str::to_owned);
         loop {
             let page = runtime_events(control, thread, Some(cursor)).await;
             assert_eq!(page["status"], "changed", "{page}");
-            if let Some(marker) = page["output"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|marker| {
-                    marker["thread_id"] == thread
-                        && execution.is_none_or(|id| marker["execution_id"] == id)
-                })
-            {
-                break marker["execution_id"].as_str().unwrap().to_owned();
+            for marker in page["output"].as_array().into_iter().flatten() {
+                if marker["thread_id"] != thread { continue; }
+                let id = marker["execution_id"].as_str().unwrap();
+                let target = execution.get_or_insert_with(|| id.to_owned());
+                if target != id { continue; }
+                let id = id.to_owned();
+                let bytes = control.store.database.call({
+                    let id = id.clone();
+                    move |db| {
+                        let mut query = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 ORDER BY sequence")?;
+                        let rows = query.query_map([id], |row| row.get::<_, Vec<u8>>(0))?;
+                        Ok(rows.collect::<Result<Vec<_>, _>>()?.concat())
+                    }
+                }).await.unwrap();
+                if bytes.starts_with(prefix) { return id; }
+                assert!(prefix.starts_with(&bytes), "unexpected saved bytes: {bytes:?}");
             }
             cursor = page["change_cursor"].as_str().unwrap().into();
         }
-    })
-    .await
-    .unwrap()
+    }).await.unwrap()
 }
 
 async fn wait_saved(control: &Arc<Control>, condition: WaitCondition) -> Value {
@@ -972,7 +978,7 @@ async fn ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell
         .send(Reply::json(json!({"id":"group","status":"completed","output":[{"type":"function_call","id":"first","call_id":"first-call","name":"shell","arguments":json!({"command":"printf ready; cat","stdin_open":true}).to_string()}]})))
         .ok()
         .unwrap();
-    let shell = saved_output(&control, &accepted.thread_id, before, None).await;
+    let shell = saved_output(&control, &accepted.thread_id, before, None, b"ready").await;
     state(&control, "shell_execution", &shell, "running").await;
     let additional = crate::test_watchdog::watchdog(
         "tests/runtime.rs: ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell",
@@ -1910,31 +1916,19 @@ async fn stdin_operation_retransmission_writes_once_and_wait_any_observes_comple
     let first = incoming(&mut requests).await;
     first.reply.send(Reply::json(json!({"id":"stdin-response","status":"completed","output":[{"type":"function_call","id":"stdin-item","call_id":"stdin-call","name":"shell","arguments":json!({"command":"cat","background":true,"stdin_open":true}).to_string()}]}))).ok().unwrap();
     let second = incoming(&mut requests).await;
-    let execution = crate::test_watchdog::watchdog("tests/runtime.rs: stdin_operation_retransmission_writes_once_and_wait_any_observes_completion", async {
-        loop {
-            let id = control
-                .store
-                .database
-                .call(|db| {
-                    use rusqlite::OptionalExtension;
-                    Ok(db
-                        .query_row(
-                            "SELECT id FROM shell_execution WHERE state='running'",
-                            [],
-                            |row| row.get::<_, String>(0),
-                        )
-                        .optional()?)
-                })
-                .await
-                .unwrap();
-            if let Some(id) = id {
-                break id;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    let run = accepted.run_id.clone().unwrap();
+    let execution = control
+        .store
+        .database
+        .call(move |db| {
+            Ok(db.query_row(
+                "SELECT id FROM shell_execution WHERE owner_run_id=?1 AND state='running'",
+                [run],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
     let write = Request::new(
         format!("{}:write-once", control.store.operation_epoch.current()),
         Command::ShellWrite(ShellWriteArgs {
@@ -2161,7 +2155,14 @@ async fn real_shell_cli_may_write_and_stop_an_independent_runs_shell_and_run() {
         }),
     )
     .await;
-    saved_output(&control, &victim.thread_id, output_before, Some(&execution)).await;
+    saved_output(
+        &control,
+        &victim.thread_id,
+        output_before,
+        Some(&execution),
+        b"baseline\n",
+    )
+    .await;
     let before = snapshot(&control, &execution).await;
     assert_eq!(before.3, b"baseline\n");
     assert_eq!(before.0, "running");
@@ -2401,6 +2402,7 @@ async fn real_shell_cli_backgrounds_only_the_execution_named_by_the_message_hold
         .await
     }
     async fn blocker(control: &Arc<Control>, id: &str) -> String {
+        let mut changes = control.subscribe();
         watchdog("message is held by a live foreground execution", async {
             loop {
                 let detail = message(control, id).await;
@@ -2410,7 +2412,10 @@ async fn real_shell_cli_backgrounds_only_the_execution_named_by_the_message_hold
                         .unwrap()
                         .to_owned();
                 }
-                tokio::task::yield_now().await;
+                match changes.recv().await {
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(error) => panic!("runtime change stream: {error}"),
+                }
             }
         })
         .await
@@ -2815,30 +2820,20 @@ async fn assert_background_notice(has_remaining_call: bool) {
         "stopped",
     )
     .await;
-    let stopped =
-        crate::test_watchdog::watchdog("tests/runtime.rs: assert_background_notice", async {
-            loop {
-                match updates_receive.try_recv() {
-                    Ok(update @ UiUpdate::Progress { .. }) => {
-                        if let UiUpdate::Progress {
-                            ref thread_id,
-                            ref state,
-                            ..
-                        } = update
-                            && thread_id == &accepted.thread_id
-                            && state == "中断済み"
-                        {
-                            break update;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(std::sync::mpsc::TryRecvError::Empty) => tokio::task::yield_now().await,
-                    Err(error) => panic!("UI bridge stopped before saved interruption: {error}"),
-                }
-            }
-        })
-        .await
-        .unwrap();
+    let stopped = crate::test_watchdog::receive_until(
+        "UI publishes saved interruption",
+        &updates_receive,
+        crate::test_watchdog::WATCHDOG,
+        |update| match update {
+            UiUpdate::Progress {
+                ref thread_id,
+                ref state,
+                ..
+            } if thread_id == &accepted.thread_id && state == "中断済み" => Some(update),
+            _ => None,
+        },
+    )
+    .await;
     ui.apply(stopped);
     assert_eq!(ui.view().state, "中断済み");
     actions.send(UiAction::Quit).await.unwrap();
@@ -2993,19 +2988,21 @@ async fn graceful_shutdown_captures_real_shell_wait_once_and_replays_context_aft
     let (url, mut requests, server) = proxy().await;
     let (directory, owner, control) = runtime(&url).await;
     let accepted = start(&control).await;
+    let before = runtime_events(&control, &accepted.thread_id, None).await;
     incoming(&mut requests)
         .await
         .reply
         .send(Reply::json(json!({"id":"shutdown-shell-response","status":"completed","output":[{"type":"function_call","call_id":"shutdown-shell","name":"shell","arguments":json!({"command":"printf SHUTDOWN_READY; read -r finish","background":false,"stdin_open":true}).to_string()}]})))
         .ok()
         .unwrap();
-    let execution=crate::test_watchdog::watchdog("tests/runtime.rs: graceful_shutdown_captures_real_shell_wait_once_and_replays_context_after_gc_restart",async { loop {
-        let row=control.store.database.call(|db|{
-            use rusqlite::OptionalExtension;
-            Ok(db.query_row("SELECT s.id FROM shell_execution s WHERE s.state='running' AND EXISTS(SELECT 1 FROM output_chunk o WHERE o.execution_id=s.id)",[],|r|r.get::<_,String>(0)).optional()?)
-        }).await.unwrap();
-        if let Some(id)=row {break id;}tokio::task::yield_now().await;
-    }}).await.unwrap();
+    let execution = saved_output(
+        &control,
+        &accepted.thread_id,
+        before,
+        None,
+        b"SHUTDOWN_READY",
+    )
+    .await;
     let operation = format!(
         "{}:graceful-real-wait",
         control.store.operation_epoch.current()
@@ -3080,6 +3077,7 @@ async fn graceful_shutdown_captures_real_shell_wait_once_and_replays_context_aft
     let target = accepted.thread_id.clone();
     let run = accepted.run_id.clone().unwrap();
     let op = operation.clone();
+    let saved_execution = execution.clone();
     let snapshot_nodes=control.store.database.call(move|db|{
         let root:i64=db.query_row("SELECT CAST(value AS INTEGER) FROM app_meta WHERE key='root_revision'",[],|r|r.get(0))?;assert!(root>old_root);
         assert_eq!(db.query_row("SELECT stop_reason FROM run WHERE id=?1",[run],|r|r.get::<_,String>(0))?,"app_shutdown");
@@ -3087,7 +3085,10 @@ async fn graceful_shutdown_captures_real_shell_wait_once_and_replays_context_aft
         let snapshot:Value=serde_json::from_str(&body).unwrap();assert_eq!(snapshot["actor"]["source"],"shutdown");assert_eq!(snapshot["change"]["shells"]["items"][0]["previous_state"],"running");assert_eq!(snapshot["change"]["shells"]["items"][0]["planned_state"],"stopped");assert_eq!(snapshot["change"]["cancelled_waits"]["items"][0]["operation_id"],op);
         assert_eq!(db.query_row("SELECT COUNT(*) FROM event WHERE json_extract(payload_ref_json,'$.change.reason')='app_shutdown'",[],|r|r.get::<_,i64>(0))?,1);
         assert_eq!(db.query_row("SELECT COUNT(*) FROM shell_execution WHERE state IN ('starting','running','stopping')",[],|r|r.get::<_,i64>(0))?,0);
-        let raw:String=db.query_row("SELECT CAST(bytes AS TEXT) FROM output_chunk WHERE stream='stdout' ORDER BY sequence LIMIT 1",[],|r|r.get(0))?;assert!(raw.contains("SHUTDOWN_READY"));
+        let raw = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 AND stream='stdout' ORDER BY sequence")?
+            .query_map([saved_execution], |r| r.get::<_, Vec<u8>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?.concat();
+        assert!(raw.starts_with(b"SHUTDOWN_READY"));
         let nodes=db.prepare("SELECT id,payload_json FROM node WHERE kind IN ('interruption_context','interruption_details','interrupted_wait') ORDER BY id")?.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;Ok(nodes)
     }).await.unwrap();
     control
@@ -3158,7 +3159,7 @@ async fn graceful_shutdown_captures_real_shell_wait_once_and_replays_context_aft
             Ok(())
         }
     }).await.unwrap();
-    command(
+    let restored = command(
         &control,
         Command::MessageSend(MessageSendArgs {
             max_model_requests: None,
@@ -3179,7 +3180,13 @@ async fn graceful_shutdown_captures_real_shell_wait_once_and_replays_context_aft
         .send(final_answer("context restored"))
         .ok()
         .unwrap();
-    crate::test_watchdog::watchdog("tests/runtime.rs: graceful_shutdown_captures_real_shell_wait_once_and_replays_context_after_gc_restart",async{loop {let target=accepted.thread_id.clone();if control.store.database.call(move|db|Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[target],|r|r.get::<_,bool>(0))?)).await.unwrap(){break;}tokio::task::yield_now().await;}}).await.unwrap();
+    state(
+        &control,
+        "run",
+        restored["run_id"].as_str().unwrap(),
+        "completed",
+    )
+    .await;
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
     server.abort();
@@ -3825,13 +3832,24 @@ async fn thread_service_file_trigger_sends_through_ipc_and_drains() {
     .await;
     let thread = created["thread_id"].as_str().unwrap().to_owned();
     let exe = env!("CARGO_BIN_EXE_shellboy").replace('\'', "'\\''");
+    let release = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = release.local_addr().unwrap().port();
+    let script = format!(
+        r#"exec 9<>/dev/tcp/127.0.0.1/{port} || exit 92; printf prefix; IFS= read -r release <&9 || exit 93; cat payload; printf retained-tail; '{exe}' message send --thread "$SHELLBOY_THREAD_ID" --text 'service file trigger witness' || exit 91; IFS= read -r stop <&9"#
+    );
     let initial_output = runtime_events(&control, &thread, None).await;
-    let added = command(&control, Command::ServiceAdd(ServiceAddArgs {
-        name: None,
-        thread_id: Some(thread.clone()), cwd: Some(directory.path().to_string_lossy().into_owned()), description: None,
-        command: format!("printf prefix; while [ ! -f trigger ]; do sleep 0.05; done; cat payload; printf retained-tail; '{exe}' message send --thread \"$SHELLBOY_THREAD_ID\" --text 'service file trigger witness' || exit 91; exec sleep 600"),
-    })).await;
-    let execution = saved_output(&control, &thread, initial_output, None).await;
+    let added = command(
+        &control,
+        Command::ServiceAdd(ServiceAddArgs {
+            name: None,
+            thread_id: Some(thread.clone()),
+            cwd: Some(directory.path().to_string_lossy().into_owned()),
+            description: None,
+            command: format!("exec /bin/bash -c '{}'", script.replace('\'', "'\\''")),
+        }),
+    )
+    .await;
+    let execution = saved_output(&control, &thread, initial_output, None, b"prefix").await;
     let listed = command(
         &control,
         Command::ServiceList(ThreadTarget {
@@ -3872,7 +3890,11 @@ async fn thread_service_file_trigger_sends_through_ipc_and_drains() {
     assert_eq!(waited["status"], "satisfied");
     assert_eq!(waited["matched"][0]["type"], "shell_output");
     std::fs::write(directory.path().join("payload"), vec![b'x'; 32768]).unwrap();
-    std::fs::write(directory.path().join("trigger"), "ready").unwrap();
+    let (mut release, _) = watchdog("service connects release pipe", release.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    release.write_all(b"ready\n").await.unwrap();
     let model = incoming(&mut requests).await;
     assert!(
         model

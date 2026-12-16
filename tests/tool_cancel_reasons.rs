@@ -162,6 +162,7 @@ async fn check(scenario: Scenario, expected: &str) {
     let (url, mut requests, server) = proxy().await;
     let (directory, owner, control) = runtime_with_io(&url, "").await;
     let accepted = start(&control).await;
+    let mut changes = control.subscribe();
     let first = incoming(&mut requests).await;
     let shell = match scenario {
         Scenario::Failed => "exit 7",
@@ -173,16 +174,25 @@ async fn check(scenario: Scenario, expected: &str) {
         {"type":"function_call","id":"third","call_id":"third-call","name":"shell","arguments":json!({"command":"printf also-must-not-run","background":false}).to_string()}
     ]}))).ok().unwrap();
     if let Scenario::ExplicitBackground = scenario {
-        crate::test_watchdog::watchdog("tests/tool_cancel_reasons.rs: check", async {
+        let run = accepted.run_id.as_deref().unwrap();
+        let execution = crate::test_watchdog::watchdog("foreground shell publishes its running state", async {
             loop {
-                if control.background(&accepted.thread_id, None).await.is_ok() {
-                    break;
+                let owner = run.to_owned();
+                let execution = control.store.database.call(move |db| {
+                    use rusqlite::OptionalExtension;
+                    Ok(db.query_row("SELECT id FROM shell_execution WHERE owner_run_id=?1 AND state='running'", [owner], |row| row.get::<_, String>(0)).optional()?)
+                }).await.unwrap();
+                if let Some(execution) = execution { break execution; }
+                match changes.recv().await {
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {},
+                    Err(error) => panic!("runtime change stream: {error}"),
                 }
-                tokio::task::yield_now().await;
             }
-        })
-        .await
-        .unwrap();
+        }).await.unwrap();
+        control
+            .background(&accepted.thread_id, Some((run, &execution)))
+            .await
+            .unwrap();
     }
     let next = incoming(&mut requests).await;
     let results = next.body["input"]

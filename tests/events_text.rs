@@ -807,7 +807,7 @@ async fn the_entry_is_freed_when_the_attempt_is_stopped_or_interrupted() {
                 watchdog("stopped attempt releases live text", async {
                     while entry(&poll(&control, None, &[&t], 0).await, &t).is_some() {
                         let change = poll(&control, Some(&after), &[&t], 30_000).await;
-                        assert_eq!(change["status"], "changed", "{change}");
+                        assert!(matches!(change["status"].as_str(), Some("text" | "changed")), "{change}");
                         after = cursor(&change);
                     }
                 }).await.unwrap();
@@ -883,7 +883,10 @@ async fn wait_retained(control: &Arc<Control>, thread: &str, wanted: usize) {
             }
             let at = cursor(&baseline);
             let change = poll(control, Some(&at), &[thread], 30_000).await;
-            assert_eq!(change["status"], "changed", "{change}");
+            assert!(
+                matches!(change["status"].as_str(), Some("text" | "changed")),
+                "{change}"
+            );
             baseline = poll(control, None, &[thread], 0).await;
         }
     })
