@@ -510,4 +510,9 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/0103_attachment_ref_path.sql")),
         foreign_keys: Some(Impact::IndexOnly),
     },
+    Migration {
+        version: 104,
+        sql: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/0104_attachment_order_watermark.sql")),
+        foreign_keys: Some(Impact::IndexOnly),
+    },
 ];

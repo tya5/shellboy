@@ -103,4 +103,5 @@ pub(crate) const MIGRATION_NAMES: &[(i64, &str)] = &[
     (101, "0101_committed_foreground_hold"),
     (102, "0102_thread_divergence_parent_ordinal"),
     (103, "0103_attachment_ref_path"),
+    (104, "0104_attachment_order_watermark"),
 ];
