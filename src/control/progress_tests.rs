@@ -1,4 +1,4 @@
-use super::model_fixture::{answer, fixture, fixture_with_settings, incoming, rpc, start, tool};
+use super::model_fixture::{answer, fixture, fixture_with_settings, incoming, rpc, start};
 use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -91,7 +91,14 @@ async fn completed_shell_cannot_be_backgrounded_while_excerpt_is_loading() {
             .replace((pinned, held))
             .is_none()
     );
-    reply.send(tool("printf ready")).unwrap();
+    // This fixture exercises completion, not delivery to a child that may
+    // already have exited. Do not give the short-lived command initial stdin.
+    let command = if cfg!(windows) {
+        "[Console]::Out.Write('ready')"
+    } else {
+        "printf ready"
+    };
+    reply.send(serde_json::json!({"id":"excerpt-response","status":"completed","output":[{"type":"function_call","call_id":"excerpt-call","name":"shell","arguments":serde_json::json!({"command":command}).to_string()}]})).unwrap();
     let execution = crate::test_watchdog::watchdog("shell excerpt pin committed", observed_pin)
         .await
         .unwrap()
