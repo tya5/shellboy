@@ -1254,6 +1254,7 @@ pub fn snapshot(
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod response_node_tests {
     use super::*;

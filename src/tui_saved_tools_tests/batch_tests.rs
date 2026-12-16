@@ -79,6 +79,7 @@ fn facts(facts: &ToolFacts) -> Vec<Value> {
         "prior":source.prior_reason,"execution":source.execution_id,"call_node":source.call_node_id,"result_node":source.result_node_id,"elapsed":source.elapsed_ms})).collect()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn fifty_direct_results_keep_exact_source_parity() {
     let db = fixture();
@@ -125,6 +126,7 @@ fn fifty_direct_results_keep_exact_source_parity() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn mixed_whole_direct_duplicate_and_spoof_scopes_cap_real_sparse_calls() {
     let db = fixture();
@@ -170,6 +172,7 @@ fn mixed_whole_direct_duplicate_and_spoof_scopes_cap_real_sparse_calls() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn empty_and_oversized_node_scopes_return_no_sources() {
     let db = fixture();
@@ -184,6 +187,7 @@ fn empty_and_oversized_node_scopes_return_no_sources() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn collected_and_unbound_sources_do_not_borrow_facts_from_other_calls() {
     let db = fixture();

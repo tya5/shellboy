@@ -3,6 +3,7 @@
 use super::*;
 use crate::protocol::Validate;
 use crate::protocol::{ContextEditAction, ContextEditArgs};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(in crate::compaction) mod tests;
 mod trim;
@@ -561,6 +562,7 @@ pub(super) fn ensure_not_pruned(
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod prune_guard_tests {
     use super::ensure_not_pruned;
@@ -585,11 +587,14 @@ mod prune_guard_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod summary_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod user_send_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod bounded_tests;

@@ -834,6 +834,7 @@ fn unverified(source_id: String, reason: IndexUnverifiedReason) -> IndexUnverifi
     IndexUnverifiedSource { source_id, reason }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,7 @@
 use super::model_fixture::{answer, fixture, fixture_with_settings, incoming, rpc, start};
 use super::*;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn missing_attachment_before_snapshot_recovers_once_without_driver_restart_storm() {
     for active_turn in [true, false] {
@@ -75,6 +76,7 @@ async fn missing_attachment_before_snapshot_recovers_once_without_driver_restart
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn completed_shell_cannot_be_backgrounded_while_excerpt_is_loading() {
     let (_root, owner, control, mut requests, server) =
@@ -120,6 +122,7 @@ async fn completed_shell_cannot_be_backgrounded_while_excerpt_is_loading() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn in_process_edit_refuses_running_run_without_waiting() {
     let (_root, owner, control, mut requests, server) = fixture().await;

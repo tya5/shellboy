@@ -169,6 +169,7 @@ fn invalid() -> ApiError {
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn observed_tail(thread: &str) -> shellboy_protocol::command_args::HistoryWindowArgs {
     shellboy_protocol::command_args::HistoryWindowArgs {
@@ -189,6 +190,7 @@ fn observed_tail(thread: &str) -> shellboy_protocol::command_args::HistoryWindow
 }
 
 /// The selected Thread's installed queue, read as one tail install would.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) async fn read_queue(
     control: &crate::control::Control,
@@ -205,6 +207,7 @@ pub(crate) async fn read_queue(
     .await
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

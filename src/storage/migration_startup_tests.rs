@@ -6,6 +6,7 @@ fn orphan(db: &Connection) {
     db.execute_batch("PRAGMA foreign_keys=OFF; INSERT INTO run(id,thread_id,state,created_at) VALUES('orphan','missing','completed','now');").unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn run_rebuild_upgrade_requires_full_scan_and_preserves_pending_on_corruption() {
     let temp = tempfile::tempdir().unwrap();
@@ -20,6 +21,7 @@ fn run_rebuild_upgrade_requires_full_scan_and_preserves_pending_on_corruption() 
     assert!(Check::Full.run(&db).is_err());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn real_upgrade_without_metadata_checks_full_and_keeps_pending_on_failure() {
     let temp = tempfile::tempdir().unwrap();
@@ -48,6 +50,7 @@ fn real_upgrade_without_metadata_checks_full_and_keeps_pending_on_failure() {
     assert_eq!(pending(&db).unwrap(), None);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn scoped_pending_survives_current_version_reopen_and_checks_only_its_tables() {
     let temp = tempfile::tempdir().unwrap();
@@ -68,6 +71,7 @@ fn scoped_pending_survives_current_version_reopen_and_checks_only_its_tables() {
     assert!(matches!(pending(&db).unwrap(), Some(Check::Tables(_))));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn interrupted_upgrade_and_later_integrity_error_both_keep_pending() {
     let temp = tempfile::tempdir().unwrap();
@@ -94,6 +98,7 @@ fn interrupted_upgrade_and_later_integrity_error_both_keep_pending() {
     assert_eq!(pending(&db).unwrap(), Some(Check::Skip));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn artifact_scheme_migration_backfills_latest_version() {
     let dir = tempfile::tempdir().unwrap();
@@ -151,6 +156,7 @@ fn seed_quick_check_work(db: &Connection) {
     .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn dirty_existing_startup_logs_a_check_baseline_for_the_next_start() {
     use crate::{app::startup_stage, diagnostics::Diagnostics, startup::CheckScope};
@@ -210,6 +216,7 @@ async fn dirty_existing_startup_logs_a_check_baseline_for_the_next_start() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn dirty_old_database_is_refused_before_migration_writes() {
     use crate::{app::startup_stage, shared::startup::StartupStage};
@@ -263,6 +270,7 @@ async fn dirty_old_database_is_refused_before_migration_writes() {
     assert_eq!(pending(&db).unwrap(), None);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn startup_plan_reports_numbered_work_and_effective_fk_scope() {
     use crate::app::startup_stage::{self, ForeignKeys};
@@ -321,6 +329,7 @@ async fn startup_plan_reports_numbered_work_and_effective_fk_scope() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn foreground_hold_upgrade_does_not_validate_unrelated_legacy_orphan() {
     let temp = tempfile::tempdir().unwrap();

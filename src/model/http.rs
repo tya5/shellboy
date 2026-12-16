@@ -34,6 +34,7 @@ pub struct CatalogFailure {
     pub error: ModelError,
 }
 pub use response::{AttemptFailure, ResponseFacts, ResponseReceived};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use response::{parse_retry_after, send_event};
 use serde_json::{Value, json};
@@ -996,6 +997,7 @@ fn cancelled() -> ModelError {
     ModelError::new("cancelled", "Model request was cancelled")
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod observation_tests {
     use super::*;
@@ -1080,6 +1082,11 @@ mod observation_tests {
         }
     }
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies the receive timestamp preserved through a full notification queue"
+    )]
     async fn model_event_preserves_receive_time_when_heartbeat_notification_is_full() {
         let (sender, mut receiver) = mpsc::channel(1);
         let events = Events::Observed(sender);
@@ -1158,6 +1165,7 @@ mod observation_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod pool_generation_tests {
     use super::*;
@@ -1196,6 +1204,7 @@ mod pool_generation_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod unit_normalization_tests {
     use super::unit_normalized;
@@ -1251,6 +1260,7 @@ mod unit_normalization_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod configured_output_limit_tests {
     use super::*;

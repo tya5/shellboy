@@ -23,6 +23,7 @@ async fn open(root: &std::path::Path) -> DataOwner {
         .await
         .unwrap()
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recovery_resume_and_new_run_between_waits_survive_an_owner_restart() {
     crate::test_watchdog::watchdog("Thread wait durable cursor and owner restart",async {
@@ -53,6 +54,7 @@ async fn recovery_resume_and_new_run_between_waits_survive_an_owner_restart() {
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn registered_thread_wait_retains_its_baseline_when_completion_is_followed_by_a_new_run() {
     crate::test_watchdog::watchdog("registered Thread wait and transient completion",async {
@@ -87,6 +89,7 @@ async fn registered_thread_wait_retains_its_baseline_when_completion_is_followed
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn thread_target_accepts_ancestor_observation_without_cycle_policy() {
     crate::test_watchdog::watchdog("Thread wait ownership cycles",async {
@@ -101,6 +104,7 @@ async fn thread_target_accepts_ancestor_observation_without_cycle_policy() {
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cancelling_a_thread_observation_keeps_its_target_live_and_removes_pending_metadata() {
     crate::test_watchdog::watchdog("cancelled Thread observation cleanup",async {
@@ -123,6 +127,7 @@ async fn cancelling_a_thread_observation_keeps_its_target_live_and_removes_pendi
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn reply_waiters_share_one_terminal_fact_and_leave_no_pending_records() {
     crate::test_watchdog::watchdog("multiple reply waiters", async {
@@ -163,6 +168,7 @@ async fn reply_waiters_share_one_terminal_fact_and_leave_no_pending_records() {
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn runtime_thread_delete_wakes_parked_thread_and_reply_waits() {
     use crate::protocol::{Command, PROTOCOL_VERSION, Request, ThreadDeleteArgs};

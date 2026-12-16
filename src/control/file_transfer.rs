@@ -213,12 +213,14 @@ pub(super) async fn read_in_child(
     .await
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 pub(super) struct ReaderProbe {
     child: tokio::process::Child,
     reap: ReapProbe,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 struct ReapProbe {
     before_wait: tokio::sync::oneshot::Sender<()>,
@@ -326,6 +328,7 @@ pub fn run_file_read_child() -> std::process::ExitCode {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

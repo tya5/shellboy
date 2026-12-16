@@ -533,6 +533,7 @@ pub async fn read_progress(directory: &Path) -> Option<Record> {
     .ok()?
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,6 +701,11 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies the capture and check activity samples to the progress projection"
+    )]
     async fn quick_check_activity_is_published_when_the_throttle_allows_it() {
         let directory = tempfile::tempdir().unwrap();
         let lock = super::super::super::OwnerLock::acquire(directory.path()).unwrap();
@@ -726,6 +732,11 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies the capture and check activity samples to the progress projection"
+    )]
     async fn capture_completion_retains_count_but_not_a_settlement_estimate() {
         let directory = tempfile::tempdir().unwrap();
         let lock = super::super::super::OwnerLock::acquire(directory.path()).unwrap();

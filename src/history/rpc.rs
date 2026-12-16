@@ -285,6 +285,7 @@ pub(crate) fn fit_response(
     message_budget::fit(response, slots)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

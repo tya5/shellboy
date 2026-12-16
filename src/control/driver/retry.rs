@@ -1,23 +1,31 @@
 //! Consecutive conversation retries; the HTTP client reports facts only.
 use super::*;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use model::http::ResponseFacts;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use model::http::{AttemptFailure, ResponseReceived};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use model::request_path::AttemptKind;
 pub(super) use model::request_path::RetryBudget;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use model::request_path::classify_attempt_retry;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use model::request_path::eligible_trim_failure;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use std::time::Duration;
 
 pub(super) use crate::model::retry_class::RetryPolicy;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::model::retry_class::classify_retry;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn classify_conversation_retry(failure: &AttemptFailure) -> RetryPolicy {
     classify_attempt_retry(failure, AttemptKind::Conversation)
@@ -316,6 +324,7 @@ pub(super) async fn retry_or_recover(
     .await
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,6 +601,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod trim_budget_tests {
     use super::*;

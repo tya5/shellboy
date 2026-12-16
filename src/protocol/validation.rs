@@ -1893,6 +1893,7 @@ fn validate_dimensions(dimensions: Option<usize>) -> Result<(), ApiError> {
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod message_cancel_tests {
     use super::*;
@@ -1919,6 +1920,7 @@ mod message_cancel_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod thread_list_id_tests {
     use super::*;

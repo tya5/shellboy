@@ -296,5 +296,6 @@ fn validate_graph(records: &[HistoryExportRecord]) -> Result<(), ApiError> {
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests;

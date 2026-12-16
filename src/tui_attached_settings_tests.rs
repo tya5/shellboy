@@ -5,6 +5,7 @@ use shellboy_tui::ui::UiState;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn external_settings_notify_after_commit_and_refresh_metadata_without_resuming_recovery() {
     let (root, owner, control) = unbound_fixture("en").await;
@@ -148,6 +149,7 @@ async fn external_settings_notify_after_commit_and_refresh_metadata_without_resu
         .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unsaved_agents_round_trip_adopts_origin_draft_and_next_send_uses_same_thread() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};

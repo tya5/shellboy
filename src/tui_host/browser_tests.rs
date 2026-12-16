@@ -6,6 +6,7 @@ fn key(code: KeyCode) -> Event {
     Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn independent_serve_browser_close_keeps_owner_until_explicit_shutdown() {
     use crate::{protocol::ThreadListArgs, tui_host::SelectedOwner};

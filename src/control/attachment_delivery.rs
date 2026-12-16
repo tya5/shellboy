@@ -147,6 +147,7 @@ fn sql(error: rusqlite::Error) -> ApiError {
     crate::storage::save_error(error.to_string())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod interruption_tests {
     use super::*;

@@ -19,6 +19,7 @@ async fn fixture() -> (tempfile::TempDir, DbWorker, Compactor) {
     (root, db, compactor)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn latest_group_spill_is_progress_even_when_the_summary_has_no_prefix() {
     let (_root, db, compactor) = fixture().await;
@@ -76,6 +77,7 @@ async fn latest_group_spill_is_progress_even_when_the_summary_has_no_prefix() {
     db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn an_empty_path_does_not_invent_second_stage_progress() {
     let (_root, db, compactor) = fixture().await;

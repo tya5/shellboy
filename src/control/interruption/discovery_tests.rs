@@ -12,6 +12,7 @@ async fn open(root: &Path) -> DataOwner {
     .unwrap()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn startup_finds_each_interrupted_source_and_only_its_threads() {
     const EXPECTED: [&str; 9] = [
@@ -78,6 +79,7 @@ async fn startup_finds_each_interrupted_source_and_only_its_threads() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn idle_history_produces_no_interruption_candidates_or_captures() {
     let root = tempfile::tempdir().unwrap();

@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::DataOwner;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn closed_start_gate_only_defers_a_waiting_message_and_preserves_child_completion() {
     for waiting in [false, true] {
@@ -60,6 +61,7 @@ async fn closed_start_gate_only_defers_a_waiting_message_and_preserves_child_com
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn reply_reminder_then_ignored_contains_every_sender() {
     let root = tempfile::tempdir().unwrap();

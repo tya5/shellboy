@@ -1,6 +1,7 @@
 use crate::config::Config;
 use shellboy_protocol::startup::UiLanguage;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn locale_subprocess_fixture() {
     if std::env::var_os("SHELLBOY_TEST_LOCALE").is_some() {
@@ -8,6 +9,7 @@ fn locale_subprocess_fixture() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn language_configuration_is_strict_and_locale_independent() {
     for locale in ["ja_JP.UTF-8", "en_US.UTF-8", "C"] {

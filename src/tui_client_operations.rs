@@ -1,4 +1,5 @@
 //! Typed standalone operations on existing workers, never terminal input or subprocesses.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::shared::content_filter::ContentFilterFacts;
 use crate::{
@@ -6,10 +7,13 @@ use crate::{
     protocol::{ApiError, ErrorCode},
 };
 use serde_json::{Value, json};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_tui::management_state::ManagementContext;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_tui::ui_action::UiAction;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
 use std::path::{Path, PathBuf};
@@ -108,6 +112,7 @@ pub(super) async fn execute(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +254,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod dispatch_tests {
     use super::*;

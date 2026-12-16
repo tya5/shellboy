@@ -40,6 +40,7 @@ fn seed(db: &mut Connection, runs: usize, spread: bool) {
     }
     tx.commit().unwrap();
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn saved_state_totals_are_exact_read_only_and_missing_is_not_zero() {
     let mut db = db();
@@ -90,6 +91,7 @@ fn saved_state_totals_are_exact_read_only_and_missing_is_not_zero() {
     assert_eq!(all["selected_threads"], 101);
     assert_eq!(all["coverage"]["scope_complete"], true);
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn overflow_falls_back_to_exact_integer_chunks() {
     let mut db = db();
@@ -111,6 +113,7 @@ fn overflow_falls_back_to_exact_integer_chunks() {
     );
     assert!(v["model_attempts"]["completed"]["input_tokens"]["known_sum"].is_null());
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn saved_duration_matches_context_fraction_and_unknown_rules() {
     assert_eq!(
@@ -131,6 +134,7 @@ fn saved_duration_matches_context_fraction_and_unknown_rules() {
     assert_eq!(saved_ms(Some("bad"), Some(END)), None);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn compact_jsonb_projection_preserves_all_49_numeric_read_rules() {
     let db = db();
@@ -187,6 +191,7 @@ fn compact_jsonb_projection_preserves_all_49_numeric_read_rules() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn active_saved_records_and_cancelled_rows_do_not_pollute_terminal_totals() {
     let mut db = db();
@@ -227,6 +232,7 @@ fn active_saved_records_and_cancelled_rows_do_not_pollute_terminal_totals() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn descendant_limit_deleted_bridge_and_cycles_are_honest() {
     let mut db = db();
@@ -253,6 +259,7 @@ fn descendant_limit_deleted_bridge_and_cycles_are_honest() {
     assert_eq!(v["coverage"]["descendants"], "thread_limit");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn saved_shell_sum_can_exceed_i64_without_wrapping_or_failing() {
     let mut db = db();
@@ -273,6 +280,7 @@ fn saved_shell_sum_can_exceed_i64_without_wrapping_or_failing() {
     assert_eq!(v["shell"]["duration_ms"]["overflow"], false);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn first_and_last_known_start_preserve_offsets_subseconds_and_negative_epoch_order() {
     let mut db = db();
@@ -306,6 +314,7 @@ fn first_and_last_known_start_preserve_offsets_subseconds_and_negative_epoch_ord
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn requested_periods_use_saved_start_boundaries_and_keep_whole_lifetimes() {
     crate::readback::tests::watchdog(|| {
@@ -374,6 +383,7 @@ fn requested_periods_use_saved_start_boundaries_and_keep_whole_lifetimes() {
     });
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn attempt_diagnostics_read_is_bounded_exact_read_only_and_not_an_aggregate() {
     let mut db = db();
@@ -405,6 +415,7 @@ fn attempt_diagnostics_read_is_bounded_exact_read_only_and_not_an_aggregate() {
     assert!(read_attempt(&db, "a0-0").unwrap()["prompt_cache_diagnostics"].is_null());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn saved_request_bytes_are_read_beside_reported_tokens_and_invalid_is_unknown() {
     use crate::model::wire_bytes::{Label, measure};
@@ -440,6 +451,7 @@ fn saved_request_bytes_are_read_beside_reported_tokens_and_invalid_is_unknown() 
     assert!(read_attempt(&db, "a1-99").unwrap()["input_bytes"].is_null());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn connection_rates_keep_legacy_and_missing_waits_unknown() {
     let mut db = db();
@@ -470,6 +482,7 @@ fn connection_rates_keep_legacy_and_missing_waits_unknown() {
     assert_eq!(rates["wait_unknown"], 99);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn connection_rates_survive_database_reopen_and_group_summary_records() {
     let dir = tempfile::tempdir().unwrap();
@@ -511,6 +524,7 @@ fn connection_rates_survive_database_reopen_and_group_summary_records() {
     assert_eq!(rates["wait_unknown"], 200);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn connection_rate_wait_saturation_reports_overflow() {
     let mut rates = RateCounts::default();

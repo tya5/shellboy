@@ -153,6 +153,7 @@ async fn server_wire(label: &'static str, close: bool, sse: Option<SseTail>) -> 
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn repeated_registry_lookups_share_tcp_across_catalog_embedding_and_json_response() {
     let server = server("shared", false).await;
@@ -206,6 +207,7 @@ async fn repeated_registry_lookups_share_tcp_across_catalog_embedding_and_json_r
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn distinct_profiles_keep_their_endpoint_headers_tls_and_timeout_settings() {
     let first = server("first", false).await;
@@ -254,6 +256,7 @@ async fn distinct_profiles_keep_their_endpoint_headers_tls_and_timeout_settings(
     assert!(clients.get("missing").is_err());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn server_closed_idle_connection_is_replaced_on_the_next_request() {
     let server = server("closed", true).await;
@@ -276,6 +279,7 @@ async fn server_closed_idle_connection_is_replaced_on_the_next_request() {
     assert_eq!(server.accepts.load(Ordering::SeqCst), 2);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn credential_rotation_runs_in_an_isolated_process() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -296,6 +300,7 @@ fn credential_rotation_runs_in_an_isolated_process() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 #[ignore = "isolated child of credential_rotation_runs_in_an_isolated_process"]
 fn credential_rotation_child() {
@@ -343,6 +348,7 @@ fn credential_rotation_child() {
     assert_eq!(server.accepts.load(Ordering::SeqCst), 1);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn initialization_failure_is_local_to_one_configured_profile() {
     let server = server("valid", false).await;
@@ -373,6 +379,7 @@ async fn initialization_failure_is_local_to_one_configured_profile() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn control_catalog_requests_reuse_the_owner_client_pool() {
     use crate::{
@@ -421,6 +428,7 @@ async fn control_catalog_requests_reuse_the_owner_client_pool() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn sse_terminal_drain_reuses_one_tcp_without_parsing_trailing_content() {
     let fixture = server_wire("sse", false, Some(SseTail::Complete)).await;
@@ -445,6 +453,7 @@ async fn sse_terminal_drain_reuses_one_tcp_without_parsing_trailing_content() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn sse_terminal_drain_is_bounded_for_stalled_or_oversized_tail() {
     for tail in [SseTail::Stalled, SseTail::Oversized] {
@@ -464,6 +473,7 @@ async fn sse_terminal_drain_is_bounded_for_stalled_or_oversized_tail() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn control_conversations_reuse_owner_client_for_chunked_sse() {
     use crate::{
@@ -549,6 +559,7 @@ async fn control_conversations_reuse_owner_client_for_chunked_sse() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn sse_terminal_drain_cancellation_is_prompt_and_preserves_final_raw() {
     let fixture = server_wire(
@@ -592,6 +603,7 @@ async fn sse_terminal_drain_cancellation_is_prompt_and_preserves_final_raw() {
     assert_eq!(failure.raw_response.unwrap()["status"], "completed");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(start_paused = true)]
 async fn usage_limit_slots_are_connection_bounded_shared_and_expire_on_tokio_clock() {
     let mut config = Config::default();
@@ -656,6 +668,7 @@ async fn usage_limit_slots_are_connection_bounded_shared_and_expire_on_tokio_clo
     assert!(one.active_usage_limit().is_none());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn usage_limit_http_error_is_shared_by_responses_and_chat_completions() {
     for api in [
@@ -726,6 +739,7 @@ async fn usage_limit_http_error_is_shared_by_responses_and_chat_completions() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(start_paused = true)]
 async fn connection_wait_state_is_shared_by_clones_but_not_profiles_or_restart() {
     let mut config = Config::default();
@@ -764,6 +778,7 @@ async fn connection_wait_state_is_shared_by_clones_but_not_profiles_or_restart()
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn real_429_headers_update_shared_profile_before_body_finishes() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -814,6 +829,7 @@ async fn real_429_headers_update_shared_profile_before_body_finishes() {
     server.abort();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(start_paused = true)]
 async fn catalog_waits_for_profile_and_cancels_before_sending() {
     let server = server("catalog", false).await;
@@ -836,6 +852,7 @@ async fn catalog_waits_for_profile_and_cancels_before_sending() {
     assert_eq!(server.accepts.load(Ordering::SeqCst), 0);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn catalog_wait_is_shared_by_profile_but_isolated_from_other_profiles() {
     let server = server("catalog", false).await;
@@ -875,6 +892,7 @@ async fn catalog_wait_is_shared_by_profile_but_isolated_from_other_profiles() {
     assert_eq!(server.headers.lock().unwrap().len(), 1);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn success_headers_release_the_probe_while_the_body_is_still_streaming() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -919,6 +937,7 @@ async fn success_headers_release_the_probe_while_the_body_is_still_streaming() {
     server.abort();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn long_header_quota_settles_a_waiter_during_independent_transport_backoff() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -981,6 +1000,7 @@ async fn long_header_quota_settles_a_waiter_during_independent_transport_backoff
     server.await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn catalog_429_long_retry_after_defers_next_call_without_a_send() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1003,6 +1023,7 @@ async fn catalog_429_long_retry_after_defers_next_call_without_a_send() {
     assert_eq!(error.kind, "rate_limit_deferred");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn error_completion_fact_distinguishes_eof_from_interrupted_body() {
     for complete in [true, false] {
@@ -1038,6 +1059,7 @@ async fn error_completion_fact_distinguishes_eof_from_interrupted_body() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn catalog_429_blocks_embedding_on_same_profile_until_cancelled() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1065,6 +1087,7 @@ async fn catalog_429_blocks_embedding_on_same_profile_until_cancelled() {
     assert_eq!(embedding.await.unwrap_err().kind, "cancelled");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn live_connections_rebuild_only_changed_clients_and_keep_existing_generations() {
     let mut config = Config::parse("default_connection='chat'\ndefault_model='synthetic'\n[connections.chat]\nbase_url='http://127.0.0.1:1/v1'\n[connections.keep]\nbase_url='http://127.0.0.1:2/v1'\n").unwrap();
@@ -1105,6 +1128,7 @@ async fn live_connections_rebuild_only_changed_clients_and_keep_existing_generat
     assert_eq!(config.current().default_connection.as_deref(), Some("keep"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(start_paused = true)]
 async fn live_connections_admission_wait_preserves_lease_endpoint_and_wire_generation() {
     use super::super::{RateAdmission, RateReservation};

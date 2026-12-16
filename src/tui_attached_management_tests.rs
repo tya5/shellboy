@@ -3,6 +3,7 @@ use shellboy_tui::ui::UiState;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_already_queued_management_result_stays_durable_but_cannot_reopen_a_closed_other_view() {
     let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
@@ -114,6 +115,7 @@ fn admission_error(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
     use crate::{
@@ -338,6 +340,7 @@ async fn running_composes_typed_wait_targets_without_the_shell_bundle() {
     assert_ne!(refused_runs.rows[1].label, snapshot.rows[1].label);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recurring_management_mutations_use_selected_listener_without_fallback() {
     use crate::protocol::{Command, ScheduleAddArgs, ServiceAddArgs};
@@ -416,6 +419,7 @@ async fn recurring_management_mutations_use_selected_listener_without_fallback()
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recurring_management_reads_are_instance_fenced_without_fallback() {
     use crate::protocol::{Command, ErrorCode, ScheduleAddArgs, ServiceAddArgs, ThreadTarget};
@@ -519,6 +523,7 @@ fn drain(updates: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFac
 // task directly while draining its bounded update channel, instead of keeping
 // a test runtime busy with yield_now polling during filesystem/IPC shutdown.
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn slash_queue_rejection_and_domain_error_recover_input_but_success_releases_it() {
     let (root, owner, control, server) = fixture().await;
@@ -624,6 +629,7 @@ impl crate::frontend::ClipboardBackend for UnusedClipboard {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() {
     use crate::protocol::*;
@@ -783,6 +789,7 @@ async fn native_mutation_notice_retains_authoritative_outcome_on_its_ui_owner() 
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shown_config_result_is_read_again_when_a_saved_credential_change_wakes_the_wait() {
     use crate::ipc::{Invocation, LocalServer};
@@ -942,6 +949,7 @@ mod deletion_policy_tests {
     use crate::tui_terminal::Native;
     use shellboy_protocol::draft::{DraftSnapshot, ViewAnchor};
     use shellboy_tui::host::Host;
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn delete_projects_known_descendants_and_late_autosave_cannot_recreate_deleted_drafts() {
         use crate::tui_attached_fixture::{finish_bridge, run_attached_fixture};
@@ -1128,6 +1136,7 @@ mod deletion_policy_tests {
         finish_bridge(bridge, &incoming).await;
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test]
     async fn failed_saved_view_cleanup_rolls_back_thread_deletion_and_draft_cleanup() {
         let (root, owner, control, server) = fixture().await;
@@ -1202,6 +1211,7 @@ mod deletion_policy_tests {
         owner.shutdown().await.unwrap();
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test]
     async fn parent_only_delete_preserves_child() {
         let (_root, owner, control, server) = fixture().await;
@@ -1293,6 +1303,7 @@ mod queue_recovery {
             .call(Command::DraftRestore(DraftRestoreArgs { archive_id }))
             .await
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn unknown_held_input_is_listed_cancelled_and_restored_in_receipt_order_across_restart() {
         use crate::app::DataOwner;
@@ -1539,6 +1550,7 @@ mod queue_recovery {
             .unwrap();
         saved.record.unwrap()
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn selected_exact_submission_is_available_outside_the_first_page() {
         let (_root, owner, control, server) = fixture().await;
@@ -1584,6 +1596,7 @@ mod queue_recovery {
         owner.shutdown().await.unwrap();
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancelled_copy_is_retired_but_text_and_attachment_restore_without_sending() {
         let (root, owner, control, server) = fixture().await;

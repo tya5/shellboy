@@ -205,6 +205,7 @@ pub(super) fn usage(db: &Connection, instance: &str) -> Result<u64> {
 /// epoch keep an expired-result marker; only identities whose prefix is not the
 /// current epoch may be deleted. All call sites own a transaction, and one pass
 /// touches at most CLEANUP_BATCH rows.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn collect(db: &Connection, instance: &str, pressure: bool) -> Result<u64> {
     collect_range(db, instance, pressure, None).map(|(collected, _)| collected)
@@ -461,6 +462,7 @@ pub(crate) fn summary(db: &Connection, instance: &str) -> Result<Value> {
 pub(super) fn under_pressure(db: &Connection, instance: &str) -> Result<bool> {
     Ok(usage(db, instance)?.saturating_add(MAX_OUTCOME_BYTES) > TOTAL_BYTES)
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn fill_ordinary_budget_for_test(
     db: &Connection,
@@ -538,6 +540,7 @@ pub(super) fn runtime_preflight(request: &Request) -> Result<()> {
     }
     Ok(())
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

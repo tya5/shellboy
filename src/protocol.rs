@@ -1576,6 +1576,7 @@ record!(ConfigGetResult {
 });
 record!(Accepted { accepted: bool });
 pub use shellboy_protocol::thread_reply::ThreadDeleteResult;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod message_acknowledgement_tests {
     use super::*;
@@ -1710,6 +1711,7 @@ mod message_acknowledgement_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod recovery_rewind_args_tests {
     use super::*;

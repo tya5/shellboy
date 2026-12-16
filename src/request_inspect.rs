@@ -728,6 +728,7 @@ fn cache_input(manifest: &Value) -> CacheInput {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod cache_witness_tests {
     use super::*;
@@ -756,6 +757,7 @@ mod cache_witness_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod cache_lookup_gate_tests {
     use super::*;
@@ -782,5 +784,6 @@ mod cache_lookup_gate_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod failure_tests;

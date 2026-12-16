@@ -362,6 +362,7 @@ pub(super) enum FinalReasoningPolicy {
     DropAll,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn adopt_current_r_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -386,6 +387,7 @@ fn adopt_current_r_with_outputs(
     .ok_or_else(|| StorageError::Schema("single-R adoption returned no node".into()))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn adopt_current_rs_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -801,6 +803,7 @@ pub(super) fn adopt_gc_result_tx(
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod final_r_adoption_tests {
     use super::*;

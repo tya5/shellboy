@@ -1263,6 +1263,7 @@ fn long_path(source: &str, path: &str) -> Value {
     json!({"source":source,"path":path,"reason":"path_too_long"})
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

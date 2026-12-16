@@ -1296,6 +1296,7 @@ pub(crate) fn deleted_sender_receipt_tx(
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1733,6 +1734,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod typed_ask_page_tests {
     use super::*;

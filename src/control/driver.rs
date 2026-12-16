@@ -76,6 +76,7 @@ fn invalid(message: &str) -> ApiError {
     ApiError::new(ErrorCode::InvalidState, message)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 async fn admit_attempt(
     control: &Arc<Control>,
@@ -885,6 +886,7 @@ async fn turn_instructions(
     }).await.map_err(storage_error)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 async fn next(control: &Arc<Control>, thread: &str, run_id: &str) -> Result<Next, ApiError> {
     next_with_clients(control, thread, run_id, control.store.clients.snapshot()).await
@@ -1857,6 +1859,7 @@ async fn shell_result(
     Ok(result)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) mod preparation_tests;
 
@@ -1880,14 +1883,18 @@ async fn spill_and_summarize(
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod overflow_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod recovery_notification_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod revisit_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod awaiting_own_ask_tests;

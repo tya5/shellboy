@@ -58,6 +58,7 @@ pub fn from_thread_activity(
     prepare_in(activity, None, language)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn prepare(activity: Option<ThreadActivity>) -> Projection {
     from_thread_activity(activity, crate::shared::startup::UiLanguage::Ja)
@@ -359,6 +360,7 @@ pub(crate) async fn project_native(
     crate::blocking_projection::work(move || prepare_in(activity, live_work, language)).await
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,6 +491,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod footer85_tests {
     use super::*;

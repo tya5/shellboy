@@ -1075,6 +1075,7 @@ pub(super) fn valid_command_field(command: &str) -> bool {
     !command.is_empty() && command.len() <= 32 * 1024 && !command.contains('\0')
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

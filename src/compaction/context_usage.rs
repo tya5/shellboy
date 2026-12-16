@@ -32,6 +32,7 @@ impl RawContextUsage {
     /// Proactive-compaction evidence from the same latest completed attempt the
     /// CLI reports: its ID, provider-reported input tokens (never estimated),
     /// and whether a replacement was adopted after it started.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn latest_reported_input(&self) -> Option<(&str, Option<u64>, bool)> {
         if self.coverage.is_some() {
@@ -46,6 +47,7 @@ impl RawContextUsage {
         })
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 impl RawContextUsage {
     fn scope(&self) -> (&str, &str, &str) {
@@ -226,6 +228,7 @@ pub(crate) fn prepare_context_usage(raw: RawContextUsage) -> (Value, Scope) {
     (json!({"last_successful_attempt": latest}), raw.scope)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,6 +582,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod selection_tests {
     use super::*;

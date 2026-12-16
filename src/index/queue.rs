@@ -481,6 +481,7 @@ pub(super) fn recover_inflight_page(
         bytes += size;
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn recover_authorization(db: &mut Connection) -> Result<(), StorageError> {
     let mut cursor = None;
@@ -608,6 +609,7 @@ pub(super) fn claim_authorization(
     Ok((false, Some((key, admission))))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod metadata_tests {
     use super::*;

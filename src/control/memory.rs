@@ -1,5 +1,6 @@
 //! Owner memory observation uses existing control-file admission.
 use super::*;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 impl Control {
@@ -32,6 +33,7 @@ impl Control {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

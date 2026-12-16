@@ -41,6 +41,7 @@ fn deny_temporary_mkdir(folder: &Path, kind: &'static str) -> io::Result<()> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn denied_temporary_bases_use_data_directory_and_cli_locator() {
     use crate::protocol::{Command, Response, ThreadListArgs};
@@ -155,6 +156,7 @@ fn deny_all_mkdir(_folder: &Path, _kind: &'static str) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(libc::EPERM))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn exhausted_bases_report_counted_denial_without_leaking_paths() {
     let root = tempfile::Builder::new()
@@ -211,6 +213,7 @@ async fn exhausted_bases_report_counted_denial_without_leaking_paths() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn data_directory_locator_is_reclaimed_only_after_identity_validation() {
     let root = tempfile::Builder::new()
@@ -246,6 +249,7 @@ async fn data_directory_locator_is_reclaimed_only_after_identity_validation() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cleanup_succeeds_if_the_os_already_removed_the_temporary_namespace() {
     let root = tempfile::tempdir().unwrap();
@@ -259,6 +263,7 @@ async fn cleanup_succeeds_if_the_os_already_removed_the_temporary_namespace() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn repeated_crashes_remove_the_old_namespace_and_create_a_fresh_one() {
     let root = tempfile::tempdir().unwrap();
@@ -301,6 +306,7 @@ async fn repeated_crashes_remove_the_old_namespace_and_create_a_fresh_one() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recovering_one_data_directory_preserves_another_live_owner() {
     let first = tempfile::tempdir().unwrap();
@@ -334,6 +340,7 @@ async fn recovering_one_data_directory_preserves_another_live_owner() {
     second_owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn a_live_socket_is_preserved_when_bind_is_called_twice() {
     let root = tempfile::tempdir().unwrap();
@@ -357,6 +364,7 @@ async fn a_live_socket_is_preserved_when_bind_is_called_twice() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn untrusted_metadata_preserves_arbitrary_directories_and_symlinks() {
     let root = tempfile::tempdir().unwrap();
@@ -391,6 +399,7 @@ async fn untrusted_metadata_preserves_arbitrary_directories_and_symlinks() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recognized_namespace_with_unexpected_contents_is_preserved() {
     let root = tempfile::tempdir().unwrap();
@@ -424,6 +433,7 @@ async fn recognized_namespace_with_unexpected_contents_is_preserved() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn group_writable_data_directory_and_ancestors_do_not_control_socket_namespace() {
     let root = tempfile::tempdir().unwrap();
@@ -448,6 +458,7 @@ async fn group_writable_data_directory_and_ancestors_do_not_control_socket_names
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn directory_validation_rejects_foreign_uid_and_exposed_permissions() {
     let root = tempfile::tempdir().unwrap();
@@ -463,6 +474,7 @@ fn directory_validation_rejects_foreign_uid_and_exposed_permissions() {
     assert!(folder.exists());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn failed_publication_removes_only_its_owned_socket_and_temp_metadata() {
     let root = tempfile::tempdir().unwrap();
@@ -482,6 +494,7 @@ async fn failed_publication_removes_only_its_owned_socket_and_temp_metadata() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cleanup_preserves_a_socket_replaced_after_the_original_binding() {
     let root = tempfile::tempdir().unwrap();
@@ -502,6 +515,7 @@ async fn cleanup_preserves_a_socket_replaced_after_the_original_binding() {
     drop(original);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn a_stale_endpoint_has_no_address_after_a_restart() {
     let root = tempfile::tempdir().unwrap();
@@ -529,6 +543,7 @@ async fn a_stale_endpoint_has_no_address_after_a_restart() {
     next.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn a_preplaced_legacy_shared_tmp_name_cannot_block_the_private_namespace() {
     use sha2::{Digest, Sha256};
@@ -567,6 +582,7 @@ async fn a_preplaced_legacy_shared_tmp_name_cannot_block_the_private_namespace()
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cleanup_preserves_a_replaced_parent_directory() {
     let root = tempfile::tempdir().unwrap();
@@ -593,6 +609,7 @@ async fn cleanup_preserves_a_replaced_parent_directory() {
     drop(original);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recognized_namespace_socket_impostors_are_preserved() {
     let root = tempfile::tempdir().unwrap();
@@ -635,6 +652,7 @@ async fn recognized_namespace_socket_impostors_are_preserved() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn crash_during_socket_preparation_retains_a_locator_and_reclaims_empty_directories() {
     let root = tempfile::tempdir().unwrap();
@@ -674,6 +692,7 @@ async fn crash_during_socket_preparation_retains_a_locator_and_reclaims_empty_di
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn live_namespace_holds_directory_flock_until_listener_cleanup() {

@@ -23,6 +23,7 @@ fn screen(terminal: &Terminal<TestBackend>) -> String {
         .join("\n")
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn persisted_canonical_output_flows_through_frontend_into_human_and_internal_details() {
     let (root, owner, control, server) = fixture_with_language("ja").await;
@@ -136,6 +137,7 @@ async fn persisted_canonical_output_flows_through_frontend_into_human_and_intern
     finish_bridge(bridge, &incoming).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn native_display_header_keeps_typed_title_omission_and_default_contract() {
     use crate::protocol::{Command, ThreadGetArgs};

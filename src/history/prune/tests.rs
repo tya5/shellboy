@@ -1,5 +1,6 @@
 use crate::protocol::{Command, Request, ThreadPruneArgs};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
     use std::{path::PathBuf, process::Stdio};

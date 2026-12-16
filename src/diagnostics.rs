@@ -5,6 +5,7 @@
 use crate::config::Logging;
 use serde::{Deserialize, Serialize};
 use shellboy_tui::ui_diagnostics::{UiHistoryReason, UiHistoryTrace};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_tui::ui_update::UiUpdate;
 use std::{
@@ -706,6 +707,7 @@ impl Diagnostics {
         }
     }
     /// Finite try_send only. This method is safe to call on the UI main thread.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn record_automatic_compaction(
         &self,
@@ -1125,6 +1127,7 @@ impl Diagnostics {
             agent_handler_exit: None,
         });
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn record_db_job(
         &self,
@@ -1584,6 +1587,7 @@ fn sanitize_id(id: &str) -> String {
         .collect()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod writer_lock_tests {
     use super::*;
@@ -1604,6 +1608,7 @@ mod writer_lock_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod ui_history_tests {
     use super::*;
@@ -1774,6 +1779,7 @@ mod ui_history_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tool_repair_tests {
     use super::*;
@@ -1810,6 +1816,7 @@ mod tool_repair_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod usage_slow_tests {
     use super::*;
@@ -1852,6 +1859,7 @@ mod usage_slow_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod lineage_slow_tests {
     use super::*;
@@ -1938,6 +1946,7 @@ mod lineage_slow_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod startup_stage_tests {
     use super::*;
@@ -1998,6 +2007,7 @@ mod startup_stage_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod db_job_slow_tests {
     use super::*;
@@ -2070,6 +2080,7 @@ mod db_job_slow_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod automatic_compaction_tests {
     use super::*;
@@ -2191,6 +2202,7 @@ mod automatic_compaction_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod shell_unknown_parameter_tests {
     use super::*;
@@ -2215,6 +2227,7 @@ mod shell_unknown_parameter_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod rate_limit_tests {
     use super::*;

@@ -87,16 +87,19 @@ impl RequestAdmission {
         }
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn active_count(&self) -> usize {
         self.active_requests.load(Ordering::Acquire)
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn context_count(&self) -> usize {
         self.context_requests.load(Ordering::Acquire)
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn closed_for_test(&self) -> bool {
         self.admission_closed.load(Ordering::Acquire)
@@ -128,5 +131,6 @@ impl Drop for RequestGuard {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests;

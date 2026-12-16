@@ -5,6 +5,7 @@ use crate::{
 use clap::Parser;
 use shellboy_tui::ui_action::UiAction;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn config_slash_get_set_dispatch_the_cli_commands() {
     let cwd = std::env::temp_dir();
@@ -31,6 +32,7 @@ async fn config_slash_get_set_dispatch_the_cli_commands() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn config_slash_check_dispatches_existing_client_check() {
     let mut ui = UiState::<Native>::new(&Config::default(), std::env::temp_dir());
@@ -40,6 +42,7 @@ fn config_slash_check_dispatches_existing_client_check() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn config_slash_rejects_invalid_input_without_dispatch() {
     for text in [
@@ -56,6 +59,7 @@ fn config_slash_rejects_invalid_input_without_dispatch() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn accepted_client_work_keeps_the_localized_screen_warning() {
     for (language, warning) in [

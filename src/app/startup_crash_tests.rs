@@ -38,6 +38,7 @@ async fn abort_owner(root: &Path, point: &str) {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn startup_crash_child() {
     let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) else {
@@ -110,6 +111,7 @@ fn fixture() -> tempfile::TempDir {
     root
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn ordinary_unclean_start_skips_whole_check_but_detects_a_marked_check_violation() {
     for marked in [false, true] {
@@ -247,6 +249,7 @@ async fn failed_core_shutdown_does_not_clear_the_next_startup_check() {
     abort_owner(root.path(), "after_dirty_startup_check").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn a_later_sqlite_code_does_not_replace_the_uncoded_stop_cause() {
     let root = fixture();
@@ -287,6 +290,7 @@ async fn a_later_sqlite_code_does_not_replace_the_uncoded_stop_cause() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn interrupted_vacuum_invalidates_clean_marker_and_forces_check() {
     let root = fixture();
@@ -336,6 +340,7 @@ async fn vacuum_persistence_edges_keep_full_startup_verification() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn crash_after_dirty_vacuum_check_does_not_clear_startup_check() {
     let root = fixture();
@@ -343,6 +348,7 @@ async fn crash_after_dirty_vacuum_check_does_not_clear_startup_check() {
     abort_owner(root.path(), "after_dirty_startup_check").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn crash_before_or_inside_migration_checks_old_database_again() {
     for (point, pending) in [

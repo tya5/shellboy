@@ -85,6 +85,7 @@ fn wildcard(mut pattern: &str, mut model: &str) -> bool {
     pattern.bytes().all(|b| b == b'*')
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

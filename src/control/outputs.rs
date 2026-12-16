@@ -377,6 +377,7 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

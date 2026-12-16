@@ -410,6 +410,7 @@ fn check(schema: &Object, answer: Option<&Object>) -> Result<()> {
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

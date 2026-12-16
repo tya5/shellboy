@@ -11,6 +11,7 @@ mod foreground;
 pub(crate) mod foreground_hold;
 pub(crate) mod interruption;
 mod layers;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) use layers::scoped_layers;
 mod file_transfer;
@@ -30,6 +31,7 @@ mod schedule;
 pub use file_transfer::{FILE_READ_CHILD_ARG, run_file_read_child};
 pub(crate) mod service_endpoint;
 pub(crate) mod submission_retention;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod thread_settings_tests;
 mod turn_interrupt;
@@ -59,6 +61,7 @@ pub(crate) mod request_parts {
         CORE_PREAMBLE, ContextLine, context_item, last_saved_context, leading_items, same_context,
     };
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) mod compaction_test_fixture;
 pub mod output;
@@ -70,6 +73,7 @@ pub mod replay;
 pub(crate) mod reply;
 pub(crate) mod revisit;
 pub(crate) mod state;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) mod test_support;
 mod thread_size;
@@ -122,6 +126,7 @@ struct DriverSlot {
     proactive_job: Arc<Mutex<driver::proactive::ThreadJob>>,
     proactive_join_done: Arc<Notify>,
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 impl Default for DriverSlot {
     fn default() -> Self {
@@ -144,6 +149,7 @@ struct LiveShell {
     handle: ShellHandle,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 struct AutomaticFault {
     stage: &'static str,
@@ -172,6 +178,7 @@ struct IssuedOrigin {
     owner: Option<agent_handlers::OriginOwner>,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 impl From<Origin> for IssuedOrigin {
     fn from(origin: Origin) -> Self {
@@ -182,6 +189,7 @@ impl From<Origin> for IssuedOrigin {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 struct EventsWaitAdmission {
     resume: Option<tokio::sync::oneshot::Receiver<()>>,
@@ -189,6 +197,7 @@ struct EventsWaitAdmission {
     admitted: tokio::sync::oneshot::Sender<()>,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 type HeaderBarrier = (
     String,
@@ -605,11 +614,13 @@ impl Control {
     fn admit(&self, changes_context: bool) -> Result<request_admission::RequestGuard, ApiError> {
         self.admission.admit(&self.stop, changes_context)
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn keep_maintenance_signals_for_test(&self) {
         assert!(self.maintenance.set(Mutex::new(None)).is_ok());
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn observe_events_wait_admission(
         &self,
@@ -692,6 +703,7 @@ impl Control {
     pub fn replay_cache_stats(&self) -> replay::ReplayStats {
         self.replay.stats()
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn fixture_live_text<'a>(
         &'a self,
@@ -700,12 +712,14 @@ impl Control {
         // Reserve the synthetic attempt with the normal bounded live clock.
         self.change_clock.live_text_guard(thread, "fixture-attempt")
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn expire_saved_event_cursor_for_test(&self) {
         for i in 0..=change_clock::MAX_CHANGE_THREADS {
             self.change_clock.record(&format!("fixture-gap-{i}"));
         }
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn receipt_ready_for_test(&self) -> &Notify {
         &self.changed
@@ -737,6 +751,7 @@ impl Control {
         self.changed.notify_waiters();
     }
     /// One unsaved model delta: memory only, no DB, never waits for a reader.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn stream_delta(
         &self,
@@ -2110,6 +2125,7 @@ impl Control {
     pub fn shell_shutdown_handle(&self) -> crate::shell::ShellSupervisor {
         self.shell.clone()
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn close_tool_start_admission(&self) {
         self.shell.close_start_admission();
@@ -2219,6 +2235,7 @@ impl Control {
 #[cfg(test)]
 mod recovery_stop_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod failure_tests {
     use super::*;
@@ -2762,17 +2779,21 @@ mod failure_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod ipc_admission_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod model_fixture;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod shell_lifecycle_tests;
 
 #[cfg(test)]
 mod response_owner_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod progress_tests;
 
@@ -2782,5 +2803,6 @@ impl Control {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod message_provenance_tests;

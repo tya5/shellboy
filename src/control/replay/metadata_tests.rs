@@ -1,5 +1,6 @@
 use super::*;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn shallow_epoch_ownership_preserves_literals_opaque_and_epoch_rules() {
     let block = json!({"type":"thinking","thinking":"literal reasoning_epoch","signature":"signed-byte-exact","reasoning_epoch":{"user_defined":7}});
@@ -86,6 +87,7 @@ fn stored_snapshot(db: &Connection) -> rusqlite::Result<StoredSnapshot> {
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn historical_summary_bytes_survive_cold_warm_append_and_reopen() {
     let root = tempfile::tempdir().unwrap();

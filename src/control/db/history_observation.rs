@@ -1040,6 +1040,7 @@ fn activity(db: &Connection, thread: &str) -> Result<HistoryWindowActivity> {
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod queue_tests {
     use super::*;
@@ -1255,6 +1256,7 @@ mod queue_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod metadata_tests {
     use super::*;

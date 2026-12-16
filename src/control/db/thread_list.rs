@@ -703,6 +703,7 @@ fn list_cursor_filter(query: &str, tags: &[String], cwd: Option<&str>) -> String
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

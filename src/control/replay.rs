@@ -7,6 +7,7 @@ use crate::{
 };
 use rusqlite::{Connection, Transaction};
 use serde_json::Value;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -21,6 +22,7 @@ use std::{
 
 mod admission;
 mod inspection;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod metadata_tests;
 mod shell_result;
@@ -275,6 +277,7 @@ impl ReplayLease {
         &self.0.witness
     }
     /// Recover source order without sorting or copying any model payload.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn source_order(&self) -> Option<Vec<Option<&Frame>>> {
         let mut ordered = vec![None; self.0.frames.len()];
@@ -287,6 +290,7 @@ impl ReplayLease {
         Some(ordered)
     }
     /// Detect changes to an earlier selected path without copying payloads.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn extends(&self, previous: &PathWitness) -> bool {
         use sha2::{Digest, Sha256};
@@ -309,6 +313,7 @@ impl ReplayLease {
     /// Prove that no older tool span can shrink, using a conservative lower
     /// bound for each replacement and at most 8 MiB of already-replayed JSON.
     /// False means "unknown or possibly reducible", never "reducible".
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn proves_no_reducing_older_tools(&self) -> bool {
         const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -412,6 +417,7 @@ impl ReplayLease {
 
     /// Only completed groups before the newest can become ordinary spill
     /// targets. Ignore growth of the newest, protected group.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn old_tool_frontier(&self) -> String {
         use sha2::{Digest, Sha256};
@@ -760,6 +766,7 @@ pub(crate) fn convert(value: Value, epoch: i64) -> Vec<Value> {
 }
 /// `kept`: the node lies before an earlier edit point and its reasoning was
 /// sendable then, so its prefix is unchanged and it replays as saved (#182).
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn convert_kept(value: Value, epoch: i64, kept: bool) -> Vec<Value> {
     convert_source(value, epoch, kept, false)
@@ -1000,6 +1007,7 @@ fn decode_frame_checked(
 /// Uncached read of the first `nodes` saved path nodes (all when `None`),
 /// converted for `epoch`. For read-only inspection; it never touches a cache
 /// and reads only the Thread's own selected path.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn load_uncached(
     db: &Connection,
@@ -1087,6 +1095,7 @@ fn load_uncached_mode(
     ReplayLease::new(&frames, None)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1532,5 +1541,6 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod prefix_tests;

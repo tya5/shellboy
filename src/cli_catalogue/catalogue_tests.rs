@@ -26,6 +26,7 @@ fn executable_commands(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn thread_set_spill_has_a_real_typed_cli_binding_and_clear_choice() {
     let spec = OperationId::ThreadSet.spec();
@@ -44,6 +45,7 @@ fn thread_set_spill_has_a_real_typed_cli_binding_and_clear_choice() {
     }));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn recovery_rewind_cli_run_binding_is_explicit_and_has_no_selected_run_default() {
     let spec = OperationId::ThreadRewind.spec();
@@ -63,6 +65,7 @@ fn recovery_rewind_cli_run_binding_is_explicit_and_has_no_selected_run_default()
     assert_eq!(argument.default, None);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
     let mut parser = Cli::command();
@@ -287,6 +290,7 @@ fn explicit_cli_only_paths_do_not_require_generated_form_bindings() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn identities_are_complete_and_attach_is_the_only_explicit_alias() {
     let ids = OperationId::ALL.iter().copied().collect::<BTreeSet<_>>();
@@ -348,6 +352,7 @@ fn identities_are_complete_and_attach_is_the_only_explicit_alias() {
     assert!(add_path.repeat);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn read_only_run_meaning_send_verb_and_mode_effects_are_factual() {
     let run = OperationId::RunGet.spec();
@@ -390,6 +395,7 @@ fn read_only_run_meaning_send_verb_and_mode_effects_are_factual() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn runtime_cli_flags_and_mutual_exclusions_are_not_lost_in_form_metadata() {
     for (args, id, field) in [
@@ -456,6 +462,7 @@ fn runtime_cli_flags_and_mutual_exclusions_are_not_lost_in_form_metadata() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn origins_describe_real_context_and_keep_cli_and_tui_defaults_distinct() {
     assert_eq!(
@@ -528,6 +535,7 @@ fn origins_describe_real_context_and_keep_cli_and_tui_defaults_distinct() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn globals_and_every_typed_field_have_complete_reachable_help_and_choices() {
     let mut spellings = BTreeSet::new();
@@ -606,6 +614,7 @@ fn globals_and_every_typed_field_have_complete_reachable_help_and_choices() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn list_effect_markers_distinguish_changes_and_controls_before_opening_forms() {
     for (effect, expected) in [
@@ -622,6 +631,7 @@ fn list_effect_markers_distinguish_changes_and_controls_before_opening_forms() {
     assert_eq!(OperationId::Compact.spec().effect, Effect::RuntimeControl);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn executable_compact_parent_and_new_saved_read_flags_are_reachable() {
     for args in [
@@ -678,6 +688,7 @@ fn executable_compact_parent_and_new_saved_read_flags_are_reachable() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn headless_shutdown_has_no_tui_form_and_keeps_core_admission_boundary() {
     let command = crate::protocol::Command::OwnerShutdown(crate::protocol::OwnerShutdownArgs {

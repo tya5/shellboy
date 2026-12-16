@@ -1,4 +1,5 @@
 //! Bounded parent-Thread lineage observations; Run ownership is not ancestry.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::control::db::thread_summary::RawActivity;
 use crate::{
@@ -7,9 +8,11 @@ use crate::{
     storage::StorageError,
 };
 use rusqlite::Connection;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::thread_reply::ThreadDescendants;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use std::collections::BTreeSet;
 use std::collections::{BTreeMap, HashSet};
@@ -85,6 +88,7 @@ struct RawMember {
     state: ThreadListState,
     group: ThreadListState,
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DescendantSnapshot {
@@ -99,6 +103,7 @@ pub(crate) struct DescendantSnapshot {
     /// Includes deleted bridges and the row sentinel for change invalidation.
     pub members: Vec<String>,
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct LineageScope {
@@ -203,6 +208,7 @@ pub(super) fn counts(raw: &RawLineage) -> ThreadDescendants {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn prepare(raw: RawLineage) -> DescendantSnapshot {
     let mut result = DescendantSnapshot {
@@ -237,6 +243,7 @@ pub(crate) fn prepare(raw: RawLineage) -> DescendantSnapshot {
     result
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 const AFFECTED_SQL: &str = r"
 WITH RECURSIVE requested AS MATERIALIZED(SELECT DISTINCT value AS id FROM json_each(?1)),
@@ -251,6 +258,7 @@ ancestors(id,parent,depth,path) AS (
 SELECT DISTINCT wanted.root FROM ancestors a JOIN wanted ON wanted.id=a.id ORDER BY wanted.root";
 /// Existing cached identities are positive membership evidence. Otherwise one
 /// bounded PK-upward batch finds new descendants/frontiers without a tree scan.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn affected_tx(
     db: &Connection,
@@ -302,6 +310,7 @@ pub(crate) fn affected_tx(
     Ok(affected.into_iter().collect())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

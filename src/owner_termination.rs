@@ -340,11 +340,13 @@ impl Termination {
         self.complete();
         true
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(all(test, unix))]
     pub(crate) fn serve_fixture_frames(&self) -> CancellationToken {
         assert!(self.shared.serve_frames.set(()).is_ok());
         install_driven_grace(self)
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(all(test, unix))]
     pub(crate) async fn require_graceful_serve_disposition(&mut self) {
         (&mut self.task).await.expect("serve observer completed");
@@ -485,6 +487,7 @@ impl shellboy_tui::terminal_session::TerminationPort for Termination {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

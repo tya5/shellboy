@@ -29,6 +29,7 @@ fn drain(updates: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFac
 // task directly while draining its bounded update channel, instead of keeping
 // a test runtime busy with yield_now polling during filesystem/IPC shutdown.
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_starting_management_waits()
  {
@@ -124,6 +125,7 @@ async fn saturated_queue_quit_persists_prior_send_and_latest_snapshot_without_st
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_boundaries() {
     let (sender, mut receiver) =
@@ -172,6 +174,7 @@ async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_bounda
     assert_eq!(error.details.unwrap()["forced_shutdown"], true);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn quit_preserves_rejected_inactive_and_active_drafts_at_saturated_admission() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -239,6 +242,7 @@ async fn quit_preserves_rejected_inactive_and_active_drafts_at_saturated_admissi
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -300,6 +304,7 @@ async fn quit_before_initial_draft_restore_cannot_mask_an_existing_saved_draft()
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn refused_native_send_restores_the_exact_frozen_draft() {
     use crate::protocol::{
@@ -380,6 +385,7 @@ async fn refused_native_send_restores_the_exact_frozen_draft() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() {
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -443,6 +449,7 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
     finish_bridge(bridge, &incoming).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     use crate::protocol::{Command, OperationTarget};
@@ -547,6 +554,7 @@ async fn recovery_enter_with_new_instructions_resumes_the_same_turn() {
     finish_bridge(bridge, &incoming).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() {
     use crate::protocol::{Command, WaitArgs, WaitCondition};
@@ -648,6 +656,7 @@ async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() 
     finish_bridge(bridge, &incoming).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes() {
     use crate::protocol::{
@@ -848,6 +857,7 @@ async fn thread_stop_remains_available_at_full_receipt_budget_and_saves_outcomes
     finish_bridge(bridge, &incoming).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn save_consumed_by_submit_does_not_fail_quit_or_replace_view() {
     use crate::protocol::{Command, Deliver, DraftSubmitArgs, ThreadCreateArgs};
@@ -970,6 +980,7 @@ async fn save_consumed_by_submit_does_not_fail_quit_or_replace_view() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn successful_same_thread_save_supersedes_refused_anchor_at_quit() {
     let (root, owner, control, server) = fixture().await;

@@ -1,4 +1,5 @@
 //! Short, random Unix endpoint directories, preferring temporary bases.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(any(test, target_os = "linux"))]
 use super::validate_folder;
 use super::{ApiError, Path, PathBuf};
@@ -344,6 +345,7 @@ fn checked_system_base(uid: u32, path: &Path) -> Result<PathBuf, Rejection> {
     Ok(fallback)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn folder_candidates(uid: u32) -> Result<Vec<PathBuf>, ApiError> {
     let mut folders = Vec::with_capacity(24);
@@ -358,6 +360,7 @@ pub(super) fn folder_candidates(uid: u32) -> Result<Vec<PathBuf>, ApiError> {
     Ok(folders)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn create_folder(uid: u32) -> Result<PathBuf, ApiError> {
     use std::os::unix::fs::DirBuilderExt;
@@ -420,11 +423,13 @@ fn protected_ancestors(path: &Path, uid: u32) -> bool {
 fn namespace_name(uid: u32) -> String {
     format!("sb-{uid}-{}", uuid::Uuid::new_v4().simple())
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn usable_socket_path(folder: &Path) -> bool {
     check_socket_path(folder).is_ok()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

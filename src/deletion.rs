@@ -227,6 +227,7 @@ fn sql_error(error: rusqlite::Error) -> ApiError {
     crate::storage::sqlite_api_error(&error, format!("deletion preview database error: {error}"))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod marker_tests {
     use super::*;

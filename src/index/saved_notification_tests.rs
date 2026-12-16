@@ -108,6 +108,7 @@ async fn proxy() -> (
     (url, started, release, task)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn saved_signal_is_distinct_from_wake_and_observes_claim_then_finished_or_failed_without_ui()
 {
@@ -211,6 +212,7 @@ async fn saved_signal_is_distinct_from_wake_and_observes_claim_then_finished_or_
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn rejected_enqueue_rolls_back_without_signal_or_saved_job_and_retry_noop_is_quiet() {
     let (_root, db, service) = fixture("http://127.0.0.1:9/v1".into()).await;
@@ -266,6 +268,7 @@ async fn rejected_enqueue_rolls_back_without_signal_or_saved_job_and_retry_noop_
     db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn startup_partial_authorization_recovery_preserves_commit_signal_before_later_decode_error()
 {
@@ -304,6 +307,7 @@ async fn startup_partial_authorization_recovery_preserves_commit_signal_before_l
     db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn shutdown_between_recovery_pages_commits_only_the_finished_page() {
     crate::test_watchdog::watchdog("index shutdown between recovery pages", async {
@@ -470,6 +474,7 @@ async fn actual_control_index_retry_receipt_replay_does_not_clear_new_pause_or_n
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn failed_rebuild_enqueue_releases_fence_and_blocks_activation() {
     let (_root, db, service) = fixture("http://127.0.0.1:9/v1".into()).await;
@@ -501,6 +506,7 @@ async fn failed_rebuild_enqueue_releases_fence_and_blocks_activation() {
     db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn failed_activation_does_not_restore_released_enqueue_barrier() {
     let (_root, db, service) = fixture("http://127.0.0.1:9/v1".into()).await;
@@ -543,6 +549,7 @@ async fn failed_activation_does_not_restore_released_enqueue_barrier() {
     db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recovered_explicit_admissions_keep_authorization_with_automatic_history_disabled() {
     for authorization in ["explicit-backfill", "explicit-rebuild", "explicit-retry"] {
@@ -632,6 +639,7 @@ async fn recovered_explicit_admissions_keep_authorization_with_automatic_history
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn failed_failure_marker_save_still_releases_enqueue_barrier() {
     let (_root, db, service) = fixture("http://127.0.0.1:9/v1".into()).await;
@@ -662,6 +670,7 @@ async fn failed_failure_marker_save_still_releases_enqueue_barrier() {
     db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn low_disk_holds_indexing_without_a_pause_or_discarding_the_queue() {
     let (root, db, service) = fixture("http://127.0.0.1:9/v1".into()).await;

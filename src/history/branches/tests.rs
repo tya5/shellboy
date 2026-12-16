@@ -87,6 +87,7 @@ fn find<'a>(value: &'a Value, id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{id} missing from {value}"))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn fork_child_diverges_at_the_last_shared_node_and_parent_continues() {
     let db = db();
@@ -118,6 +119,7 @@ fn fork_child_diverges_at_the_last_shared_node_and_parent_continues() {
     assert!(child["title"].is_null());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn rewound_parent_is_a_prefix_so_the_child_extends_it() {
     let db = db();
@@ -132,6 +134,7 @@ fn rewound_parent_is_a_prefix_so_the_child_extends_it() {
     assert_eq!(cut["size"]["nodes_after_divergence"], 2);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn nested_forks_and_ancestors_are_found_from_any_member() {
     let db = db();
@@ -164,6 +167,7 @@ fn nested_forks_and_ancestors_are_found_from_any_member() {
     assert_eq!(&order[..3], ["r", "c", "g"]);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn branch_kind_is_reported_only_from_persisted_creation_facts() {
     let db = db();
@@ -186,6 +190,7 @@ fn branch_kind_is_reported_only_from_persisted_creation_facts() {
     assert_eq!(find(&value, "legacy")["branch_kind"], "unknown");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn deleted_parent_roots_its_own_family_and_deleted_children_are_skipped() {
     let db = db();
@@ -227,6 +232,7 @@ fn deleted_parent_roots_its_own_family_and_deleted_children_are_skipped() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn paths_with_no_shared_node_report_why_there_is_no_divergence() {
     let db = db();
@@ -241,6 +247,7 @@ fn paths_with_no_shared_node_report_why_there_is_no_divergence() {
     assert_eq!(c["size"]["path_nodes"], 2);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn state_flags_show_running_and_pruned_originals() {
     let db = db();
@@ -262,6 +269,7 @@ fn state_flags_show_running_and_pruned_originals() {
     assert_eq!(find(&value, "c")["pruned_originals"], false);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn excerpts_are_single_line_bounded_and_skip_oversized_or_collected_payloads() {
     let db = db();
@@ -294,6 +302,7 @@ fn excerpts_are_single_line_bounded_and_skip_oversized_or_collected_payloads() {
     assert!(find(&read(&db, "t"), "t")["tip"]["last_request"]["text"].is_null());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn last_request_search_stops_after_the_scan_bound() {
     let db = db();
@@ -307,6 +316,7 @@ fn last_request_search_stops_after_the_scan_bound() {
     assert_eq!(find(&value, "t")["size"]["path_nodes"], SCAN_ROWS + 6);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn pages_are_bounded_stable_and_expire_when_the_tree_changes() {
     let db = db();
@@ -370,6 +380,7 @@ fn pages_are_bounded_stable_and_expire_when_the_tree_changes() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn a_wide_family_is_capped_but_keeps_the_requested_thread_and_its_ancestors() {
     let db = db();
@@ -395,6 +406,7 @@ fn a_wide_family_is_capped_but_keeps_the_requested_thread_and_its_ancestors() {
     assert_eq!(value["limits"]["family_threads"], FAMILY_LIMIT);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn a_deep_chain_stops_following_ancestors_at_the_bound() {
     let db = db();
@@ -411,6 +423,7 @@ fn a_deep_chain_stops_following_ancestors_at_the_bound() {
     assert_eq!(find(&value, &deepest)["state"], "current");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn cyclic_parents_terminate() {
     let db = db();
@@ -421,6 +434,7 @@ fn cyclic_parents_terminate() {
     assert!(value["family_threads"].as_u64().unwrap() <= 2);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn markers_group_alternatives_per_divergence_point_and_follow_the_viewed_lineage() {
     let db = db();
@@ -448,6 +462,7 @@ fn markers_group_alternatives_per_divergence_point_and_follow_the_viewed_lineage
     assert!(markers(&db, "lonely", &nodes(&["a:1"])).unwrap().is_empty());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn a_rewound_thread_shows_itself_ending_at_the_point_and_the_cut_part() {
     let db = db();
@@ -467,6 +482,7 @@ fn a_rewound_thread_shows_itself_ending_at_the_point_and_the_cut_part() {
     assert_eq!(marks[0].current, 0);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn divergence_marks_the_last_shared_node_while_the_parent_continues() {
     let db = db();
@@ -479,6 +495,7 @@ fn divergence_marks_the_last_shared_node_while_the_parent_continues() {
     assert_eq!(find(&value, "c")["divergence"]["parent_continues"], true);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn the_followed_alternative_shows_the_viewed_threads_own_last_request() {
     let db = db();
@@ -502,6 +519,7 @@ fn the_followed_alternative_shows_the_viewed_threads_own_last_request() {
     assert_eq!(other.excerpt.as_deref(), Some("text of u:s"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn markers_ignore_points_that_are_not_on_the_page() {
     let db = db();
@@ -515,6 +533,7 @@ fn markers_ignore_points_that_are_not_on_the_page() {
     assert_eq!(markers(&db, "r", &["a:1".to_string()]).unwrap().len(), 1);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn one_marker_per_anchor_comes_from_the_nearest_lineage_owner() {
     let db = db();
@@ -550,6 +569,7 @@ fn one_marker_per_anchor_comes_from_the_nearest_lineage_owner() {
     assert!(markers(&db, "v", &["a:1".to_string()]).unwrap().is_empty());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn nearer_lineage_group_wins_over_a_farther_off_lineage_fork() {
     let db = db();
@@ -591,6 +611,7 @@ fn nearer_lineage_group_wins_over_a_farther_off_lineage_fork() {
     assert_eq!(mark.alternatives[mark.current].thread_id, "view");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn mark_range_uses_the_exact_encoded_reply_budget() {
     use crate::protocol::{MAX_FRAME_BYTES, Response};

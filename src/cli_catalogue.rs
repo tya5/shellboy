@@ -101,5 +101,6 @@ impl OperationSpec {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) mod catalogue_tests;

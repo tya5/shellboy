@@ -1267,6 +1267,7 @@ fn managed_attachment_display_path(path: &str) -> Option<String> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn managed_attachment_display_path_is_only_a_verbatim_drive_label() {
     assert_eq!(
@@ -2461,6 +2462,7 @@ const ONE_ROW: std::num::NonZeroU32 = std::num::NonZeroU32::new(1).unwrap();
 /// client path, or a saved managed reference ID (#718).
 const MANAGED_PAGE: &str = "SELECT m.id,m.absolute_path,m.state,COALESCE(m.raw_size,0),m.created_at,EXISTS(SELECT 1 FROM runtime_pin p WHERE p.resource_kind='managed_file' AND p.resource_id=m.id) OR EXISTS(SELECT 1 FROM attachment_ref a JOIN attachment_selection s ON s.attachment_id=a.id JOIN thread t ON t.id=s.thread_id WHERE a.absolute_path=m.absolute_path AND s.state='active' AND t.deleted_at IS NULL) OR EXISTS(SELECT 1 FROM draft d,json_each(d.body_json,'$.attachments') a WHERE d.state IN ('editing','accepting','submitting','submitted') AND (d.thread_id IS NULL OR EXISTS(SELECT 1 FROM thread t WHERE t.id=d.thread_id AND t.deleted_at IS NULL)) AND (json_extract(a.value,'$.id')=m.id OR json_extract(a.value,'$.path')=m.absolute_path OR EXISTS(SELECT 1 FROM attachment_ref r WHERE r.id=json_extract(a.value,'$.id') AND r.absolute_path=m.absolute_path))) OR EXISTS(SELECT 1 FROM draft d JOIN thread t ON t.id=d.thread_id JOIN attachment_ref a ON a.source_node_id=json_extract(d.body_json,'$.source_message_id') WHERE d.state='archived' AND json_extract(d.body_json,'$.kind')='cancelled_message' AND t.deleted_at IS NULL AND a.absolute_path=m.absolute_path) FROM managed_file m INDEXED BY managed_retention WHERE m.state=?1 AND m.created_at>=?2 AND (m.created_at>?2 OR m.id>?3) ORDER BY m.created_at,m.id LIMIT ?4";
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod preparation_tests {
     use super::*;
@@ -2609,6 +2611,7 @@ mod preparation_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod mime_tests {
     use super::*;
@@ -2651,6 +2654,7 @@ mod mime_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod save_tests {
     use super::*;

@@ -5,6 +5,7 @@ const ROLE: &str = "SHELLBOY_TEST_NATIVE_HANDLER_ROLE";
 const FIXTURE: &str = "shell::handler_tests::native_handler_fixture";
 const READY: &str = "native handler descendant ready\n";
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn native_handler_fixture() {
     match std::env::var(ROLE).as_deref() {
@@ -29,6 +30,7 @@ fn native_handler_fixture() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn native_handler_cleanup_retires_its_contained_descendant() {
     crate::test_watchdog::watchdog("native handler launch and cleanup", async {

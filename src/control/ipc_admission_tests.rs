@@ -2,6 +2,7 @@
 use super::*;
 use tokio::sync::{Semaphore, oneshot};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn real_ipc_waiters_leave_status_and_run_stop_available() {
     let root = tempfile::tempdir().unwrap();
@@ -338,6 +339,7 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn disconnected_ipc_mutations_retain_all_32_permits_until_evaluation_completes() {
     let root = tempfile::tempdir().unwrap();
@@ -438,6 +440,7 @@ base_url="http://127.0.0.1:1/v1"
 }
 
 // This fixture needs private admission facts, not a sleep or a public test hook.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn disconnecting_a_send_observer_does_not_lose_commit_effects_or_race_shutdown() {
     let root = tempfile::tempdir().unwrap();
@@ -568,6 +571,7 @@ async fn disconnecting_a_send_observer_does_not_lose_commit_effects_or_race_shut
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn fatal_listener_failure_drains_real_headless_request() {
     use crate::{ipc::TestServer, owner_session::Prepared, protocol::ThreadCreateArgs};

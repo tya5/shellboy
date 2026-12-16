@@ -409,5 +409,6 @@ pub(super) fn submit_draft_tx(
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests;

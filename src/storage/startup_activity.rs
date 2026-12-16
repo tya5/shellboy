@@ -167,6 +167,7 @@ fn cache_misses(address: usize) -> Option<u64> {
         .and_then(|n| u64::try_from(n).ok())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

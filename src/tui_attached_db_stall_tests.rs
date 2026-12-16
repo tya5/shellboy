@@ -6,6 +6,10 @@ use shellboy_tui::ui::UiState;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::ReceiptStatus;
 use shellboy_tui::ui_update::UiUpdate;
+#[allow(
+    clippy::disallowed_types,
+    reason = "Supplies UI frame times; database stall and release are separately synchronized"
+)]
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -45,7 +49,13 @@ impl ForegroundGate {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies UI frame times; database stall and release are separately synchronized"
+)]
 async fn foreground_db_stall_keeps_submission_and_input_responsive() {
     for language in ["en", "ja"] {
         let (root, owner, control, server) = fixture_with_language(language).await;

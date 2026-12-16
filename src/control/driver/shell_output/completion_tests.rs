@@ -18,6 +18,7 @@ fn assert_facts(value: &Value, forced: bool, signal: Option<i32>, confirmed: boo
     assert_eq!(value["group_cleanup_confirmed"], json!(confirmed));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn actual_signal_and_forced_completion_survive_model_event_get_and_restart() {
     for forced in [false, true] {
@@ -115,6 +116,7 @@ async fn actual_signal_and_forced_completion_survive_model_event_get_and_restart
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unknown_legacy_facts_stay_unknown_and_mock_unconfirmed_cleanup_stays_false() {
     let (_root, owner, control, mut requests, server) = fixture().await;
@@ -270,6 +272,7 @@ async fn unknown_legacy_facts_stay_unknown_and_mock_unconfirmed_cleanup_stays_fa
     server.abort();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn repeated_or_late_completion_keeps_original_facts_and_one_event() {
     use super::super::preparation_tests::{close, fixture, ready};

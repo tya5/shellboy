@@ -375,6 +375,7 @@ fn migrate_attachment_sources(tx: &rusqlite::Transaction<'_>) -> Result<(), Stor
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[test]
 fn fresh_and_upgraded_status_return_the_same_pages() {
@@ -421,6 +422,7 @@ fn fresh_and_upgraded_status_return_the_same_pages() {
     assert_eq!(next, upgraded_next);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[test]
 fn upgrading_preserves_thread_status_membership_for_saved_shells() {
@@ -454,6 +456,7 @@ fn upgrading_preserves_thread_status_membership_for_saved_shells() {
     assert_eq!(page.items[0].id, "saved-shell");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod question_admission_migration_tests {
     use super::*;
@@ -967,6 +970,7 @@ mod question_admission_migration_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod activity_migration_tests {
     use super::*;
@@ -1466,6 +1470,7 @@ mod activity_migration_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod generated_summary_role_migration_tests {
     use super::run;
@@ -1896,6 +1901,7 @@ mod generated_summary_role_migration_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod schedule_migration_tests {
     use super::*;
@@ -1982,6 +1988,7 @@ mod schedule_migration_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod unified_attempt_purpose_tests {
     use super::*;
@@ -2103,6 +2110,7 @@ mod unified_attempt_purpose_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod thread_creation_migration_tests {
     use super::*;
@@ -2146,6 +2154,7 @@ mod thread_creation_migration_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod automatic_compaction_migration_tests {
     use super::*;

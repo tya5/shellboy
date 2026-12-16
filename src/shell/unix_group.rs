@@ -110,12 +110,18 @@ async fn cleanup_with(
     (!exists(pgid).unwrap_or(true), true)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{collections::VecDeque, io};
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Drives the synthetic signal and disappearance boundary on the paused Tokio clock"
+    )]
     async fn disappearance_at_grace_boundary_skips_delayed_kill() {
         let mut probes = VecDeque::from([true, false]);
         let mut signals = Vec::new();
@@ -138,6 +144,11 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Drives the synthetic signal and disappearance boundary on the paused Tokio clock"
+    )]
     async fn group_present_at_grace_boundary_is_killed_then_confirmed() {
         let mut probes = VecDeque::from([true, true, false]);
         let mut signals = Vec::new();
@@ -159,6 +170,11 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Drives the synthetic signal and disappearance boundary on the paused Tokio clock"
+    )]
     async fn permission_error_never_claims_group_disappearance() {
         let mut probes = 0;
         let mut signals = Vec::new();
@@ -184,6 +200,11 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Drives the synthetic signal and disappearance boundary on the paused Tokio clock"
+    )]
     async fn already_absent_group_does_not_receive_any_signal() {
         let outcome = cleanup_with(
             123,

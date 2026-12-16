@@ -21,6 +21,7 @@ impl Logical {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn sum(db: &Connection, sql: &str) -> Result<u64> {
     db.query_row(sql, [], |row| row.get::<_, i64>(0))
@@ -125,6 +126,7 @@ pub(super) fn physical_usage(directory: &Path) -> Result<Physical> {
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

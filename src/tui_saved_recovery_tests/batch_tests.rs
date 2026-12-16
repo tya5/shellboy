@@ -55,6 +55,7 @@ fn resume(db: &Connection, id: &str, second: &str, turn: Option<&str>) {
     db.execute("INSERT INTO node(id,kind,created_at,payload_json)VALUES(?1,'event','2099-01-01T00:00:00Z',?2)",params![id,json!({"event_id":id}).to_string()]).unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn fifty_eligible_events_share_saved_observation_evidence() {
     let db = fixture();
@@ -84,6 +85,7 @@ fn fifty_eligible_events_share_saved_observation_evidence() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn mixed_observations_match_reference_with_saved_turn_fallback_and_byte_caps() {
     let db = fixture();
@@ -138,6 +140,7 @@ fn mixed_observations_match_reference_with_saved_turn_fallback_and_byte_caps() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn empty_and_oversized_requests_return_no_rows() {
     let db = fixture();

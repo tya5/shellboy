@@ -4,6 +4,7 @@ use crate::{
 use shellboy_protocol::draft::ViewAnchor;
 use shellboy_tui::{ui::UiState, ui_action::UiAction, ui_update::UiUpdate};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn fresh_ui_restores_owner_draft_and_reading_anchor() {
     use crate::protocol::{DraftGetArgs, DraftSaveArgs, DraftState};
@@ -133,6 +134,7 @@ async fn fresh_ui_restores_owner_draft_and_reading_anchor() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn disconnected_paste_reports_one_refusal_and_one_settlement_per_action() {
     use crate::{
@@ -266,6 +268,7 @@ async fn disconnected_paste_reports_one_refusal_and_one_settlement_per_action() 
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn draft_list_pages_preserve_archive_scope_and_order() {
     use crate::protocol::{DraftListArgs, DraftListKind, DraftListPage, DraftRecord, ErrorCode};

@@ -7,6 +7,7 @@ fn len(value: &Value) -> u64 {
     serde_json::to_vec(value).unwrap().len() as u64
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn nested_labels_partition_every_byte_and_framing_is_other() {
     let wire = json!({"input":[{"text":"日本語\n\"","extra":[1,2]},{"text":"x"}],"stream":true});
@@ -34,6 +35,7 @@ fn nested_labels_partition_every_byte_and_framing_is_other() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn split_strings_charge_escaped_pieces_and_keep_separators_outside() {
     let (a, b) = ("sys \"q\"\n", "agents 日本");
@@ -55,6 +57,7 @@ fn split_strings_charge_escaped_pieces_and_keep_separators_outside() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn unresolved_or_duplicate_labels_are_unknown_not_guessed() {
     let wire = json!({"input":[1]});
@@ -71,6 +74,7 @@ fn unresolved_or_duplicate_labels_are_unknown_not_guessed() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn saved_values_round_trip_and_reject_inconsistent_documents() {
     let wire = json!({"a":"b"});
@@ -91,6 +95,7 @@ fn saved_values_round_trip_and_reject_inconsistent_documents() {
     assert_eq!(InputBytes::from_value(&Value::Null), None);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn history_items_are_classified_by_node_kind_then_shape() {
     let user = json!({"role":"user","content":"x"});
@@ -256,6 +261,7 @@ fn client(api: Api, caching: bool, role: ContextRole) -> HttpModelClient {
 
 /// Every dialect, with and without cache hints and role mapping: accounting
 /// leaves the body byte-identical, and the categories sum to its length.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn every_dialect_partitions_the_exact_sent_body() {
     let (request, tags) = conversation();
@@ -287,6 +293,7 @@ fn every_dialect_partitions_the_exact_sent_body() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn responses_counts_each_kept_item_and_drops_other_dialects_blocks() {
     let (request, tags) = conversation();
@@ -310,6 +317,7 @@ fn responses_counts_each_kept_item_and_drops_other_dialects_blocks() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn chat_splits_merged_assistant_messages_and_drops_reasoning() {
     let (request, tags) = conversation();
@@ -334,6 +342,7 @@ fn chat_splits_merged_assistant_messages_and_drops_reasoning() {
     assert_eq!(bytes.get(Category::ToolResult), len(tool) + 1);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn messages_moves_leading_system_and_keeps_each_source_where_it_lands() {
     let (request, tags) = conversation();
@@ -405,6 +414,7 @@ fn messages_moves_leading_system_and_keeps_each_source_where_it_lands() {
     assert!(on.get(Category::Other) > off.get(Category::Other));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn mismatched_tags_are_unknown() {
     let (request, mut tags) = conversation();

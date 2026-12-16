@@ -1033,12 +1033,15 @@ pub(crate) fn detect_palette(
     shellboy_tui::theme::Palette::from_capabilities(choice, no_color, rich)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod form_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod slash_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[test]
 fn motion_configuration_accepts_only_supported_modes_and_defaults_to_on() {
@@ -1051,15 +1054,19 @@ fn motion_configuration_accepts_only_supported_modes_and_defaults_to_on() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod draft_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod browser_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod locale_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod connection_tests;
 
@@ -1075,6 +1082,7 @@ fn activity_projection(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod error_policy_tests {
     use super::*;

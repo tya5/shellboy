@@ -891,6 +891,7 @@ pub(crate) fn consume_staged_captures(
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tool_snapshot_tests {
     use super::*;
@@ -1170,6 +1171,7 @@ mod tool_snapshot_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod stop_reason_review_tests {
     use super::*;
@@ -1198,5 +1200,6 @@ mod stop_reason_review_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod discovery_tests;

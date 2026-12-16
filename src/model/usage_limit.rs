@@ -3,6 +3,7 @@ use super::{ModelError, Value};
 use crate::shared::usage_limit::{LimitKind, UsageLimit};
 use chrono::{DateTime, Utc};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn parse(value: &Value, now: DateTime<Utc>) -> Option<UsageLimit> {
     parse_for_status(value, now, Some(429))
@@ -26,6 +27,7 @@ pub(crate) fn parse_for_status(
 /// Recognizes a bare JSON fact or a `litellm.RateLimitError` message that
 /// embeds one. LiteLLM may append diagnostic text after the embedded JSON,
 /// so only the first JSON value at a candidate brace is read.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn text(text: &str, now: DateTime<Utc>) -> Option<UsageLimit> {
     text_for_status(text, now, Some(429))
@@ -152,6 +154,7 @@ pub(crate) fn error(fact: UsageLimit) -> ModelError {
 }
 use chrono::Datelike;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

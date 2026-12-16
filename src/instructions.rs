@@ -134,6 +134,7 @@ impl LayerSource {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn static_layers(paths: &[PathBuf]) -> Vec<CaptureLayer> {
     paths
@@ -392,6 +393,7 @@ fn instruction_hint(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn saved_instruction_warnings_get_one_action_for_each_reason() {
     for (reason, action) in [
@@ -489,6 +491,7 @@ fn failed(message: &str) -> ApiError {
         .hint("Correct the path or access permissions and explicitly retry this Run")
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
@@ -865,6 +868,7 @@ pub(crate) fn latest_global_metadata(
         .map_or_else(Vec::new, |files| files.extra))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn released_bundle_compares_equal_until_a_file_changes() {
     let root = tempfile::tempdir().unwrap();
@@ -921,6 +925,7 @@ async fn released_bundle_compares_equal_until_a_file_changes() {
     assert!(before != edited.file_facts(path.into()));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn thread_details_project_the_latest_global_file_metadata_without_bodies() {
     let db = rusqlite::Connection::open_in_memory().unwrap();
@@ -964,6 +969,7 @@ async fn thread_details_project_the_latest_global_file_metadata_without_bodies()
     assert!(details.instruction_sources.is_none());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod extra_tests {
     use super::*;

@@ -1,3 +1,8 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "#703 production root; tests opt in to the timing restrictions"
+)]
 //! Shellboy native agent: typed operations, durable state and asynchronous workers.
 
 pub mod activity;
@@ -56,24 +61,34 @@ pub mod status;
 pub mod storage;
 pub mod thread_export;
 pub mod thread_import;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_attached_answer_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_attached_clipboard_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_attached_db_stall_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_attached_fixture;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_attached_management_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_attached_observation_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_attached_preview_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_attached_recall_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_attached_settings_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_attached_shutdown_tests;
 mod tui_catalogue_text;
@@ -84,24 +99,33 @@ mod tui_draft_image_transport;
 mod tui_form_commands;
 mod tui_host;
 mod tui_live_work;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_native_history_tests;
 mod tui_native_page;
 mod tui_program_status;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_saved_compaction_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_saved_message_metadata_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_saved_notice_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_saved_recovery_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_saved_tool_preview_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_saved_tools_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_saved_usage_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tui_saved_window_fixture;
 mod tui_standalone_forms;
@@ -122,15 +146,18 @@ pub mod usage_totals;
 #[path = "../tests/support/child_ready.rs"]
 pub(crate) mod child_ready;
 pub(crate) mod readback;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "../tests/support/streaming_provider.rs"]
 mod test_streaming_provider;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "../tests/support/watchdog.rs"]
 pub(crate) mod test_watchdog;
 pub(crate) mod thread_header;
 pub(crate) mod thread_observation;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod shared_ui_message_tests {
     use shellboy_protocol::startup::UiLanguage;
@@ -164,6 +191,7 @@ pub mod width_cache;
 
 pub(crate) mod stdin_facts;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod stdin_contract;
 

@@ -2,6 +2,7 @@
 use super::{invalid, now};
 use crate::control::wait::wakes::Key;
 use crate::control::{DriverSlot, EngineEvent, LiveShell, foreground::ForegroundReceiver};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 use crate::shell::OutputChunk;
 use crate::{
@@ -47,6 +48,7 @@ async fn event_batch(
     Some(batch)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 async fn output_batch(
     events: &mut tokio::sync::mpsc::Receiver<ShellEvent>,
@@ -467,6 +469,7 @@ async fn save_completion(
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod output_batch_tests {
     use super::*;
@@ -597,11 +600,14 @@ mod output_batch_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod completion_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod drain_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod live_marker_tests;

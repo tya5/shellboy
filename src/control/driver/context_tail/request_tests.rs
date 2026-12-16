@@ -124,6 +124,7 @@ async fn inspect_attempt(root: &std::path::Path, thread_id: String, id: String) 
     inspected["result"].clone()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn retry_reuses_tail_next_step_replaces_it_and_inspect_does_not_execute() {
     watchdog("context continuation and retry", async {
@@ -161,6 +162,7 @@ async fn retry_reuses_tail_next_step_replaces_it_and_inspect_does_not_execute() 
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn no_definitions_add_no_context_on_wire_or_inspection() {
     watchdog("context-free request inspection", async {
@@ -273,6 +275,7 @@ async fn gated_child(interrupt: bool) {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn timed_out_context_is_a_fact_and_the_request_proceeds() {
     watchdog("context deadline", gated_child(false))
@@ -280,6 +283,7 @@ async fn timed_out_context_is_a_fact_and_the_request_proceeds() {
         .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn interrupting_the_turn_reaps_context_before_admission() {
     watchdog("context interrupt", gated_child(true))
@@ -287,6 +291,7 @@ async fn interrupting_the_turn_reaps_context_before_admission() {
         .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn closed_turn_gate_cannot_create_a_native_context_process() {
     watchdog("interruption before context launch", async {
@@ -312,6 +317,7 @@ async fn closed_turn_gate_cannot_create_a_native_context_process() {
     .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn a_budget_that_only_fits_the_skip_fact_never_launches() {
     watchdog("context skip request", async {
@@ -354,6 +360,7 @@ async fn a_budget_that_only_fits_the_skip_fact_never_launches() {
     .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn expired_launch_admission_refuses_without_starting() {
     watchdog("expired context start gate", async {
@@ -393,6 +400,7 @@ async fn expired_launch_admission_refuses_without_starting() {
     .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn concurrent_context_commands_fill_a_equal_shares_in_definition_order() {
     watchdog("concurrent context commands and wire budget", async {
@@ -452,6 +460,7 @@ async fn concurrent_context_commands_fill_a_equal_shares_in_definition_order() {
     .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn context_list_resumes_in_definition_order_only_in_the_same_thread() {
     use crate::protocol::{
@@ -544,6 +553,7 @@ async fn context_list_resumes_in_definition_order_only_in_the_same_thread() {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn context_list_paginates_escaped_commands_at_the_response_frame_limit() {
     use crate::protocol::{Command, ContextListArgs, MAX_LIST_LIMIT, Request, encode_frame};

@@ -94,6 +94,7 @@ pub(crate) fn from_saved(raw: Option<&str>) -> MessageSender {
     sender
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

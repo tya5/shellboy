@@ -37,6 +37,7 @@ mod shrink;
 mod source;
 mod space_gc;
 mod split;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[cfg(test)]
 pub(crate) use space_gc::collect_inactive_spaces;
@@ -65,6 +66,7 @@ mod keys;
 mod observations;
 mod pause;
 pub(crate) use keys::IndexKeys;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use store::ensure_space;
 
@@ -1582,6 +1584,7 @@ impl IndexService {
         Ok(true)
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod idle_tests {
     use super::*;
@@ -1735,6 +1738,7 @@ mod idle_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod error_tests {
     use super::*;
@@ -1823,9 +1827,11 @@ mod error_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod saved_notification_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod worker_cleanup_tests;
 
@@ -1975,5 +1981,6 @@ mod display_pause_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod bootstrap_recovery_tests;

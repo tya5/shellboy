@@ -3,9 +3,11 @@
 use super::*;
 use futures_util::FutureExt;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod fault_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod spill_route_tests {
     use super::{SpillRoute, spill_route};
@@ -154,6 +156,7 @@ pub(in crate::control) struct BackgroundJob {
     task: tokio::task::JoinHandle<Result<ProactiveOutcome, ApiError>>,
 }
 impl BackgroundJob {
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(in crate::control) fn test_started(
         cancel: tokio_util::sync::CancellationToken,
@@ -264,6 +267,7 @@ fn terminal_attempt_outcome(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod terminal_projection_tests {
     use super::terminal_attempt_outcome;

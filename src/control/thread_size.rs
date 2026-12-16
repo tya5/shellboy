@@ -141,6 +141,7 @@ fn measure_rows(db: &Connection, thread: &str, sql: &str) -> rusqlite::Result<Th
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

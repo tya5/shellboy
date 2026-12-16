@@ -394,6 +394,7 @@ pub fn clear(path: &Path, connection: &str) -> Result<Outcome, ApiError> {
     write(path, &state, &doc, true, |_| Ok(()))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

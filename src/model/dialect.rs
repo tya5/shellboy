@@ -394,6 +394,7 @@ pub(crate) fn unavailable_features(api: Api) -> Vec<String> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

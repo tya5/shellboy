@@ -438,5 +438,6 @@ fn remove_if_present(path: &Path) -> Result<(), ApiError> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod tests;

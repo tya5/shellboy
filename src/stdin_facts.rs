@@ -26,6 +26,7 @@ pub(crate) fn read(
     db.query_row("SELECT CASE WHEN state IN ('exited','failed','stopped') THEN 0 WHEN json_type(shell_json,'$.stdin_open')='true' THEN 1 WHEN json_type(shell_json,'$.stdin_open')='false' THEN 0 END,CASE WHEN json_type(shell_json,'$.stdin_last_write_at')='text' THEN json_extract(shell_json,'$.stdin_last_write_at') END FROM shell_execution WHERE id=?1",[execution],|r|Ok((r.get(0)?,r.get(1)?)))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

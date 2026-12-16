@@ -30,6 +30,7 @@ fn apply(nodes: &mut [UiNode], facts: &ToolFacts) {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn repeated_call_ids_in_other_groups_cannot_replace_a_cancelled_calls_source() {
     let root = tempfile::tempdir().unwrap();
@@ -79,6 +80,7 @@ async fn repeated_call_ids_in_other_groups_cannot_replace_a_cancelled_calls_sour
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn call_and_background_result_share_current_exit_facts_and_failed_reads_clear_them() {
     let root = tempfile::tempdir().unwrap();
@@ -265,6 +267,7 @@ fn connection_fixture() -> rusqlite::Connection {
     db
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn preprojection_direct_nodes_are_exact_and_owned_facts_apply_by_node_identity() {
     let db = connection_fixture();
@@ -313,6 +316,7 @@ fn preprojection_direct_nodes_are_exact_and_owned_facts_apply_by_node_identity()
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn whole_response_candidate_range_is_bounded_and_uncertain_sources_stay_local() {
     let db = connection_fixture();
@@ -350,6 +354,7 @@ fn whole_response_candidate_range_is_bounded_and_uncertain_sources_stay_local() 
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn disjoint_tool_fact_sets_merge_without_repeating_node_call_identity() {
     let db = connection_fixture();
@@ -359,6 +364,7 @@ fn disjoint_tool_fact_sets_merge_without_repeating_node_call_identity() {
     assert_eq!(facts.sources().len(), 2);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn spilled_group_resolves_the_saved_call_through_its_source_results() {
     let root = tempfile::tempdir().unwrap();
@@ -468,6 +474,7 @@ mod identity_tests {
         )
         .await
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test]
     async fn saved_group_and_node_relations_resolve_repeated_calls_without_global_fallback() {
         let root = tempfile::tempdir().unwrap();

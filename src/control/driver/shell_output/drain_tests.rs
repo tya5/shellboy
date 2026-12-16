@@ -62,6 +62,7 @@ fn expected_state_for_incomplete_output(reason: &str) -> &'static str {
     if non_drain { "failed" } else { "exited" }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn incomplete_output_preserves_native_facts_and_cancels_unexecuted_calls() {
     let (root, owner, control, mut requests, server) =

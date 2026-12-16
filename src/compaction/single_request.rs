@@ -148,6 +148,7 @@ pub(super) fn half_input_prefix(
     half_prefix_weights(&weights, selected)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn half_prefix(snapshot: &Snapshot, selected: Range<usize>) -> Option<Range<usize>> {
     let weights = snapshot
@@ -195,6 +196,7 @@ pub(crate) struct AdoptionSize {
     pub(crate) exceeded_output_limit: bool,
 }
 /// Output cap is a request instruction, not a resend/quality gate.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn adoption_size(
     original: u64,
@@ -991,6 +993,7 @@ impl Trial {
             terminal: false,
         })
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn with_identity(original: Range<usize>, identity: FailureIdentity) -> Option<Self> {
         (!original.is_empty()).then_some(Self {
@@ -1057,6 +1060,7 @@ pub(super) fn remember_failure_qualified(
     remember_failure(tx, thread, region, observed, value)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn same_failed_range(
     db: &rusqlite::Connection,
@@ -1170,6 +1174,7 @@ fn latest_round_text(group: &Group) -> String {
     lines.join("\n")
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

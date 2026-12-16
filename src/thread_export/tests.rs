@@ -1,6 +1,7 @@
 use super::*;
 use std::future::ready;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn thread_export_trailer_counts_and_hashes_exact_written_lines() {
     let record = |kind, role, id| {
@@ -87,6 +88,7 @@ async fn thread_export_trailer_counts_and_hashes_exact_written_lines() {
     assert!(lines.next().is_none());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn thread_export_sink_failure_stops_before_reading_the_next_page() {
     let mut requests = Vec::new();
@@ -122,6 +124,7 @@ async fn thread_export_sink_failure_stops_before_reading_the_next_page() {
     assert_eq!(writes, 1);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn dropping_thread_export_leaves_destination_and_removes_temporary_file() {
     let directory = tempfile::tempdir().unwrap();
@@ -135,6 +138,7 @@ fn dropping_thread_export_leaves_destination_and_removes_temporary_file() {
     assert_eq!(std::fs::read(path).unwrap(), b"previous export");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(windows)]
 #[test]
 fn busy_export_destination_keeps_previous_contents_and_reports_sharing_conflict() {

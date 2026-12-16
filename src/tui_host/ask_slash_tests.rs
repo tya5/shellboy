@@ -4,6 +4,7 @@ use clap::Parser;
 use shellboy_protocol::thread_reply::ThreadDetails;
 use shellboy_tui::ui_action::UiAction;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn ask_slash_dispatches_the_cli_ask_command() {
     for input in [
@@ -33,6 +34,7 @@ async fn ask_slash_dispatches_the_cli_ask_command() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn ask_slash_refuses_send_flags_and_piped_input_without_dispatch() {
     for input in [
@@ -60,6 +62,7 @@ fn ask_slash_refuses_send_flags_and_piped_input_without_dispatch() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn thread_ask_slash_opens_one_duty_and_send_opens_none() {
     let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;

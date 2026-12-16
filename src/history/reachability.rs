@@ -264,6 +264,7 @@ fn searchable_full(db: &rusqlite::Connection, id: &str) -> rusqlite::Result<bool
     db.prepare_cached(&sql)?.query_row([id], |row| row.get(0))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -154,6 +154,7 @@ impl Fixture {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn old_wait_cursor_arguments_are_refused_over_ipc() {
     use crate::protocol::{read_frame, write_frame};
@@ -185,6 +186,7 @@ async fn old_wait_cursor_arguments_are_refused_over_ipc() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn parked_waits_leave_ordinary_and_stop_admission_available() {
     use crate::protocol::{
@@ -281,6 +283,7 @@ async fn parked_waits_leave_ordinary_and_stop_admission_available() {
     fixture.server.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(windows)]
 #[tokio::test]
 async fn refused_wait_frame_survives_native_pipe_close() {
@@ -354,6 +357,7 @@ async fn refused_wait_frame_survives_native_pipe_close() {
     assert!(incoming.try_recv().is_err());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn full_work_admission_does_not_block_status_or_stop_and_remains_bounded() {
     use crate::protocol::StatusArgs;
@@ -392,6 +396,7 @@ async fn full_work_admission_does_not_block_status_or_stop_and_remains_bounded()
     fixture.server.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn each_reserved_class_is_bounded_and_releases_only_its_own_capacity() {
     use crate::protocol::{ExecutionTarget, StatusArgs};
@@ -476,6 +481,7 @@ async fn each_reserved_class_is_bounded_and_releases_only_its_own_capacity() {
     fixture.server.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn memory_status_is_served_when_both_plain_status_permits_are_held() {
     use crate::protocol::StatusArgs;
@@ -541,6 +547,7 @@ async fn memory_status_is_served_when_both_plain_status_permits_are_held() {
     .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn resource_accept_error_recovers_without_losing_the_listener() {
     let mut fixture = Fixture::new();
@@ -567,6 +574,7 @@ async fn resource_accept_error_recovers_without_losing_the_listener() {
     assert!(!fixture.root.path().join("endpoint.json").exists());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn full_connection_set_defers_accept_until_a_connection_releases() {
     let mut fixture = Fixture::new();
@@ -594,6 +602,7 @@ async fn full_connection_set_defers_accept_until_a_connection_releases() {
     fixture.server.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn fatal_accept_failure_cleans_endpoint_notifies_once_and_preserves_accepted_work() {
     let mut fixture = Fixture::new();
@@ -654,6 +663,7 @@ async fn fatal_accept_failure_cleans_endpoint_notifies_once_and_preserves_accept
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cleanup_preserves_an_endpoint_replaced_by_another_instance() {
     let fixture = Fixture::new();
@@ -671,6 +681,7 @@ async fn cleanup_preserves_an_endpoint_replaced_by_another_instance() {
     assert_eq!(actual.instance_id, replacement.instance_id);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn shutdown_cancels_a_backoff_without_waiting_for_its_deadline() {
     let stop = CancellationToken::new();
@@ -688,6 +699,7 @@ async fn shutdown_cancels_a_backoff_without_waiting_for_its_deadline() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(start_paused = true)]
 async fn request_frame_timeout_releases_a_full_connection_slot_without_dispatch() {
     use crate::protocol::MAX_FRAME_BYTES;
@@ -735,6 +747,7 @@ async fn request_frame_timeout_releases_a_full_connection_slot_without_dispatch(
     fixture.server.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn disconnected_accepted_work_keeps_all_slots_until_consumer_completion() {
     let mut fixture = Fixture::new();
@@ -788,6 +801,7 @@ async fn disconnected_accepted_work_keeps_all_slots_until_consumer_completion() 
     fixture.server.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn permanent_listener_failure_stops_serve_and_retires_its_database() {
     use crate::{app::DataOwner, control::Control};
@@ -895,6 +909,7 @@ async fn permanent_listener_failure_stops_serve_and_retires_its_database() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn startup_failures_explain_the_phase_without_mutation_recovery_advice() {
     for reason in [
@@ -938,6 +953,7 @@ fn startup_failures_explain_the_phase_without_mutation_recovery_advice() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn shutdown_uses_existing_stop_reserve_without_expanding_any_budget() {
     let work = WorkAdmission::new();

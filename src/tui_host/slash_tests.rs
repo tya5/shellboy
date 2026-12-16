@@ -29,6 +29,7 @@ mod config;
 #[path = "scheduled_work_slash_tests.rs"]
 mod scheduled_work;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(unix)]
 #[test]
 fn native_slash_path_refuses_non_utf8_resolution_but_accepts_absolute_input() {

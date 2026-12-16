@@ -159,6 +159,7 @@ pub(crate) async fn text(
     .await?
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,6 +302,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_changed_source() {
@@ -433,6 +435,7 @@ async fn canonical_code_choices_read_past_a_page_but_never_copy_a_prefix_or_chan
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod worker_tests {
     use crate::tui_attached_fixture::{finish_bridge, fixture_with_language, run_injected_fixture};

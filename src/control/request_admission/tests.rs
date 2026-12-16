@@ -5,6 +5,7 @@ use std::{
     task::{Context, Wake, Waker},
 };
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn release_on_either_side_of_close_leaves_zero_or_wakes_the_drain() {
     let stop = CancellationToken::new();
@@ -27,6 +28,7 @@ fn release_on_either_side_of_close_leaves_zero_or_wakes_the_drain() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn second_check_refuses_close_between_checks_and_releases_both_counts() {
     let admission = RequestAdmission::new(Arc::new(Notify::new()));
@@ -46,6 +48,7 @@ fn second_check_refuses_close_between_checks_and_releases_both_counts() {
     assert_eq!(admission.context_count(), 0);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn context_drain_registers_and_guard_decrements_both_counts_before_waking() {
     enum Event {

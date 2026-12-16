@@ -63,6 +63,7 @@ pub fn write(data: &Path, identity: &str, width: u8) -> std::io::Result<()> {
     file.publish(&target)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

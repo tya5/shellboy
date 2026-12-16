@@ -19,6 +19,7 @@ mod disk;
 mod event_retention;
 mod history;
 mod usage;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) use disk::tests::force_free as force_free_for_test;
 pub use disk::{DiskState, disk_state};
@@ -232,6 +233,7 @@ fn storage_advisories(
     }
     advisories
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn storage_advisories_keep_logical_limit_and_disk_state_independent() {
     use crate::protocol::StorageAdvisoryReason::*;
@@ -1151,6 +1153,7 @@ impl GcService {
             Background::Deferred => Ok(Background::Deferred),
         }
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn subscribe_history_diagnostics(&self) -> watch::Receiver<Option<GcDiagnostics>> {
         self.history_diagnostics.subscribe()
@@ -1656,6 +1659,7 @@ fn sql_error(error: rusqlite::Error) -> ApiError {
     self::error(format!("collection database operation failed: {error}"))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::INDEX_SOURCES_PAGE;

@@ -126,6 +126,7 @@ pub(in crate::rag) fn file_ref(source: &str, relative: &str) -> String {
     format!("file:{}/{path}", component(source))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

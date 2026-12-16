@@ -311,5 +311,6 @@ impl Excerpt {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod request_tests;

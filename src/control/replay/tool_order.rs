@@ -224,6 +224,7 @@ pub(super) fn ordered_checked(frames: &[Arc<Frame>]) -> Result<Vec<Arc<Frame>>, 
     OrderingPlan::of(frames).order(frames)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

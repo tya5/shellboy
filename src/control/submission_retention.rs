@@ -63,6 +63,7 @@ pub(crate) fn collect_batch(db: &Connection) -> rusqlite::Result<usize> {
     Ok(removed)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

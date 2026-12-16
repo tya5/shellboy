@@ -413,6 +413,7 @@ fn add(draft: &mut DraftSnapshot, mut attachment: UiAttachment) {
     draft.attachments.push(attachment);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

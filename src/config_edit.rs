@@ -1966,6 +1966,7 @@ pub fn replace_file(temporary: &Path, target: &Path, _present: bool) -> std::io:
     std::fs::rename(temporary, target)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[test]
 fn config_projection_distinguishes_environment_declarations_from_secret_literals() {
@@ -1997,6 +1998,7 @@ TOKEN = { env = 'AKIA0123456789ABCDEF' }
     assert_eq!(shown["shell"]["env"]["TOKEN"], json!({"env":REDACTED}));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[test]
 fn config_projection_reads_literal_handler_argv_and_scrubs_credential_values() {

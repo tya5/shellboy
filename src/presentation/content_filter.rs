@@ -1,5 +1,6 @@
 //! Core adapters for localized content-filter presentation.
 use crate::{shared::content_filter::ContentFilterFacts, shared::startup::UiLanguage};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use render::unknown;
 use serde_json::Value;
@@ -37,6 +38,7 @@ pub fn details(facts: &ContentFilterFacts, language: UiLanguage) -> Vec<String> 
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,6 +78,7 @@ pub(crate) fn saved_facts(root: &Value) -> Option<ContentFilterFacts> {
     serde_json::from_value(error.details?.get("content_filter")?.clone()).ok()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod readback_tests {
     use super::*;
@@ -126,6 +129,7 @@ mod readback_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod summary_tests {
     use super::*;

@@ -1,5 +1,6 @@
 use super::*;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn inspection_prefix_uses_saved_numeric_tombstones_and_rejects_rewrites() {
     let mut db = Connection::open_in_memory().unwrap();

@@ -44,6 +44,7 @@ fn client(form: &OwnerInput) -> ClientOperation {
         _ => panic!("expected actual typed client operation"),
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn docs_read_forms_forward_every_source_filter() {
     for kind in [OpKind::DocsList, OpKind::DocsGet, OpKind::DocsSearch] {
@@ -61,6 +62,7 @@ fn docs_read_forms_forward_every_source_filter() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn registered_client_forms_build_their_operation_and_show_field_help() {
     let clients = OpKind::ALL
@@ -84,6 +86,7 @@ fn registered_client_forms_build_their_operation_and_show_field_help() {
         }
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn exec_preserves_owned_text_raw_relative_paths_and_all_new_thread_options() {
     let mut form = fixture(OpKind::Exec);
@@ -122,6 +125,7 @@ fn exec_preserves_owned_text_raw_relative_paths_and_all_new_thread_options() {
     set(&mut form, "max_repairs", "6");
     assert!(form.invocation(Path::new("/")).is_err());
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn rag_file_and_owned_inline_ingest_never_generate_unowned_stdin_or_silently_ignore_conflicts() {
     let mut form = fixture(OpKind::RagIngest);
@@ -158,6 +162,7 @@ fn rag_file_and_owned_inline_ingest_never_generate_unowned_stdin_or_silently_ign
     set(&mut form, "input_mode", "file");
     assert!(form.invocation(Path::new("/")).is_err());
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn rag_modes_exclusions_repeated_scopes_and_dry_run_effect_match_actual_arguments() {
     let mut add = fixture(OpKind::RagSourceAdd);
@@ -213,6 +218,7 @@ fn rag_modes_exclusions_repeated_scopes_and_dry_run_effect_match_actual_argument
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn oversized_owned_ingest_is_rejected_before_dispatch() {
     let mut form = fixture(OpKind::RagIngest);
@@ -222,6 +228,7 @@ fn oversized_owned_ingest_is_rejected_before_dispatch() {
     assert!(form.invocation(Path::new("/")).is_err());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn required_document_is_rejected_in_both_languages() {
     use shellboy_protocol::startup::UiLanguage;
@@ -236,6 +243,7 @@ fn required_document_is_rejected_in_both_languages() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn native_client_confirmation_distinguishes_mutating_and_read_only_forms() {
     use shellboy_protocol::startup::UiLanguage;

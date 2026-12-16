@@ -374,6 +374,7 @@ impl<'a> StatementObservation<'a> {
             )
         })
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn install_exhaustive_for_tests(connection: &'a mut Connection) -> Self {
         let mut observation = Self::install_using(connection, |db, context| unsafe {
@@ -518,10 +519,16 @@ fn safe_symbols(rendered: &str) -> Vec<String> {
         .collect()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies explicit samples on either side of the statement observation threshold"
+    )]
     fn overrun_captures_executing_statement_not_later_sql() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE thread(id TEXT PRIMARY KEY,deleted_at TEXT); INSERT INTO thread VALUES ('private-id',NULL)").unwrap();
@@ -672,6 +679,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies explicit samples on either side of the statement observation threshold"
+    )]
     fn failed_backtrace_capture_is_not_retried() {
         let started = std::time::Instant::now();
         let trace = SlowBacktrace::new(started, None);
@@ -683,6 +695,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies explicit samples on either side of the statement observation threshold"
+    )]
     fn backtrace_is_captured_once_after_threshold() {
         let started = std::time::Instant::now();
         let trace = SlowBacktrace::new(started, None);

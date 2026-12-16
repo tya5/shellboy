@@ -232,11 +232,13 @@ pub(super) async fn read(
     Ok(raw)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn prepare(raw: RawLiveWork) -> shellboy_tui::live_work_model::LiveWorkSnapshot {
     shellboy_tui::live_work_model::prepare_in(raw, crate::shared::startup::UiLanguage::Ja)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

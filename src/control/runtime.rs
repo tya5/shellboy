@@ -142,6 +142,7 @@ fn fit_storage_status(
     Ok(status)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[test]
 fn storage_status_shares_the_exact_envelope_budget_and_keeps_totals() {
@@ -1853,6 +1854,7 @@ impl Control {
         Ok((stop, eof, bound))
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) async fn reapply_shell_intent(
         &self,
@@ -1926,6 +1928,7 @@ impl Control {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod cancel_tests {
     use super::*;

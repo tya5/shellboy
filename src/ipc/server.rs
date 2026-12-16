@@ -100,6 +100,7 @@ pub(crate) fn is_independent_read(command: &Command) -> bool {
 }
 
 impl WorkAdmission {
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn new() -> Self {
         Self::with_refusals(Arc::default())
@@ -468,5 +469,6 @@ impl LocalServer {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) mod tests;

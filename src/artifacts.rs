@@ -532,5 +532,6 @@ pub(crate) fn copy_thread(
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests;

@@ -189,6 +189,7 @@ pub struct ReceiptPass {
     pub due_julian: Option<f64>,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) struct HistoryReadBoundary {
     pub operation_id: String,
@@ -3809,6 +3810,7 @@ pub fn message_details(connection: &Connection, id: &str) -> Result<MessageDetai
 }
 
 /// Test helper: the reply state the named-message read reports, if any.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn named_reply_state(db: &Connection, id: &str) -> Option<String> {
     message_details(db, id)
@@ -3820,6 +3822,7 @@ pub(crate) fn named_reply_state(db: &Connection, id: &str) -> Option<String> {
 }
 
 /// Test helper: reply state of the message that a receipt id carries.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn named_reply_state_of_receipt(db: &Connection, receipt: &str) -> Option<String> {
     let message: String = db
@@ -3834,6 +3837,7 @@ pub(crate) fn named_reply_state_of_receipt(db: &Connection, receipt: &str) -> Op
 
 /// Test helper: named-message reply state counts for the receipts matching a
 /// selector that does not itself read reply state.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn named_reply_counts(
     db: &Connection,
@@ -4706,6 +4710,7 @@ fn saved_operation(
     Ok(None)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod thread_list_plan_tests {
     use super::*;
@@ -4979,6 +4984,7 @@ mod thread_list_plan_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod activity_list_tests {
     use super::*;
@@ -5096,6 +5102,7 @@ mod activity_list_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod receipt_wait_tests {
     use super::*;
@@ -5663,6 +5670,7 @@ mod receipt_wait_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod agents_reference_tests {
     use super::*;
@@ -6518,6 +6526,7 @@ mod agents_reference_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod interrupted_message_assignment_tests {
     use super::*;
@@ -6587,6 +6596,7 @@ mod interrupted_message_assignment_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod draft_recovery_revision_tests {
     use super::*;
@@ -6697,6 +6707,7 @@ mod draft_recovery_revision_tests {
 
 /// V39 fixture: import its exact saved delivery and operation envelopes while
 /// using the ordinary writer for the unrelated Thread/Run/Turn setup.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) async fn legacy_now_fixture(store: &Store, request: &Request) -> Value {
     let mut next = request.clone();
@@ -6723,6 +6734,7 @@ pub(super) async fn legacy_now_fixture(store: &Store, request: &Request) -> Valu
     result
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod message_acknowledgement_state_tests {
     use super::*;
@@ -6923,6 +6935,7 @@ mod message_acknowledgement_state_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod thread_deletion_notification_tests {
     use super::*;
@@ -7160,6 +7173,7 @@ mod thread_deletion_notification_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod independent_run_notification_tests {
     use super::*;
@@ -7329,6 +7343,7 @@ mod independent_run_notification_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod browser_creation_notification_tests {
     use super::*;
@@ -7659,6 +7674,7 @@ fn open_inspection(path: &std::path::Path) -> Result<rusqlite::Connection> {
     Ok(db)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod inspection_isolation_tests {
     use super::*;
@@ -8241,6 +8257,7 @@ mod inspection_isolation_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod retry_tracking_diagnosis_287 {
     use super::*;

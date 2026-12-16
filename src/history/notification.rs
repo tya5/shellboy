@@ -104,6 +104,7 @@ pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
     serde_json::from_value(value).ok()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

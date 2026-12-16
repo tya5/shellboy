@@ -1,6 +1,7 @@
 use super::EngineEvent;
 use crate::protocol::{Command, Request, ThreadSetArgs};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn settings_effects_follow_commit_and_do_not_resume_recovery() {
     let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;

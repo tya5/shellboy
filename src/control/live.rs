@@ -1,5 +1,6 @@
 //! Live process/driver registrations, cancellation, and handle liveness.
 //! DB Run/Turn state remains authoritative; these maps contain owned handles.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use super::ForegroundRelease;
 use super::{DriverSlot, ForegroundSlot, LiveShell};
@@ -77,6 +78,7 @@ impl LiveRegistry {
     }
     /// The lookup, existing-slot notification and new-slot publication share one
     /// guard. Allocate driver resources only when no slot already owns Thread.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) async fn register_or_nudge_driver(
         &self,
@@ -418,11 +420,13 @@ impl LiveRegistry {
         }
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn test_drivers(&self) -> &Mutex<HashMap<String, DriverSlot>> {
         &self.drivers
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(all(test, unix))]
     pub(super) fn test_shells(&self) -> &Mutex<HashMap<String, LiveShell>> {
         &self.shells
@@ -503,6 +507,7 @@ impl LiveRegistry {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

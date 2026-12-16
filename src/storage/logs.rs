@@ -156,6 +156,7 @@ fn scan_error(path: &Path, error: io::Error) -> ApiError {
     .details(json!({"path": path.to_string_lossy(), "reason": error.to_string(), "os_error": error.raw_os_error()}))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

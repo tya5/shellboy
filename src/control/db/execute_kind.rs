@@ -15,6 +15,7 @@ macro_rules! named_jobs {
         pub(super) enum Kind { $($variant),+ }
 
         impl Kind {
+            #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
             #[cfg(test)] const ALL: &'static [Kind] = &[$(Kind::$variant),+];
             pub(super) fn of(command: &Command) -> Self {
                 match command {
@@ -27,6 +28,7 @@ macro_rules! named_jobs {
             db.call_with_requester(requester, move |connection| operation(connection)).await
         })+
 
+        #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
         #[cfg(test)]
         pub(super) async fn call<T, F>(db: &DbWorker, kind: Kind, operation: F) -> Result<T, StorageError>
         where T: Send + 'static, F: FnOnce(&mut Connection) -> Result<T, StorageError> + Send + 'static {
@@ -269,6 +271,7 @@ impl Kind {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

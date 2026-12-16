@@ -162,6 +162,7 @@ pub(crate) fn validate_positions(snapshot: &DraftSnapshot, limit: u64) -> Result
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

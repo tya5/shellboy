@@ -132,6 +132,7 @@ pub(crate) fn normalize_response(response: &mut Value) {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

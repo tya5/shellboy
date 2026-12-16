@@ -473,6 +473,7 @@ pub(in crate::compaction) fn preview_trim(
     Ok((projected, ids))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod turn_input_tests {
     use super::*;
@@ -511,6 +512,7 @@ mod turn_input_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod budget_tests {
     use super::*;

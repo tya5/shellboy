@@ -44,6 +44,7 @@ fn native(metrics: &mut Value) {
         };
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(any(target_os = "linux", test))]
 fn proc_kib(text: &str, key: &str) -> Option<u64> {
     let mut parts = text
@@ -125,6 +126,7 @@ pub(crate) fn json_retained_bytes(value: &Value) -> usize {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

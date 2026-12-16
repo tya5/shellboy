@@ -4,6 +4,7 @@ mod operation_result_schema;
 use super::model_fixture::{answer, fixture, incoming, rpc, start, tool};
 use super::*;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn starting_stop_and_eof_survive_the_real_driver_pre_spawn_boundary() {
     for eof in [false, true] {
@@ -130,6 +131,7 @@ async fn child_ready(
     assert_eq!(ready, *b"R");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stop_and_eof_during_real_spawn_registration_are_reapplied() {
     for eof in [false, true] {
@@ -201,6 +203,7 @@ async fn stop_and_eof_during_real_spawn_registration_are_reapplied() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn self_stop_during_registration_keeps_reply_grace_owned_until_shutdown_drain() {
     let (root, owner, control, mut requests, server) = fixture().await;
@@ -293,6 +296,7 @@ async fn self_stop_during_registration_keeps_reply_grace_owned_until_shutdown_dr
     server.abort();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_stop_reply_grace_remains_in_the_request_guard_and_freeze_releases_it() {
     let (_root, owner, control, mut requests, server) = fixture().await;
@@ -362,6 +366,7 @@ async fn run_stop_reply_grace_remains_in_the_request_guard_and_freeze_releases_i
     server.abort();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn starting_signal_acknowledges_saved_intent_without_a_live_handle() {
     let (_root, owner, control, _requests, server) = fixture().await;
@@ -416,6 +421,7 @@ async fn starting_signal_acknowledges_saved_intent_without_a_live_handle() {
     server.abort();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failed_grace_owner_does_not_swallow_another_saved_stop() {
     let (_root, owner, control, mut requests, server) = fixture().await;
@@ -520,6 +526,7 @@ async fn failed_grace_owner_does_not_swallow_another_saved_stop() {
     server.abort();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failed_self_stop_owner_does_not_preempt_another_saved_reply_grace() {
     let (_root, owner, control, mut requests, server) = fixture().await;
@@ -638,6 +645,7 @@ async fn failed_self_stop_owner_does_not_preempt_another_saved_reply_grace() {
     server.abort();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn saved_self_stop_replay_does_not_create_a_new_grace_owner_or_stop_effect() {
     let (_root, owner, control, _requests, server) = fixture().await;
@@ -738,6 +746,7 @@ async fn saved_self_stop_replay_does_not_create_a_new_grace_owner_or_stop_effect
     server.abort();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn largest_configured_reply_grace_preserves_library_bounds_and_remains_cancellable() {
     let root = tempfile::tempdir().unwrap();
@@ -766,6 +775,7 @@ async fn largest_configured_reply_grace_preserves_library_bounds_and_remains_can
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn initial_stdin_fact_is_committed_before_terminal_and_survives_readback() {
     let (_root, owner, control, mut requests, server) = fixture().await;
@@ -817,6 +827,7 @@ async fn initial_stdin_fact_is_committed_before_terminal_and_survives_readback()
     server.abort();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stdin_write_reply_and_eof_reply_observe_committed_owner_facts() {
     let (_root, owner, control, mut requests, server) = fixture().await;

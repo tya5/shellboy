@@ -119,6 +119,7 @@ pub(crate) fn save(db: &Connection, id: &str, payload: &Value) -> Result<(), rus
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +167,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod bounded_tests {
     use super::*;

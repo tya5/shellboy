@@ -1092,6 +1092,7 @@ pub(super) fn get(
     Ok(value)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod preparation_tests {
     use super::*;
@@ -1127,6 +1128,7 @@ mod preparation_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod fusion_tests {
     use super::*;

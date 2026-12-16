@@ -118,6 +118,7 @@ fn compact_record(payload: &str) -> Option<String> {
     Some(record.to_string())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

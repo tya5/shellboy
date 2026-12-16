@@ -14,6 +14,7 @@ use std::{
 };
 
 use crate::app::StartupRecovery;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "../tests/support/schema42_fixture.rs"]
 mod schema42_test_fixture;
@@ -43,6 +44,7 @@ pub(crate) fn decode_spill_override(
         )),
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod spill_override_decode_tests {
     use super::decode_spill_override;
@@ -90,14 +92,17 @@ mod dirty_units;
 mod unit_verify;
 mod vacuum;
 pub use vacuum::vacuum;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "storage/migration_startup_tests.rs"]
 mod migration_startup_tests;
 pub(crate) mod statement_observation;
 const CURRENT_SCHEMA: &str = include_str!(concat!(env!("SHELLBOY_SCHEMA_DIR"), "/current.sql"));
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) use schema42_test_fixture::{build_historical_schema, copy_schema_snapshot};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn historical_memory(version: usize) -> Connection {
     let mut db = Connection::open_in_memory().unwrap();
@@ -344,6 +349,7 @@ impl Lanes {
 /// kind in between. Bounded by the finite set of background call sites.
 type NoProgress = Arc<Mutex<HashMap<&'static str, u32>>>;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 async fn wait_for_activity(
     activity: &mut watch::Receiver<DbWorkerActivity>,
@@ -448,6 +454,7 @@ impl Drop for ActiveJobGuard {
 }
 
 /// Test-only record of (kind, counted steps, deferred) per background unit.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 type StepLog = Arc<Mutex<Vec<(&'static str, u64, bool)>>>;
 /// A kind is reported after this many consecutive deferrals. Every deferral
@@ -467,6 +474,7 @@ impl DiagnosticClock {
         let now = now + Duration::from_secs(self.offset_secs.load(Ordering::Acquire));
         now
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn advance(&self) {
         self.offset_secs
@@ -479,6 +487,7 @@ thread_local! {
     pub(crate) static INSPECTION_SNAPSHOT_STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) struct InspectionProgressProbe {
     pub kind: &'static str,
@@ -992,11 +1001,13 @@ impl DbWorker {
         })
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn thread_size_queued_probe(&self) -> &Mutex<Option<oneshot::Sender<()>>> {
         &self.shared.thread_size_queued
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn inspection_progress_probe(&self) -> &Mutex<Option<InspectionProgressProbe>> {
         &self.shared.inspection_progress_probe
@@ -1223,6 +1234,7 @@ impl DbWorker {
         &self.shared.path
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn advance_diagnostics_clock_for_test(&self) {
         self.shared.diagnostic_clock.advance();
@@ -1333,6 +1345,7 @@ impl DbWorker {
             .map(|_| (counters.vm_steps, counters.sample_all_profiles))
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn take_background_steps(&self) -> Vec<(&'static str, u64, bool)> {
         std::mem::take(&mut *self.shared.background_steps.lock().unwrap())
@@ -1539,6 +1552,7 @@ impl DbWorker {
     /// Once [`BACKGROUND_STEP_BUDGET`] is exceeded while a foreground job
     /// waits, SQLite is interrupted, nothing more commits, the open
     /// transaction rolls back and the result is [`Background::Deferred`].
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     async fn call_background<T, F>(&self, operation: F) -> Result<Background<T>, StorageError>
     where
@@ -2549,8 +2563,14 @@ impl Drop for StartupDbTrace<'_> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[tokio::test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies sampled observation times and fixed offsets to storage diagnostic or checkpoint fixtures"
+)]
 async fn startup_stage_database_transitions_remain_readable_before_ready() {
     use crate::app::{OwnerLock, startup_stage};
     use crate::shared::startup::StartupStage::*;
@@ -2933,6 +2953,7 @@ fn validate_ledger(connection: &Connection, version: i64) -> Result<(), StorageE
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod checkpoint_tests {
     use super::*;
@@ -3138,6 +3159,7 @@ mod checkpoint_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod schema_validation_tests {
     use super::*;
@@ -3159,6 +3181,7 @@ mod schema_validation_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod readback_migration_tests {
     use super::*;
@@ -3250,6 +3273,7 @@ mod readback_migration_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod thread_observation_migration_tests {
     #[tokio::test]
@@ -3274,11 +3298,17 @@ mod thread_observation_migration_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod slow_job_tests {
     use super::*;
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies sampled observation times and fixed offsets to storage diagnostic or checkpoint fixtures"
+    )]
     fn emission_limit_is_bounded_and_resets() {
         let start = Instant::now();
         let mut limit = SlowJobLimit {
@@ -3517,6 +3547,11 @@ mod slow_job_tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies sampled observation times and fixed offsets to storage diagnostic or checkpoint fixtures"
+    )]
     async fn inspection_active_event_is_emitted_once() {
         let root = tempfile::tempdir().unwrap();
         let diagnostics = crate::diagnostics::Diagnostics::start(
@@ -3574,6 +3609,11 @@ mod slow_job_tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies sampled observation times and fixed offsets to storage diagnostic or checkpoint fixtures"
+    )]
     async fn inspection_event_has_counters_and_never_logs_private_values() {
         let root = tempfile::tempdir().unwrap();
         let diagnostics = crate::diagnostics::Diagnostics::start(
@@ -3616,6 +3656,11 @@ mod slow_job_tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies sampled observation times and fixed offsets to storage diagnostic or checkpoint fixtures"
+    )]
     async fn slow_sql_with_embedded_message_does_not_reach_log() {
         let root = tempfile::tempdir().unwrap();
         let diagnostics = crate::diagnostics::Diagnostics::start(
@@ -3733,6 +3778,7 @@ mod slow_job_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod lane_budget_tests {
     use super::*;
@@ -4378,6 +4424,7 @@ mod lane_budget_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod integrity_policy_tests {
     use super::*;
@@ -4483,6 +4530,7 @@ mod integrity_policy_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "storage/selection_generation_tests.rs"]
 mod selection_generation_migration_tests;

@@ -79,6 +79,7 @@ fn set(form: &mut OwnerInput, name: &str, value: &str) {
         .unwrap()
         .value = value.into();
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn six_new_owner_forms_build_real_commands_and_preserve_optional_arguments() {
     let c = context();
@@ -108,6 +109,7 @@ fn six_new_owner_forms_build_real_commands_and_preserve_optional_arguments() {
     assert!(probe.command(&c.cwd).is_err());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn previously_missing_flags_have_typed_effects() {
     let c = context();
@@ -144,6 +146,7 @@ fn previously_missing_flags_have_typed_effects() {
     assert!(usage.command(&c.cwd).is_err());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn history_read_form_selects_one_display_position_like_the_cli() {
     let c = context();
@@ -180,6 +183,7 @@ fn history_read_form_selects_one_display_position_like_the_cli() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn all_compact_modes_use_existing_range_validation_and_effect_verbs() {
     let c = context();
@@ -233,6 +237,7 @@ fn all_compact_modes_use_existing_range_validation_and_effect_verbs() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn compact_summary_limits_match_new_main_and_reject_other_modes() {
     let c = context();
@@ -256,6 +261,7 @@ fn compact_summary_limits_match_new_main_and_reject_other_modes() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn readback_periods_memory_and_resumable_settlement_use_current_typed_args() {
     let c = context();
@@ -305,6 +311,7 @@ fn readback_periods_memory_and_resumable_settlement_use_current_typed_args() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn grouped_usage_form_preserves_catalogue_fields_optional_defaults_and_typed_values() {
     let context = Context::default();
@@ -336,6 +343,7 @@ fn grouped_usage_form_preserves_catalogue_fields_optional_defaults_and_typed_val
     assert!(args.thread_id.is_none());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn registered_owner_forms_have_fields_and_projected_metadata() {
     let context = context();
@@ -356,6 +364,7 @@ fn registered_owner_forms_have_fields_and_projected_metadata() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn retry_and_stop_target_the_current_run_not_a_past_reference() {
     let context = Context {
@@ -373,6 +382,7 @@ fn retry_and_stop_target_the_current_run_not_a_past_reference() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn search_form_has_explicit_optional_scope_and_typed_filters() {
     let context = Context {
@@ -395,6 +405,7 @@ fn search_form_has_explicit_optional_scope_and_typed_filters() {
     assert!(form.command(&context.cwd).is_err());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(unix)]
 #[test]
 fn form_paths_reject_non_utf8_base_without_changing_representable_absolute_targets() {
@@ -428,6 +439,7 @@ fn form_paths_reject_non_utf8_base_without_changing_representable_absolute_targe
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn agents_forms_preserve_relative_target_paths() {
     let context = Context {
@@ -447,6 +459,7 @@ fn agents_forms_preserve_relative_target_paths() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn title_form_distinguishes_keep_set_and_auto() {
     let context = Context::default();
@@ -466,6 +479,7 @@ fn title_form_distinguishes_keep_set_and_auto() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn parent_form_distinguishes_unchanged_detach_and_move() {
     let context = Context::default();
@@ -492,6 +506,7 @@ fn parent_form_distinguishes_unchanged_detach_and_move() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn every_operation_builds_its_independent_wire_contract_and_distinct_target_arguments() {
     use serde_json::json;
@@ -915,6 +930,7 @@ fn every_operation_builds_its_independent_wire_contract_and_distinct_target_argu
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn history_filters_and_delete_boolean_keep_the_public_contract() {
     let context = Context {
@@ -975,6 +991,7 @@ fn history_filters_and_delete_boolean_keep_the_public_contract() {
 #[path = "client_form_policy.rs"]
 mod client_form_policy;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn thread_list_form_projects_awaiting_help_and_bounds_the_typed_filter() {
     let cwd = Path::new("/");
@@ -1004,6 +1021,7 @@ fn thread_list_form_projects_awaiting_help_and_bounds_the_typed_filter() {
     assert!(form.command(cwd).is_err());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn missing_fields_are_rejected_but_a_blank_optional_connection_is_accepted() {
     let context = Context::default();
@@ -1020,6 +1038,7 @@ fn missing_fields_are_rejected_but_a_blank_optional_connection_is_accepted() {
     assert!(read.command(cwd).unwrap_err().contains("thread"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn operation_metadata_projects_real_list_markers_and_delete_warning() {
     let context = context();
@@ -1049,6 +1068,7 @@ fn operation_metadata_projects_real_list_markers_and_delete_warning() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn status_and_title_forms_reject_cleared_and_unknown_choices() {
     let context = context();

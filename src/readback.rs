@@ -149,5 +149,6 @@ pub(crate) fn register_shell_prefix(db: &Connection) -> Result<(), ApiError> {
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) mod tests;

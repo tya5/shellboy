@@ -1,6 +1,7 @@
 //! #226: compare observable adoption and terminal outcomes across fault boundaries.
 use super::*;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn active_summary_adoption_survives_a_later_storage_failure() {
     let (rejected, committed) =
@@ -34,6 +35,7 @@ async fn active_summary_adoption_survives_a_later_storage_failure() {
         "each fault was exercised in a distinct Run"
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn connection_target_percent_is_inherited_when_thread_is_unset() {
     direct_boundary_case(Fault::Storage, Scenario::ClosedSpill, None).await;
@@ -49,6 +51,7 @@ macro_rules! boundary_tests {
 }
 macro_rules! boundary_test {
     ($name:ident, $fault:expr, $scenario:expr) => {
+        #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn $name() {
             crate::test_watchdog::watchdog(
@@ -67,6 +70,7 @@ boundary_tests!(
     record_after_persistent_fault_active_spill,
     record_after_persistent_fault_active_summary
 );
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rejected_stage_fact_prevents_adoption() {
     record_boundaries(Fault::RejectFact).await;
@@ -181,6 +185,7 @@ async fn record_boundary(fault: Fault, scenario: Scenario) -> DirectBoundaryRece
 // below the threshold.
 macro_rules! record_site_test {
     ($name:ident, $active:expr) => {
+        #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn $name() {
             crate::test_watchdog::watchdog("uncalibrated site", async {
