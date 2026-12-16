@@ -345,6 +345,7 @@ type Job = Box<
             statement_observation::SlowBacktrace,
             &mut crate::compaction::WriterGcCoordinator,
             &CleanupLatch,
+            Option<i32>,
         ) -> JobOutcome
         + Send
         + 'static,
@@ -532,11 +533,6 @@ pub(crate) struct InspectionProgressProbe {
 #[cfg(test)]
 type InjectedSqliteErrors = Arc<Mutex<HashMap<&'static str, i32>>>;
 
-#[cfg(test)]
-thread_local! {
-    static INJECTED_SQLITE_ERROR: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
-}
-
 struct Shared {
     #[cfg(test)]
     injected_sqlite_errors: InjectedSqliteErrors,
@@ -604,7 +600,7 @@ impl GcRetirementWake {
     }
 }
 fn make_gc_retirement_job(id: crate::compaction::WriterJobId) -> Command {
-    let job: Job = Box::new(move |connection, _, _, writer_gc, _| {
+    let job: Job = Box::new(move |connection, _, _, writer_gc, _, _| {
         let _ = connection;
         let _ = writer_gc.process_lifecycle_event(id);
         JobOutcome::default()
@@ -784,7 +780,7 @@ impl DbWorker {
         id: crate::compaction::WriterJobId,
     ) -> Result<bool, StorageError> {
         let (tx, rx) = oneshot::channel();
-        let job: Job = Box::new(move |_, _, _, coordinator, _| {
+        let job: Job = Box::new(move |_, _, _, coordinator, _, _| {
             let _ = tx.send(Ok(coordinator.cancel_job(id)));
             JobOutcome::default()
         });
@@ -1842,7 +1838,7 @@ where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let (sender, receiver) = oneshot::channel();
-    let job: Job = Box::new(move |db, _, _slow, coordinator, cleanup| {
+    let job: Job = Box::new(move |db, _, _slow, coordinator, cleanup, _| {
         if !coordinator.can_install_capture() {
             let _ = sender.send(Ok(GcCaptureReply::Busy(operation, launch)));
             return JobOutcome::default();
@@ -1879,7 +1875,7 @@ fn make_gc_completion_job(
     failure: Option<crate::compaction::GcFailureMemory>,
 ) -> (Command, DbReply<crate::compaction::CompletionDisposition>) {
     let (sender, receiver) = oneshot::channel();
-    let job: Job = Box::new(move |db, _, _, coordinator, cleanup| {
+    let job: Job = Box::new(move |db, _, _, coordinator, cleanup, _| {
         let write = if result.is_err() && coordinator.failure_write_allowed(id) {
             failure.map(|failure| match db.transaction() {
                 Ok(tx) => match crate::compaction::remember_gc_failure_tx(&tx, &failure) {
@@ -1930,7 +1926,7 @@ where
         + 'static,
 {
     let (sender, receiver) = oneshot::channel();
-    let job: Job = Box::new(move |db, _, _, coordinator, cleanup| {
+    let job: Job = Box::new(move |db, _, _, coordinator, cleanup, _| {
         let mut result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let value = coordinator.adopt_ready_candidate(db, id, apply)?;
             publish(db, &value);
@@ -1972,7 +1968,7 @@ where
 {
     let (sender, receiver) = oneshot::channel();
     let job: Job = Box::new(
-        move |connection: &mut Connection, _, slow_backtrace, _, cleanup| {
+        move |connection: &mut Connection, _, slow_backtrace, _, cleanup, _fault| {
             let installed = connection
                 .progress_handler(
                     PROGRESS_GRANULARITY as std::ffi::c_int,
@@ -1984,7 +1980,7 @@ where
                 .is_ok();
             let mut result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 #[cfg(test)]
-                if let Some(code) = INJECTED_SQLITE_ERROR.take() {
+                if let Some(code) = _fault {
                     return Err(rusqlite::Error::SqliteFailure(
                         rusqlite::ffi::Error::new(code),
                         None,
@@ -2076,7 +2072,8 @@ where
               waiting: &Arc<AtomicUsize>,
               slow_backtrace,
               _,
-              cleanup| {
+              cleanup,
+              _| {
             let budget = Arc::new(StepBudget::default());
             let (handler_budget, hook_budget) = (budget.clone(), budget.clone());
             let waiting = waiting.clone();
@@ -2447,25 +2444,20 @@ fn run_worker(
                     active.requester = requester;
                 }
                 #[cfg(test)]
-                {
-                    let mut faults = state.injected_sqlite_errors.lock().unwrap();
-                    INJECTED_SQLITE_ERROR.set(
-                        faults
-                            .remove(kind)
-                            .or_else(|| requester.and_then(|key| faults.remove(key))),
-                    );
-                }
+                let fault = state
+                    .injected_sqlite_errors
+                    .lock()
+                    .unwrap()
+                    .remove(requester.unwrap_or(kind));
+                #[cfg(not(test))]
+                let fault = None;
                 let outcome = job(
                     observation.connection(),
                     &state.foreground_waiting,
                     slow_backtrace.clone(),
                     &mut state.gc_coordinator,
                     &state.cleanup_failure,
-                );
-                #[cfg(test)]
-                assert!(
-                    INJECTED_SQLITE_ERROR.take().is_none(),
-                    "job does not accept injected SQLite errors: {kind}"
+                    fault,
                 );
                 if state.cleanup_failure.borrow().is_some() {
                     // Queued jobs must never run on a connection with an unresolved transaction.
@@ -3632,13 +3624,26 @@ mod slow_job_tests {
         assert!(Arc::ptr_eq(&reply, &observed));
         let api = StorageError::CleanupRollback(reply).into_api_error();
         assert_eq!(api.sqlite_primary_code(), Some(rusqlite::ffi::SQLITE_AUTH));
-        assert!(api.message.contains("outcome is unresolved"));
-        assert!(api.scope_storage_operation().requires_storage_stop());
         assert!(matches!(
             db.call(|_| Ok(())).await,
             Err(StorageError::Closed)
         ));
         assert!(db.shutdown().await.is_err());
+    }
+
+    #[test]
+    fn cleanup_failure_cannot_be_scoped_by_sqlite_code() {
+        let code = rusqlite::ffi::SQLITE_FULL;
+        let fault = || rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+        let scoped = StorageError::Sqlite(fault())
+            .into_api_error()
+            .scope_storage_operation();
+        assert!(!scoped.requires_storage_stop());
+        let cleanup = StorageError::CleanupRollback(Arc::new(fault()));
+        assert!(!cleanup.is_operation_scoped());
+        let cleanup = cleanup.into_api_error().scope_storage_operation();
+        assert_eq!(cleanup.sqlite_primary_code(), Some(code));
+        assert!(cleanup.requires_storage_stop());
     }
 
     #[test]

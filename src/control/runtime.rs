@@ -189,6 +189,30 @@ tokio::task_local! {
     pub(super) static REAPPLY_OWNER_PENDING: std::rc::Rc<std::cell::Cell<bool>>;
 }
 
+/// Admission closes as soon as an unresolved stage fails; the receipt attempt
+/// still runs, and publishing the reply never reclassifies that result.
+enum RuntimeStorageDisposition {
+    Open,
+    Fatal,
+}
+
+impl RuntimeStorageDisposition {
+    async fn apply<T>(
+        &mut self,
+        control: &Control,
+        result: Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        if matches!(self, Self::Open)
+            && let Err(error) = &result
+            && error.requires_storage_stop()
+        {
+            *self = Self::Fatal;
+            control.fail_storage(error.sqlite_primary_code()).await;
+        }
+        result
+    }
+}
+
 impl Control {
     pub(super) async fn runtime_observation(
         self: &Arc<Self>,
@@ -339,13 +363,14 @@ impl Control {
                 } else {
                     reservation.await
                 };
+                let mut storage = RuntimeStorageDisposition::Open;
                 let result = match reservation {
                     Ok(db::RuntimeReservation::Saved(result)) => result,
                     Ok(db::RuntimeReservation::Pending) => Err(ApiError::new(
                         ErrorCode::InvalidState,
                         "This operation was accepted but its result is uncertain; inspect its receipt without replaying it",
                     )),
-                    Err(error) => Err(error),
+                    Err(error) => storage.apply(&control, Err(error)).await,
                     Ok(db::RuntimeReservation::New(_)) => {
                         // The pending receipt is durable before external work.
                         let target = control.settlement(&request.command, caller.as_ref()).await;
@@ -372,7 +397,9 @@ impl Control {
                                 | Command::ServiceRemove(_)
                                 | Command::ServiceStop(_)
                         ) {
-                            super::schedule::delete(&control, request).await
+                            storage
+                                .apply(&control, super::schedule::delete(&control, request).await)
+                                .await
                         } else {
                             let cancellable = request.command.runtime_cancellable();
                             let observes = observation.is_some();
@@ -396,12 +423,12 @@ impl Control {
                             {
                                 operation.observation_cancel = ObservationCancel::Ended;
                             }
-                            if let Err(error) = &result
-                                && error.requires_storage_stop()
-                                && !(observes && error.is_scopable_sqlite())
-                            {
-                                control.fail_storage(error.sqlite_primary_code()).await;
-                            }
+                            let result = if observes {
+                                result.map_err(ApiError::scope_storage_operation)
+                            } else {
+                                result
+                            };
+                            let result = storage.apply(&control, result).await;
                             // Pure read results can exceed the frame; store an explicit
                             // bound error rather than an untransportable success. Runtime
                             // mutation builders have certified bounded acknowledgments.
@@ -414,25 +441,12 @@ impl Control {
                                 .finalize_runtime(operation_id.clone(), result.clone())
                                 .await
                             {
-                                Ok(()) if observes => {
-                                    result.map_err(ApiError::scope_storage_operation)
-                                }
                                 Ok(()) => result,
-                                Err(error) => {
-                                    if error.is_storage_failure() {
-                                        control.fail_storage(error.sqlite_primary_code()).await;
-                                    }
-                                    Err(error)
-                                }
+                                Err(error) => storage.apply(&control, Err(error)).await,
                             }
                         }
                     }
                 };
-                if let Err(error) = &result
-                    && error.requires_storage_stop()
-                {
-                    control.fail_storage(error.sqlite_primary_code()).await;
-                }
                 let stop_self = owns_stop && result.is_ok();
                 let _ = send.send(Some(result));
                 if stop_self {

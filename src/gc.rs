@@ -152,6 +152,13 @@ pub struct CollectionReport {
     #[serde(skip)]
     pub(crate) reply_wake_threads: Vec<String>,
 }
+#[derive(Default)]
+pub(crate) struct MaintenancePass {
+    pub(crate) report: CollectionReport,
+    pub(crate) deadline_updates: Vec<(Work, Option<DateTime<Utc>>)>,
+    pub(crate) scoped_failures: Vec<Option<i32>>,
+}
+
 impl CollectionReport {
     fn defer(&mut self, work: Work) {
         self.deferred = true;
@@ -510,34 +517,93 @@ impl GcService {
         };
         self.raw_cursor.lock().expect("raw cursor").rescan = true;
         let mut hold = self.hold().await;
-        self.collect_held(&mut hold, works, at).await
+        self.collect_held(&mut hold, |work| works.contains(&work), at, None)
+            .await
     }
-    /// Maintenance requester: only the signalled kinds (storage design #171).
+    /// A caller requesting explicit kinds receives the first failure.
     pub async fn collect_kinds(&self, set: WorkSet, at: DateTime<Utc>) -> Result<CollectionReport> {
-        let works: Vec<Work> = GC_WORK.into_iter().filter(|w| set.contains(*w)).collect();
         let mut hold = self.hold().await;
-        self.collect_held(&mut hold, &works, at).await
+        self.collect_held(&mut hold, |work| set.contains(work), at, None)
+            .await
     }
+
+    /// Maintenance stops on fatal storage errors but keeps successful work from
+    /// other kinds when one pass aborts safely.
+    pub(crate) async fn maintain(
+        &self,
+        set: WorkSet,
+        at: DateTime<Utc>,
+    ) -> Result<MaintenancePass> {
+        let mut pass = MaintenancePass::default();
+        if set.intersects(GC_SET) {
+            let mut hold = self.hold().await;
+            pass.report = self
+                .collect_held(&mut hold, |work| set.contains(work), at, Some(&mut pass))
+                .await?;
+        }
+        Ok(pass)
+    }
+
     async fn collect_held(
         &self,
         hold: &mut GcHold<'_>,
-        works: &[Work],
+        has: impl Fn(Work) -> bool,
         at: DateTime<Utc>,
+        mut maintenance: Option<&mut MaintenancePass>,
     ) -> Result<CollectionReport> {
-        let requester = &mut *hold.0;
         let mut report = CollectionReport::default();
-        let has = |work| works.contains(&work);
-        if has(Work::Pins) {
-            self.reconcile_pins(requester, &mut report).await?;
+        let signals = self.database.signals();
+        let mut overflow =
+            signals.claim_ended_runs_overflow(has(Work::EndedRuns) || has(Work::EventBacklog));
+        for work in GC_WORK {
+            if !has(work) && !(work == Work::EventBacklog && overflow.pending) {
+                continue;
+            }
+            let result = self.collect_kind(&mut hold.0, work, at, &mut report).await;
+            if work == Work::EventBacklog && result.is_ok() && !report.deferred_kinds.contains(work)
+            {
+                overflow.pending = false;
+            }
+            let due = match result {
+                Ok(()) => match work {
+                    Work::Raw => report.raw_due,
+                    Work::Managed => report.managed_due,
+                    _ => continue,
+                },
+                Err(error) => match maintenance.as_deref_mut() {
+                    Some(pass) if error.is_scopable_sqlite() => {
+                        pass.scoped_failures.push(error.sqlite_primary_code());
+                        None
+                    }
+                    Some(_) if !error.is_storage_failure() => continue,
+                    _ => return Err(error),
+                },
+            };
+            if let Some(pass) = maintenance.as_deref_mut() {
+                pass.deadline_updates.push((work, due));
+            }
         }
-        if has(Work::Raw) {
-            self.collect_raw(requester, at, &mut report).await?;
-        }
-        if has(Work::RawMarkers) {
-            self.collect_raw_markers(requester, &mut report).await?;
-        }
-        if has(Work::Drafts) {
-            loop {
+        Ok(report)
+    }
+
+    async fn collect_kind(
+        &self,
+        requester: &mut BackgroundRequester,
+        work: Work,
+        at: DateTime<Utc>,
+        report: &mut CollectionReport,
+    ) -> Result<()> {
+        match work {
+            Work::Pins => {
+                self.reconcile_pins(requester, report).await?;
+            }
+            Work::Raw => {
+                self.collect_raw(requester, at, report).await?;
+            }
+            Work::RawMarkers => {
+                self.collect_raw_markers(requester, report).await?;
+            }
+            Work::Drafts => loop {
                 let unit = requester
                     .unit(UNIT, |db, _| {
                         let tx = db.transaction()?;
@@ -555,16 +621,14 @@ impl GcService {
                 if removed < BATCH as u64 {
                     break;
                 }
+            },
+            Work::EndedRuns => {
+                self.collect_ended_runs(requester, report).await?;
             }
-        }
-        if has(Work::EndedRuns) {
-            self.collect_ended_runs(requester, &mut report).await?;
-        }
-        if has(Work::EventBacklog) {
-            self.collect_event_backlog(requester, &mut report).await?;
-        }
-        if has(Work::History) {
-            match self.start_history_held(requester).await? {
+            Work::EventBacklog => {
+                self.collect_event_backlog(requester, report).await?;
+            }
+            Work::History => match self.start_history_held(requester).await? {
                 Background::Deferred => report.defer(Work::History),
                 Background::Done(None) => {}
                 Background::Done(Some(job)) => {
@@ -580,159 +644,160 @@ impl GcService {
                         }
                     }
                 }
-            }
-        }
-        if has(Work::SummaryCache) {
-            let mut after = String::from("summary.part.");
-            loop {
-                let cursor = after.clone();
-                let unit = requester
-                    .unit(UNIT, move |db, limit| {
-                        let tx = db.transaction()?;
-                        // A successful part is reusable only for exact source revisions.
-                        // Once any source was explicitly deletion-GC'd it cannot match.
-                        let rows = tx
-                            .prepare(SUMMARY_PAGE)?
-                            .query_map(params![cursor, limit.get()], |r| {
-                                Ok((
-                                    r.get::<_, String>(0)?,
-                                    r.get::<_, i64>(1)? as u64,
-                                    r.get::<_, bool>(2)?,
-                                ))
-                            })?
-                            .collect::<rusqlite::Result<Vec<_>>>()?;
-                        let mut collected = (0u64, 0u64);
-                        for (key, bytes, stale) in &rows {
-                            if *stale {
-                                tx.execute("DELETE FROM app_meta WHERE key=?1", [key])?;
-                                collected.0 += 1;
-                                collected.1 += bytes;
+            },
+            Work::SummaryCache => {
+                let mut after = String::from("summary.part.");
+                loop {
+                    let cursor = after.clone();
+                    let unit = requester
+                        .unit(UNIT, move |db, limit| {
+                            let tx = db.transaction()?;
+                            // A successful part is reusable only for exact source revisions.
+                            // Once any source was explicitly deletion-GC'd it cannot match.
+                            let rows = tx
+                                .prepare(SUMMARY_PAGE)?
+                                .query_map(params![cursor, limit.get()], |r| {
+                                    Ok((
+                                        r.get::<_, String>(0)?,
+                                        r.get::<_, i64>(1)? as u64,
+                                        r.get::<_, bool>(2)?,
+                                    ))
+                                })?
+                                .collect::<rusqlite::Result<Vec<_>>>()?;
+                            let mut collected = (0u64, 0u64);
+                            for (key, bytes, stale) in &rows {
+                                if *stale {
+                                    tx.execute("DELETE FROM app_meta WHERE key=?1", [key])?;
+                                    collected.0 += 1;
+                                    collected.1 += bytes;
+                                }
                             }
-                        }
-                        tx.commit()?;
-                        let last = (rows.len() == limit.rows())
-                            .then(|| rows.last().map(|r| r.0.clone()))
-                            .flatten();
-                        Ok((collected, last))
-                    })
-                    .await
-                    .map_err(crate::app::storage_error)?;
-                let Background::Done(((count, bytes), last)) = unit else {
-                    report.defer(Work::SummaryCache);
-                    break;
-                };
-                report.summary_cache_parts_collected += count;
-                report.summary_cache_bytes_collected += bytes;
-                match last {
-                    Some(last) => after = last,
-                    None => break,
+                            tx.commit()?;
+                            let last = (rows.len() == limit.rows())
+                                .then(|| rows.last().map(|r| r.0.clone()))
+                                .flatten();
+                            Ok((collected, last))
+                        })
+                        .await
+                        .map_err(crate::app::storage_error)?;
+                    let Background::Done(((count, bytes), last)) = unit else {
+                        report.defer(Work::SummaryCache);
+                        break;
+                    };
+                    report.summary_cache_parts_collected += count;
+                    report.summary_cache_bytes_collected += bytes;
+                    match last {
+                        Some(last) => after = last,
+                        None => break,
+                    }
                 }
             }
-        }
-        if has(Work::IndexSources) {
-            let mut after = String::new();
-            loop {
-                let cursor = after.clone();
-                let unit = requester
-                    .unit(UNIT, move |db, limit| {
-                        let tx = db.transaction()?;
-                        let rows = tx
-                            .prepare(INDEX_SOURCES_PAGE)?
-                            .query_map(params![cursor, limit.get()], |row| {
-                                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
-                            })?
-                            .collect::<rusqlite::Result<Vec<_>>>()?;
-                        let mut removed = 0u64;
-                        for (node, owns) in &rows {
-                            if !owns {
-                                continue;
+            Work::IndexSources => {
+                let mut after = String::new();
+                loop {
+                    let cursor = after.clone();
+                    let unit = requester
+                        .unit(UNIT, move |db, limit| {
+                            let tx = db.transaction()?;
+                            let rows = tx
+                                .prepare(INDEX_SOURCES_PAGE)?
+                                .query_map(params![cursor, limit.get()], |row| {
+                                    Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+                                })?
+                                .collect::<rusqlite::Result<Vec<_>>>()?;
+                            let mut removed = 0u64;
+                            for (node, owns) in &rows {
+                                if !owns {
+                                    continue;
+                                }
+                                match crate::index::retire_index_source_tx(&tx, node, false) {
+                                    Ok(changed) => removed += u64::from(changed != 0),
+                                    Err(error) => return Ok(Err(error)),
+                                }
                             }
-                            match crate::index::retire_index_source_tx(&tx, node, false) {
-                                Ok(changed) => removed += u64::from(changed != 0),
-                                Err(error) => return Ok(Err(error)),
-                            }
-                        }
-                        tx.commit()?;
-                        let last = (rows.len() == limit.rows())
-                            .then(|| rows.last().map(|r| r.0.clone()))
-                            .flatten();
-                        Ok(Ok((removed, last)))
-                    })
-                    .await
-                    .map_err(crate::app::storage_error)?;
-                let Background::Done(outcome) = unit else {
-                    report.defer(Work::IndexSources);
-                    break;
-                };
-                let (removed, last) = outcome?;
-                report.index_sources_collected += removed;
-                match last {
-                    Some(last) => after = last,
-                    None => break,
+                            tx.commit()?;
+                            let last = (rows.len() == limit.rows())
+                                .then(|| rows.last().map(|r| r.0.clone()))
+                                .flatten();
+                            Ok(Ok((removed, last)))
+                        })
+                        .await
+                        .map_err(crate::app::storage_error)?;
+                    let Background::Done(outcome) = unit else {
+                        report.defer(Work::IndexSources);
+                        break;
+                    };
+                    let (removed, last) = outcome?;
+                    report.index_sources_collected += removed;
+                    match last {
+                        Some(last) => after = last,
+                        None => break,
+                    }
                 }
             }
-        }
-        if has(Work::InactiveSpaces) {
-            let mut after = String::new();
-            let mut limit = SPACE_UNIT;
-            loop {
-                let cursor = after.clone();
-                let unit = requester
-                    .unit(limit, move |db, limit| {
-                        let mut cursor = cursor;
-                        let (removed, more) =
-                            crate::index::reclaim_step(db, limit.get(), &mut cursor)?;
-                        Ok((removed, more, cursor))
-                    })
-                    .await
-                    .map_err(crate::app::storage_error)?;
-                match unit {
-                    Background::Done((removed, more, cursor)) => {
-                        after = cursor;
-                        report.inactive_index_spaces_collected += removed;
-                        if !more {
+            Work::InactiveSpaces => {
+                let mut after = String::new();
+                let mut limit = SPACE_UNIT;
+                loop {
+                    let cursor = after.clone();
+                    let unit = requester
+                        .unit(limit, move |db, limit| {
+                            let mut cursor = cursor;
+                            let (removed, more) =
+                                crate::index::reclaim_step(db, limit.get(), &mut cursor)?;
+                            Ok((removed, more, cursor))
+                        })
+                        .await
+                        .map_err(crate::app::storage_error)?;
+                    match unit {
+                        Background::Done((removed, more, cursor)) => {
+                            after = cursor;
+                            report.inactive_index_spaces_collected += removed;
+                            if !more {
+                                break;
+                            }
+                        }
+                        Background::Deferred if limit.get() > 1 => {
+                            limit = NonZeroU32::new(limit.get() / 2).expect("nonzero half");
+                        }
+                        Background::Deferred => {
+                            report.defer(Work::InactiveSpaces);
                             break;
                         }
                     }
-                    Background::Deferred if limit.get() > 1 => {
-                        limit = NonZeroU32::new(limit.get() / 2).expect("nonzero half");
-                    }
-                    Background::Deferred => {
-                        report.defer(Work::InactiveSpaces);
-                        break;
-                    }
                 }
             }
-        }
-        if has(Work::Managed) {
-            let managed = self
-                .attachments
-                .collect_managed_observed(at, self.change_clock.get().cloned())
-                .await?;
-            if managed.deferred {
-                report.defer(Work::Managed);
+            Work::Managed => {
+                let managed = self
+                    .attachments
+                    .collect_managed_observed(at, self.change_clock.get().cloned())
+                    .await?;
+                if managed.deferred {
+                    report.defer(Work::Managed);
+                }
+                report.managed_due = managed.next_due;
+                report.managed_deleted_count = managed.deleted.len() as u64;
+                report.managed_failure_count = managed.failed.len() as u64;
+                report.managed_details_truncated =
+                    managed.deleted.len() > 128 || managed.failed.len() > 128;
+                report.managed_deleted = managed.deleted.into_iter().take(128).collect();
+                report.managed_failures = managed
+                    .failed
+                    .into_iter()
+                    .take(128)
+                    .map(|(id, reason)| {
+                        let bounded: String = reason.chars().take(512).collect();
+                        if bounded.len() < reason.len() {
+                            report.managed_details_truncated = true;
+                        }
+                        (id, bounded)
+                    })
+                    .collect();
+                report.managed_protected_bytes = managed.protected_bytes;
             }
-            report.managed_due = managed.next_due;
-            report.managed_deleted_count = managed.deleted.len() as u64;
-            report.managed_failure_count = managed.failed.len() as u64;
-            report.managed_details_truncated =
-                managed.deleted.len() > 128 || managed.failed.len() > 128;
-            report.managed_deleted = managed.deleted.into_iter().take(128).collect();
-            report.managed_failures = managed
-                .failed
-                .into_iter()
-                .take(128)
-                .map(|(id, reason)| {
-                    let bounded: String = reason.chars().take(512).collect();
-                    if bounded.len() < reason.len() {
-                        report.managed_details_truncated = true;
-                    }
-                    (id, bounded)
-                })
-                .collect();
-            report.managed_protected_bytes = managed.protected_bytes;
+            _ => unreachable!("not a GC kind"),
         }
-        Ok(report)
+        Ok(())
     }
     /// Targeted retention (#170) for each ended Run queued by `run_ended`:
     /// only that Run's pending deliveries and shell events, by index seek.
@@ -1292,7 +1357,7 @@ impl GcService {
 pub struct GcHold<'a>(tokio::sync::MutexGuard<'a, BackgroundRequester>);
 
 /// Garbage-collection kinds, in the order one pass runs them.
-pub(crate) const GC_WORK: [Work; 11] = [
+const GC_WORK: [Work; 11] = [
     Work::Pins,
     Work::Raw,
     Work::RawMarkers,
@@ -1305,6 +1370,7 @@ pub(crate) const GC_WORK: [Work; 11] = [
     Work::InactiveSpaces,
     Work::Managed,
 ];
+const GC_SET: WorkSet = WorkSet::from_works(&GC_WORK);
 const UNIT: NonZeroU32 = NonZeroU32::new(BATCH as u32).unwrap();
 const ONE_ROW: NonZeroU32 = NonZeroU32::new(1).unwrap();
 const SPACE_UNIT: NonZeroU32 = NonZeroU32::new(32).unwrap();

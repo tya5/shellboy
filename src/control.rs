@@ -500,57 +500,39 @@ async fn maintenance_loop(
                 }
             }
             drop(strong);
-            for work in crate::gc::GC_WORK
-                .into_iter()
-                .filter(|work| set.contains(*work))
-            {
-                let mut kind = crate::maintenance::WorkSet::default();
-                kind.insert(work);
-                let result = tokio::select! {
-                    biased;
-                    _ = stop.cancelled() => return,
-                    result = gc.collect_kinds(kind, chrono::Utc::now()) => result,
-                };
-                match result {
-                    Err(error) if error.is_scopable_sqlite() => {
-                        deadlines.remove(&(work as u32));
-                        if let Some(owner) = control.upgrade() {
-                            owner.diagnostics.record_storage_error(
-                                DiagnosticEvent::ProactiveGcStorageFailed,
-                                error.sqlite_primary_code(),
-                            );
-                        }
-                    }
-                    Err(error) if error.is_storage_failure() => {
-                        if let Some(owner) = control.upgrade() {
-                            owner.fail_storage(error.sqlite_primary_code()).await;
-                        }
-                        return;
-                    }
-                    Ok(report) => {
-                        for thread in report.reply_wake_threads {
-                            let Some(owner) = control.upgrade() else {
-                                return;
-                            };
-                            owner.notify_thread_changed(&thread, false);
-                            owner.kick_quiet(thread).await;
-                        }
-                        signals.restore(report.deferred_kinds);
-                        let due = match work {
-                            Work::Raw => report.raw_due,
-                            Work::Managed => report.managed_due,
-                            _ => continue,
-                        };
-                        if let Some(due) = due {
-                            deadlines.insert(
-                                work as u32,
-                                tokio::time::Instant::now() + crate::maintenance::until(due),
-                            );
-                        } else {
-                            deadlines.remove(&(work as u32));
-                        }
-                    }
-                    Err(_) => {}
+            let result = tokio::select! {
+                biased;
+                _ = stop.cancelled() => return,
+                result = gc.maintain(set, chrono::Utc::now()) => result,
+            };
+            let Some(owner) = control.upgrade() else {
+                return;
+            };
+            let pass = match result {
+                Ok(pass) => pass,
+                Err(error) => {
+                    owner.fail_storage(error.sqlite_primary_code()).await;
+                    return;
+                }
+            };
+            for code in pass.scoped_failures {
+                owner
+                    .diagnostics
+                    .record_storage_error(DiagnosticEvent::ProactiveGcStorageFailed, code);
+            }
+            for thread in pass.report.reply_wake_threads {
+                owner.notify_thread_changed(&thread, false);
+                owner.kick_quiet(thread).await;
+            }
+            signals.restore(pass.report.deferred_kinds);
+            for (work, due) in pass.deadline_updates {
+                if let Some(due) = due {
+                    deadlines.insert(
+                        work as u32,
+                        tokio::time::Instant::now() + crate::maintenance::until(due),
+                    );
+                } else {
+                    deadlines.remove(&(work as u32));
                 }
             }
             continue;
@@ -2043,7 +2025,9 @@ impl Control {
             Some(error) => error.sqlite_primary_code(),
             None => sqlite_primary_code,
         };
-        let _ = self.storage_failure.set(sqlite_primary_code);
+        if self.storage_failure.set(sqlite_primary_code).is_err() {
+            return;
+        }
         self.diagnostics
             .record_database_failure(sqlite_primary_code);
         self.begin_shutdown();
