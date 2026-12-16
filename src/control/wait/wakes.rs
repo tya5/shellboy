@@ -69,7 +69,8 @@ struct Cursor {
     history_threads: Vec<String>,
     outputs_threads: Vec<String>,
     retention_proof: Option<u64>,
-    outputs: HashMap<String, (u64, Arc<OutputsChange>)>,
+    outputs: HashMap<String, (u64, usize, Arc<OutputsChange>)>,
+    outputs_bytes: usize,
     history_display: bool,
     change_filter: Vec<String>,
     include_output: bool,
@@ -416,11 +417,22 @@ impl Wakes {
         thread: &str,
         seq: u64,
         image: Arc<OutputsChange>,
+        bytes: usize,
     ) {
         let mut index = self.0.lock().unwrap();
         for id in readers {
             if let Some(cursor) = index.cursors.get_mut(id) {
-                cursor.outputs.insert(thread.into(), (seq, image.clone()));
+                if let Some((_, old_bytes, _)) = cursor.outputs.remove(thread) {
+                    cursor.outputs_bytes -= old_bytes;
+                }
+                if bytes
+                    <= crate::control::change_clock::MAX_EVENT_HISTORY_BYTES - cursor.outputs_bytes
+                {
+                    cursor
+                        .outputs
+                        .insert(thread.into(), (seq, bytes, image.clone()));
+                    cursor.outputs_bytes += bytes;
+                }
             }
         }
     }
@@ -535,6 +547,7 @@ impl Subscription {
                     Vec::new()
                 },
                 outputs: HashMap::new(),
+                outputs_bytes: 0,
                 retention_proof: None,
                 change_filter: if args.timeout_ms != 0 {
                     args.thread_ids.clone()
@@ -570,10 +583,10 @@ impl Subscription {
         &self,
         thread: &str,
         seq: u64,
-    ) -> Option<Arc<OutputsChange>> {
+    ) -> Option<(usize, Arc<OutputsChange>)> {
         let index = self.wakes.0.lock().unwrap();
-        let (at, image) = index.cursors.get(&self.id)?.outputs.get(thread)?;
-        (*at == seq).then(|| Arc::clone(image))
+        let (at, bytes, image) = index.cursors.get(&self.id)?.outputs.get(thread)?;
+        (*at == seq).then(|| (*bytes, Arc::clone(image)))
     }
 
     pub(in crate::control) fn take_pending_hold(&self) -> Option<(u64, Arc<PendingHoldUpdate>)> {
