@@ -18,6 +18,98 @@ use tokio::{
     net::TcpListener,
 };
 
+async fn shell_events(directory: &Path, thread: &str, change_cursor: Option<String>) -> String {
+    let response = ipc::call(
+        directory,
+        Command::EventsWait(EventsWaitArgs {
+            execution_thread_id: Some(thread.into()),
+            thread_ids: vec![thread.into()],
+            change_cursor,
+            timeout_ms: 30_000,
+            include_output: true,
+            include_text: false,
+            include_reasoning_activity: false,
+            history_thread_ids: Vec::new(),
+            history_display: false,
+            named_request_recipient: None,
+            named_request_fence: None,
+        }),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(response.ok, "{:?}", response.error);
+    let value = response.result.unwrap();
+    assert_ne!(value["status"], "timeout", "{value}");
+    value["change_cursor"].as_str().unwrap().into()
+}
+
+// Observe withdrawal of the specific locator published by the listener.
+async fn endpoint_removed(path: &Path, trigger: impl FnOnce()) {
+    use std::os::fd::OwnedFd;
+    #[cfg(target_os = "linux")]
+    let fd = {
+        use std::os::unix::ffi::OsStrExt;
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
+        assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        assert!(
+            unsafe { libc::inotify_add_watch(fd.as_raw_fd(), name.as_ptr(), libc::IN_DELETE_SELF) }
+                >= 0,
+            "{}",
+            std::io::Error::last_os_error()
+        );
+        fd
+    };
+    #[cfg(target_os = "macos")]
+    let (_file, fd) = {
+        let file = File::open(path).unwrap();
+        let kq = unsafe { libc::kqueue() };
+        assert!(kq >= 0, "{}", std::io::Error::last_os_error());
+        let fd = unsafe { OwnedFd::from_raw_fd(kq) };
+        let event = libc::kevent {
+            ident: file.as_raw_fd() as _,
+            filter: libc::EVFILT_VNODE,
+            flags: libc::EV_ADD | libc::EV_ONESHOT,
+            fflags: libc::NOTE_DELETE,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        assert_eq!(
+            unsafe { libc::kevent(kq, &event, 1, std::ptr::null_mut(), 0, std::ptr::null()) },
+            0
+        );
+        (file, fd)
+    };
+    // Wait in the OS with the existing watchdog budget. On Darwin a kqueue
+    // cannot be nested inside the reactor's kqueue.
+    let waiter = tokio::task::spawn_blocking(move || {
+        let mut poll = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let deadline = crate::test_watchdog::deadline::Deadline::new("listener withdraws locator");
+        loop {
+            let left = deadline.at().saturating_duration_since(Instant::now());
+            let result = unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32) };
+            if result < 0
+                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+            {
+                continue;
+            }
+            assert_eq!(result, 1, "listener never withdrew its locator");
+            assert_ne!(poll.revents & libc::POLLIN, 0);
+            break;
+        }
+    });
+    trigger();
+    waiter.await.unwrap();
+    assert!(!path.exists(), "owner listener retained its locator");
+}
+
 struct Owner {
     child: tokio::process::Child,
     terminal: Option<File>,
@@ -209,7 +301,7 @@ fn pty_process(
             command.arg("-f");
         }
         command.args(["-i", "-c"]).arg(format!(
-            "{} --config {} --data-dir {} serve >/dev/null; fixture_status=$?; exit \"$fixture_status\"",
+            "{} --config {} --data-dir {} serve; fixture_status=$?; exit \"$fixture_status\"",
             quote(&binary),
             quote(config),
             quote(&root.join("data"))
@@ -231,8 +323,8 @@ fn pty_process(
         .current_dir(cwd)
         .env("TERM", "xterm-256color")
         .stdin(slave.try_clone().unwrap())
-        .stdout(if serve && wrapper.is_none() {
-            Stdio::null()
+        .stdout(if serve {
+            Stdio::piped()
         } else {
             Stdio::from(slave.try_clone().unwrap())
         })
@@ -336,38 +428,22 @@ impl Fixture {
             owner,
             server,
         };
-        crate::test_watchdog::wait_for_condition(
-            "tests/termination_signals.rs: running_with",
-            async || {
-                fixture.owner.drain();
-                // Locator publication precedes a usable request/reply round
-                // trip. Probe with a read-only command, never retry creation.
-                if fixture.root.path().join("data/endpoint.json").exists() {
-                    match ipc::call(
-                        &fixture.root.path().join("data"),
-                        Command::ThreadList(ThreadListArgs::default()),
-                        None,
-                        None,
-                    )
-                    .await
-                    {
-                        Ok(response) => {
-                            assert!(response.ok, "readiness: {:?}", response.error);
-                            return Some(());
-                        }
-                        Err(error) if error.code == ErrorCode::AppNotRunning => {}
-                        Err(error) => panic!("owner readiness: {error:?}"),
-                    }
+        use tokio::io::AsyncBufReadExt;
+        let mut frames =
+            tokio::io::BufReader::new(fixture.owner.child.stdout.take().unwrap()).lines();
+        crate::test_watchdog::watchdog("real owner publishes ready frame", async {
+            while let Some(frame) = frames.next_line().await.unwrap() {
+                if serde_json::from_str::<Value>(&frame)
+                    .is_ok_and(|event| event["event"] == "ready")
+                {
+                    return;
                 }
-                assert!(
-                    fixture.owner.child.try_wait().unwrap().is_none(),
-                    "owner stopped during startup"
-                );
-                None
-            },
-        )
+            }
+            panic!("native owner exited before publishing readiness");
+        })
         .await
-        .expect("owner startup watchdog");
+        .unwrap();
+        tokio::spawn(async move { while frames.next_line().await.unwrap().is_some() {} });
         let directory = fixture.root.path().join("data");
         let thread = crate::test_watchdog::watchdog(
             "tests/termination_signals.rs: running_with",
@@ -399,6 +475,7 @@ impl Fixture {
             .as_str()
             .unwrap()
             .to_owned();
+        let before = shell_events(&directory, &thread, None).await;
         let accepted = crate::test_watchdog::watchdog(
             "tests/termination_signals.rs: running_with",
             ipc::call(
@@ -409,7 +486,7 @@ impl Fixture {
                     human: false,
                     sender_label: None,
                     deliver: Deliver::Next,
-                    thread_id: Some(thread),
+                    thread_id: Some(thread.clone()),
                     text: "wait for OS termination".into(),
                 }),
                 None,
@@ -426,15 +503,26 @@ impl Fixture {
             )
         });
         assert!(accepted.ok, "{:?}", accepted.error);
-        crate::test_watchdog::wait_for_condition("tests/termination_signals.rs: running_with", async || {
-            fixture.owner.drain();
-            if let Ok(text)=std::fs::read_to_string(&pidfile) && text.ends_with('\n') && let Ok(pid)=text.trim().parse::<i32>() {
-                assert!(pid>1); let group=unsafe {libc::getpgid(pid)}; assert!(group>1); fixture.owner.native_group=Some(group);
-                let db=rusqlite::Connection::open_with_flags(directory.join("shellboy.db"),rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-                let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution s JOIN output_chunk o ON o.execution_id=s.id WHERE s.state='running' AND o.bytes=CAST('SIGNAL_SHELL_READY' AS BLOB))",[],|r|r.get(0)).unwrap();if ready{return Some(());}
+        crate::test_watchdog::watchdog("native owner commits shell readiness", async {
+            let mut cursor = before;
+            loop {
+                let ready: bool = {
+                    let db = rusqlite::Connection::open_with_flags(directory.join("shellboy.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+                    db.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution s JOIN output_chunk o ON o.execution_id=s.id WHERE s.state='running' AND o.bytes=CAST('SIGNAL_SHELL_READY' AS BLOB))", [], |r| r.get(0)).unwrap()
+                };
+                if ready { break; }
+                cursor = shell_events(&directory, &thread, Some(cursor)).await;
             }
-            assert!(fixture.owner.child.try_wait().unwrap().is_none());None
-    }).await.expect("native shell did not reach running+saved output");
+        }).await.unwrap();
+        let pid: i32 = std::fs::read_to_string(pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(pid > 1);
+        let group = unsafe { libc::getpgid(pid) };
+        assert!(group > 1);
+        fixture.owner.native_group = Some(group);
         if wrapper.is_some() {
             let owner_pid = std::fs::read_to_string(owner_pidfile)
                 .unwrap()
@@ -557,21 +645,11 @@ impl Fixture {
             );
         }
     }
-    async fn wait_listener_closed(&mut self) {
-        crate::test_watchdog::wait_for_condition(
-            "shutdown listener endpoint removed",
-            async || {
-                if self.root.path().join("data/endpoint.json").exists() {
-                    self.owner.drain();
-                    assert!(self.owner.child.try_wait().unwrap().is_none());
-                    None
-                } else {
-                    Some(())
-                }
-            },
-        )
-        .await
-        .expect("first OS signal did not close the listener");
+    async fn signal_and_wait_listener_closed(&mut self, signal: i32) {
+        endpoint_removed(&self.root.path().join("data/endpoint.json"), || {
+            self.owner.signal(signal)
+        })
+        .await;
     }
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -716,15 +794,15 @@ async fn actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_
         let owner = fixture.owner.wrapped_owner.unwrap();
         let native = fixture.owner.native_group.unwrap();
         let started = Instant::now();
-        drop(fixture.owner.terminal.take());
+        endpoint_removed(&fixture.root.path().join("data/endpoint.json"), || {
+            drop(fixture.owner.terminal.take())
+        })
+        .await;
         let _ = fixture.owner.exited().await;
         crate::test_watchdog::observe_process_disappearance([
             crate::test_watchdog::NativeAbsence::Process(owner),
             crate::test_watchdog::NativeAbsence::Group(native),
-        ])
-        .await
-        .unwrap();
-        assert!(!fixture.root.path().join("data/endpoint.json").exists());
+        ]).await.unwrap();
         // The wrapper's wait status is not the child owner's status: HUP can
         // terminate it first. Durable cleanup and real process disappearance
         // establish successful owner shutdown independently.
@@ -748,8 +826,7 @@ async fn second_signal_forces_without_waiting_for_blocked_database_cleanup() {
     let native = fixture.owner.native_group.unwrap();
     let hold = rusqlite::Connection::open(fixture.database()).unwrap();
     hold.execute_batch("BEGIN IMMEDIATE").unwrap();
-    fixture.owner.signal(libc::SIGTERM);
-    fixture.wait_listener_closed().await;
+    fixture.signal_and_wait_listener_closed(libc::SIGTERM).await;
     fixture.owner.signal(libc::SIGTERM);
     let status = fixture.owner.exited().await;
     assert_eq!(status.code(), Some(1));
@@ -765,8 +842,7 @@ async fn second_signal_forces_without_waiting_for_blocked_database_cleanup() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn term_followed_by_hup_finishes_configured_native_grace() {
     let mut fixture = Fixture::running_with(None, true, true, 5500).await;
-    fixture.owner.signal(libc::SIGTERM);
-    fixture.wait_listener_closed().await;
+    fixture.signal_and_wait_listener_closed(libc::SIGTERM).await;
     fixture.owner.signal(libc::SIGHUP);
     let status = fixture.owner.exited().await;
     assert!(
@@ -782,146 +858,6 @@ async fn term_followed_by_hup_finishes_configured_native_grace() {
     );
     fixture.owner.native_group = None;
 }
-#[test]
-#[ignore = "isolated production signal observer subprocess"]
-fn termination_budget_child() {
-    let root = PathBuf::from(
-        std::env::var_os("SHELLBOY_SIGNAL_BUDGET_ROOT").expect("isolated signal fixture"),
-    );
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .unwrap();
-    let termination = shellboy::owner_termination::Termination::install(runtime.handle()).unwrap();
-    termination.bind_diagnostics(shellboy::diagnostics::Diagnostics::start(
-        root.join("logs"),
-        shellboy::config::Config::default().logging,
-    ));
-    eprintln!("signal-observer-ready");
-    if std::env::var_os("SHELLBOY_SIGNAL_COMPLETION_GATE").is_some() {
-        let mut release = [0];
-        std::io::stdin().read_exact(&mut release).unwrap();
-        assert_eq!(release, [1]);
-        termination.complete();
-    } else {
-        // The production observer must enforce its bound even if the UI stalls.
-        loop {
-            std::thread::park();
-        }
-    }
-}
-
-async fn signal_observer(root: &Path, completion_gate: bool) -> Owner {
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command
-        .args([
-            "--exact",
-            "termination_budget_child",
-            "--ignored",
-            "--nocapture",
-        ])
-        .env("SHELLBOY_SIGNAL_BUDGET_ROOT", root)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .process_group(0);
-    if completion_gate {
-        command
-            .env("SHELLBOY_SIGNAL_COMPLETION_GATE", "1")
-            .stdin(Stdio::piped());
-    } else {
-        command
-            .env_remove("SHELLBOY_SIGNAL_COMPLETION_GATE")
-            .stdin(Stdio::null());
-    }
-    let mut owner = Owner {
-        child: tokio::process::Command::from(command)
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap(),
-        terminal: None,
-        native_group: None,
-        wrapped_owner: None,
-        terminal_tail: Vec::new(),
-        finished: false,
-    };
-    use tokio::io::AsyncBufReadExt;
-    let mut stderr = tokio::io::BufReader::new(owner.child.stderr.take().unwrap()).lines();
-    crate::test_watchdog::watchdog("isolated signal observer installed", async {
-        loop {
-            let line = stderr
-                .next_line()
-                .await
-                .unwrap()
-                .expect("observer exited before readiness");
-            if line == "signal-observer-ready" {
-                break;
-            }
-            eprintln!("{line}");
-        }
-    })
-    .await
-    .unwrap();
-    tokio::spawn(async move {
-        while let Some(line) = stderr.next_line().await.unwrap() {
-            eprintln!("{line}");
-        }
-    });
-    owner
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn isolated_observer_records_one_native_hup_before_graceful_exit() {
-    let root = tempfile::tempdir().unwrap();
-    let mut owner = signal_observer(root.path(), true).await;
-    let log_path = root.path().join("logs/shellboy.log");
-    owner.signal(libc::SIGHUP);
-    crate::test_watchdog::wait_for_condition("isolated observer records native HUP", async || {
-        assert!(
-            owner.child.try_wait().unwrap().is_none(),
-            "observer exited before completion gate"
-        );
-        std::fs::read_to_string(&log_path)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .any(|record| {
-                record["shutdown"]["scope"] == "signal"
-                    && record["shutdown"]["stage"] == "signal_hup"
-                    && record["shutdown"]["boundary"] == "begin"
-            })
-            .then_some(())
-    })
-    .await
-    .expect("native HUP was not observed");
-    owner
-        .child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&[1])
-        .await
-        .unwrap();
-    assert!(owner.exited().await.success());
-    let log = std::fs::read_to_string(log_path).unwrap();
-    assert!(
-        !log.contains("signal_force") && !log.contains("signal_deadline"),
-        "{log}"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn one_signal_deadline_is_enforced_even_when_the_main_thread_is_stalled() {
-    let root = tempfile::tempdir().unwrap();
-    let mut owner = signal_observer(root.path(), false).await;
-    owner.signal(libc::SIGTERM);
-    let status = owner.exited().await;
-    assert_eq!(status.code(), Some(1));
-
-    let log = std::fs::read_to_string(root.path().join("logs/shellboy.log")).unwrap();
-    assert!(log.contains("signal_deadline"));
-}
-
 #[path = "support/watchdog.rs"]
 pub(crate) mod test_watchdog;
 

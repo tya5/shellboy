@@ -40,7 +40,7 @@ struct Fixture {
     /// While true, the next `events.wait` that carries a cursor is answered with a
     /// synthetic `resync_required` instead of reaching the owner.
     resync_next: Arc<std::sync::atomic::AtomicBool>,
-    resync_sent: Arc<tokio::sync::Notify>,
+    resync_read: Arc<std::sync::Mutex<Option<oneshot::Sender<String>>>>,
     /// While true, every `events.wait` that carries a cursor is answered (after a short
     /// pause) with `timeout` and the same cursor, as if the owner had sent no hint.
     swallow_hints: Arc<std::sync::atomic::AtomicBool>,
@@ -173,8 +173,8 @@ impl Fixture {
         let follow_gate = Arc::new(std::sync::Mutex::new(None::<FollowGate>));
         let gate = follow_gate.clone();
         let resync_next = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let resync_sent = Arc::new(tokio::sync::Notify::new());
-        let sent_resync = resync_sent.clone();
+        let resync_read = Arc::new(std::sync::Mutex::new(None::<oneshot::Sender<String>>));
+        let read_after_resync = resync_read.clone();
         let swallow_hints = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (log, resync, swallow) = (seen.clone(), resync_next.clone(), swallow_hints.clone());
         let reply_waits = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -188,11 +188,22 @@ impl Fixture {
         let mut first_ask = Some(first_ask_sender);
         tokio::spawn(async move {
             let mut sent = false;
+            let mut last_turn = None;
+            let mut resync_turn = None;
             while let Some(mut invocation) = receive.recv().await {
                 let debug = format!("{:?}", invocation.request.command);
                 log.lock()
                     .unwrap()
                     .push(debug.split('(').next().unwrap_or_default().to_owned());
+                if let Command::TurnGet(args) = &invocation.request.command {
+                    if resync_turn.as_ref() == Some(&args.turn_id) {
+                        resync_turn = None;
+                        if let Some(witness) = read_after_resync.lock().unwrap().take() {
+                            witness.send(args.turn_id.clone()).unwrap();
+                        }
+                    }
+                    last_turn = Some(args.turn_id.clone());
+                }
                 if let Command::EventsWait(args) = &invocation.request.command
                     && args.change_cursor.is_some()
                     && args.timeout_ms > 0
@@ -290,11 +301,16 @@ impl Fixture {
                         shell_placement_changes: vec![],
                         reasoning_activity: vec![],
                     };
-                    let _ = invocation.reply.send(Response::success(
-                        invocation.request.operation_id.clone(),
-                        serde_json::to_value(result).unwrap(),
-                    ));
-                    sent_resync.notify_one();
+                    if invocation
+                        .reply
+                        .send(Response::success(
+                            invocation.request.operation_id.clone(),
+                            serde_json::to_value(result).unwrap(),
+                        ))
+                        .is_ok()
+                    {
+                        resync_turn.clone_from(&last_turn);
+                    }
                     continue;
                 }
                 if matches!(&invocation.request.command, Command::MessageAsk(_))
@@ -356,7 +372,7 @@ impl Fixture {
             seen,
             follow_gate,
             resync_next,
-            resync_sent,
+            resync_read,
             swallow_hints,
             reply_waits,
             reply_wait,
@@ -2820,6 +2836,15 @@ async fn chat_resync_required_rereads_and_follows_to_the_end() {
         .await
         .unwrap()
         .unwrap();
+    let (observed, reread) = oneshot::channel();
+    assert!(
+        fixture
+            .resync_read
+            .lock()
+            .unwrap()
+            .replace(observed)
+            .is_none()
+    );
     fixture
         .resync_next
         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2828,13 +2853,12 @@ async fn chat_resync_required_rereads_and_follows_to_the_end() {
         .await
         .unwrap()
         .unwrap();
-    // The Turn cannot end while this reply is held, so chat must wait again and be served.
-    crate::test_watchdog::watchdog(
-        "fixture publishes resync response",
-        fixture.resync_sent.notified(),
-    )
-    .await
-    .unwrap();
+    // The provider reply is still held: Chat must reread its exact saved Turn
+    // after processing ResyncRequired, not merely receive a fixture reply.
+    crate::test_watchdog::watchdog("Chat rereads its Turn after resync", reread)
+        .await
+        .unwrap()
+        .unwrap();
     second.reply.send(answer("after resync")).unwrap();
     let (result, out) = crate::test_watchdog::watchdog("chat resync end", task)
         .await
