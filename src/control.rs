@@ -215,6 +215,12 @@ pub struct Control {
     #[cfg(test)]
     events_wait_admission: std::sync::Mutex<Option<EventsWaitAdmission>>,
     #[cfg(test)]
+    shell_reservation_committed: driver::ShellReservationCommitted,
+    #[cfg(test)]
+    excerpt_pin_committed: output::ExcerptPinCommitted,
+    #[cfg(test)]
+    schedule_stop_committed: schedule::StopCommitted,
+    #[cfg(test)]
     observation_admitted: std::sync::Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>,
     #[cfg(test)]
     interrupt_settlement_barrier: std::sync::Mutex<
@@ -537,6 +543,12 @@ impl Control {
             received_reply_barrier: std::sync::Mutex::new(None),
             #[cfg(test)]
             events_wait_admission: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            shell_reservation_committed: Default::default(),
+            #[cfg(test)]
+            excerpt_pin_committed: Default::default(),
+            #[cfg(test)]
+            schedule_stop_committed: Default::default(),
             #[cfg(test)]
             observation_admitted: std::sync::Mutex::new(None),
             #[cfg(test)]

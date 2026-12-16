@@ -1531,6 +1531,31 @@ async fn save_tool_result(
     Ok(())
 }
 
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct ShellReservationCommitted(
+    std::sync::Mutex<std::collections::HashMap<String, tokio::sync::oneshot::Sender<String>>>,
+);
+
+#[cfg(test)]
+impl Control {
+    pub(super) fn observe_shell_reservation_committed(
+        &self,
+        thread: String,
+    ) -> tokio::sync::oneshot::Receiver<String> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        assert!(
+            self.shell_reservation_committed
+                .0
+                .lock()
+                .unwrap()
+                .insert(thread, send)
+                .is_none()
+        );
+        receive
+    }
+}
+
 async fn run_shell(
     control: Arc<Control>,
     snapshot: &Snapshot,
@@ -1565,6 +1590,17 @@ async fn run_shell(
         tx.execute("INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at,owner_thread_id)VALUES(?1,?2,?3,?1,'starting',?4,?5,?6,?7,?8,?9,?10)",params![execution_id,current.run,current.turn,current.cwd.to_string_lossy(),shell_config.to_string(),args_copy.input_encoding,args_copy.output_encoding,if args_copy.stdin_open{"open"}else{"closed"},now(),current.thread])?;
         super::state::start_tool_call(&tx, &group, &call_id, &execution_id)?;
         tx.commit()?;Ok(true)}).await.map_err(storage_error)?;
+    #[cfg(test)]
+    if ready
+        && let Some(observer) = control
+            .shell_reservation_committed
+            .0
+            .lock()
+            .unwrap()
+            .remove(&snapshot.thread)
+    {
+        let _ = observer.send(execution.clone());
+    }
     if !ready {
         slot.bind_turn(&control, &snapshot.turn).await?;
     }
@@ -1779,6 +1815,11 @@ async fn shell_result(
         control.store.database.clone(),
         control.store.instance_id.clone(),
     );
+    #[cfg(test)]
+    {
+        *reader.excerpt_pin_committed.lock().unwrap() =
+            control.excerpt_pin_committed.lock().unwrap().take();
+    }
     let excerpt = reader
         .excerpt(
             execution,

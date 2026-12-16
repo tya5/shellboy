@@ -916,6 +916,10 @@ fn shell_definition_command(command: &crate::protocol::Command) -> Option<(&str,
     }
 }
 
+#[cfg(test)]
+pub(super) type StopCommitted =
+    std::sync::Mutex<Option<(String, tokio::sync::oneshot::Sender<()>)>>;
+
 pub(super) async fn delete(
     control: &Arc<Control>,
     request: crate::protocol::Request,
@@ -964,6 +968,17 @@ pub(super) async fn delete(
             })
             .await
             .map_err(super::storage_error)?;
+        #[cfg(test)]
+        {
+            let mut observer = control.schedule_stop_committed.lock().unwrap();
+            if observer
+                .as_ref()
+                .is_some_and(|(id, _)| targets.contains(id))
+            {
+                let (_, committed) = observer.take().unwrap();
+                let _ = committed.send(());
+            }
+        }
         drain(control, &executions).await?;
         Ok::<_, ApiError>((targets, executions))
     }
@@ -1713,6 +1728,15 @@ mod tests {
                 }),
             )
         };
+        let (committed, stop_committed) = tokio::sync::oneshot::channel();
+        assert!(
+            control
+                .schedule_stop_committed
+                .lock()
+                .unwrap()
+                .replace(("q".into(), committed))
+                .is_none()
+        );
         let first = request();
         let running = control.clone();
         let call = first.clone();
@@ -1720,7 +1744,8 @@ mod tests {
         // Read the prepared active execution before allowing the pre-spawn stop
         // to settle. The DB writer has already committed the stop intent.
         crate::test_watchdog::watchdog("remove racing one-shot retirement", async {
-            while !owner
+            stop_committed.await.unwrap();
+            let stopping = owner
                 .db
                 .call(|db| {
                     Ok(db.query_row(
@@ -1730,10 +1755,8 @@ mod tests {
                     )?)
                 })
                 .await
-                .unwrap()
-            {
-                tokio::task::yield_now().await;
-            }
+                .unwrap();
+            assert!(stopping);
             assert!(control.shell_start_intent("x", false).await.unwrap().0);
             let result = deleting.await.unwrap();
             assert!(result.ok, "{:?}", result.error);

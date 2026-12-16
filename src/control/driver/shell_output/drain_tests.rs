@@ -69,12 +69,10 @@ async fn incomplete_output_preserves_native_facts_and_cancels_unexecuted_calls()
             .await;
     let marker = root.path().join("must-not-run");
     let thread = start(&control).await;
-    let output_commits = control
-        .waits
-        .keyed
-        .subscribe([crate::control::wait::wakes::Key::Output(Some(
-            thread.clone(),
-        ))]);
+    let output_commits = control.waits.keyed.subscribe([
+        crate::control::wait::wakes::Key::Output(Some(thread.clone())),
+        crate::control::wait::wakes::Key::Changed(Some(thread.clone())),
+    ]);
     let (_, reply) = incoming(&mut requests).await;
     let mut response = tool("unused");
     response["output"][0]["arguments"]=json!({"command":"printf START; read line; printf 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","stdin_open":true}).to_string().into();
@@ -85,15 +83,17 @@ async fn incomplete_output_preserves_native_facts_and_cancels_unexecuted_calls()
         .into();
     response["output"].as_array_mut().unwrap().push(second);
     reply.send(response).unwrap();
-    crate::test_watchdog::watchdog(
-        "first committed shell output",
-        output_commits.notify.notified(),
-    )
-    .await
-    .unwrap();
-    let execution = control.store.database.call(move |db| {
-        Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN run r ON r.id=s.owner_run_id WHERE r.thread_id=?1 AND s.state='running' AND EXISTS(SELECT 1 FROM output_chunk o WHERE o.execution_id=s.id AND length(o.bytes)>0)", [thread], |row| row.get::<_, String>(0))?)
-    }).await.unwrap();
+    let execution = crate::test_watchdog::watchdog("running shell has committed output", async {
+            use rusqlite::OptionalExtension;
+            loop {
+                output_commits.notify.notified().await;
+                let thread = thread.clone();
+                let execution = control.store.database.call(move |db| {
+                    Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN run r ON r.id=s.owner_run_id WHERE r.thread_id=?1 AND s.state='running' AND EXISTS(SELECT 1 FROM output_chunk o WHERE o.execution_id=s.id AND length(o.bytes)>0)", [thread], |row| row.get::<_, String>(0)).optional()?)
+                }).await.unwrap();
+                if let Some(execution) = execution { break execution; }
+            }
+        }).await.unwrap();
     // The child cannot emit anything other than the START prefix before stdin.
     let handle = control
         .live

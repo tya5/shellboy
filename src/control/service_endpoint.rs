@@ -335,7 +335,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn service_endpoint_read_is_refused_after_reap_before_unlink() {
-        use crate::control::driver::shell_output::{ShellOwner, collect_shell};
+        use crate::control::driver::shell_output::{
+            SERVICE_READ_ADMISSION_CLOSED, ShellOwner, collect_shell,
+        };
         use crate::shell::ShellSupervisor;
         use crate::test_watchdog::watchdog;
         use tokio::sync::oneshot;
@@ -397,6 +399,7 @@ mod tests {
                 .unwrap();
             held.push((release, worker));
         }
+        let (closed, admission_closed) = oneshot::channel();
         let mut completion = shell.completion.clone();
         let handle = shell.handle.clone();
         let collecting = control.clone();
@@ -406,7 +409,12 @@ mod tests {
                 thread,
                 endpoint: Some(publication),
             };
-            collect_shell(&collecting, &mut shell_owner, &exact_execution, shell).await
+            SERVICE_READ_ADMISSION_CLOSED
+                .scope(
+                    std::cell::RefCell::new(Some(closed)),
+                    collect_shell(&collecting, &mut shell_owner, &exact_execution, shell),
+                )
+                .await
         });
         handle.write("go\n", "UTF-8").await.unwrap();
         watchdog(
@@ -420,15 +428,17 @@ mod tests {
             owner.db.clone(),
             owner.instance_id.clone(),
         );
-        watchdog("reap ends running before unlink", async {
-            while shell_reader.get(&execution).await.unwrap().state
-                == crate::protocol::ShellState::Running
-            {
-                tokio::task::yield_now().await;
-            }
-        })
+        watchdog(
+            "service read admission closed before unlink",
+            admission_closed,
+        )
         .await
+        .unwrap()
         .unwrap();
+        assert_eq!(
+            shell_reader.get(&execution).await.unwrap().state,
+            crate::protocol::ShellState::Stopping,
+        );
         assert!(file.is_file());
         let Err(error) = watchdog("read refuses without a file worker", read(&control, args()))
             .await

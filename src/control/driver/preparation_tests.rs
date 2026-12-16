@@ -1526,6 +1526,7 @@ async fn interrupted_reserved_call_finishes_its_pair_without_native_creation() {
         db.execute("INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)VALUES('gate-group','gate-attempt',?1,'running','now')",[turn])?;
         db.execute("INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)VALUES('gate-group','gate-call',0,'shell','{}','pending')",[])?;Ok(())
     }).await.unwrap();
+    let reserved = control.observe_shell_reservation_committed(snapshot.thread.clone());
     let task_control = control.clone();
     let task_slot = slot.clone();
     let task = tokio::spawn(async move {
@@ -1544,23 +1545,10 @@ async fn interrupted_reserved_call_finishes_its_pair_without_native_creation() {
         )
         .await
     });
-    crate::test_watchdog::wait_for_condition("src/control/driver/preparation_tests.rs: interrupted_reserved_call_finishes_its_pair_without_native_creation", async || {
-            let reserved = control
-                .store
-                .database
-                .call(|db| {
-                    Ok(db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM shell_execution WHERE state='starting')",
-                        [],
-                        |r| r.get::<_, bool>(0),
-                    )?)
-                })
-                .await
-                .unwrap();
-            reserved.then_some(())
-    })
-    .await
-    .unwrap();
+    crate::test_watchdog::watchdog("shell reservation committed", reserved)
+        .await
+        .unwrap()
+        .unwrap();
     // Deterministic synthetic interrupt commit while native creation is fenced.
     let turn = accepted.turn_id.unwrap();
     control.store.database.call(move|db|{db.execute("UPDATE turn SET interrupt_requested_at='fixture',generation=generation+1 WHERE id=?1",[turn])?;Ok(())}).await.unwrap();
@@ -1778,14 +1766,20 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
         let shell = run_shell(control.clone(), &snapshot, &slot,
             "publication-group", "publication-call", args);
         tokio::pin!(shell);
-        let execution = loop {
-            assert!(futures_util::poll!(shell.as_mut()).is_pending());
-            let running = control.store.database.call(|db| {
-                use rusqlite::OptionalExtension;
-                Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id WHERE s.state='running' AND c.call_id='publication-call'", [], |row| row.get::<_, String>(0)).optional()?)
+        let commits = control.waits.keyed.subscribe([Key::Changed(Some(snapshot.thread.clone()))]);
+        let committed = async {
+            loop {
+                commits.notify.notified().await;
+                let running = control.store.database.call(|db| {
+                    use rusqlite::OptionalExtension;
+                    Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id WHERE s.state='running' AND c.call_id='publication-call'", [], |row| row.get::<_, String>(0)).optional()?)
                 }).await.unwrap();
-            if let Some(id) = running { break id; }
-            tokio::task::yield_now().await;
+                if let Some(id) = running { break id; }
+            }
+        };
+        let execution = tokio::select! {
+            result = &mut shell => panic!("foreground shell resolved before Background: {result:?}"),
+            id = committed => id,
         };
         assert_ne!(other["execution_id"], execution);
         let send = |suffix: &str, deliver| Request::new(format!("{}:{suffix}", owner.operation_epoch.current()),
