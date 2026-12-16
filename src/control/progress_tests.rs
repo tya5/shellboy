@@ -81,64 +81,34 @@ async fn completed_shell_cannot_be_backgrounded_while_excerpt_is_loading() {
         fixture_with_settings("[limits]\ntool_excerpt_bytes=2097152\n").await;
     let thread = start(&control).await;
     let (_, reply) = incoming(&mut requests).await;
-    // The real reader pins its immutable output before paged excerpt reads.
-    // Stop the DB actor exactly at that persisted boundary, not on a timer.
-    let database = control.store.database.clone();
     let (pinned, observed_pin) = tokio::sync::oneshot::channel();
-    let (release_db, wait_release) = std::sync::mpsc::channel();
-    let polling = tokio::spawn(async move {
-        let mut pinned = Some(pinned);
-        let mut wait_release = Some(wait_release);
-        loop {
-            let notice = pinned.take().unwrap();
-            let release = wait_release.take().unwrap();
-            let (seen, notice, release) = database.call(move |db| {
-                let seen: bool = db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM runtime_pin p JOIN shell_execution s ON s.id=p.resource_id WHERE p.resource_kind='shell_output' AND s.state='exited')",
-                    [], |row| row.get(0),
-                )?;
-                if seen {
-                    let _ = notice.send(());
-                    release.recv().unwrap();
-                    Ok((true, None, None))
-                } else {
-                    Ok((false, Some(notice), Some(release)))
-                }
-            }).await.unwrap();
-            if seen {
-                break;
-            }
-            pinned = notice;
-            wait_release = release;
-            tokio::task::yield_now().await;
-        }
-    });
-    reply
-        .send(tool("head -c 2097152 /dev/zero | tr '\\000' x"))
+    let (release, held) = tokio::sync::oneshot::channel();
+    assert!(
+        control
+            .excerpt_pin_committed
+            .lock()
+            .unwrap()
+            .replace((pinned, held))
+            .is_none()
+    );
+    reply.send(tool("printf ready")).unwrap();
+    let execution = crate::test_watchdog::watchdog("shell excerpt pin committed", observed_pin)
+        .await
+        .unwrap()
         .unwrap();
-    let boundary = crate::test_watchdog::watchdog("src/control/progress_tests.rs: completed_shell_cannot_be_backgrounded_while_excerpt_is_loading", observed_pin).await;
-    // Background now reads the committed writer cut; let that writer proceed.
-    let _ = release_db.send(());
-    let background = if boundary.is_ok() {
-        Some(control.background(&thread, None).await)
-    } else {
-        None
-    };
-    if boundary.is_err() {
-        polling.abort();
-    } else {
-        polling.await.unwrap();
-    }
-    if boundary.is_ok() {
-        let (_, reply) = incoming(&mut requests).await;
-        reply.send(answer()).unwrap();
-    }
+    let state = control.store.database.call(move |db| {
+        Ok(db.query_row("SELECT s.state FROM shell_execution s JOIN runtime_pin p ON p.resource_id=s.id WHERE s.id=?1 AND p.resource_kind='shell_output'", [execution], |row| row.get::<_, String>(0))?)
+    }).await.unwrap();
+    assert_eq!(state, "exited");
+    let background = control.background(&thread, None).await;
+    release.send(()).unwrap();
+    let (_, reply) = incoming(&mut requests).await;
+    reply.send(answer()).unwrap();
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
     server.abort();
-    boundary.unwrap().unwrap();
     assert!(
-        background.unwrap().is_err(),
+        background.is_err(),
         "completion already won: excerpt loading is not a foreground shell wait"
     );
 }

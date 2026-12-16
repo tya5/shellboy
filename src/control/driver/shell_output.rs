@@ -236,6 +236,11 @@ pub(in crate::control) async fn install_shell(
     Ok((done_receive, release))
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(in crate::control) static SERVICE_READ_ADMISSION_CLOSED: std::cell::RefCell<Option<tokio::sync::oneshot::Sender<()>>>;
+}
+
 pub(in crate::control) async fn collect_shell(
     control: &Arc<Control>,
     owner: &mut ShellOwner,
@@ -359,11 +364,21 @@ pub(in crate::control) async fn collect_shell(
             // Close running admission before unlink, even if reap wins the race
             // with the post-spawn running transition. Preserve any stop reason.
             let id = execution.to_owned();
-            if let Err(error) = control.store.database.call(move |db| {
+            let closed = control.store.database.call(move |db| {
                 db.execute("UPDATE shell_execution SET state='stopping' WHERE id=?1 AND state IN ('starting','running')", [id])?;
                 Ok(())
-            }).await {
+            }).await;
+            if let Err(error) = closed {
                 save_failure.get_or_insert_with(|| error.into_api_error());
+            } else {
+                #[cfg(test)]
+                {
+                    let _ = SERVICE_READ_ADMISSION_CLOSED.try_with(|closed| {
+                        if let Some(closed) = closed.borrow_mut().take() {
+                            let _ = closed.send(());
+                        }
+                    });
+                }
             }
             publication.retire(control).await
         }

@@ -197,17 +197,48 @@ async fn gated_child(interrupt: bool) {
     let (root, owner, control, accepted) =
         fixture(&format!("http://{}/v1", listener.local_addr().unwrap())).await;
     let snapshot = ready(&control, &accepted).await;
-    define(&control,&accepted.thread_id,"held", "trap 'printf stopped > context-stopped; exit' TERM; printf '%s' \"$$\" > context-started; while :; do sleep 1; done", 30_000).await;
-    control.kick_quiet(accepted.thread_id.clone()).await;
-    let started = root.path().join("context-started");
-    let pid = loop {
-        if let Ok(value) = std::fs::read_to_string(&started)
-            && let Ok(pid) = value.parse::<i32>()
-        {
-            break pid;
-        }
-        tokio::task::yield_now().await;
-    };
+    let pid_pipe = root.path().join("context-pid");
+    let hold_pipe = root.path().join("context-hold");
+    use std::os::unix::ffi::OsStrExt;
+    for path in [&pid_pipe, &hold_pipe] {
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+    let options = tokio::net::unix::pipe::OpenOptions::new();
+    let mut pid_reader = options.open_receiver(&pid_pipe).unwrap();
+    let pid_writer = options.open_sender(&pid_pipe).unwrap();
+    let _hold_reader = options.open_receiver(&hold_pipe).unwrap();
+    let _hold_writer = options.open_sender(&hold_pipe).unwrap();
+    define(
+        &control,
+        &accepted.thread_id,
+        "held",
+        "trap 'exit' TERM; printf '%s\\n' \"$$\" > context-pid; read -r held < context-hold",
+        30_000,
+    )
+    .await;
+    let thread = accepted.thread_id.clone();
+    let slot = control
+        .live
+        .register_live_run_driver(&control.store.database, &thread, &control.stop)
+        .await
+        .unwrap()
+        .unwrap();
+    let driving = control.clone();
+    let driver = tokio::spawn(async move {
+        let result = super::super::drive(driving.clone(), thread.clone(), slot.clone()).await;
+        driving.retire_driver(thread, slot).await;
+        result
+    });
+    let mut pid_line = String::new();
+    tokio::io::AsyncBufReadExt::read_line(
+        &mut tokio::io::BufReader::new(&mut pid_reader),
+        &mut pid_line,
+    )
+    .await
+    .unwrap();
+    let pid: i32 = pid_line.trim_end().parse().unwrap();
+    drop(pid_writer);
     if interrupt {
         assert_eq!(
             control.interrupt_turn(snapshot.turn.clone()).await.unwrap()["requested"],
@@ -222,15 +253,7 @@ async fn gated_child(interrupt: bool) {
         let result = result_at(sent["input"].as_array().unwrap().last().unwrap()).unwrap();
         assert_eq!(result["results"][0]["outcome"], "timed_out");
     }
-    while control
-        .live
-        .test_drivers()
-        .lock()
-        .await
-        .contains_key(&accepted.thread_id)
-    {
-        tokio::task::yield_now().await;
-    }
+    driver.await.unwrap().unwrap();
     // The owned driver must join the process before retiring; a signal request is not enough.
     assert!(
         !std::process::Command::new("kill")

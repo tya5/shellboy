@@ -91,10 +91,20 @@ pub(crate) fn shell_read_command(execution_id: &str, cursor: Option<&str>) -> Op
     Some(command)
 }
 
+#[cfg(test)]
+pub(super) type ExcerptPinCommitted = std::sync::Mutex<
+    Option<(
+        tokio::sync::oneshot::Sender<String>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
+>;
+
 #[derive(Clone)]
 pub struct ShellOutputReader {
     database: DbWorker,
     instance: Arc<str>,
+    #[cfg(test)]
+    pub(super) excerpt_pin_committed: Arc<ExcerptPinCommitted>,
 }
 #[derive(Clone)]
 struct Snapshot {
@@ -296,6 +306,8 @@ pub(super) const SHELL_THREAD_ID: &str = "COALESCE(r.thread_id,q.thread_id,s.det
 impl ShellOutputReader {
     pub fn new(database: DbWorker, instance_id: impl Into<String>) -> Self {
         Self {
+            #[cfg(test)]
+            excerpt_pin_committed: Default::default(),
             database,
             instance: Arc::from(instance_id.into()),
         }
@@ -608,6 +620,14 @@ impl ShellOutputReader {
                 Ok(state)
             })
             .await;
+        #[cfg(test)]
+        if prepared.is_ok() {
+            let observer = self.excerpt_pin_committed.lock().unwrap().take();
+            if let Some((send, release)) = observer {
+                let _ = send.send(execution_id.to_owned());
+                let _ = release.await;
+            }
+        }
         let result = match prepared {
             Ok(state) => self.excerpt_pinned(execution_id, state, limit_bytes).await,
             Err(error) => Err(error),
