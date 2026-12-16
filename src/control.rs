@@ -2459,16 +2459,15 @@ mod failure_tests {
         assert_eq!(next, Ok(chrono::DateTime::from_timestamp(due, 0)));
         owner
             .db
+            .inject_sqlite_error_once("shell_start_intent", full);
+        owner
+            .db
             .call(|db| {
                 db.execute("UPDATE schedule SET once_at=1,next_at=1 WHERE id='s'", [])?;
                 Ok(())
             })
             .await
             .unwrap();
-        owner.db.inject_sqlite_error_once(
-            "control::runtime::Control::shell_start_with_foreground",
-            full,
-        );
         schedule::dispatch(&control).await.unwrap();
         let occurrence = owner.db.call(|db| Ok(db.query_row("SELECT count(*),state,json_extract(shell_json,'$.spawned') FROM shell_execution WHERE detached_thread_id='t'", [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<bool>>(2)?)))?)).await.unwrap();
         assert_eq!(occurrence, (1, "failed".into(), None));
