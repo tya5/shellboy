@@ -1975,6 +1975,29 @@ mod cancel_tests {
             pages[0]["changes"][0]["outputs"]["artifacts"][0]["item"]["artifact_id"],
             id
         );
+        let (ready, pending) = subscribe(&cursor);
+        watchdog("Outputs update Wait armed", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        native_outputs_rpc(
+            &writer,
+            Command::ArtifactUpdate(
+                serde_json::from_value(json!({
+                    "artifact_id": id, "uri": "https://example.invalid/changed", "title": "Updated",
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        let page = watchdog("committed artifact update arrived", pending)
+            .await
+            .unwrap()
+            .unwrap();
+        let latest = &page["changes"][0]["outputs"]["artifacts"][0]["item"]["latest"];
+        assert_eq!(latest["title"], "Updated", "{page}");
+        assert_eq!(latest["version"], 2);
+        cursor = page["change_cursor"].clone();
         let attachment = results[1][0]["attachment_id"].as_str().unwrap();
         assert_eq!(
             pages[1]["changes"][0]["outputs"]["attachments"][0]["item"]["delivery_status"],
@@ -2002,6 +2025,55 @@ mod cancel_tests {
         let delta = &page["changes"][0]["outputs"]["attachments"][0];
         assert_eq!(delta["kind"], "upsert", "{page}");
         assert_eq!(delta["item"]["selected"], false);
+        cursor = page["change_cursor"].clone();
+        let file = root.path().join("rewound-output.txt");
+        std::fs::write(&file, "rewound").unwrap();
+        let (ready, pending) = subscribe(&cursor);
+        watchdog("Outputs second attachment Wait armed", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        let added = native_outputs_rpc(
+            &writer,
+            Command::AttachmentAdd(
+                serde_json::from_value(json!({
+                    "thread_id": thread, "paths": [file], "kind": "file",
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        let page = watchdog("second attachment arrived", pending)
+            .await
+            .unwrap()
+            .unwrap();
+        cursor = page["change_cursor"].clone();
+        let (ready, pending) = subscribe(&cursor);
+        watchdog("Outputs rewind Wait armed", ready)
+            .await
+            .unwrap()
+            .unwrap();
+        native_outputs_rpc(
+            &writer,
+            Command::ThreadRewind(
+                serde_json::from_value(json!({
+                    "thread_id": thread, "node_id": results[1][0]["source_node_id"],
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        let page = watchdog("rewind tombstone arrived", pending)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            page["changes"][0]["outputs"]["attachments"],
+            json!([{
+                "kind": "remove", "attachment_id": added[0]["attachment_id"],
+            }]),
+            "{page}"
+        );
         cursor = page["change_cursor"].clone();
         let (ready, pending) = subscribe(&cursor);
         watchdog("Outputs removal Wait armed", ready)

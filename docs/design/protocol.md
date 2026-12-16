@@ -1142,12 +1142,15 @@ No old state is captured and no membership edge is replayed.
 
 ### Saved Outputs after-images (#698)
 
-`outputs.window` reads a bounded first window of each list and an event cursor
+`outputs.window` reads the first `DEFAULT_LIST_LIMIT` rows of each list and an event cursor
 at one writer-selected cut. `events.wait` with `outputs_thread_ids` requests
 saved Outputs coverage for exact Threads. A complete change contains typed
 artifact and attachment upserts or removals, including any row entering a full
 window because an item departed. Attachment deselection is an upsert; deleting
-the selection is a removal. The same saved projection supplies both the baseline
+the selection is a removal. Apply the keyed entries, then order and trim each
+list (artifacts by descending update time then ID; attachments by selection
+order then ID). A row displaced by ordering is not a removal. The same saved
+projection supplies both the baseline
 and the event. Live path checks belong to the existing enriched detail read.
 
 The owner records explicit transaction-local effects, including rewind and
