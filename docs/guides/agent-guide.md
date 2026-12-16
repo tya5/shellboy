@@ -409,11 +409,12 @@ To register a web app reference, put its `index.html` and relative assets in one
 Use `shellboy artifact list --thread THREAD` and
 `shellboy attachment list --thread THREAD` to inspect a Thread's saved Outputs.
 Artifacts list owner-wide if you omit `--thread`; attachments do not. Both
-Thread lists and artifact version history default to 50 rows (limits 1–200). Continue each independently via
-`result.next_cursor` and `--cursor` with the same Thread and filters. For known
+list commands default to 50 rows (limits 1–200). For either list, pass its
+`result.next_cursor` as `--cursor` with the same Thread and filters. For known
 attachment IDs use repeatable `--attachment ID` instead, without a cursor.
-Artifact version history is separate: `artifact get --artifact ID` continues
-from `result.versions.next_cursor`, not from an artifact list token.
+Artifact version history also defaults to 50 rows (limits 1–200), but
+`artifact get --artifact ID` takes its `--cursor` from
+`result.versions.next_cursor`, not from an artifact list token.
 
 If your client gives you a native `outputs.window` result, its
 `artifact_next_cursor` continues the unfiltered `artifact list --thread THREAD`
