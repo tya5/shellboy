@@ -36,7 +36,23 @@ shellboy docs index --source shellboy --dry-run
 shellboy rag search --scope history --query 'recovery' --mode keyword
 ```
 
-`startup` reads only allowlisted stage fields from the owner log, bounded to 16 MiB across at most 64 current/rotated files; its `records_may_be_missing` warning means absent records are not zero. `docs` reads same-version English guides embedded in the executable without an API; folders registered with the running owner add their own Markdown without translation. `rag` searches registered documents, guides, and explicitly selected history scopes without starting a generative model. The `docs source` commands use the [running owner's registry over IPC](docs.md#edit-the-running-owners-registry-over-ipc). Standalone JSON has no owner operation_id; `--operation-id` is ignored. RAG partial failures return `ok:false` alongside partial results; inspect per-scope errors.
+`startup --last N` defaults to 5 and accepts 1–20. It reads only allowlisted stage fields from the owner log, bounded to 16 MiB across at most 64 current/rotated files; its `records_may_be_missing` warning means absent records are not zero. `docs` reads same-version English guides embedded in the executable without an API; folders registered with the running owner add their own Markdown without translation. `rag` searches registered documents, guides, and explicitly selected history scopes without starting a generative model. The `docs source` commands use the [running owner's registry over IPC](docs.md#edit-the-running-owners-registry-over-ipc). Standalone JSON has no owner operation_id; `--operation-id` is ignored. RAG partial failures return `ok:false` alongside partial results; inspect per-scope errors.
+
+`docs get --id ID [--section SECTION]` reads the guide or one named section.
+For the live registry, `docs source get --name NAME` reads a registration and
+`docs source update --name NAME --path PATH` changes its folder. See the
+[Docs guide](docs.md#edit-the-running-owners-registry-over-ipc) for the other registry commands.
+
+`rag --db PATH` selects only the knowledge database (default `DATA_DIR/rag.db`),
+not the owner or history data directory. `rag source list` lists registered
+knowledge sources; `rag source add PATH --name NAME --portable` resolves `PATH`
+relative to the knowledge database's directory. `rag ingest --id ID --source-file PATH
+--kind KIND (--text-file PATH | --text-stdin) [--metadata-file PATH]` stores text
+supplied by the caller. `rag search --shared NAME=PATH` reads shared snapshots
+instead of `--scope` (up to four; no `--cursor`); `rag get --ref REFERENCE`
+reads a saved search reference. See the [RAG guide](rag.md) for selection and
+input examples. `rag index` and `rag search` default to `--mode keyword`;
+search defaults to `--limit 10` and get to `--limit-bytes 16384`.
 
 ## Common syntax and connection
 
@@ -52,7 +68,7 @@ shellboy status --thread THREAD --state failed --since 2026-10-25T00:00:00Z
 
 `items[].targets` contains typed operations to get/read targets. `filters` contains normalized conditions; `next_cursor` continues the same conditions. State updates/deletion alone do not expire the cursor. Items created after the initial watermark require a fresh list without a cursor. Reordering after updates can duplicate or miss entries. Different owner instance, scope, conditions, or cursor version produces `cursor_expired`: restart from the beginning. Mid-pagination limit changes within 1–200 are allowed. `fingerprint` identifies the normalized query and returned durable page, not an immutable multipage snapshot. `observed_at` is query time, not guaranteed simultaneous observation of live OS processes or standalone RAG. `activity_at` is the maximum saved creation/start/end/request-update time, not an unrecorded state-transition timestamp. Thread `current_model` is current configuration; attempt `attempt_model` is the model selected for the request. An external agent attempt can also include `reported_selection` (`model` and/or `effort`): the last values the agent reported for that attempt. A difference is not a failure and an absent value is unknown.
 
-The default seeks pending states; `--all` and terminal `--state` requests also seek their selected states. Zero items does not mean Threads or history disappeared. Explicit `--since` and `--ended-after` filters can still walk the selected state partitions rather than stopping after a page of candidates. Run-scoped model attempts can walk the selected Run's Turns and their attempts, not other Runs. The default interactive Thread page seeks the selected Thread for both page keys and its first-page watermark. Continuations still enforce the initial source-time ceiling. Rejected candidates can add work bounded by the selected Thread's rows, not other Threads' history (tracked in #676). Use `shellboy index status` for indexes, `shellboy rag status` for standalone stores, and `shellboy docs get --id shellboy/agent-guide` for instructions.
+The default seeks pending states; `--all` and terminal `--state` requests also seek their selected states. Zero items does not mean Threads or history disappeared. An explicit `--since` filter can still walk the selected state partitions rather than stopping after a page of candidates. Run-scoped model attempts can walk the selected Run's Turns and their attempts, not other Runs. The default interactive Thread page seeks the selected Thread for both page keys and its first-page watermark. Continuations still enforce the initial source-time ceiling. Rejected candidates can add work bounded by the selected Thread's rows, not other Threads' history (tracked in #676). Use `shellboy index status` for indexes, `shellboy rag status` for standalone stores, and `shellboy docs get --id shellboy/agent-guide` for instructions.
 
 ```text
 shellboy [--data-dir PATH] [--config PATH] [--operation-id ID] <group> <operation> [flags]
@@ -700,6 +716,10 @@ for snapshot states, pre-retry cursor tracking, unknown/expired epochs and held-
 
 Each space in `index status` adds `int8_scale` when it is int8: stored value = round(element × int8_scale), clipped to ±127. `vector_payload_bytes` is then `segments × dimension × 1`. A retained space (inactive, with vectors) adds `retained_remove_with`, a replaced rebuild candidate adds `partial` and cannot be selected, and the status adds `retained_vector_payload_bytes`, the exact logical payload total across all inactive spaces, even when `spaces_truncated` is true. `distance` is L2 between stored values within that space, not comparable across spaces.
 
+`index probe [--dimensions N]` makes a fixed embedding request and can incur a
+charge. `index rebuild` accepts the preview/backfill selection flags plus
+`--dimensions N` for the candidate space.
+
 ### Storage (2 operations, plus standalone `check`, `vacuum`, and `clear`)
 
 Common flag: `[--category raw|managed-images|history|index|all]`. Omitted collect uses all; status provides overall information.
@@ -857,6 +877,13 @@ attempt keeps at most 64 KiB of text; text unread when an attempt ends is gone. 
 ### Live reasoning activity (#275)
 
 When using `events wait --reasoning-activity`, `reasoning_activity` lists active model request attempts even before any text arrives. `elapsed_ms` is time since the local streaming attempt began; it does not establish when the provider started its own reasoning. `received_bytes` is absent until reasoning text arrives, then counts cumulative UTF-8 bytes of those deltas, not tokens. No reasoning content is exposed. Entries disappear when the attempt ends; a retry uses a new `attempt_id`. Timeout replies refresh elapsed time. This metadata shares the existing bounded, lossy in-memory preview lifecycle and is advertised by the `events.reasoning_activity` capability.
+
+For a saved search, `history search --query TEXT [--thread THREAD] [--kind KIND]...
+[--exclude-kind KIND]... [--from TIME] [--to TIME] [--limit N]` accepts repeated
+kind selectors and defaults to 10 results. `history relations --node NODE
+--relation RELATION [--limit N] [--cursor CURSOR]` walks a named relation
+(default page size 50). `history read --node NODE --encoding NAME` selects the
+body encoding (default UTF-8). Keep that encoding when continuing a body page.
 
 ### Selected-path windows (`history window`, #268)
 
@@ -1232,10 +1259,10 @@ Exit codes are0 success,2 invalid input/unsupported Schema,
 result,5 timeout or interrupted wait,6 owner/transport/protocol/output failure. Schema mismatch after the repair cap includes the raw result and bounded
 validation errors. Output-size/page limits exit6 with result node IDs for inspection,
 not a silently truncated successful result. Inspect saved targets before
-resending an uncertain mutation. `--timeout-ms` defaults300000 (1..86400000),
+resending an uncertain mutation. `--timeout-ms` defaults to 300000 (1..86400000),
 starts after input reads and covers all RPCs/repairs; timeout never stops work.
 Use existing run stop explicitly if needed. The command does not start an owner.
-Default --max-repairs2 (0..5) sends corrections in the same saved conversation;
+The default `--max-repairs 2` (range 0–5) sends corrections in the same saved conversation;
 ordinary model/tool/index costs and Core retry policy still apply. Work can keep
 running after the client times out. Prefer a dedicated Thread for automation;
 concurrent human stop/recovery/configuration edits are not an isolated job API.
@@ -1337,6 +1364,12 @@ false. Explicit pending work, running/failed/done and space selection retain
 their existing meaning. Re-enable or explicitly reauthorize to release applicable
 held entries. No saved job state is changed by this status projection.
 
+
+`shell read --execution ID` accepts `--encoding NAME` and `--segments` (stream
+ranges in the decoded text), and defaults to `--limit-bytes 65536`. `--tail`
+and `--cursor` cannot be combined. `shell write --execution ID` accepts
+`--text TEXT` or `--text-stdin`, with optional `--encoding NAME` (default UTF-8).
+See [Shell output](shell.md) for stream boundaries and retained data.
 
 ## Saved compaction and shell observations
 
@@ -1520,6 +1553,10 @@ schedule; its description is editable text, not a name or selector. Inspect
 schedule definitions through `schedule list`. `service_id` identifies a service
 independently of its optional mutable name. Only `service endpoint` supports
 Thread/name lookup instead of an ID.
+
+`schedule add` requires exactly one of `--cron EXPR`, `--at TIME`, or `--in DELAY`.
+Use `schedule disable --schedule ID` to pause future occurrences or
+`schedule remove --schedule ID` to remove the definition.
 
 For command examples and execution IDs, see the Agent Guide's
 [scheduled checks](agent-guide.md#scheduled-checks) and
@@ -1954,6 +1991,11 @@ The native `draft.image` transfer is not a CLI command. It accepts PNG, JPEG, GI
 Attachments use attachment IDs, not display names, for exact selection. Use
 `attachment list --thread THREAD --attachment ID` (repeat `--attachment` for a
 batch); this is an exact lookup with no cursor, not another discovery page.
+
+`attachment list --thread THREAD [--limit N] [--cursor CURSOR]` discovers saved
+references for one Thread (default 50). `attachment remove --thread THREAD
+--attachment ID` removes a reference by ID. See [Outputs discovery](agent-guide.md#discover-artifacts-and-attachments)
+for continuing from a native Outputs window.
 
 ### Next actions for shell, attachment and search failures
 
