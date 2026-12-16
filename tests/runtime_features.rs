@@ -2836,6 +2836,22 @@ async fn headless_cli(data: &std::path::Path, args: &[&str]) -> Value {
     assert_eq!(value["ok"], true);
     value["result"].clone()
 }
+async fn headless_wait(data: &std::path::Path, condition: Value, status: &str) -> Value {
+    let conditions = json!([condition]).to_string();
+    let value = headless_cli(
+        data,
+        &[
+            "wait",
+            "--conditions-json",
+            &conditions,
+            "--timeout-ms",
+            "30000",
+        ],
+    )
+    .await;
+    assert_eq!(value["status"], status, "{value}");
+    value["snapshot"]["conditions"][0].clone()
+}
 fn headless_db(data: &std::path::Path) -> rusqlite::Connection {
     rusqlite::Connection::open_with_flags(
         data.join("shellboy.db"),
@@ -3133,11 +3149,10 @@ async fn headless_cli_discovers_recovery_wait_retries_and_stops_without_automati
             let incoming = requests.recv().await.unwrap();
             record_headless_request(&log, &incoming.body);
             incoming.reply.send((400, json!({"error":{"code":"invalid_request_error","message":"synthetic permanent error"}}))).unwrap();
-            loop {
-                let detail = headless_cli(&data, &["run", "get", "--run", run]).await;
-                if detail["context"]["recovery_reason"].is_object() { break; }
-                tokio::task::yield_now().await;
-            }
+            let turn = sent["turn_id"].as_str().unwrap();
+            headless_wait(&data, json!({"type":"turn_completed","turn_id":turn}), "recovery_wait").await;
+            let detail = headless_cli(&data, &["run", "get", "--run", run]).await;
+            assert!(detail["context"]["recovery_reason"].is_object(), "{detail}");
             let listed = headless_cli(&data, &["status", "--thread", &thread]).await;
             assert!(listed.to_string().contains(run));
             assert_eq!(headless_db(&data).query_row("SELECT COUNT(*) FROM model_attempt WHERE turn_id IN (SELECT id FROM turn WHERE run_id=?1)", [run], |r| r.get::<_,i64>(0)).unwrap(), 1,
@@ -3147,16 +3162,12 @@ async fn headless_cli_discovers_recovery_wait_retries_and_stops_without_automati
                 let incoming = requests.recv().await.unwrap();
                 record_headless_request(&log, &incoming.body);
                 incoming.reply.send((200, answer("completed after explicit retry"))).unwrap();
-                loop {
-                    if headless_cli(&data, &["run", "get", "--run", run]).await["state"] == "completed" { break; }
-                    tokio::task::yield_now().await;
-                }
+                let ended = headless_wait(&data, json!({"type":"run_ended","run_id":run}), "satisfied").await;
+                assert_eq!(ended["state"], "completed");
             } else {
                 headless_cli(&data, &["run", "stop", "--run", run]).await;
-                loop {
-                    if headless_cli(&data, &["run", "get", "--run", run]).await["state"] == "stopped" { break; }
-                    tokio::task::yield_now().await;
-                }
+                let ended = headless_wait(&data, json!({"type":"run_ended","run_id":run}), "satisfied").await;
+                assert_eq!(ended["state"], "stopped");
             }
         }
         assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 3);
@@ -3175,7 +3186,7 @@ async fn headless_native_cutpoint_helper() {
     let root = std::path::PathBuf::from(root);
     let cut = std::env::var("SB5_NATIVE_CUT").unwrap();
     let pause = || {
-        std::fs::write(root.join("cut.jsonl"), format!("{}\n", json!({"cut":cut}))).unwrap();
+        eprintln!("{}", json!({"cut":cut}));
         // Only this disposable child parks; the parent kills it at the witness.
         loop {
             std::thread::park();
@@ -3218,25 +3229,20 @@ async fn headless_native_startup_kills_keep_committed_facts() {
         let log = root.path().join("http.jsonl");
         record_headless_request(&log, &request.body);
         request.reply.send((200, answer("committed answer"))).unwrap();
-        loop {
-            if headless_cli(&data, &["run", "get", "--run", sent["run_id"].as_str().unwrap()]).await["state"] == "completed" { break; }
-            tokio::task::yield_now().await;
-        }
+        let ended = headless_wait(&data, json!({"type":"run_ended","run_id":sent["run_id"]}), "satisfied").await;
+        assert_eq!(ended["state"], "completed");
         headless_cli(&data, &["shutdown"]).await;
         seed.finish(true, &root.path().join("seed.jsonl")).await;
         for cut in ["startup_database", "startup_interrupted"] {
-            let witness = root.path().join("cut.jsonl");
-            std::fs::write(&witness, "").unwrap();
             let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "runtime_features::headless_native_cutpoint_helper", "--nocapture"])
                 .env("SB5_NATIVE_CUT_ROOT", root.path()).env("SB5_NATIVE_CUT", cut)
                 .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
-            loop {
-                if std::fs::read_to_string(&witness).is_ok_and(|s| s.ends_with('\n') && serde_json::from_str::<Value>(&s).is_ok_and(|v| v["cut"] == cut)) { break; }
-                assert!(child.try_wait().unwrap().is_none(), "cutpoint child exited before {cut}");
-                tokio::task::yield_now().await;
-            }
+            use tokio::io::AsyncBufReadExt;
+            let mut frames = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
+            let frame = frames.next_line().await.unwrap().expect("startup cutpoint frame");
+            assert_eq!(serde_json::from_str::<Value>(&frame).unwrap()["cut"], cut);
             child.kill().await.unwrap();
             child.wait().await.unwrap();
             let owner = HeadlessOwner::start(&data, &config).await;
@@ -6839,16 +6845,16 @@ async fn owner_restart_runs_one_overdue_conditional_cli_message_then_advances() 
         let request = requests.recv().await.unwrap();
         assert!(request.body["input"].to_string().contains(text));
         request.reply.send((200, answer("Scheduled message received"))).unwrap();
-        loop {
-            let list = headless_cli(&data, &["schedule", "list", "--thread", &thread]).await;
-            let saved = &list["items"][0]["latest"];
-            if saved["state"] == "exited" {
-                assert_eq!(saved["exit_code"], 0, "{list}");
-                break;
-            }
-            assert!(!matches!(saved["state"].as_str(), Some("failed" | "stopped")), "{list}");
-            tokio::task::yield_now().await;
-        }
+        let execution: String = headless_db(&data).query_row(
+            "SELECT id FROM shell_execution WHERE schedule_id='overdue'", [], |r| r.get(0),
+        ).unwrap();
+        let saved = headless_wait(&data, json!({"type":"shell_ended","execution_id":execution}), "satisfied").await;
+        assert_eq!(saved["state"], "exited");
+        let list = headless_cli(&data, &["schedule", "list", "--thread", &thread]).await;
+        let latest = &list["items"][0]["latest"];
+        assert_eq!(latest["execution_id"], execution);
+        assert_eq!(latest["state"], "exited", "{list}");
+        assert_eq!(latest["exit_code"], 0, "{list}");
         headless_cli(&data, &["shutdown"]).await;
         owner.finish(true, &root.path().join("restart.jsonl")).await;
         let db = headless_db(&data);
