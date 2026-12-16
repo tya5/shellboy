@@ -66,11 +66,6 @@ impl Source {
         }
     }
 }
-#[cfg(all(test, unix))]
-struct ServeFixture {
-    grace: CancellationToken,
-}
-
 struct Shared {
     // low two bits: observed OS signal count (saturates at 2); bit2: terminal
     // lost; bytes1/2: first/second OS source. One atomic snapshot prevents races.
@@ -90,7 +85,7 @@ struct Shared {
     diagnostics: OnceLock<Diagnostics>,
     shell: OnceLock<crate::shell::ShellSupervisor>,
     #[cfg(all(test, unix))]
-    fixture: OnceLock<ServeFixture>,
+    serve_frames: OnceLock<()>,
     grace_ms: AtomicU64,
     started: Instant,
 }
@@ -113,7 +108,7 @@ impl Shared {
             diagnostics: OnceLock::new(),
             shell: OnceLock::new(),
             #[cfg(all(test, unix))]
-            fixture: OnceLock::new(),
+            serve_frames: OnceLock::new(),
             grace_ms: AtomicU64::new(GRACE.as_millis() as u64),
             started: Instant::now(),
         }
@@ -141,7 +136,7 @@ impl Shared {
                 Some(next)
             });
         #[cfg(all(test, unix))]
-        if self.fixture.get().is_some() && _previous.is_ok_and(|old| old & 3 == 0) {
+        if self.serve_frames.get().is_some() && _previous.is_ok_and(|old| old & 3 == 0) {
             eprintln!("serve-stop-accepted");
         } else if self.fixture.get().is_some()
             && matches!(source, Source::Hup)
@@ -207,7 +202,7 @@ impl Shared {
             return;
         }
         #[cfg(all(test, unix))]
-        if self.fixture.get().is_some() {
+        if self.serve_frames.get().is_some() {
             eprintln!(
                 "signal-force-{}",
                 if deadline { "deadline" } else { "explicit" }
@@ -300,11 +295,6 @@ impl Termination {
                     _=async {
                         if let Some(start)=shutdown_started {
                             #[cfg(all(test, unix))]
-                            if let Some(fixture) = observed.fixture.get() {
-                                fixture.grace.cancelled().await;
-                                return;
-                            }
-                            #[cfg(all(test, unix))]
                             if let Some(grace) = observed.drive_grace.get() {
                                 grace.cancelled().await;
                                 return;
@@ -353,16 +343,8 @@ impl Termination {
     }
     #[cfg(all(test, unix))]
     pub(crate) fn serve_fixture_frames(&self) -> CancellationToken {
-        let grace = CancellationToken::new();
-        assert!(
-            self.shared
-                .fixture
-                .set(ServeFixture {
-                    grace: grace.clone(),
-                })
-                .is_ok()
-        );
-        grace
+        assert!(self.shared.serve_frames.set(()).is_ok());
+        install_driven_grace(self)
     }
     #[cfg(all(test, unix))]
     pub(crate) async fn require_graceful_serve_disposition(&mut self) {
@@ -552,13 +534,11 @@ mod tests {
     async fn signal_disposition(signal: libc::c_int, repeat: bool) -> std::process::ExitStatus {
         use std::process::Stdio;
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        // libtest omits the crate prefix from exact selectors.
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let selector = format!("{module}::signal_observer_child");
         let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "tui_termination::tests::signal_observer_child",
-                "--ignored",
-                "--nocapture",
-            ])
+            .args(["--exact", &selector, "--ignored", "--nocapture"])
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .stdin(Stdio::piped())
