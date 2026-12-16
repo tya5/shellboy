@@ -193,13 +193,6 @@ pub struct Completion<E, F> {
 mod tests {
     use super::*;
 
-    #[allow(
-        clippy::disallowed_types,
-        reason = "Only seeds a lineage schedule whose boundaries are driven by explicit period offsets"
-    )]
-    fn lineage_test_origin() -> Instant {
-        crate::test_clock::tokio_now()
-    }
     fn snapshot(root: &str) -> DescendantCount {
         DescendantCount {
             root: root.into(),
@@ -223,7 +216,7 @@ mod tests {
     fn hidden_scopes_do_no_work_and_scope_change_retires_inflight_without_resetting_deadline() {
         let mut observer = Observer::default();
         observer.changed("unrelated");
-        let now = lineage_test_origin();
+        let now = crate::test_clock::tokio_now();
         assert!(observer.deadline(now).is_none());
         observer.observe(1, vec!["root".into()]).unwrap();
         let first = observer.take(now).unwrap();
@@ -244,7 +237,7 @@ mod tests {
     }
     #[test]
     fn notifications_during_a_read_survive_without_republishing_unchanged_counts() {
-        let now = lineage_test_origin();
+        let now = crate::test_clock::tokio_now();
         let mut observer = Observer::default();
         observer.observe(1, vec!["root".into()]).unwrap();
         let first = observer.take(now).unwrap();
@@ -263,7 +256,7 @@ mod tests {
     }
     #[test]
     fn overflow_and_failed_reads_use_one_bounded_resynchronization_without_faking_zero() {
-        let now = lineage_test_origin();
+        let now = crate::test_clock::tokio_now();
         let mut observer = Observer::default();
         observer.observe(1, vec!["root".into()]).unwrap();
         let initial = observer.take(now).unwrap();

@@ -549,16 +549,6 @@ impl Browser {
     }
 }
 
-#[cfg(test)]
-#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
-#[allow(
-    clippy::disallowed_types,
-    reason = "Browser tests supply an origin and drive request boundaries by explicit schedule offsets"
-)]
-fn browser_test_origin() -> Instant {
-    crate::test_clock::tokio_now()
-}
-
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
@@ -568,7 +558,7 @@ mod tests {
         let mut cadence = Cadence::default();
         let mut browser = Browser::default();
         let mut descendants = lineage_observer::Observer::default();
-        let at = browser_test_origin();
+        let at = crate::test_clock::tokio_now();
         browser
             .observe(1, String::new(), Some("browser".into()), true)
             .unwrap();
@@ -617,7 +607,7 @@ mod tests {
         browser
             .observe(1, "".into(), Some("selected".into()), true)
             .unwrap();
-        let now = browser_test_origin();
+        let now = crate::test_clock::tokio_now();
         let previous = browser.take(now).unwrap();
         browser.changed("selected");
         assert!(
@@ -634,7 +624,7 @@ mod tests {
     #[test]
     fn coalesces_exact_ids_and_keeps_one_flight_with_a_global_start_deadline() {
         let mut browser = Browser::default();
-        let now = browser_test_origin();
+        let now = crate::test_clock::tokio_now();
         browser.changed("hidden");
         assert!(browser.deadline(now).is_none());
         browser.observe(1, "".into(), None, true).unwrap();
@@ -673,7 +663,7 @@ mod tests {
         browser
             .observe(3, "".into(), Some("selected".into()), true)
             .unwrap();
-        let now = browser_test_origin();
+        let now = crate::test_clock::tokio_now();
         let running = browser.take(now).unwrap();
         browser
             .observe(3, "".into(), Some("selected".into()), false)
@@ -719,7 +709,9 @@ mod tests {
         }
         assert_eq!(browser.dirty.len(), 128);
         browser.changed("overflow");
-        assert!(browser.deadline(browser_test_origin()).is_none() && browser.dirty.is_empty());
+        assert!(
+            browser.deadline(crate::test_clock::tokio_now()).is_none() && browser.dirty.is_empty()
+        );
         assert_eq!(browser.take_resync().unwrap().0, 7);
         assert!(browser.take_resync().is_none());
         browser.observe(6, "old".into(), None, true).unwrap();
@@ -751,7 +743,7 @@ mod watch_tests {
         let mut browser = Browser::default();
         observe(&mut browser, &["first"], &["parent"]);
         browser.changed("metadata");
-        let now = browser_test_origin();
+        let now = crate::test_clock::tokio_now();
         let old = browser.take(now).unwrap();
         assert_eq!(old.detail_ids, ["first"]);
         observe(&mut browser, &["second"], &["other-parent"]);
@@ -780,7 +772,7 @@ mod watch_tests {
     fn global_watch_admits_dirty_ids_independent_of_the_visible_rows() {
         let mut browser = Browser::default();
         observe(&mut browser, &["child"], &["parent"]);
-        let now = browser_test_origin();
+        let now = crate::test_clock::tokio_now();
         let initial = browser.take(now).unwrap();
         assert!(browser.complete(&initial));
         let changed = [
@@ -806,7 +798,7 @@ mod watch_tests {
             scope.known.insert(format!("t{i}"), 1);
         }
         browser.changed("t42");
-        let now = browser_test_origin();
+        let now = crate::test_clock::tokio_now();
         let ticket = browser.take(now).unwrap();
         assert_eq!(ticket.ids, ["t42"]);
         browser.complete(&ticket);
@@ -895,7 +887,7 @@ mod watch_tests {
         };
         let mut browser = Browser::default();
         observe(&mut browser, &["a", "b"], &[]);
-        let now = browser_test_origin();
+        let now = crate::test_clock::tokio_now();
         let at = now.into_std();
         let ticket = browser.take(now).unwrap();
         browser.complete(&ticket);

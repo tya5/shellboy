@@ -261,16 +261,9 @@ impl Animation {
 mod tests {
     use super::*;
 
-    #[allow(
-        clippy::disallowed_types,
-        reason = "Only the origin for supplied animation frames; each test drives the clock by explicit offsets"
-    )]
-    fn animation_origin() -> Instant {
-        crate::test_clock::std_now()
-    }
     #[test]
     fn phase_display_is_bilingual_without_changing_phase_or_motion() {
-        let now = animation_origin();
+        let now = crate::test_clock::std_now();
         let animation = Animation::new(now);
         for phase in [
             ActivityPhase::Idle,
@@ -308,7 +301,7 @@ mod tests {
     }
     #[test]
     fn animation_is_bounded_and_stops_without_changing_text() {
-        let now = animation_origin();
+        let now = crate::test_clock::std_now();
         let mut animation = Animation::new(now);
         assert!(!animation.tick(now, ActivityPhase::Idle, true, 30));
         assert!(animation.tick(now, ActivityPhase::AwaitingModel, true, 30));
@@ -350,7 +343,7 @@ mod tests {
     }
     #[test]
     fn one_clock_serves_spinner_and_blink_and_switches_to_quiet_seconds() {
-        let now = animation_origin();
+        let now = crate::test_clock::std_now();
         let origin = now - Duration::from_millis(300);
         let mut animation = Animation::new(now);
         let spinner = MotionDemand {
