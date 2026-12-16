@@ -42,6 +42,7 @@ pub mod plain_text {
     pub(crate) use shellboy_protocol::plain_text::MAX_LINKS;
     pub use shellboy_protocol::plain_text::{MAX_METADATA_BYTES, PresentationLink, sanitize_plain};
 }
+pub mod owner_termination;
 pub mod presentation;
 pub mod program_status;
 pub mod protocol;
@@ -105,7 +106,6 @@ mod tui_saved_usage_tests;
 mod tui_saved_window_fixture;
 mod tui_standalone_forms;
 pub mod tui_terminal;
-pub mod tui_termination;
 mod tui_watch_read;
 mod typed_ask;
 mod unique_json;

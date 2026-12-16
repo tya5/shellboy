@@ -7,25 +7,36 @@ use tokio::signal::windows;
 pub(crate) enum Signal {
     Term,
     Hup,
+    Interrupt,
 }
 
 #[cfg(unix)]
 pub(crate) struct OsSignals {
     term: tokio::signal::unix::Signal,
     hup: tokio::signal::unix::Signal,
+    interrupt: Option<tokio::signal::unix::Signal>,
 }
 #[cfg(unix)]
 impl OsSignals {
-    pub(crate) fn new() -> io::Result<Self> {
+    pub(crate) fn new(interrupt: bool) -> io::Result<Self> {
         Ok(Self {
             term: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?,
             hup: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?,
+            interrupt: interrupt
+                .then(|| tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()))
+                .transpose()?,
         })
     }
     pub(crate) async fn recv(&mut self) -> Signal {
         tokio::select! {
             Some(()) = self.term.recv() => Signal::Term,
             Some(()) = self.hup.recv() => Signal::Hup,
+            Some(()) = async {
+                match &mut self.interrupt {
+                    Some(interrupt) => interrupt.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => Signal::Interrupt,
             else => std::future::pending().await,
         }
     }
@@ -59,21 +70,17 @@ impl OsSignals {
     }
 }
 
-/// Serve observes Ctrl+C without changing TUI's keyboard/signal policy.
+/// Windows serve retains its Tokio Ctrl+C/Ctrl+Break behavior without the TUI hook.
+#[cfg(windows)]
 pub(crate) struct ServeSignals {
     common: OsSignals,
-    #[cfg(unix)]
-    interrupt: tokio::signal::unix::Signal,
-    #[cfg(windows)]
     interrupt: windows::CtrlC,
 }
+#[cfg(windows)]
 impl ServeSignals {
     pub(crate) fn new() -> io::Result<Self> {
         Ok(Self {
             common: OsSignals::new()?,
-            #[cfg(unix)]
-            interrupt: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?,
-            #[cfg(windows)]
             interrupt: windows::ctrl_c()?,
         })
     }

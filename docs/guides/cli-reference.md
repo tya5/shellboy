@@ -1610,10 +1610,11 @@ Use `shellboy shutdown --data-dir DIR` to request cleanup of that serve owner.
 The reply acknowledges saved acceptance, not successful termination. Observe the
 owner process and its final stdout JSON (`event: "stopped"`, `ok` and `state`).
 A normal lifecycle emits starting, ready, then stopped, each flushed. Failures
-after ready use the final JSON and exit 1, not startup stderr. Missing final
-output after a force-kill or closed pipe is not success. Unix SIGTERM/SIGHUP and
-Windows CTRL_BREAK, when delivered to the serve process, request cleanup; they
-do not guarantee successful shutdown or how long cleanup will take.
+after ready normally use the final JSON and exit 1, not startup stderr. On
+Unix, SIGTERM, SIGHUP and Ctrl+C request cleanup. A second SIGTERM or Ctrl+C,
+or expiry of the cleanup budget, forces exit 1 without a `stopped` line.
+SIGHUP does not escalate. Windows Ctrl+C and Ctrl+Break continue to request
+cleanup without a Core force deadline. Missing final output is not success.
 
 The directory is required for shutdown too; inherited endpoint variables cannot
 select another owner. Requests are pinned to the observed instance, and a stale
