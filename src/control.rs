@@ -205,6 +205,17 @@ type HeaderBarrier = (
     tokio::sync::oneshot::Receiver<()>,
 );
 
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+enum ScheduleRefresh {
+    NextDeadline(chrono::DateTime<chrono::Utc>),
+    NoDeadline,
+    ScopedFailure { sqlite_primary_code: Option<i32> },
+}
+
+#[cfg(test)]
+type ScheduleRefreshSender = mpsc::UnboundedSender<ScheduleRefresh>;
+
 pub struct Control {
     #[cfg(test)]
     pub(crate) header_barrier: std::sync::Mutex<Option<HeaderBarrier>>,
@@ -243,9 +254,7 @@ pub struct Control {
     pub index: Arc<crate::index::IndexService>,
     pub gc: Arc<crate::gc::GcService>,
     #[cfg(test)]
-    schedule_refreshes: std::sync::Mutex<
-        Option<mpsc::UnboundedSender<Result<Option<chrono::DateTime<chrono::Utc>>, Option<i32>>>>,
-    >,
+    schedule_refreshes: std::sync::Mutex<Option<ScheduleRefreshSender>>,
     maintenance: tokio::sync::OnceCell<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     index_workers: tokio::sync::OnceCell<Mutex<Option<crate::index::IndexWorkers>>>,
     shutdown_context: tokio::sync::OnceCell<Result<(), ApiError>>,
@@ -342,10 +351,13 @@ async fn maintenance_loop(
                 Ok(None)
             };
             #[cfg(test)]
-            let refresh = deadline
-                .as_ref()
-                .copied()
-                .map_err(StorageError::sqlite_primary_code);
+            let refresh = match &deadline {
+                Ok(Some(next)) => ScheduleRefresh::NextDeadline(*next),
+                Ok(None) => ScheduleRefresh::NoDeadline,
+                Err(error) => ScheduleRefresh::ScopedFailure {
+                    sqlite_primary_code: error.sqlite_primary_code(),
+                },
+            };
             match deadline {
                 Ok(next) => schedule_due = next,
                 Err(error) if error.is_operation_scoped() => {
@@ -2369,7 +2381,12 @@ mod failure_tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(first, Err(Some(full)));
+        assert_eq!(
+            first,
+            ScheduleRefresh::ScopedFailure {
+                sqlite_primary_code: Some(full),
+            }
+        );
 
         let create = || {
             Request::new(
@@ -2424,7 +2441,10 @@ mod failure_tests {
                 .await
                 .unwrap()
                 .unwrap();
-        assert_eq!(next, Ok(chrono::DateTime::from_timestamp(due, 0)));
+        assert_eq!(
+            next,
+            ScheduleRefresh::NextDeadline(chrono::DateTime::from_timestamp(due, 0).unwrap())
+        );
         owner
             .db
             .inject_sqlite_error_once("shell_start_intent", full);
