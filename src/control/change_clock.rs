@@ -396,6 +396,8 @@ struct AttemptActivity {
 pub(crate) struct ChangeClock {
     wakes: Wakes,
     inner: Mutex<Inner>,
+    #[cfg(test)]
+    receive_observers: Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     cap: usize,
 }
 
@@ -482,6 +484,16 @@ impl LiveTextGuard<'_> {
         {
             // Keep the age origin with the text even after intake closes.
             entry.last_receive = Some(entry.last_receive.map_or(at, |last| last.max(at)));
+            #[cfg(test)]
+            if let Some(observed) = self
+                .clock
+                .receive_observers
+                .lock()
+                .unwrap()
+                .remove(self.thread)
+            {
+                let _ = observed.send(());
+            }
         }
     }
     pub(crate) fn record(&self, offset: u64, text: &str, reasoning: bool) -> bool {
@@ -529,6 +541,8 @@ impl ChangeClock {
         Self {
             wakes,
             inner: Mutex::new(Inner::default()),
+            #[cfg(test)]
+            receive_observers: Mutex::default(),
             cap: cap.max(1),
         }
     }
@@ -2565,6 +2579,33 @@ impl ChangeClock {
     pub(crate) fn standalone() -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self::new(Wakes::default()))
     }
+    pub(super) fn observe_accepted_receive(
+        &self,
+        thread: String,
+    ) -> tokio::sync::oneshot::Receiver<()> {
+        let (accepted, observed) = tokio::sync::oneshot::channel();
+        assert!(
+            self.receive_observers
+                .lock()
+                .unwrap()
+                .insert(thread, accepted)
+                .is_none()
+        );
+        observed
+    }
+    pub(crate) async fn await_index_mark(&self, seen: &mut u64) {
+        let subscription = self.wakes.subscribe([Key::Marks]);
+        loop {
+            let wake = subscription.notify.notified();
+            tokio::pin!(wake);
+            wake.as_mut().enable();
+            if self.take_mark(Mark::Index, seen) {
+                return;
+            }
+            wake.await;
+        }
+    }
+
     /// Whether `mark` is newer than `seen`, read as an events.wait caller would;
     /// `seen` moves to the head.
     pub(crate) fn take_mark(&self, mark: Mark, seen: &mut u64) -> bool {

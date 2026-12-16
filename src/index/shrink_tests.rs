@@ -1245,7 +1245,9 @@ async fn command_dispatch_and_started_workers_convert_without_any_api_call() {
     )
     .await;
     assert!(preview.ok, "{:?}", preview.error);
-    let mut cursor = super::worker_cleanup_tests::index_cursor(&control, None).await;
+    let clock = control.index.change_clock.get().unwrap();
+    let mut seen = 0;
+    clock.take_mark(crate::control::ChangeMark::Index, &mut seen);
     let started = send("start", Command::IndexShrink(Default::default())).await;
     assert!(started.ok, "{:?}", started.error);
     let reader = owner.db.clone();
@@ -1263,7 +1265,7 @@ async fn command_dispatch_and_started_workers_convert_without_any_api_call() {
             if done {
                 break;
             }
-            cursor = super::worker_cleanup_tests::index_cursor(&control, Some(cursor)).await;
+            clock.await_index_mark(&mut seen).await;
         }
     })
     .await

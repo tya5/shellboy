@@ -136,6 +136,7 @@ def findings(root):
         aliases = re.findall(r'\b(?:' + raw_pattern + r')\s+as\s+(\w+)', masked)
         clocks = re.findall(r'\bInstant\s+as\s+(\w+)', masked)
         patterns = {
+            'native-absence': r'\bobserve_process_disappearance\b',
             'raw-timeout': r'\b(?:' + '|'.join((*raw_waits, *aliases)) + r')\s*\(',
             'wall-deadline': r'\bInstant::now\s*\(\s*\)\s*(?:[+<>]|[!=]=)',
             'elapsed-comparison': r'\.elapsed\s*\(\s*\)\s*(?:[<>!=]=?|\.as_(?:millis|secs|micros)\(\)\s*[<>!=])',
@@ -147,16 +148,24 @@ def findings(root):
                 if not any((a <= m.start() < b for a, b in spans)):
                     continue
                 end = m.end()
-                if rule == 'raw-timeout':
+                if rule == 'native-absence':
+                    if path.relative_to(root).as_posix() == 'tests/support/watchdog.rs' and re.search(r'\bfn\s*$', masked[:m.start()]):
+                        continue
+                elif rule == 'raw-timeout':
                     end, _ = call(text, masked, masked.index('(', m.start()))
                 else:
                     end = masked.find(';', m.end())
                     if end < 0:
                         end = len(masked) - 1
                 functions = list(re.finditer('\\bfn\\s+(\\w+)', masked[:m.start()]))
+                if rule == 'native-absence':
+                    functions = [f for f in functions if (opening := re.search(r'[;{]', masked[f.end():]))
+                                 and masked[f.end() + opening.start()] == '{'
+                                 and f.end() + opening.start() < m.start() < call(text, masked, f.end() + opening.start())[0]]
                 function = functions[-1][1] if functions else '<module>'
                 signature = function + ':' + re.sub('\\s+', '', masked[m.start():end + 1])
-                yield {'file': path.relative_to(root).as_posix(), 'rule': rule, 'fingerprint': hashlib.sha256(signature.encode()).hexdigest(), 'line': text.count('\n', 0, m.start()) + 1, 'function': function}
+                fingerprint = function if rule == 'native-absence' and re.match(r'\s*\(', masked[m.end():]) else hashlib.sha256(signature.encode()).hexdigest()
+                yield {'file': path.relative_to(root).as_posix(), 'rule': rule, 'fingerprint': fingerprint, 'line': text.count('\n', 0, m.start()) + 1, 'function': function}
 
 def check(root, allowances):
     from collections import Counter
@@ -166,6 +175,8 @@ def check(root, allowances):
     for v in allowances:
         if not v.get('reason', '').strip():
             raise ValueError('allowance must give a reason')
+        if v['rule'] == 'native-absence' and (v['count'] != 1 or not re.fullmatch(r'tests/[a-z][a-z0-9_]*\.rs', v['file']) or not re.fullmatch(r'[a-z][a-z0-9_]*', v['fingerprint']) or '/issues/701' not in v['reason']):
+            raise ValueError('expected an exact single-use #701 test name')
         key = (v['file'], v['rule'], v['fingerprint'])
         if key in allowed:
             raise ValueError('duplicate allowance')
@@ -179,40 +190,3 @@ def check(root, allowances):
         if counts[key] < count:
             errors.append(f'stale allowance {key[0]} {key[1]} {key[2]}; remove/update it')
     return errors
-
-
-def check_disappearance(root, policy):
-    """Only the explicit #701 native-absence helper is eligible."""
-    root = root.resolve()
-    if not policy['issue'].endswith('/issues/701') or not policy['reason'].strip():
-        raise ValueError('native disappearance policy must cite #701 and explain the exception')
-    allowed = set()
-    for entry in policy['tests']:
-        names = entry.split('::')
-        if len(names) == 3 and names[0] == 'integration':
-            names = names[1:]
-        if len(names) != 2 or any(not re.fullmatch(r'[a-z][a-z0-9_]*', part) for part in names):
-            raise ValueError(f'expected exact test name, got {entry!r}')
-        key = (f'tests/{names[0]}.rs', names[1])
-        if key in allowed:
-            raise ValueError(f'duplicate native disappearance exception: {entry}')
-        allowed.add(key)
-    used = set()
-    for path, spans in test_scopes(root).items():
-        text = path.read_text(encoding='utf-8')
-        masked = mask(text)
-        file = path.relative_to(root).as_posix()
-        name = 'observe_process_disappearance'
-        for token in re.finditer(r'\b' + name + r'\b', masked):
-            if not any(a <= token.start() < b for a, b in spans):
-                continue
-            before = masked[:token.start()]
-            if file == 'tests/support/watchdog.rs' and re.search(r'\bfn\s*$', before):
-                continue
-            functions = list(re.finditer(r'\bfn\s+(\w+)', before))
-            key = (file, functions[-1][1] if functions else '<module>')
-            direct = re.match(r'\s*\(', masked[token.end():])
-            if not direct or key not in allowed or key in used:
-                line = text.count('\n', 0, token.start()) + 1
-                yield f'{file}:{line}: native disappearance exception is not allowed here; see #701'
-            used.add(key)

@@ -44,16 +44,37 @@ pub fn wait_for_condition<T>(
     })
 }
 
-/// #701: a kernel exit signal does not prove PID/group absence on all hosts.
-/// Callers must use this only to check disappearance of an already-owned process.
-#[allow(dead_code)]
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+pub enum NativeAbsence {
+    Process(i32),
+    Group(i32),
+}
+
+/// #701: kernel exit notification is not proof of native absence.
+#[cfg(unix)]
 #[track_caller]
 pub fn observe_process_disappearance(
-    waiting_for: &'static str,
-    mut absent: impl FnMut() -> bool,
+    targets: impl IntoIterator<Item = NativeAbsence>,
 ) -> impl Future<Output = Result<(), tokio::time::error::Elapsed>> {
-    watchdog(waiting_for, async move {
-        while !absent() {
+    let targets: Vec<_> = targets
+        .into_iter()
+        .map(|target| match target {
+            NativeAbsence::Process(pid) => {
+                assert!(pid > 0);
+                pid
+            }
+            NativeAbsence::Group(pgid) => {
+                assert!(pgid > 1);
+                -pgid
+            }
+        })
+        .collect();
+    assert!(!targets.is_empty());
+    watchdog("native processes are absent (#701)", async move {
+        while !targets.iter().all(|&id| unsafe { libc::kill(id, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH))
+        {
             tokio::task::yield_now().await;
         }
     })

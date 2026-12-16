@@ -392,9 +392,9 @@ async fn stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_
         )),
     )
     .await;
-    crate::test_watchdog::wait_for_condition("tests/runtime_hierarchy.rs: stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_independent", async || {
-        (!alive(pids[3])).then_some(())
-    })
+    crate::test_watchdog::observe_process_disappearance([
+        crate::test_watchdog::NativeAbsence::Process(pids[3]),
+    ])
     .await
     .unwrap();
     drop(held);
@@ -677,10 +677,9 @@ async fn model_cli_may_write_to_and_stop_an_independent_live_run() {
         Command::RunStop(shellboy::protocol::RunStopTarget::exact(target_run)),
     )
     .await;
-    crate::test_watchdog::wait_for_condition(
-        "tests/runtime_hierarchy.rs: model_cli_may_write_to_and_stop_an_independent_live_run",
-        async || (!alive(pid)).then_some(()),
-    )
+    crate::test_watchdog::observe_process_disappearance([
+        crate::test_watchdog::NativeAbsence::Process(pid),
+    ])
     .await
     .unwrap();
     drop(independent_held);

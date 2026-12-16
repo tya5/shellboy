@@ -897,6 +897,32 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
     .await
     .unwrap();
     let control = Control::new(&owner, root.path().into());
+    let mut output_args = EventsWaitArgs {
+        execution_thread_id: None,
+        change_cursor: None,
+        thread_ids: vec![],
+        timeout_ms: 0,
+        include_text: false,
+        include_reasoning_activity: false,
+        include_output: true,
+        history_thread_ids: vec![],
+        history_display: false,
+        named_request_recipient: None,
+        named_request_fence: None,
+    };
+    let call_events = |args| {
+        control.request(Request::new(
+            control.store.operation_epoch.mint(),
+            Command::EventsWait(args),
+        ))
+    };
+    let baseline = call_events(output_args.clone()).await;
+    output_args.change_cursor = Some(
+        baseline.result.unwrap()["change_cursor"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    );
     let accepted = control
         .send_draft(
             format!("{}:start", control.store.operation_epoch.current()),
@@ -915,9 +941,35 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
         .await
         .unwrap();
     let thread = accepted["thread_id"].as_str().unwrap().to_owned();
-    let (execution,pid)=crate::test_watchdog::wait_for_condition("draft database save failure stops admission and owned shell but retains input", async || {
-        let value=owner.db.call(|db|{use rusqlite::OptionalExtension;Ok(db.query_row("SELECT s.id,o.bytes FROM shell_execution s JOIN output_chunk o ON o.execution_id=s.id WHERE s.state='running' AND o.stream='stdout' LIMIT 1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).optional()?)}).await.unwrap();
-        value.map(|(id,bytes)| (id,String::from_utf8(bytes).unwrap().parse::<i32>().unwrap()))
+    output_args.thread_ids = vec![thread.clone()];
+    output_args.timeout_ms = DEFAULT_WAIT_TIMEOUT_MS;
+    let execution = crate::test_watchdog::watchdog("exact shell publishes saved output", async {
+        loop {
+            let response = call_events(output_args.clone()).await;
+            let page: shellboy_protocol::event_reply::EventsWaitResult =
+                serde_json::from_value(response.result.unwrap()).unwrap();
+            assert_ne!(
+                page.status,
+                shellboy_protocol::event_reply::EventsWaitStatus::Timeout
+            );
+            if let Some(saved) = page
+                .output
+                .into_iter()
+                .flatten()
+                .find(|entry| entry.thread_id == thread)
+            {
+                break saved.execution_id;
+            }
+            output_args.change_cursor = Some(page.change_cursor);
+        }
+    })
+    .await
+    .unwrap();
+    let id = execution.clone();
+    let pid = owner.db.call(move |db| {
+        let mut query = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 AND stream='stdout' ORDER BY sequence")?;
+        let chunks = query.query_map([id], |row| row.get::<_, Vec<u8>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(String::from_utf8(chunks.concat()).unwrap().parse::<i32>().unwrap())
     }).await.unwrap();
     owner.db.call(|db|{db.execute_batch("CREATE TRIGGER fixture_draft_save_failure BEFORE INSERT ON draft BEGIN SELECT RAISE(ABORT,'fixture draft source save failure'); END;")?;Ok(())}).await.unwrap();
     let mut ui =
@@ -944,10 +996,6 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
         0,
         "owned shell must still be live when the save fault is submitted"
     );
-    // Hang watchdog only: the contract is that the owned shell is reaped, not how fast.
-    let shell_deadline =
-        crate::test_watchdog::deadline::Deadline::new("owned shell stop after draft-save failure")
-            .at();
     send.send(UiAction::SaveDraft {
         thread_id: thread,
         draft: ui.view().draft.clone(),
@@ -965,28 +1013,6 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
     .await;
     ui.apply(failure);
     send.send(UiAction::Quit).await.unwrap();
-    // Start the existing shell-stop bound independently while the local task
-    // drains the UI receiver; drain_to_completion uses block_in_place and holds
-    // a non-Sync receiver borrow, so its future must not be spawned/joined.
-    let runtime = tokio::runtime::Handle::current();
-    let shell_reaped = tokio::task::spawn_blocking(move || {
-        runtime.block_on(async {
-            crate::test_watchdog::wait_for_condition("owned shell is reaped", async || {
-                let reaped = unsafe { libc::kill(pid, 0) } == -1
-                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-                if shell_deadline
-                    .saturating_duration_since(std::time::Instant::now())
-                    .is_zero()
-                {
-                    Some(false)
-                } else {
-                    reaped.then_some(true)
-                }
-            })
-            .await
-            .unwrap_or(false)
-        })
-    });
     let ended = crate::test_watchdog::watchdog(
         "frontend draft-save storage failure drains the real frontend",
         crate::test_watchdog::drain_to_completion(
@@ -998,10 +1024,6 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
     .await
     .unwrap()
     .unwrap();
-    assert!(
-        shell_reaped.await.unwrap(),
-        "owned shell was never reaped after the fatal frontend stop"
-    );
     assert_eq!(ended.unwrap_err().code, ErrorCode::SaveFailed);
     assert_eq!(ui.view().draft.text, "未保存😀 input");
     assert!(
@@ -1023,6 +1045,10 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
         .await;
     assert_eq!(response.error.unwrap().code, ErrorCode::InvalidState);
     assert_eq!(
+        attached.close().await.unwrap_err().code,
+        ErrorCode::SaveFailed
+    );
+    assert_eq!(
         unsafe { libc::kill(pid, 0) },
         -1,
         "owned shell process was reaped"
@@ -1030,10 +1056,6 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
     assert_eq!(
         std::io::Error::last_os_error().raw_os_error(),
         Some(libc::ESRCH)
-    );
-    assert_eq!(
-        attached.close().await.unwrap_err().code,
-        ErrorCode::SaveFailed
     );
     let persisted = rusqlite::Connection::open_with_flags(
         root.path().join("data/shellboy.db"),
