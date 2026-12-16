@@ -1372,6 +1372,40 @@ impl Control {
                     }
                 }
             }
+            if reply.changes.iter().any(|change| change.outputs.is_some())
+                && crate::protocol::encode_frame(&crate::protocol::Response::success(
+                    operation_id,
+                    &reply,
+                ))
+                .is_err()
+            {
+                // Even coverage-loss entries must fit. Use the existing full
+                // resync result, not an oversized or partly delivered page.
+                reply = EventsWaitResult {
+                    execution_change: None,
+                    named_request_fence: None,
+                    named_request_unit_cursor: None,
+                    named_request_changes: None,
+                    status: EventsWaitStatus::ResyncRequired,
+                    change_cursor: EventCursor {
+                        v: 1,
+                        instance_id: self.store.instance_id.clone(),
+                        seq: self.change_clock.head(),
+                    }
+                    .encode(),
+                    changes: Vec::new(),
+                    more: false,
+                    config_changed: false,
+                    index_changed: false,
+                    retention_changed: false,
+                    recovery_transitions: Vec::new(),
+                    shell_placement_changes: Vec::new(),
+                    live_text: include_text.then(Vec::new),
+                    attempt_ends: include_text.then(Vec::new),
+                    output: include_output.then(Vec::new),
+                    reasoning_activity: Vec::new(),
+                };
+            }
             encode_result(
                 reply,
                 ErrorCode::InvalidState,
