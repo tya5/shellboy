@@ -551,7 +551,8 @@ impl ValidateArgument for ThreadSetArgs {
         {
             return Err(invalid("spill must be on, off, or empty to inherit"));
         }
-        if self.connection.is_none()
+        if !self.agent_session_reset
+            && self.connection.is_none()
             && self.cwd.is_none()
             && self.model.is_none()
             && self.effort.is_none()
