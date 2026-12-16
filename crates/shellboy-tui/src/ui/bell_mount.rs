@@ -3,10 +3,6 @@ use super::{
     test_host::{Facts, TestHost},
 };
 use crate::ui_update::UiUpdate;
-#[allow(
-    clippy::disallowed_types,
-    reason = "Supplies the render sample to a synchronous terminal bell fixture"
-)]
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 #[allow(
