@@ -1134,28 +1134,36 @@ async fn queued_middle_omit_and_restore_apply_once_with_durable_downstream_resul
                 to_node_id: omit.then(|| "omit-b".into()),
             }),
         );
+        let mut changes = control.subscribe();
         let accepted = control.request(req.clone()).await;
         assert!(accepted.ok, "{accepted:?}");
         assert_eq!(accepted.result.as_ref().unwrap()["status"], "queued");
-        let outcome = crate::test_watchdog::wait_for_condition("tests/operation_contract.rs: queued_middle_omit_and_restore_apply_once_with_durable_downstream_results", async || {
-                let status = control
-                    .request(request(
-                        &owner.operation_epoch.current(),
-                        Command::OperationGet(OperationTarget {
-                            operation_id: req.operation_id.clone(),
-                        }),
-                    ))
-                    .await;
-                assert!(status.ok, "{status:?}");
-                let downstream = status.result.unwrap()["downstream"].clone();
-                match downstream["state"].as_str() {
-                    Some("completed") => Some(downstream["outcome"]["result"].clone()),
-                    Some("failed") => panic!("context edit failed: {downstream}"),
-                    _ => None,
+        let outcome =
+            crate::test_watchdog::watchdog("queued context edit publishes its outcome", async {
+                loop {
+                    let status = control
+                        .request(request(
+                            &owner.operation_epoch.current(),
+                            Command::OperationGet(OperationTarget {
+                                operation_id: req.operation_id.clone(),
+                            }),
+                        ))
+                        .await;
+                    assert!(status.ok, "{status:?}");
+                    let downstream = status.result.unwrap()["downstream"].clone();
+                    match downstream["state"].as_str() {
+                        Some("completed") => break downstream["outcome"]["result"].clone(),
+                        Some("failed") => panic!("context edit failed: {downstream}"),
+                        _ => {}
+                    }
+                    match changes.recv().await {
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(error) => panic!("context edit change stream: {error}"),
+                    }
                 }
-        })
-        .await
-        .expect("queued context edit did not finish");
+            })
+            .await
+            .expect("queued context edit did not finish");
         assert!(outcome["after_characters"].is_u64());
         assert!(outcome["changed_suffix_characters"].is_u64());
         let replay = control.request(req).await;

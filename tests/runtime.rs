@@ -307,6 +307,59 @@ fn tool(command: &str, background: bool) -> Reply {
         json!({"id":"fixture-tool-response","status":"completed","output":[{"type":"function_call","id":"fixture-tool-item","call_id":"fixture-call","name":"shell","arguments":json!({"command":command,"background":background}).to_string()}]}),
     )
 }
+async fn runtime_events(
+    control: &Arc<Control>,
+    thread: &str,
+    change_cursor: Option<String>,
+) -> Value {
+    let timeout_ms = if change_cursor.is_some() { 30_000 } else { 0 };
+    command(
+        control,
+        Command::EventsWait(EventsWaitArgs {
+            change_cursor,
+            timeout_ms,
+            thread_ids: vec![thread.into()],
+            include_output: true,
+            include_text: false,
+            include_reasoning_activity: false,
+            history_thread_ids: Vec::new(),
+            execution_thread_id: None,
+            history_display: false,
+            named_request_recipient: None,
+            named_request_fence: None,
+        }),
+    )
+    .await
+}
+async fn saved_output(
+    control: &Arc<Control>,
+    thread: &str,
+    before: Value,
+    execution: Option<&str>,
+) -> String {
+    watchdog("exact shell publishes committed output", async {
+        let mut cursor = before["change_cursor"].as_str().unwrap().to_owned();
+        loop {
+            let page = runtime_events(control, thread, Some(cursor)).await;
+            assert_eq!(page["status"], "changed", "{page}");
+            if let Some(marker) = page["output"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|marker| {
+                    marker["thread_id"] == thread
+                        && execution.is_none_or(|id| marker["execution_id"] == id)
+                })
+            {
+                break marker["execution_id"].as_str().unwrap().to_owned();
+            }
+            cursor = page["change_cursor"].as_str().unwrap().into();
+        }
+    })
+    .await
+    .unwrap()
+}
+
 async fn wait_saved(control: &Arc<Control>, condition: WaitCondition) -> Value {
     command(
         control,
@@ -912,35 +965,15 @@ async fn ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell
     let (url, mut requests, server) = proxy().await;
     let (_directory, owner, control) = runtime(&url).await;
     let accepted = start(&control).await;
+    let before = runtime_events(&control, &accepted.thread_id, None).await;
     incoming(&mut requests)
         .await
         .reply
-        .send(Reply::json(json!({"id":"group","status":"completed","output":[{"type":"function_call","id":"first","call_id":"first-call","name":"shell","arguments":json!({"command":"cat","stdin_open":true}).to_string()}]})))
+        .send(Reply::json(json!({"id":"group","status":"completed","output":[{"type":"function_call","id":"first","call_id":"first-call","name":"shell","arguments":json!({"command":"printf ready; cat","stdin_open":true}).to_string()}]})))
         .ok()
         .unwrap();
-    crate::test_watchdog::wait_for_condition(
-        "tests/runtime.rs: ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell",
-        async || {
-            let running = control
-                .store
-                .database
-                .call(|db| {
-                    Ok(db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM shell_execution WHERE state='running')",
-                        [],
-                        |row| row.get::<_, bool>(0),
-                    )?)
-                })
-                .await
-                .unwrap();
-            if running {
-                return Some(());
-            }
-            None
-        },
-    )
-    .await
-    .unwrap();
+    let shell = saved_output(&control, &accepted.thread_id, before, None).await;
+    state(&control, "shell_execution", &shell, "running").await;
     let additional = crate::test_watchdog::watchdog(
         "tests/runtime.rs: ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell",
         command(
@@ -2118,6 +2151,7 @@ async fn real_shell_cli_may_write_and_stop_an_independent_runs_shell_and_run() {
         })
         .await
         .unwrap();
+    let output_before = runtime_events(&control, &victim.thread_id, None).await;
     command(
         &control,
         Command::ShellWrite(ShellWriteArgs {
@@ -2127,16 +2161,9 @@ async fn real_shell_cli_may_write_and_stop_an_independent_runs_shell_and_run() {
         }),
     )
     .await;
-    let before =
-        crate::test_watchdog::wait_for_condition("tests/runtime.rs: snapshot", async || {
-            let saved = snapshot(&control, &execution).await;
-            if saved.3 == b"baseline\n" {
-                return Some(saved);
-            }
-            None
-        })
-        .await
-        .unwrap();
+    saved_output(&control, &victim.thread_id, output_before, Some(&execution)).await;
+    let before = snapshot(&control, &execution).await;
+    assert_eq!(before.3, b"baseline\n");
     assert_eq!(before.0, "running");
     assert_eq!(before.4, "live");
 
@@ -3798,43 +3825,38 @@ async fn thread_service_file_trigger_sends_through_ipc_and_drains() {
     .await;
     let thread = created["thread_id"].as_str().unwrap().to_owned();
     let exe = env!("CARGO_BIN_EXE_shellboy").replace('\'', "'\\''");
+    let initial_output = runtime_events(&control, &thread, None).await;
     let added = command(&control, Command::ServiceAdd(ServiceAddArgs {
         name: None,
         thread_id: Some(thread.clone()), cwd: Some(directory.path().to_string_lossy().into_owned()), description: None,
         command: format!("printf prefix; while [ ! -f trigger ]; do sleep 0.05; done; cat payload; printf retained-tail; '{exe}' message send --thread \"$SHELLBOY_THREAD_ID\" --text 'service file trigger witness' || exit 91; exec sleep 600"),
     })).await;
-    let (execution, old_cursor) =
-        crate::test_watchdog::wait_for_condition("service saves its output prefix", async || {
-            let listed = command(
-                &control,
-                Command::ServiceList(ThreadTarget {
-                    thread_id: Some(thread.clone()),
-                }),
-            )
-            .await;
-            let latest = &listed["items"][0]["latest"];
-            if latest["output_tail"] == "prefix" {
-                let execution = latest["execution_id"].as_str().unwrap().to_owned();
-                let read = command(
-                    &control,
-                    Command::ShellRead(ShellReadArgs {
-                        expected_owner: None,
-                        tail: false,
-                        segments: false,
-                        execution_id: execution.clone(),
-                        cursor: None,
-                        encoding: None,
-                        limit_bytes: 1,
-                    }),
-                )
-                .await;
-                assert_eq!(read["text"], "p");
-                return Some((execution, read["cursor"].as_str().unwrap().to_owned()));
-            }
-            None
-        })
-        .await
-        .unwrap();
+    let execution = saved_output(&control, &thread, initial_output, None).await;
+    let listed = command(
+        &control,
+        Command::ServiceList(ThreadTarget {
+            thread_id: Some(thread.clone()),
+        }),
+    )
+    .await;
+    let latest = &listed["items"][0]["latest"];
+    assert_eq!(latest["execution_id"], execution);
+    assert_eq!(latest["output_tail"], "prefix");
+    let read = command(
+        &control,
+        Command::ShellRead(ShellReadArgs {
+            expected_owner: None,
+            tail: false,
+            segments: false,
+            execution_id: execution.clone(),
+            cursor: None,
+            encoding: None,
+            limit_bytes: 1,
+        }),
+    )
+    .await;
+    assert_eq!(read["text"], "p");
+    let old_cursor = read["cursor"].as_str().unwrap().to_owned();
     let waited = command(
         &control,
         Command::Wait(WaitArgs {
