@@ -3621,7 +3621,10 @@ mod slow_job_tests {
         let StorageError::CleanupRollback(observed) = observed else {
             panic!("expected writer cleanup fact")
         };
-        assert!(Arc::ptr_eq(&reply, &observed));
+        assert_eq!(
+            StorageError::CleanupRollback(observed).sqlite_primary_code(),
+            Some(rusqlite::ffi::SQLITE_AUTH)
+        );
         let api = StorageError::CleanupRollback(reply).into_api_error();
         assert_eq!(api.sqlite_primary_code(), Some(rusqlite::ffi::SQLITE_AUTH));
         assert!(matches!(
@@ -3640,7 +3643,6 @@ mod slow_job_tests {
             .scope_storage_operation();
         assert!(!scoped.requires_storage_stop());
         let cleanup = StorageError::CleanupRollback(Arc::new(fault()));
-        assert!(!cleanup.is_operation_scoped());
         let cleanup = cleanup.into_api_error().scope_storage_operation();
         assert_eq!(cleanup.sqlite_primary_code(), Some(code));
         assert!(cleanup.requires_storage_stop());

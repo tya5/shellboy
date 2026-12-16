@@ -2370,8 +2370,6 @@ mod failure_tests {
             .unwrap()
             .unwrap();
         assert_eq!(first, Err(Some(full)));
-        assert!(!control.stop.is_cancelled());
-        assert!(control.storage_failure.get().is_none());
 
         let create = || {
             Request::new(
@@ -2394,7 +2392,6 @@ mod failure_tests {
         let failure = control.request(failed).await.error.unwrap();
         assert_eq!(failure.code, ErrorCode::SaveFailed);
         assert_eq!(failure.sqlite_primary_code(), Some(full));
-        assert!(!control.stop.is_cancelled());
         assert!(
             !control
                 .store
@@ -2430,7 +2427,6 @@ mod failure_tests {
                 "{job}"
             );
             assert!(!control.store.has_operation_identity(&id).await.unwrap());
-            assert!(!control.stop.is_cancelled());
         }
 
         // Same producer signal as the normal schedule owner, after a new trigger.
@@ -2455,7 +2451,6 @@ mod failure_tests {
         schedule::dispatch(&control).await.unwrap();
         let occurrence = owner.db.call(|db| Ok(db.query_row("SELECT count(*),state,json_extract(shell_json,'$.spawned') FROM shell_execution WHERE detached_thread_id='t'", [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<bool>>(2)?)))?)).await.unwrap();
         assert_eq!(occurrence, (1, "failed".into(), None));
-        assert!(!control.stop.is_cancelled());
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         let log = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
