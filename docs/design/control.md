@@ -562,11 +562,10 @@ Run/Turn transition, request order or periodic notification (#85 CI follow-up).
 
 ## Serve signals and nested ownership
 
-Unix `serve` observes SIGINT, SIGTERM and SIGHUP. A second observed explicit
-stop (SIGINT or SIGTERM) or expiry of the cleanup budget can force exit; SIGHUP
-never counts toward escalation. TUI keyboard behavior is unchanged. Background
-`serve` remains a normal owned shell descendant; its tools keep their ordinary
-lifeline/Job ownership.
+See the [OS signal shutdown design](os-signal-shutdown.md#headless-unix-owners-702)
+for headless owner signal handling. TUI keyboard behavior is unchanged.
+Background `serve` remains a normal owned shell descendant; its tools keep
+their ordinary lifeline/Job ownership.
 
 ## Context-edit boundary wait observation (#102)
 
