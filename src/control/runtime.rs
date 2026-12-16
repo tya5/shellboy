@@ -1885,6 +1885,109 @@ mod cancel_tests {
     };
 
     #[tokio::test]
+    async fn outputs_native_window_continues_both_row_limited_lists() {
+        use crate::control::model_fixture::{fixture, rpc};
+        use shellboy_protocol::outputs_reply::OUTPUTS_WINDOW_LIMIT;
+
+        let (root, owner, control, _, model) = fixture().await;
+        let (send, receive) = mpsc::channel(8);
+        let server = crate::ipc::LocalServer::bind(&owner, send).await.unwrap();
+        let dispatcher = tokio::spawn(control.clone().serve(receive));
+        let client = crate::ipc::Client::published(owner.loaded.data_dir.clone());
+        let thread = rpc(
+            &control,
+            Command::ThreadCreate(serde_json::from_value(json!({})).unwrap()),
+        )
+        .await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        for ordinal in 0..OUTPUTS_WINDOW_LIMIT + 2 {
+            rpc(
+                &control,
+                Command::ArtifactAdd(
+                    serde_json::from_value(json!({
+                        "thread_id": thread, "title": format!("Output {ordinal}"),
+                        "uri": format!("https://example.invalid/{ordinal}"),
+                    }))
+                    .unwrap(),
+                ),
+            )
+            .await;
+            let path = root.path().join(format!("attachment-{ordinal}"));
+            std::fs::write(&path, "saved").unwrap();
+            rpc(
+                &control,
+                Command::AttachmentAdd(
+                    serde_json::from_value(json!({
+                        "thread_id": thread, "paths": [path], "kind": "file",
+                    }))
+                    .unwrap(),
+                ),
+            )
+            .await;
+        }
+        let window = native_outputs_rpc(
+            &client,
+            Command::OutputsWindow(serde_json::from_value(json!({"thread_id": thread})).unwrap()),
+        )
+        .await;
+        assert_eq!(window["artifacts_truncated"], true);
+        assert_eq!(window["attachment_window"], "row_limit");
+        for (section, cursor_field, key) in [
+            ("artifacts", "artifact_next_cursor", "artifact_id"),
+            ("attachments", "attachment_next_cursor", "attachment_id"),
+        ] {
+            let command = |limit, cursor: Option<&str>| {
+                let args = json!({"thread_id": thread, "limit": limit, "cursor": cursor});
+                if section == "artifacts" {
+                    Command::ArtifactList(serde_json::from_value(args).unwrap())
+                } else {
+                    Command::AttachmentList(serde_json::from_value(args).unwrap())
+                }
+            };
+            let cursor = window[cursor_field]
+                .as_str()
+                .expect("truncated prefix has continuation");
+            let tail =
+                native_outputs_rpc(&client, command(OUTPUTS_WINDOW_LIMIT, Some(cursor))).await;
+            let first = native_outputs_rpc(&client, command(OUTPUTS_WINDOW_LIMIT, None)).await;
+            assert_eq!(first["next_cursor"], cursor);
+            let whole = native_outputs_rpc(&client, command(OUTPUTS_WINDOW_LIMIT + 2, None)).await;
+            let mut joined = window[section]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| {
+                    if section == "attachments" {
+                        item["row"][key].clone()
+                    } else {
+                        item[key].clone()
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(joined.len(), OUTPUTS_WINDOW_LIMIT as usize);
+            let tail = tail["items"].as_array().unwrap();
+            assert_eq!(tail.len(), 2);
+            joined.extend(tail.iter().map(|item| item[key].clone()));
+            assert_eq!(
+                joined,
+                whole["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| item[key].clone())
+                    .collect::<Vec<_>>()
+            );
+        }
+        server.shutdown().await.unwrap();
+        dispatcher.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        model.abort();
+    }
+
+    #[tokio::test]
     async fn outputs_native_wait_applies_committed_rows_without_list_reads() {
         use crate::control::model_fixture::{fixture, rpc};
         use crate::test_watchdog::{WATCHDOG, watchdog};

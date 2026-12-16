@@ -1153,14 +1153,21 @@ cursor at one writer-selected cut. The row limit is `DEFAULT_LIST_LIMIT`.
 Artifacts have bounded fields; `artifacts_truncated` marks a row limit.
 The shared content budget is `MAX_FRAME_BYTES` less the computed worst-case
 empty Outputs success envelope, including the bounded (1,024-byte) `operation_id`
-and Thread ID, the encoded cursor, and the longest marker. Artifact rows are
+and Thread ID, the event cursor, both list continuation tokens, and the longest
+compatible marker. Artifact rows are
 charged first; attachments use the remainder. Unlike History pagination,
 Outputs needs the same prefix at a saved cut regardless of the operation ID so
 Wait can repair the same boundary without a second cursor or a per-reader cache.
 `attachment_window` is `complete`, `row_limit`, `byte_limit`, or
 `first_row_too_large`. The last case reports that the first attachment cannot
 fit and returns no attachment rows; it does not skip ahead or truncate paths.
-Use the existing list/detail commands for rows outside the promised prefix.
+A truncated nonempty section returns `artifact_next_cursor` or
+`attachment_next_cursor`, exactly as the corresponding unfiltered Thread list
+would continue after that row. With `first_row_too_large`, omit
+`attachment_next_cursor`: a person can request `attachment.list` from the start
+because there are no shown attachment rows to reread. Complete sections omit
+their token. These are explicit list continuations, not event cursors, and
+change events do not update them.
 
 `events.wait` with `outputs_thread_ids` requests saved coverage for exact
 Threads. Apply artifact entries by key, then order by descending update time
