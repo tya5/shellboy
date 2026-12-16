@@ -16,7 +16,7 @@ pub(crate) fn seed_with(
     let staged = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
     {
         let mut db = Connection::open(staged.path()).unwrap();
-        crate::schema42_fixture::build_historical_schema(&mut db, version);
+        super::schema42_fixture::build_historical_schema(&mut db, version);
         db.execute("ATTACH DATABASE ?1 AS generated", [path.to_str().unwrap()])
             .unwrap();
         let tx = db.transaction().unwrap();

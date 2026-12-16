@@ -8,189 +8,17 @@ use shellboy::{
     protocol::{IndexArgs, IndexScope},
     storage::DbWorker,
 };
-use std::{
-    collections::{BTreeMap, VecDeque},
-    sync::{Arc, Mutex},
-};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
-    sync::oneshot,
-    task::JoinHandle,
-};
+use std::{collections::BTreeMap, sync::Arc};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
-enum Reply {
-    Error(u16, &'static str),
-    Embed(usize),
-    ProtocolError,
-    UncodedError(String),
-    Wait(oneshot::Sender<()>, oneshot::Receiver<()>, usize),
-}
-struct Proxy {
-    url: String,
-    requests: Arc<Mutex<Vec<Value>>>,
-    replies: Arc<Mutex<VecDeque<Reply>>>,
-    cancel: CancellationToken,
-    task: JoinHandle<()>,
-}
-impl Proxy {
-    async fn new() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/v1", listener.local_addr().unwrap());
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let captured = requests.clone();
-        let replies = Arc::new(Mutex::new(VecDeque::new()));
-        let queued = replies.clone();
-        let cancel = CancellationToken::new();
-        let token = cancel.clone();
-        let task = tokio::spawn(async move {
-            loop {
-                let (mut stream, _) = tokio::select! {_=token.cancelled()=>break,result=listener.accept()=>result.unwrap()};
-                // Local fixture responses must not depend on delayed ACK/Nagle
-                // timing between tiny header and body writes.
-                stream.set_nodelay(true).unwrap();
-                let mut bytes = Vec::new();
-                let split = loop {
-                    let mut buffer = [0; 4096];
-                    let n = stream.read(&mut buffer).await.unwrap();
-                    if n == 0 {
-                        return;
-                    }
-                    bytes.extend_from_slice(&buffer[..n]);
-                    if let Some(i) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-                        break i + 4;
-                    }
-                };
-                let headers = String::from_utf8_lossy(&bytes[..split]);
-                let length = headers
-                    .lines()
-                    .find_map(|line| {
-                        line.to_ascii_lowercase()
-                            .strip_prefix("content-length:")
-                            .and_then(|s| s.trim().parse::<usize>().ok())
-                    })
-                    .unwrap();
-                while bytes.len() < split + length {
-                    let mut buffer = [0; 4096];
-                    let n = stream.read(&mut buffer).await.unwrap();
-                    bytes.extend_from_slice(&buffer[..n]);
-                }
-                let request: Value = serde_json::from_slice(&bytes[split..split + length]).unwrap();
-                captured.lock().unwrap().push(request.clone());
-                let reply = queued
-                    .lock()
-                    .unwrap()
-                    .pop_front()
-                    .unwrap_or(Reply::Embed(3));
-                let (status, body) = match reply {
-                    Reply::ProtocolError => (200, json!({"invalid":"embedding response"})),
-                    Reply::UncodedError(message) => (400, json!({"error":{"message":message}})),
-                    Reply::Error(status, code) => (
-                        status,
-                        json!({"error":{"code":code,"message":"synthetic embedding failure"}}),
-                    ),
-                    other => {
-                        let dimension = match other {
-                            Reply::Embed(d) => d,
-                            Reply::Wait(entered, release, d) => {
-                                let _ = entered.send(());
-                                let _ = release.await;
-                                d
-                            }
-                            _ => unreachable!(),
-                        };
-                        let input = request["input"][0].as_str().unwrap();
-                        let coordinate = if input.contains("cat") {
-                            0
-                        } else if input.contains("dog") {
-                            1
-                        } else {
-                            2
-                        };
-                        let mut vector = vec![0.0; dimension];
-                        vector[coordinate.min(dimension - 1)] = 1.0;
-                        (200, json!({"data":[{"index":0,"embedding":vector}]}))
-                    }
-                };
-                let body = serde_json::to_vec(&body).unwrap();
-                let head = format!(
-                    "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
-                let mut response = head.into_bytes();
-                response.extend_from_slice(&body);
-                let _ = stream.write_all(&response).await;
-            }
-        });
-        Self {
-            url,
-            requests,
-            replies,
-            cancel,
-            task,
-        }
-    }
-    fn count(&self) -> usize {
-        self.requests.lock().unwrap().len()
-    }
-    fn push(&self, reply: Reply) {
-        self.replies.lock().unwrap().push_back(reply);
-    }
-    async fn close(self) {
-        self.cancel.cancel();
-        self.task.await.unwrap();
-    }
-}
-struct Fixture {
-    _temp: tempfile::TempDir,
-    db: DbWorker,
-    service: Arc<IndexService>,
-    config: Arc<Config>,
-    proxy: Proxy,
-}
+extern crate shellboy;
+#[path = "support/index_worker_fixture.rs"]
+mod fixture;
+use fixture::{Fixture, Proxy, Reply};
 impl Fixture {
-    /// Legacy behavior for the older tests: every searchable kind is automatic.
-    async fn new(mut config: Config) -> Self {
-        config.indexing.auto_kinds = shellboy::config::INDEXABLE_KINDS.map(String::from).to_vec();
-        Self::with_request_timeout(config, 60_000).await
-    }
     /// The configuration exactly as given (the real default is user + summary + assistant_response).
     async fn new_exact(config: Config) -> Self {
         Self::with_request_timeout(config, 60_000).await
-    }
-    async fn with_request_timeout(mut config: Config, request_timeout_ms: u64) -> Self {
-        let proxy = Proxy::new().await;
-        config.connections = BTreeMap::from([(
-            "embed".into(),
-            Connection {
-                base_url: proxy.url.clone(),
-                request_timeout_ms,
-                ..Connection::default()
-            },
-        )]);
-        config.embedding.connection = Some("embed".into());
-        config.embedding.model = Some("embedding-fixture".into());
-        let temp = tempfile::tempdir().unwrap();
-        let db = DbWorker::open(temp.path().join("shellboy.db"))
-            .await
-            .unwrap();
-        let config = Arc::new(config);
-        let service = IndexService::new(db.clone(), config.clone());
-        Self {
-            _temp: temp,
-            db,
-            service,
-            config,
-            proxy,
-        }
-    }
-    async fn node(&self, id: &str, text: &str) {
-        self.payload(
-            id,
-            "user",
-            json!({"role":"user","content":[{"type":"input_text","text":text}]}),
-        )
-        .await;
     }
     /// Insert many identical user nodes in one durable commit (one fsync, not one per node).
     async fn nodes(&self, ids: &[String], text: &str) {
@@ -209,16 +37,6 @@ impl Fixture {
             Ok(())
         }).await.unwrap();
     }
-    async fn payload(&self, id: &str, kind: &str, payload: Value) {
-        let id = id.to_owned();
-        let kind = kind.to_owned();
-        let body = payload.to_string();
-        let hash = Sha256::digest(body.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
-        self.db.call(move|db|{db.execute("INSERT INTO node(id,kind,created_at,payload_json,payload_bytes,body_hash)VALUES(?1,?2,'2026-01-01T00:00:00Z',?3,?4,?5)",params![id,kind,body,body.len()as i64,hash])?;Ok(())}).await.unwrap();
-    }
     async fn raw_quote(&self) {
         let body = json!({"item":{"type":"function_call_output","call_id":"call","output":"cat canonical quote"}}).to_string();
         let body_hash = Sha256::digest(body.as_bytes())
@@ -227,8 +45,7 @@ impl Fixture {
             .collect::<String>();
         self.db.call(move |db| { db.execute("UPDATE node SET payload_json=?1,payload_bytes=?2,body_hash=?3 WHERE id='raw-node'", params![body,body.len() as i64,body_hash])?; Ok(()) }).await.unwrap();
     }
-    /// Reads leave their pin rows to the maintenance Pins pass; run it so raw
-    /// retention sees only pins of reads still in flight.
+    /// Run pin maintenance before checking raw retention.
     async fn release_pins(&self) {
         let mut pins = shellboy::maintenance::WorkSet::default();
         pins.insert(shellboy::maintenance::Work::Pins);
@@ -252,23 +69,6 @@ impl Fixture {
             self._temp.path().to_owned(),
             attachments,
         )
-    }
-    async fn drain(&self) {
-        for _ in 0..1000 {
-            if !self
-                .service
-                .process_one(CancellationToken::new())
-                .await
-                .unwrap()
-            {
-                return;
-            }
-        }
-        panic!("index worker did not settle");
-    }
-    async fn close(self) {
-        self.db.shutdown().await.unwrap();
-        self.proxy.close().await;
     }
 }
 /// What `index.status --coverage` reports for one selection (empty means all).
@@ -3336,172 +3136,6 @@ async fn query_embedding_caller_disconnect_releases_stalled_http_and_allows_next
     }
     assert!(!f.service.search("cat", 10).await.unwrap().is_empty());
     assert_eq!(f.proxy.count(), 3);
-    f.close().await;
-}
-
-#[tokio::test]
-async fn old_integer_reset_migrates_before_real_workers_and_exhausted_failures_trip_breaker() {
-    let mut config = Config::default();
-    config.indexing.retries = 0;
-    config.indexing.retry_delays_ms.clear();
-    let mut f = Fixture::new(config).await;
-    f.node("seed", "cat seed").await;
-    f.service.enqueue_new(&["seed".into()]).await.unwrap();
-    f.drain().await;
-    for i in 0..4 {
-        let id = format!("failed-{i}");
-        f.node(&id, "dog").await;
-        f.service.enqueue_new(&[id]).await.unwrap();
-    }
-    let path = f._temp.path().join("shellboy.db");
-    f.db.shutdown().await.unwrap();
-    crate::legacy_rows::seed_with(
-        &path,
-        10,
-        &[
-            "thread",
-            "run",
-            "turn",
-            "node",
-            "thread_path",
-            "index_space",
-            "embedding_job",
-            "embedding_chunk",
-        ],
-        |tx| {
-            tx.execute_batch("INSERT INTO app_meta SELECT key,value FROM generated.app_meta WHERE key GLOB 'index.*';
-                INSERT OR REPLACE INTO app_meta(key,value) SELECT 'index.common_failures.'||value,'0' FROM app_meta WHERE key GLOB 'index.query_profile.*';").unwrap();
-            let tables: Vec<(String, String)> = tx.prepare(
-                "SELECT s.name,s.sql FROM generated.sqlite_schema s JOIN main.index_space i ON i.vec_table_name=s.name"
-            ).unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
-            for (table, ddl) in tables {
-                assert!(
-                    table.starts_with("shellboy_vec_")
-                        && table
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                );
-                tx.execute_batch(&ddl).unwrap();
-                tx.execute_batch(&format!("INSERT INTO main.{table}(rowid,embedding) SELECT rowid,embedding FROM generated.{table}")).unwrap();
-            }
-        },
-    );
-    f.db = DbWorker::open(&path).await.unwrap();
-    f.service = IndexService::new(f.db.clone(), f.config.clone());
-    for _ in 0..3 {
-        f.proxy.push(Reply::Error(503, "server_error"));
-    }
-    let workers = f.service.start().await.unwrap();
-    crate::test_watchdog::wait_for_condition("paused cleanup status", async || {
-        let status = f.service.status(args().into()).await.unwrap();
-        // All pending and failed work is discarded while paused.
-        if status.paused && status.failed == 0 && status.pending == 0 {
-            assert_eq!((status.done, status.failed, status.pending), (1, 0, 0));
-            assert!(status.reason.unwrap().contains("server_error"));
-            return Some(());
-        }
-        None
-    })
-    .await
-    .unwrap();
-    workers.shutdown().await;
-    assert_eq!(
-        f.proxy.count(),
-        4,
-        "one seed plus exactly three exhausted terminal failures"
-    );
-    f.db.call(|db| {
-        assert_eq!(
-            db.query_row(
-                "SELECT count(*) FROM embedding_job WHERE state='running'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )?,
-            0
-        );
-        let value: String = db.query_row(
-            "SELECT value FROM app_meta WHERE key GLOB 'index.common_failures.*'",
-            [],
-            |r| r.get(0),
-        )?;
-        assert_eq!(serde_json::from_str::<Value>(&value).unwrap()["count"], 3);
-        Ok(())
-    })
-    .await
-    .unwrap();
-    f.close().await;
-}
-
-#[tokio::test]
-async fn malformed_current_counter_preserves_provider_failure_and_pauses_real_worker() {
-    let f = Fixture::new(Config::default()).await;
-    f.node("seed", "cat seed").await;
-    f.service.enqueue_new(&["seed".into()]).await.unwrap();
-    f.drain().await;
-    f.db.call(|db| {
-        db.execute("INSERT OR REPLACE INTO app_meta(key,value) SELECT 'index.common_failures.'||value,'{\"cause\":\"bad\",\"count\":\"broken\"}' FROM app_meta WHERE key GLOB 'index.query_profile.*'",[])?;
-        Ok(())
-    }).await.unwrap();
-    for i in 0..2 {
-        let id = format!("pending-{i}");
-        f.node(&id, "dog").await;
-        f.service.enqueue_new(&[id]).await.unwrap();
-    }
-    f.proxy.push(Reply::Error(400, "unknown_failure"));
-    let workers = f.service.start().await.unwrap();
-    crate::test_watchdog::wait_for_condition("paused cleanup status", async || {
-        let status = f.service.status(args().into()).await.unwrap();
-        // Failed records are also discarded while the pause is active.
-        if status.paused && status.failed == 0 && status.pending == 0 {
-            assert_eq!((status.done, status.failed, status.pending), (1, 0, 0));
-            let reason = status.reason.unwrap();
-            assert!(reason.contains("index_failure_adoption"), "{reason}");
-            assert!(reason.contains("unknown_failure"), "{reason}");
-            assert!(reason.contains("Stored index job is malformed"), "{reason}");
-            return Some(());
-        }
-        None
-    })
-    .await
-    .unwrap();
-    workers.shutdown().await;
-    assert_eq!(
-        f.proxy.count(),
-        2,
-        "the paused worker must not request the second input"
-    );
-    f.db.call(|db| {
-        assert_eq!(
-            db.query_row(
-                "SELECT count(*) FROM embedding_job WHERE state='running'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )?,
-            0
-        );
-        assert_eq!(
-            db.query_row(
-                "SELECT count(*) FROM app_meta WHERE key GLOB 'index.input.*'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )?,
-            0
-        );
-        Ok(())
-    })
-    .await
-    .unwrap();
-    f.service.retry(args()).await.unwrap();
-    f.drain().await;
-    let status = f.service.status(args().into()).await.unwrap();
-    assert!(!status.paused);
-    assert_eq!((status.done, status.failed, status.pending), (1, 0, 0));
-    let mut gap = args();
-    gap.source_ids = vec!["pending-0".into(), "pending-1".into()];
-    f.service.backfill(gap).await.unwrap();
-    f.drain().await;
-    let status = f.service.status(args().into()).await.unwrap();
-    assert_eq!((status.done, status.failed, status.pending), (3, 0, 0));
     f.close().await;
 }
 
