@@ -88,7 +88,7 @@ struct Keys {
     artifacts: BTreeSet<String>,
     attachments: BTreeSet<String>,
     lost: bool,
-    prior_prefix: Option<BTreeSet<String>>,
+    tombstone_order: BTreeMap<String, i64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -147,44 +147,19 @@ impl Batch {
         Ok(())
     }
 
-    pub(super) fn capture_affected_prefixes(&mut self, db: &Connection) {
-        let affected: Vec<_> = self.threads().map(str::to_owned).collect();
-        for thread in affected {
-            self.capture_prefix(db, &thread);
-        }
-    }
-
-    pub(crate) fn capture_prefix(&mut self, db: &Connection, thread: &str) {
-        let keys = self.0.entry(thread.into()).or_default();
-        if keys.prior_prefix.is_some() || keys.lost {
-            return;
-        }
-        let Ok((_, _, remaining)) = artifact_prefix(db, thread) else {
-            return;
-        };
-        let mut ids = BTreeSet::new();
-        if crate::attachments::visit_outputs_prefix(
-            db,
-            thread,
-            OUTPUTS_WINDOW_LIMIT,
-            remaining,
-            |item| {
-                ids.insert(item.row.attachment_id);
-                true
-            },
-        )
-        .is_ok()
-        {
-            keys.prior_prefix = Some(ids);
-        }
-    }
-
     pub(super) fn artifact(&mut self, thread: &str, id: String) {
         self.record(thread, id, true);
     }
 
     pub(crate) fn attachment(&mut self, thread: &str, id: String) {
         self.record(thread, id, false);
+    }
+
+    pub(crate) fn attachment_tombstone(&mut self, thread: &str, id: String, order: i64) {
+        self.attachment(thread, id.clone());
+        if let Some(keys) = self.0.get_mut(thread).filter(|keys| !keys.lost) {
+            keys.tombstone_order.insert(id, order);
+        }
     }
 
     fn record(&mut self, thread: &str, id: String, artifact: bool) {
@@ -252,7 +227,6 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
     };
     let mut left = remaining.checked_sub(encoded(&artifacts)?)?;
     let mut attachments = Vec::new();
-    let mut unobserved = keys.attachments.clone();
     let mut push = |change| {
         let Some(bytes) = encoded(&change) else {
             return false;
@@ -264,44 +238,104 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
         attachments.push(change);
         true
     };
-    let mut prefix_members = BTreeSet::new();
+    // Changed rows might have been absent or larger before the commit. A
+    // removed key has an exact saved order and at least its immutable path.
+    let changed = crate::attachments::output_orders(db, thread, &keys.attachments).ok()?;
+    let first_change = changed
+        .iter()
+        .map(|(id, &order)| (order, id.as_str()))
+        .min();
+    let mut outside: BTreeSet<_> = changed.keys().cloned().collect();
+    let mut removed = Vec::new();
+    for id in keys
+        .attachments
+        .iter()
+        .filter(|id| !changed.contains_key(*id))
+    {
+        let order = *keys.tombstone_order.get(id)?;
+        let path: String = db
+            .query_row(
+                "SELECT absolute_path FROM attachment_ref WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .ok()?;
+        removed.push(((order, id.as_str()), encoded(&path)?));
+    }
+    // An artifact mutation can replace at most the bounded row set. The old
+    // attachment budget cannot have been smaller than this even if old artifact
+    // sizes are unknown. If there were no artifact edits the budget was exact.
+    let old_budget_floor = if keys.artifacts.is_empty() {
+        prefix_bytes
+    } else {
+        content_budget()
+            - OUTPUTS_WINDOW_LIMIT as usize * (crate::artifacts::MAX_OUTPUT_ROW_BYTES + 1)
+    };
+    let old_budget_ceiling = if keys.artifacts.is_empty() {
+        prefix_bytes
+    } else {
+        content_budget()
+    };
+    let mut unchanged_count = 0;
+    let mut unchanged_bytes = 0;
+    let mut prefix_len = 0;
     let attachment_window = crate::attachments::visit_outputs_prefix(
         db,
         thread,
         OUTPUTS_WINDOW_LIMIT,
         prefix_bytes,
         |item| {
-            // Without a pre-mutation cut, every committed prefix member may be an
-            // entrant. Do not omit one on the assumption that the client has it.
+            prefix_len += 1;
             let id = &item.row.attachment_id;
-            prefix_members.insert(id.clone());
-            if keys.attachments.contains(id)
-                || keys
-                    .prior_prefix
-                    .as_ref()
-                    .is_some_and(|before| before.contains(id))
-            {
-                return true;
+            if outside.remove(id) {
+                return push(AttachmentOutputChange::Upsert {
+                    item,
+                    in_prefix: true,
+                });
             }
-            push(AttachmentOutputChange::Upsert {
-                item,
-                in_prefix: true,
-            })
+            let Some(bytes) = encoded(&item) else {
+                return false;
+            };
+            unchanged_bytes += bytes + usize::from(unchanged_count != 0);
+            unchanged_count += 1;
+            let key = (item.selected_order, id.as_str());
+            let (removed_count, removed_bytes) = removed
+                .iter()
+                .filter(|(order, _)| order < &key)
+                .fold((0, 0), |(count, bytes), (_, path)| {
+                    (count + 1, bytes + path)
+                });
+            if removed_count == 0
+                && first_change.as_ref().is_none_or(|first| &key < first)
+                && unchanged_bytes <= old_budget_floor
+            {
+                return true; // Guaranteed old member: no affected earlier key can displace it.
+            }
+            if unchanged_count + removed_count > OUTPUTS_WINDOW_LIMIT as usize
+                || unchanged_bytes + removed_bytes > old_budget_ceiling
+            {
+                return push(AttachmentOutputChange::Upsert {
+                    item,
+                    in_prefix: true,
+                }); // Guaranteed entrant.
+            }
+            false // Neither membership nor entry can be proved from committed facts.
         },
     )
     .ok()??;
-    if !crate::attachments::output_items(db, thread, &keys.attachments, |item| {
-        unobserved.remove(&item.row.attachment_id);
-        let in_prefix = prefix_members.contains(&item.row.attachment_id);
-        push(AttachmentOutputChange::Upsert { item, in_prefix })
+    if !crate::attachments::output_items(db, thread, &outside, |item| {
+        push(AttachmentOutputChange::Upsert {
+            item,
+            in_prefix: false,
+        })
     })
     .ok()?
     {
         return None;
     }
-    for id in &unobserved {
+    for ((_, id), _) in removed {
         if !push(AttachmentOutputChange::Remove {
-            attachment_id: id.clone(),
+            attachment_id: id.to_owned(),
         }) {
             return None;
         }
@@ -310,7 +344,7 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
         artifacts,
         attachments,
         attachment_window: Some(attachment_window),
-        attachment_prefix_len: Some(prefix_members.len() as u32),
+        attachment_prefix_len: Some(prefix_len),
         artifacts_truncated,
     })
 }

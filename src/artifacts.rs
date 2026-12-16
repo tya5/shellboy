@@ -52,11 +52,22 @@ fn check_thread(tx: &Connection, thread: &str) -> Result<()> {
     }
     Ok(())
 }
+const URI_BYTES: usize = 2048;
+const TITLE_BYTES: usize = 256;
+const MIME_BYTES: usize = 128;
+
+// UUID IDs, signed version, and the three UTC RFC3339 timestamps are bounded
+// by their producers; only URI, title and MIME can require JSON escaping.
+pub(crate) const MAX_OUTPUT_ROW_BYTES: usize = {
+    const EMPTY: &str = r#"{"artifact_id":"","thread_id":"","created_at":"","updated_at":"","latest":{"version":0,"uri":"","title":"","mime":"","created_at":""}}"#;
+    EMPTY.len() + 2 * 36 + 3 * 40 + 19 + 6 * (URI_BYTES + TITLE_BYTES + MIME_BYTES)
+};
+
 fn check_fields(uri: &str, title: &str, mime: Option<&str>) -> Result<()> {
     for (field, value, min, max) in [
-        ("uri", uri, 1, 2048),
-        ("title", title, 1, 256),
-        ("mime", mime.unwrap_or_default(), 0, 128),
+        ("uri", uri, 1, URI_BYTES),
+        ("title", title, 1, TITLE_BYTES),
+        ("mime", mime.unwrap_or_default(), 0, MIME_BYTES),
     ] {
         if !(min..=max).contains(&value.len()) {
             return Err(invalid(&format!(

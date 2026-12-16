@@ -2139,60 +2139,170 @@ mod cancel_tests {
     }
 
     #[tokio::test]
-    async fn outputs_native_window_reports_encoded_prefix_limits() {
-        use crate::control::model_fixture::{fixture, rpc};
-        let (root, owner, control, _provider, model) = fixture().await;
+    async fn outputs_native_applies_proved_byte_refill_and_marks_ambiguity_lost() {
+        use crate::control::model_fixture::{fixture, incoming, rpc};
+        use crate::test_watchdog::{WATCHDOG, watchdog};
+        let (root, owner, control, mut provider, model) = fixture().await;
         let (send, receive) = mpsc::channel(8);
         let server = crate::ipc::LocalServer::bind(&owner, send).await.unwrap();
         let dispatcher = tokio::spawn(control.clone().serve(receive));
         let client = crate::ipc::Client::published(owner.loaded.data_dir.clone());
-        for (size, count, expected, visible) in [
-            (crate::protocol::MAX_FRAME_BYTES / 8, 8, "byte_limit", 7),
-            (
-                crate::protocol::MAX_FRAME_BYTES - 8192,
-                1,
-                "first_row_too_large",
-                0,
-            ),
-        ] {
-            let created = rpc(
-                &control,
-                Command::ThreadCreate(serde_json::from_value(json!({})).unwrap()),
-            )
-            .await;
-            let thread = created["thread_id"].as_str().unwrap();
-            let mut first = None;
-            for i in 0..count {
-                let path = root.path().join(format!("{i}-{}", "x".repeat(size)));
-                let added = native_outputs_rpc(
-                    &client,
-                    Command::AttachmentAdd(
-                        serde_json::from_value(json!({
-                            "thread_id": thread, "paths": [path], "kind": "file",
-                        }))
-                        .unwrap(),
-                    ),
+        let created = rpc(
+            &control,
+            Command::ThreadCreate(serde_json::from_value(json!({})).unwrap()),
+        )
+        .await;
+        let thread = created["thread_id"].as_str().unwrap();
+        let window = || {
+            Command::OutputsWindow(serde_json::from_value(json!({"thread_id": thread})).unwrap())
+        };
+        let size = super::super::outputs::content_budget();
+        let add = |label: &str, bytes| {
+            let path = root.path().join(format!("{label}-{}", "x".repeat(bytes)));
+            Command::AttachmentAdd(
+                serde_json::from_value(
+                    json!({"thread_id": thread, "paths": [path], "kind": "file"}),
                 )
-                .await;
-                if i == 0 {
-                    first = Some(added[0]["attachment_id"].clone());
-                }
-            }
-            let window = native_outputs_rpc(
-                &client,
-                Command::OutputsWindow(
-                    serde_json::from_value(json!({"thread_id": thread})).unwrap(),
-                ),
+                .unwrap(),
             )
-            .await;
-            assert_eq!(window["attachment_window"], expected);
-            let rows = window["attachments"].as_array().unwrap();
-            assert_eq!(rows.len(), visible);
-            if let Some(row) = rows.first() {
-                assert_eq!(row["attachment_id"], first.unwrap());
+        };
+        let subscribe = |baseline: &Value| {
+            let args = serde_json::from_value::<EventsWaitArgs>(json!({
+                "thread_ids":[thread], "outputs_thread_ids":[thread],
+                "change_cursor":baseline["change_cursor"], "timeout_ms":WATCHDOG.as_secs()*2000,
+            }))
+            .unwrap();
+            let admitted = control.observe_events_wait_admission(args.clone());
+            let client = crate::ipc::Client::published(owner.loaded.data_dir.clone());
+            let task = tokio::spawn(async move {
+                native_outputs_rpc(&client, Command::EventsWait(args)).await
+            });
+            (admitted, task)
+        };
+        let first = native_outputs_rpc(&client, add("first", size / 2)).await;
+        let small = native_outputs_rpc(&client, add("small", 1)).await;
+        let before = native_outputs_rpc(&client, window()).await;
+        let (armed, pending) = subscribe(&before);
+        watchdog("small update Wait armed", armed)
+            .await
+            .unwrap()
+            .unwrap();
+        let deselect = |row: &Value| {
+            Command::AttachmentRemove(
+                serde_json::from_value(
+                    json!({"thread_id":thread,"attachment_id":row[0]["attachment_id"]}),
+                )
+                .unwrap(),
+            )
+        };
+        native_outputs_rpc(&client, deselect(&small)).await;
+        let page = watchdog("small update arrived", pending)
+            .await
+            .unwrap()
+            .unwrap();
+        let body = &page["changes"][0]["outputs"];
+        assert_eq!(body["coverage"], "complete");
+        let after_images = body["attachments"].as_array().unwrap();
+        assert_eq!(after_images.len(), 1);
+        assert_eq!(
+            after_images[0]["item"]["attachment_id"],
+            small[0]["attachment_id"]
+        );
+        assert_eq!(after_images[0]["item"]["selected"], false);
+        let before = native_outputs_rpc(&client, window()).await;
+        let (armed, pending) = subscribe(&before);
+        watchdog("ambiguous update Wait armed", armed)
+            .await
+            .unwrap()
+            .unwrap();
+        native_outputs_rpc(&client, deselect(&first)).await;
+        let page = watchdog("ambiguous update arrived", pending)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(page["changes"][0]["outputs"], json!({"coverage":"lost"}));
+
+        let removable = native_outputs_rpc(&client, add("removed", size / 3)).await;
+        let run = rpc(&control, Command::MessageSend(serde_json::from_value(json!({"thread_id":thread,"text":"Hold pending output outside the selected path"})).unwrap())).await;
+        let (_, held_provider) = incoming(&mut provider).await;
+        let entrant = native_outputs_rpc(&client, add("entrant", size / 3)).await;
+        assert_eq!(entrant[0]["delivery_status"], "accepted");
+        let run_id = run["run_id"].as_str().unwrap().to_owned();
+        rpc(
+            &control,
+            Command::RunStop(crate::protocol::RunStopTarget::exact(run_id.clone())),
+        )
+        .await;
+        drop(held_provider);
+        let ended = rpc(
+            &control,
+            Command::Wait(WaitArgs {
+                settlement_cursor: None,
+                conditions: vec![WaitCondition::RunEnded { run_id }],
+                timeout_ms: 30_000,
+            }),
+        )
+        .await;
+        assert_eq!(ended["status"], "satisfied");
+        let before = native_outputs_rpc(&client, window()).await;
+        assert_eq!(before["attachment_window"], "byte_limit");
+        let mut shown = before["attachments"].as_array().unwrap().clone();
+        assert!(
+            shown
+                .iter()
+                .any(|row| row["attachment_id"] == removable[0]["attachment_id"])
+        );
+        assert!(
+            !shown
+                .iter()
+                .any(|row| row["attachment_id"] == entrant[0]["attachment_id"])
+        );
+        let (armed, pending) = subscribe(&before);
+        watchdog("refill Wait armed", armed).await.unwrap().unwrap();
+        native_outputs_rpc(
+            &client,
+            Command::ThreadRewind(
+                serde_json::from_value(
+                    json!({"thread_id":thread,"node_id":small[0]["source_node_id"]}),
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+        let page = watchdog("byte boundary repair arrived", pending)
+            .await
+            .unwrap()
+            .unwrap();
+        let body = page["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|row| row.get("outputs"))
+            .unwrap();
+        assert_eq!(body["coverage"], "complete");
+        let changes = body["attachments"].as_array().unwrap();
+        assert!(changes.iter().any(|change| change["kind"] == "upsert"
+            && change["in_prefix"] == true
+            && change["item"]["attachment_id"] == entrant[0]["attachment_id"]));
+        for change in changes {
+            let key = change
+                .get("attachment_id")
+                .unwrap_or(&change["item"]["attachment_id"]);
+            shown.retain(|row| &row["attachment_id"] != key);
+            if change["in_prefix"] == true {
+                shown.push(change["item"].clone());
             }
-            assert!(window["change_cursor"].is_string());
         }
+        shown.sort_by_key(|row| {
+            (
+                row["selected_order"].as_i64().unwrap(),
+                row["attachment_id"].as_str().unwrap().to_owned(),
+            )
+        });
+        shown.truncate(body["attachment_prefix_len"].as_u64().unwrap() as usize);
+        let same_cut = native_outputs_rpc(&client, window()).await;
+        assert_eq!(same_cut["change_cursor"], page["change_cursor"]);
+        assert_eq!(same_cut["attachments"], Value::Array(shown));
         server.shutdown().await.unwrap();
         dispatcher.await.unwrap();
         control.shutdown().await.unwrap();

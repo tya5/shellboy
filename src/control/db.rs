@@ -561,25 +561,6 @@ impl Store {
             .await
     }
 
-    fn outputs_before_artifact(
-        &self,
-        tx: &Transaction<'_>,
-        id: &str,
-    ) -> Result<super::outputs::Batch> {
-        let mut outputs = super::outputs::Batch::default();
-        let thread: Option<String> = tx
-            .query_row("SELECT thread_id FROM artifact WHERE id=?1", [id], |r| {
-                r.get(0)
-            })
-            .optional()
-            .map_err(sql_error)?;
-        if let Some(thread) = thread {
-            self.change_clock
-                .capture_outputs_prefix(tx, &thread, &mut outputs);
-        }
-        Ok(outputs)
-    }
-
     pub(super) async fn execute_cancellable(
         &self,
         request: Request,
@@ -932,7 +913,6 @@ impl Store {
                         tx.execute("INSERT INTO node(id,kind,created_at,payload_json,payload_bytes,body_hash)VALUES(?1,'event',?2,?3,?4,?5)",params![source,now,body,body.len() as i64,hash(body.as_bytes())]).map_err(sql_error)?;
                         tx.execute("INSERT INTO attachment_delivery(node_id,thread_id,status,operation_id,origin_json,created_at,target_run_id)VALUES(?1,?2,?3,?4,?5,?6,?7)",params![source,target_id,if held {"held"} else {"accepted"},request.operation_id,origin.to_string(),now,target_run]).map_err(sql_error)?;
                         let mut outputs = super::outputs::Batch::default();
-                        store.change_clock.capture_outputs_prefix(tx, &target_id, &mut outputs);
                         let mut attached = crate::attachments::add_tx(tx,&plan,Some(&source))?;
                         bump_roots(tx)?;
                         store.index.authorize_new_tx(tx,std::slice::from_ref(&source))?;
@@ -1909,34 +1889,26 @@ impl Store {
                 self.usage_get(tx, args, caller, operation_id)
             }
             Command::ArtifactAdd(args) => {
-                let mut outputs = super::outputs::Batch::default();
-                self.change_clock
-                    .capture_outputs_prefix(tx, &args.thread_id, &mut outputs);
                 let artifact = crate::artifacts::add(tx, args, now)?;
                 let thread = artifact.thread_id.clone();
                 let artifact_id = artifact.artifact_id.clone();
                 let mut result = MutationResult::value(artifact)?;
-                result.outputs = outputs;
                 result.outputs.artifact(&thread, artifact_id);
                 result.changed_threads.push(thread);
                 Ok(result)
             }
             Command::ArtifactUpdate(args) => {
-                let outputs = self.outputs_before_artifact(tx, &args.artifact_id)?;
                 let artifact = crate::artifacts::update(tx, args, now)?;
                 let thread = artifact.thread_id.clone();
                 let artifact_id = artifact.artifact_id.clone();
                 let mut result = MutationResult::value(artifact)?;
-                result.outputs = outputs;
                 result.outputs.artifact(&thread, artifact_id);
                 result.changed_threads.push(thread);
                 Ok(result)
             }
             Command::ArtifactRemove(args) => {
-                let outputs = self.outputs_before_artifact(tx, &args.artifact_id)?;
                 let thread = crate::artifacts::remove(tx, &args.artifact_id)?;
                 let mut result = MutationResult::value(json!({"accepted":true}))?;
-                result.outputs = outputs;
                 result.outputs.artifact(&thread, args.artifact_id.clone());
                 result.changed_threads.push(thread);
                 Ok(result)
@@ -2141,10 +2113,6 @@ impl Store {
                     recovery_rewind_tx(tx, &id, run, args, &branch, now)?
                 } else {
                     let mut outputs = super::outputs::Batch::default();
-                    if !args.dry_run {
-                        self.change_clock
-                            .capture_outputs_prefix(tx, &id, &mut outputs);
-                    }
                     let value = history::rewind::rewind_thread_with_outputs(
                         tx,
                         &id,
@@ -2295,16 +2263,12 @@ impl Store {
             }
             Command::AttachmentRemove(args) => {
                 let thread = target(args.thread_id.as_deref(), caller)?;
-                let mut outputs = super::outputs::Batch::default();
-                self.change_clock
-                    .capture_outputs_prefix(tx, &thread, &mut outputs);
                 let changed = crate::attachments::remove_tx(tx, &thread, &args.attachment_id)?;
                 let mut result = MutationResult::value(crate::protocol::AttachmentRemoveResult {
                     attachment_id: args.attachment_id.clone(),
                     removed: true,
                 })?;
                 if changed {
-                    result.outputs = outputs;
                     result
                         .outputs
                         .attachment(&thread, args.attachment_id.clone());
