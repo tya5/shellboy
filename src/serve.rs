@@ -101,7 +101,7 @@ async fn run_observed(
     options: crate::cli::ServeArgs,
     stop: impl std::future::Future<Output = ()>,
     on_ready: impl FnOnce(&owner_session::Prepared),
-    emit: impl Fn(&Value) -> bool,
+    emit_lifecycle: impl Fn(&Value) -> bool,
 ) -> Result<bool, ApiError> {
     let cancel = CancellationToken::new();
     let startup = owner_session::initialize_headless(
@@ -136,7 +136,7 @@ async fn run_observed(
         result = &mut startup => result,
     }?;
     let Some(prepared) = prepared else {
-        return Ok(emit(
+        return Ok(emit_lifecycle(
             &json!({"protocol_version":PROTOCOL_VERSION,"event":"stopped",
             "state":"cancelled","ok":true,"data_dir":null,"instance_id":null}),
         ));
@@ -149,7 +149,7 @@ async fn run_observed(
                 stop.await;
             }
         },
-        emit,
+        emit_lifecycle,
     )
     .await
 }
