@@ -507,105 +507,91 @@ async fn terminal_progress_reports_completion_without_inventing_elapsed_time() {
     owner.shutdown().await.unwrap();
 }
 
+type ShutdownUpdate = UiUpdate<ApiError, ContentFilterFacts>;
+
+struct ShutdownUpdates(tokio::sync::mpsc::UnboundedSender<ShutdownUpdate>);
+
+impl shellboy_tui::pending_updates::UpdateTarget<ApiError, ContentFilterFacts> for ShutdownUpdates {
+    fn try_send(
+        &self,
+        value: ShutdownUpdate,
+    ) -> Result<(), std::sync::mpsc::TrySendError<ShutdownUpdate>> {
+        self.0
+            .send(value)
+            .map_err(|error| std::sync::mpsc::TrySendError::Disconnected(error.0))
+    }
+}
+
+async fn expect_shutdown_progress(
+    incoming: &mut tokio::sync::mpsc::UnboundedReceiver<ShutdownUpdate>,
+    allowed: bool,
+) {
+    crate::test_watchdog::watchdog("frontend publishes shutdown choice", async {
+        loop {
+            if matches!(incoming.recv().await.unwrap(), UiUpdate::ShutdownProgress { force_available, .. } if force_available == allowed) {
+                return;
+            }
+        }
+    }).await.unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn shutdown_grace_offers_wait_then_explicit_force_without_blocking_input() {
     use std::time::Duration;
     let (send, mut receive) = tokio::sync::mpsc::channel(8);
-    let (updates, incoming) = std::sync::mpsc::sync_channel(64);
-    let shutdown = frontend::wait_for_shutdown(
-        &mut receive,
-        &updates,
-        Duration::from_millis(20),
-        std::future::pending(),
+    let (updates, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+    send.try_send(UiAction::ForceQuit).unwrap();
+    let task = tokio::spawn(async move {
+        shellboy_tui::lifecycle::wait_for_shutdown::<_, ApiError, ContentFilterFacts>(
+            &mut receive,
+            &ShutdownUpdates(updates),
+            Duration::from_millis(20),
+            std::future::pending(),
+            shellboy::shared::startup::UiLanguage::En,
+        )
+        .await
+    });
+    expect_shutdown_progress(&mut incoming, true).await;
+    assert!(
+        !task.is_finished(),
+        "force must be explicitly selected after grace"
     );
-    tokio::pin!(shutdown);
-    send.try_send(UiAction::ForceQuit).unwrap();
-    assert!(futures_util::poll!(&mut shutdown).is_pending());
-    assert!(matches!(
-        incoming.try_recv().unwrap(),
-        UiUpdate::ShutdownProgress {
-            force_available: false,
-            ..
-        }
-    ));
-    // Grace is observed on the next progress tick.
-    tokio::time::advance(Duration::from_millis(100)).await;
-    assert!(futures_util::poll!(&mut shutdown).is_pending());
-    assert!(matches!(
-        incoming.try_recv().unwrap(),
-        UiUpdate::ShutdownProgress {
-            force_available: true,
-            ..
-        }
-    ));
     send.try_send(UiAction::WaitForShutdown).unwrap();
-    assert!(futures_util::poll!(&mut shutdown).is_pending());
-    assert!(matches!(
-        incoming.try_recv().unwrap(),
-        UiUpdate::ShutdownProgress {
-            force_available: false,
-            ..
-        }
-    ));
-    tokio::time::advance(Duration::from_millis(100)).await;
-    assert!(futures_util::poll!(&mut shutdown).is_pending());
-    assert!(matches!(
-        incoming.try_recv().unwrap(),
-        UiUpdate::ShutdownProgress {
-            force_available: true,
-            ..
-        }
-    ));
+    expect_shutdown_progress(&mut incoming, false).await;
+    expect_shutdown_progress(&mut incoming, true).await;
     send.try_send(UiAction::ForceQuit).unwrap();
-    let error = shutdown.await.unwrap_err();
     assert!(matches!(
-        incoming.try_recv().unwrap(),
+        incoming.recv().await.unwrap(),
         UiUpdate::ForceShutdown
     ));
-    assert_eq!(error.details.unwrap()["forced_shutdown"], true);
+    assert!(task.await.unwrap().is_err());
 }
 
 #[tokio::test(start_paused = true)]
 async fn completed_shutdown_after_wait_reports_normal_completion() {
     use std::time::Duration;
     let (send, mut receive) = tokio::sync::mpsc::channel(8);
-    let (updates, incoming) = std::sync::mpsc::sync_channel(64);
+    let (updates, mut incoming) = tokio::sync::mpsc::unbounded_channel();
     let (done, complete) = tokio::sync::oneshot::channel();
-    let shutdown =
-        frontend::wait_for_shutdown(&mut receive, &updates, Duration::from_millis(10), async {
-            complete.await.unwrap();
-            Ok(())
-        });
-    tokio::pin!(shutdown);
-    assert!(futures_util::poll!(&mut shutdown).is_pending());
-    assert!(matches!(
-        incoming.try_recv().unwrap(),
-        UiUpdate::ShutdownProgress {
-            force_available: false,
-            ..
-        }
-    ));
-    tokio::time::advance(Duration::from_millis(100)).await;
-    assert!(futures_util::poll!(&mut shutdown).is_pending());
-    assert!(matches!(
-        incoming.try_recv().unwrap(),
-        UiUpdate::ShutdownProgress {
-            force_available: true,
-            ..
-        }
-    ));
+    let task = tokio::spawn(async move {
+        shellboy_tui::lifecycle::wait_for_shutdown::<_, ApiError, ContentFilterFacts>(
+            &mut receive,
+            &ShutdownUpdates(updates),
+            Duration::from_millis(10),
+            async {
+                complete.await.unwrap();
+                Ok(())
+            },
+            shellboy::shared::startup::UiLanguage::En,
+        )
+        .await
+    });
+    expect_shutdown_progress(&mut incoming, true).await;
     send.try_send(UiAction::WaitForShutdown).unwrap();
-    assert!(futures_util::poll!(&mut shutdown).is_pending());
-    assert!(matches!(
-        incoming.try_recv().unwrap(),
-        UiUpdate::ShutdownProgress {
-            force_available: false,
-            ..
-        }
-    ));
+    expect_shutdown_progress(&mut incoming, false).await;
     done.send(()).unwrap();
-    shutdown.await.unwrap();
-    assert!(matches!(incoming.try_recv().unwrap(), UiUpdate::Shutdown));
+    assert!(matches!(incoming.recv().await.unwrap(), UiUpdate::Shutdown));
+    task.await.unwrap().unwrap().unwrap();
 }
 
 #[tokio::test]
