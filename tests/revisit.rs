@@ -133,25 +133,31 @@ async fn send(
     )
     .unwrap()
 }
-async fn run_state(control: &Control, run: &str, expected: &str) {
-    let run = run.to_owned();
-    crate::test_watchdog::wait_for_condition("tests/revisit.rs: run_state", async || {
-        let id = run.clone();
-        let state: String = control
-            .store
-            .database
-            .call(move |db| {
-                Ok(db.query_row("SELECT state FROM run WHERE id=?1", [id], |r| r.get(0))?)
-            })
-            .await
-            .unwrap();
-        if state == expected {
-            return Some(());
-        }
-        None
-    })
-    .await
-    .expect("Run lifecycle watchdog");
+async fn run_state(control: &Arc<Control>, run: &str, expected: &str) {
+    saved_end(
+        control,
+        WaitCondition::RunEnded { run_id: run.into() },
+        "satisfied",
+        expected,
+    )
+    .await;
+}
+
+async fn saved_end(control: &Arc<Control>, condition: WaitCondition, status: &str, state: &str) {
+    let saved = request(
+        control,
+        Command::Wait(WaitArgs {
+            conditions: vec![condition],
+            settlement_cursor: None,
+            timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
+        }),
+    )
+    .await;
+    assert_eq!(saved["status"], status, "{saved}");
+    assert_eq!(
+        saved["snapshot"]["conditions"][0]["state"], state,
+        "{saved}"
+    );
 }
 /// Saved receipt state and hold reason of one message.
 async fn receipt(control: &Control, message: &str) -> (String, Option<String>, Option<String>) {
@@ -617,25 +623,27 @@ async fn recovery_wait_hands_waiting_messages_to_the_ordinary_recovery_rules() {
         ))
         .unwrap();
     let target = run.clone();
+    let turn_id = f
+        .control
+        .store
+        .database
+        .call(move |db| {
+            Ok(db.query_row(
+                "SELECT id FROM turn WHERE run_id=?1 ORDER BY rowid DESC LIMIT 1",
+                [target],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    saved_end(
+        &f.control,
+        WaitCondition::TurnCompleted { turn_id },
+        "recovery_wait",
+        "recovery_wait",
+    )
+    .await;
     let control = f.control.clone();
-    crate::test_watchdog::wait_for_condition("tests/revisit.rs: recovery_wait", async || {
-        let id = target.clone();
-        let recovery = control
-            .store
-            .database
-            .call(move |db| {
-                Ok(db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state='recovery_wait')",
-                    [id],
-                    |r| r.get::<_, bool>(0),
-                )?)
-            })
-            .await
-            .unwrap();
-        recovery.then_some(())
-    })
-    .await
-    .unwrap();
     assert_eq!(
         receipt(&f.control, &waiting.message_id).await,
         (
@@ -699,14 +707,26 @@ async fn complete_message_waits_for_owned_background_shell() {
         .send((200, answer("Foreground answer complete")))
         .unwrap();
     let id = run.clone();
-    let control = f.control.clone();
-    crate::test_watchdog::wait_for_condition("tests/revisit.rs: owned shell turn", async || {
-            let target = id.clone();
-            let done = control.store.database.call(move |db| Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting'))",[target],|r|r.get::<_,bool>(0))?)).await.unwrap();
-        done.then_some(())
-    })
-    .await
-    .unwrap();
+    let turn_id = f
+        .control
+        .store
+        .database
+        .call(move |db| {
+            Ok(db.query_row(
+                "SELECT id FROM turn WHERE run_id=?1 ORDER BY rowid DESC LIMIT 1",
+                [id],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    saved_end(
+        &f.control,
+        WaitCondition::TurnCompleted { turn_id },
+        "satisfied",
+        "completed",
+    )
+    .await;
     assert!(f.receive.try_recv().is_err());
     request(
         &f.control,
@@ -856,14 +876,26 @@ async fn never_ending_background_shell_keeps_run_live_is_named_everywhere_and_is
         .send((200, answer("Done, shell left running")))
         .unwrap();
     let id = run.clone();
-    let control = f.control.clone();
-    crate::test_watchdog::wait_for_condition("tests/revisit.rs: stuck shell turn end", async || {
-            let target = id.clone();
-            let ended = control.store.database.call(move |db| Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting'))",[target],|r|r.get::<_,bool>(0))?)).await.unwrap();
-        ended.then_some(())
-    })
-    .await
-    .unwrap();
+    let turn_id = f
+        .control
+        .store
+        .database
+        .call(move |db| {
+            Ok(db.query_row(
+                "SELECT id FROM turn WHERE run_id=?1 ORDER BY rowid DESC LIMIT 1",
+                [id],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    saved_end(
+        &f.control,
+        WaitCondition::TurnCompleted { turn_id },
+        "satisfied",
+        "completed",
+    )
+    .await;
     let thread = f.thread.clone();
     let execution: String = {
         let run = run.clone();

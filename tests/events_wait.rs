@@ -1145,6 +1145,7 @@ async fn turn_created_from_queued_input_is_announced_while_the_rate_gate_is_held
     .await
     .unwrap();
     // Another Thread's 429 holds the shared rate gate.
+    let before_limit = quiet(&control).await;
     send(&control, &b, "gate").await;
     incoming(&control, &mut receive)
         .await
@@ -1152,18 +1153,13 @@ async fn turn_created_from_queued_input_is_announced_while_the_rate_gate_is_held
         .send((429, json!({"error":{"message":"fixture rate limit"}})))
         .unwrap();
     // Wait until the 429 is processed (the gate is set before the Turn leaves running).
-    crate::test_watchdog::wait_for_condition("rate limit processed", async || {
-        (count(
-            &control,
-            "SELECT count(*) FROM turn WHERE thread_id=?1 AND state='recovery_wait'",
-            &b,
-        )
-        .await
-            != 0)
-            .then_some(())
-    })
-    .await
-    .unwrap();
+    until_saved(
+        &control,
+        &before_limit,
+        &b,
+        "SELECT count(*) FROM turn WHERE thread_id=?1 AND state='recovery_wait'",
+    )
+    .await;
     let at = quiet(&control).await;
     first.reply.send((200, answer("first answer"))).unwrap();
     // The gate holds the next request for tens of seconds; the Turn must be announced
