@@ -9,7 +9,9 @@ use tempfile::TempDir;
 
 async fn repository() -> (TempDir, DbWorker, History) {
     let directory = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(directory.path().join("db")).await.unwrap();
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("db"))
+        .await
+        .unwrap();
     let cwd = directory.path().join("project");
     let agents = cwd.join("AGENTS.md");
     database.call(move|connection| {

@@ -1458,7 +1458,7 @@ async fn headless_failed_starting_write_does_not_begin_session() {
 #[tokio::test]
 async fn storage_check_offline_checks_and_refuses_live_owner() {
     let root = tempfile::tempdir().unwrap();
-    let db = shellboy::storage::DbWorker::open(root.path().join("shellboy.db"))
+    let db = shellboy::storage::DbWorker::open_with_manual_quiet(root.path().join("shellboy.db"))
         .await
         .unwrap();
     db.shutdown().await.unwrap();
@@ -1491,7 +1491,7 @@ async fn storage_check_offline_checks_and_refuses_live_owner() {
 #[tokio::test]
 async fn storage_vacuum_cli_previews_runs_and_refuses_live_owner() {
     let root = tempfile::tempdir().unwrap();
-    let db = shellboy::storage::DbWorker::open(root.path().join("shellboy.db"))
+    let db = shellboy::storage::DbWorker::open_with_manual_quiet(root.path().join("shellboy.db"))
         .await
         .unwrap();
     db.shutdown().await.unwrap();

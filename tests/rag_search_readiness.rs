@@ -264,7 +264,7 @@ async fn history_without_selected_space_has_history_specific_next_and_unknown_co
     let root = root.path();
     config(root, "127.0.0.1:9");
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = shellboy::storage::DbWorker::open(root.join("data/shellboy.db"))
+    let db = shellboy::storage::DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
         .await
         .unwrap();
     db.shutdown().await.unwrap();

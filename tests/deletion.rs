@@ -24,7 +24,7 @@ fn node(db: &Connection, id: &str) {
 }
 async fn fixture() -> (tempfile::TempDir, DbWorker) {
     let dir = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(dir.path().join("deletion.db"))
+    let db = DbWorker::open_with_manual_quiet(dir.path().join("deletion.db"))
         .await
         .unwrap();
     (dir, db)

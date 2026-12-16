@@ -18,7 +18,7 @@ struct Fixture {
 impl Fixture {
     async fn new(config: Config) -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let db = DbWorker::open(temp.path().join("shellboy.db"))
+        let db = DbWorker::open_with_manual_quiet(temp.path().join("shellboy.db"))
             .await
             .unwrap();
         let cwd = temp.path().to_string_lossy().into_owned();
@@ -653,7 +653,7 @@ async fn persisted_mark_progress_after_reopen_is_recomputed_before_sweep() {
     let job = f.gc.start_history().await.unwrap().unwrap();
     assert!(!f.gc.history_step(&job).await.unwrap().complete);
     f.db.shutdown().await.unwrap();
-    let db = DbWorker::open(f._temp.path().join("shellboy.db"))
+    let db = DbWorker::open_with_manual_quiet(f._temp.path().join("shellboy.db"))
         .await
         .unwrap();
     db.call(|db| {

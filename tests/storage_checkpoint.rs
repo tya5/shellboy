@@ -6,7 +6,7 @@ use shellboy::storage::DbWorker;
 async fn shutdown_with_an_old_read_snapshot_preserves_committed_wal() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("fixture.db");
-    let db = DbWorker::open(&path).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     db.call(|writer| {
         writer.execute(
             "INSERT INTO app_meta VALUES('checkpoint-fixture','old')",
@@ -48,7 +48,7 @@ async fn shutdown_with_an_old_read_snapshot_preserves_committed_wal() {
     reader.execute_batch("ROLLBACK").unwrap();
     reader.close().unwrap();
     result.expect("a reader's checkpoint contention is not a save failure");
-    let reopened = DbWorker::open(&path).await.unwrap();
+    let reopened = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     reopened
         .call(|writer| {
             let value: String = writer.query_row(

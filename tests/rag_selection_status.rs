@@ -730,7 +730,7 @@ async fn readonly_history_rejects_older_conversation_schema_without_migrating() 
         "{result}"
     );
     assert_eq!(std::fs::read(&path).unwrap(), before);
-    let writer = DbWorker::open(&path).await.unwrap();
+    let writer = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     writer.shutdown().await.unwrap();
     let result = call(
         root,

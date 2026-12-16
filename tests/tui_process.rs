@@ -303,7 +303,9 @@ async fn seed_paused_history(data: &std::path::Path, source: &str) -> (String, S
     use shellboy::{config::Config, index::IndexService, storage::DbWorker};
     use std::sync::Arc;
     std::fs::create_dir_all(data).unwrap();
-    let db = DbWorker::open(data.join("shellboy.db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(data.join("shellboy.db"))
+        .await
+        .unwrap();
     let service = IndexService::new(db.clone(), Arc::new(Config::parse(source).unwrap()));
     let source = json!({"role":"user","content":[{"type":"input_text","text":"synthetic paused index source"}]}).to_string();
     let body_hash = Sha256::digest(source.as_bytes())

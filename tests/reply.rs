@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 async fn fixture() -> (tempfile::TempDir, Store) {
     let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("reply.db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.path().join("reply.db"))
+        .await
+        .unwrap();
     db.call(|db| {
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('recipient','/','/a','p','m','0'),('sender','/','/a','p','m','0');")?;
         Ok(())

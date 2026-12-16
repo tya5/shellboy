@@ -14,7 +14,9 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let db = DbWorker::open(temp.path().join("gc.db")).await.unwrap();
+        let db = DbWorker::open_with_manual_quiet(temp.path().join("gc.db"))
+            .await
+            .unwrap();
         db.call(|db| {
             db.execute("INSERT INTO node(id,kind,created_at,payload_json,payload_bytes) VALUES('source','message','now','{}',2)", [])?;
             Ok(())

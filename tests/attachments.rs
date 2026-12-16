@@ -23,7 +23,9 @@ impl Fixture {
         config.workers.attachment = 1;
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().to_owned();
-        let db = DbWorker::open(path.join("shellboy.db")).await.unwrap();
+        let db = DbWorker::open_with_manual_quiet(path.join("shellboy.db"))
+            .await
+            .unwrap();
         let cwd = path.to_string_lossy().into_owned();
         db.call(move|db|{db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('thread',?1,?1,'profile','model','2026-01-01T00:00:00Z')",[cwd])?;db.execute("INSERT INTO run(id,thread_id,state,created_at)VALUES('run','thread','live','now')",[])?;db.execute("INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('turn','thread','run','preparing','now')",[])?;Ok(())}).await.unwrap();
         db.call(|db|{db.execute("INSERT INTO node(id,kind,created_at,payload_json)VALUES('source','user','now','{\"role\":\"user\",\"content\":[]}')",[])?;db.execute("INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('thread',0,'source')",[])?;Ok(())}).await.unwrap();

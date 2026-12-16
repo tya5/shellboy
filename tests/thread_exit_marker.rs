@@ -7,7 +7,9 @@ use std::sync::Arc;
 #[tokio::test]
 async fn thread_list_exposes_latest_stop_reason_and_new_run_clears_it() {
     let root = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(root.path().join("db")).await.unwrap();
+    let database = DbWorker::open_with_manual_quiet(root.path().join("db"))
+        .await
+        .unwrap();
     database.call(|db| {
         for (id, state, reason) in [
             ("crash", "stopped", Some("previous_instance_interrupted")),

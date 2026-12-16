@@ -6,7 +6,7 @@ use shellboy::{
 
 async fn fixture() -> (tempfile::TempDir, DbWorker) {
     let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("history.sqlite"))
+    let db = DbWorker::open_with_manual_quiet(root.path().join("history.sqlite"))
         .await
         .unwrap();
     db.call(|db| {

@@ -13,7 +13,7 @@ use shellboy::{
 fn on_db(test: impl FnOnce(&mut Connection) + Send + 'static) {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
         let dir = tempfile::tempdir().unwrap();
-        let database = DbWorker::open(dir.path().join("window.db")).await.unwrap();
+        let database = DbWorker::open_with_manual_quiet(dir.path().join("window.db")).await.unwrap();
         database.call(move |db| {
             db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,effort,updated_at) VALUES('t','/p','/p/AGENTS.md','proxy','fixture','custom','now')", [])?;
             test(db);

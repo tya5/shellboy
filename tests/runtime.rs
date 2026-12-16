@@ -589,9 +589,11 @@ async fn cold_history_keeps_the_identity_of_a_replied_cross_thread_ask() {
     close(control, owner, server).await;
 
     let cold = shellboy::control::db::Store::new(
-        shellboy::storage::DbWorker::open(directory.path().join("data/shellboy.db"))
-            .await
-            .unwrap(),
+        shellboy::storage::DbWorker::open_with_manual_quiet(
+            directory.path().join("data/shellboy.db"),
+        )
+        .await
+        .unwrap(),
         Arc::new(shellboy::config::Config::default()),
         directory.path().into(),
         "fixture".into(),
@@ -982,9 +984,11 @@ async fn accepted_message_proxy_shell_final_and_reopen_preserve_original() {
         .unwrap();
     assert!(requests.try_recv().is_err(), "no spurious completion Turn");
     close(control, owner, server).await;
-    let reopened = shellboy::storage::DbWorker::open(directory.path().join("data/shellboy.db"))
-        .await
-        .unwrap();
+    let reopened = shellboy::storage::DbWorker::open_with_manual_quiet(
+        directory.path().join("data/shellboy.db"),
+    )
+    .await
+    .unwrap();
     reopened
         .call(|db| {
             assert_eq!(

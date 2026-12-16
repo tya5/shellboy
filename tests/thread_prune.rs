@@ -49,7 +49,7 @@ INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('turn','live','run'
 impl Fixture {
     async fn new(script: &'static str) -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let db = DbWorker::open(temp.path().join("shellboy.db"))
+        let db = DbWorker::open_with_manual_quiet(temp.path().join("shellboy.db"))
             .await
             .unwrap();
         let cwd = temp.path().to_string_lossy().into_owned();
@@ -598,7 +598,9 @@ async fn invalid_boundaries_and_threads_are_rejected_without_writes() {
 #[tokio::test]
 async fn command_requires_an_explicit_thread_and_signals_the_existing_gc() {
     let directory = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(directory.path().join("db")).await.unwrap();
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("db"))
+        .await
+        .unwrap();
     let config = Config::parse(
         r#"
         default_connection="test"

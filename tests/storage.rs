@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 async fn database() -> (TempDir, DbWorker) {
     let directory = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(directory.path().join("shellboy.sqlite3"))
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("shellboy.sqlite3"))
         .await
         .unwrap();
     (directory, database)
@@ -47,7 +47,7 @@ async fn production_migration_pragmas_and_reopen() {
         .await
         .unwrap();
     database.shutdown().await.unwrap();
-    let database = DbWorker::open(directory.path().join("shellboy.sqlite3"))
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("shellboy.sqlite3"))
         .await
         .unwrap();
     database
@@ -115,7 +115,7 @@ async fn receipt_commit_is_durable_unique_and_assignment_immutable() {
         .await
         .unwrap();
     database.shutdown().await.unwrap();
-    let database = DbWorker::open(directory.path().join("shellboy.sqlite3"))
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("shellboy.sqlite3"))
         .await
         .unwrap();
     database
@@ -171,7 +171,7 @@ async fn unsupported_schemas_are_rejected_without_changing_database_bytes() {
         connection.close().unwrap();
         let before = std::fs::read(&path).unwrap();
         assert!(matches!(
-            DbWorker::open(&path).await,
+            DbWorker::open_with_manual_quiet(&path).await,
             Err(StorageError::Schema(_))
         ));
         assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -257,7 +257,9 @@ async fn bounded_admission_and_shared_shutdown_drain_accepted_jobs() {
     second.receive().await.unwrap();
     shutdown.await.unwrap();
     database.shutdown().await.unwrap();
-    let reopened = DbWorker::open(directory.path().join("db")).await.unwrap();
+    let reopened = DbWorker::open_with_manual_quiet(directory.path().join("db"))
+        .await
+        .unwrap();
     reopened
         .call(|connection| {
             assert_eq!(
@@ -332,7 +334,9 @@ async fn dropped_observer_does_not_cancel_commit_and_uncommitted_jobs_are_rolled
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancelling_shutdown_observer_still_closes_and_joins_writer() {
     let directory = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(directory.path().join("db")).await.unwrap();
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("db"))
+        .await
+        .unwrap();
     let (started_send, started_receive) = tokio::sync::oneshot::channel();
     let (release_send, release_receive) = sync_mpsc::channel();
     let reply = database
@@ -366,7 +370,9 @@ async fn cancelling_shutdown_observer_still_closes_and_joins_writer() {
     .await
     .unwrap()
     .unwrap();
-    let reopened = DbWorker::open(directory.path().join("db")).await.unwrap();
+    let reopened = DbWorker::open_with_manual_quiet(directory.path().join("db"))
+        .await
+        .unwrap();
     reopened
         .call(|connection| {
             let value: String = connection.query_row(
@@ -448,7 +454,9 @@ async fn owner_guard_outlives_all_callers_until_actual_writer_close() {
         .unwrap()
         .unwrap();
     fs2::FileExt::try_lock_exclusive(&competitor).unwrap();
-    let reopened = DbWorker::open(directory.path().join("db")).await.unwrap();
+    let reopened = DbWorker::open_with_manual_quiet(directory.path().join("db"))
+        .await
+        .unwrap();
     reopened
         .call(|connection| {
             let value: String = connection.query_row(
@@ -480,7 +488,7 @@ async fn version_two_upgrade_preserves_context_and_indexes_only_unconsumed_obser
     connection.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('saved','/tmp','/tmp/AGENTS.md','fixture','fixture','now'); INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,created_at) VALUES('pending','context_changed','{}','saved','{}','now');").unwrap();
     connection.execute_batch("COMMIT").unwrap();
     connection.close().unwrap();
-    let database = DbWorker::open(&path).await.unwrap();
+    let database = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     database
         .call(|db| {
             assert_eq!(
@@ -515,7 +523,7 @@ async fn version_three_attachment_backfill_preserves_known_source_and_quarantine
     db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('fork','/tmp','/tmp/AGENTS.md','p','m','now');INSERT INTO node(id,kind,created_at,payload_json)VALUES('old-assistant','assistant','now','{\"type\":\"function_call\",\"name\":\"shell\",\"call_id\":\"call\",\"arguments\":\"{}\"}');INSERT INTO attachment_ref(id,source_node_id,absolute_path,input_kind,ownership,created_at)VALUES('assistant-origin','old-assistant','/tmp/c','file','external','now');INSERT INTO attachment_selection(thread_id,attachment_id,state,selected_at,selected_order)VALUES('fork','unknown','active','now',0),('t','assistant-origin','active','now',2),('fork','assistant-origin','active','now',1);").unwrap();
     db.execute_batch("COMMIT").unwrap();
     db.close().unwrap();
-    let db = DbWorker::open(&path).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     db.call(|db|{
         let source:String=db.query_row("SELECT source_node_id FROM attachment_ref WHERE id='known'",[],|r|r.get(0))?;
         assert_eq!(source,"human");
@@ -536,7 +544,7 @@ async fn version_three_attachment_backfill_preserves_known_source_and_quarantine
         Ok(())
     }).await.unwrap();
     db.shutdown().await.unwrap();
-    let db = DbWorker::open(&path).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     db.call(|db| {
         assert_eq!(
             db.query_row(
@@ -569,7 +577,7 @@ async fn version_three_compacted_attachment_tombstones_do_not_create_pending_rep
     db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('compacted','/tmp','/tmp/AGENTS.md','p','m','now'),('shared','/tmp','/tmp/AGENTS.md','p','m','now');INSERT INTO node(id,kind,created_at,payload_json,deleted_reason)VALUES('retired','user','now',NULL,'compacted');INSERT INTO node(id,kind,created_at,payload_json)VALUES('summary','summary','now','{\"role\":\"developer\",\"content\":[{\"type\":\"input_text\",\"text\":\"Retained summary without attachment binaries\"}]}');INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('compacted',0,'summary');INSERT INTO attachment_ref(id,source_node_id,absolute_path,input_kind,ownership,created_at)VALUES('retired-ref','retired','/unavailable/a','file','external','now'),('unknown-ref',NULL,'/unavailable/b','file','external','now');INSERT INTO attachment_selection(thread_id,attachment_id,state,reason,selected_at,selected_order)VALUES('compacted','retired-ref','excluded','context_replacement','now',0),('compacted','unknown-ref','excluded','context_replacement','now',1),('shared','unknown-ref','active',NULL,'now',0);").unwrap();
     db.execute_batch("COMMIT").unwrap();
     db.close().unwrap();
-    let db = DbWorker::open(&path).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     db.call(|db|{
         assert_eq!(db.query_row("SELECT source_node_id FROM attachment_ref WHERE id='retired-ref'",[],|r|r.get::<_,String>(0))?,"retired");
         assert_eq!(db.query_row("SELECT count(*) FROM attachment_delivery WHERE node_id='retired'",[],|r|r.get::<_,i64>(0))?,0);
@@ -604,7 +612,7 @@ async fn version_three_compacted_attachment_tombstones_do_not_create_pending_rep
 async fn typed_domain_failure_preserves_details_and_rolls_back_without_poisoning_worker() {
     use shellboy::protocol::{ApiError, ErrorCode};
     let directory = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(directory.path().join("typed-error.db"))
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("typed-error.db"))
         .await
         .unwrap();
     let expected = ApiError::new(
@@ -653,7 +661,7 @@ async fn typed_domain_failure_preserves_details_and_rolls_back_without_poisoning
 async fn actual_sql_failure_remains_fatal_but_admission_and_domain_errors_do_not() {
     use shellboy::protocol::ErrorCode;
     let directory = tempfile::tempdir().unwrap();
-    let database = DbWorker::open(directory.path().join("sql-error.db"))
+    let database = DbWorker::open_with_manual_quiet(directory.path().join("sql-error.db"))
         .await
         .unwrap();
     let result = database
@@ -715,7 +723,7 @@ async fn version_four_removes_only_origin_credentials_preserving_results_raw_and
     db.execute_batch("COMMIT").unwrap();
     db.close().unwrap();
     for _ in 0..2 {
-        let worker = DbWorker::open(&path).await.unwrap();
+        let worker = DbWorker::open_with_manual_quiet(&path).await.unwrap();
         worker.call(|db| {
             for sql in ["SELECT json_type(origin_json,'$.token') FROM operation_receipt WHERE operation_id='send'", "SELECT json_type(sender_json,'$.token') FROM receipt", "SELECT json_type(origin_json,'$.token') FROM attachment_delivery", "SELECT json_type(value,'$.caller.token') FROM app_meta WHERE key='wait.pending.valid'"] {
                 assert_eq!(db.query_row(sql, [], |r| r.get::<_,Option<String>>(0))?, None);
@@ -754,7 +762,7 @@ async fn turn_seed_index_upgrade_is_atomic_preserves_sources_and_reopens_without
         .unwrap();
     db.close().unwrap();
     assert!(matches!(
-        DbWorker::open(&path).await,
+        DbWorker::open_with_manual_quiet(&path).await,
         Err(StorageError::Sqlite(_))
     ));
     let db = Connection::open(&path).unwrap();
@@ -775,7 +783,7 @@ async fn turn_seed_index_upgrade_is_atomic_preserves_sources_and_reopens_without
     db.execute("DROP TABLE receipt_turn_source", []).unwrap();
     db.close().unwrap();
     for _ in 0..2 {
-        let worker = DbWorker::open(&path).await.unwrap();
+        let worker = DbWorker::open_with_manual_quiet(&path).await.unwrap();
         worker.call(move |db| {
             assert_eq!(db.query_row("PRAGMA user_version",[],|row|row.get::<_,i64>(0))?,SCHEMA_VERSION);
             assert_eq!(db.query_row("SELECT payload_json,payload_bytes,body_hash,turn_id FROM node WHERE id='source'",[],|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?)))?,("{\"text\":\"日本語🌿\"}".into(),37,"preserve-hash".into(),"u".into()));
@@ -798,7 +806,7 @@ async fn public_schema_upgrades_preserve_saved_rows_through_reopen() {
         db.execute("INSERT INTO node(id,kind,created_at,payload_json,payload_bytes,body_hash) VALUES('keep-node','user','now','{\"text\":\"preserved\"}',20,'preserved-hash')", []).unwrap();
         db.close().unwrap();
         for _ in 0..2 {
-            let writer = DbWorker::open(&path).await.unwrap();
+            let writer = DbWorker::open_with_manual_quiet(&path).await.unwrap();
             writer.shutdown().await.unwrap();
             let db = Connection::open(&path).unwrap();
             assert_eq!(
@@ -852,7 +860,7 @@ async fn schema_eleven_cleans_only_noncurrent_derived_failure_counters_once() {
     )
     .unwrap();
     db.close().unwrap();
-    let writer = DbWorker::open(&path).await.unwrap();
+    let writer = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     writer.call(|db| {
         let rows = db.prepare("SELECT key,value FROM app_meta WHERE key GLOB 'index.common_failures.*' ORDER BY key")?.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         assert_eq!(rows, vec![("index.common_failures.current".into(),r#"{"cause":"transient","count":2}"#.into())]);
@@ -862,7 +870,7 @@ async fn schema_eleven_cleans_only_noncurrent_derived_failure_counters_once() {
         Ok(())
     }).await.unwrap();
     writer.shutdown().await.unwrap();
-    let writer = DbWorker::open(&path).await.unwrap();
+    let writer = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     writer
         .call(|db| {
             assert_eq!(
@@ -891,7 +899,7 @@ async fn schema_twenty_three_retires_revisit_metadata() {
     )
     .unwrap();
     db.close().unwrap();
-    let writer = DbWorker::open(&path).await.unwrap();
+    let writer = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     writer
         .call(|db| {
             assert_eq!(
@@ -932,7 +940,7 @@ async fn schema_thirteen_records_positive_admission_evidence_and_keeps_uncertain
     db.execute_batch("INSERT INTO thread_path VALUES('t',0,'path'); UPDATE thread SET cursor_node_id='path' WHERE id='t'; INSERT INTO model_attempt(id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('attempt','u',0,0,'p','m',0,'incomplete','{\"receipts\":[\"manifest\"]}','0');").unwrap();
     db.close().unwrap();
     for _ in 0..2 {
-        let writer = DbWorker::open(&path).await.unwrap();
+        let writer = DbWorker::open_with_manual_quiet(&path).await.unwrap();
         writer.call(|db| {
             for id in ["applied","path","manifest"] {
                 assert_eq!(db.query_row("SELECT path_admission FROM receipt WHERE id=?1",[id],|r|r.get::<_,String>(0))?,"admitted");
@@ -965,7 +973,7 @@ async fn schema_thirty_nine_detaches_runs_preserving_shells_turns_and_metadata()
         INSERT INTO event(id,target_thread_id,kind,payload_ref_json,source_json,created_at) VALUES('legacy-recovery','child','child_recovery_wait','{\"thread_id\":\"child\",\"saved\":true}','{}','now');").unwrap();
     db.close().unwrap();
     for _ in 0..2 {
-        let db = DbWorker::open(&path).await.unwrap();
+        let db = DbWorker::open_with_manual_quiet(&path).await.unwrap();
         db.call(|db| {
             assert_eq!(db.query_row("SELECT kind FROM event WHERE id='legacy-recovery'",[],|r|r.get::<_,String>(0))?,"recovery_wait");
             assert!(db.query_row("SELECT json_extract(payload_ref_json,'$.saved') FROM event WHERE id='legacy-recovery'",[],|r|r.get::<_,bool>(0))?);

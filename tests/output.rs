@@ -7,7 +7,9 @@ use shellboy::{
 use tempfile::TempDir;
 async fn fixture() -> (TempDir, DbWorker, ShellOutputReader) {
     let dir = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(dir.path().join("db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(dir.path().join("db"))
+        .await
+        .unwrap();
     db.call(|db|{db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/AGENTS.md','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','running','now'); INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)VALUES('x','r','u','op','running','/','{}','UTF-8','UTF-8','closed','now');")?;Ok(())}).await.unwrap();
     let reader = ShellOutputReader::new(db.clone(), "instance");
     (dir, db, reader)

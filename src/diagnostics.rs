@@ -168,7 +168,10 @@ enum DbJobTrace {
     #[serde(rename = "db_job_no_progress")]
     NoProgress(DbJobNoProgressTrace),
     #[serde(rename = "db_idle_checkpoint")]
-    IdleCheckpoint { outcome: IdleCheckpointOutcome },
+    IdleCheckpoint {
+        outcome: IdleCheckpointOutcome,
+        quiet_time_ms: u64,
+    },
 }
 
 /// Aggregate descendant-query observation, with no descendant or content strings.
@@ -1246,10 +1249,17 @@ impl Diagnostics {
             }),
         );
     }
-    pub(crate) fn record_idle_checkpoint(&self, outcome: IdleCheckpointOutcome) {
+    pub(crate) fn record_idle_checkpoint(
+        &self,
+        outcome: IdleCheckpointOutcome,
+        quiet_time_ms: u64,
+    ) {
         self.record_db_trace(
             DiagnosticEvent::DbIdleCheckpoint,
-            DbJobTrace::IdleCheckpoint { outcome },
+            DbJobTrace::IdleCheckpoint {
+                outcome,
+                quiet_time_ms,
+            },
         );
     }
     fn record_db_trace(&self, event: DiagnosticEvent, trace: DbJobTrace) {

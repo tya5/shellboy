@@ -12,7 +12,9 @@ use std::sync::Arc;
 
 async fn fixture() -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(dir.path().join("fixture.db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(dir.path().join("fixture.db"))
+        .await
+        .unwrap();
     let config = Config::parse("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'").unwrap();
     let store = Store::new(db, Arc::new(config), dir.path().into(), "first".into());
     (dir, store)

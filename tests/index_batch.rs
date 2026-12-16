@@ -162,7 +162,7 @@ impl Fixture {
         config.indexing.retries = 0;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("source.db");
-        let db = DbWorker::open(&path).await.unwrap();
+        let db = DbWorker::open_with_manual_quiet(&path).await.unwrap();
         let config = Arc::new(config);
         let service = IndexService::new(db.clone(), config.clone());
         let value = Self {
@@ -276,7 +276,7 @@ async fn same_snapshot_has_same_unicode_bounded_batches_and_fewer_requests() {
         );
         assert!(request.get("dimensions").is_none());
     }
-    let db = DbWorker::open(&snapshot).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(&snapshot).await.unwrap();
     let service = IndexService::new(db.clone(), f.config.clone());
     drain(&service).await;
     let repeated = f.proxy.requests();

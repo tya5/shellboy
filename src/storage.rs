@@ -85,6 +85,7 @@ pub use logs::clear_rotated_logs;
 pub(crate) mod scratch;
 pub(crate) mod startup_activity;
 pub use scratch::{ScratchGroup, clear_scratch};
+mod dirty_units;
 mod vacuum;
 pub use vacuum::vacuum;
 #[cfg(test)]
@@ -597,6 +598,32 @@ pub(crate) enum GcCompletionSubmitError {
     AdmittedReplyLost(StorageError),
 }
 
+struct DbOpenOptions {
+    capacity: usize,
+    owner: Option<Arc<dyn Send + Sync>>,
+    progress: Option<crate::app::startup_stage::DbProgress>,
+    startup_diagnostics: Option<crate::diagnostics::Diagnostics>,
+    clean_shutdown: bool,
+    quiet_time_ms: std::num::NonZeroU32,
+    #[cfg(any(test, feature = "quiet-test-support"))]
+    manual_quiet: bool,
+}
+
+impl Default for DbOpenOptions {
+    fn default() -> Self {
+        Self {
+            capacity: DEFAULT_QUEUE_CAPACITY,
+            owner: None,
+            progress: None,
+            startup_diagnostics: None,
+            clean_shutdown: false,
+            quiet_time_ms: crate::config::Recovery::DEFAULT_QUIET_TIME_MS,
+            #[cfg(any(test, feature = "quiet-test-support"))]
+            manual_quiet: false,
+        }
+    }
+}
+
 impl DbWorker {
     pub(crate) fn wait_wakes(&self) -> crate::control::wait::wakes::Wakes {
         self.shared.wait_wakes.clone()
@@ -803,13 +830,10 @@ impl DbWorker {
     ) -> Result<Self, StorageError> {
         Self::open_internal(
             path,
-            DEFAULT_QUEUE_CAPACITY,
-            Some(owner),
-            None,
-            None,
-            false,
-            #[cfg(test)]
-            false,
+            DbOpenOptions {
+                owner: Some(owner),
+                ..DbOpenOptions::default()
+            },
         )
         .await
     }
@@ -820,16 +844,20 @@ impl DbWorker {
         progress: crate::app::startup_stage::DbProgress,
         startup_diagnostics: crate::diagnostics::Diagnostics,
         clean_shutdown: bool,
+        quiet_time_ms: std::num::NonZeroU32,
     ) -> Result<Self, StorageError> {
         Self::open_internal(
             path,
-            DEFAULT_QUEUE_CAPACITY,
-            Some(owner),
-            Some(progress),
-            Some(startup_diagnostics),
-            clean_shutdown,
-            #[cfg(test)]
-            false,
+            DbOpenOptions {
+                owner: Some(owner),
+                progress: Some(progress),
+                startup_diagnostics: Some(startup_diagnostics),
+                clean_shutdown,
+                quiet_time_ms,
+                capacity: DEFAULT_QUEUE_CAPACITY,
+                #[cfg(any(test, feature = "quiet-test-support"))]
+                manual_quiet: false,
+            },
         )
         .await
     }
@@ -841,26 +869,28 @@ impl DbWorker {
     ) -> Result<Self, StorageError> {
         Self::open_internal(
             path,
-            capacity,
-            None,
-            None,
-            None,
-            false,
-            #[cfg(test)]
-            false,
+            DbOpenOptions {
+                capacity,
+                ..DbOpenOptions::default()
+            },
         )
         .await
     }
 
     async fn open_internal(
         path: impl AsRef<Path>,
-        capacity: usize,
-        owner: Option<Arc<dyn Send + Sync>>,
-        progress: Option<crate::app::startup_stage::DbProgress>,
-        startup_diagnostics: Option<crate::diagnostics::Diagnostics>,
-        clean_shutdown: bool,
-        #[cfg(test)] manual_quiet: bool,
+        options: DbOpenOptions,
     ) -> Result<Self, StorageError> {
+        let DbOpenOptions {
+            capacity,
+            owner,
+            progress,
+            startup_diagnostics,
+            clean_shutdown,
+            quiet_time_ms,
+            #[cfg(any(test, feature = "quiet-test-support"))]
+            manual_quiet,
+        } = options;
         if capacity == 0 {
             return Err(StorageError::Configuration(
                 "queue capacity must be positive".into(),
@@ -885,7 +915,8 @@ impl DbWorker {
         let background_steps = Arc::new(Mutex::new(Vec::new()));
         let diagnostic_clock = DiagnosticClock::default();
         let worker = WorkerState {
-            #[cfg(test)]
+            quiet_time: Duration::from_millis(quiet_time_ms.get().into()),
+            #[cfg(any(test, feature = "quiet-test-support"))]
             manual_quiet,
             diagnostic_clock: diagnostic_clock.clone(),
             diagnostics: diagnostics.clone(),
@@ -1137,9 +1168,19 @@ impl DbWorker {
         }
     }
 
-    #[cfg(test)]
-    async fn open_with_manual_quiet(path: impl AsRef<Path>) -> Result<Self, StorageError> {
-        Self::open_internal(path, DEFAULT_QUEUE_CAPACITY, None, None, None, false, true).await
+    /// Test fixtures only: the writer never fires its quiet deadline on its own,
+    /// so idle-checkpoint maintenance writes happen only when a test asks.
+    #[cfg(any(test, feature = "quiet-test-support"))]
+    #[doc(hidden)]
+    pub async fn open_with_manual_quiet(path: impl AsRef<Path>) -> Result<Self, StorageError> {
+        Self::open_internal(
+            path,
+            DbOpenOptions {
+                manual_quiet: true,
+                ..DbOpenOptions::default()
+            },
+        )
+        .await
     }
 
     #[cfg(test)]
@@ -2014,11 +2055,9 @@ impl SlowJobLimit {
     }
 }
 
-// Wait for a quiet gap and throttle retries without leaving a clean writer armed.
-const IDLE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(1);
-
 struct WorkerState {
-    #[cfg(test)]
+    quiet_time: Duration,
+    #[cfg(any(test, feature = "quiet-test-support"))]
     manual_quiet: bool,
     diagnostic_clock: DiagnosticClock,
     diagnostics: Arc<Mutex<Option<crate::diagnostics::Diagnostics>>>,
@@ -2132,17 +2171,22 @@ fn idle_checkpoint(connection: &Connection, state: &WorkerState) -> bool {
             row.get::<_, i64>(2)?,
         ))
     });
-    let outcome = match result {
+    let mut outcome = match result {
         Ok((0, frames, copied)) if frames >= 0 && frames == copied => {
             IdleCheckpointOutcome::Complete
         }
         Ok(_) => IdleCheckpointOutcome::Incomplete,
         Err(_) => IdleCheckpointOutcome::Error,
     };
-    let complete = outcome == IdleCheckpointOutcome::Complete;
-    #[cfg(test)]
-    if complete {
+    if outcome == IdleCheckpointOutcome::Complete {
+        #[cfg(test)]
         checkpoint_tests::abort_at("after");
+        if dirty_units::retire(connection).is_err() {
+            outcome = IdleCheckpointOutcome::Error;
+        } else {
+            #[cfg(test)]
+            checkpoint_tests::abort_at("after_clear");
+        }
     }
     if let Some(diagnostics) = state
         .diagnostics
@@ -2150,10 +2194,10 @@ fn idle_checkpoint(connection: &Connection, state: &WorkerState) -> bool {
         .expect("diagnostics mutex")
         .as_ref()
     {
-        diagnostics.record_idle_checkpoint(outcome);
+        diagnostics.record_idle_checkpoint(outcome, state.quiet_time.as_millis() as u64);
     }
     state.checkpoint_attempts.fetch_add(1, Ordering::SeqCst);
-    complete
+    outcome == IdleCheckpointOutcome::Complete
 }
 
 fn checkpoint_on_quiet(
@@ -2165,7 +2209,7 @@ fn checkpoint_on_quiet(
     let started = Instant::now();
     let complete = idle_checkpoint(connection, state);
     *observed = connection.total_changes();
-    *deadline = (!complete).then_some(started + IDLE_CHECKPOINT_INTERVAL);
+    *deadline = (!complete).then_some(started + state.quiet_time);
 }
 
 fn run_worker(
@@ -2215,11 +2259,13 @@ fn run_worker(
         runtime,
     };
     let mut observed_changes = connection.total_changes();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "quiet-test-support"))]
     let auto_quiet = !state.manual_quiet;
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "quiet-test-support")))]
     let auto_quiet = true;
-    let mut quiet_at = None;
+    let mut quiet_at = dirty_units::pending(&connection)
+        .unwrap_or(true)
+        .then(|| Instant::now() + state.quiet_time);
     let mut budget_limit = SlowJobLimit::new();
     let mut no_progress_limit = SlowJobLimit::new();
     loop {
@@ -2366,7 +2412,7 @@ fn run_worker(
         let changes = connection.total_changes();
         if changes != observed_changes {
             observed_changes = changes;
-            quiet_at = Some(Instant::now() + IDLE_CHECKPOINT_INTERVAL);
+            quiet_at = Some(Instant::now() + state.quiet_time);
         } else if auto_quiet && quiet_at.is_some_and(|deadline| Instant::now() >= deadline) {
             // A ready command wins, but a read backlog cannot defer an expired deadline.
             checkpoint_on_quiet(&connection, &state, &mut quiet_at, &mut observed_changes);
@@ -2877,11 +2923,13 @@ mod checkpoint_tests {
         let db = DbWorker::open_with_manual_quiet(root.path().join("fixture.db"))
             .await
             .unwrap();
+        // A new schema ledger row is dirty until the first checkpoint.
+        assert!(db.quiet_test(true).await.is_some());
         db.call(|writer| Ok(writer.query_row("SELECT 1", [], |row| row.get::<_, i64>(0))?))
             .await
             .unwrap();
         assert!(db.quiet_test(true).await.is_none());
-        assert_eq!(db.checkpoint_attempts(), 0);
+        assert_eq!(db.checkpoint_attempts(), 1);
         db.shutdown().await.unwrap();
     }
 
@@ -2991,7 +3039,11 @@ mod checkpoint_tests {
 
     #[tokio::test]
     async fn quiet_checkpoint_abort_edges_preserve_committed_rows_on_unclean_reopen() {
-        for (point, on_disk) in [("before", "old"), ("after", "new")] {
+        for (point, on_disk, dirty) in [
+            ("before", "old", true),
+            ("after", "new", true),
+            ("after_clear", "new", false),
+        ] {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("fixture.db");
             let db = DbWorker::open(&path).await.unwrap();
@@ -3036,6 +3088,9 @@ mod checkpoint_tests {
             std::fs::copy(&path, &copy).unwrap();
             let disk = Connection::open(&copy).unwrap();
             assert_eq!(fixture_value(&disk).unwrap(), on_disk, "{point}");
+            let wal = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            assert_eq!(dirty_units::pending(&wal).unwrap(), dirty, "{point}");
+            drop(wal);
             let db = DbWorker::open(&path).await.unwrap(); // clean_shutdown=false
             let value = db.call(|db| Ok(fixture_value(db)?)).await.unwrap();
             assert_eq!(value, "new", "{point}");

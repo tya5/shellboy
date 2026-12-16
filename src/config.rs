@@ -88,12 +88,19 @@ pub struct Config {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Recovery {
+    pub quiet_time_ms: std::num::NonZeroU32,
     pub auto_retry_usage_limit: bool,
+}
+
+impl Recovery {
+    pub(crate) const DEFAULT_QUIET_TIME_MS: std::num::NonZeroU32 =
+        std::num::NonZeroU32::new(1000).unwrap();
 }
 
 impl Default for Recovery {
     fn default() -> Self {
         Self {
+            quiet_time_ms: Self::DEFAULT_QUIET_TIME_MS,
             auto_retry_usage_limit: true,
         }
     }

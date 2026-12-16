@@ -546,7 +546,9 @@ async fn readonly_history_semantic_reuses_index_and_rejects_space_change_and_tom
     let (gate, mut arrivals) = mpsc::channel(1);
     let (_, _, server) = proxy_with_gate(root, Some(gate)).await;
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = DbWorker::open(root.join("data/shellboy.db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
+        .await
+        .unwrap();
     let config =
         Config::parse(&std::fs::read_to_string(root.join("config.toml")).unwrap()).unwrap();
     let payload = json!({"role":"user","content":[{"type":"input_text","text":"NEAR 会話の復旧"}]})
@@ -871,7 +873,7 @@ async fn history_keyword_hides_deleted_thread_exclusive_nodes_before_physical_gc
     let root = root.path();
     std::fs::write(root.join("config.toml"), "").unwrap();
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = shellboy::storage::DbWorker::open(root.join("data/shellboy.db"))
+    let db = shellboy::storage::DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
         .await
         .unwrap();
     db.call(|db| {
@@ -960,7 +962,9 @@ async fn history_semantic_requires_query_marker_without_default_embedding_config
     let config = Config::parse(&custom).unwrap();
     let endpoint = config.connections["fixture"].base_url.clone();
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = DbWorker::open(root.join("data/shellboy.db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
+        .await
+        .unwrap();
     db.call(|db| {
         let payload=json!({"role":"user","content":[{"type":"input_text","text":"NEAR first NEAR second"}]}).to_string();
         let hash=Sha256::digest(payload.as_bytes()).iter().map(|b|format!("{b:02x}")).collect::<String>();
@@ -1058,7 +1062,9 @@ async fn history_keyword_returns_cross_boundary_and_canonical_matches() {
     let root = temp.path();
     let (requests, _, server) = proxy(root).await;
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = DbWorker::open(root.join("data/shellboy.db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
+        .await
+        .unwrap();
     db.call(|c| {
         c.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/tmp','/tmp/AGENTS.md','fixture','model','now');
         INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','now');
@@ -1202,7 +1208,7 @@ async fn history_keyword_crosses_finite_id_batches_without_creating_an_index() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = shellboy::storage::DbWorker::open(root.join("data/shellboy.db"))
+    let db = shellboy::storage::DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
         .await
         .unwrap();
     db.call(|c|{
@@ -1248,7 +1254,7 @@ async fn history_keyword_warns_when_node_limit_truncates_search() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = shellboy::storage::DbWorker::open(root.join("data/shellboy.db"))
+    let db = shellboy::storage::DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
         .await
         .unwrap();
     db.call(|c| {
@@ -1334,7 +1340,7 @@ async fn history_cursor_pages_dense_matches_and_checks_scope_query_and_watermark
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = shellboy::storage::DbWorker::open(root.join("data/shellboy.db"))
+    let db = shellboy::storage::DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
         .await
         .unwrap();
     db.call(|c| {
@@ -1438,9 +1444,10 @@ async fn history_cursor_pages_dense_matches_and_checks_scope_query_and_watermark
     assert!(!ids.contains("newer"));
     let other = tempfile::tempdir().unwrap();
     std::fs::create_dir(other.path().join("data")).unwrap();
-    let other_db = shellboy::storage::DbWorker::open(other.path().join("data/shellboy.db"))
-        .await
-        .unwrap();
+    let other_db =
+        shellboy::storage::DbWorker::open_with_manual_quiet(other.path().join("data/shellboy.db"))
+            .await
+            .unwrap();
     let wrong_store =
         history_page(other.path(), "history", "復旧識別", 3, Some(first_cursor)).await;
     assert_eq!(
@@ -1456,7 +1463,7 @@ async fn history_cursor_preserves_hit_at_output_byte_boundary() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = shellboy::storage::DbWorker::open(root.join("data/shellboy.db"))
+    let db = shellboy::storage::DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
         .await
         .unwrap();
     db.call(|c| {
@@ -1504,7 +1511,7 @@ async fn history_cursor_resumes_within_node_and_expires_if_body_changes() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = shellboy::storage::DbWorker::open(root.join("data/shellboy.db"))
+    let db = shellboy::storage::DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
         .await
         .unwrap();
     db.call(|c| {
@@ -1760,7 +1767,9 @@ async fn history_semantic_retrieves_indexed_raw_spans_and_reports_stale_matches(
     let root = temp.path();
     let (requests, _, server) = proxy(root).await;
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = DbWorker::open(root.join("data/shellboy.db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
+        .await
+        .unwrap();
     db.call(|c| {
         c.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/tmp','/tmp/AGENTS.md','fixture','model','now');
         INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','now');
@@ -2071,7 +2080,9 @@ async fn scoped_history_deleted_during_query_embedding_reports_thread_not_found(
     let (gate, mut arrivals) = mpsc::channel(1);
     let (requests, _, server) = proxy_with_gate(root, Some(gate)).await;
     std::fs::create_dir(root.join("data")).unwrap();
-    let db = DbWorker::open(root.join("data/shellboy.db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.join("data/shellboy.db"))
+        .await
+        .unwrap();
     db.call(|db| {
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('selected','/','/a','fixture','synthetic','now');")?;
         let payload = json!({"role":"user","content":[{"type":"input_text","text":"NEAR retained original"}]}).to_string();

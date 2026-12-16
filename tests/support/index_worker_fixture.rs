@@ -168,7 +168,7 @@ impl Fixture {
         config.embedding.connection = Some("embed".into());
         config.embedding.model = Some("embedding-fixture".into());
         let temp = tempfile::tempdir().unwrap();
-        let db = DbWorker::open(temp.path().join("shellboy.db"))
+        let db = DbWorker::open_with_manual_quiet(temp.path().join("shellboy.db"))
             .await
             .unwrap();
         let config = Arc::new(config);

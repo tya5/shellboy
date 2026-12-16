@@ -3,7 +3,9 @@ use shellboy::{context, protocol::ErrorCode, storage::DbWorker};
 
 async fn fixture() -> (tempfile::TempDir, DbWorker) {
     let dir = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(dir.path().join("context.db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(dir.path().join("context.db"))
+        .await
+        .unwrap();
     db.call(|db| {
         db.execute_batch(r#"
             INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES

@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 async fn fixture() -> (tempfile::TempDir, Store) {
     let root = tempfile::tempdir().unwrap();
-    let db = DbWorker::open(root.path().join("reply.db")).await.unwrap();
+    let db = DbWorker::open_with_manual_quiet(root.path().join("reply.db"))
+        .await
+        .unwrap();
     db.call(|db| {
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('recipient','/','/a','p','m','0'),('sender','/','/a','p','m','0');")?;
         Ok(())
@@ -324,7 +326,9 @@ async fn invalid_message_identity_preserves_sender_and_body_after_reopen() {
         .unwrap();
     store.database.shutdown().await.unwrap();
     let store = Store::new(
-        DbWorker::open(root.path().join("reply.db")).await.unwrap(),
+        DbWorker::open_with_manual_quiet(root.path().join("reply.db"))
+            .await
+            .unwrap(),
         Arc::new(Config::default()),
         root.path().into(),
         "recipient".into(),
@@ -416,7 +420,7 @@ async fn independently_pinned_schema41_upgrades_through_worker_to42() {
         41
     );
     drop(db);
-    let worker = DbWorker::open(&path).await.unwrap();
+    let worker = DbWorker::open_with_manual_quiet(&path).await.unwrap();
     worker.call(|db| {
         assert_eq!(db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0))?,shellboy::storage::SCHEMA_VERSION);
         assert_eq!(db.query_row("SELECT count(*) FROM schema_migration WHERE version=42 AND name='0042_notification_semantic_descriptor'",[],|r|r.get::<_,i64>(0))?,1);

@@ -63,7 +63,7 @@ fn n_path(count: u32) -> String {
 impl Fixture {
     async fn new(script: String) -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let db = DbWorker::open(temp.path().join("shellboy.db"))
+        let db = DbWorker::open_with_manual_quiet(temp.path().join("shellboy.db"))
             .await
             .unwrap();
         let config = Config::parse(

@@ -597,6 +597,65 @@ new worker, public setting, schema change or persistent quiet certificate.
 Reverting (a) restores checkpoint attempts only after commands; both saved
 files and startup behavior are unchanged.
 
+### Durable dirty units (#547 step b)
+
+`[recovery].quiet_time_ms` is a positive integer (default **1000**). The sole
+quiet deadline supplies both the checkpoint delay and the age requirement; no
+second wait follows a complete checkpoint. The default preserves step (a)'s
+scheduling, coalesces short write bursts, and gives an idle writer a prompt
+resting point. The configured interval is included in `db_idle_checkpoint`.
+This step does not change startup verification, including the unclean-upgrade
+check, or infer a clean marker from the set.
+
+The migration installs transaction-local INSERT, UPDATE, and DELETE triggers
+for persistent Core tables. Direct Thread IDs mark the corresponding Thread
+only when every direct Thread column on that table has a complete index with
+that column first. Updates mark both sides when the key moves. `draft`, `event`,
+and `shell_execution` lack that coverage and use rowid buckets instead. No
+verification-only index is added. Otherwise the unit is a table and signed
+rowid bucket of **256** rowids. This bounds the candidate count for a
+sparse change without recording one key per adjacent insert. It does not bound
+payload bytes. WITHOUT ROWID tables lacking a direct Thread key use their
+leading primary-key column: `artifact_version` uses `artifact_id`, so its
+verification range contains only one artifact's versions, with no separate
+version cap. No current table needs an unscoped table fallback. A unit whose
+rows were deleted verifies as no rows; missing or invalid tracking metadata is
+not evidence of cleanliness.
+
+Unlike [quota-counter reuse](gc.md#容量集計の本文読取り除去g4) (`gc.md:110`),
+coverage here cannot rely on every past and future writer remembering to mark.
+Schema triggers make marking atomic for all writes, including autocommit and
+cascades. Bulk compaction and GC can still do keyed probes per affected row;
+coalescing the stored marks does not remove that write-path cost. The dirty set
+itself is excluded. Row-rewriting migrations may leave additional marks.
+`rag.db` is a separate file with its own schema and rebuild checks; runtime
+sqlite-vec shadow tables are also out of scope and remain subject to existing
+SQLite integrity checks and index consistency/rebuild paths.
+
+The writer retires the set only after a complete quiet PASSIVE checkpoint. A
+failed clear stays armed. Offline VACUUM can renumber rowids: after its rewrite,
+checkpoint and `quick_check`, retire and checkpoint the old set before restoring
+an inherited clean marker. A failed or interrupted VACUUM leaves the marker
+unclean, which retains the whole-scan obligation in step (d).
+
+The retirement is a write on the writer connection, so it counts in
+`total_changes()`. Integration fixtures therefore open the writer with
+`DbWorker::open_with_manual_quiet` (Cargo feature `quiet-test-support`, enabled
+for tests by the self dev-dependency): the quiet deadline never fires on its own
+and read-only witnesses see only the writes of the code under test. A test that
+exercises the idle checkpoint fires quiet explicitly. Production builds omit the
+feature and keep the timed deadline.
+
+| Abort boundary (step b) | Dirty units on reopen | Existing recovery decision |
+| --- | --- | --- |
+| Before mutation commit | No new mark or mutation | Unchanged |
+| After mutation commit / before PASSIVE | Committed marks with mutation | Unchanged |
+| Incomplete or failed PASSIVE | Marks remain; retry | Unchanged |
+| After complete PASSIVE, before clear commit | Marks remain | Unchanged |
+| After clear commit | Empty set, checkpointed data | Unchanged |
+| VACUUM after marker invalidation, before clean publication | May contain old-layout buckets or be empty after retirement | Unclean; whole scan before trusting a rewritten layout |
+| VACUUM completes and restores inherited clean marker | No old-layout buckets | Inherited clean decision |
+
 ### Schema v7（G4/G11）
 
 `0007_usage_and_source_indexes`はlogical bytes集計用scalar index13本とbootstrap/autoの
