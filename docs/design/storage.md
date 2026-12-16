@@ -556,6 +556,12 @@ schema v2 (`0002_gc_indexes.sql`) はreceipt→message、replacement→output、
 操作エラーでclosureが戻る場合も開いたtransactionはrollbackし、workerは後続操作を受けられる。
 これは新たな永続型・schema・公開wireの追加ではなく、既存の操作結果を失わない内部transportである。
 
+### SQLite failure scope
+
+`SQLITE_FULL`, `SQLITE_BUSY`, `SQLITE_LOCKED`, and `SQLITE_INTERRUPT` are not proof that a write was rolled back or that an external effect did not occur. An observation may classify interruption as cancellation only from its own progress handler. The writer must stop on failed cleanup `ROLLBACK`, independently of the original error and of either SQLite code.
+
+The usage-retry and schedule owners wait for the next existing trigger after a scoped read or pre-reservation failure. They do not keep a failed deadline armed. A committed schedule reservation must reach its existing terminal outcome, or the owner stops without replaying it. Reply reconciliation keeps its last committed cursor and waits for a real mark. Turn and Run writes preserve the existing recovery state and ownership: a scoped failure cannot release a driver with unsettled admitted work. Startup and shutdown are unchanged. No retry timer, new worker, or automatic replay is added.
+
 ### Schema v5（P3）
 
 `0005_origin_credentials` は既存receipt/runtime intent/deliveryのoriginまたはsender JSONから既知の `token` fieldを除き、未完了wait metadataの `caller.token` も除く。識別子、operation fingerprint、保存結果、履歴payloadとshell原文は変更しない。JSON形式が壊れた旧metadataは保持して起動時の無関係なJSONエラーを避ける。migrationはDB worker上の単一transactionで適用し、schema version/ledgerを更新する。read-only RAG adapterも同ledgerを照合する。新規の型・表・event・worker・依存は増やさない。
