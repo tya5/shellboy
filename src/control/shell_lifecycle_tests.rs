@@ -429,11 +429,22 @@ async fn failed_grace_owner_does_not_swallow_another_saved_stop() {
         .unwrap()
         .unwrap();
     let registered = control.live.observe_shell_published(&execution);
+    let foreground = control
+        .waits
+        .keyed
+        .subscribe([super::wait::wakes::Key::Foreground(execution.clone())]);
     drop(origin_gate);
     crate::test_watchdog::watchdog("exact shell handle published", registered)
         .await
         .unwrap()
         .unwrap();
+    // Exclude the installer's own intent reapply before saving the synthetic stop.
+    crate::test_watchdog::watchdog(
+        "installer published the exact foreground binding",
+        foreground.notify.notified(),
+    )
+    .await
+    .unwrap();
     let handle = control.live.clone_shell_handle(&execution).await.unwrap();
     // Isolate a pending self-stop owner which will fail. Another caller's
     // already-saved stop must still reach the real registered process.
@@ -522,11 +533,22 @@ async fn failed_self_stop_owner_does_not_preempt_another_saved_reply_grace() {
         .unwrap()
         .unwrap();
     let registered = control.live.observe_shell_published(&execution);
+    let foreground = control
+        .waits
+        .keyed
+        .subscribe([super::wait::wakes::Key::Foreground(execution.clone())]);
     drop(origin_gate);
     crate::test_watchdog::watchdog("exact shell handle published", registered)
         .await
         .unwrap()
         .unwrap();
+    // Exclude the installer's own intent reapply before saving the synthetic stop.
+    crate::test_watchdog::watchdog(
+        "installer published the exact foreground binding",
+        foreground.notify.notified(),
+    )
+    .await
+    .unwrap();
     let handle = control.live.clone_shell_handle(&execution).await.unwrap();
     let (failed, failed_watch) = tokio::sync::watch::channel(Some(Err(ApiError::new(
         ErrorCode::OperationConflict,
