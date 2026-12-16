@@ -306,10 +306,19 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
         return Ok(());
     };
     let request = decode_request_bytes(&frame)?;
-    let operation_id = match &request {
-        Ok(request) if !request.operation_id.trim().is_empty() => request.operation_id.clone(),
-        Err((Some(id), _)) => id.clone(),
+    let id = match &request {
+        Ok(request) => &request.operation_id,
+        Err((Some(id), _)) => id,
         _ => return Err(endpoint_mismatch()),
+    };
+    let id_error = crate::protocol::validate_operation_id_length(id).err();
+    let operation_id = if id_error.is_some() {
+        // This connection carries one request; it correlates the rejection.
+        String::new()
+    } else if !id.trim().is_empty() {
+        id.clone()
+    } else {
+        return Err(endpoint_mismatch());
     };
     let disconnected = CancellationToken::new();
     let _disconnected_guard = disconnected.clone().drop_guard();
@@ -330,6 +339,9 @@ async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin>(
     let mut refused_wait = false;
     let mut byte = [0];
     let outcome = 'request: {
+        if let Some(error) = id_error {
+            break 'request failure(error, "validate", "invalid_request", true);
+        }
         let request = match request {
             Ok(request) => request,
             Err((_, error)) => break 'request failure(error, "decode", "invalid_request", true),
@@ -2171,23 +2183,35 @@ mod frame_delivery_tests {
         (response, dispatched)
     }
     #[tokio::test]
-    async fn oversized_operation_id_gets_correlated_structured_rejection() {
-        let limit = crate::protocol::MAX_OPAQUE_TOKEN_BYTES;
-        let id = "x".repeat(limit + 1);
-        let (response, dispatched) = rejected_reply(serde_json::json!({
-            "protocol_version": PROTOCOL_VERSION,
-            "operation_id": id,
-            "command": "thread.list",
-            "args": {}
-        }))
-        .await;
+    async fn frame_filling_operation_id_gets_rejection_without_echo() {
+        let mut request = serde_json::json!({
+            "protocol_version": PROTOCOL_VERSION, "operation_id": "",
+            "command": "thread.list", "args": {}
+        });
+        let overhead = serde_json::to_vec(&request).unwrap().len();
+        request["operation_id"] =
+            Value::String("x".repeat(crate::protocol::MAX_FRAME_BYTES - overhead));
+        assert_eq!(
+            encode_frame(&request).unwrap().len(),
+            crate::protocol::MAX_FRAME_BYTES
+        );
+        let (response, dispatched) = rejected_reply(request).await;
         assert!(!dispatched);
-        assert_eq!(response.operation_id, id);
+        assert!(response.operation_id.is_empty());
+        assert!(
+            serde_json::to_value(&response)
+                .unwrap()
+                .get("operation_id")
+                .is_none()
+        );
         let error = response.error.unwrap();
         assert_eq!(error.code, ErrorCode::InvalidArgument);
         let details = error.details.unwrap();
         assert_eq!(details["field"], "operation_id");
-        assert_eq!(details["limit_bytes"], limit);
+        assert_eq!(
+            details["limit_bytes"],
+            crate::protocol::MAX_OPAQUE_TOKEN_BYTES
+        );
         assert_eq!(details["request_may_have_been_applied"], false);
     }
 

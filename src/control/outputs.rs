@@ -218,11 +218,17 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
     let artifacts_truncated = if keys.artifacts.is_empty() {
         None
     } else {
-        let start = rows.len().saturating_sub(keys.artifacts.len());
-        artifacts.extend(rows.into_iter().skip(start).filter_map(|item| {
-            (!keys.artifacts.contains(&item.artifact_id))
-                .then_some(ArtifactOutputChange::Upsert { item })
-        }));
+        let removed = artifacts
+            .iter()
+            .filter(|change| matches!(change, ArtifactOutputChange::Remove { .. }))
+            .count();
+        if truncated || rows.len() + removed > OUTPUTS_WINDOW_LIMIT as usize {
+            let start = rows.len().saturating_sub(keys.artifacts.len());
+            artifacts.extend(rows.into_iter().skip(start).filter_map(|item| {
+                (!keys.artifacts.contains(&item.artifact_id))
+                    .then_some(ArtifactOutputChange::Upsert { item })
+            }));
+        }
         Some(truncated)
     };
     let mut left = remaining.checked_sub(encoded(&artifacts)?)?;
@@ -383,6 +389,52 @@ mod tests {
                 assert_eq!(used + content_budget(), MAX_FRAME_BYTES);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn outputs_artifact_update_in_short_prefix_sends_only_changed_key() {
+        let (_root, owner, control, _, model) = fixture().await;
+        let thread = rpc(
+            &control,
+            Command::ThreadCreate(serde_json::from_value(json!({})).unwrap()),
+        )
+        .await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let add = |title: &str| {
+            Command::ArtifactAdd(
+                serde_json::from_value(json!({
+                    "thread_id": thread, "title": title, "uri": "https://example.invalid/"
+                }))
+                .unwrap(),
+            )
+        };
+        rpc(&control, add("Unchanged")).await;
+        let id = rpc(&control, add("Old")).await["artifact_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        rpc(
+            &control,
+            Command::ArtifactUpdate(
+                serde_json::from_value(json!({
+                    "artifact_id": id, "title": "New", "uri": "https://example.invalid/"
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        control.store.database.call(move |db| {
+            let keys = Keys { artifacts: BTreeSet::from([id.clone()]), ..Keys::default() };
+            let Some(OutputsChange::Complete { artifacts, artifacts_truncated, .. }) = project(db, &thread, &keys, content_budget()) else { panic!("short prefix should be covered") };
+            assert_eq!(artifacts_truncated, Some(false));
+            assert!(matches!(artifacts.as_slice(), [ArtifactOutputChange::Upsert { item }] if item.artifact_id == id && item.latest.title == "New"));
+            Ok(())
+        }).await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        model.abort();
     }
 
     #[tokio::test]
