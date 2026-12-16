@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from watchdog_policy import check, check_disappearance, findings
+from watchdog_policy import check, findings
 
 
 class WatchdogPolicyTests(unittest.TestCase):
@@ -80,13 +80,15 @@ async fn reap_one() { test_watchdog::observe_process_disappearance(label, absent
 async fn reap_other() { test_watchdog::observe_process_disappearance(label, absent).await; }
 async fn unrelated_readiness() { use test_watchdog::observe_process_disappearance as ready; }
 """})
-        policy = {'issue': 'https://github.com/tya5/shellboy/issues/701',
-                  'reason': 'Kernel notification cannot prove absence',
-                  'tests': ['integration::shell::reap_one']}
-        self.assertEqual(len(list(check_disappearance(root, policy))), 2)
-        policy['tests'] = ['integration::shell::*']
-        with self.assertRaisesRegex(ValueError, 'exact test name'):
-            list(check_disappearance(root, policy))
+        policy = [{'file': 'tests/shell.rs', 'rule': 'native-absence',
+                   'fingerprint': 'reap_one', 'count': 1,
+                   'reason': 'Absence only: https://github.com/tya5/shellboy/issues/701'}]
+        self.assertEqual(len(check(root, policy)), 2)
+        policy[0]['fingerprint'] = 'unused'
+        self.assertTrue(any('stale allowance' in error for error in check(root, policy)))
+        policy[0]['fingerprint'] = '*'
+        with self.assertRaisesRegex(ValueError, 'exact single-use'):
+            check(root, policy)
 
     def test_blocking_deadline_variants_and_aliases_are_guarded(self):
         root = self.fixture({'tests/native.rs': """

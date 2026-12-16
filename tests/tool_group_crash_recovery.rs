@@ -581,16 +581,9 @@ if !root.path().join("owner-ready").exists() {
     );
     killed.child.wait().unwrap();
     let group = killed.shell_group.unwrap();
-    crate::test_watchdog::watchdog("owner-death lifeline removes the shell group", async {
-        loop {
-            if unsafe { libc::kill(-group, 0) } != 0
-                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-            {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
+    crate::test_watchdog::observe_process_disappearance([
+        crate::test_watchdog::NativeAbsence::Group(group),
+    ])
     .await
     .unwrap();
     killed.shell_group = None;
@@ -863,15 +856,9 @@ async fn forced_owner_death_cleans_and_restarts_enabled_service() {
     victim.child.kill().unwrap();
     victim.child.wait().unwrap();
     #[cfg(unix)]
-    crate::test_watchdog::wait_for_condition("service process group disappears", async || {
-        if unsafe { libc::kill(-(first as i32), 0) } == 0
-            || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-        {
-            None
-        } else {
-            Some(())
-        }
-    })
+    crate::test_watchdog::observe_process_disappearance([
+        crate::test_watchdog::NativeAbsence::Group(first as i32),
+    ])
     .await
     .unwrap();
     #[cfg(windows)]

@@ -686,23 +686,14 @@ async fn actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_
         let native = fixture.owner.native_group.unwrap();
         let started = Instant::now();
         drop(fixture.owner.terminal.take());
-        let stopped = crate::test_watchdog::wait_for_condition("tests/termination_signals.rs: actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_force", async || {
-                let _ = fixture.owner.child.try_wait();
-                let owner_gone = unsafe { libc::kill(owner, 0) } < 0
-                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-                let endpoint_gone = !fixture.root.path().join("data/endpoint.json").exists();
-                if owner_gone && endpoint_gone {
-                    return Some(());
-                }
-                None
-    })
-        .await;
-        assert!(
-            stopped.is_ok(),
-            "{wrapper} owner failed to retire after {:?}\n{}",
-            started.elapsed(),
-            fixture.shutdown_diagnostic()
-        );
+        let _ = fixture.owner.exited().await;
+        fixture.wait_listener_closed().await;
+        crate::test_watchdog::observe_process_disappearance([
+            crate::test_watchdog::NativeAbsence::Process(owner),
+            crate::test_watchdog::NativeAbsence::Group(native),
+        ])
+        .await
+        .unwrap();
         // The wrapper's wait status is not the child owner's status: HUP can
         // terminate it first. Durable cleanup and real process disappearance
         // establish successful owner shutdown independently.
@@ -738,10 +729,9 @@ async fn second_signal_forces_without_waiting_for_blocked_database_cleanup() {
     assert_eq!(status.code(), Some(1));
 
     hold.execute_batch("ROLLBACK").unwrap();
-    crate::test_watchdog::wait_for_condition("tests/termination_signals.rs: second_signal_forces_without_waiting_for_blocked_database_cleanup", async || {
-if unsafe {  libc::kill(-native, 0) } == 0 {
-             None } else { Some(()) }
-})
+    crate::test_watchdog::observe_process_disappearance([
+        crate::test_watchdog::NativeAbsence::Group(native),
+    ])
     .await
     .expect("forced exit left its known native process group alive");
     fixture.owner.native_group = None;

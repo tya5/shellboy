@@ -1,10 +1,6 @@
 use super::{Config, DbWorker, IndexService};
 use crate as shellboy;
-use crate::{
-    app::DataOwner,
-    control::Control,
-    protocol::{Command, EventsWaitArgs, IndexArgs, Request},
-};
+use crate::{control::ChangeClock, protocol::IndexArgs};
 use serde_json::Value;
 #[path = "../../tests/support/index_worker_fixture.rs"]
 #[allow(dead_code)] // This module and the integration suite share their loopback fixture.
@@ -21,63 +17,24 @@ fn args() -> IndexArgs {
     IndexArgs::default()
 }
 
-pub(super) async fn index_cursor(control: &Control, cursor: Option<String>) -> String {
-    let timeout_ms = if cursor.is_some() { 60_000 } else { 0 };
-    let response = crate::test_watchdog::watchdog(
-        "committed index mark",
-        control.request(Request::new(
-            control.store.operation_epoch.mint(),
-            Command::EventsWait(EventsWaitArgs {
-                change_cursor: cursor.clone(),
-                timeout_ms,
-                execution_thread_id: None,
-                thread_ids: Vec::new(),
-                include_text: false,
-                include_reasoning_activity: false,
-                include_output: false,
-                history_thread_ids: Vec::new(),
-                history_display: false,
-                named_request_recipient: None,
-                named_request_fence: None,
-            }),
-        )),
-    )
-    .await
-    .unwrap();
-    assert!(response.ok, "{:?}", response.error);
-    let result = response.result.unwrap();
-    let next = result["change_cursor"].as_str().unwrap();
-    assert_ne!(
-        cursor.as_deref(),
-        Some(next),
-        "no committed Index progress: {result}"
-    );
-    next.to_owned()
-}
-
 async fn run_until_pause_is_drained(
     f: &Fixture,
 ) -> (super::IndexWorkers, crate::protocol::IndexStatus) {
-    let dir = f._temp.path();
-    let config = dir.join("clock.toml");
-    std::fs::write(&config, "").unwrap();
-    let owner = DataOwner::start(Some(config), Some(dir.join("clock-owner")), dir.into())
-        .await
-        .unwrap();
-    let control = Control::new(&owner, dir.into());
-    f.service
-        .set_change_clock(control.index.change_clock.get().unwrap().clone());
-    let mut cursor = index_cursor(&control, None).await;
+    let clock = ChangeClock::standalone();
+    f.service.set_change_clock(clock.clone());
+    let mut seen = 0;
     let workers = f.service.start().await.unwrap();
-    let status = loop {
-        let status = f.service.status(args().into()).await.unwrap();
-        if status.paused && status.failed == 0 && status.pending == 0 {
-            break status;
+    let status = crate::test_watchdog::watchdog("workers publish saved pause cleanup", async {
+        loop {
+            let status = f.service.status(args().into()).await.unwrap();
+            if status.paused && status.failed == 0 && status.pending == 0 {
+                break status;
+            }
+            clock.await_index_mark(&mut seen).await;
         }
-        cursor = index_cursor(&control, Some(cursor)).await;
-    };
-    control.shutdown().await.unwrap();
-    owner.shutdown().await.unwrap();
+    })
+    .await
+    .unwrap();
     (workers, status)
 }
 

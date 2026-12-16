@@ -2662,6 +2662,9 @@ mod model_fixture;
 #[cfg(all(test, unix))]
 mod shell_lifecycle_tests;
 
+#[cfg(test)]
+mod response_owner_tests;
+
 #[cfg(all(test, unix))]
 mod progress_tests;
 

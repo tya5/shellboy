@@ -516,23 +516,9 @@ async fn stop_after_reaped_natural_exit_does_not_relabel_the_process_as_stopped(
     )
     .await
     .unwrap();
-    crate::test_watchdog::watchdog(
-        "tests/shell.rs: stop_after_reaped_natural_exit_does_not_relabel_the_process_as_stopped",
-        async {
-            loop {
-                // Signal zero observes the actual direct child's reap, not a sleep
-                // estimate. Retained byte permits keep the later drain pending.
-                if unsafe { libc::kill(pid, 0) } != 0 {
-                    assert_eq!(
-                        std::io::Error::last_os_error().raw_os_error(),
-                        Some(libc::ESRCH)
-                    );
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        },
-    )
+    crate::test_watchdog::observe_process_disappearance([
+        crate::test_watchdog::NativeAbsence::Process(pid),
+    ])
     .await
     .unwrap();
     assert!(
@@ -683,17 +669,16 @@ async fn owner_pid_and_owner_group_death_close_independent_lifelines() {
             .unwrap();
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(status.signal(), Some(libc::SIGKILL));
-        crate::test_watchdog::watchdog("all independent model groups disappeared", async {
-            while !groups.0.is_empty() {
-                groups.0.retain(|group| {
-                    !(unsafe { libc::kill(-*group, 0) } != 0
-                        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH))
-                });
-                tokio::task::yield_now().await;
-            }
-        })
+        crate::test_watchdog::observe_process_disappearance(
+            groups
+                .0
+                .iter()
+                .copied()
+                .map(crate::test_watchdog::NativeAbsence::Group),
+        )
         .await
         .unwrap();
+        groups.0.clear();
     }
 }
 

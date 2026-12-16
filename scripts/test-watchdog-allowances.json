@@ -150,5 +150,61 @@
     "function": "long_provider_wait_defers_without_truncation",
     "count": 1,
     "reason": "Paused Tokio clock: exact Instant arithmetic checks provider floor/feedback generation without a real-time deadline."
+  },
+  {
+    "file": "tests/runtime_hierarchy.rs",
+    "rule": "native-absence",
+    "fingerprint": "stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_independent",
+    "count": 1,
+    "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
+  },
+  {
+    "file": "tests/runtime_hierarchy.rs",
+    "rule": "native-absence",
+    "fingerprint": "model_cli_may_write_to_and_stop_an_independent_live_run",
+    "count": 1,
+    "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
+  },
+  {
+    "file": "tests/shell.rs",
+    "rule": "native-absence",
+    "fingerprint": "stop_after_reaped_natural_exit_does_not_relabel_the_process_as_stopped",
+    "count": 1,
+    "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
+  },
+  {
+    "file": "tests/shell.rs",
+    "rule": "native-absence",
+    "fingerprint": "owner_pid_and_owner_group_death_close_independent_lifelines",
+    "count": 1,
+    "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
+  },
+  {
+    "file": "tests/termination_signals.rs",
+    "rule": "native-absence",
+    "fingerprint": "actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_force",
+    "count": 1,
+    "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
+  },
+  {
+    "file": "tests/termination_signals.rs",
+    "rule": "native-absence",
+    "fingerprint": "second_signal_forces_without_waiting_for_blocked_database_cleanup",
+    "count": 1,
+    "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
+  },
+  {
+    "file": "tests/tool_group_crash_recovery.rs",
+    "rule": "native-absence",
+    "fingerprint": "sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pairs",
+    "count": 1,
+    "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
+  },
+  {
+    "file": "tests/tool_group_crash_recovery.rs",
+    "rule": "native-absence",
+    "fingerprint": "forced_owner_death_cleans_and_restarts_enabled_service",
+    "count": 1,
+    "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
   }
 ]

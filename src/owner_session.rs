@@ -314,29 +314,19 @@ mod tests {
             let dispatch = tokio::spawn(control.clone().serve(receive));
             let operation = format!("{}:ordered-wait", owner.operation_epoch.current());
             let key = format!("wait.pending.{operation}");
-            let (inserted, registered) = tokio::sync::oneshot::channel();
-            let inserted = std::sync::Mutex::new(Some(inserted));
-            let observed_key = key.clone();
-            owner.db.call(move |db| {
-                db.create_scalar_function("fixture_wait_registration", 1, rusqlite::functions::FunctionFlags::empty(), move |args| {
-                    if args.get::<String>(0)? == observed_key && let Some(inserted) = inserted.lock().unwrap().take() {
-                        let _ = inserted.send(());
-                    }
-                    Ok(0)
-                })?;
-                db.execute_batch("CREATE TEMP TRIGGER fixture_wait_registration AFTER INSERT ON app_meta BEGIN SELECT fixture_wait_registration(new.key); END;")?;
-                Ok(())
-            }).await.unwrap();
-            let client = tokio::spawn(async move {
+            let mut client = tokio::spawn(async move {
                 crate::ipc::call(&data, Command::Wait(WaitArgs {
                     settlement_cursor: None,
                     conditions: vec![WaitCondition::RunEnded { run_id: "run".into() }],
                     timeout_ms: 120000,
                 }), Some(operation), None).await
             });
-            registered.await.unwrap();
-            // The writer processes this read after the registration transaction.
-            assert!(owner.db.call(move |db| Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM app_meta WHERE key=?1)", [key], |row| row.get::<_, bool>(0))?)).await.unwrap());
+            loop {
+                let key = key.clone();
+                if owner.db.call(move |db| Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM app_meta WHERE key=?1)", [key], |row| row.get::<_, bool>(0))?)).await.unwrap() { break; }
+                assert!(futures_util::poll!(&mut client).is_pending(), "wait finished before registration");
+                tokio::task::yield_now().await;
+            }
             close(owner, Some(control), Some(server)).await.unwrap();
             let response = client.await.unwrap().unwrap();
             assert!(response.ok, "{:?}", response.error);
