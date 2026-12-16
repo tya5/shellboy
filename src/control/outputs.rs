@@ -165,7 +165,14 @@ fn project(db: &Connection, thread: &str, keys: &Keys) -> Option<OutputsChange> 
         .count();
     if removed != 0 {
         let rows = crate::attachments::outputs_window(db, thread, OUTPUTS_WINDOW_LIMIT).ok()?;
-        let start = rows.len().saturating_sub(removed);
+        // If all rows fit before the removals, the reader already has every
+        // unchanged survivor. A shortened window can still need refill when
+        // the removal batch was large enough to expose previously hidden rows.
+        let start = if rows.len() + removed > OUTPUTS_WINDOW_LIMIT as usize {
+            rows.len().saturating_sub(removed)
+        } else {
+            rows.len()
+        };
         attachments.extend(rows.into_iter().skip(start).filter_map(|item| {
             (!keys.attachments.contains(&item.row.attachment_id))
                 .then_some(AttachmentOutputChange::Upsert { item })
