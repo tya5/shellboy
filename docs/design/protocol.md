@@ -1142,20 +1142,28 @@ No old state is captured and no membership edge is replayed.
 
 ### Saved Outputs after-images (#698)
 
-`outputs.window` reads the first `DEFAULT_LIST_LIMIT` rows of each list and an event cursor
-at one writer-selected cut. `events.wait` with `outputs_thread_ids` requests
-saved Outputs coverage for exact Threads. A complete change contains typed
-artifact and attachment upserts or removals, including any row entering a full
-window because an item departed. Attachment deselection is an upsert; deleting
-the selection is a removal. Apply the keyed entries, then order and trim each
-list (artifacts by descending update time then ID; attachments by selection
-order then ID). A row displaced by ordering is not a removal. The same saved
-projection supplies both the baseline
-and the event. Live path checks belong to the existing enriched detail read.
+`outputs.window` reads an ordered prefix of each saved list and an event
+cursor at one writer-selected cut. The row limit is `DEFAULT_LIST_LIMIT`.
+Artifacts have bounded fields; `artifacts_truncated` marks a row limit.
+Attachments also have an encoded prefix budget of half the frame cap.
+`attachment_window` is `complete`, `row_limit`, `byte_limit`, or
+`first_row_too_large`. The last case reports that the first attachment cannot
+fit and returns no attachment rows; it does not skip ahead or truncate paths.
+Use the existing list/detail commands for rows outside the promised prefix.
+
+`events.wait` with `outputs_thread_ids` requests saved coverage for exact
+Threads. Apply artifact entries by key, then order by descending update time
+and ID and trim to the row limit. An entering boundary row is included.
+For attachments, a complete unit with `attachment_window` replaces the
+attachment prefix with its upserts in selection order; any removals are true
+selection tombstones. Deselection is represented by the saved row with
+`selected: false`, not by a tombstone. A row displaced by the prefix boundary
+is not deleted. Live path checks remain in the enriched detail read.
 
 The owner records explicit transaction-local effects, including rewind and
 managed-file retention. Retention resolves affected keys for armed exact-Thread
-readers only, by bounded indexed lookups. The key budget is the existing
+readers only, seeking changed paths through the attachment reference index.
+Only matching selection keys count toward the existing
 `MAX_EVENT_CHANGES`. If the unit or encoded frame budget cannot prove and carry
 every required row, the owner reports Outputs coverage loss for that scope;
 it never labels a partial delta complete. Loss, a gap, and reconnect each require

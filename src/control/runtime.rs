@@ -2070,13 +2070,21 @@ mod cancel_tests {
             .await
             .unwrap()
             .unwrap();
+        let outputs = &page["changes"][0]["outputs"];
+        assert_eq!(outputs["attachment_window"], "complete", "{page}");
         assert_eq!(
-            page["changes"][0]["outputs"]["attachments"],
-            json!([{
+            outputs["attachments"][0],
+            json!({
                 "kind": "remove", "attachment_id": added[0]["attachment_id"],
-            }]),
+            }),
             "{page}"
         );
+        assert_eq!(outputs["attachments"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            outputs["attachments"][1]["item"]["attachment_id"],
+            attachment
+        );
+        assert_eq!(outputs["attachments"][1]["item"]["selected"], false);
         cursor = page["change_cursor"].clone();
         let (ready, pending) = subscribe(&cursor);
         watchdog("Outputs removal Wait armed", ready)
