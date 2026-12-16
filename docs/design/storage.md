@@ -560,6 +560,11 @@ schema v2 (`0002_gc_indexes.sql`) はreceipt→message、replacement→output、
 
 `SQLITE_FULL`, `SQLITE_BUSY`, `SQLITE_LOCKED`, and `SQLITE_INTERRUPT` are not proof that a write was rolled back or that an external effect did not occur. An observation may classify interruption as cancellation only from its own progress handler. The writer must stop on failed cleanup `ROLLBACK`, independently of the original error and of either SQLite code.
 
+A committed receipt returns a historical outcome, not a new writer failure.
+Replaying a saved storage error does not stop the current owner or impart SQLite
+provenance to the result. Saved domain errors are returned unchanged; a failure
+of the receipt lookup itself is classified at that lookup's storage boundary.
+
 The usage-retry and schedule owners wait for the next existing trigger after a scoped read or pre-reservation failure. They do not keep a failed deadline armed. A committed schedule reservation must reach its existing terminal outcome, or the owner stops without replaying it. Reply reconciliation keeps its last committed cursor and waits for a real mark. Turn and Run writes preserve the existing recovery state and ownership: a scoped failure cannot release a driver with unsettled admitted work. Startup and shutdown are unchanged. No retry timer, new worker, or automatic replay is added.
 
 ### Schema v5（P3）

@@ -84,6 +84,14 @@ pub const MAX_SEARCH_LIMIT: u32 = 50;
 pub use shellboy_protocol::wire_defaults::DEFAULT_ENCODING;
 pub use shellboy_protocol::wire_defaults::DEFAULT_WAIT_TIMEOUT_MS;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum StorageFailureOrigin {
+    #[default]
+    Current,
+    ScopedSqlite,
+    SettledReceipt,
+}
+
 #[derive(
     Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, thiserror::Error,
 )]
@@ -99,10 +107,10 @@ pub struct ApiError {
     #[serde(skip)]
     #[schemars(skip)]
     pub(crate) sqlite_primary_code: Option<std::num::NonZeroU8>,
-    // Set only at the boundary that proves no effect is unresolved.
+    // In-memory provenance; a saved outcome is not a scoped SQLite failure.
     #[serde(skip)]
     #[schemars(skip)]
-    pub(crate) storage_operation_scoped: bool,
+    storage_failure_origin: StorageFailureOrigin,
     #[serde(skip)]
     #[schemars(skip)]
     pub(crate) storage_cleanup_failed: bool,
@@ -117,23 +125,31 @@ impl ApiError {
     }
 
     pub(crate) fn is_scopable_sqlite(&self) -> bool {
-        !self.storage_cleanup_failed
+        self.is_storage_failure()
+            && !self.storage_cleanup_failed
             && crate::storage::is_operation_scoped_sqlite(self.sqlite_primary_code())
     }
 
     pub(crate) fn scope_storage_operation(mut self) -> Self {
-        self.storage_operation_scoped |= self.is_scopable_sqlite();
+        if self.storage_failure_origin == StorageFailureOrigin::Current && self.is_scopable_sqlite()
+        {
+            self.storage_failure_origin = StorageFailureOrigin::ScopedSqlite;
+        }
         self
     }
 
     /// Reading an authoritative terminal receipt is not a new failed write.
     pub(crate) fn with_settled_receipt(mut self) -> Self {
-        self.storage_operation_scoped = true;
+        if self.is_storage_failure() && !self.storage_cleanup_failed {
+            self.storage_failure_origin = StorageFailureOrigin::SettledReceipt;
+        }
         self
     }
 
     pub(crate) fn requires_storage_stop(&self) -> bool {
-        self.is_storage_failure() && !self.storage_operation_scoped
+        self.storage_cleanup_failed
+            || (self.is_storage_failure()
+                && self.storage_failure_origin == StorageFailureOrigin::Current)
     }
 
     /// Whether the failure originated at the source store.
@@ -149,7 +165,7 @@ impl ApiError {
             details: None,
             compaction_cause: None,
             sqlite_primary_code: None,
-            storage_operation_scoped: false,
+            storage_failure_origin: StorageFailureOrigin::Current,
             storage_cleanup_failed: false,
         }
     }

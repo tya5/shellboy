@@ -259,9 +259,7 @@ fn lookup_reservation(
             })?;
             match (outcome.result, outcome.error) {
                 (Some(value), None) => Ok(RuntimeReservation::Saved(Ok(value))),
-                (None, Some(error)) => {
-                    Ok(RuntimeReservation::Saved(Err(error.with_settled_receipt())))
-                }
+                (None, Some(error)) => Ok(RuntimeReservation::Saved(Err(error))),
                 _ => Err(error(
                     ErrorCode::InvalidState,
                     "saved runtime outcome is inconsistent",
