@@ -2447,8 +2447,14 @@ fn run_worker(
                     active.requester = requester;
                 }
                 #[cfg(test)]
-                INJECTED_SQLITE_ERROR
-                    .set(state.injected_sqlite_errors.lock().unwrap().remove(kind));
+                {
+                    let mut faults = state.injected_sqlite_errors.lock().unwrap();
+                    INJECTED_SQLITE_ERROR.set(
+                        faults
+                            .remove(kind)
+                            .or_else(|| requester.and_then(|key| faults.remove(key))),
+                    );
+                }
                 let outcome = job(
                     observation.connection(),
                     &state.foreground_waiting,
