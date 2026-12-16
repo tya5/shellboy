@@ -323,6 +323,7 @@ async fn runtime_events(
             include_text: false,
             include_reasoning_activity: false,
             history_thread_ids: Vec::new(),
+            outputs_thread_ids: Vec::new(),
             execution_thread_id: None,
             history_display: false,
             named_request_recipient: None,
