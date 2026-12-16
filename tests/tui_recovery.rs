@@ -9,7 +9,6 @@ use shellboy_protocol::activity::ActivityPhase;
 use shellboy_tui::ui::{self, UiState};
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
-use std::sync::mpsc::Receiver;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -90,9 +89,45 @@ fn deliver(
 // The real UI keeps consuming bounded updates while the model is in flight.
 // A missing request is reported with what the UI was told and what the owner
 // had saved, so a failure names the stalled step instead of only the wait.
+type Update = UiUpdate<ApiError, ContentFilterFacts>;
+
+fn ui_channel(capacity: usize) -> (std::sync::mpsc::SyncSender<Update>, mpsc::Receiver<Update>) {
+    let (send, receive) = std::sync::mpsc::sync_channel(capacity);
+    let (forward, incoming) = mpsc::channel(capacity);
+    tokio::task::spawn_blocking(move || {
+        while let Ok(update) = receive.recv() {
+            if forward.blocking_send(update).is_err() {
+                break;
+            }
+        }
+    });
+    (send, incoming)
+}
+
+async fn receive_until<T>(
+    label: &'static str,
+    incoming: &mut mpsc::Receiver<Update>,
+    mut take: impl FnMut(Update) -> Option<T>,
+) -> T {
+    crate::test_watchdog::watchdog(label, async {
+        loop {
+            if let Some(value) = take(
+                incoming
+                    .recv()
+                    .await
+                    .expect("frontend update stream closed"),
+            ) {
+                return value;
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
 async fn request_with_ui(
     requests: &mut mpsc::Receiver<Request>,
-    incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    incoming: &mut mpsc::Receiver<Update>,
     ui: &mut UiState<shellboy::tui_terminal::Native>,
     sender: &shellboy_tui::action_channel::ActionSender<
         shellboy::client_operation::ClientOperation,
@@ -100,26 +135,23 @@ async fn request_with_ui(
     control: &Control,
 ) -> Request {
     let mut recent = std::collections::VecDeque::new();
-    let result = crate::test_watchdog::wait_for_condition("request with ui", async || {
-        while let Ok(update) = incoming.try_recv() {
-            // Activity snapshots are polled and carry no outcome of a command.
-            if !matches!(update, UiUpdate::Activity { .. }) {
-                if recent.len() == 8 {
-                    recent.pop_front();
+    let result = crate::test_watchdog::watchdog("request with ui", async {
+        loop {
+            tokio::select! {
+                request = requests.recv() => break request.expect("fixture proxy stopped"),
+                update = incoming.recv() => {
+                    let update = update.expect("frontend update stream closed");
+                    if !matches!(update, UiUpdate::Activity { .. }) {
+                        if recent.len() == 8 { recent.pop_front(); }
+                        let mut text = format!("{update:?}");
+                        text.truncate(240);
+                        recent.push_back(text);
+                    }
+                    ui.apply(update);
+                    deliver(sender, ui.take_deferred_actions());
                 }
-                let mut text = format!("{update:?}");
-                text.truncate(240);
-                recent.push_back(text);
             }
-            ui.apply(update);
-            deliver(sender, ui.take_deferred_actions());
         }
-        match requests.try_recv() {
-            Ok(request) => return Some(request),
-            Err(mpsc::error::TryRecvError::Disconnected) => panic!("fixture proxy stopped"),
-            Err(mpsc::error::TryRecvError::Empty) => {}
-        }
-        None
     })
     .await;
     let Ok(request) = result else {
@@ -142,7 +174,7 @@ async fn request_with_ui(
     request
 }
 async fn phase(
-    incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    incoming: &mut mpsc::Receiver<Update>,
     ui: &mut UiState<shellboy::tui_terminal::Native>,
     sender: &shellboy_tui::action_channel::ActionSender<
         shellboy::client_operation::ClientOperation,
@@ -156,7 +188,7 @@ async fn phase(
 // A phase can be reported again by a snapshot read before the Turn moved on, so a
 // wait for a repeated phase names the fact that only the awaited event produces.
 async fn recovery_for(
-    incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    incoming: &mut mpsc::Receiver<Update>,
     ui: &mut UiState<shellboy::tui_terminal::Native>,
     sender: &shellboy_tui::action_channel::ActionSender<
         shellboy::client_operation::ClientOperation,
@@ -174,7 +206,7 @@ async fn recovery_for(
     .await
 }
 async fn phase_where(
-    incoming: &Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
+    incoming: &mut mpsc::Receiver<Update>,
     ui: &mut UiState<shellboy::tui_terminal::Native>,
     sender: &shellboy_tui::action_channel::ActionSender<
         shellboy::client_operation::ClientOperation,
@@ -188,24 +220,19 @@ async fn phase_where(
 ) -> shellboy_tui::activity_model::ActivitySnapshot<
     shellboy::shared::content_filter::ContentFilterFacts,
 > {
-    crate::test_watchdog::receive_until(
-        "selected recovery phase",
-        incoming,
-        crate::test_watchdog::WATCHDOG,
-        |update| {
-            let found = match &update {
-                UiUpdate::Activity { snapshot, .. }
-                    if snapshot.phase == wanted && matching(snapshot) =>
-                {
-                    Some(snapshot.clone())
-                }
-                _ => None,
-            };
-            ui.apply(update);
-            deliver(sender, ui.take_deferred_actions());
-            found
-        },
-    )
+    receive_until("selected recovery phase", incoming, |update| {
+        let found = match &update {
+            UiUpdate::Activity { snapshot, .. }
+                if snapshot.phase == wanted && matching(snapshot) =>
+            {
+                Some(snapshot.clone())
+            }
+            _ => None,
+        };
+        ui.apply(update);
+        deliver(sender, ui.take_deferred_actions());
+        found
+    })
     .await
 }
 fn screen(ui: &mut UiState<shellboy::tui_terminal::Native>) -> String {
@@ -274,7 +301,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         let (sender, receiver) = shellboy_tui::action_channel::channel::<
             shellboy::client_operation::ClientOperation,
         >(64);
-        let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+        let (updates, mut incoming) = ui_channel(128);
         let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
             owner,
             control.clone(),
@@ -309,9 +336,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         // Its apply receipt prevents the next full refresh from starting.
         let mut pre_recovery_cut = None;
         if matches!(route, RecoveryRoute::NewInstruction) {
-            let deadline = crate::test_watchdog::deadline::Deadline::new(
-                "scrollable saved History and pre-recovery refresh",
-            );
+            crate::test_watchdog::watchdog("scrollable saved History and pre-recovery refresh", async {
             // Applying the first full cut can be what installs the saved prompt.
             // Do not hold its apply receipt while waiting for that same prompt.
             while !ui
@@ -320,7 +345,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                 .iter()
                 .any(|node| node.role == "user" && node.text.lines().count() > 28)
             {
-                let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
+                let update = incoming.recv().await
                     .expect("install scrollable History while the provider reply is held");
                 ui.apply(update);
                 deliver(&sender, ui.take_deferred_actions());
@@ -329,7 +354,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
             // independent of whether owner changes were coalesced into the first.
             deliver(&sender, vec![UiAction::RenderWidth { width: 110 }]);
             loop {
-                let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
+                let update = incoming.recv().await
                     .expect("ordinary History completion while the provider reply is held");
                 if matches!(&update, UiUpdate::CurrentView { thread_id, generation, reply: Some(cut), .. }
                     if ui.view().thread_id.as_ref() == Some(thread_id) && ui.view().generation == *generation
@@ -341,6 +366,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                 ui.apply(update);
                 deliver(&sender, ui.take_deferred_actions());
             }
+            }).await.unwrap();
             screen(&mut ui);
             assert!(ui.view().navigation.follow());
         }
@@ -351,7 +377,8 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                 json!({"error":{"code":"fixture_upstream","message":"fixture recovery failure"}}),
             ))
             .unwrap();
-        let failed = recovery_for(&incoming, &mut ui, &sender, "fixture recovery failure").await;
+        let failed =
+            recovery_for(&mut incoming, &mut ui, &sender, "fixture recovery failure").await;
         assert!(screen(&mut ui).contains("fixture recovery failure"));
         let run = failed.run_id.clone().unwrap();
         let turn = failed.turn_id.clone().unwrap();
@@ -405,10 +432,8 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
             ui.apply(ordinary_cut);
             deliver(&sender, ui.take_deferred_actions());
             assert!(!ui.view().draft_history_ready());
-            let deadline =
-                crate::test_watchdog::deadline::Deadline::new("recovery History completion");
-            let recovery_cut = loop {
-                let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
+            let recovery_cut = crate::test_watchdog::watchdog("recovery History completion", async { loop {
+                let update = incoming.recv().await
                     .expect("selected recovery History completion");
                 if matches!(&update, UiUpdate::CurrentView { thread_id, generation, reply: Some(cut), .. }
                     if thread_id == &thread && ui.view().generation == *generation
@@ -419,7 +444,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                 }
                 ui.apply(update);
                 deliver(&sender, ui.take_deferred_actions());
-            };
+            } }).await.unwrap();
             assert!(!ui.view().draft_history_ready());
             screen(&mut ui);
             let before = ui.view().navigation.anchor.clone();
@@ -452,50 +477,52 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
             deliver(&sender, ui.new_chat());
             deliver(&sender, ui.select_thread(thread.clone()));
             let generation = ui.view().generation;
-            let deadline = crate::test_watchdog::deadline::Deadline::new(
-                "reselected History at the apply boundary",
-            );
-            let held_cut = loop {
-                let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
-                    .expect("reselected History update");
-                let reselected =
-                    |id: &str, cut_generation| id == thread && cut_generation == generation;
-                let completes_history = match &update {
-                    UiUpdate::History {
-                        thread_id,
-                        generation,
-                        append: false,
-                        ..
-                    } => reselected(thread_id, *generation),
-                    UiUpdate::CurrentView {
-                        thread_id,
-                        generation,
-                        reply: Some(cut),
-                        ..
-                    } => reselected(thread_id, *generation) && cut.history_fence.is_some(),
-                    _ => false,
+            crate::test_watchdog::watchdog("reselected History at the apply boundary", async {
+                let held_cut = loop {
+                    let update = incoming.recv().await.expect("reselected History update");
+                    let reselected =
+                        |id: &str, cut_generation| id == thread && cut_generation == generation;
+                    let completes_history = match &update {
+                        UiUpdate::History {
+                            thread_id,
+                            generation,
+                            append: false,
+                            ..
+                        } => reselected(thread_id, *generation),
+                        UiUpdate::CurrentView {
+                            thread_id,
+                            generation,
+                            reply: Some(cut),
+                            ..
+                        } => reselected(thread_id, *generation) && cut.history_fence.is_some(),
+                        _ => false,
+                    };
+                    if completes_history {
+                        break update;
+                    }
+                    ui.apply(update);
+                    deliver(&sender, ui.take_deferred_actions());
                 };
-                if completes_history {
-                    break update;
+                assert!(!ui.view().draft_history_ready());
+                assert_eq!(
+                    submissions.try_recv().unwrap(),
+                    "original-recovery-request-唯一"
+                );
+                deliver(&sender, enter(&mut ui));
+                assert!(screen(&mut ui).contains("new-recovery-instruction-追加"));
+                ui.apply(held_cut);
+                deliver(&sender, ui.take_deferred_actions());
+                while !ui.view().draft_history_ready() {
+                    let update = incoming
+                        .recv()
+                        .await
+                        .expect("qualified reselection History");
+                    ui.apply(update);
+                    deliver(&sender, ui.take_deferred_actions());
                 }
-                ui.apply(update);
-                deliver(&sender, ui.take_deferred_actions());
-            };
-            assert!(!ui.view().draft_history_ready());
-            assert_eq!(
-                submissions.try_recv().unwrap(),
-                "original-recovery-request-唯一"
-            );
-            deliver(&sender, enter(&mut ui));
-            assert!(screen(&mut ui).contains("new-recovery-instruction-追加"));
-            ui.apply(held_cut);
-            deliver(&sender, ui.take_deferred_actions());
-            while !ui.view().draft_history_ready() {
-                let update = tokio::task::block_in_place(|| deadline.receive(&incoming))
-                    .expect("qualified reselection History");
-                ui.apply(update);
-                deliver(&sender, ui.take_deferred_actions());
-            }
+            })
+            .await
+            .unwrap();
             // Give the second Enter a distinguishable body. The drained IPC trace
             // catches a submission from the first Enter even if it arrived late.
             ui.insert(" after History", false);
@@ -504,7 +531,7 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
         deliver(&sender, actions);
         match route {
             RecoveryRoute::Stop => {
-                let stopped = phase(&incoming, &mut ui, &sender, ActivityPhase::Stopped).await;
+                let stopped = phase(&mut incoming, &mut ui, &sender, ActivityPhase::Stopped).await;
                 assert_eq!(stopped.run_id.as_deref(), Some(run.as_str()));
                 assert!(screen(&mut ui).contains("前回の復旧待ち"));
                 assert!(screen(&mut ui).contains("fixture recovery failure"));
@@ -515,11 +542,12 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
             }
             RecoveryRoute::Retry | RecoveryRoute::NewInstruction | RecoveryRoute::Reselect => {
                 let mut next =
-                    request_with_ui(&mut requests, &incoming, &mut ui, &sender, &control).await;
+                    request_with_ui(&mut requests, &mut incoming, &mut ui, &sender, &control).await;
                 let (failure_note, last_reason) = if matches!(route, RecoveryRoute::Retry) {
                     next.reply.send((500,json!({"error":{"code":"fixture_again","message":"second recovery failure"}}))).unwrap();
                     let again =
-                        recovery_for(&incoming, &mut ui, &sender, "second recovery failure").await;
+                        recovery_for(&mut incoming, &mut ui, &sender, "second recovery failure")
+                            .await;
                     assert_eq!(again.run_id.as_deref(), Some(run.as_str()));
                     assert!(
                         ui.management.is_none(),
@@ -529,7 +557,8 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                     let actions = enter(&mut ui);
                     deliver(&sender, actions);
                     next =
-                        request_with_ui(&mut requests, &incoming, &mut ui, &sender, &control).await;
+                        request_with_ui(&mut requests, &mut incoming, &mut ui, &sender, &control)
+                            .await;
                     match ui_config.ui.language {
                         shellboy::shared::startup::UiLanguage::Ja => {
                             ("記録したモデル失敗2件", "second recovery failure")
@@ -572,7 +601,8 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                     );
                 }
                 next.reply.send((200,json!({"id":"fixture-recovered","object":"response","status":"completed","output":[{"id":"answer","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"recovered answer","annotations":[]}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}))).unwrap();
-                let completed = phase(&incoming, &mut ui, &sender, ActivityPhase::Completed).await;
+                let completed =
+                    phase(&mut incoming, &mut ui, &sender, ActivityPhase::Completed).await;
                 assert_eq!(completed.run_id.as_deref(), Some(run.as_str()));
                 assert_eq!(completed.turn_id.as_deref(), Some(turn.as_str()));
                 assert!(completed.recovery.is_none());
@@ -586,10 +616,9 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                     .iter()
                     .any(|node| node.presentation.title.contains(failure_note))
                 {
-                    crate::test_watchdog::receive_until(
+                    receive_until(
                         "recovered History displays failure title",
-                        &incoming,
-                        crate::test_watchdog::WATCHDOG,
+                        &mut incoming,
                         |update| {
                             ui.apply(update);
                             deliver(&sender, ui.take_deferred_actions());
@@ -638,13 +667,11 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
             }
         }
         deliver(&sender, vec![UiAction::Quit]);
-        crate::test_watchdog::drain_to_completion(
-            bridge,
-            &incoming,
-            crate::test_watchdog::WATCHDOG,
-        )
+        crate::test_watchdog::watchdog("frontend update stream closes", async {
+            while incoming.recv().await.is_some() {}
+            bridge.await.unwrap().unwrap();
+        })
         .await
-        .unwrap()
         .unwrap();
         if matches!(route, RecoveryRoute::Reselect) {
             assert_eq!(
@@ -716,7 +743,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     tokio::spawn(control.clone().serve(receive));
     let (sender, receiver) =
         shellboy_tui::action_channel::channel::<shellboy::client_operation::ClientOperation>(64);
-    let (updates, incoming) = std::sync::mpsc::sync_channel(256);
+    let (updates, mut incoming) = ui_channel(256);
     let (attached, bridge) = crate::attached_frontend::AttachedOwner::attach(
         owner,
         control.clone(),
@@ -729,7 +756,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     ui.insert("three ordered tool calls", false);
     let actions = enter(&mut ui);
     deliver(&sender, actions);
-    let first = request_with_ui(&mut requests, &incoming, &mut ui, &sender, &control).await;
+    let first = request_with_ui(&mut requests, &mut incoming, &mut ui, &sender, &control).await;
     let calls=[("one","printf one"),("two","tail -f /dev/null"),("three","printf MUST_NOT_RUN")].into_iter().map(|(id,command)|json!({"type":"function_call","id":format!("item-{id}"),"call_id":id,"name":"shell","arguments":json!({"command":command}).to_string()})).collect::<Vec<_>>();
     first
         .reply
@@ -743,7 +770,6 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     let (thread, execution_id) = crate::test_watchdog::watchdog(
         "UI adopted Thread and its second foreground shell is running",
         async {
-            let deadline = crate::test_watchdog::deadline::Deadline::new("UI adoption and foreground shell");
             loop {
                 if let Some(thread) = ui.view().thread_id.clone() {
                     let target = thread.clone();
@@ -758,7 +784,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
                         break (thread, id);
                     }
                 }
-                let update = tokio::task::block_in_place(|| deadline.receive(&incoming)).expect("frontend update while waiting for Thread adoption and shell start");
+                let update = incoming.recv().await.expect("frontend update while waiting for Thread adoption and shell start");
                 if let UiUpdate::Receipt {
                     status: shellboy_tui::ui_update::ReceiptStatus::Failed | shellboy_tui::ui_update::ReceiptStatus::Unknown,
                     message,
@@ -780,7 +806,7 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
             execution_id,
         }],
     );
-    let next = request_with_ui(&mut requests, &incoming, &mut ui, &sender, &control).await;
+    let next = request_with_ui(&mut requests, &mut incoming, &mut ui, &sender, &control).await;
     assert!(next.body.to_string().contains("cancelled"));
     let outputs = next.body["input"]
         .as_array()
@@ -859,10 +885,9 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
         }],
     );
     if !ordered_tool_group_visible(ui.view().nodes()) {
-        crate::test_watchdog::receive_until(
+        receive_until(
             "saved ordered tool group in History",
-            &incoming,
-            crate::test_watchdog::WATCHDOG,
+            &mut incoming,
             |update| {
                 ui.apply(update);
                 deliver(&sender, ui.take_deferred_actions());
@@ -910,23 +935,23 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
             nodes: early_nodes,
         }],
     );
-    let early_enriched = crate::test_watchdog::receive_until(
-        "controlled tool observation",
-        &incoming,
-        crate::test_watchdog::WATCHDOG,
-        |update| match update {
-            UiUpdate::CurrentView {
-                tool_facts: Some(scope),
-                ..
-            } if scope.revision == u64::MAX => Some(scope.nodes),
-            update => {
-                ui.apply(update);
-                deliver(&sender, ui.take_deferred_actions());
-                None
-            }
-        },
-    )
-    .await;
+    let early_enriched =
+        receive_until(
+            "controlled tool observation",
+            &mut incoming,
+            |update| match update {
+                UiUpdate::CurrentView {
+                    tool_facts: Some(scope),
+                    ..
+                } if scope.revision == u64::MAX => Some(scope.nodes),
+                update => {
+                    ui.apply(update);
+                    deliver(&sender, ui.take_deferred_actions());
+                    None
+                }
+            },
+        )
+        .await;
     // The controlled observation is a retained scope now, not a one-shot job.
     // Clear this deliberately artificial maximum revision before UI observations resume.
     deliver(
@@ -1079,10 +1104,12 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
         .unwrap();
     assert_eq!(count, 2, "third call was never spawned");
     deliver(&sender, vec![UiAction::Quit]);
-    crate::test_watchdog::drain_to_completion(bridge, &incoming, crate::test_watchdog::WATCHDOG)
-        .await
-        .unwrap()
-        .unwrap();
+    crate::test_watchdog::watchdog("frontend update stream closes", async {
+        while incoming.recv().await.is_some() {}
+        bridge.await.unwrap().unwrap();
+    })
+    .await
+    .unwrap();
     attached.shutdown().await;
     proxy.abort();
 }

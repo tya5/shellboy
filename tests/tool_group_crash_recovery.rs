@@ -528,6 +528,33 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
         .as_str()
         .unwrap()
         .to_owned();
+    let events = async |change_cursor| {
+        let response = shellboy::ipc::call(
+            &directory,
+            Command::EventsWait(EventsWaitArgs {
+                execution_thread_id: Some(thread.clone()),
+                thread_ids: vec![thread.clone()],
+                change_cursor,
+                timeout_ms: 30_000,
+                include_output: true,
+                include_text: false,
+                include_reasoning_activity: false,
+                history_thread_ids: Vec::new(),
+                history_display: false,
+                named_request_recipient: None,
+                named_request_fence: None,
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(response.ok, "{:?}", response.error);
+        let value = response.result.unwrap();
+        assert_ne!(value["status"], "timeout", "{value}");
+        value["change_cursor"].as_str().unwrap().to_owned()
+    };
+    let before_shell = events(None).await;
     let response = shellboy::ipc::call(
         &directory,
         Command::MessageSend(MessageSendArgs {
@@ -546,19 +573,26 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
     .unwrap();
     assert!(response.ok, "{:?}", response.error);
     let _initial = proxy.next().await;
-    crate::test_watchdog::wait_for_condition("tests/tool_group_crash_recovery.rs: sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pairs", async || {
-        if let Ok(text)=std::fs::read_to_string(&pidfile) && text.ends_with('\n') && let Ok(pid)=text.trim().parse::<i32>() {
-            assert!(pid>1);
-            // SAFETY: getpgid only observes the PID written by our shell.
-            let group = unsafe {libc::getpgid(pid)};
-            assert!(group > 1 && group != killed.child.id() as i32);
-            killed.shell_group=Some(group);
-            let db=rusqlite::Connection::open_with_flags(directory.join("shellboy.db"),rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-            let ready:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution s JOIN output_chunk o ON o.execution_id=s.id WHERE s.state='running' AND o.bytes=CAST('CRASH_READY' AS BLOB))",[],|r|r.get(0)).unwrap();
-            if ready {return Some(());}
+    test_watchdog::watchdog("crash fixture's shell output commits", async {
+        let mut cursor = before_shell;
+        loop {
+            let ready: bool = {
+                let db = rusqlite::Connection::open_with_flags(directory.join("shellboy.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+                db.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution s JOIN output_chunk o ON o.execution_id=s.id WHERE s.state='running' AND o.bytes=CAST('CRASH_READY' AS BLOB))", [], |r| r.get(0)).unwrap()
+            };
+            if ready { break; }
+            cursor = events(Some(cursor)).await;
         }
-        assert!(killed.child.try_wait().unwrap().is_none());None
-    }).await.expect("actual shell never reached running plus saved output");
+    }).await.unwrap();
+    let pid: i32 = std::fs::read_to_string(pidfile)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(pid > 1);
+    let group = unsafe { libc::getpgid(pid) };
+    assert!(group > 1 && group != killed.child.id() as i32);
+    killed.shell_group = Some(group);
     // Kill only the real owner PID, not its group and not the shell group.
     assert_eq!(
         unsafe { libc::kill(killed.child.id() as i32, libc::SIGKILL) },
@@ -658,15 +692,16 @@ fn shutdown_owner_crash_child() {
             let t = rpc(&control, Command::ThreadCreate(ThreadCreateArgs {
                 agents:None, connection:None, cwd:None, model:None, effort:None, parent_thread_id:None,
             })).await;
+            let port: u16 = std::env::var("SHELLBOY_SERVICE_READY_PORT").unwrap().parse().unwrap();
             let command = if cfg!(windows) {
-                "[IO.File]::AppendAllText((Join-Path (Get-Location) 'service-pids'), (\"$PID\" + [Environment]::NewLine)); Start-Sleep -Seconds 600"
+                format!(r#"$socket = [Net.Sockets.TcpClient]::new('127.0.0.1', {port}); $writer = [IO.StreamWriter]::new($socket.GetStream()); $writer.WriteLine($PID); $writer.Dispose(); $socket.Dispose(); Start-Sleep -Seconds 600"#)
             } else {
-                "printf '%s\\n' \"$$\" >> service-pids; exec sleep 600"
+                format!(r#"exec /bin/bash -c 'printf "%s\n" "$$" > /dev/tcp/127.0.0.1/{port} && exec sleep 600'"#)
             };
             rpc(&control, Command::ServiceAdd(ServiceAddArgs {
                 name: None,
                 thread_id:Some(t["thread_id"].as_str().unwrap().into()),
-                cwd:Some(root.to_string_lossy().into_owned()), description:None, command:command.into(),
+                cwd:Some(root.to_string_lossy().into_owned()), description:None, command,
             })).await;
             std::future::pending::<()>().await;
             return;
@@ -825,6 +860,7 @@ fn release_contained(victim: &mut ShutdownVictim) {
 async fn forced_owner_death_cleans_and_restarts_enabled_service() {
     let root = tempfile::tempdir().unwrap();
     config(root.path(), "http://127.0.0.1:1/v1");
+    let readiness = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command
         .args([
@@ -835,24 +871,32 @@ async fn forced_owner_death_cleans_and_restarts_enabled_service() {
         ])
         .env("SHELLBOY_SHUTDOWN_CRASH_ROOT", root.path())
         .env("SHELLBOY_SHUTDOWN_CRASH_PHASE", "service")
+        .env(
+            "SHELLBOY_SERVICE_READY_PORT",
+            readiness.local_addr().unwrap().port().to_string(),
+        )
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null());
     let mut victim = spawn_shutdown_victim(&mut command);
     release_contained(&mut victim);
-    async fn pid(root: &Path, index: usize) -> u32 {
-        test_watchdog::wait_for_condition("service native pid", async || {
-            if let Some(pid) = std::fs::read_to_string(root.join("service-pids"))
-                .ok()
-                .and_then(|s| s.lines().nth(index)?.parse().ok())
-            {
-                return Some(pid);
-            }
-            None
+    async fn pid(readiness: &TcpListener) -> u32 {
+        use tokio::io::AsyncBufReadExt;
+        test_watchdog::watchdog("service publishes native PID", async {
+            let (stream, _) = readiness.accept().await.unwrap();
+            let line = tokio::io::BufReader::new(stream)
+                .lines()
+                .next_line()
+                .await
+                .unwrap()
+                .unwrap();
+            let pid = line.parse().unwrap();
+            assert!(pid > 1);
+            pid
         })
         .await
         .unwrap()
     }
-    let first = pid(root.path(), 0).await;
+    let first = pid(&readiness).await;
     #[cfg(windows)]
     let process = {
         use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
@@ -884,7 +928,7 @@ async fn forced_owner_death_cleans_and_restarts_enabled_service() {
         .unwrap();
     let dispatcher = tokio::spawn(control.clone().serve(receive));
     control.start().await.unwrap();
-    assert_ne!(pid(root.path(), 1).await, first);
+    assert_ne!(pid(&readiness).await, first);
     owner
         .db
         .call(|db| {

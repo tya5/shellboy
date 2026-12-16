@@ -75,6 +75,8 @@ struct Shared {
     // low two bits: observed OS signal count (saturates at 2); bit2: terminal
     // lost; bytes1/2: first/second OS source. One atomic snapshot prevents races.
     state: AtomicU32,
+    #[cfg(all(test, unix))]
+    accepted: OnceLock<tokio::sync::mpsc::UnboundedSender<Source>>,
     forced: AtomicBool,
     logged: AtomicU8,
     notify: Notify,
@@ -92,6 +94,8 @@ impl Shared {
     fn new() -> Self {
         Self {
             state: AtomicU32::new(0),
+            #[cfg(all(test, unix))]
+            accepted: OnceLock::new(),
             forced: AtomicBool::new(false),
             logged: AtomicU8::new(0),
             notify: Notify::new(),
@@ -139,6 +143,10 @@ impl Shared {
         }
         #[cfg(unix)]
         self.stop_requested.cancel();
+        #[cfg(all(test, unix))]
+        if let Some(accepted) = self.accepted.get() {
+            let _ = accepted.send(source);
+        }
         self.notify.notify_one();
     }
     fn lost(&self) {
@@ -482,6 +490,84 @@ impl shellboy_tui::terminal_session::TerminationPort for Termination {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "isolated native signal observer fixture"]
+    fn signal_observer_child() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let observer = Termination::install(runtime.handle()).unwrap();
+        let (send, mut accepted) = tokio::sync::mpsc::unbounded_channel();
+        assert!(observer.shared.accepted.set(send).is_ok());
+        eprintln!("signal-observer-ready");
+        runtime.block_on(async {
+            match accepted.recv().await.unwrap() {
+                Source::Hup => {
+                    eprintln!("signal-hup-accepted");
+                    assert!(observer.requested());
+                    let mut release = [0];
+                    std::io::Read::read_exact(&mut std::io::stdin(), &mut release).unwrap();
+                    assert_eq!(release, [1]);
+                    assert!(!observer.forced());
+                    observer.complete();
+                }
+                Source::Term => std::future::pending().await,
+                _ => panic!("unexpected native signal"),
+            }
+        });
+    }
+
+    #[cfg(unix)]
+    async fn signal_disposition(signal: libc::c_int) -> std::process::ExitStatus {
+        use std::process::Stdio;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tui_termination::tests::signal_observer_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .stdin(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut frames = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
+        crate::test_watchdog::watchdog("isolated native signal disposition", async {
+            assert_eq!(
+                frames.next_line().await.unwrap().as_deref(),
+                Some("signal-observer-ready")
+            );
+            assert_eq!(unsafe { libc::kill(child.id().unwrap() as i32, signal) }, 0);
+            if signal == libc::SIGHUP {
+                assert_eq!(
+                    frames.next_line().await.unwrap().as_deref(),
+                    Some("signal-hup-accepted")
+                );
+                child.stdin.take().unwrap().write_all(&[1]).await.unwrap();
+            }
+            child.wait().await.unwrap()
+        })
+        .await
+        .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn accepted_hup_allows_graceful_completion() {
+        assert!(signal_disposition(libc::SIGHUP).await.success());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn one_signal_deadline_is_enforced_even_when_the_main_thread_is_stalled() {
+        assert_eq!(signal_disposition(libc::SIGTERM).await.code(), Some(1));
+    }
+
     #[test]
     fn duplicate_hup_after_term_does_not_force_shutdown() {
         let signals = Shared::new();
