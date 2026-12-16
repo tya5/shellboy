@@ -49,6 +49,8 @@ pub(super) struct WaitRegistry {
     parked_operations: StdMutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     #[cfg(test)]
     committed_registrations: StdMutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
+    #[cfg(test)]
+    bound_operations: StdMutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     entries: Arc<StdMutex<HashMap<String, Registration>>>,
 }
 impl WaitRegistry {
@@ -69,6 +71,19 @@ impl Control {
                 .lock()
                 .unwrap()
                 .insert(operation.into(), parked)
+                .is_none()
+        );
+        observed
+    }
+
+    fn observe_wait_binding(&self, operation: &str) -> tokio::sync::oneshot::Receiver<()> {
+        let (bound, observed) = tokio::sync::oneshot::channel();
+        assert!(
+            self.waits
+                .bound_operations
+                .lock()
+                .unwrap()
+                .insert(operation.into(), bound)
                 .is_none()
         );
         observed
@@ -561,6 +576,8 @@ async fn observe_inner(
             let foreground = foreground.clone();
             let durable_id = operation_id.clone();
             let clock = control.change_clock.clone();
+            #[cfg(test)]
+            let binding_observers = control.clone();
             let changed = lifetime.storage(&control.store.database, move |db| {
                 Ok(foreground.with_current(&origin.execution_id, || {
                     let tx = db.transaction()?;
@@ -573,6 +590,10 @@ async fn observe_inner(
                         tx.execute("UPDATE turn SET state='waiting' WHERE id=?1 AND generation=?2 AND state='running'",rusqlite::params![origin.turn_id,generation])?
                     } else { 0 };
                     tx.commit()?;
+                    #[cfg(test)]
+                    if generation.is_some() && let Some(ack) = binding_observers.waits.bound_operations.lock().unwrap().remove(&durable_id) {
+                        let _ = ack.send(());
+                    }
                     if changed > 0 {
                         clock.record_committed([origin.thread_id.as_str()], |id| super::db::committed_summary(db, id));
                     }
@@ -2064,7 +2085,7 @@ mod tests {
         acknowledged(ack).await;
         pending_count(&control, 1).await;
         waiting_state(&control, "running").await;
-        let ack = control.observe_wait_park("early");
+        let ack = control.observe_wait_binding("early");
         let _current = foreground.register("sa");
         control.waits.keyed.publish([Key::Foreground("sa".into())]);
         acknowledged(ack).await;
