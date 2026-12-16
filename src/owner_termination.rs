@@ -515,7 +515,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let observer = Termination::install(runtime.handle()).unwrap();
+        let mut observer = Termination::install(runtime.handle()).unwrap();
         let (send, mut accepted) = tokio::sync::mpsc::unbounded_channel();
         assert!(observer.shared.accepted.set(send).is_ok());
         assert!(observer.shared.force_decision.set(force_frame).is_ok());
@@ -529,8 +529,11 @@ mod tests {
                     let mut release = [0];
                     std::io::Read::read_exact(&mut std::io::stdin(), &mut release).unwrap();
                     assert_eq!(release, [1]);
-                    assert!(!observer.forced());
                     observer.complete();
+                    (&mut observer.task)
+                        .await
+                        .expect("observer completed graceful HUP");
+                    assert!(!observer.forced());
                 }
                 Source::Term => {
                     eprintln!("signal-term-accepted");
