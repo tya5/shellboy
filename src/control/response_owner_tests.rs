@@ -168,7 +168,7 @@ async fn submit_summary(
     let observed = fixture
         .control
         .summary_observers
-        .observe(operation.clone(), true);
+        .settlement_committed(operation.clone());
     queue_summary(fixture, edit, &operation).await;
     (operation, observed)
 }
@@ -207,8 +207,8 @@ async fn manual_summary_waits_for_connection_cooldown_and_shutdown_cancels_it() 
     assert_eq!(fixture.settled().await, "recovery_wait");
     let operation = fixture.control.store.operation_epoch.mint();
     let observers = &fixture.control.summary_observers;
-    let waiting = observers.observe(operation.clone(), false);
-    let settled = observers.observe(operation.clone(), true);
+    let waiting = observers.reservation_pending(operation.clone());
+    let settled = observers.settlement_committed(operation.clone());
     queue_summary(&fixture, summary_edit(&fixture), &operation).await;
     crate::test_watchdog::watchdog("manual Summary waits on its rate reservation", waiting)
         .await
@@ -257,8 +257,8 @@ async fn manual_summary_waits_for_connection_cooldown_and_shutdown_cancels_it() 
     let outcome: serde_json::Value = serde_json::from_str(&outcome).unwrap();
     assert_eq!(outcome["state"], "failed");
     assert_eq!(
-        outcome["outcome"]["error"]["compaction_cause"]["reason"],
-        "cancelled"
+        outcome["outcome"]["error"]["message"],
+        "Compaction cancelled; original path retained"
     );
     assert_eq!(attempts, 0, "shutdown must not dispatch the Summary");
     fixture.close_owner().await;
