@@ -1825,11 +1825,10 @@ shell without a TUI. Use a disposable explicit directory and wait for its stdout
 rejects reuse of a live owner's data. EOF on the background shell's stdin is not
 a shutdown request. The child remains owned work, not a detached daemon; model
 requests to its configured endpoint have their usual cost. Startup failures use
-stderr. Use `shutdown --data-dir DIR` on every OS, or Unix SIGTERM/SIGHUP, to
-request the common cleanup. Accepted means saved request, not completed cleanup:
-observe the process and final stopped JSON. No final row after force-kill does
-not establish success. No bounded completion time or owner handover/reconnect is
-promised. Native ownership/recovery qualification
+stderr. Prefer `shutdown --data-dir DIR` on every OS. An accepted reply is
+not completed cleanup: observe the process exit and its final `stopped` JSON.
+A missing final record does not establish success. No duration for successful
+cleanup or owner handover is promised. Native ownership/recovery qualification
 is tracked in issue #5; use disposable data for experiments.
 
 On `serve` contention, `details.reason` is `owner_lock_held` and
@@ -1842,9 +1841,11 @@ process or remove `owner.lock` based on the record.
 
 Headless owners remain owned descendants of their launching background shell;
 parent shell/Run/owner stop can terminate them and their tools. Do not detach or
-break away. On Unix Ctrl+C/INT, TERM and HUP request cleanup. Repeated TERM during
-drain does not force it; external SIGKILL can, with no guaranteed final JSON.
-Windows uses the same shutdown CLI, not CTRL_BREAK. There is no duration promise.
+break away. On Unix SIGINT, SIGTERM and SIGHUP request cleanup. A second
+SIGINT or SIGTERM (including a mixed pair) or expiry of the cleanup budget can
+force exit 1 without a `stopped` record. SIGHUP does not count as an explicit
+stop signal. On Windows, Ctrl+C and Ctrl+Break request cleanup where the OS
+delivers them; use the shutdown CLI for detached owners.
 After interruption, inspect status/run get and saved tool outputs before explicit
 retry/new input/stop; do not repeat a possibly executed command blindly.
 

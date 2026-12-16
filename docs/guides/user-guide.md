@@ -754,6 +754,12 @@ stopping anything. Input typed in a terminal is recorded as a human sender; pipe
 who typed it. See the [CLI reference](cli-reference.md#interactive-chat-client-242) for exit codes
 and the `--json` line format.
 
+To stop the headless Core itself, use `shellboy --data-dir DIR shutdown`. Its
+reply acknowledges the request, not completed cleanup. Check the owner process
+exit and final `stopped` record. On Unix, a second SIGTERM or SIGINT to `serve`
+(not to `chat`) or expiry of the signal cleanup budget can force exit without
+that record. See [terminal-free startup](agent-guide.md#terminal-free-startup).
+
 ### Get a JSON result from a batch request
 
 With a Core process already running, use

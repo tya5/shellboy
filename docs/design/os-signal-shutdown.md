@@ -36,15 +36,16 @@ One async observer on the existing Tokio runtime owns OS subscriptions, a bounde
 atomic notification word, one Notify, and the existing Diagnostics clone when
 an owner becomes available. There is no persistent event/table, independent
 worker or unbounded signal queue. Coalesced native signals cannot be counted as
-separate deliveries. Before configuration is available, termination uses a five-second
-Unix / four-second Windows cleanup budget. Once ready, the Unix budget is at least
+separate deliveries. Before configuration is available, the Unix observer uses
+a five-second cleanup budget. The Windows TUI console hook has a four-second
+callback cap; Windows `serve` does not use that hook. Once ready, the Unix budget is at least
 five seconds and includes configured TERM grace, two drain timeouts (direct reap
 and output drain), 250ms of group confirmation, and the configured shutdown grace
 for persistence. Defaults yield 9,250ms. Windows retains its four-second OS callback
 cap even if configured shell cleanup would need longer; completed cleanup cannot
 be guaranteed beyond an OS deadline. A second explicit stop or budget expiry
-selects forced exit (code 1). The observer allows 100ms for the UI to restore
-its terminal before enforcing process exit. This
+selects forced exit (code 1). Before enforcing process exit, the observer waits
+up to 100ms, allowing terminal restoration when the owner has a UI. This
 fallback also works when a terminal write blocks. Terminal restoration during
 force is best effort: a stuck write can prevent restoration within this bounded
 allowance, so raw mode may need `stty sane` on Unix. Extending the allowance cannot
@@ -120,7 +121,7 @@ the dirty marker for startup recovery.
 
 The pinned Tokio handler allows an async close to run for as long as the OS
 permits for close, logoff and shutdown. No new timeout or callback is installed
-by Core. Delivery and time budgets follow Microsoft's
+by Core; Windows `serve` has no Core-enforced force deadline. Delivery and time budgets follow Microsoft's
 [HandlerRoutine contract](https://learn.microsoft.com/en-us/windows/console/handlerroutine#timeouts).
 Logoff and shutdown are not guaranteed for interactive processes. Detached
 children cannot observe their launcher's console events; use the existing IPC
@@ -134,7 +135,9 @@ is intentionally held. Verify saved tool results and terminal Run/shell state,
 fixed diagnostic stages and no native-shell leftovers. A separate observer
 subprocess deliberately stalls its main thread to verify deadline enforcement
 without conflating the bound with SQLite busy-timeout errors. The
-existing SIGKILL recovery tests remain a separate contract.
+existing SIGKILL recovery tests remain a separate contract. Headless Unix
+fixtures separately verify second TERM, second INT, mixed INT then TERM, HUP
+budget expiry, and successful HUP drain with a final `stopped` record.
 
 Review correction: the earlier report of a normal bash-window-close orphan
 (M2) was withdrawn in [the reviewer correction](https://github.com/tya5/shellboy/issues/38#issuecomment-6501975229).

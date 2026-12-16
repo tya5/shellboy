@@ -542,9 +542,11 @@ the session, never awaiting shutdown in its own active-request scope. Replayed
 receipts have no new effect; old-instance requests cannot stop a new owner.
 
 The adapter owns transport close, existing snapshot/cancel/drain and DataOwner
-close. Unix signal reception is shared without importing TUI force/deadline
-policy. Startup cancellation cleans up without readiness. After readiness,
-normal final output records completion/failure; forced termination may omit it.
+close. Unix `serve` uses the shared [termination observer](os-signal-shutdown.md#headless-unix-owners-702).
+Startup cancellation before readiness cleans up without a `ready` record. A
+failed `ready` write drains the prepared owner and returns a startup error.
+After readiness, normal final output records completion or failure; Unix force
+exits without a final `stopped` record.
 SQLite transactions and existing startup repair preserve committed facts; no
 shutdown intent is replayed at next startup. No handover or automatic resume is
 introduced and no completion duration is promised.
@@ -560,11 +562,11 @@ Run/Turn transition, request order or periodic notification (#85 CI follow-up).
 
 ## Serve signals and nested ownership
 
-Serve observes Unix INT as well as TERM/HUP through its adapter; TUI keyboard and
-force/deadline policy are unchanged. Once drain begins, further TERM/HUP/INT do
-not escalate it; external SIGKILL remains forceful termination. Signal stream
-exhaustion parks rather than panicking. Background serve remains a normal owned
-shell descendant; its own tools keep their ordinary lifeline/Job ownership.
+Unix `serve` observes SIGINT, SIGTERM and SIGHUP. A second observed explicit
+stop (SIGINT or SIGTERM) or expiry of the cleanup budget can force exit; SIGHUP
+never counts toward escalation. TUI keyboard behavior is unchanged. Background
+`serve` remains a normal owned shell descendant; its tools keep their ordinary
+lifeline/Job ownership.
 
 ## Context-edit boundary wait observation (#102)
 
