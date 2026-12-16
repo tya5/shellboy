@@ -191,9 +191,12 @@ def findings(root):
         text = path.read_text(encoding='utf-8')
         masked = mask(text)
         clocks = re.findall('\\bInstant\\s+as\\s+(\\w+)', masked)
-        patterns = {'wall-deadline': '\\bInstant::now\\s*\\(\\s*\\)\\s*(?:[+<>]|[!=]=)', 'elapsed-comparison': '\\.elapsed\\s*\\(\\s*\\)\\s*(?:[<>!=]=?|\\.as_(?:millis|secs|micros)\\(\\)\\s*[<>!=])'}
-        if clocks:
-            patterns['wall-deadline'] = '\\b(?:Instant|' + '|'.join(clocks) + ')::now\\s*\\(\\s*\\)\\s*(?:[+<>]|[!=]=)'
+        instant_names = '|'.join(['Instant', *clocks])
+        clock_sample = rf'\b(?:(?:{instant_names})::now|crate::test_clock::(?:std|tokio)_now)'
+        patterns = {
+            'wall-deadline': clock_sample + r'\s*\(\s*\)\s*(?:[+<>]|[!=]=)',
+            'elapsed-comparison': r'\.elapsed\s*\(\s*\)\s*(?:[<>!=]=?|\.as_(?:millis|secs|micros)\(\)\s*[<>!=])',
+        }
         for rule, pattern in patterns.items():
             for m in re.finditer(pattern, masked):
                 if not any((a <= m.start() < b for a, b in spans)):

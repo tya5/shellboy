@@ -6004,12 +6004,11 @@ mod conversation_item_tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies snapshot and frame times for synchronous rendering and localization"
     )]
     fn live_time_paints_from_saved_base_without_changing_layout_or_sources() {
-        let now = std::time::Instant::now();
+        let now = crate::test_clock::std_now();
         let mut live = tool("live", "running");
         live.current_state = Some("background_current".into());
         live.background = true;

@@ -1083,14 +1083,13 @@ mod observation_tests {
     }
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies the receive timestamp preserved through a full notification queue"
     )]
     async fn model_event_preserves_receive_time_when_heartbeat_notification_is_full() {
         let (sender, mut receiver) = mpsc::channel(1);
         let events = Events::Observed(sender);
-        let before = std::time::Instant::now();
+        let before = crate::test_clock::std_now();
         events.received(before);
         let after = before + std::time::Duration::from_secs(1);
         events.received(after);

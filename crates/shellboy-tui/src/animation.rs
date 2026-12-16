@@ -262,12 +262,11 @@ mod tests {
     use super::*;
 
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Only the origin for supplied animation frames; each test drives the clock by explicit offsets"
     )]
     fn animation_origin() -> Instant {
-        Instant::now()
+        crate::test_clock::std_now()
     }
     #[test]
     fn phase_display_is_bilingual_without_changing_phase_or_motion() {

@@ -2567,7 +2567,6 @@ impl Drop for StartupDbTrace<'_> {
 #[cfg(test)]
 #[tokio::test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies sampled observation times and fixed offsets to storage diagnostic or checkpoint fixtures"
 )]
@@ -2583,7 +2582,7 @@ async fn startup_stage_database_transitions_remain_readable_before_ready() {
     };
     let mut trace = StartupDbTrace {
         stage: Database,
-        start: Instant::now(),
+        start: crate::test_clock::std_now(),
         version: None,
         completed_check: None,
         scoped_verification_failed: false,
@@ -3305,12 +3304,11 @@ mod slow_job_tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies sampled observation times and fixed offsets to storage diagnostic or checkpoint fixtures"
     )]
     fn emission_limit_is_bounded_and_resets() {
-        let start = Instant::now();
+        let start = crate::test_clock::std_now();
         let mut limit = SlowJobLimit {
             window: start,
             emitted: 0,
@@ -3548,7 +3546,6 @@ mod slow_job_tests {
 
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies sampled observation times and fixed offsets to storage diagnostic or checkpoint fixtures"
     )]
@@ -3574,7 +3571,7 @@ mod slow_job_tests {
                 },
             )
             .unwrap();
-        db.observe_inspection(&mut connection, "HistoryList", Instant::now(), Some("shell"), |conn| {
+        db.observe_inspection(&mut connection, "HistoryList", crate::test_clock::std_now(), Some("shell"), |conn| {
             conn.query_row("SELECT test_pause()", [], |r| r.get::<_, i64>(0)).unwrap();
             conn.query_row("WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<10000) SELECT sum(x) FROM n", [], |r| r.get::<_, i64>(0)).unwrap();
             conn.query_row("SELECT test_pause()", [], |r| r.get::<_, i64>(0)).unwrap();
@@ -3610,7 +3607,6 @@ mod slow_job_tests {
 
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies sampled observation times and fixed offsets to storage diagnostic or checkpoint fixtures"
     )]
@@ -3624,7 +3620,7 @@ mod slow_job_tests {
         let db = DbWorker::open(root.path().join("db")).await.unwrap();
         db.attach_diagnostics(diagnostics.clone());
         let mut connection = Connection::open_in_memory().unwrap();
-        let queued = Instant::now() - SLOW_JOB_THRESHOLD;
+        let queued = crate::test_clock::std_now() - SLOW_JOB_THRESHOLD;
         let value: String = db.observe_inspection(
             &mut connection,
             "HistoryRead",
@@ -3657,7 +3653,6 @@ mod slow_job_tests {
 
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies sampled observation times and fixed offsets to storage diagnostic or checkpoint fixtures"
     )]
@@ -3684,7 +3679,7 @@ mod slow_job_tests {
         let value = db.observe_inspection(
             &mut connection,
             "HistoryRead",
-            Instant::now() - SLOW_JOB_THRESHOLD,
+            crate::test_clock::std_now() - SLOW_JOB_THRESHOLD,
             Some("shell"),
             |conn| {
                 conn.query_row(&sql, [], |row| row.get::<_, String>(0))

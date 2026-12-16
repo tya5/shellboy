@@ -318,12 +318,11 @@ impl HistoryLayoutCache {
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
     )]
     fn evict(&mut self, budget: usize) {
-        let boundary = Instant::now();
+        let boundary = crate::test_clock::std_now();
         while self.storage.bytes() > budget && self.storage.evict_oldest(boundary) {}
     }
     fn unit(&mut self, key: &RenderUnitKey) -> Option<Arc<HistoryLayout>> {
@@ -6820,7 +6819,6 @@ mod layout_cache_tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
     )]
@@ -6843,7 +6841,7 @@ mod layout_cache_tests {
                 thread_id: "t".into(),
                 generation,
                 epoch,
-                observed_at: Instant::now(),
+                observed_at: crate::test_clock::std_now(),
                 snapshot: crate::activity_model::ActivitySnapshot::<
                     crate::ui::test_host::FilterFacts,
                 > {
@@ -6914,7 +6912,7 @@ mod layout_cache_tests {
                 thread_id: "t".into(),
                 generation,
                 epoch: 3,
-                observed_at: Instant::now(),
+                observed_at: crate::test_clock::std_now(),
                 snapshot: next.clone(),
             });
             assert!(ui.view().operation_notice.is_some());
@@ -6925,7 +6923,7 @@ mod layout_cache_tests {
                 thread_id: "t".into(),
                 generation,
                 epoch: 4,
-                observed_at: Instant::now(),
+                observed_at: crate::test_clock::std_now(),
                 snapshot: next,
             });
             assert!(
@@ -6937,7 +6935,6 @@ mod layout_cache_tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
     )]
@@ -6951,7 +6948,7 @@ mod layout_cache_tests {
                 thread_id: "t".into(),
                 generation,
                 epoch,
-                observed_at: Instant::now(),
+                observed_at: crate::test_clock::std_now(),
                 snapshot: crate::activity_model::ActivitySnapshot::<
                     crate::ui::test_host::FilterFacts,
                 > {
@@ -6977,7 +6974,6 @@ mod layout_cache_tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
     )]
@@ -6995,7 +6991,7 @@ mod layout_cache_tests {
             thread_id: "t".into(),
             generation,
             epoch,
-            observed_at: Instant::now(),
+            observed_at: crate::test_clock::std_now(),
             snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase,
                 automatic_retry,
@@ -7051,12 +7047,11 @@ mod layout_cache_tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
     )]
     fn receive_gap_updates_are_scoped_and_preserve_history_layout() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         history(&mut ui, "t", "unchanged conversation");
@@ -7118,7 +7113,6 @@ mod layout_cache_tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
     )]
@@ -7154,13 +7148,13 @@ mod layout_cache_tests {
             generation,
             epoch,
             snapshot,
-            observed_at: Instant::now(),
+            observed_at: crate::test_clock::std_now(),
         };
         ui.apply(update(generation, 2, snapshot.clone()));
         ui.dirty = false;
         ui.apply(update(generation, 2, snapshot.clone()));
         assert!(!ui.dirty, "identical facts do not invalidate the screen");
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         ui.animation_tick(now);
         assert!(ui.dirty);
         ui.dirty = false;
@@ -7204,7 +7198,6 @@ mod layout_cache_tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
     )]
@@ -7212,7 +7205,7 @@ mod layout_cache_tests {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         let generation = ui.view().generation;
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         ui.apply(UiUpdate::Activity {
             thread_id: "t".into(),
             generation,
@@ -7427,12 +7420,11 @@ mod layout_cache_tests {
     }
 
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
     )]
     fn assert_uncached_equivalent(ui: &mut UiState<TestHost>, width: u16, height: u16) {
-        let frame = Instant::now();
+        let frame = crate::test_clock::std_now();
         let layout = ui.history_layout(width, height);
         ui.trim_layouts(frame);
         let (lines, targets, sources) = presentation::history(ui.view(), width);
@@ -7969,7 +7961,6 @@ mod recovery_context_tests {
     use super::*;
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
     )]
@@ -7981,7 +7972,7 @@ mod recovery_context_tests {
             thread_id: "current-thread".into(),
             generation: ui.view().generation,
             epoch: 1,
-            observed_at: Instant::now(),
+            observed_at: crate::test_clock::std_now(),
             snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 run_id: Some("current-run".into()),
                 turn_id: Some("current-turn".into()),
@@ -8014,7 +8005,7 @@ mod recovery_context_tests {
                 thread_id: "current-thread".into(),
                 generation: ui.view().generation,
                 epoch: 2,
-                observed_at: Instant::now(),
+                observed_at: crate::test_clock::std_now(),
                 snapshot: crate::activity_model::ActivitySnapshot::<
                     crate::ui::test_host::FilterFacts,
                 >::default(),
@@ -8206,7 +8197,6 @@ mod tool_refresh_tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
     )]
@@ -8240,7 +8230,7 @@ mod tool_refresh_tests {
             generation: ui.view().generation,
             epoch: 0,
             snapshot: activity,
-            observed_at: Instant::now(),
+            observed_at: crate::test_clock::std_now(),
         });
         let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 25)).unwrap();
         let mut render = |ui: &mut UiState<TestHost>| {
@@ -9051,7 +9041,6 @@ mod tool_refresh_tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
     )]
@@ -9074,7 +9063,7 @@ mod tool_refresh_tests {
             ui.dirty = false;
             ui.apply(with(&ui, 100));
             ui.dirty = false;
-            let base = Instant::now();
+            let base = crate::test_clock::std_now();
             for second in 1..=10 {
                 ui.animation_tick(base + Duration::from_secs(second));
             }

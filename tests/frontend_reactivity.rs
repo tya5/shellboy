@@ -365,7 +365,6 @@ impl Fixture {
         }
     }
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies frame and deferred-dispatch timestamps; preference and output witnesses are committed updates"
     )]
@@ -373,7 +372,7 @@ impl Fixture {
         while let Ok(update) = self.updates.try_recv() {
             self.accept_update(update);
         }
-        self.dispatch_deferred(Instant::now()).await;
+        self.dispatch_deferred(crate::test_clock::std_now()).await;
         // Read the completed frame, not TestBackend's diff-applied cells:
         // TestBackend does not clear a wide glyph's trailing cell when a later
         // diff skips it, so stale halves could appear in the text read below.
@@ -385,7 +384,7 @@ impl Fixture {
             .clone();
         // Painting can produce observation/viewport actions. Send them before
         // awaiting the very update that those actions will produce.
-        self.dispatch_deferred(Instant::now()).await;
+        self.dispatch_deferred(crate::test_clock::std_now()).await;
         let mut screen = String::new();
         for y in 0..40 {
             let mut x = 0;
@@ -424,12 +423,11 @@ impl Fixture {
         }
     }
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies frame and deferred-dispatch timestamps; preference and output witnesses are committed updates"
     )]
     async fn wait_update_or_action(&mut self) {
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         if let Some(delay) = self.ui.deferred_action_wait(now) {
             self.dispatch_deferred(now + delay).await;
         } else {

@@ -7,12 +7,9 @@ use crate::ui_update::UiUpdate;
     clippy::disallowed_types,
     reason = "Supplies the render sample to a synchronous terminal bell fixture"
 )]
-use std::time::Instant;
-
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies the render sample to a synchronous terminal bell fixture"
 )]
@@ -30,7 +27,9 @@ fn disabled_bell_is_silent_and_global_notification_keeps_ui_state() {
         let active = ui.active.clone();
         ui.apply(UiUpdate::RecoveryBell);
         let mut bytes = Vec::new();
-        ui.bell.flush(&mut bytes, Instant::now()).unwrap();
+        ui.bell
+            .flush(&mut bytes, crate::test_clock::std_now())
+            .unwrap();
         assert_eq!(bytes, if enabled { vec![7] } else { vec![] });
         assert_eq!(ui.active, active);
         assert_eq!(ui.view().draft.text, "keep draft");

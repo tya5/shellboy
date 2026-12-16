@@ -194,12 +194,11 @@ mod tests {
     use super::*;
 
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Only seeds a lineage schedule whose boundaries are driven by explicit period offsets"
     )]
     fn lineage_test_origin() -> Instant {
-        Instant::now()
+        crate::test_clock::tokio_now()
     }
     fn snapshot(root: &str) -> DescendantCount {
         DescendantCount {

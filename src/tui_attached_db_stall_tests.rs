@@ -10,10 +10,7 @@ use shellboy_tui::ui_update::UiUpdate;
     clippy::disallowed_types,
     reason = "Supplies UI frame times; database stall and release are separately synchronized"
 )]
-use std::{
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use std::{sync::mpsc, time::Duration};
 
 struct ForegroundGate {
     release: Option<mpsc::Sender<()>>,
@@ -52,7 +49,6 @@ impl ForegroundGate {
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies UI frame times; database stall and release are separately synchronized"
 )]
@@ -107,7 +103,7 @@ async fn foreground_db_stall_keeps_submission_and_input_responsive() {
         assert!(!gate.job.as_ref().unwrap().is_finished());
         ui.insert("next draft", false);
         let next = ui.view().draft.clone();
-        let display_now = Instant::now();
+        let display_now = crate::test_clock::std_now();
         ui.animation_tick(display_now + Duration::from_secs(227));
         assert_eq!(ui.view().draft, next);
         assert_eq!(ui.view().pending[&revision].snapshot.text, "frozen request");

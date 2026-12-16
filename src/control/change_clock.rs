@@ -3517,7 +3517,6 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies exact samples to the receive-age observation without using speed as a success criterion"
     )]
@@ -3525,7 +3524,7 @@ mod tests {
         let clock = ChangeClock::new(Wakes::default());
         let first = clock.live_text_guard("selected", "first");
         let baseline = clock.snapshot(&[], true, false).0;
-        let now = std::time::Instant::now();
+        let now = crate::test_clock::std_now();
         first.received(now - std::time::Duration::from_secs(30));
         first.received(now - std::time::Duration::from_secs(5));
         let Some(Poll::Ready { text, cursor, .. }) =
@@ -3550,7 +3549,6 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies exact samples to the receive-age observation without using speed as a success criterion"
     )]
@@ -3558,7 +3556,7 @@ mod tests {
         let clock = ChangeClock::new(Wakes::default());
         clock.reserve_reply("thread", "run", "turn", "attempt", "reply".into());
         let producer = clock.live_text_guard("thread", "attempt");
-        producer.received(std::time::Instant::now());
+        producer.received(crate::test_clock::std_now());
         assert_eq!(clock.snapshot(&[], true, false).1.len(), 1);
 
         drop(producer);
@@ -3567,7 +3565,6 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies exact samples to the receive-age observation without using speed as a success criterion"
     )]
@@ -3575,7 +3572,7 @@ mod tests {
         let clock = ChangeClock::new(Wakes::default());
         clock.reserve_reply("thread", "run", "turn", "attempt", "reply".into());
         let producer = clock.live_text_guard("thread", "attempt");
-        let received = std::time::Instant::now() - std::time::Duration::from_secs(30);
+        let received = crate::test_clock::std_now() - std::time::Duration::from_secs(30);
         producer.received(received);
         assert!(producer.record(0, "reply", false));
         drop(producer);
@@ -4123,7 +4120,6 @@ mod tests {
 
     #[tokio::test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies exact samples to the receive-age observation without using speed as a success criterion"
     )]
@@ -4152,7 +4148,7 @@ mod tests {
         };
         let baseline = control.request(request(None)).await.result.unwrap();
         let cursor = baseline["change_cursor"].as_str().unwrap().to_owned();
-        guard.received(std::time::Instant::now());
+        guard.received(crate::test_clock::std_now());
         let idle = control
             .request(request(Some(cursor.clone())))
             .await

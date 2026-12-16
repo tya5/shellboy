@@ -2,7 +2,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/send_tests.rs",
     "rule": "wall-deadline",
-    "fingerprint": "d43e1f58655ecaa1c3213e2b87587bbb0db0315661245d744eaf9e65e31b2fe6",
+    "fingerprint": "cfee9120bf9be27dcc092dc7a3b39faf9add6eea7f09247a38c612d75bd45e48",
     "function": "recovery_stays_static_when_a_new_send_is_pending",
     "count": 1,
     "reason": "Pure animation state test passes a future Instant as data; it neither waits for real time nor asserts real-time latency."
@@ -10,7 +10,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "871593855182259306b744eeeb32221b42d13a9018cb1120e044fb1c7d596457",
+    "fingerprint": "c995a8491dab41c290332932bbba54d5724cdf00c91847d335680253feb7ef1f",
     "function": "sequence_metadata_overflow_schedules_one_resync_and_retires_old_generation",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -18,7 +18,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "962475bb2d5938e10c6e6ee0755addc470ece339ea4d9f9ab3a0f7a3ecd0cede",
+    "fingerprint": "8200476e3984ffaec724ef10d5a7e5ecb52edbbe8d026fd63daaa888289c428e",
     "function": "sequence_metadata_overflow_schedules_one_resync_and_retires_old_generation",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -26,7 +26,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "c2038e1308b195e28e1ab4c966ff70c1d0c71241cf3a071a6a07aa24957eaa8f",
+    "fingerprint": "7f5cca751e8e68c008bf4ed54efff6989621b92575b97d2b9d6ca045ba3dfe23",
     "function": "covered_pagination_retries_same_cursor_once_unless_success_was_already_accepted",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -34,7 +34,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "12b5b2c2bb68a76835b8f2e61c456220750317647d8a8f6b59bfc4017f2d878d",
+    "fingerprint": "bb6cd2f1ce9791d594d548a88b419799bbedc8211679ea658ee7eec4fc2003b9",
     "function": "covered_pagination_retries_same_cursor_once_unless_success_was_already_accepted",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -42,7 +42,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "e74479a5f16a912b2ecdf5272b6e4f8e3709addd56e93f5b20741224ec919735",
+    "fingerprint": "fcd5a56afee8a3be69484574763e0a8d69640b6868707f135e685e364b85201e",
     "function": "actual_ui_filter_covered_before_deadline_resumes_one_latest_page_request",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -50,7 +50,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "fda88db924ae456a32a9f91db6aeb6be997f04f0ae3378ee3a695e306289477b",
+    "fingerprint": "ae9954e133ecafec10167cb6e88fe7390477c9bfd3f22926a8cb1c05795afa10",
     "function": "covered_pagination_retries_same_cursor_once_unless_success_was_already_accepted",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -58,7 +58,7 @@
   {
     "file": "tests/attachments.rs",
     "rule": "wall-deadline",
-    "fingerprint": "2757169064da75923fe6cda13fc53ebfc0b551bad13be8294561c1019ed231a5",
+    "fingerprint": "0b6954cbdbb846f9c72c6bc72e42a3ba1014654b20b9c8a3869a9ce324eb85f6",
     "function": "timeout_keeps_real_blocking_worker_occupied_until_exit",
     "count": 1,
     "reason": "Product deadline input on a controlled Tokio clock after the real blocking worker signals entry; advance/resume explicitly, no wall-time success criterion."
@@ -66,7 +66,7 @@
   {
     "file": "tests/attachments.rs",
     "rule": "wall-deadline",
-    "fingerprint": "f7dafb75032c404becbe46d53f7e647079c094f7c47ef5710412e998389638b7",
+    "fingerprint": "b4b624a6613ed9a2b0539f49498c9dfd3b878168ec247ecde1a2056c8ace739e",
     "function": "timeout_keeps_real_blocking_worker_occupied_until_exit",
     "count": 1,
     "reason": "Product deadline input on a controlled Tokio clock after the real blocking worker signals entry; advance/resume explicitly, no wall-time success criterion."
@@ -90,7 +90,7 @@
   {
     "file": "src/model/http/rate_gate.rs",
     "rule": "wall-deadline",
-    "fingerprint": "caa44f9ab2936b13f7de650b33fcc04c44b4e1d1ac3fe2239cc256fca0a0005d",
+    "fingerprint": "06c5f25d5d3917349106bac2995b2e89c5ac535936b115f639f7ef91e3544ada",
     "function": "concurrent_429s_do_not_multiply_backoff_in_one_generation",
     "count": 1,
     "reason": "Paused Tokio clock: exact Instant arithmetic checks provider floor/feedback generation without a real-time deadline."
@@ -98,7 +98,7 @@
   {
     "file": "src/model/http/rate_gate.rs",
     "rule": "wall-deadline",
-    "fingerprint": "7051df2193dfc941480d4ce8451e3492c6ed7b2d45ff4e6c99ed46c0d321be7e",
+    "fingerprint": "e1b320b30c30f6ad2e9ae48e8e19d2ba08727cc61e3275211817fefb60b6f6b6",
     "function": "stale_feedback_does_not_hide_a_newer_throttle_wave",
     "count": 1,
     "reason": "Paused Tokio clock: exact Instant arithmetic checks provider floor/feedback generation without a real-time deadline."
@@ -106,7 +106,7 @@
   {
     "file": "src/model/http/rate_gate.rs",
     "rule": "wall-deadline",
-    "fingerprint": "85627dac7566a2fbd3088f104b20f7191614f705e9a60d1632315b1d8874ffa4",
+    "fingerprint": "94b648151c66d0462ab0ba87c7a48246ed3f9df60544196b27762bf2ecfc5209",
     "function": "long_provider_wait_defers_without_truncation",
     "count": 1,
     "reason": "Paused Tokio clock: exact Instant arithmetic checks provider floor/feedback generation without a real-time deadline."

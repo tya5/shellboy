@@ -1662,12 +1662,11 @@ mod tests {
     use super::*;
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Transmits or checks the reservation deadline on the controlled Tokio clock"
     )]
     fn reply_check_grant_and_retirement_use_the_same_deadline() {
-        let reserved_at = tokio::time::Instant::now();
+        let reserved_at = crate::test_clock::tokio_now();
         let deadline = reserved_at + std::time::Duration::from_secs(1);
         let check = || Check {
             id: "check".into(),

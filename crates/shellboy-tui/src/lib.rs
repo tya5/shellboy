@@ -165,3 +165,8 @@ pub mod ui;
 mod test_deadline;
 
 pub mod frontend;
+
+#[cfg(test)]
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[path = "../../../tests/support/clock.rs"]
+mod test_clock;

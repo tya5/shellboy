@@ -373,14 +373,13 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Uses paused Tokio time and fixed feedback offsets to check the provider rate gate"
     )]
     async fn concurrent_429_feedback_preserves_latest_deadline_and_one_backoff_wave() {
         let gate = RateGate::new(60_000);
         let generation = gate.generation();
-        let started = Instant::now();
+        let started = crate::test_clock::tokio_now();
         let barrier = Arc::new(tokio::sync::Barrier::new(9));
         let mut tasks = Vec::new();
         for seconds in 10..18 {
@@ -402,7 +401,6 @@ mod tests {
     }
     #[tokio::test(start_paused = true)]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Uses paused Tokio time and fixed feedback offsets to check the provider rate gate"
     )]
@@ -415,12 +413,11 @@ mod tests {
         assert_eq!(state.consecutive, 1);
         assert_eq!(
             state.until.unwrap(),
-            Instant::now() + Duration::from_secs(1)
+            crate::test_clock::tokio_now() + Duration::from_secs(1)
         );
     }
     #[tokio::test(start_paused = true)]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Uses paused Tokio time and fixed feedback offsets to check the provider rate gate"
     )]
@@ -435,7 +432,7 @@ mod tests {
         assert_eq!(state.consecutive, 2);
         assert_eq!(
             state.until.unwrap(),
-            Instant::now() + Duration::from_secs(2)
+            crate::test_clock::tokio_now() + Duration::from_secs(2)
         );
     }
     #[tokio::test(start_paused = true)]
@@ -482,7 +479,6 @@ mod tests {
     }
     #[tokio::test(start_paused = true)]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Uses paused Tokio time and fixed feedback offsets to check the provider rate gate"
     )]
@@ -491,7 +487,10 @@ mod tests {
         gate.throttle(Some(Duration::from_secs(601)), gate.generation());
         let result = gate.acquire(&CancellationToken::new()).await;
         assert!(result.is_err());
-        assert!(gate.feedback.lock().unwrap().until.unwrap() > Instant::now() + MAX_WAIT);
+        assert!(
+            gate.feedback.lock().unwrap().until.unwrap()
+                > crate::test_clock::tokio_now() + MAX_WAIT
+        );
     }
     #[tokio::test(start_paused = true)]
     async fn cooldown_is_cancellable_and_isolated_per_profile() {

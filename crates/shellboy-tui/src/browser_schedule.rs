@@ -552,12 +552,11 @@ impl Browser {
 #[cfg(test)]
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Browser tests supply an origin and drive request boundaries by explicit schedule offsets"
 )]
 fn browser_test_origin() -> Instant {
-    Instant::now()
+    crate::test_clock::tokio_now()
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

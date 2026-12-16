@@ -87,6 +87,14 @@ stream.set_read_timeout(Some(Duration::from_secs(2)));
         self.assertEqual({v['rule'] for v in findings(root)},
                          {'wall-deadline', 'elapsed-comparison'})
 
+    def test_fixture_clock_deadline_still_requires_an_exact_allowance(self):
+        root = self.fixture({'tests/manual.rs': """fn waits() {
+let origin = crate::test_clock::std_now();
+let deadline = crate::test_clock::tokio_now() + hold;
+}"""})
+        self.assertEqual([(v['rule'], v['line']) for v in findings(root)],
+                         [('wall-deadline', 3)])
+
 
 if __name__ == '__main__':
     unittest.main()

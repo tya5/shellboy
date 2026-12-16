@@ -1369,7 +1369,6 @@ mod tests {
         }
     }
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies saved work and transition samples to the synchronous watch view"
     )]
@@ -1396,13 +1395,12 @@ mod tests {
             waits: Some(0),
             overflow: 0,
             counts_capped: false,
-            observed_at: Instant::now(),
+            observed_at: crate::test_clock::std_now(),
         });
         facts.prepare_in(UiLanguage::Ja)
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies saved work and transition samples to the synchronous watch view"
     )]
@@ -1410,7 +1408,7 @@ mod tests {
         let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:03Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        let observed = Instant::now();
+        let observed = crate::test_clock::std_now();
         let age = saved_age(Some("2026-01-01T00:00:00Z"), observed, now).unwrap();
         assert_eq!(age.observed_at, observed);
         assert_eq!(age.elapsed_base, Duration::from_secs(3));
@@ -1441,7 +1439,6 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies saved work and transition samples to the synchronous watch view"
     )]
@@ -1463,7 +1460,7 @@ mod tests {
             .with_timezone(&chrono::Utc);
         let age = WatchAge {
             elapsed_base: Duration::ZERO,
-            observed_at: Instant::now(),
+            observed_at: crate::test_clock::std_now(),
             origin: WatchAgeOrigin::SavedTransition,
             saved_at: Some(at),
         };
@@ -1513,12 +1510,11 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies saved work and transition samples to the synchronous watch view"
     )]
     fn visible_clocks_distinguish_saved_transition_from_observed_age_and_are_bounded() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let observed = WatchAge {
             elapsed_base: Duration::from_secs(90),
             observed_at: at,
@@ -1559,7 +1555,6 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies saved work and transition samples to the synchronous watch view"
     )]
@@ -1568,7 +1563,7 @@ mod tests {
         let jst = FixedOffset::east_opt(9 * 3600).unwrap();
         let age = |at| WatchAge {
             elapsed_base: Duration::ZERO,
-            observed_at: Instant::now(),
+            observed_at: crate::test_clock::std_now(),
             origin: WatchAgeOrigin::SavedTransition,
             saved_at: Some(at),
         };
@@ -1589,12 +1584,11 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies saved work and transition samples to the synchronous watch view"
     )]
     fn terminal_rows_stay_fixed_and_cause_no_clock_redraws_while_running_rows_roll_up() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let saved = |secs| WatchAge {
             elapsed_base: Duration::from_secs(secs),
             observed_at: at,
@@ -1751,12 +1745,11 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies saved work and transition samples to the synchronous watch view"
     )]
     fn work_ages_use_oldest_elapsed_latest_output_and_only_visible_one_second_ticks() {
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let mut facts = detail("t", "t", None, ActivityPhase::Tools);
         let mut work = output_detail("t", 20).facts().work.clone().unwrap();
         work.observed_at = at;
@@ -1933,12 +1926,11 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies saved work and transition samples to the synchronous watch view"
     )]
     fn translated_clocks_preserve_age_origins_and_raw_recovery_reason() {
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         let age = WatchAge {
             elapsed_base: Duration::from_secs(65),
             observed_at: now,

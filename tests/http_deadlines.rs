@@ -135,7 +135,6 @@ async fn embeddings_deadline_bounds_headers_empty_partial_and_error_bodies() {
 
 #[tokio::test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Uses the paused Tokio clock to check model stream deadline and retained text"
 )]
@@ -158,7 +157,7 @@ async fn stream_timeout_retains_partial_text_and_public_model_events() {
             let watchdog =
                 crate::test_watchdog::deadline::Deadline::new("client observes partial delta");
             tokio::time::pause();
-            let at = tokio::time::Instant::now();
+            let at = crate::test_clock::tokio_now();
             let response = tokio::spawn(async move {
                 client
                     .response(
@@ -179,7 +178,7 @@ async fn stream_timeout_retains_partial_text_and_public_model_events() {
                 }
             };
             assert_eq!(observed, event);
-            assert_eq!(tokio::time::Instant::now(), at);
+            assert_eq!(crate::test_clock::tokio_now(), at);
             tokio::time::advance(std::time::Duration::from_millis(500)).await;
             let failure = response.await.unwrap().unwrap_err();
             tokio::time::resume();

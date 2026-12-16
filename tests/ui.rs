@@ -3837,7 +3837,6 @@ fn saved_thread_recovery_status_shows_message_without_serialized_error_fields() 
 
 #[test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies saved activity timestamps to the recovery UI fixture"
 )]
@@ -3854,7 +3853,7 @@ fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run(
         thread_id: "current-thread".into(),
         generation,
         epoch: 1,
-        observed_at: std::time::Instant::now(),
+        observed_at: crate::test_clock::std_now(),
         snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
             shellboy::shared::content_filter::ContentFilterFacts,
         > {
@@ -3917,7 +3916,6 @@ fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run(
 
 #[test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies saved activity timestamps to the recovery UI fixture"
 )]
@@ -3931,7 +3929,7 @@ fn stopped_recovery_keeps_the_original_reason_and_requires_a_new_explicit_choice
         thread_id: "thread".into(),
         generation: ui.view().generation,
         epoch: 1,
-        observed_at: std::time::Instant::now(),
+        observed_at: crate::test_clock::std_now(),
         snapshot: shellboy_tui::activity_model::ActivitySnapshot::<
             shellboy::shared::content_filter::ContentFilterFacts,
         > {

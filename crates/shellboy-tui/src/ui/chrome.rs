@@ -496,7 +496,6 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies footer layout and snapshot timestamps as fixture data"
     )]
@@ -544,7 +543,7 @@ mod tests {
                     let activity = ui.animation.spans_localized(
                         ui.view().footer_phase(),
                         ratatui::style::Style::default(),
-                        std::time::Instant::now(),
+                        crate::test_clock::std_now(),
                         language,
                     );
                     let context = Some(ContextBar {
@@ -1201,7 +1200,6 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies footer layout and snapshot timestamps as fixture data"
     )]
@@ -1213,7 +1211,7 @@ mod tests {
                 thread_id: "t".into(),
                 generation: ui.view().generation,
                 epoch: 1,
-                observed_at: std::time::Instant::now(),
+                observed_at: crate::test_clock::std_now(),
                 snapshot: crate::activity_model::ActivitySnapshot::<
                     crate::ui::test_host::FilterFacts,
                 > {
@@ -1234,7 +1232,6 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies footer layout and snapshot timestamps as fixture data"
     )]
@@ -1248,7 +1245,7 @@ mod tests {
             thread_id: "thread".into(),
             generation: ui.view().generation,
             epoch: 1,
-            observed_at: std::time::Instant::now(),
+            observed_at: crate::test_clock::std_now(),
             snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: ActivityPhase::Recovery,
                 ..Default::default()
@@ -1367,7 +1364,6 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies footer layout and snapshot timestamps as fixture data"
     )]
@@ -1384,7 +1380,7 @@ mod tests {
             thread_id: "t".into(),
             generation: ui.view().generation,
             epoch: 1,
-            observed_at: std::time::Instant::now(),
+            observed_at: crate::test_clock::std_now(),
             snapshot: crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
                 phase: ActivityPhase::Running,
                 turn_in_progress: true,

@@ -300,7 +300,6 @@ async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies the UI observation timestamp for the preview scope and instance fence"
 )]
@@ -313,7 +312,7 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
     assert!(hidden.record(0, "hidden answer", false));
     assert!(selected.record(0, "synthetic reasoning", true));
     assert!(selected.record(19, "visible answer", false));
-    selected.received(std::time::Instant::now());
+    selected.received(crate::test_clock::std_now());
     let page = shellboy_tui::selected_events::wait_scoped::<crate::tui_terminal::Native>(
         data_dir,
         instance,

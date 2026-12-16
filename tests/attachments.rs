@@ -13,7 +13,6 @@ use std::{path::PathBuf, time::Duration};
     clippy::disallowed_types,
     reason = "Supplies the product deadline on the explicitly paused clock after worker-entry synchronization"
 )]
-use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -539,7 +538,6 @@ async fn per_file_failure_continues_conversation_and_zero_cache_does_not_reject(
 }
 #[tokio::test]
 #[allow(
-    clippy::disallowed_methods,
     clippy::disallowed_types,
     reason = "Supplies the product deadline on the explicitly paused clock after worker-entry synchronization"
 )]
@@ -550,7 +548,7 @@ async fn timeout_keeps_real_blocking_worker_occupied_until_exit() {
     let w = worker.clone();
     let task = tokio::spawn(async move {
         w.execute(
-            Instant::now() + Duration::from_secs(3600),
+            crate::test_clock::tokio_now() + Duration::from_secs(3600),
             CancellationToken::new(),
             move || {
                 entered.send(()).unwrap();
@@ -567,7 +565,7 @@ async fn timeout_keeps_real_blocking_worker_occupied_until_exit() {
     assert!(error.message.contains("timed out"));
     assert_eq!(worker.available(), 0);
     let next = worker.execute(
-        Instant::now() + Duration::from_millis(20),
+        crate::test_clock::tokio_now() + Duration::from_millis(20),
         CancellationToken::new(),
         || Ok(1),
     );

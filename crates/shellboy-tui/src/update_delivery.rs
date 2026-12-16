@@ -152,7 +152,6 @@ mod tests {
 
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies the output marker timestamp carried as data under delivery pressure"
     )]
@@ -167,7 +166,7 @@ mod tests {
                         thread_id: "t".into(),
                         generation: 1,
                         revision,
-                        markers: vec![("e".into(), std::time::Instant::now())]
+                        markers: vec![("e".into(), crate::test_clock::std_now())]
                     })
                     .is_none()
             );

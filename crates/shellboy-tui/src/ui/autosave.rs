@@ -179,7 +179,6 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Drives an explicit frame to apply dirty draft accounting; no wait or real-time bound"
     )]
@@ -210,7 +209,7 @@ mod tests {
         assert!(ui.save_requests().is_empty());
         assert!(!ui.autosave.pending());
         for _ in 0..1000 {
-            ui.animation_tick(Instant::now());
+            ui.animation_tick(crate::test_clock::std_now());
         }
         assert!(
             !ui.autosave.pending(),

@@ -674,14 +674,13 @@ mod tests {
     }
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies the observed timestamp for the live/held input focus fixture"
     )]
     fn cycle_crosses_live_then_held_and_popup_has_input_ownership() {
         use crate::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
         let mut ui = ui();
-        let at = Instant::now();
+        let at = crate::test_clock::std_now();
         let rows = ["one", "two"]
             .into_iter()
             .map(|id| LiveWorkRow {

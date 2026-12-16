@@ -142,12 +142,7 @@ mod refresh_scope_tests {
     fn changed_bursts_share_one_start_deadline_and_switch_resets_it() {
         let mut selected = Selection::default();
         selected.select_thread("t".into(), 1);
-        #[allow(
-            clippy::disallowed_methods,
-            clippy::disallowed_types,
-            reason = "Seeds refresh scheduling; the fixture supplies both boundary samples explicitly"
-        )]
-        let start = tokio::time::Instant::now();
+        let start = crate::test_clock::tokio_now();
         assert!(selected.refresh_ready("t", start));
         selected.refresh_started("t", start);
         for _ in 0..100 {

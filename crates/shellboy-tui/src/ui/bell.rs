@@ -42,7 +42,6 @@ mod tests {
     use super::*;
     #[test]
     #[allow(
-        clippy::disallowed_methods,
         clippy::disallowed_types,
         reason = "Supplies the render sample to a synchronous terminal bell fixture"
     )]
@@ -66,7 +65,7 @@ mod tests {
             Rc::new(RefCell::new(LinkSnapshot::default())),
         );
         let mut bell = Bell::default();
-        let now = Instant::now();
+        let now = crate::test_clock::std_now();
         bell.flush(&mut backend, now).unwrap();
         assert!(bytes.borrow().is_empty(), "startup must remain silent");
         bell.request(true, now);
