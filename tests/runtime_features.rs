@@ -3269,7 +3269,21 @@ async fn headless_cli_discovers_recovery_wait_retries_and_stops_without_automati
                 let ended = headless_wait(&data, json!({"type":"run_ended","run_id":run}), "satisfied").await;
                 assert_eq!(ended["state"], "completed");
             } else {
+                let mut cursor = headless_output_cursor(&data, &thread).await;
                 headless_cli(&data, &["run", "stop", "--run", run]).await;
+                // RunEnded can return recovery_wait while Stop drains the old Turn.
+                // Observe the committed Run before checking the public Wait result.
+                loop {
+                    let state: String = headless_db(&data).query_row(
+                        "SELECT state FROM run WHERE id=?1", [run], |row| row.get(0),
+                    ).unwrap();
+                    if state == "stopped" { break; }
+                    let page = headless_cli(&data, &[
+                        "events", "wait", "--thread", &thread, "--timeout-ms", "30000", "--change-cursor", &cursor,
+                    ]).await;
+                    assert_eq!(page["status"], "changed", "{page}");
+                    cursor = page["change_cursor"].as_str().unwrap().to_owned();
+                }
                 let ended = headless_wait(&data, json!({"type":"run_ended","run_id":run}), "satisfied").await;
                 assert_eq!(ended["state"], "stopped");
             }

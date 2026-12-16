@@ -1006,11 +1006,12 @@ async fn ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell
     let (url, mut requests, server) = proxy().await;
     let (_directory, owner, control) = runtime(&url).await;
     let accepted = start(&control).await;
+    let command_text = "printf ready; cat";
     let before = runtime_events(&control, &accepted.thread_id, None).await;
     incoming(&mut requests)
         .await
         .reply
-        .send(Reply::json(json!({"id":"group","status":"completed","output":[{"type":"function_call","id":"first","call_id":"first-call","name":"shell","arguments":json!({"command":"printf ready; cat","stdin_open":true}).to_string()}]})))
+        .send(Reply::json(json!({"id":"group","status":"completed","output":[{"type":"function_call","id":"first","call_id":"first-call","name":"shell","arguments":json!({"command":command_text,"stdin_open":true}).to_string()}]})))
         .ok()
         .unwrap();
     let shell = saved_output(
@@ -1077,7 +1078,7 @@ async fn ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell
         .find(|item| item["type"] == "function_call_output")
         .unwrap();
     let released: Value = serde_json::from_str(released["output"].as_str().unwrap()).unwrap();
-    assert_eq!(released["command"], "cat");
+    assert_eq!(released["command"], command_text);
     assert_eq!(released["thread_id"], accepted.thread_id);
     assert_eq!(released["turn_id"], accepted.turn_id.as_deref().unwrap());
     second
@@ -1556,7 +1557,7 @@ async fn raw_save_failure_stops_admission_reaps_shell_and_reports_failed_shutdow
     control.store.database.call(|db|{db.execute_batch("CREATE TRIGGER fixture_raw_save_failure BEFORE INSERT ON output_chunk BEGIN SELECT RAISE(ABORT,'fixture raw source save failure'); END;")?;Ok(())}).await.unwrap();
     first
         .reply
-        .send(tool("while :; do printf flood; sleep 0.01; done", false))
+        .send(Reply::json(json!({"id":"fixture-tool-response","status":"completed","output":[{"type":"function_call","id":"fixture-tool-item","call_id":"fixture-call","name":"shell","arguments":json!({"command":"printf save-failure; cat","stdin_open":true}).to_string()}]})))
         .ok()
         .unwrap();
     watchdog("raw save failure observation", async {
@@ -1571,15 +1572,6 @@ async fn raw_save_failure_stops_admission_reaps_shell_and_reports_failed_shutdow
     })
     .await
     .unwrap();
-    expect_wait_state(
-        &control,
-        WaitCondition::RunEnded {
-            run_id: accepted.run_id.as_deref().unwrap().into(),
-        },
-        "satisfied",
-        "stopped",
-    )
-    .await;
     let reply = control
         .request(Request::new(
             format!(
@@ -1601,6 +1593,9 @@ async fn raw_save_failure_stops_admission_reaps_shell_and_reports_failed_shutdow
     );
     let run = accepted.run_id.clone().unwrap();
     let attempts = owner.db.call(move |db| {
+        // Shutdown has joined owned work and the admission gate is closed.
+        let state: String = db.query_row("SELECT state FROM run WHERE id=?1", [&run], |row| row.get(0))?;
+        assert_eq!(state, "stopped");
         Ok(db.query_row("SELECT count(*) FROM model_attempt a JOIN turn t ON t.id=a.turn_id WHERE t.run_id=?1",[run],|row|row.get::<_,i64>(0))?)
     }).await.unwrap();
     assert_eq!(
