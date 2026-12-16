@@ -810,30 +810,67 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
     assert_eq!(cancelled["prerequisite"]["state"], "running");
     assert!(cancelled["prerequisite"].get("exit_code").is_none());
     next.reply.send((200,json!({"id":"answer","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"tools returned"}]}]}))).unwrap();
-    // Reload the same saved nodes through the frontend, including DB source correlation.
-    crate::test_watchdog::wait_for_condition(
-        "multiple calls keep source order numbers commands background and cancel reasons",
-        async || {
-            while let Ok(update) = incoming.try_recv() {
-                ui.apply(update);
-                deliver(&sender, ui.take_deferred_actions());
-            }
-            if ordered_tool_group_visible(ui.view().nodes()) {
-                return Some(());
-            }
-            deliver(
-                &sender,
-                vec![UiAction::LoadHistory {
-                    thread_id: thread.clone(),
-                    generation: ui.view().generation,
-                    before_cursor: None,
-                }],
-            );
-            None
-        },
+    // Wait for the exact Turn behind the backgrounded execution before requesting
+    // History. One read can then include all three canonical results.
+    let id = running["execution_id"].as_str().unwrap().to_owned();
+    let turn_id = control
+        .store
+        .database
+        .call(move |db| {
+            Ok(db.query_row(
+                "SELECT turn_id FROM shell_execution WHERE id=?1",
+                [id],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    use shellboy::protocol::{Command, Request as CoreRequest, WaitArgs, WaitCondition};
+    let saved = crate::test_watchdog::watchdog(
+        "saved tool group Turn ends",
+        control.request(CoreRequest::new(
+            format!(
+                "{}:{}",
+                control.store.operation_epoch.current(),
+                uuid::Uuid::new_v4()
+            ),
+            Command::Wait(WaitArgs {
+                conditions: vec![WaitCondition::TurnCompleted { turn_id }],
+                settlement_cursor: None,
+                timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
+            }),
+        )),
     )
     .await
     .unwrap();
+    assert!(saved.ok, "{:?}", saved.error);
+    let saved = saved.result.unwrap();
+    assert_eq!(saved["status"], "satisfied", "{saved}");
+    assert_eq!(
+        saved["snapshot"]["conditions"][0]["state"], "completed",
+        "{saved}"
+    );
+    deliver(
+        &sender,
+        vec![UiAction::LoadHistory {
+            thread_id: thread.clone(),
+            generation: ui.view().generation,
+            before_cursor: None,
+        }],
+    );
+    if !ordered_tool_group_visible(ui.view().nodes()) {
+        crate::test_watchdog::receive_until(
+            "saved ordered tool group in History",
+            &incoming,
+            crate::test_watchdog::WATCHDOG,
+            |update| {
+                ui.apply(update);
+                deliver(&sender, ui.take_deferred_actions());
+                ordered_tool_group_visible(ui.view().nodes()).then_some(())
+            },
+        )
+        .await;
+    }
     // A held prefix of this real history page can contain both released
     // results but not the final cancellation result. RefreshTools observes the
     // latest call facts without changing that prefix's canonical membership.
