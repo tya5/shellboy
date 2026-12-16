@@ -7,11 +7,7 @@ use fixture::{
     terminal_sse,
 };
 use serde_json::{Value, json};
-use shellboy::{
-    app::DataOwner,
-    control::{Control, EngineEvent},
-    protocol::*,
-};
+use shellboy::{app::DataOwner, control::Control, protocol::*};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn transient_http_errors_retry_consumed_error_bodies_with_bounded_backoff() {
