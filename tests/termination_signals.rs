@@ -687,13 +687,13 @@ async fn actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_
         let started = Instant::now();
         drop(fixture.owner.terminal.take());
         let _ = fixture.owner.exited().await;
-        fixture.wait_listener_closed().await;
         crate::test_watchdog::observe_process_disappearance([
             crate::test_watchdog::NativeAbsence::Process(owner),
             crate::test_watchdog::NativeAbsence::Group(native),
         ])
         .await
         .unwrap();
+        assert!(!fixture.root.path().join("data/endpoint.json").exists());
         // The wrapper's wait status is not the child owner's status: HUP can
         // terminate it first. Durable cleanup and real process disappearance
         // establish successful owner shutdown independently.
@@ -707,11 +707,6 @@ async fn actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_
         assert!(
             !log.contains("signal_force") && !log.contains("signal_deadline"),
             "{wrapper}\n{log}"
-        );
-        assert!(
-            unsafe { libc::kill(-native, 0) } < 0
-                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH),
-            "{wrapper}: owned native process group remains"
         );
         fixture.owner.native_group = None;
     }
