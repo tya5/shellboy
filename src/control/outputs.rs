@@ -27,25 +27,19 @@ impl Batch {
             return Ok(result);
         }
         let mut stmt = db.prepare(
-            "SELECT s.attachment_id, a.absolute_path
-             FROM attachment_selection s INDEXED BY attachment_page_order
-             CROSS JOIN attachment_ref a ON a.id=s.attachment_id
-             WHERE s.thread_id=?1 ORDER BY s.selected_order,s.attachment_id LIMIT ?2",
+            "SELECT a.id FROM json_each(?1) p
+             CROSS JOIN attachment_ref a INDEXED BY attachment_ref_path ON a.absolute_path=p.value
+             CROSS JOIN attachment_selection s ON s.thread_id=?2 AND s.attachment_id=a.id
+             LIMIT ?3",
         )?;
+        let paths = serde_json::to_string(paths).expect("paths serialize");
         for thread in audience {
             let rows = stmt.query_map(
-                rusqlite::params![thread, (MAX_EVENT_CHANGES + 1) as i64],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                rusqlite::params![paths, thread, (MAX_EVENT_CHANGES + 1) as i64],
+                |row| row.get(0),
             )?;
-            for (index, row) in rows.enumerate() {
-                if index == MAX_EVENT_CHANGES {
-                    result.lose(&thread);
-                    break;
-                }
-                let (id, path) = row?;
-                if paths.contains(&path) {
-                    result.attachment(&thread, id);
-                }
+            for id in rows {
+                result.attachment(&thread, id?);
             }
         }
         Ok(result)
@@ -99,16 +93,6 @@ impl Batch {
                 ..Keys::default()
             };
         }
-    }
-
-    pub(crate) fn lose(&mut self, thread: &str) {
-        self.0.insert(
-            thread.into(),
-            Keys {
-                lost: true,
-                ..Keys::default()
-            },
-        );
     }
 
     pub(super) fn threads(&self) -> impl Iterator<Item = &str> {
