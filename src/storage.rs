@@ -3042,7 +3042,6 @@ mod checkpoint_tests {
             db.shutdown().await.unwrap();
         }
     }
-
 }
 
 #[cfg(test)]
