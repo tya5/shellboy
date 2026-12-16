@@ -1160,11 +1160,13 @@ Use the existing list/detail commands for rows outside the promised prefix.
 Threads. Apply artifact entries by key, then order by descending update time
 and ID and trim to the row limit. An entering boundary row is included.
 When present, `artifacts_truncated` updates the artifact window marker.
-For attachments, apply changes by key and order by selection order then ID.
-Keep the prefix admitted by the same content and row limits and update its
-`attachment_window` marker. Changed keys outside the displayed prefix still
-carry their saved after-images; unchanged rows newly in the prefix are supplied
-by the commit. Attachment removals are true selection tombstones. Deselection is represented by the saved row with
+For attachments, apply changes by key: insert or replace an upsert marked
+`in_prefix: true`; discard that key from the displayed prefix for an upsert
+marked `in_prefix: false` or a tombstone. An out-of-prefix upsert is still a
+saved after-image, not a deletion. Order by selection order then ID, trim to
+`attachment_prefix_len`, and update the `attachment_window` marker. The owner
+carries newly entering unchanged rows, so the client need not recompute encoded
+sizes or fetch other rows. Attachment removals are true selection tombstones. Deselection is represented by the saved row with
 `selected: false`, not by a tombstone. A row displaced by the prefix boundary
 is not deleted. Live path checks remain in the enriched detail read.
 

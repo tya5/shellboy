@@ -2028,6 +2028,8 @@ mod cancel_tests {
         let delta = &page["changes"][0]["outputs"]["attachments"][0];
         assert_eq!(delta["kind"], "upsert", "{page}");
         assert_eq!(delta["item"]["selected"], false);
+        assert_eq!(delta["in_prefix"], true);
+        assert_eq!(page["changes"][0]["outputs"]["attachment_prefix_len"], 1);
         cursor = page["change_cursor"].clone();
         let file = root.path().join("rewound-output.txt");
         std::fs::write(&file, "rewound").unwrap();
