@@ -1,3 +1,4 @@
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(unix)]
 
 use fs2::FileExt;

@@ -1,3 +1,4 @@
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #![cfg(unix)]
 //! Real owner binary, PTY and native shell; all requests stay on loopback.
 use serde_json::{Value, json};
@@ -818,13 +819,11 @@ async fn term_and_hup_stop_native_shell_and_save_results_before_success_exit() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn closing_real_pty_master_does_not_abandon_owner_cleanup() {
     let mut fixture = Fixture::running().await;
-    let started = Instant::now();
     drop(fixture.owner.terminal.take());
     let status = fixture.owner.exited().await;
     assert!(
         status.success(),
-        "PTY loss: {status}, elapsed {:?}\n{}",
-        started.elapsed(),
+        "PTY loss: {status}\n{}",
         fixture.shutdown_diagnostic()
     );
     fixture.assert_graceful();

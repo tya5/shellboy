@@ -1,3 +1,4 @@
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 //! Real process death and durable fault fixtures; no provider or default data.
 use rusqlite::params;
 use serde_json::{Value, json};

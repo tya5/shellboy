@@ -1,3 +1,8 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "#703 existing non-test example uses real timing"
+)]
 //! Run against separate control and candidate release builds on a disposable DB.
 use shellboy::storage::{DbWorker, StorageError};
 use std::time::Instant;
