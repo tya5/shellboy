@@ -431,7 +431,7 @@ fn crash_owner_process_child() {
             .await
             .unwrap();
         tokio::spawn(control.serve(receive));
-        std::fs::write(root.join("owner-ready"), b"ready").unwrap();
+        println!("crash-owner-ready");
         std::future::pending::<()>().await;
     });
 }
@@ -496,7 +496,7 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
         ])
         .env("SHELLBOY_CRASH_FIXTURE_ROOT", root.path())
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())
         .process_group(0)
         .spawn()
@@ -506,16 +506,7 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
         shell_group: None,
         active: true,
     };
-    crate::test_watchdog::wait_for_condition("tests/tool_group_crash_recovery.rs: sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pairs", async || {
-if !root.path().join("owner-ready").exists() {
-            assert!(
-                killed.child.try_wait().unwrap().is_none(),
-                "owner child exited before ready"
-            );
-             None } else { Some(()) }
-})
-    .await
-    .expect("owner subprocess startup watchdog");
+    child_frame(&mut killed.child, "crash-owner-ready".into()).await;
     let directory = root.path().join("data");
     let response = shellboy::ipc::call(
         &directory,
@@ -807,6 +798,25 @@ fn spawn_shutdown_victim(command: &mut std::process::Command) -> ShutdownVictim 
     }
 }
 
+async fn child_frame(child: &mut std::process::Child, frame: String) {
+    let stdout = child.stdout.take().unwrap();
+    test_watchdog::watchdog(
+        "owned child reaches fixture boundary",
+        tokio::task::spawn_blocking(move || {
+            use std::io::BufRead;
+            assert!(
+                std::io::BufReader::new(stdout)
+                    .lines()
+                    .any(|line| line.unwrap() == frame),
+                "child exited before {frame}"
+            );
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+}
+
 fn release_contained(victim: &mut ShutdownVictim) {
     std::io::Write::write_all(&mut victim.child.stdin.take().unwrap(), &[1]).unwrap();
 }
@@ -946,23 +956,11 @@ async fn forced_shutdown_boundaries_preserve_facts_and_recover_without_duplicate
             .env("SHELLBOY_SHUTDOWN_CRASH_PHASE", phase);
         let mut victim = spawn_shutdown_victim(&mut command);
         release_contained(&mut victim);
-        let stdout = victim.child.stdout.take().unwrap();
-        let frame = format!("shutdown-boundary-ready:{phase}");
-        test_watchdog::watchdog(
-            "child reaches named persisted shutdown boundary",
-            tokio::task::spawn_blocking(move || {
-                use std::io::BufRead;
-                assert!(
-                    std::io::BufReader::new(stdout)
-                        .lines()
-                        .any(|line| line.unwrap() == frame),
-                    "child exited before {frame}"
-                );
-            }),
+        child_frame(
+            &mut victim.child,
+            format!("shutdown-boundary-ready:{phase}"),
         )
-        .await
-        .unwrap()
-        .unwrap();
+        .await;
         let before = {
             let db = rusqlite::Connection::open_with_flags(
                 root.path().join("data/shellboy.db"),
