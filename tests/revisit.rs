@@ -643,7 +643,6 @@ async fn recovery_wait_hands_waiting_messages_to_the_ordinary_recovery_rules() {
         "recovery_wait",
     )
     .await;
-    let control = f.control.clone();
     assert_eq!(
         receipt(&f.control, &waiting.message_id).await,
         (
