@@ -248,7 +248,7 @@ mod tests {
             decoder.feed(fragment);
         }
         assert_eq!(
-            decoder.events.pop_front(),
+            decoder.pop_event(),
             Some(Event::Paste("\u{fffd}\x1b[?1u\x1b[11;2R".into()))
         );
         assert_eq!(decoder.keyboard, Capability::Unmeasured);
@@ -270,22 +270,16 @@ mod tests {
         let mut decoder = Decoder::default();
         decoder.feed(b"\x1b");
         decoder.finish_escape();
-        assert_eq!(
-            decoder.events.pop_front(),
-            Some(Event::Key(KeyCode::Esc.into()))
-        );
+        assert_eq!(decoder.pop_event(), Some(Event::Key(KeyCode::Esc.into())));
         decoder.feed(b"\x1bx\x1b[A");
         assert_eq!(
-            decoder.events.pop_front(),
+            decoder.pop_event(),
             Some(Event::Key(KeyEvent::new(
                 KeyCode::Char('x'),
                 KeyModifiers::ALT
             )))
         );
-        assert_eq!(
-            decoder.events.pop_front(),
-            Some(Event::Key(KeyCode::Up.into()))
-        );
+        assert_eq!(decoder.pop_event(), Some(Event::Key(KeyCode::Up.into())));
     }
     #[test]
     fn shifted_f3_is_not_a_cursor_report() {
@@ -293,7 +287,7 @@ mod tests {
         decoder.queries(true);
         decoder.feed(b"\x1b[1;2R");
         assert_eq!(
-            decoder.events.pop_front(),
+            decoder.pop_event(),
             Some(Event::Key(KeyEvent::new(
                 KeyCode::F(3),
                 KeyModifiers::SHIFT

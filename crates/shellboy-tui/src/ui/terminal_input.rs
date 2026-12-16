@@ -1,4 +1,5 @@
 //! One input owner: terminal replies are separated before ordinary key decoding.
+#[cfg(unix)]
 use crate::input_decoder::{Capability, Decoder};
 use crossterm::event::Event;
 use std::{io, time::Duration};
@@ -86,6 +87,7 @@ fn wait_readable(fd: std::os::fd::RawFd, timeout: Duration) -> io::Result<bool> 
 }
 
 pub(super) struct Input {
+    #[cfg(unix)]
     pub decoder: Decoder,
     #[cfg(unix)]
     tty: std::fs::File,
@@ -113,6 +115,7 @@ impl Input {
             }
         };
         Ok(Self {
+            #[cfg(unix)]
             decoder: Decoder::default(),
             #[cfg(unix)]
             tty,
@@ -120,6 +123,7 @@ impl Input {
         })
     }
     pub fn poll(&mut self, timeout: Duration) -> io::Result<Option<Event>> {
+        #[cfg(unix)]
         if let Some(event) = self.decoder.pop_event() {
             return Ok(Some(event));
         }
@@ -157,8 +161,10 @@ impl Input {
             } else {
                 self.decoder.finish_escape();
             }
+            Ok(self.decoder.pop_event())
         }
-        Ok(self.decoder.pop_event())
+        #[cfg(windows)]
+        Ok(None)
     }
 }
 
@@ -172,17 +178,18 @@ pub struct SessionInput {
 }
 impl SessionInput {
     pub fn new(width: Option<u8>, keyboard_enabled: bool) -> io::Result<Self> {
-        #[cfg_attr(windows, allow(unused_mut))]
-        let mut input = Input::new()?;
+        let input = Input::new()?;
         #[cfg(unix)]
-        {
+        let input = {
+            let mut input = input;
             use std::io::Write;
             let (cols, rows) = input.size;
             let queries = input.decoder.queries(cols >= 5 && rows >= 11);
             let mut output = io::stdout();
             output.write_all(queries)?;
             output.flush()?;
-        }
+            input
+        };
         Ok(Self {
             input,
             keyboard_enabled,
@@ -208,26 +215,31 @@ impl SessionInput {
         record_width: impl FnOnce(u8),
     ) -> io::Result<Option<Event>> {
         let event = self.input.poll(timeout)?;
-        if self.input.decoder.keyboard == Capability::Measured(true) && !self.keyboard_enabled {
-            match guard.push_keyboard_enhancement() {
-                Ok(()) => {
-                    self.keyboard_enabled = true;
-                    self.changed = true;
-                }
-                Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
-                Err(e) => return Err(e),
-            }
-        }
-        if let Capability::Measured(width) = self.input.decoder.width
-            && self.measured_width != Some(width)
+        #[cfg(windows)]
+        let _ = (guard, record_width);
+        #[cfg(unix)]
         {
-            self.measured_width = Some(width);
-            self.changed |= self.width_observation != Some(width);
-            self.width_observation = Some(width);
-            crate::text_width::set_process_terminal_width(Some(width));
-            record_width(width);
-            if let Some(observer) = &mut self.observer {
-                observer(width);
+            if self.input.decoder.keyboard == Capability::Measured(true) && !self.keyboard_enabled {
+                match guard.push_keyboard_enhancement() {
+                    Ok(()) => {
+                        self.keyboard_enabled = true;
+                        self.changed = true;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            if let Capability::Measured(width) = self.input.decoder.width
+                && self.measured_width != Some(width)
+            {
+                self.measured_width = Some(width);
+                self.changed |= self.width_observation != Some(width);
+                self.width_observation = Some(width);
+                crate::text_width::set_process_terminal_width(Some(width));
+                record_width(width);
+                if let Some(observer) = &mut self.observer {
+                    observer(width);
+                }
             }
         }
         Ok(event)
@@ -235,13 +247,11 @@ impl SessionInput {
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    #[cfg(unix)]
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    #[cfg(unix)]
     #[test]
     fn readiness_distinguishes_input_idle_and_eof() {
         use std::{
@@ -273,7 +283,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn queued_escape_events_are_delivered_before_a_terminal_read_error() {
         use std::os::fd::FromRawFd;

@@ -3,8 +3,6 @@ disallowed-methods = [
     { path = "std::net::TcpStream::set_write_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
     { path = "std::net::UdpSocket::set_read_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
     { path = "std::net::UdpSocket::set_write_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
-    { path = "std::os::unix::net::UnixStream::set_read_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
-    { path = "std::os::unix::net::UnixStream::set_write_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
     { path = "std::sync::Condvar::wait_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
     { path = "std::sync::Condvar::wait_timeout_while", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
     { path = "std::sync::mpsc::Receiver::recv_deadline", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
