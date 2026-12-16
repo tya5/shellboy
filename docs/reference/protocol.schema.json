@@ -958,6 +958,9 @@
       "oneOf": [
         {
           "properties": {
+            "in_prefix": {
+              "type": "boolean"
+            },
             "item": {
               "$ref": "#/definitions/SavedOutputAttachment"
             },
@@ -968,7 +971,8 @@
           },
           "required": [
             "kind",
-            "item"
+            "item",
+            "in_prefix"
           ],
           "type": "object"
         },
@@ -12040,6 +12044,14 @@
             "artifacts_truncated": {
               "type": [
                 "boolean",
+                "null"
+              ]
+            },
+            "attachment_prefix_len": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             },
