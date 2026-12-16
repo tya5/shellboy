@@ -3,8 +3,12 @@ use crate::protocol::MAX_EVENT_CHANGES;
 use rusqlite::Connection;
 use shellboy_protocol::outputs_reply::{
     ArtifactOutputChange, AttachmentOutputChange, OUTPUTS_WINDOW_LIMIT, OutputsChange,
+    OutputsPrefix,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+// The other half covers the bounded artifact rows and response envelope.
+pub(super) const BASELINE_ATTACHMENT_BYTES: usize = crate::protocol::MAX_FRAME_BYTES / 2;
 
 #[derive(Clone, Debug, Default)]
 struct Keys {
@@ -99,13 +103,18 @@ impl Batch {
         self.0.keys().map(String::as_str)
     }
 
-    pub(super) fn offer(&self, db: &Connection, thread: &str) -> Option<OutputsChange> {
+    pub(super) fn offer(
+        &self,
+        db: &Connection,
+        thread: &str,
+        remaining: usize,
+    ) -> Option<OutputsChange> {
         let keys = self.0.get(thread)?;
-        Some(project(db, thread, keys).unwrap_or(OutputsChange::Lost))
+        Some(project(db, thread, keys, remaining).unwrap_or(OutputsChange::Lost))
     }
 }
 
-fn project(db: &Connection, thread: &str, keys: &Keys) -> Option<OutputsChange> {
+fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Option<OutputsChange> {
     if keys.lost {
         return None;
     }
@@ -115,20 +124,6 @@ fn project(db: &Connection, thread: &str, keys: &Keys) -> Option<OutputsChange> 
             Some(item) => ArtifactOutputChange::Upsert { item },
             None => ArtifactOutputChange::Remove {
                 artifact_id: id.clone(),
-            },
-        });
-    }
-    let mut exact = crate::attachments::output_items(db, thread, &keys.attachments)
-        .ok()?
-        .into_iter()
-        .map(|item| (item.row.attachment_id.clone(), item))
-        .collect::<BTreeMap<_, _>>();
-    let mut attachments = Vec::new();
-    for id in &keys.attachments {
-        attachments.push(match exact.remove(id) {
-            Some(item) => AttachmentOutputChange::Upsert { item },
-            None => AttachmentOutputChange::Remove {
-                attachment_id: id.clone(),
             },
         });
     }
@@ -143,27 +138,41 @@ fn project(db: &Connection, thread: &str, keys: &Keys) -> Option<OutputsChange> 
                 .then_some(ArtifactOutputChange::Upsert { item })
         }));
     }
-    let removed = attachments
-        .iter()
-        .filter(|change| matches!(change, AttachmentOutputChange::Remove { .. }))
-        .count();
-    if removed != 0 {
-        let rows = crate::attachments::outputs_window(db, thread, OUTPUTS_WINDOW_LIMIT).ok()?;
-        // If all rows fit before the removals, the reader already has every
-        // unchanged survivor. A shortened window can still need refill when
-        // the removal batch was large enough to expose previously hidden rows.
-        let start = if rows.len() + removed > OUTPUTS_WINDOW_LIMIT as usize {
-            rows.len().saturating_sub(removed)
-        } else {
-            rows.len()
-        };
-        attachments.extend(rows.into_iter().skip(start).filter_map(|item| {
-            (!keys.attachments.contains(&item.row.attachment_id))
-                .then_some(AttachmentOutputChange::Upsert { item })
-        }));
-    }
+    let mut attachments = Vec::new();
+    let attachment_window = if keys.attachments.is_empty() {
+        None
+    } else {
+        // Changes to availability or selection can change the encoded cut,
+        // even with stable sort keys. Carry the same ordered prefix as the
+        // baseline rather than infer its old byte boundary.
+        let payload_budget = remaining.min(BASELINE_ATTACHMENT_BYTES);
+        let (rows, state) =
+            crate::attachments::outputs_window(db, thread, OUTPUTS_WINDOW_LIMIT, payload_budget)
+                .ok()?;
+        if payload_budget < BASELINE_ATTACHMENT_BYTES
+            && matches!(
+                state,
+                OutputsPrefix::ByteLimit | OutputsPrefix::FirstRowTooLarge
+            )
+        {
+            return None;
+        }
+        for id in &keys.attachments {
+            if !crate::attachments::output_selection_exists(db, thread, id).ok()? {
+                attachments.push(AttachmentOutputChange::Remove {
+                    attachment_id: id.clone(),
+                });
+            }
+        }
+        attachments.extend(
+            rows.into_iter()
+                .map(|item| AttachmentOutputChange::Upsert { item }),
+        );
+        Some(state)
+    };
     Some(OutputsChange::Complete {
         artifacts,
         attachments,
+        attachment_window,
     })
 }

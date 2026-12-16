@@ -899,7 +899,7 @@ impl ChangeClock {
                     .map_or(0, |fact| fact.latest);
                 let readers = self.wakes.outputs_audience(thread, previous);
                 let image = (!readers.is_empty() && remaining != 0)
-                    .then(|| batch.offer(db, thread))
+                    .then(|| batch.offer(db, thread, remaining))
                     .flatten()
                     .and_then(|image| {
                         use shellboy_protocol::outputs_reply::OutputsChange;

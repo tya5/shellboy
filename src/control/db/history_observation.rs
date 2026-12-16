@@ -342,15 +342,26 @@ impl Store {
                         if !available {
                             return Err(error(ErrorCode::ThreadNotFound, "Thread is unavailable"));
                         }
-                        let artifacts =
-                            crate::artifacts::outputs_window(db, &thread, OUTPUTS_WINDOW_LIMIT)?;
-                        let attachments =
-                            crate::attachments::outputs_window(db, &thread, OUTPUTS_WINDOW_LIMIT)?;
+                        let mut artifacts = crate::artifacts::outputs_window(
+                            db,
+                            &thread,
+                            OUTPUTS_WINDOW_LIMIT + 1,
+                        )?;
+                        let artifacts_truncated = artifacts.len() > OUTPUTS_WINDOW_LIMIT as usize;
+                        artifacts.truncate(OUTPUTS_WINDOW_LIMIT as usize);
+                        let (attachments, attachment_window) = crate::attachments::outputs_window(
+                            db,
+                            &thread,
+                            OUTPUTS_WINDOW_LIMIT,
+                            crate::control::outputs::BASELINE_ATTACHMENT_BYTES,
+                        )?;
                         db.execute_batch("COMMIT").map_err(sql_error)?;
                         Ok(OutputsWindow {
                             thread_id: thread,
                             artifacts,
+                            artifacts_truncated,
                             attachments,
+                            attachment_window,
                             change_cursor: cursor,
                         })
                     },

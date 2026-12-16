@@ -40,8 +40,19 @@ pub enum OutputsChange {
     Complete {
         artifacts: Vec<ArtifactOutputChange>,
         attachments: Vec<AttachmentOutputChange>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attachment_window: Option<OutputsPrefix>,
     },
     Lost,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputsPrefix {
+    Complete,
+    RowLimit,
+    ByteLimit,
+    FirstRowTooLarge,
 }
 
 pub const OUTPUTS_WINDOW_LIMIT: u32 = crate::DEFAULT_LIST_LIMIT;
@@ -50,5 +61,7 @@ record!(OutputsWindow {
     thread_id: String,
     artifacts: Vec<ArtifactSummary>,
     attachments: Vec<SavedOutputAttachment>,
+    attachment_window: OutputsPrefix,
+    artifacts_truncated: bool,
     change_cursor: String
 });
