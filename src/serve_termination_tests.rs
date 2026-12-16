@@ -29,7 +29,7 @@ async fn owner_child() {
     termination.require_graceful_serve_disposition().await;
 }
 
-async fn assert_force(signal: libc::c_int, expire: bool) {
+async fn assert_force(signal: libc::c_int, second_signal: Option<libc::c_int>) {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("config.toml"), "").unwrap();
     let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
@@ -41,7 +41,7 @@ async fn assert_force(signal: libc::c_int, expire: bool) {
             "--nocapture",
         ])
         .env("SHELLBOY_SERVE_SIGNAL_ROOT", root.path());
-    if expire {
+    if second_signal.is_none() {
         command.env("SHELLBOY_SERVE_DRIVE_EXPIRY", "1");
     }
     let mut child = command
@@ -68,12 +68,12 @@ async fn assert_force(signal: libc::c_int, expire: bool) {
             stderr.next_line().await.unwrap().as_deref(),
             Some("serve-stop-accepted")
         );
-        let decision = if expire {
+        let decision = if let Some(second) = second_signal {
+            assert_eq!(unsafe { libc::kill(pid, second) }, 0);
+            "signal-force-explicit"
+        } else {
             child.stdin.take().unwrap().write_all(&[1]).await.unwrap();
             "signal-force-deadline"
-        } else {
-            assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
-            "signal-force-explicit"
         };
         assert_eq!(stderr.next_line().await.unwrap().as_deref(), Some(decision));
         assert_eq!(child.wait().await.unwrap().code(), Some(1));
@@ -90,17 +90,22 @@ async fn assert_force(signal: libc::c_int, expire: bool) {
 
 #[tokio::test]
 async fn repeated_term_forces_and_skips_stopped() {
-    assert_force(libc::SIGTERM, false).await;
+    assert_force(libc::SIGTERM, Some(libc::SIGTERM)).await;
 }
 
 #[tokio::test]
 async fn repeated_interrupt_forces_and_skips_stopped() {
-    assert_force(libc::SIGINT, false).await;
+    assert_force(libc::SIGINT, Some(libc::SIGINT)).await;
+}
+
+#[tokio::test]
+async fn term_after_interrupt_forces_and_skips_stopped() {
+    assert_force(libc::SIGINT, Some(libc::SIGTERM)).await;
 }
 
 #[tokio::test]
 async fn hup_budget_expiry_forces_and_skips_stopped() {
-    assert_force(libc::SIGHUP, true).await;
+    assert_force(libc::SIGHUP, None).await;
 }
 
 #[tokio::test]
