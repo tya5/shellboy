@@ -242,12 +242,16 @@ pub struct Control {
     pub attachments: Arc<crate::attachments::AttachmentService>,
     pub index: Arc<crate::index::IndexService>,
     pub gc: Arc<crate::gc::GcService>,
+    #[cfg(test)]
+    schedule_refreshes: std::sync::Mutex<
+        Option<mpsc::UnboundedSender<Result<Option<chrono::DateTime<chrono::Utc>>, Option<i32>>>>,
+    >,
     maintenance: tokio::sync::OnceCell<Mutex<Option<tokio::task::JoinHandle<()>>>>,
     index_workers: tokio::sync::OnceCell<Mutex<Option<crate::index::IndexWorkers>>>,
     shutdown_context: tokio::sync::OnceCell<Result<(), ApiError>>,
     owner_shutdown: std::sync::OnceLock<CancellationToken>,
     compactor: crate::compaction::Compactor,
-    compact_tasks: Mutex<HashMap<String, CancellationToken>>,
+    compact_tasks: Mutex<HashMap<String, compact::QueueTask>>,
     boundaries: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     shell: ShellSupervisor,
     agent_handlers: agent_handlers::AgentHandlers,
@@ -284,7 +288,7 @@ async fn maintenance_loop(
     signals: Arc<crate::maintenance::Signals>,
     stop: CancellationToken,
 ) {
-    use crate::maintenance::Work;
+    use crate::{diagnostics::DiagnosticEvent, maintenance::Work};
     let mut schedule_due = None;
     let mut usage_due = None;
     let mut refresh_usage_due = true;
@@ -311,6 +315,13 @@ async fn maintenance_loop(
                     owner.kick_quiet(thread).await;
                     usage_due = Some(chrono::Utc::now());
                 }
+                Err(error) if error.is_operation_scoped() => {
+                    usage_due = None;
+                    owner.diagnostics.record_storage_error(
+                        DiagnosticEvent::UsageRetryStorageFailed,
+                        error.sqlite_primary_code(),
+                    );
+                }
                 Err(error) => {
                     owner.fail_storage(error.sqlite_primary_code()).await;
                     return;
@@ -321,7 +332,7 @@ async fn maintenance_loop(
             let Some(owner) = control.upgrade() else {
                 return;
             };
-            match if owner
+            let deadline = if owner
                 .endpoint
                 .read()
                 .is_ok_and(|endpoint| endpoint.is_some())
@@ -329,12 +340,29 @@ async fn maintenance_loop(
                 schedule::next_deadline(&owner).await
             } else {
                 Ok(None)
-            } {
+            };
+            #[cfg(test)]
+            let refresh = deadline
+                .as_ref()
+                .copied()
+                .map_err(StorageError::sqlite_primary_code);
+            match deadline {
                 Ok(next) => schedule_due = next,
+                Err(error) if error.is_operation_scoped() => {
+                    schedule_due = None;
+                    owner.diagnostics.record_storage_error(
+                        DiagnosticEvent::ScheduleRefreshFailed,
+                        error.sqlite_primary_code(),
+                    );
+                }
                 Err(error) => {
                     owner.fail_storage(error.sqlite_primary_code()).await;
                     return;
                 }
+            }
+            #[cfg(test)]
+            if let Some(updates) = owner.schedule_refreshes.lock().unwrap().as_ref() {
+                let _ = updates.send(refresh);
             }
             refresh_schedule_due = false;
         }
@@ -344,11 +372,21 @@ async fn maintenance_loop(
             };
             match schedule::dispatch(&owner).await {
                 Ok(next) => schedule_due = next,
-                Err(error) if error.is_storage_failure() => {
+                Err(schedule::DispatchError::Reservation(error)) if error.is_operation_scoped() => {
+                    schedule_due = None;
+                    owner.diagnostics.record_storage_error(
+                        DiagnosticEvent::ScheduleReservationFailed,
+                        error.sqlite_primary_code(),
+                    );
+                }
+                Err(schedule::DispatchError::Reservation(error)) => {
                     owner.fail_storage(error.sqlite_primary_code()).await;
                     return;
                 }
-                Err(_) => schedule_due = None,
+                Err(schedule::DispatchError::Settlement(error)) => {
+                    owner.fail_storage(error.sqlite_primary_code()).await;
+                    return;
+                }
             }
         }
         let now = tokio::time::Instant::now();
@@ -421,6 +459,14 @@ async fn maintenance_loop(
                         }
                     }
                     Ok(crate::storage::Background::Deferred) => {}
+                    Err(error) if error.is_operation_scoped() => {
+                        reply_active = false;
+                        reply_rescan = false;
+                        strong.diagnostics.record_storage_error(
+                            DiagnosticEvent::ReplySweepStorageFailed,
+                            error.sqlite_primary_code(),
+                        );
+                    }
                     Err(error) => {
                         strong.fail_storage(error.sqlite_primary_code()).await;
                         return;
@@ -438,6 +484,17 @@ async fn maintenance_loop(
                                 tokio::time::Instant::now() + crate::maintenance::until_julian(due),
                             );
                         }
+                    }
+                    Err(error)
+                        if crate::storage::is_operation_scoped_sqlite(
+                            error.sqlite_primary_code(),
+                        ) =>
+                    {
+                        deadlines.remove(&(Work::Receipts as u32));
+                        strong.diagnostics.record_storage_error(
+                            DiagnosticEvent::ReceiptSweepStorageFailed,
+                            error.sqlite_primary_code(),
+                        );
                     }
                     Err(error) if error.is_storage_failure() => {
                         strong.fail_storage(error.sqlite_primary_code()).await;
@@ -566,6 +623,8 @@ impl Control {
             store,
             attachments,
             gc,
+            #[cfg(test)]
+            schedule_refreshes: std::sync::Mutex::new(None),
             maintenance: tokio::sync::OnceCell::new(),
             index,
             index_workers: tokio::sync::OnceCell::new(),
@@ -693,7 +752,12 @@ impl Control {
                         return;
                     }
                     tokio::select! {
-                        _ = maintenance_loop(control, gc, signals, stop) => {},
+                        _ = maintenance_loop(control.clone(), gc, signals, stop) => {},
+                        _ = database.observe_cleanup_failure() => {
+                            if let Some(control) = control.upgrade() {
+                                control.fail_storage(None).await;
+                            }
+                        },
                         _ = database.observe_slow_jobs() => {},
                     }
                 })))
@@ -944,7 +1008,7 @@ impl Control {
                 Ok(result)
             }
             Err(error) => {
-                if error.is_storage_failure() {
+                if error.requires_storage_stop() {
                     self.fail_storage(error.sqlite_primary_code()).await;
                 }
                 Err(error)
@@ -1028,10 +1092,10 @@ impl Control {
                     control.store.prepare_draft_submission(&operation_id,Some(&thread),submission,Some(admission)).await?;
                 }
                 let check=thread.clone();
-                let active=control.store.database.call(move|db|{use rusqlite::OptionalExtension;db.query_row("SELECT id FROM run WHERE thread_id=?1 AND state IN ('live','stopping')",[check],|r|r.get::<_,String>(0)).optional().map_err(Into::into)}).await.map_err(storage_error)?;
+                let active=control.store.database.call(move|db|{use rusqlite::OptionalExtension;db.query_row("SELECT id FROM run WHERE thread_id=?1 AND state IN ('live','stopping')",[check],|r|r.get::<_,String>(0)).optional().map_err(Into::into)}).await.map_err(|error| storage_error(error).scope_storage_operation())?;
                 if let Some(run)=active{return Err(ApiError::new(ErrorCode::InvalidState,"A Run is active; stop it or wait until it finishes before editing").details(json!({"run_id":run})));}
                 let files=control.attachments.resolve_draft_files(Some(&thread),files).await?;
-                let target=thread.clone();let inherited_cwd=control.store.database.call(move|db|{use rusqlite::OptionalExtension;Ok(db.query_row("SELECT cwd FROM thread WHERE id=?1 AND deleted_at IS NULL",[target],|r|r.get::<_,String>(0)).optional()?)}).await.map_err(storage_error)?.ok_or_else(||ApiError::new(ErrorCode::ThreadNotFound,"Edited Thread was not found or was deleted"))?;
+                let target=thread.clone();let inherited_cwd=control.store.database.call(move|db|{use rusqlite::OptionalExtension;Ok(db.query_row("SELECT cwd FROM thread WHERE id=?1 AND deleted_at IS NULL",[target],|r|r.get::<_,String>(0)).optional()?)}).await.map_err(|error| storage_error(error).scope_storage_operation())?.ok_or_else(||ApiError::new(ErrorCode::ThreadNotFound,"Edited Thread was not found or was deleted"))?;
                 let base=PathBuf::from(inherited_cwd);let cwd=args.cwd.as_ref().map(PathBuf::from).map(|path|if path.is_absolute(){path}else{base.join(path)}).unwrap_or(base);
                 let file_limit=control.store.config.limits.attachment_file_bytes;let request_limit=control.store.config.limits.attachment_request_bytes;
                 let deadline=tokio::time::Instant::now()+std::time::Duration::from_millis(control.store.config.io.file_prepare_timeout_ms);
@@ -1046,12 +1110,16 @@ impl Control {
                 let effects=control.store.accept_ordered_edit(operation_id.clone(),thread,node,content,files,args,options).await?;
                 let value=effects.result.clone();control.apply_effects(Some(effects)).await;Ok(value)
             }.await;
-            control.store.finalize_internal(operation_id,outcome.clone()).await?;
-            if let Err(error)=&outcome && error.is_storage_failure(){control.fail_storage(error.sqlite_primary_code()).await;}
+            if let Err(error) = control.store.finalize_internal(operation_id, outcome.clone()).await {
+                if error.is_storage_failure() {
+                    control.fail_storage(error.sqlite_primary_code()).await;
+                }
+                return Err(error);
+            }
             outcome
         }).await.map_err(|_|ApiError::new(ErrorCode::InvalidState,"Edit worker failed; inspect its receipt"))?;
         if let Err(error) = &outcome
-            && error.is_storage_failure()
+            && error.requires_storage_stop()
         {
             self.fail_storage(error.sqlite_primary_code()).await;
         }
@@ -1294,7 +1362,7 @@ impl Control {
                 Ok(result)
             }
             Err(error) => {
-                if error.is_storage_failure() {
+                if error.requires_storage_stop() {
                     self.fail_storage(error.sqlite_primary_code()).await;
                 }
                 Err(error)
@@ -1836,7 +1904,10 @@ impl Control {
                 (response, Some(effects))
             }
             Err(error) => {
-                if error.is_storage_failure() {
+                if error.requires_storage_stop()
+                    && !(read_only
+                        && crate::storage::is_operation_scoped_sqlite(error.sqlite_primary_code()))
+                {
                     self.fail_storage(error.sqlite_primary_code()).await;
                 }
                 (Response::failure(operation, error), None)
@@ -1902,8 +1973,8 @@ impl Control {
                 return;
             }
         };
-        if let Some(token) = self.compact_tasks.lock().await.get(&thread) {
-            token.cancel();
+        if let Some(task) = self.compact_tasks.lock().await.get(&thread) {
+            task.token.cancel();
         }
         let active = self.live.cancel_run(&thread, run_id).await;
         if !active {
@@ -2025,6 +2096,13 @@ impl Control {
             {
                 Ok(Some(slot)) => slot,
                 Ok(None) => return,
+                Err(error) if error.is_operation_scoped() => {
+                    control.diagnostics.record_storage_error(
+                        crate::diagnostics::DiagnosticEvent::RunDriverReadFailed,
+                        error.sqlite_primary_code(),
+                    );
+                    return;
+                }
                 Err(error) => {
                     control.fail_storage(error.sqlite_primary_code()).await;
                     return;
@@ -2070,6 +2148,10 @@ impl Control {
             let pending=self.store.database.call(move|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM turn t JOIN run r ON r.id=t.run_id WHERE t.thread_id=?1 AND r.state='live' AND (t.state IN ('preparing','running','waiting') OR (t.state='recovery_wait' AND t.interrupt_requested_at IS NOT NULL)))",[thread],|row|row.get::<_,bool>(0))?)).await;
             match pending {
                 Ok(true) => self.kick_quiet(thread_id).await,
+                Err(error) if error.is_operation_scoped() => self.diagnostics.record_storage_error(
+                    crate::diagnostics::DiagnosticEvent::RunDriverReadFailed,
+                    error.sqlite_primary_code(),
+                ),
                 Err(error) => self.fail_storage(error.sqlite_primary_code()).await,
                 _ => {}
             }
@@ -2244,6 +2326,96 @@ mod failure_tests {
     use super::*;
     use rusqlite::params;
     use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn sqlite_full_schedule_refresh_and_foreground_rpc_are_scoped() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
+        let data = root.path().join("data");
+        let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
+            .await
+            .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        *owner.endpoint.write().unwrap() = Some(crate::app::Endpoint {
+            protocol_version: crate::protocol::PROTOCOL_VERSION,
+            owner_version: None,
+            instance_id: owner.instance_id.clone(),
+            transport: "unix".into(),
+            address: "unused".into(),
+        });
+        let due = chrono::Utc::now().timestamp() + 86_400;
+        let cwd = root.path().to_string_lossy().into_owned();
+        owner.db.call(move |db| {
+            db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t',?1,'','p','m','now')", [&cwd])?;
+            db.execute("INSERT INTO schedule(id,thread_id,next_at,enabled,cwd,command) VALUES('s','t',?1,1,?2,'true')", params![due,cwd])?;
+            Ok(())
+        }).await.unwrap();
+        let (updates, mut refreshes) = mpsc::unbounded_channel();
+        *control.schedule_refreshes.lock().unwrap() = Some(updates);
+        let full = rusqlite::ffi::SQLITE_FULL;
+        owner
+            .db
+            .inject_sqlite_error_once("control::schedule::next_deadline", full);
+        control.start().await.unwrap();
+        let first = crate::test_watchdog::watchdog("failed schedule refresh", refreshes.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first, Err(Some(full)));
+        assert!(!control.stop.is_cancelled());
+        assert!(control.storage_failure.get().is_none());
+
+        let create = || {
+            Request::new(
+                owner.operation_epoch.mint(),
+                Command::ThreadCreate(ThreadCreateArgs {
+                    agents: None,
+                    connection: None,
+                    cwd: None,
+                    model: None,
+                    effort: None,
+                    parent_thread_id: None,
+                }),
+            )
+        };
+        let failed = create();
+        let failed_id = failed.operation_id.clone();
+        owner
+            .db
+            .inject_sqlite_error_once("control::db::execute_kind::thread_create", full);
+        let failure = control.request(failed).await.error.unwrap();
+        assert_eq!(failure.code, ErrorCode::SaveFailed);
+        assert_eq!(failure.sqlite_primary_code(), Some(full));
+        assert!(!control.stop.is_cancelled());
+        assert!(
+            !control
+                .store
+                .has_operation_identity(&failed_id)
+                .await
+                .unwrap()
+        );
+        let succeeded = control.request(create()).await;
+        assert!(succeeded.ok, "{:?}", succeeded.error);
+
+        // Same producer signal as the normal schedule owner, after a new trigger.
+        owner.db.signals().mark(crate::maintenance::Work::Schedule);
+        let next =
+            crate::test_watchdog::watchdog("schedule refreshed on next mark", refreshes.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(next, Ok(chrono::DateTime::from_timestamp(due, 0)));
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        let log = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
+        assert!(
+            log.lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .any(|entry| entry["event"] == "schedule_refresh_failed"
+                    && entry["sqlite_primary_code"] == full)
+        );
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn shutdown_closes_admission_but_finishes_file_preparation_before_capture() {

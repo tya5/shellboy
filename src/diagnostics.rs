@@ -27,6 +27,13 @@ pub enum DiagnosticEvent {
     StartupStage,
     Shutdown,
     DatabaseFailure,
+    UsageRetryStorageFailed,
+    ScheduleRefreshFailed,
+    ScheduleReservationFailed,
+    ReplySweepStorageFailed,
+    ReceiptSweepStorageFailed,
+    RunDriverReadFailed,
+    CompactionTakeFailed,
     ModelFailure,
     ModelRateLimited,
     ModelStreamDifference,
@@ -911,8 +918,15 @@ impl Diagnostics {
         });
     }
     pub(crate) fn record_database_failure(&self, sqlite_primary_code: Option<i32>) {
+        self.record_storage_error(DiagnosticEvent::DatabaseFailure, sqlite_primary_code);
+    }
+    pub(crate) fn record_storage_error(
+        &self,
+        event: DiagnosticEvent,
+        sqlite_primary_code: Option<i32>,
+    ) {
         self.enqueue_record(Record {
-            event: DiagnosticEvent::DatabaseFailure,
+            event,
             ids: DiagnosticIds::default(),
             failure: None,
             stream_difference: None,

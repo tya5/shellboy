@@ -180,7 +180,15 @@ pub(super) async fn next_deadline(
         .await
 }
 
-pub(super) async fn dispatch(control: &Arc<Control>) -> Result<Option<DateTime<Utc>>, ApiError> {
+#[derive(Debug)]
+pub(super) enum DispatchError {
+    Reservation(StorageError),
+    Settlement(ApiError),
+}
+
+pub(super) async fn dispatch(
+    control: &Arc<Control>,
+) -> Result<Option<DateTime<Utc>>, DispatchError> {
     let kind = serde_json::to_value(control.store.config.shell.kind).unwrap();
     let owner = control.clone();
     let wakes = control.waits.keyed.clone();
@@ -211,7 +219,7 @@ pub(super) async fn dispatch(control: &Arc<Control>) -> Result<Option<DateTime<U
             ))
         })
         .await
-        .map_err(super::storage_error)?;
+        .map_err(DispatchError::Reservation)?;
     if advanced.superseded {
         control
             .store
@@ -226,7 +234,9 @@ pub(super) async fn dispatch(control: &Arc<Control>) -> Result<Option<DateTime<U
     }
     control.apply_effects(advanced.notice).await;
     if let Some(shell) = advanced.shell {
-        spawn_reserved(control, shell).await?;
+        spawn_reserved(control, shell)
+            .await
+            .map_err(DispatchError::Settlement)?;
     }
     Ok(next)
 }

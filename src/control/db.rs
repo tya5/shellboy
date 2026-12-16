@@ -891,6 +891,7 @@ impl Store {
             ))
         })
         .await
+        .map_err(ApiError::scope_storage_operation)
     }
 
     pub async fn execute_with_plan(
@@ -977,6 +978,7 @@ impl Store {
                 ))
             })
             .await
+        .map_err(ApiError::scope_storage_operation)
     }
 
     /// Draft text and its references are accepted in the same transaction.
@@ -1201,6 +1203,7 @@ impl Store {
             ))
         })
         .await
+        .map_err(ApiError::scope_storage_operation)
     }
 
     /// Read a committed receipt before mutable filesystem/target preflight.
@@ -1350,6 +1353,7 @@ impl Store {
             })))
         })
         .await
+        .map_err(ApiError::scope_storage_operation)
     }
 
     pub async fn finalize_runtime(
@@ -1499,7 +1503,7 @@ impl Store {
             tx.execute("UPDATE operation_receipt SET state=?2,result_ref_json=?3,reserved_bytes=0 WHERE operation_id=?1 AND state='pending'",params![operation_id,if result.is_ok(){"completed"}else{"failed"},serde_json::to_string(&body).unwrap()])?;
             tx.commit()?;
             if let Ok(effects) = &result { store.publish_committed_effects(db, effects); }
-            Ok(result)
+            Ok(result.map_err(ApiError::scope_storage_operation))
         }).await.map_err(StorageError::into_api_error)?
     }
 
@@ -1633,6 +1637,7 @@ impl Store {
             ))
         })
         .await
+        .map_err(ApiError::scope_storage_operation)
     }
 
     #[allow(clippy::too_many_arguments)]
