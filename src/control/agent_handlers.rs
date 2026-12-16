@@ -2231,6 +2231,12 @@ mod tests {
                         "finish C again" | "finish C later" => {
                             assert_eq!(grant["session"], json!({"mode":"handoff"}));
                             assert!(grant["instructions"]["head"].is_object());
+                            // Hand the exact granted head to the harness, which checks History against it.
+                            std::fs::write(
+                                data.parent().unwrap().join("granted-head.json"),
+                                grant["instructions"]["head"].to_string(),
+                            )
+                            .unwrap();
                             assert!(grant["instructions"]["handoff_line"].is_string());
                             assert!(
                                 !grant["input"]
@@ -2479,14 +2485,31 @@ mod tests {
                 let history = rows.query_map([handoff_turn], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 Ok(history)
             }).await.unwrap();
+            // The head the child was actually granted, as text: no History row (user, event, notification, response) may carry it.
+            let granted_head: Value = serde_json::from_str(&std::fs::read_to_string(root.path().join("granted-head.json")).unwrap()).unwrap();
+            fn head_strings(value: &Value, out: &mut Vec<String>) {
+                match value {
+                    Value::String(text) => out.extend(text.lines().map(str::trim).filter(|line| line.chars().count() >= 24).map(str::to_owned)),
+                    Value::Array(items) => items.iter().for_each(|item| head_strings(item, out)),
+                    Value::Object(map) => map.values().for_each(|item| head_strings(item, out)),
+                    _ => {}
+                }
+            }
+            let mut head_lines = vec![];
+            head_strings(&granted_head, &mut head_lines);
+            assert!(!head_lines.is_empty(), "granted head carried no text: {granted_head}");
+            let head_text = granted_head.to_string();
             // Ordinary notifications remain in the selected path; check their payloads too.
             for (_, payload, _) in &handoff_history {
                 assert!(!payload.contains("shellboy history window --thread"));
-                assert!(!payload.contains("Shellboy Agent Guide"));
+                assert!(!payload.contains(&head_text), "History row carries the granted head: {payload}");
+                for line in &head_lines {
+                    assert!(!payload.contains(line.as_str()), "History row carries a head line {line:?}: {payload}");
+                }
             }
             let content = handoff_history.iter().filter(|(_, _, notification)| !notification).collect::<Vec<_>>();
             assert_eq!(content.iter().map(|(kind, _, _)| kind.as_str()).collect::<Vec<_>>(), ["user", "event", "assistant_response"], "{handoff_history:?}");
-            assert!(content[0].1.contains("finish C again"));
+            assert_eq!(serde_json::from_str::<Value>(&content[0].1).unwrap()["content"][0]["text"], "finish C again", "{:?}", content[0]);
             assert_eq!(serde_json::from_str::<Value>(&content[1].1).unwrap(), json!({"kind":"agent_session_started_fresh","start":"handoff","cause":"no_saved"}));
             assert!(content[2].1.contains("working on finish C again"));
             let thread = &turns["finish C"].2;
