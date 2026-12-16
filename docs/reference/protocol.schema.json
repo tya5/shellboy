@@ -5,6 +5,7 @@
     "events.reasoning_activity",
     "events.thread_summary",
     "events.history_image",
+    "events.outputs_image",
     "events.thread_execution",
     "events.named_request_fence",
     "history.window.placement",
@@ -522,6 +523,42 @@
       },
       "type": "object"
     },
+    "ArtifactOutputChange": {
+      "oneOf": [
+        {
+          "properties": {
+            "item": {
+              "$ref": "#/definitions/ArtifactSummary"
+            },
+            "kind": {
+              "const": "upsert",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "artifact_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "artifact_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ArtifactRemoveArgs": {
       "additionalProperties": false,
       "properties": {
@@ -916,6 +953,42 @@
         "changed"
       ],
       "type": "object"
+    },
+    "AttachmentOutputChange": {
+      "oneOf": [
+        {
+          "properties": {
+            "item": {
+              "$ref": "#/definitions/SavedOutputAttachment"
+            },
+            "kind": {
+              "const": "upsert",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "attachment_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "attachment_id"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "AttachmentReloadArgs": {
       "additionalProperties": false,
@@ -2793,6 +2866,22 @@
             },
             "command": {
               "const": "events.wait",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/OutputsWindowArgs"
+            },
+            "command": {
+              "const": "outputs.window",
               "type": "string"
             }
           },
@@ -5244,6 +5333,16 @@
             "null"
           ]
         },
+        "outputs": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OutputsChange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "pending_hold": {
           "anyOf": [
             {
@@ -5539,6 +5638,12 @@
             "string",
             "null"
           ]
+        },
+        "outputs_thread_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "thread_ids": {
           "items": {
@@ -11922,6 +12027,60 @@
       ],
       "type": "string"
     },
+    "OutputsChange": {
+      "oneOf": [
+        {
+          "properties": {
+            "artifacts": {
+              "items": {
+                "$ref": "#/definitions/ArtifactOutputChange"
+              },
+              "type": "array"
+            },
+            "attachments": {
+              "items": {
+                "$ref": "#/definitions/AttachmentOutputChange"
+              },
+              "type": "array"
+            },
+            "coverage": {
+              "const": "complete",
+              "type": "string"
+            }
+          },
+          "required": [
+            "coverage",
+            "artifacts",
+            "attachments"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "coverage": {
+              "const": "lost",
+              "type": "string"
+            }
+          },
+          "required": [
+            "coverage"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "OutputsWindowArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id"
+      ],
+      "type": "object"
+    },
     "OutstandingInputPlacement": {
       "properties": {
         "client_operation_id": {
@@ -15321,6 +15480,35 @@
           "additionalProperties": false,
           "properties": {
             "args": {
+              "$ref": "#/definitions/OutputsWindowArgs"
+            },
+            "command": {
+              "const": "outputs.window",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
               "$ref": "#/definitions/HistoryListArgs"
             },
             "command": {
@@ -17022,6 +17210,63 @@
         "action",
         "accepted_at",
         "operation_count"
+      ],
+      "type": "object"
+    },
+    "SavedOutputAttachment": {
+      "properties": {
+        "attachment_id": {
+          "type": "string"
+        },
+        "delivery_status": {
+          "type": "string"
+        },
+        "display_path": {
+          "description": "Optional display label; use path for I/O and reattachment.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/AttachmentKind"
+        },
+        "managed": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "selected": {
+          "type": "boolean"
+        },
+        "selected_order": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "source_node_id": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "unavailable_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source_node_id",
+        "delivery_status",
+        "attachment_id",
+        "thread_id",
+        "path",
+        "kind",
+        "selected",
+        "managed",
+        "selected_order"
       ],
       "type": "object"
     },
@@ -24683,6 +24928,37 @@
         "targets"
       ],
       "title": "OperationReceiptDetails",
+      "type": "object"
+    },
+    "outputs.window": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "artifacts": {
+          "items": {
+            "$ref": "#/definitions/ArtifactSummary"
+          },
+          "type": "array"
+        },
+        "attachments": {
+          "items": {
+            "$ref": "#/definitions/SavedOutputAttachment"
+          },
+          "type": "array"
+        },
+        "change_cursor": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "artifacts",
+        "attachments",
+        "change_cursor"
+      ],
+      "title": "OutputsWindow",
       "type": "object"
     },
     "owner.shutdown": {
