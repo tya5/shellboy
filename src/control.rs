@@ -2108,6 +2108,9 @@ impl Control {
     }
 }
 
+#[cfg(test)]
+mod recovery_stop_tests;
+
 #[cfg(all(test, unix))]
 mod failure_tests {
     use super::*;

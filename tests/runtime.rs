@@ -1404,48 +1404,6 @@ async fn incomplete_attempt_is_preserved_retry_reuses_turn_instruction_snapshot_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn recovery_wait_without_live_driver_can_be_stopped() {
-    let (url, mut requests, server) = proxy().await;
-    let (_directory, owner, control) = runtime(&url).await;
-    let accepted = start(&control).await;
-    incoming(&mut requests)
-        .await
-        .reply
-        .send(Reply::incomplete("saved"))
-        .ok()
-        .unwrap();
-    state(
-        &control,
-        "turn",
-        accepted.turn_id.as_deref().unwrap(),
-        "recovery_wait",
-    )
-    .await;
-    // The HTTP task is terminal and the per-Thread driver exits after recovery.
-    // Additional DB roundtrips allow its cleanup to finish without timing sleeps.
-    for _ in 0..3 {
-        control.store.database.call(|_| Ok(())).await.unwrap();
-        tokio::task::yield_now().await;
-    }
-    command(
-        &control,
-        Command::RunStop(shellboy::protocol::RunStopTarget::exact(
-            accepted.run_id.clone().unwrap(),
-        )),
-    )
-    .await;
-    state(
-        &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
-        "stopped",
-    )
-    .await;
-    assert!(requests.try_recv().is_err());
-    close(control, owner, server).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn background_completion_before_answer_is_durable_and_reaches_a_model_boundary_once() {
     let (url, mut requests, server) = proxy().await;
     let (_directory, owner, control) = runtime(&url).await;
